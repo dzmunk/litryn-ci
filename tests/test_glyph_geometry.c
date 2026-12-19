@@ -551,7 +551,7 @@ static litryn_result fit_edges(void *user, const litryn_optical_fitting_request 
                                litryn_optical_fitting_allowance *out)
 {
     const optical_case *c = user;
-    const bool empty = !q->composition->lines[q->line].visual_cluster_count;
+    const bool empty = !litryn_line_compose_line_at(q->composition, q->line).visual_cluster_count;
     *out = (litryn_optical_fitting_allowance){
         .left = empty ? 0 : c->left, .right = empty ? 0 : c->right, .justify = c->justify};
     return LITRYN_OK;
@@ -1362,7 +1362,7 @@ static bool frame_paint(void)
     litryn_glyph_geometry_destroy(report.result);
     CHECK(!memory.live_count && !memory.metadata_error);
     /* A nonpublishable assessment is refused before staging any glyph storage. */
-    litryn_line_compose_line *composed_lines = (litryn_line_compose_line *)cv.lines;
+    litryn_line_compose_line *composed_lines = (litryn_line_compose_line *)cv.line_array;
     const litryn_layout_unit original_measure = composed_lines[0].max_inline_advance;
     composed_lines[0].max_inline_advance--;
     litryn_publishing_flow_result *mismatched;

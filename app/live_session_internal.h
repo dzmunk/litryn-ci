@@ -63,14 +63,12 @@ typedef struct questions_held
 /* The authored updates since the held text chunks' revision, as their graph derives from them:
  * while `valid` each was a splice inside one story's text, together replacing items
  * [first, first + was) of root child `story` by `count` (when `edited`), of revision `revision`
- * now. The chunks' result had `nodes` nodes and no update left fewer than `floor`: a splice that
- * shrinks the store moves kept nodes from the handles past its count, so every node the chunks
- * name that may have moved has a handle in [floor, nodes). */
+ * now; every node the chunks name kept its handle. */
 typedef struct litryn_live_text_splice
 {
     bool valid, edited;
     litryn_u64 revision;
-    size_t story, first, was, count, floor, nodes;
+    size_t story, first, was, count;
 } litryn_live_text_splice;
 
 struct litryn_live_session
@@ -109,13 +107,11 @@ struct litryn_live_session
      * before: the lineage within which a node's locator keeps naming it (visual answers). */
     litryn_u64 authored_lineage;
     /* What the edits since the last publication's revision did, stated to the next one
-     * (litryn_document_local_edit). */
-    litryn_document_local_edit local;
-    /* The identities of the nodes its edits replaced (litryn_document_local_edit.replaced) and
-     * the kept nodes they moved (.moved); while one edit is stated, the nodes it moved and those
-     * it replaced. */
-    litryn_vector local_nodes, local_moved, local_edit_moves, local_scratch;
-    /* Where the last edit of the Source ended, at the revision it made: the end `local` leaves
+     * (litryn_document_change): its splices (change_splices), the identities of the nodes they
+     * replaced (change_nodes, litryn_document_change.replaced). */
+    litryn_document_change change;
+    litryn_vector change_splices, change_nodes;
+    /* Where the last edit of the Source ended, at the revision it made: the end `change` leaves
      * unstated when an edit splits or joins paragraphs. */
     size_t edit_end;
     litryn_u64 edit_revision;
@@ -177,7 +173,6 @@ struct litryn_live_session
      * the preparing publication's until it is made or fails (stores_end), when staged is set. */
     litryn_vector text_chunks, text_staged;
     litryn_u64 text_chunks_revision, text_staged_revision;
-    size_t text_staged_nodes; /* The node count of the result the staged chunks were made from. */
     bool text_staged_set;
     litryn_live_text_splice text_splice;
     bool font_counted;
@@ -375,25 +370,30 @@ litryn_result litryn_live_planned_source_parses(litryn_live_session *s,
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out);
 /* The paragraph of a selection's target's text, SIZE_MAX for none. */
-/* The nodes the splice `work` of `was` into `now` states (litryn_document_local_edit): the kept
- * ones it gave other handles composed into the statement's moves (local_moved), and with no edit
- * stated before it, the identities of those it replaced (local_nodes). */
-litryn_result litryn_live_local_nodes(litryn_live_session *, const litryn_authored_result *was,
-                                      const litryn_authored_result *now,
-                                      const litryn_authored_update_measurement *work);
+/* The nodes the splice `work` of `was` states (litryn_document_change): the identities, in the
+ * authored result of the change's `since`, of the nodes of the items it replaced that no splice of
+ * the change made, added to change_nodes. */
+litryn_result litryn_live_change_nodes(litryn_live_session *, const litryn_authored_result *was,
+                                       const litryn_authored_update_measurement *work);
+/* Splice `e`, numbered as things stand now, composed into the change's splices (`since`'s
+ * numbering, in order and apart): one it meets or touches is joined with it. *held false when the
+ * change would hold more than LITRYN_CONTENT_SPLICES. */
+litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_splice e,
+                                         bool *held);
+/* Where the change's last splice ends now. */
+size_t litryn_live_change_end(const litryn_live_session *);
 /* The graph's text chunks the session holds and stages (app/live_session_chunks.c), let go. */
 void litryn_live_text_chunks_drop(litryn_live_session *s);
-/* Stages the text chunks of `graph`, a ready graph of revision `revision` made from a result of
- * `nodes` nodes (else NULL: none), for the next graph to derive its own from once the publication
- * is made; *made the text items `graph` made. */
+/* Stages the text chunks of `graph`, a ready graph of revision `revision` (else NULL: none), for
+ * the next graph to derive its own from once the publication is made; *made the text items `graph`
+ * made. */
 litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn_publishing *graph,
-                                            litryn_u64 revision, size_t nodes, size_t *made);
+                                            litryn_u64 revision, size_t *made);
 /* The staged text chunks replace the held ones when the publication was `made`, else go. */
 void litryn_live_text_chunks_settle(litryn_live_session *s, bool made);
-/* The authored update of transition `t`, measured by `work`, to the result `now`, follows the
+/* The authored update of transition `t`, measured by `work`, follows the
  * held chunks' splice (litryn_live_text_splice); `alone`: it changed no other file. */
-void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_authored_result *now,
-                                    const litryn_text_transition *t,
+void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_text_transition *t,
                                     const litryn_authored_update_measurement *work, bool alone);
 /* What the graph of revision `revision` derives its text chunks from: the held ones under the
  * authored updates since them, else none (made whole); verified under the verify control. */

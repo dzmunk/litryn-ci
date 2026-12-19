@@ -96,8 +96,9 @@ static size_t line_holding(const litryn_text_display_view *display,
         {
             continue;
         }
-        const size_t first = display->pages[p].first_line;
-        for (size_t line = first; line < first + display->pages[p].line_count; ++line)
+        const size_t first = litryn_text_display_page_at(display, p).first_line;
+        for (size_t line = first; line < first + litryn_text_display_page_at(display, p).line_count;
+             ++line)
         {
             const litryn_glyph_geometry_line l = litryn_text_display_read_line(read, line);
             if (l.paragraph == paragraph && at >= l.logical_start &&

@@ -406,7 +406,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
                                     .locate = litryn_native_publication_locate_text,
                                     .locate_user = (void *)(uintptr_t)request.document.authored,
                                     .chunks = store->allocator};
-            litryn_native_publication_take_local(&request, q, last);
+            litryn_native_publication_take_change(&request, q, last);
         }
     }
     litryn_document_report document = {0};
@@ -446,6 +446,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
             .layout_only = true,
             .capture_limits = &capture,
             .reference_search = q->reference_search,
+            .work = q->work,
             .on_layout = litryn_native_publication_anchor_layout,
             .on_layout_user = &anchors};
         r = litryn_native_presentation_capture(a, document.result, request.document.source,

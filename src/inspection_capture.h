@@ -70,6 +70,9 @@ typedef struct litryn_inspection_reuse
     /* Optional, per line, set by the captures: bit 1 when its regions passed on, bit 2 its cells.
      * A line with both has the moved line's records, each moved alike. */
     unsigned char *passed;
+    /* Optional: gains the exact lines whose regions the capture built, neither taken with their
+     * page nor passed on (stage_work.h's made). */
+    size_t *made_lines;
 } litryn_inspection_reuse;
 
 /* Optional capture_visits excludes the detached index constructor; unchanged on failure.

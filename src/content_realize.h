@@ -4,6 +4,7 @@
 #include "content_value.h"
 #include "edit_map.h"
 #include "publishing.h"
+#include "stage_work.h"
 #include "text_itemize.h"
 
 typedef struct litryn_content_realization litryn_content_realization;
@@ -182,12 +183,23 @@ typedef enum litryn_content_drive_outcome
     LITRYN_CONTENT_DRIVE_OUTCOMES
 } litryn_content_drive_outcome;
 
-/* A node an edit kept but gave another handle: its handle in the last realization's authored
- * result, and now. */
-typedef struct litryn_content_node_move
+/* One splice inside a story's text that the authored update stated
+ * (litryn_authored_update_measurement.body_first, body_count, body_made and body_paired), in the
+ * numbering before the edits: body items [first, first + was) of the text, holding every source
+ * byte it changed in [start, end), became `made` items of `length` bytes, each at its place moved
+ * by the growth of the splices before it. With `paired` the made items stand node for node for the
+ * replaced ones, each with its handle (litryn_authored_update_measurement.body_paired). A list of
+ * splices is in order and apart: each begins at or past the one before it ends, in items and in
+ * bytes. */
+typedef struct litryn_content_splice
 {
-    litryn_authored_handle was, now;
-} litryn_content_node_move;
+    size_t first, was, made;
+    size_t start, end, length;
+    bool paired;
+} litryn_content_splice;
+
+/* The splices a change holds at most: more leave the story to be evaluated whole. */
+#define LITRYN_CONTENT_SPLICES 64
 
 typedef struct litryn_content_drive_request
 {
@@ -204,31 +216,24 @@ typedef struct litryn_content_drive_request
     /* The numbers the story's generated texts read now: its document's evaluated index, or its
      * graph's. */
     const litryn_semantic_index *semantics;
-    /* The story's text, the node of the last realization's first occurrence, whose consecutive
-     * body items, holding the nodes `replaced` names (1 + each handle, in the last realization's
-     * authored result), were replaced since by its `count` items from `item` on, every other node
-     * keeping its handle but those `moved` names; with `paired` the made items stand node for node
-     * for the replaced ones, each with its handle (litryn_document_local_edit); `was` replaced
-     * items stood there. Every source byte past them moved by `source_difference`. */
+    /* The story's text, the node of the last realization's first occurrence, which `splices`
+     * changed (in order and apart, `splice_count` of them, at most LITRYN_CONTENT_SPLICES): the
+     * replaced items held the nodes `replaced` names (1 + each handle, in the last realization's
+     * authored result), and every other node kept its handle, the story's text among them (an
+     * edit never gives a live node another handle). Every source byte changed since is in a
+     * splice's bytes. */
     litryn_authored_handle text;
-    size_t item, count, was;
-    bool paired;
+    const litryn_content_splice *splices;
+    size_t splice_count;
     const litryn_u64 *replaced;
     size_t replaced_count;
-    /* The kept nodes the update moved to other handles; its story's text is made anew too. */
-    const litryn_content_node_move *moved;
-    size_t moved_count;
-    litryn_i64 source_difference;
-    /* Every byte changed since is in [edited_start, edited_end) of the source, which was
-     * [edited_start, edited_end - source_difference) of the last realization's. */
-    size_t edited_start, edited_end;
     litryn_text_reuse reuse; /* Its locate and chunks: how a chunk is made again. */
     litryn_content_realize_limits limits;
 } litryn_content_drive_request;
 
 /* A realization equal to a full one of the story when the request's statement holds, made by the
- * driver: the chunks of the item's nodes and those a changed number reads made again, each a
- * paragraph made from its logged fragments with its Texts read now (litryn_text_flow_paragraph),
+ * driver: the chunks of the replaced items' nodes and those a changed number reads made again, each
+ * a paragraph made from its logged fragments with its Texts read now (litryn_text_flow_paragraph),
  * or taken where none of its bytes changed; every other chunk, the occurrences and the contexts
  * taken from the last. NULL in *out with the reason when the last one or the edit is not one it
  * takes. The result is detached as litryn_content_realize's is. */
@@ -245,10 +250,14 @@ litryn_content_realization_chunks(const litryn_content_realization *result);
 bool litryn_content_realization_collected(const litryn_content_realization *result);
 /* For a realization the driver made (litryn_content_realize_driven): the chunks it made again,
  * ascending, every other chunk the last one's at its index; and the edit in every numbering
- * (litryn_edit_map: its source, and with one chunk made, its text, items, mappings, suppliers and
- * chunks too). False for a realization made in full. */
+ * (litryn_edit_map: a run of its source for each splice, and one of its text, items, mappings,
+ * suppliers and chunks for each chunk made in place or run of walks, a space with more runs than
+ * the map holds not known). False for a realization made in full. */
 bool litryn_content_realization_driven(const litryn_content_realization *result,
                                        const size_t **made, size_t *count, litryn_edit_map *map);
+/* What making it did, per chunk: chunks made, and records taken from the last realization's
+ * (chunks, occurrences, contexts) copied into its own. */
+litryn_stage_count litryn_content_realization_work(const litryn_content_realization *result);
 /* The identities of an item's nodes (1 + each handle), its own and every node it holds, its
  * notes among them, appended to `out` (of litryn_u64): what a change replacing the item names
  * (litryn_driver_change). */

@@ -133,7 +133,8 @@ static litryn_result discover(builder *b, litryn_tracking_line *line)
     size_t li = line->input_line;
     size_t first;
     size_t end;
-    const litryn_line_compose_line *l = &b->composed.lines[li];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, li);
+    const litryn_line_compose_line *l = &l_at;
     if (b->enabled && l->paragraph >= b->enabled_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -274,9 +275,9 @@ static litryn_result build(builder *b)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         /* A justified last or forced line (`full-justify`) is spaced as a soft line is. */
+        const litryn_line_compose_line line = litryn_line_compose_line_at(&b->composed, li);
         bool eligible =
-            (b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP || spaced.justified) &&
-            b->composed.lines[li].display_length;
+            (line.end == LITRYN_LINEFLOW_SOFT_WRAP || spaced.justified) && line.display_length;
         if (eligible)
         {
             if (e->residual != target - e->final_advance)
@@ -334,8 +335,8 @@ litryn_result litryn_tracking_line_totals(const litryn_tracking_request *q,
     litryn_tracking_line l = {.input_line = li};
     const litryn_justification_line spaced = litryn_justification_line_at(&b.spacing_reader, li);
     /* A justified last or forced line (`full-justify`) is spaced as a soft line is. */
-    if ((c->lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP || spaced.justified) &&
-        c->lines[li].display_length)
+    if ((litryn_line_compose_line_at(c, li).end == LITRYN_LINEFLOW_SOFT_WRAP || spaced.justified) &&
+        litryn_line_compose_line_at(c, li).display_length)
     {
         ++b.report.work.eligible_lines;
         if (q->policy)

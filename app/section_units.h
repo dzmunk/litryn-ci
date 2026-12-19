@@ -77,6 +77,8 @@ typedef struct litryn_section_group
 
 /* The piece kind of a held group (litryn_section_piece.kind). */
 #define LITRYN_SECTION_GROUP_PIECE 6u
+/* The piece kind of a run of snapshot units taken as one of the last sections' segments. */
+#define LITRYN_SECTION_RUN_PIECE 7u
 
 /* Consecutive directory entries of sections, with what they stand for: a publication's sections
  * are a list of segments, in order, and a stretch equal to one of the last publication's (the

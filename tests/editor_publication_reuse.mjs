@@ -129,6 +129,7 @@ const create = async (...options) => readerModule(await createModule(...options)
 function snapshotFacts(bytes) {
     const data = flatSnapshot(JSON.parse(sections(bytes).snapshot.toString()));
     delete data.planReuse;
+    delete data.shapeReuse;
     delete data.storyReuse;
     delete data.pageReuse;
     delete data.paragraphEdits;

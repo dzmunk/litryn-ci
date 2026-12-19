@@ -38,6 +38,7 @@ struct litryn_editor_session
     litryn_vector licensed;
     litryn_source_history *history;
     litryn_source_projection *projection;
+    litryn_stage_work *work; /* litryn_live_native_policy.work: the projection's counts. */
     unsigned char *bytes;
     size_t length;
     size_t source_limit;

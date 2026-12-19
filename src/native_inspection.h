@@ -3,6 +3,7 @@
 #include "litryn/allocator.h"
 #include "litryn/types.h"
 #include "page_box.h"
+#include "page_line_boxes.h"
 
 /* Detached rectangular inspection, never a caret or an editing authority.
  * Coordinates are signed Q31.32 inches; nondegenerate cells are half-open.
@@ -62,7 +63,10 @@ typedef struct litryn_inspection_descriptors
     size_t edit_target_count;
     const litryn_page_box *page_boxes;
     bool framed;
-    const litryn_line_box *line_boxes; /* Exactly lines entries when framed. */
+    /* When framed, the lines' boxes: `page_lines`, one per page, whose chunks the inspection holds
+     * (page_line_boxes.h), or else `line_boxes`, exactly lines entries, made into its own. */
+    const litryn_line_box *line_boxes;
+    const litryn_page_lines *page_lines;
 } litryn_inspection_descriptors;
 
 /* What an inspection holds and answers, without its records: regions and contributors are kept in
@@ -78,11 +82,15 @@ typedef struct litryn_inspection_view
     size_t edit_target_count;
     const litryn_page_box *page_boxes;
     bool framed;
-    const litryn_line_box *line_boxes;
+    /* Per page when framed: its lines, their boxes in a chunk the inspection holds (the display's
+     * where it made one, litryn_native_inspection_line_box). */
+    const litryn_page_lines *page_lines;
     size_t segment_count;
     /* The regions read and checked one by one when it was made; the others were in segments
      * proved by their extents (litryn_native_inspection_assemble). */
     size_t checked_regions;
+    /* The page entries its making's line box lookups read past (litryn_page_lines_find). */
+    size_t box_walks;
 } litryn_inspection_view;
 
 /* One page's regions and contributors, relative to that page (PUBLISHING
@@ -317,6 +325,10 @@ litryn_result litryn_native_inspection_prepare(litryn_native_inspection *);
 void litryn_native_inspection_destroy(litryn_native_inspection *);
 litryn_result litryn_native_inspection_get(const litryn_native_inspection *,
                                            litryn_inspection_view *, litryn_inspection_work *);
+/* The box of line `line` of a framed inspection. *page is a hint: the page read last, or any
+ * number; it is set to the line's page, so reading lines in order finds each in constant time. */
+litryn_result litryn_native_inspection_line_box(const litryn_native_inspection *, size_t line,
+                                                size_t *page, litryn_line_box *);
 /* Region i, contributor i (a component number) and segment k, as the view numbers them. */
 litryn_result litryn_native_inspection_region(const litryn_native_inspection *, size_t i,
                                               litryn_inspection_region *);

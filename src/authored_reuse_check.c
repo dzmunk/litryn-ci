@@ -235,8 +235,11 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
     litryn_u32 *right_to_left = NULL;
     litryn_authored_handle *left_stack = NULL;
     litryn_authored_handle *right_stack = NULL;
-    size_t count;
-    size_t map_bytes;
+    size_t count = 0; /* Live nodes, as many on each side. */
+    size_t left_count;
+    size_t right_count;
+    size_t left_bytes;
+    size_t right_bytes;
     size_t stack_bytes;
     size_t stack_count = 0;
     litryn_result status = LITRYN_OK;
@@ -245,10 +248,23 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out_equal = false;
-    count = litryn_authored_result_node_count(left);
-    if (count != litryn_authored_result_node_count(right) ||
+    left_count = litryn_authored_result_node_count(left);
+    right_count = litryn_authored_result_node_count(right);
+    size_t right_live = 0;
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(left, &h);)
+    {
+        ++count;
+    }
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(right, &h);)
+    {
+        ++right_live;
+    }
+    if (count != right_live ||
         litryn_authored_result_source_count(left) != litryn_authored_result_source_count(right) ||
-        !multiply_size(count, sizeof(*left_to_right), &map_bytes) ||
+        !multiply_size(left_count, sizeof(*left_to_right), &left_bytes) ||
+        !multiply_size(right_count, sizeof(*right_to_left), &right_bytes) ||
         !multiply_size(count, sizeof(*left_stack), &stack_bytes))
     {
         return LITRYN_OK;
@@ -269,10 +285,10 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
         return LITRYN_OK;
     }
     status =
-        litryn_allocate(left->allocator, map_bytes, alignof(litryn_u32), (void **)&left_to_right);
+        litryn_allocate(left->allocator, left_bytes, alignof(litryn_u32), (void **)&left_to_right);
     if (status == LITRYN_OK)
     {
-        status = litryn_allocate(left->allocator, map_bytes, alignof(litryn_u32),
+        status = litryn_allocate(left->allocator, right_bytes, alignof(litryn_u32),
                                  (void **)&right_to_left);
     }
     if (status == LITRYN_OK)
@@ -289,9 +305,12 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
     {
         goto done;
     }
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < left_count; ++i)
     {
         left_to_right[i] = LITRYN_AUTHORED_INDEX_NONE;
+    }
+    for (size_t i = 0; i < right_count; ++i)
+    {
         right_to_left[i] = LITRYN_AUTHORED_INDEX_NONE;
     }
     left_stack[0] = litryn_authored_result_root(left);
@@ -308,7 +327,7 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
                                          litryn_authored_handle_equal(bh, right->reuse->content);
         reuse_rope_cursor left_cursor = {0};
         reuse_rope_cursor right_cursor = {0};
-        if (ah.index >= count || bh.index >= count ||
+        if (ah.index >= left_count || bh.index >= right_count ||
             (left_to_right[ah.index] != LITRYN_AUTHORED_INDEX_NONE &&
              left_to_right[ah.index] != bh.index) ||
             (right_to_left[bh.index] != LITRYN_AUTHORED_INDEX_NONE &&
@@ -373,11 +392,11 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
             right_stack[stack_count++] = be.target;
         }
     }
-    for (size_t i = 0; i < count; ++i)
+    for (litryn_authored_handle ah = litryn_authored_handle_null();
+         litryn_authored_result_next_node(left, &ah);)
     {
         litryn_authored_node_info ai;
-        litryn_authored_handle ah = {(litryn_u32)i};
-        litryn_authored_handle bh = {left_to_right[i]};
+        litryn_authored_handle bh = {left_to_right[ah.index]};
         if (bh.index == LITRYN_AUTHORED_INDEX_NONE ||
             litryn_authored_result_node(left, ah, &ai) != LITRYN_OK)
         {
@@ -389,7 +408,8 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
             litryn_authored_reference br;
             if (litryn_authored_result_reference(left, ah, j, &ar) != LITRYN_OK ||
                 litryn_authored_result_reference(right, bh, j, &br) != LITRYN_OK ||
-                ar.kind != br.kind || left_to_right[ar.target.index] != br.target.index)
+                ar.kind != br.kind || ar.target.index >= left_count ||
+                left_to_right[ar.target.index] != br.target.index)
             {
                 goto done;
             }
@@ -399,8 +419,8 @@ litryn_result litryn_authored_reuse_result_equal(const litryn_authored_result *l
 done:
     litryn_deallocate(left->allocator, right_stack, stack_bytes, alignof(litryn_authored_handle));
     litryn_deallocate(left->allocator, left_stack, stack_bytes, alignof(litryn_authored_handle));
-    litryn_deallocate(left->allocator, right_to_left, map_bytes, alignof(litryn_u32));
-    litryn_deallocate(left->allocator, left_to_right, map_bytes, alignof(litryn_u32));
+    litryn_deallocate(left->allocator, right_to_left, right_bytes, alignof(litryn_u32));
+    litryn_deallocate(left->allocator, left_to_right, left_bytes, alignof(litryn_u32));
     return status;
 }
 
@@ -556,11 +576,16 @@ litryn_result litryn_authored_reuse_result_check(const litryn_authored_result *r
     if (result == NULL || result->reuse == NULL ||
         result->contract_version != LITRYN_AUTHORED_CONTRACT_VERSION ||
         result->backend != LITRYN_AUTHORED_BACKEND_REUSE_PROOF ||
-        !litryn_source_id_is_valid(result->reuse->source.id) || result->reuse->node_count < 2 ||
+        !litryn_source_id_is_valid(result->reuse->source.id) ||
+        (result->reuse->node_holes >= LITRYN_REUSE_COMPACT_FLOOR &&
+         result->reuse->node_holes > result->reuse->node_count / 2) ||
+        result->reuse->node_holes > result->reuse->node_count ||
+        result->reuse->node_count - result->reuse->node_holes < 2 ||
         result->reuse->node_count >= LITRYN_AUTHORED_INDEX_NONE ||
         result->reuse->forward_nodes.count != result->reuse->node_count ||
         result->reuse->forward_names.count != result->reuse->name_count ||
-        result->reuse->catalog_node_capacity < result->reuse->node_count ||
+        result->reuse->catalog_node_capacity <
+            result->reuse->node_count - result->reuse->node_holes ||
         result->reuse->catalog_name_capacity < result->reuse->name_count ||
         !multiply_size(result->reuse->node_count, sizeof(*parents), &parent_bytes))
     {
@@ -637,10 +662,12 @@ litryn_result litryn_authored_reuse_result_check(const litryn_authored_result *r
     {
         status = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    for (size_t i = 0; status == LITRYN_OK && i < reuse->node_count; ++i)
+    size_t live = 0;
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         status == LITRYN_OK && litryn_authored_result_next_node(result, &handle);)
     {
-        litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
+        ++live;
         status = litryn_authored_result_node(result, handle, &info);
         for (size_t j = 0; status == LITRYN_OK && j < info.child_count; ++j)
         {
@@ -696,12 +723,18 @@ litryn_result litryn_authored_reuse_result_check(const litryn_authored_result *r
             status = litryn_authored_result_issue(result, handle, j, &issue);
         }
     }
+    if (status == LITRYN_OK && live != reuse->node_count - reuse->node_holes)
+    {
+        status = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     if (status == LITRYN_OK)
     {
         for (size_t i = 0; i < reuse->node_count; ++i)
         {
-            if ((i == reuse->root.index && parents[i] != 0) ||
-                (i != reuse->root.index && parents[i] != 1))
+            const bool hole = pv_get(&reuse->forward_nodes, i) == 0;
+            if ((hole && (parents[i] != 0 || i == reuse->root.index)) ||
+                (!hole && i == reuse->root.index && parents[i] != 0) ||
+                (!hole && i != reuse->root.index && parents[i] != 1))
             {
                 status = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
@@ -818,11 +851,11 @@ litryn_authored_measurement litryn_authored_reuse_measure(const litryn_authored_
     {
         return measurement;
     }
-    measurement.nodes = result->reuse->node_count;
+    measurement.nodes = result->reuse->node_count - result->reuse->node_holes;
     measurement.names = result->reuse->name_count;
-    for (size_t i = 0; i < result->reuse->node_count; ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &handle);)
     {
-        litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(result, handle, &info) != LITRYN_OK)
         {
@@ -915,7 +948,7 @@ litryn_authored_reuse_get_storage_state(const litryn_authored_result *result,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     reuse = result->reuse;
-    if (reuse->catalog_node_capacity < reuse->node_count ||
+    if (reuse->catalog_node_capacity < reuse->node_count - reuse->node_holes ||
         reuse->catalog_name_capacity < reuse->name_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -927,8 +960,9 @@ litryn_authored_reuse_get_storage_state(const litryn_authored_result *result,
     out_state->shared_sequence_nodes = shared_sequence_node_count(reuse->root_children);
     out_state->catalog_entries = reuse->live_pages;
     out_state->semantic_pages = reuse->live_pages;
-    out_state->live_node_slots = reuse->node_count;
-    out_state->unused_node_slots = reuse->catalog_node_capacity - reuse->node_count;
+    out_state->live_node_slots = reuse->node_count - reuse->node_holes;
+    out_state->node_holes = reuse->node_holes;
+    out_state->unused_node_slots = reuse->catalog_node_capacity - out_state->live_node_slots;
     out_state->live_name_slots = reuse->name_count;
     out_state->unused_name_slots = reuse->catalog_name_capacity - reuse->name_count;
     out_state->domain_live_bytes = reuse->domain->live_bytes;

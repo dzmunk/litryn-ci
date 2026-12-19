@@ -151,7 +151,8 @@ static bool same_identity(const litryn_line_compose_run *a, const litryn_line_co
 static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry_strut strut,
                           litryn_layout_unit *cursor, litryn_line_geometry_line *measured)
 {
-    const litryn_line_compose_line *in = &b->composed.lines[li];
+    const litryn_line_compose_line in_at = litryn_line_compose_line_at(&b->composed, li);
+    const litryn_line_compose_line *in = &in_at;
     const litryn_margin_protrusion_line hv =
         b->chunk ? litryn_margin_protrusion_line_at(&b->protrusion, li)
                  : (litryn_margin_protrusion_line){0};
@@ -353,9 +354,11 @@ static bool protrusion_carried(const builder *b, size_t first, size_t count)
  * first run that is not a drop cap's. */
 static size_t first_measurement(const builder *b, size_t first, size_t end)
 {
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t li = first; li < end; ++li)
     {
-        const litryn_line_compose_line *l = &b->composed.lines[li];
+        const litryn_line_compose_line l_at = litryn_line_compose_read_line(&lines, li);
+        const litryn_line_compose_line *l = &l_at;
         for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
         {
             const litryn_line_compose_run_ref r = litryn_line_compose_run_at(&b->composed, ri);
@@ -464,7 +467,8 @@ static litryn_result build(builder *b)
     size_t lines = 0;
     for (size_t pi = 0; pi < b->composed.paragraph_count; ++pi)
     {
-        const litryn_lineflow_paragraph *p = &b->composed.paragraphs[pi];
+        const litryn_lineflow_paragraph p_at = litryn_line_compose_paragraph_at(&b->composed, pi);
+        const litryn_lineflow_paragraph *p = &p_at;
         if (p->input_paragraph >= b->typesetting.paragraph_count || p->first_line != lines ||
             p->first_line > b->composed.line_count ||
             p->line_count > b->composed.line_count - p->first_line)
@@ -767,7 +771,7 @@ litryn_result litryn_line_geometry_measure(const litryn_line_geometry_measure_re
                                            litryn_line_geometry_measurement *out)
 {
     if (!q || !out || !q->composition || !q->font_metrics || !q->composition->linebreak ||
-        q->line >= q->composition->line_count || !q->composition->lines)
+        q->line >= q->composition->line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -788,8 +792,8 @@ litryn_result litryn_line_geometry_measure(const litryn_line_geometry_measure_re
         .composed = *q->composition,
         .report = {.paragraph = SIZE_MAX, .line = SIZE_MAX, .measurement_fragment = SIZE_MAX}};
     litryn_layout_unit cursor = 0;
-    TRY(line(&b, q->composition->lines[q->line].paragraph, q->line, q->strut, &cursor,
-             &result.line));
+    TRY(line(&b, litryn_line_compose_line_at(q->composition, q->line).paragraph, q->line, q->strut,
+             &cursor, &result.line));
     result.outcome = b.report.outcome;
     result.work = b.report.work;
     result.invalid_fragment = b.report.measurement_fragment;

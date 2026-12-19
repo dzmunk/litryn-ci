@@ -1,6 +1,7 @@
 #ifndef LITRYN_NATIVE_EDIT_H
 #define LITRYN_NATIVE_EDIT_H
 #include "native_inspection.h"
+#include "page_line_boxes.h"
 
 /* Read-only native caret geometry. No source positions, font tokens or authority.
  * Text stops 2*cell and 2*cell+1 are its visual left/right edges (litryn_native_edit_has_stop
@@ -116,11 +117,21 @@ typedef struct litryn_native_edit_descriptors
     size_t count;
     const litryn_page_box *page_boxes;
     bool framed;
-    const litryn_line_box *line_boxes; /* Exactly lines entries when framed. */
+    /* When framed, the lines' boxes: `page_lines`, one per page, whose chunks the index holds
+     * (page_line_boxes.h), or else `line_boxes`, exactly lines entries, made into its own. */
+    const litryn_line_box *line_boxes;
     /* Per cell, its bend where it is bent (litryn_native_edit_cell.bent), unread elsewhere; NULL
      * when no cell is bent. Copied into the chunks. */
     const litryn_native_edit_bend *bends;
+    const litryn_page_lines *page_lines;
 } litryn_native_edit_descriptors;
+
+/* Where an index assembled from segments (litryn_native_edit_assemble, _assemble_pages) gets the
+ * page chunks it makes of its descriptors' line_boxes: from `chunks` when valid. */
+typedef struct litryn_native_edit_pages_from
+{
+    litryn_allocator chunks;
+} litryn_native_edit_pages_from;
 
 /* What an editing index holds, without its cells: they are kept in page chunks
  * (litryn_native_edit_segment) and read through litryn_native_edit_read_cell, a segment or a
@@ -132,7 +143,10 @@ typedef struct litryn_native_edit_view
     size_t count;
     const litryn_page_box *page_boxes;
     bool framed;
-    const litryn_line_box *line_boxes; /* Exactly lines entries when framed. */
+    /* Per page when framed: its lines, their boxes in a chunk the index holds (the descriptors'
+     * page_lines' where they gave them), equal to another index's page's only where the two
+     * pages hold the same boxes but for their bases. */
+    const litryn_page_lines *page_lines;
     size_t segment_count;
     size_t bent; /* Its turned cells (litryn_native_edit_cell.bent). */
     /* Its blank-paragraph and hard-line cells, and its vacant gaps, counted as it is built. */
@@ -140,6 +154,8 @@ typedef struct litryn_native_edit_view
     /* The cells read and checked one by one when it was made; the others were in segments
      * proved by their extents (litryn_native_edit_assemble_pages). */
     size_t checked_cells;
+    /* The page entries its making's line box lookups read past (litryn_page_lines_find). */
+    size_t box_walks;
 } litryn_native_edit_view;
 
 /* A run of consecutive cells on one page, relative to that page (PUBLISHING
@@ -346,6 +362,7 @@ size_t litryn_native_edit_construction(const litryn_native_edit *);
 litryn_result litryn_native_edit_assemble(litryn_allocator, const litryn_native_edit_descriptors *,
                                           size_t cell_capacity, const litryn_native_edit_segment *,
                                           size_t segment_count, bool proved,
+                                          const litryn_native_edit_pages_from *,
                                           litryn_native_edit_limits, litryn_native_edit **);
 /* An index assembled from page chunks without the cells beside them, for a host that needs
  * neither movement nor points (both limits set). descriptors.cells is unused; count is every
@@ -358,12 +375,10 @@ litryn_result litryn_native_edit_assemble(litryn_allocator, const litryn_native_
  * checked like any. If only whole segments are out of order, one permutation may serve
  * both target and range queries after checking the new seams. Otherwise out-of-order cells
  * are read whole and assembled as by assemble. The index holds its own reference on each chunk. */
-litryn_result litryn_native_edit_assemble_pages(litryn_allocator,
-                                                const litryn_native_edit_descriptors *,
-                                                const litryn_native_edit_segment *,
-                                                const litryn_native_edit *const *sources,
-                                                const size_t *from, size_t segment_count,
-                                                litryn_native_edit_limits, litryn_native_edit **);
+litryn_result litryn_native_edit_assemble_pages(
+    litryn_allocator, const litryn_native_edit_descriptors *, const litryn_native_edit_segment *,
+    const litryn_native_edit *const *sources, const size_t *from, size_t segment_count,
+    const litryn_native_edit_pages_from *, litryn_native_edit_limits, litryn_native_edit **);
 
 /* Cells [first, end) of segment g as a segment of their own: the same chunk, bases and offsets,
  * its extent theirs (one read of each). A zeroed segment when the range is empty or past g. */
@@ -410,6 +425,16 @@ bool litryn_native_edit_chunk_matches(const litryn_native_edit_segment *g,
                                       const litryn_native_edit_cell *, size_t count,
                                       litryn_native_edit_segment *out);
 void litryn_native_edit_chunk_release(const litryn_native_edit_chunk *);
+
+/* A framed index holds each page's line boxes as a page chunk (page_line_boxes.h). A later
+ * index's page takes the chunk only when that page's cells are exactly this page's segments, each
+ * placed with its own bases, and its boxes these: two pages holding one page chunk hold the same
+ * cells and boxes but for their bases. */
+
+/* The box of line `line` of a framed index. *page is a hint: the page read last, or any number;
+ * it is set to the line's page, so reading lines in order finds each in constant time. */
+litryn_result litryn_native_edit_line_box(const litryn_native_edit *, size_t line, size_t *page,
+                                          litryn_line_box *);
 litryn_result litryn_native_edit_get(const litryn_native_edit *, litryn_native_edit_view *);
 /* Cell i and segment k, as the view numbers them. */
 litryn_result litryn_native_edit_read_cell(const litryn_native_edit *, size_t i,

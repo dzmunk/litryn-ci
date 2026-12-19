@@ -201,7 +201,7 @@ static litryn_result text_prepare(paint_stream *t, shade_text *x, size_t from, s
     {
         const litryn_text_display_view *d;
         const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
-        const litryn_text_display_page_records *r = &d->page_records[gl->page];
+        const litryn_text_display_page_records *r = litryn_text_display_records_at(d, gl->page);
         const size_t story = lines[l].owner.story;
         if (!x->readers[story])
         {
@@ -223,11 +223,11 @@ static litryn_result text_prepare(paint_stream *t, shade_text *x, size_t from, s
         }
         for (size_t k = 0; k < d->rule_count; ++k)
         {
-            if (d->rules[k].page == gl->page && d->rules[k].line == lines[l].owner.local)
+            if (litryn_text_display_rule_at(d, k).page == gl->page &&
+                litryn_text_display_rule_at(d, k).line == lines[l].owner.local)
             {
                 size_t segments = 0;
-                TRY(litryn_text_svg_rule_segments(x->readers[lines[l].owner.story], &d->rules[k],
-                                                  &segments));
+                TRY(litryn_text_svg_rule_segments(x->readers[lines[l].owner.story], k, &segments));
                 REQUIRE(segments <= SIZE_MAX - *rules);
                 *rules += segments;
             }
@@ -281,7 +281,7 @@ static litryn_result text_items(paint_stream *t, shade_text *x, size_t l, const 
     const litryn_native_scene_line *lines = s->lines.data;
     const litryn_text_display_view *d;
     const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
-    const litryn_text_display_page_records *r = &d->page_records[gl->page];
+    const litryn_text_display_page_records *r = litryn_text_display_records_at(d, gl->page);
     for (size_t k = gl->first_glyph; k < gl->first_glyph + gl->glyph_count; ++k)
     {
         TRY(charge(s, 1));
@@ -322,14 +322,15 @@ static litryn_result text_items(paint_stream *t, shade_text *x, size_t l, const 
     }
     for (size_t k = 0; k < d->rule_count; ++k)
     {
-        if (d->rules[k].page != gl->page || d->rules[k].line != lines[l].owner.local)
+        if (litryn_text_display_rule_at(d, k).page != gl->page ||
+            litryn_text_display_rule_at(d, k).line != lines[l].owner.local)
         {
             continue;
         }
         /* Its box, or a bent rule's outline on a path, as the writers fill it; within its
          * reservation, so it never moves. */
         const size_t first = boxes->length;
-        TRY(litryn_text_svg_rule_outline(x->readers[lines[l].owner.story], &d->rules[k], boxes));
+        TRY(litryn_text_svg_rule_outline(x->readers[lines[l].owner.story], k, boxes));
         if (boxes->length == first)
         {
             continue; /* A bent rule's piece drawn with the first piece's outline. */
@@ -363,11 +364,11 @@ static litryn_result text_copies(paint_stream *t, shade_text *x, litryn_vector *
         const litryn_glyph_geometry_line gl_value = scene_line(s, l, &d), *gl = &gl_value;
         for (size_t k = 0; k < d->rule_count; ++k)
         {
-            if (d->rules[k].page == gl->page && d->rules[k].line == lines[l].owner.local)
+            if (litryn_text_display_rule_at(d, k).page == gl->page &&
+                litryn_text_display_rule_at(d, k).line == lines[l].owner.local)
             {
                 size_t segments = 0;
-                TRY(litryn_text_svg_rule_segments(x->readers[lines[l].owner.story], &d->rules[k],
-                                                  &segments));
+                TRY(litryn_text_svg_rule_segments(x->readers[lines[l].owner.story], k, &segments));
                 REQUIRE(segments <= SIZE_MAX - rules);
                 rules += segments;
             }

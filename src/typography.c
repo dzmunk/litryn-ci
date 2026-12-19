@@ -4608,37 +4608,6 @@ static litryn_result store_create(litryn_allocator allocator, bool distinct,
     return made != LITRYN_OK ? made : store_vectors(store, allocator);
 }
 
-litryn_result litryn_typography_store_rename(litryn_typography_store *store,
-                                             const litryn_typography_provenance *properties,
-                                             litryn_typography_rename_fn rename, void *user,
-                                             const litryn_typography_provenance **out)
-{
-    *out = properties;
-    if (!properties)
-    {
-        return LITRYN_OK;
-    }
-    /* Copied whole, padding too, so equal records stay equal bytes. */
-    litryn_typography_provenance renamed[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
-    memcpy(renamed, properties, sizeof(renamed));
-    bool any = false;
-    for (size_t i = 0; i < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++i)
-    {
-        litryn_authored_handle *named[] = {&renamed[i].supplier, &renamed[i].value,
-                                           &renamed[i].configuration, &renamed[i].style_binding,
-                                           &renamed[i].style_value};
-        for (size_t k = 0; k < sizeof(named) / sizeof(named[0]); ++k)
-        {
-            any |= litryn_authored_handle_is_valid(*named[k]) && rename(user, named[k]);
-        }
-    }
-    const void *interned = properties;
-    const litryn_result status =
-        any ? pool_intern(&store->records->properties, renamed, &interned) : LITRYN_OK;
-    *out = interned;
-    return status;
-}
-
 litryn_result litryn_typography_store_derive(const litryn_typography_store *base, size_t contexts,
                                              litryn_typography_store **out)
 {
@@ -4979,6 +4948,19 @@ litryn_typography_identity_take(litryn_allocator allocator, const litryn_typogra
     spare->store = s;
     s->identity = spare;
     return spare;
+}
+
+bool litryn_typography_identity_shares(const litryn_typography_identity *identity,
+                                       const litryn_typography_store *store)
+{
+    const litryn_typography_store *was = identity ? identity->store : NULL;
+    if (was == NULL || store == NULL)
+    {
+        return false;
+    }
+    return was == store ||
+           (was->records == store->records && was->text.length <= store->text.length &&
+            (!was->text.length || !memcmp(was->text.data, store->text.data, was->text.length)));
 }
 
 void litryn_typography_identity_drop(const litryn_typography_identity *identity)

@@ -86,10 +86,10 @@ static bool create(fixture *f, const char *expression, size_t unrelated, bool co
         litryn_authored_result_destroy(f->authored);
         f->authored = reusable;
     }
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &node);)
     {
         litryn_authored_node_info info;
-        const litryn_authored_handle node = {(litryn_u32)i};
         CHECK(litryn_authored_result_node(f->authored, node, &info) == LITRYN_OK);
         if (info.kind == LITRYN_AUTHORED_BINDING)
         {

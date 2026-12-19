@@ -429,7 +429,7 @@ litryn_result litryn_optimizer_evaluate_measure(builder *b, const candidate *c, 
                     for (size_t i = 0; i < e.count && i < 2; ++i)
                     {
                         e.facts[i] = v.lines[i];
-                        e.lines[i] = e.composed.view.lines[i];
+                        e.lines[i] = litryn_line_compose_line_at(&e.composed.view, i);
                         if (b->request->expansion_policy)
                         {
                             litryn_font_expansion_line x = {0};
@@ -1747,6 +1747,9 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         }
     }
     b->report.copied_paragraphs = composed.work.copied_paragraphs;
+    /* Paragraphs composed, and the map over every paragraph the composition took them by. */
+    b->report.counted.made += composed.work.paragraphs - composed.work.copied_paragraphs;
+    b->report.counted.walked += map ? b->breaks.paragraph_count : 0;
     if (composed.outcome != LITRYN_LINE_COMPOSE_READY)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_REPLAY_REFUSED;

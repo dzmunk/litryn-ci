@@ -111,13 +111,14 @@ typedef struct litryn_publication_compile_request
     size_t exact_prefix;            /* See litryn_native_publication_request.exact_prefix. */
     const size_t *exact_sources;    /* See litryn_native_publication_request.exact_sources. */
     size_t exact_source_count;
-    size_t exact_spans;               /* See litryn_text_display_request.exact_spans. */
-    size_t stop_passes;               /* See litryn_native_publication_request.stop_passes. */
-    bool paragraph_edits_full;        /* See litryn_live_native_policy.paragraph_edits_full. */
-    litryn_u64 authored_lineage;      /* See litryn_live_native_policy.authored_lineage. */
-    litryn_document_local_edit local; /* See litryn_native_publication_request.local. */
-    /* Optional: the first pass's pages at `local.since`, every other input of the publication
-     * since then the same. When `local` is an edit that moves no line of that pass, they are this
+    size_t exact_spans;            /* See litryn_text_display_request.exact_spans. */
+    size_t stop_passes;            /* See litryn_native_publication_request.stop_passes. */
+    bool paragraph_edits_full;     /* See litryn_live_native_policy.paragraph_edits_full. */
+    litryn_stage_work *work;       /* See litryn_live_native_policy.work. */
+    litryn_u64 authored_lineage;   /* See litryn_live_native_policy.authored_lineage. */
+    litryn_document_change change; /* See litryn_native_publication_request.change. */
+    /* Optional: the first pass's pages at `change.since`, every other input of the publication
+     * since then the same. When `change` is an edit that moves no line of that pass, they are this
      * revision's too and the compile begins with the second; else it composes both. */
     const litryn_publication_first_pages *first_pages;
     bool faces_kept;        /* See litryn_native_publication_request.faces_kept. */

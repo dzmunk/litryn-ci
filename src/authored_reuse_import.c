@@ -1786,18 +1786,18 @@ bool litryn_authored_reuse_eligible(const litryn_authored_result *result, size_t
     {
         return false;
     }
-    for (size_t i = 0; i < litryn_authored_result_node_count(result); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &handle);)
     {
         if (visited != NULL)
         {
             ++*visited;
         }
-        const litryn_authored_handle handle = {(litryn_u32)i};
         if (litryn_authored_result_node(result, handle, &info) != LITRYN_OK)
         {
             return false;
         }
-        if (i == shape.document.index || i == shape.content.index)
+        if (handle.index == shape.document.index || handle.index == shape.content.index)
         {
             if (info.issue_count != 0)
             {

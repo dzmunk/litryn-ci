@@ -786,12 +786,12 @@ static int compare_u32(const void *left, const void *right)
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
-litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse, bool names,
+litryn_result litryn_reuse_store_remap_names(litryn_authored_reuse_result *reuse,
                                              const reuse_ref *removed, size_t removed_count,
                                              const reuse_ref *added, size_t added_count,
                                              litryn_authored_reuse_measurement *measurement)
 {
-    const size_t old_count = names ? reuse->name_count : reuse->node_count;
+    const size_t old_count = reuse->name_count;
     size_t new_count;
     litryn_u32 *removed_handles = NULL;
     size_t bytes;
@@ -820,13 +820,12 @@ litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse
         reuse_view *view = catalog_get(reuse, ref_page(removed[i]));
         const litryn_u32 slot = ref_slot(removed[i]);
         litryn_u32 handle;
-        if (view == NULL ||
-            (names ? slot >= view->page->name_count : slot >= view->page->node_count))
+        if (view == NULL || slot >= view->page->name_count)
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        handle = names ? view->reverse_names[slot] : view->reverse_nodes[slot];
+        handle = view->reverse_names[slot];
         if (handle == LITRYN_AUTHORED_INDEX_NONE)
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -861,18 +860,18 @@ litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse
     }
     for (size_t i = 0; status == LITRYN_OK && i < removed_count; ++i)
     {
-        status = catalog_set_reverse(reuse, removed[i], names, LITRYN_AUTHORED_INDEX_NONE, false,
+        status = catalog_set_reverse(reuse, removed[i], true, LITRYN_AUTHORED_INDEX_NONE, false,
                                      measurement);
     }
     while (status == LITRYN_OK && hole_cursor < low_hole_count && added_index < added_count)
     {
         const litryn_u32 handle = removed_handles[hole_cursor++];
-        status = forward_set(reuse, names, handle, added[added_index],
+        status = forward_set(reuse, true, handle, added[added_index],
                              new_count > old_count ? new_count : old_count, measurement);
         if (status == LITRYN_OK)
         {
             status =
-                catalog_set_reverse(reuse, added[added_index], names, handle, true, measurement);
+                catalog_set_reverse(reuse, added[added_index], true, handle, true, measurement);
         }
         ++added_index;
     }
@@ -901,18 +900,17 @@ litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse
             break;
         }
         hole = removed_handles[hole_cursor++];
-        ref = names ? pv_get(&reuse->forward_names, candidate)
-                    : pv_get(&reuse->forward_nodes, candidate);
+        ref = pv_get(&reuse->forward_names, candidate);
         if (ref == 0)
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        status = forward_set(reuse, names, hole, ref, new_count > old_count ? new_count : old_count,
+        status = forward_set(reuse, true, hole, ref, new_count > old_count ? new_count : old_count,
                              measurement);
         if (status == LITRYN_OK)
         {
-            status = catalog_set_reverse(reuse, ref, names, hole, true, measurement);
+            status = catalog_set_reverse(reuse, ref, true, hole, true, measurement);
         }
     }
     {
@@ -924,11 +922,11 @@ litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse
                 status = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
             }
-            status = forward_set(reuse, names, (litryn_u32)handle, added[added_index], new_count,
+            status = forward_set(reuse, true, (litryn_u32)handle, added[added_index], new_count,
                                  measurement);
             if (status == LITRYN_OK)
             {
-                status = catalog_set_reverse(reuse, added[added_index], names, (litryn_u32)handle,
+                status = catalog_set_reverse(reuse, added[added_index], true, (litryn_u32)handle,
                                              true, measurement);
             }
             ++added_index;
@@ -941,18 +939,168 @@ litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse
     }
     if (status == LITRYN_OK)
     {
-        if (names)
-        {
-            reuse->name_count = new_count;
-            reuse->forward_names.count = new_count;
-        }
-        else
-        {
-            reuse->node_count = new_count;
-            reuse->forward_nodes.count = new_count;
-        }
+        reuse->name_count = new_count;
+        reuse->forward_names.count = new_count;
     }
     litryn_deallocate(reuse->domain->allocator, removed_handles, bytes, alignof(litryn_u32));
+    return status;
+}
+
+typedef struct removed_handle
+{
+    litryn_u32 handle;
+    bool given; /* To a made node standing for the removed one. */
+} removed_handle;
+
+static int compare_removed(const void *left, const void *right)
+{
+    const litryn_u32 a = ((const removed_handle *)left)->handle;
+    const litryn_u32 b = ((const removed_handle *)right)->handle;
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/* The handle a node ref has, LITRYN_AUTHORED_INDEX_NONE for one given none; false for no node. */
+static bool node_handle(const litryn_authored_reuse_result *reuse, reuse_ref ref, litryn_u32 *out)
+{
+    const reuse_view *view = catalog_get(reuse, ref_page(ref));
+    if (view == NULL || ref_slot(ref) >= view->page->node_count)
+    {
+        return false;
+    }
+    *out = view->reverse_nodes[ref_slot(ref)];
+    return true;
+}
+
+/* Node `ref` given `handle` in both directions; the forward map then counts `count` handles. */
+static litryn_result node_give(litryn_authored_reuse_result *reuse, litryn_u32 handle,
+                               reuse_ref ref, size_t count,
+                               litryn_authored_reuse_measurement *measurement)
+{
+    litryn_result status = forward_set(reuse, false, handle, ref, count, measurement);
+    return status == LITRYN_OK ? catalog_set_reverse(reuse, ref, false, handle, true, measurement)
+                               : status;
+}
+
+/* Every live node renumbered in handle order to [0, live count), leaving no hole. */
+static litryn_result compact(litryn_authored_reuse_result *reuse,
+                             litryn_authored_reuse_measurement *measurement)
+{
+    size_t next = 0;
+    litryn_result status = LITRYN_OK;
+    for (size_t h = 0; status == LITRYN_OK && h < reuse->node_count; ++h)
+    {
+        const reuse_ref ref = pv_get(&reuse->forward_nodes, h);
+        if (ref != 0 && h != next)
+        {
+            status = node_give(reuse, (litryn_u32)next, ref, reuse->node_count, measurement);
+        }
+        next += ref != 0;
+    }
+    if (status == LITRYN_OK)
+    {
+        reuse->node_count = next;
+        reuse->forward_nodes.count = next;
+        reuse->node_holes = 0;
+        if (measurement != NULL)
+        {
+            measurement->renumbered = true;
+        }
+    }
+    return status;
+}
+
+litryn_result litryn_reuse_store_remap_nodes(litryn_authored_reuse_result *reuse,
+                                             const reuse_ref *removed, size_t removed_count,
+                                             const reuse_ref *added, size_t added_count,
+                                             const reuse_handle_pair *pairs, size_t pair_count,
+                                             litryn_authored_reuse_measurement *measurement)
+{
+    removed_handle *handles = NULL; /* The removed handles ascending. */
+    size_t bytes = 0;
+    size_t count = reuse->node_count;
+    size_t holes = 0;
+    litryn_result status = LITRYN_OK;
+    if (removed_count > count || !multiply_size(removed_count, sizeof(*handles), &bytes))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    if (removed_count != 0)
+    {
+        status = litryn_allocate(reuse->domain->allocator, bytes, alignof(removed_handle),
+                                 (void **)&handles);
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < removed_count; ++i)
+    {
+        handles[i].given = false;
+        status = node_handle(reuse, removed[i], &handles[i].handle) &&
+                         handles[i].handle != LITRYN_AUTHORED_INDEX_NONE
+                     ? LITRYN_OK
+                     : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (status == LITRYN_OK && removed_count != 0)
+    {
+        qsort(handles, removed_count, sizeof(*handles), compare_removed);
+        for (size_t i = 1; status == LITRYN_OK && i < removed_count; ++i)
+        {
+            status = handles[i - 1].handle == handles[i].handle ? LITRYN_ERROR_INVALID_ARGUMENT
+                                                                : LITRYN_OK;
+        }
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < removed_count; ++i)
+    {
+        status = catalog_set_reverse(reuse, removed[i], false, LITRYN_AUTHORED_INDEX_NONE, false,
+                                     measurement);
+    }
+    /* Each pair takes a removed handle not yet given, for a made node given none. */
+    for (size_t i = 0; status == LITRYN_OK && i < pair_count; ++i)
+    {
+        const removed_handle key = {.handle = pairs[i].handle};
+        removed_handle *at = removed_count == 0 ? NULL
+                                                : bsearch(&key, handles, removed_count,
+                                                          sizeof(*handles), compare_removed);
+        litryn_u32 had;
+        status = at && !at->given && node_handle(reuse, pairs[i].made, &had) &&
+                         had == LITRYN_AUTHORED_INDEX_NONE
+                     ? node_give(reuse, pairs[i].handle, pairs[i].made, count, measurement)
+                     : LITRYN_ERROR_INVALID_ARGUMENT;
+        if (status == LITRYN_OK)
+        {
+            at->given = true;
+        }
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < removed_count; ++i)
+    {
+        if (!handles[i].given)
+        {
+            status = forward_set(reuse, false, handles[i].handle, 0, count, measurement);
+            ++holes;
+        }
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < added_count; ++i)
+    {
+        litryn_u32 had;
+        if (!node_handle(reuse, added[i], &had))
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        else if (had == LITRYN_AUTHORED_INDEX_NONE)
+        {
+            status = count + 1 >= LITRYN_AUTHORED_INDEX_NONE
+                         ? LITRYN_ERROR_OVERFLOW
+                         : node_give(reuse, (litryn_u32)count, added[i], count + 1, measurement);
+            count += status == LITRYN_OK;
+        }
+    }
+    litryn_deallocate(reuse->domain->allocator, handles, bytes, alignof(removed_handle));
+    if (status == LITRYN_OK)
+    {
+        reuse->node_count = count;
+        reuse->node_holes += holes;
+        if (reuse->node_holes >= LITRYN_REUSE_COMPACT_FLOOR && reuse->node_holes > count / 2)
+        {
+            status = compact(reuse, measurement);
+        }
+    }
     return status;
 }
 
@@ -1262,6 +1410,7 @@ litryn_result litryn_reuse_store_clone(const litryn_authored_result *old_result,
     }
     reuse->source = old->source;
     reuse->node_count = old->node_count;
+    reuse->node_holes = old->node_holes;
     reuse->name_count = old->name_count;
     reuse->root = old->root;
     reuse->content = old->content;

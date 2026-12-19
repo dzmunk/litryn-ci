@@ -475,7 +475,8 @@ static litryn_result suppress(builder *b, const litryn_line_compose_line *input,
 static bool start_aligned(const builder *b, size_t line)
 {
     return b->request->paragraph_count
-               ? b->request->paragraph_start_aligned[b->input.lines[line].paragraph]
+               ? b->request->paragraph_start_aligned[litryn_line_compose_line_at(&b->input, line)
+                                                         .paragraph]
                : b->request->start_aligned;
 }
 
@@ -484,7 +485,8 @@ static bool start_aligned(const builder *b, size_t line)
  * aligned. */
 static bool line_justified(const builder *b, size_t line)
 {
-    const litryn_line_compose_line *l = &b->input.lines[line];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->input, line);
+    const litryn_line_compose_line *l = &l_at;
     if (start_aligned(b, line) || !l->display_length)
     {
         return false;
@@ -528,12 +530,16 @@ static litryn_result capacities(builder *b, litryn_justification_line *line)
         {
             litryn_spacing_policy_request q = {
                 .linebreak = b->input.linebreak,
-                .paragraph = b->input.lines[line->input_line].paragraph,
-                .line_start = b->input.lines[line->input_line].logical_start,
-                .line_end = b->input.lines[line->input_line].consumed_boundary,
-                .cluster = o->cluster - litryn_line_compose_run_at(
-                                            &b->input, b->input.lines[line->input_line].first_run)
-                                            .first_cluster,
+                .paragraph = litryn_line_compose_line_at(&b->input, line->input_line).paragraph,
+                .line_start =
+                    litryn_line_compose_line_at(&b->input, line->input_line).logical_start,
+                .line_end =
+                    litryn_line_compose_line_at(&b->input, line->input_line).consumed_boundary,
+                .cluster = o->cluster -
+                           litryn_line_compose_run_at(
+                               &b->input,
+                               litryn_line_compose_line_at(&b->input, line->input_line).first_run)
+                               .first_cluster,
                 .space = o->space,
                 .origin = o->origin,
                 .logical_start = c->logical_start,
@@ -655,7 +661,8 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
 {
     if (!b->request->fitting ||
         (b->request->paragraph_count &&
-         !b->request->paragraph_fitting[b->input.lines[line->input_line].paragraph]))
+         !b->request->paragraph_fitting[litryn_line_compose_line_at(&b->input, line->input_line)
+                                            .paragraph]))
     {
         return LITRYN_OK;
     }
@@ -708,7 +715,9 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
         b->report.line = line->input_line;
         return LITRYN_OK;
     }
-    const litryn_line_compose_line *input = &b->input.lines[line->input_line];
+    const litryn_line_compose_line input_at =
+        litryn_line_compose_line_at(&b->input, line->input_line);
+    const litryn_line_compose_line *input = &input_at;
     if (input->paragraph >= b->text.paragraph_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -736,9 +745,11 @@ static void paragraph_firsts(const builder *b, size_t first, size_t end, size_t 
                              size_t *fragment)
 {
     *cluster = *fragment = SIZE_MAX;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->input);
     for (size_t li = first; li < end; ++li)
     {
-        const litryn_line_compose_line *l = &b->input.lines[li];
+        const litryn_line_compose_line l_at = litryn_line_compose_read_line(&lines, li);
+        const litryn_line_compose_line *l = &l_at;
         if (l->run_count)
         {
             const litryn_line_compose_run_ref r =
@@ -792,7 +803,7 @@ unsigned char litryn_justification_flags(const litryn_justification_request *q, 
 /* Moves the merge with the scalar table (discover) to the first one line `li` may hold. */
 static void seek_scalar(builder *b, size_t li)
 {
-    const size_t byte = b->input.lines[li].logical_start;
+    const size_t byte = litryn_line_compose_line_at(&b->input, li).logical_start;
     size_t hi = b->text.scalar_count;
     while (b->scalar < hi)
     {
@@ -827,11 +838,13 @@ static litryn_result build(builder *b)
     size_t opportunities = 0;
     size_t adjustments = 0;
     bool passed = false; /* Kept paragraphs, whose scalars the merge has not read. */
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->input);
     for (size_t li = 0; li < b->input.line_count;)
     {
-        const size_t paragraph = b->input.lines[li].paragraph;
+        const size_t paragraph = litryn_line_compose_read_paragraph(&lines, li);
         size_t end = li + 1;
-        while (end < b->input.line_count && b->input.lines[end].paragraph == paragraph)
+        while (end < b->input.line_count &&
+               litryn_line_compose_read_paragraph(&lines, end) == paragraph)
         {
             ++end;
         }
@@ -914,10 +927,13 @@ static litryn_result build(builder *b)
 static litryn_result line_body(builder *b, size_t li)
 {
     {
-        const litryn_line_compose_line *input = &b->input.lines[li];
-        b->line_in_paragraph = !li ? b->request->first_line_in_paragraph
-                               : input[-1].paragraph == input->paragraph ? b->line_in_paragraph + 1
-                                                                         : 0;
+        const litryn_line_compose_line input_at = litryn_line_compose_line_at(&b->input, li);
+        const litryn_line_compose_line *input = &input_at;
+        b->line_in_paragraph =
+            !li ? b->request->first_line_in_paragraph
+            : litryn_line_compose_line_at(&b->input, li - 1).paragraph == input->paragraph
+                ? b->line_in_paragraph + 1
+                : 0;
         litryn_justification_line line = {.input_line = li,
                                           .natural_advance = input->natural_advance,
                                           .effective_natural_advance = input->natural_advance,
@@ -1016,7 +1032,8 @@ static litryn_result segment_fresh(builder *b)
     size_t n = 0;
     for (size_t li = 0; li < c->line_count; ++li)
     {
-        n += !li || c->lines[li].paragraph != c->lines[li - 1].paragraph;
+        n += !li || litryn_line_compose_line_at(c, li).paragraph !=
+                        litryn_line_compose_line_at(c, li - 1).paragraph;
     }
     const litryn_justification_chunk *chunk = NULL;
     const litryn_vector *lv = &r->lines;
@@ -1027,7 +1044,8 @@ static litryn_result segment_fresh(builder *b)
     for (size_t li = 0; s == LITRYN_OK && li < c->line_count;)
     {
         size_t end = li + 1;
-        while (end < c->line_count && c->lines[end].paragraph == c->lines[li].paragraph)
+        while (end < c->line_count && litryn_line_compose_line_at(c, end).paragraph ==
+                                          litryn_line_compose_line_at(c, li).paragraph)
         {
             ++end;
         }
@@ -1210,9 +1228,10 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(view);
     for (size_t i = 0; request->paragraph_count && i < view->line_count; ++i)
     {
-        if (view->lines[i].paragraph >= request->paragraph_count)
+        if (litryn_line_compose_read_paragraph(&lines, i) >= request->paragraph_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }

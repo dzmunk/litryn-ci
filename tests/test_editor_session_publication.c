@@ -920,19 +920,26 @@ static bool selected_story_journal(void)
     CHECK(litryn_editor_session_prepare_story(session, 6, "a", &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
           story_caret(session, &old) && old.revision == 6);
-    CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
-    const size_t before = memory.attempts;
     CHECK(litryn_editor_session_prepare_story(session, 6, "a", &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-    const size_t sites = memory.attempts - before;
     CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
     const size_t live = memory.live_count;
-    for (size_t fail = 1; fail <= sites; ++fail)
+    /* Each allocation of a repeated preparation refused in turn, until one makes fewer than the
+     * one refused (a failed preparation's stores may keep work that later ones need not repeat). */
+    size_t sites = 0;
+    for (size_t fail = 1;; ++fail)
     {
-        memory.fail_on_attempt = memory.attempts + fail;
-        CHECK(litryn_editor_session_prepare_story(session, 6, "a", &report) == LITRYN_OK &&
-              (report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK));
+        const size_t start = memory.attempts;
+        memory.fail_on_attempt = start + fail;
+        CHECK(litryn_editor_session_prepare_story(session, 6, "a", &report) == LITRYN_OK);
         memory.fail_on_attempt = 0;
+        if (memory.attempts - start < fail)
+        {
+            CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK && fail > 1);
+            sites = fail - 1;
+            break;
+        }
+        CHECK(report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK);
         CHECK(litryn_editor_session_snapshot(session, &retained) == LITRYN_OK &&
               retained.view == current.view && retained.interaction == current.interaction &&
               retained.publication == current.publication && memory.live_count == live &&
@@ -941,6 +948,7 @@ static bool selected_story_journal(void)
               litryn_editor_session_history(session).cursor == 1 &&
               litryn_editor_session_state(session).revision == 6);
     }
+    CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare_story(session, 6, "b", &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
           story_caret(session, &old));
@@ -1559,19 +1567,27 @@ static bool publication_journal(void)
     CHECK(litryn_editor_session_reveal(session, &command, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK && receipt.has_selection);
     /* Repeated complete prepare is history-neutral and allocations cannot replace last-good on
-     * failure. */
-    const size_t before = memory.attempts;
+     * failure: each of its allocations refused in turn, until one prepare makes fewer than the
+     * one refused (a failed prepare's stores may keep work that later prepares then need not
+     * repeat, so the count is the prepare's own). */
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.status == LITRYN_OK);
-    const size_t sites = memory.attempts - before;
     CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
     const size_t live = memory.live_count;
-    for (size_t i = 1; i <= sites; ++i)
+    size_t sites = 0;
+    for (size_t i = 1;; ++i)
     {
-        memory.fail_on_attempt = memory.attempts + i;
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.status != LITRYN_OK);
+        const size_t start = memory.attempts;
+        memory.fail_on_attempt = start + i;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
         memory.fail_on_attempt = 0;
+        if (memory.attempts - start < i)
+        {
+            CHECK(report.status == LITRYN_OK && i > 1);
+            sites = i - 1;
+            break;
+        }
+        CHECK(report.status != LITRYN_OK);
         CHECK(litryn_editor_session_snapshot(session, &retained) == LITRYN_OK &&
               retained.html == current.html && retained.interaction == current.interaction &&
               retained.publication == current.publication && memory.live_count == live &&
@@ -1579,6 +1595,7 @@ static bool publication_journal(void)
               litryn_editor_session_history(session).steps == 2 &&
               litryn_editor_session_history(session).cursor == 1);
     }
+    CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
     /* Maths in a script too deep for its lengths to be exact (3201), a layout problem with no
      * stand-in, refuses the whole publication. */
     static const char refusing[] =

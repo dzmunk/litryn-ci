@@ -749,14 +749,13 @@ litryn_result litryn_text_svg_outlines_open(litryn_allocator, const litryn_text_
 void litryn_text_svg_outlines_close(litryn_text_svg_outlines *);
 litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *, litryn_u64 face,
                                             litryn_u32 glyph, litryn_vector *out);
-/* The outline the writers fill for a rule of the view the outlines were opened with (which must
- * outlive them), appended to `out` (litryn_path_segment) closed: its box (five segments), or for
- * the first piece of a bent rule (litryn_text_rule.bent) the outline of the pieces it joins,
+/* The outline the writers fill for rule `rule` of the view the outlines were opened with (which
+ * must outlive them), appended to `out` (litryn_path_segment) closed: its box (five segments), or
+ * for the first piece of a bent rule (litryn_text_rule.bent) the outline of the pieces it joins,
  * nothing for a piece that continues one; `litryn_text_svg_rule_segments` counts them. */
-litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *, const litryn_text_rule *,
+litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *, size_t rule,
                                            litryn_vector *out);
-litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *, const litryn_text_rule *,
-                                            size_t *count);
+litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *, size_t rule, size_t *count);
 /* The least and greatest u of a Bezier segment's points (`p`, degree 1 to 3, degree + 1 (u, v)
  * pairs) whose v lies in [low, high], widened into *least and *most: its ends, where it crosses
  * either bound, and its turns in u, each where v is inside. A decoration skipping ink cuts across

@@ -1622,29 +1622,33 @@ litryn_result litryn_publish_text_next(const litryn_publishing_text_chunks *t, s
                                        size_t *at, bool *found);
 
 /* Walks every node a walk of every node reads, in handle order: c->graph_nodes when listed, else
- * every handle. */
+ * every node (litryn_authored_result_next_node). */
 typedef struct graph_node_walk
 {
-    size_t at, count;
+    size_t at;
+    litryn_authored_handle node;
 } graph_node_walk;
 
 static inline graph_node_walk graph_nodes_begin(const collector *c)
 {
-    return (graph_node_walk){.count = c->nodes_listed
-                                          ? c->graph_nodes.length
-                                          : litryn_authored_result_node_count(c->authored)};
+    (void)c;
+    return (graph_node_walk){.node = litryn_authored_handle_null()};
 }
 
 static inline bool graph_nodes_next(const collector *c, graph_node_walk *w,
                                     litryn_authored_handle *out)
 {
-    if (w->at >= w->count)
+    if (!c->nodes_listed)
+    {
+        const bool more = litryn_authored_result_next_node(c->authored, &w->node);
+        *out = w->node;
+        return more;
+    }
+    if (w->at >= c->graph_nodes.length)
     {
         return false;
     }
-    *out = c->nodes_listed ? ((const litryn_authored_handle *)c->graph_nodes.data)[w->at]
-                           : (litryn_authored_handle){(litryn_u32)w->at};
-    ++w->at;
+    *out = ((const litryn_authored_handle *)c->graph_nodes.data)[w->at++];
     return true;
 }
 

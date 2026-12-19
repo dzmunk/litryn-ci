@@ -2,6 +2,7 @@
 #define LITRYN_EVALUATED_VIEW_H
 #include "command_binding.h"
 #include "content_realize.h"
+#include "stage_work.h"
 
 /* Detached inspection only. These IDs are not editable carets/source positions. */
 typedef struct litryn_evaluated_view litryn_evaluated_view;
@@ -179,6 +180,9 @@ typedef struct litryn_evaluated_report
     /* Its records taken from the request's last view but for the chunks its realization made
      * again. */
     bool taken;
+    /* Per chunk: those made, or taken from the last view's with their records copied and their
+     * identities compared. */
+    litryn_stage_count stage;
 } litryn_evaluated_report;
 
 /* Borrow everything only during creation. Own all exported records/bytes afterward, items and

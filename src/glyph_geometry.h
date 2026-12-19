@@ -1,6 +1,7 @@
 #ifndef LITRYN_GLYPH_GEOMETRY_H
 #define LITRYN_GLYPH_GEOMETRY_H
 #include "pagination.h"
+#include "stage_work.h"
 
 /* Private immutable page-local Q31.32-inch geometry: +x right, +y down.
  * No drawing, clipping, ink bounds, resource tokens or policy callbacks. */
@@ -241,6 +242,8 @@ typedef struct litryn_glyph_geometry_work
     size_t reused_pages, reused_lines;
     size_t taken_pages; /* Taken by the request's take, their lines not placed. */
     size_t peak_clusters_per_line, peak_glyphs_per_line;
+    /* Lines placed (made) and pages taken or reused (copied). */
+    litryn_stage_count counted;
 } litryn_glyph_geometry_work;
 typedef struct litryn_glyph_geometry_result litryn_glyph_geometry_result;
 

@@ -31,11 +31,8 @@ static bool html_publication(void)
     test_allocator_state state = {0};
     litryn_vector output;
     const unsigned char zeros[256] = {0};
-    const litryn_native_html_parts parts = {.packet = zeros,
-                                            .packet_length = sizeof(zeros),
-                                            .resource_namespace = 1,
-                                            .measure = 1,
-                                            .page_extent = 1};
+    const litryn_native_html_parts parts = {
+        .packet = zeros, .packet_length = sizeof(zeros), .resource_namespace = 1};
     const size_t before = state.attempts;
     CHECK(litryn_evaluated_native_html(test_allocator_make(&state), preview.view, source,
                                        source_length, &parts, 1000000, &output) == LITRYN_OK);

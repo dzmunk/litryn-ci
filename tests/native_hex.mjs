@@ -38,8 +38,8 @@ const story = (id, text) => ({
     items: [[0, 1, 0, 0]],
     contexts: [{ suppliers: [[0, 0, 0, 0]] }],
     components: [
-        [0, null, 0, 2, 0],
-        [1, 0, 0, 2, 1],
+        [0, 0],
+        [1, 1],
     ],
     calls: [{ route: [{ name: '61' }] }, { route: [{ name: '62' }] }],
     mappings: [
@@ -82,10 +82,10 @@ assert.deepEqual(local(flat.items), [
     [1, 1, 1, 0],
 ]);
 assert.deepEqual(local(flat.components), [
-    [0, null, 0, 2, 0],
-    [1, 0, 0, 2, 1],
-    [2, null, 2, 4, 0],
-    [3, 2, 2, 4, 1],
+    [0, 0],
+    [1, 1],
+    [2, 0],
+    [3, 1],
 ]);
 assert.deepEqual(local(flat.contexts[1].suppliers), [[0, 0, 0, 1]]);
 assert.deepEqual(local(flat.mappings[1]), {
@@ -131,8 +131,9 @@ for (const mutate of [
     (d) => (d.stories[1].mappings[0].component = 2),
     (d) => (d.stories[1].mappings[0].context = 1),
     (d) => (d.stories[1].mappings[0].referenceCall = 2),
-    (d) => (d.stories[1].components[1][1] = 1),
-    (d) => (d.stories[1].components[1][3] = 3),
+    (d) => (d.stories[1].components[1][0] = 2),
+    (d) => (d.stories[1].components[1][1] = null),
+    (d) => d.stories[1].components[1].push(0),
     (d) => (d.stories[1].contexts[0].suppliers[0][3] = 1),
     (d) => d.stories[1].paragraphs.push([...d.stories[1].paragraphs[0]]),
 ]) {
@@ -228,16 +229,20 @@ if (supplied || process.argv[2]) {
         136 +
         Number(packet.readBigUInt64LE(64)) * 64 +
         (packet.readBigUInt64LE(128) ? Number(packet.readBigUInt64LE(72)) * 56 : 0);
+    // The component tree is the packet's alone: each parent precedes its child, each preorder
+    // subtree [i, end) nests in its parent's, the snapshot holding calls and occurrences.
+    const n = BigInt(observed.components.length);
     for (let i = 0; i < observed.components.length; i++) {
         const parent = packet.readBigUInt64LE(componentsAt + i * 16),
             end = packet.readBigUInt64LE(componentsAt + i * 16 + 8);
-        assert.equal(
-            parent,
-            observed.components[i][1] === null
-                ? 18446744073709551615n
-                : BigInt(observed.components[i][1]),
-        );
-        assert.equal(end, BigInt(observed.components[i][3]));
+        assert(end > BigInt(i) && end <= n, 'Component subtree within the components');
+        if (parent !== 18446744073709551615n) {
+            assert(parent < BigInt(i), 'Component parent before its child');
+            assert(
+                end <= packet.readBigUInt64LE(componentsAt + Number(parent) * 16 + 8),
+                'Component subtree inside its parent',
+            );
+        }
     }
     assert(
         observed.stories.filter((s) => s.componentCount > 0).length >= 2,

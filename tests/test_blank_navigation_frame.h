@@ -74,7 +74,8 @@ static bool blank_navigation_frames(void)
               sem.text_length == plain.text_length);
         CHECK(d.inline_measure == r.inline_measure && d.mapping_count == r.mapping_count &&
               d.display_length == r.display_length);
-#define SAME(records, field) CHECK(d.records[i].field == r.records[i].field)
+#define SAME_PAGE(field) \
+    CHECK(litryn_text_display_page_at(&d, i).field == litryn_text_display_page_at(&r, i).field)
 #define SAME_LINE(field) \
     CHECK(litryn_text_display_line_at(&d, i).field == litryn_text_display_line_at(&r, i).field)
 #define SAME_CLUSTER(field) \
@@ -84,16 +85,16 @@ static bool blank_navigation_frames(void)
     CHECK(litryn_text_display_draw_at(&d, i).field == litryn_text_display_draw_at(&r, i).field)
         for (size_t i = 0; i < d.page_count; ++i)
         {
-            SAME(pages, input_page);
-            SAME(pages, first_line);
-            SAME(pages, line_count);
-            SAME(pages, first_cluster);
-            SAME(pages, cluster_count);
-            SAME(pages, first_glyph);
-            SAME(pages, glyph_count);
-            SAME(pages, block_extent);
-            SAME(pages, blank);
-            SAME(pages, overfull);
+            SAME_PAGE(input_page);
+            SAME_PAGE(first_line);
+            SAME_PAGE(line_count);
+            SAME_PAGE(first_cluster);
+            SAME_PAGE(cluster_count);
+            SAME_PAGE(first_glyph);
+            SAME_PAGE(glyph_count);
+            SAME_PAGE(block_extent);
+            SAME_PAGE(blank);
+            SAME_PAGE(overfull);
         }
         for (size_t i = 0; i < d.line_count; ++i)
         {
@@ -158,7 +159,7 @@ static bool blank_navigation_frames(void)
             CHECK(ds.materialized_size == rs.materialized_size &&
                   ds.units_per_em == rs.units_per_em);
         }
-#undef SAME
+#undef SAME_PAGE
 #undef SAME_LINE
 #undef SAME_CLUSTER
 #undef SAME_DRAW

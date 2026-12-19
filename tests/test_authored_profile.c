@@ -170,9 +170,9 @@ static bool active_child(const profile_fixture *fixture, size_t index, litryn_au
 static bool find_node_at(const profile_fixture *fixture, litryn_authored_kind kind, size_t start,
                          litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(fixture->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(fixture->authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         litryn_authored_origin origin;
         CHECK(litryn_authored_result_node(fixture->authored, node, &info) == LITRYN_OK);
@@ -812,9 +812,9 @@ static bool rejection_cases(void)
 static size_t count_core(const profile_fixture *fixture, litryn_authored_core_form core)
 {
     size_t count = 0;
-    for (size_t i = 0; i < litryn_authored_result_node_count(fixture->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(fixture->authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         litryn_authored_construct_info construct;
         if (litryn_authored_result_node(fixture->authored, node, &info) == LITRYN_OK &&

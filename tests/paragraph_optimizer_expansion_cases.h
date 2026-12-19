@@ -791,7 +791,8 @@ static bool expansion_l1(void)
     CHECK(optimize(&q, &r, &v));
     litryn_line_compose_view cv;
     CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);
-    CHECK(cv.lines[0].run_count == 2 && cv.runs[0].direction != cv.runs[1].direction);
+    CHECK(litryn_line_compose_line_at(&cv, 0).run_count == 2 &&
+          cv.runs[0].direction != cv.runs[1].direction);
     CHECK(cv.runs[0].shaping_direction == cv.runs[1].shaping_direction);
     litryn_font_expansion_view ev;
     CHECK(litryn_font_expansion_get(v.expansion, &ev) == LITRYN_OK);

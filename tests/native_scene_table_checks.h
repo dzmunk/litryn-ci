@@ -396,7 +396,8 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
         CHECK(top == in / 4);
         for (size_t r = 0; r < 3; ++r)
         {
-            const litryn_text_rule *a = &flat->rules[r], *b = &turned->rules[r];
+            const litryn_text_rule ra = litryn_text_display_rule_at(flat, r),
+                                   rb = litryn_text_display_rule_at(turned, r), *a = &ra, *b = &rb;
             CHECK(a->kind == b->kind && a->inline_start == b->inline_start &&
                   a->inline_end == b->inline_end && a->baseline == b->baseline && !a->axes[0] &&
                   !a->axes[1] && litryn_text_display_line_placed(turned, b->line)->turned &&

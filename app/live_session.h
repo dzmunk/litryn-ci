@@ -180,8 +180,9 @@ typedef struct litryn_live_state
     litryn_u64 epoch, revision, attempts, publications, edit_operations;
     size_t source_length, live_bytes, peak_bytes, canonical;
     /* Authored updates by the work they actually did: a spliced region, or lowering everything
-     * inside the update route. Neither counts the canonical rebuild above. */
-    size_t authored_spliced, authored_full_lowerings;
+     * inside the update route. Neither counts the canonical rebuild above. Of the spliced, those
+     * that compacted the node store (PUBLISHING "Node handles"). */
+    size_t authored_spliced, authored_full_lowerings, authored_compactions;
     /* Lua-valued calls its builds ran: a kept value is not run again. */
     litryn_u64 lua_runs;
     bool derived;
@@ -348,6 +349,8 @@ typedef enum litryn_live_derivation
 } litryn_live_derivation;
 
 litryn_live_derivation litryn_live_derivation_of(const litryn_live_session *session);
+/* Where its policy counts each stage's work (litryn_live_native_policy.work), or NULL. */
+litryn_stage_work *litryn_live_work(const litryn_live_session *session);
 /* The caller trusts the document's Lua (LANGUAGE §9 "Trust"): its graphs run the Lua-valued
  * calls in options; until then such a call is refused as needing trust. The grant is bound to the
  * digest of the Lua reached now (litryn_live_lua_digest): while the Lua reached has another

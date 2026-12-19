@@ -995,9 +995,9 @@ static bool authored_quantity_peers(void)
         fixture f;
         CHECK(n > 0 && create(&f, text, (size_t)n, 0));
         bool found = false;
-        for (size_t j = 0; j < litryn_authored_result_node_count(f.authored); ++j)
+        for (litryn_authored_handle node = litryn_authored_handle_null();
+             litryn_authored_result_next_node(f.authored, &node);)
         {
-            litryn_authored_handle node = {(litryn_u32)j};
             litryn_authored_node_info info;
             CHECK(litryn_authored_result_node(f.authored, node, &info) == LITRYN_OK);
             if (info.kind != LITRYN_AUTHORED_BINDING)

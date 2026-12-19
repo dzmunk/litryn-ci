@@ -35,29 +35,23 @@ typedef struct litryn_document_limits
     litryn_content_realize_limits flow;
 } litryn_document_limits;
 
-/* What the source edits since a revision did, stated by the authored update before any story is
- * evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since `since` up to
- * `revision` was a splice inside the text of root child `root_child`, and together they replaced
- * `was` consecutive body items of its text by the `count` items from `item` on. The root child and
- * its text are made anew; every other node keeps its handle but those `moved` names. `replaced`
+/* What the source edits since a revision did, as the authored update stated them before any story
+ * is evaluated (PUBLISHING "The paragraph-local edit"): when `stated`, every edit since `since` up
+ * to `revision` was a splice inside the text of root child `root_child`, together `splices`, in
+ * order and apart, at most LITRYN_CONTENT_SPLICES (none when no edit was made). The root child and
+ * its text are made anew with their handles, and every other node keeps its handle. `replaced`
  * lists the identities (1 + the handle, in the authored result of `since`) of every node the
- * replaced items held, themselves among them; with `paired` the made items stand node for node
- * for them, each with its handle (litryn_authored_update_measurement.body_paired).
- * `source` is the new less the old byte count. Every byte they changed is in [start, end) of
- * `revision`, which was [start, end - source) of `since`. `edited` is false when no edit was made.
- * The identities are borrowed while the statement is read. */
-typedef struct litryn_document_local_edit
+ * replaced items held, themselves among them. Borrowed while the change is read. */
+typedef struct litryn_document_change
 {
-    bool stated, edited, paired;
+    bool stated;
     litryn_u64 since, revision;
-    size_t root_child, item, count, was;
+    size_t root_child;
+    const litryn_content_splice *splices;
+    size_t splice_count;
     const litryn_u64 *replaced;
     size_t replaced_count;
-    const litryn_content_node_move *moved;
-    size_t moved_count;
-    size_t start, end;
-    litryn_i64 source;
-} litryn_document_local_edit;
+} litryn_document_change;
 
 typedef struct litryn_evaluated_view litryn_evaluated_view;
 
@@ -79,10 +73,10 @@ typedef struct litryn_document_request
     /* Optional: see litryn_content_realize_request. Chunks are made with text.chunks, else with
      * the evaluation's own allocator argument: either must outlive every view of the result. */
     litryn_text_reuse text;
-    /* Optional, with text.previous: the edits since the story's last evaluation, and the view
-     * made from it (of revision local.since), which the evaluation may take but for the edited
-     * item. Borrowed during the call. */
-    litryn_document_local_edit local;
+    /* Optional, with text.previous: the change since the story's last evaluation, and the view
+     * made from it (of revision change.since), which the evaluation may take but for the items
+     * the change replaced. Borrowed during the call. */
+    litryn_document_change change;
     const litryn_evaluated_view *last;
 } litryn_document_request;
 

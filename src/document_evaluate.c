@@ -2038,7 +2038,7 @@ static litryn_result whole_of(const litryn_authored_result *authored, litryn_aut
     return s;
 }
 
-/* A stated edit of items of the story's text (litryn_document_local_edit): the story's
+/* A stated change of items of the story's text (litryn_document_change): the story's
  * realization made by the driver from its last one (litryn_content_realize_driven), when the root
  * child the edits were in holds this story's text. Nothing before realization reads the text of a
  * story whose realization declares its chunks, which ran no call: the statement, the last view and
@@ -2046,13 +2046,14 @@ static litryn_result whole_of(const litryn_authored_result *authored, litryn_aut
 static litryn_result take_last(coordinator *c, bool *taken)
 {
     const litryn_document_request *r = c->request;
-    const litryn_document_local_edit *e = &r->local;
+    const litryn_document_change *e = &r->change;
     const litryn_authored_result *authored = r->document.authored;
     const litryn_authored_handle text = c->report.identity.story_content;
     litryn_evaluated_snapshot view;
     litryn_result s = litryn_evaluated_get(r->last, &view);
-    if (s != LITRYN_OK || !e->edited || e->revision != r->revision ||
-        view.identity.revision != e->since || !litryn_authored_handle_is_valid(text))
+    if (s != LITRYN_OK || !e->splice_count || e->splice_count > LITRYN_CONTENT_SPLICES ||
+        e->revision != r->revision || view.identity.revision != e->since ||
+        !litryn_authored_handle_is_valid(text))
     {
         return s;
     }
@@ -2094,17 +2095,10 @@ static litryn_result take_last(coordinator *c, bool *taken)
         .identity = r->identity,
         .source_length = r->source_length,
         .calls = r->limits.calls,
-        .item = e->item,
-        .count = e->count,
-        .was = e->was,
-        .paired = e->paired,
+        .splices = e->splices,
+        .splice_count = e->splice_count,
         .replaced = e->replaced,
         .replaced_count = e->replaced_count,
-        .moved = e->moved,
-        .moved_count = e->moved_count,
-        .source_difference = e->source,
-        .edited_start = e->start,
-        .edited_end = e->end,
         .reuse = r->text};
     if (s != LITRYN_OK || !flow_remaining(c, &q.limits))
     {
@@ -2201,7 +2195,7 @@ static litryn_result evaluate(coordinator *c)
     {
         return s;
     }
-    if (r->last && r->local.stated && r->document.publishing && r->text.locate && !c->pass)
+    if (r->last && r->change.stated && r->document.publishing && r->text.locate && !c->pass)
     {
         bool taken = false;
         s = take_last(c, &taken);

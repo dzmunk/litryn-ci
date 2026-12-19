@@ -332,7 +332,8 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
         size_t end = i + 1;
         /* A chunk can cover any of this story's lines here. Take it only for the
          * whole story on this page, even if another story paints between two frames. */
-        const litryn_glyph_geometry_page *part = &c0->display.pages[page];
+        const litryn_glyph_geometry_page held = litryn_text_display_page_at(&c0->display, page),
+                                         *part = &held;
         bool run = part->first_line == lines[i].owner.local;
         for (; end < line_count && lines[end].owner.story == story; ++end)
         {
@@ -500,6 +501,92 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
     return LITRYN_OK;
 }
 
+/* Releases page lines' references and their vector. */
+static void scene_page_lines_release(litryn_vector *pages)
+{
+    const litryn_page_lines *e = pages->data;
+    for (size_t i = 0; i < pages->length; ++i)
+    {
+        litryn_page_line_boxes_drop(e[i].chunk);
+    }
+    litryn_vector_destroy(pages);
+}
+
+/* Whether the scene's lines [i, end) are one story's whole page, in its order, its boxes the
+ * story display's page box chunk: then *e holds that chunk, its orders read after the story's. */
+static bool story_page(const child *children, const litryn_native_scene_line *lines, size_t i,
+                       size_t end, litryn_page_lines *e)
+{
+    const child *c = &children[lines[i].owner.story];
+    const size_t local = lines[i].owner.local;
+    const litryn_text_display_view *d = &c->display;
+    if (d->ranked_orders || local >= d->exact_lines)
+    {
+        return false;
+    }
+    const litryn_text_display_page_lines *at =
+        &d->page_lines[litryn_text_display_line_page(d, local)];
+    const litryn_page_line_boxes *chunk = at->chunk ? at->chunk->box_chunk : NULL;
+    if (!chunk || at->first_line != local || litryn_page_line_boxes_count(chunk) != end - i)
+    {
+        return false;
+    }
+    for (size_t k = i; k < end; ++k)
+    {
+        if (lines[k].owner.story != lines[i].owner.story || lines[k].owner.local != local + k - i)
+        {
+            return false;
+        }
+    }
+    *e = (litryn_page_lines){.chunk = chunk,
+                             .boxes = litryn_page_line_boxes_at(chunk),
+                             .first_line = i,
+                             .count = end - i,
+                             .order = at->order + c->reading};
+    litryn_page_line_boxes_hold(chunk);
+    return true;
+}
+
+/* Each scene page's lines' boxes, one reference each in `out`: a page whose lines are one story's
+ * page holds that story display's box chunk; any other page (several stories' lines) a chunk of
+ * its boxes made here. */
+static litryn_result scene_page_lines(litryn_native_scene *s, const child *children,
+                                      const litryn_native_scene_line *lines, size_t line_count,
+                                      const litryn_line_box *boxes, size_t page_count,
+                                      litryn_vector *out)
+{
+    TRY(litryn_vector_init(out, s->allocator, sizeof(litryn_page_lines),
+                           _Alignof(litryn_page_lines)));
+    litryn_result r = litryn_vector_reserve_exact(out, page_count ? page_count : 1);
+    litryn_page_lines *e = out->data;
+    size_t i = 0;
+    for (size_t p = 0; r == LITRYN_OK && p < page_count; ++p)
+    {
+        size_t end = i;
+        while (end < line_count && boxes[end].page == p)
+        {
+            ++end;
+        }
+        e[p] = (litryn_page_lines){.first_line = i};
+        out->length = p + 1;
+        if (end != i && !story_page(children, lines, i, end, &e[p]))
+        {
+            r = litryn_page_line_boxes_make(s->allocator, boxes + i, end - i, &e[p]);
+            e[p].first_line = i;
+        }
+        i = end;
+    }
+    if (r == LITRYN_OK && i != line_count)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r != LITRYN_OK)
+    {
+        scene_page_lines_release(out);
+    }
+    return r;
+}
+
 /* The scene's inspection and editing index from their descriptors; with parts, both are
  * assembled from page chunks (by_page). */
 static litryn_result indexes(litryn_native_scene *s,
@@ -545,9 +632,9 @@ static litryn_result indexes(litryn_native_scene *s,
     }
     if (parts)
     {
-        TRY(litryn_native_edit_assemble_pages(s->allocator, edit, parts->segments.data,
-                                              parts->sources.data, parts->from.data,
-                                              parts->segments.length, limit, &s->interaction));
+        TRY(litryn_native_edit_assemble_pages(
+            s->allocator, edit, parts->segments.data, parts->sources.data, parts->from.data,
+            parts->segments.length, NULL, limit, &s->interaction));
     }
     else
     {
@@ -763,15 +850,14 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         size_t boxed = SIZE_MAX;
         litryn_layout_unit box[4] = {0};
         litryn_text_display_reader lines_read = litryn_text_display_read(&c->display);
+        /* The story's indexes hold the display's page box chunks: its boxes are read once. */
         for (size_t k = 0; k < c->display.line_count; ++k)
         {
             TRY(charge(s, 1));
             const litryn_line_box line_box = litryn_text_display_read_box(&lines_read, k, false);
             const size_t frame = line_box.frame;
             REQUIRE(frame < model.frame_count && model.frames[frame].story == i &&
-                    model.frames[frame].page == line_box.page &&
-                    litryn_line_box_equal(c->inspection.line_boxes[k], c->edit.line_boxes[k]) &&
-                    litryn_line_box_equal(c->inspection.line_boxes[k], line_box));
+                    model.frames[frame].page == line_box.page);
             if (frame != boxed)
             {
                 TRY(frame_gradient_box(&model.frames[frame], box));
@@ -938,6 +1024,16 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         page_parts_destroy(&parts);
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_vector page_lines = {0};
+    {
+        const litryn_result made =
+            scene_page_lines(s, children, lines, line_count, boxes->data, page_count, &page_lines);
+        if (made != LITRYN_OK)
+        {
+            page_parts_destroy(&parts);
+            return made;
+        }
+    }
     const litryn_inspection_descriptors inspection = {.identity = s->identity,
                                                       .pages = page_count,
                                                       .lines = line_count,
@@ -952,29 +1048,33 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
                                                       .edit_target_count = target_count,
                                                       .page_boxes = pages->data,
                                                       .framed = true,
-                                                      .line_boxes = boxes->data};
+                                                      .page_lines = page_lines.data};
     litryn_native_edit_bend *bends = NULL;
     if (!paged)
     {
         const litryn_result b = scene_bends(s, 0, cell_count, &bends);
         if (b != LITRYN_OK)
         {
+            scene_page_lines_release(&page_lines);
             page_parts_destroy(&parts);
             return b;
         }
     }
-    const litryn_native_edit_descriptors edit = {.identity = s->identity,
-                                                 .targets = target_count,
-                                                 .pages = page_count,
-                                                 .lines = line_count,
-                                                 .clusters = cluster_count,
-                                                 .cells = paged ? NULL : cells->data,
-                                                 .count = cell_count,
-                                                 .page_boxes = pages->data,
-                                                 .framed = true,
-                                                 .line_boxes = boxes->data,
-                                                 .bends = bends};
+    const litryn_native_edit_descriptors edit = {
+        .identity = s->identity,
+        .targets = target_count,
+        .pages = page_count,
+        .lines = line_count,
+        .clusters = cluster_count,
+        .cells = paged ? NULL : cells->data,
+        .count = cell_count,
+        .page_boxes = pages->data,
+        .framed = true,
+        .bends = bends,
+        /* The inspection's chunks: one per page for both. */
+        .page_lines = page_lines.data};
     const litryn_result r = indexes(s, &inspection, &edit, paged ? &parts : NULL);
+    scene_page_lines_release(&page_lines);
     if (bends)
     {
         litryn_deallocate(s->allocator, bends, cell_count * sizeof(*bends),

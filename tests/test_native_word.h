@@ -130,7 +130,7 @@ static int word_scaling(void)
         litryn_page_box boxes_d[1024];
         test_page_boxes(boxes_d, (n + 31) / 32);
         const litryn_native_edit_descriptors d = {
-            identity, 1, (n + 31) / 32, n, n, cells.data, n, boxes_d, false, NULL, NULL};
+            identity, 1, (n + 31) / 32, n, n, cells.data, n, boxes_d, false, NULL, NULL, NULL};
         const litryn_native_edit_limits limits = {10000,   400000, 200000,   64000000,
                                                   2000000, 200000, 64000000, 10000,
                                                   10000,   10000,  false,    false};
@@ -370,8 +370,8 @@ static int word_oracle(const char *filename, const char *answers)
     const size_t count = sizeof(cells) / sizeof(*cells);
     litryn_page_box boxes_d[2];
     test_page_boxes(boxes_d, 2);
-    const litryn_native_edit_descriptors d = {id,    6,       2,     7,    9,   cells,
-                                              count, boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id,    6,       2,     7,    9,    cells,
+                                              count, boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {20,     100, 100, 1000000, 10000, 100,
                                               100000, 20,  20,  20,      false, false};
     test_allocator_state memory = {0};

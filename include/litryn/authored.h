@@ -410,7 +410,13 @@ bool litryn_authored_handle_equal(litryn_authored_handle left, litryn_authored_h
 void litryn_authored_result_destroy(litryn_authored_result *result);
 litryn_u32 litryn_authored_result_contract_version(const litryn_authored_result *result);
 size_t litryn_authored_result_source_count(const litryn_authored_result *result);
+/* Every node handle is below the node count, but a result made by an edit may hold handles below
+ * it that name no node: an edit never gives a live node another handle, so a removed node's handle
+ * is left a hole (PUBLISHING "The paragraph-local edit"). Walk the nodes with next_node: from a
+ * null handle, each call sets *handle to the next handle naming a node, false after the last. */
 size_t litryn_authored_result_node_count(const litryn_authored_result *result);
+bool litryn_authored_result_next_node(const litryn_authored_result *result,
+                                      litryn_authored_handle *handle);
 litryn_authored_handle litryn_authored_result_root(const litryn_authored_result *result);
 
 litryn_result litryn_authored_result_source(const litryn_authored_result *result, size_t index,

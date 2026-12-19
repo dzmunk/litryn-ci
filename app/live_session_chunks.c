@@ -27,12 +27,11 @@ void litryn_live_text_chunks_drop(litryn_live_session *s)
 }
 
 litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn_publishing *graph,
-                                            litryn_u64 revision, size_t nodes, size_t *made)
+                                            litryn_u64 revision, size_t *made)
 {
     chunks_release(s, &s->text_staged);
     s->text_staged_set = true;
     s->text_staged_revision = 0;
-    s->text_staged_nodes = nodes;
     size_t count = 0;
     const litryn_publishing_text_chunks *t =
         graph ? litryn_publishing_text_chunks_of(graph, &count) : NULL;
@@ -65,16 +64,13 @@ void litryn_live_text_chunks_settle(litryn_live_session *s, bool made)
         s->text_staged = staged;
         s->text_chunks_revision = s->text_staged_revision;
         s->text_splice = (litryn_live_text_splice){.valid = s->text_chunks_revision != 0,
-                                                   .revision = s->text_chunks_revision,
-                                                   .floor = s->text_staged_nodes,
-                                                   .nodes = s->text_staged_nodes};
+                                                   .revision = s->text_chunks_revision};
     }
     chunks_release(s, &s->text_staged);
     s->text_staged_set = false;
 }
 
-void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_authored_result *now,
-                                    const litryn_text_transition *t,
+void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_text_transition *t,
                                     const litryn_authored_update_measurement *work, bool alone)
 {
     litryn_live_text_splice *g = &s->text_splice;
@@ -92,9 +88,7 @@ void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_authore
                                        .story = work->body_story,
                                        .first = work->body_first,
                                        .was = work->body_count,
-                                       .count = work->body_made,
-                                       .floor = g->floor,
-                                       .nodes = g->nodes};
+                                       .count = work->body_made};
     }
     else
     {
@@ -107,8 +101,6 @@ void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_authore
         g->count = end - first - work->body_count + work->body_made;
         g->first = first;
     }
-    const size_t nodes = litryn_authored_result_node_count(now);
-    g->floor = nodes < g->floor ? nodes : g->floor;
     g->revision = t->new_revision;
 }
 
@@ -130,7 +122,5 @@ litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_sessi
                                           .item = g->first,
                                           .was = g->was,
                                           .count = g->count,
-                                          .moved_from = g->floor,
-                                          .moved_to = g->nodes,
                                           .verify = verify};
 }

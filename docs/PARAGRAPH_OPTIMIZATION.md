@@ -593,9 +593,9 @@ On a hit, collection is still performed. Physical counters retain their meaning;
 separate reuse counters expose hits, misses, probes and key/comparison bytes. The ordinary final replay runs on every hit unless the store retains a composition
 holding the same plan: each store keeps the composition of its last successful search (one per
 story, shared with its partner), with each paragraph's plan identity, and a paragraph whose plan
-identity it holds takes that paragraph's runs, clusters, glyphs, mappings, visual order and bytes
-by reference, as a piece read through the composition's accessors with its indexes and offsets
-moved, and copies its lines and bidi runs with their numbers moved (`litryn_line_compose_reuse`);
+identity it holds takes that paragraph's runs, clusters, glyphs, mappings, visual order, bytes,
+lines, bidi runs and paragraph record by reference, as a piece read through the composition's
+accessors with its indexes, offsets and paragraph numbers moved (`litryn_line_compose_reuse`);
 its lines must match the plan's in count, extent, end and measure, or the build refuses. The
 reuse identity's promise that the callbacks are deterministic is what makes the copy the replay's
 result; composing without the store still meets every callback. Allocation failure propagates
@@ -603,7 +603,9 @@ without partial output; no silent greedy fallback.
 
 The product's diagnostic `planReuse` tuple is additive HTML metadata, version 3:
 `[version, hits, misses, keyBytes, comparisonBytes, probes, restacked]`, restacked counting the
-plans found elsewhere that were placed without their search. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
+plans found elsewhere that were placed without their search. Beside it, `shapeReuse`, version 1:
+`[version, shaped, signed]`, the paragraphs shaped and those whose shaping signatures were made
+(`litryn_typesetting_work`). Neither carries any source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
 uncached worker pipeline for correctness/performance controls; only `on`/`off` are
 admitted. The editor manifest names `selected-plan-v1` and diagnostics remain bound
 to the activated publication.

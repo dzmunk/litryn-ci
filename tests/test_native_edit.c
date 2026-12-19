@@ -87,7 +87,8 @@ static int row_queries(void)
     }
     litryn_page_box boxes[1];
     test_page_boxes(boxes, 1);
-    const litryn_native_edit_descriptors d = {id, 1, 1, 3, 8, cells, 8, boxes, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id, 1,     1,     3,    8,    cells,
+                                              8,  boxes, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
                                               10000, 10000, 10000, 10000,  false, false};
     test_allocator_state allocations = {0};
@@ -170,8 +171,8 @@ static int line_edges(void)
 
     test_allocator_state allocations = {0};
     {
-        const litryn_native_edit_descriptors d = {id, 1,     1,     3,    8,   cells,
-                                                  8,  boxes, false, NULL, NULL};
+        const litryn_native_edit_descriptors d = {id, 1,     1,     3,    8,    cells,
+                                                  8,  boxes, false, NULL, NULL, NULL};
         litryn_native_edit *v = NULL;
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
               LITRYN_OK);
@@ -203,8 +204,8 @@ static int line_edges(void)
                                                  .rtl = true,
                                                  .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
         }
-        const litryn_native_edit_descriptors d = {id, 1,     1,     1,    3,   cells,
-                                                  3,  boxes, false, NULL, NULL};
+        const litryn_native_edit_descriptors d = {id, 1,     1,     1,    3,    cells,
+                                                  3,  boxes, false, NULL, NULL, NULL};
         litryn_native_edit *v = NULL;
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
               LITRYN_OK);
@@ -244,8 +245,8 @@ static int line_edges(void)
                                                  .bottom = 10,
                                                  .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER};
         }
-        const litryn_native_edit_descriptors d = {id, 4,     1,     2,    5,   cells,
-                                                  5,  boxes, false, NULL, NULL};
+        const litryn_native_edit_descriptors d = {id, 4,     1,     2,    5,    cells,
+                                                  5,  boxes, false, NULL, NULL, NULL};
         litryn_native_edit *v = NULL;
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
               LITRYN_OK);
@@ -274,8 +275,8 @@ static int line_edges(void)
             cells[i].left = 20 * (litryn_i64)i;
             cells[i].right = 20 * (litryn_i64)i + 20;
         }
-        const litryn_native_edit_descriptors first = {id, 2,     1,     1,    3,   cells,
-                                                      3,  boxes, false, NULL, NULL};
+        const litryn_native_edit_descriptors first = {id, 2,     1,     1,    3,    cells,
+                                                      3,  boxes, false, NULL, NULL, NULL};
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &first, limits, &v) ==
               LITRYN_OK);
         litryn_native_edit_hit h;
@@ -333,7 +334,7 @@ static int broken_formula_stops(void)
                                               10000, 10000, 10000, 10000,  false, false};
     test_allocator_state allocations = {0};
     const litryn_allocator a = test_allocator_make(&allocations);
-    litryn_native_edit_descriptors d = {id, 3, 1, 3, 6, cells, 6, boxes, false, NULL, NULL};
+    litryn_native_edit_descriptors d = {id, 3, 1, 3, 6, cells, 6, boxes, false, NULL, NULL, NULL};
     litryn_native_edit *v = NULL;
     CHECK(litryn_native_edit_create(a, &d, limits, &v) == LITRYN_OK);
     litryn_native_edit_stop stop;
@@ -436,7 +437,8 @@ static int joined_cells(void)
     cells[2].joined_before = true;
     litryn_page_box boxes[1];
     test_page_boxes(boxes, 1);
-    const litryn_native_edit_descriptors d = {id, 2, 1, 1, 2, cells, 3, boxes, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id, 2,     1,     1,    2,    cells,
+                                              3,  boxes, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
                                               10000, 10000, 10000, 10000,  false, false};
     test_allocator_state allocations = {0};
@@ -480,7 +482,8 @@ static int joined_cells(void)
         {
             bad[2].target = 0; /* A shared cluster in one text. */
         }
-        const litryn_native_edit_descriptors e = {id, 2, 1, 2, 2, bad, 3, boxes, false, NULL, NULL};
+        const litryn_native_edit_descriptors e = {id, 2,     1,     2,    2,    bad,
+                                                  3,  boxes, false, NULL, NULL, NULL};
         v = NULL;
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &e, limits, &v) !=
                   LITRYN_OK &&
@@ -519,7 +522,8 @@ static int moved_ranges(void)
                                              .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
                                              .navigation_group = i / 2};
     }
-    const litryn_native_edit_descriptors d = {id, 2, 1, 2, 4, cells, 4, &page, true, lines, NULL};
+    const litryn_native_edit_descriptors d = {id, 2,     1,    2,     4,    cells,
+                                              4,  &page, true, lines, NULL, NULL};
     litryn_native_edit_limits bare = {10,    20,    20,    100000, 10000, 20,
                                       10000, 10000, 10000, 10000,  true,  true};
     litryn_native_edit *old = NULL;
@@ -550,13 +554,13 @@ static int moved_ranges(void)
         one.navigation_group -= 1;
         one.y = -20;
         const litryn_line_box column = {0, fault ? 5 : 0, 100, 100, 0, 0, 0};
-        litryn_native_edit_descriptors moved = {id, 1,     1,    1,       2,   NULL,
-                                                2,  &page, true, &column, NULL};
+        litryn_native_edit_descriptors moved = {id, 1,     1,    1,       2,    NULL,
+                                                2,  &page, true, &column, NULL, NULL};
         const litryn_native_edit *sources[1] = {old};
         const size_t from[1] = {0};
         litryn_native_edit *u = NULL;
         const litryn_result made = litryn_native_edit_assemble_pages(
-            litryn_allocator_system(), &moved, &one, sources, from, 1, bare, &u);
+            litryn_allocator_system(), &moved, &one, sources, from, 1, NULL, bare, &u);
         if (fault)
         {
             CHECK(made == LITRYN_ERROR_INVALID_ARGUMENT && !u);
@@ -577,6 +581,132 @@ static int moved_ranges(void)
     litryn_native_edit_destroy(old);
     puts("PASS moved ranges: joined ranges are the range of both, a moved line's range assembled "
          "unread within its column, refused past it");
+    return 0;
+}
+
+/* Descriptors that give their lines as page lines: the index holds each page's chunk, which it
+ * neither copies nor compares, answers as it does from the same boxes given one by one, and
+ * refuses lines given both ways, an entry out of line order and a box out of its own reading
+ * order. */
+static int given_page_lines(void)
+{
+    const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
+    litryn_page_box pages[2];
+    test_page_boxes(pages, 2);
+    const litryn_line_box lines[3] = {
+        {0, 0, 100, 20, 0, 0, 0}, {0, 20, 100, 40, 0, 1, 0}, {0, 0, 100, 20, 1, 2, 0}};
+    litryn_native_edit_cell cells[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        cells[i] = (litryn_native_edit_cell){.target = 0,
+                                             .page = i < 2 ? 0 : 1,
+                                             .line = (litryn_u32)i,
+                                             .cluster = i,
+                                             .start = i,
+                                             .length = 1,
+                                             .left = 0,
+                                             .top = lines[i].top,
+                                             .right = 10,
+                                             .bottom = lines[i].bottom,
+                                             .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
+                                             .navigation_group = 0};
+    }
+    const litryn_allocator a = litryn_allocator_system();
+    litryn_page_lines given[2];
+    CHECK(litryn_page_line_boxes_make(a, lines, 2, &given[0]) == LITRYN_OK);
+    CHECK(litryn_page_line_boxes_make(a, lines + 2, 1, &given[1]) == LITRYN_OK);
+    given[0].first_line = 0;
+    given[1].first_line = 2;
+    const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
+                                              10000, 10000, 10000, 10000,  false, false};
+    litryn_native_edit_descriptors flat = {.identity = id,
+                                           .targets = 1,
+                                           .pages = 2,
+                                           .lines = 3,
+                                           .clusters = 3,
+                                           .cells = cells,
+                                           .count = 3,
+                                           .page_boxes = pages,
+                                           .framed = true,
+                                           .line_boxes = lines};
+    litryn_native_edit_descriptors held = flat;
+    held.line_boxes = NULL;
+    held.page_lines = given;
+    litryn_native_edit *from_boxes = NULL;
+    litryn_native_edit *from_pages = NULL;
+    CHECK(litryn_native_edit_create(a, &flat, limits, &from_boxes) == LITRYN_OK);
+    CHECK(litryn_native_edit_create(a, &held, limits, &from_pages) == LITRYN_OK);
+    litryn_native_edit_view x;
+    litryn_native_edit_view y;
+    CHECK(litryn_native_edit_get(from_boxes, &x) == LITRYN_OK &&
+          litryn_native_edit_get(from_pages, &y) == LITRYN_OK);
+    CHECK(y.page_lines[0].chunk == given[0].chunk && y.page_lines[1].chunk == given[1].chunk &&
+          x.page_lines[0].chunk != given[0].chunk && !y.box_walks);
+    for (size_t l = 0; l < 3; ++l)
+    {
+        size_t p = 0;
+        size_t q = 0;
+        litryn_line_box bx;
+        litryn_line_box by;
+        CHECK(litryn_native_edit_line_box(from_boxes, l, &p, &bx) == LITRYN_OK &&
+              litryn_native_edit_line_box(from_pages, l, &q, &by) == LITRYN_OK &&
+              litryn_line_box_equal(bx, by) && litryn_line_box_equal(by, lines[l]));
+    }
+    /* Clicks at each line of each page, on and beside the cells. */
+    for (size_t page = 0; page < 2; ++page)
+    {
+        for (litryn_i64 y0 = 5; y0 < 40; y0 += 20)
+        {
+            for (litryn_i64 x0 = 1; x0 < 40; x0 += 13)
+            {
+                litryn_native_edit_hit hx;
+                litryn_native_edit_hit hy;
+                CHECK(litryn_native_edit_frame_point(from_boxes, id, 0, SIZE_MAX, page, x0, y0,
+                                                     &hx) == LITRYN_OK &&
+                      litryn_native_edit_frame_point(from_pages, id, 0, SIZE_MAX, page, x0, y0,
+                                                     &hy) == LITRYN_OK &&
+                      hx.outcome == hy.outcome && hx.stop.line == hy.stop.line &&
+                      hx.stop.x == hy.stop.x && hx.stop.logical == hy.stop.logical);
+            }
+        }
+    }
+    litryn_native_edit_destroy(from_pages);
+    litryn_native_edit_destroy(from_boxes);
+    /* Both ways at once; a page's entry from the wrong line; two lines of one order. */
+    litryn_native_edit_descriptors both = held;
+    both.line_boxes = lines;
+    litryn_native_edit *refused = NULL;
+    CHECK(litryn_native_edit_create(a, &both, limits, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused);
+    given[1].first_line = 1;
+    CHECK(litryn_native_edit_create(a, &held, limits, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused);
+    given[1].first_line = 2;
+    /* An entry longer than its chunk, or with another chunk's boxes: refused before any box is
+     * read (an ASan build reads nothing past either chunk). */
+    given[1].count = 2;
+    CHECK(litryn_native_edit_create(a, &held, limits, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused);
+    given[1].count = 1;
+    given[1].boxes = given[0].boxes;
+    CHECK(litryn_native_edit_create(a, &held, limits, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused);
+    given[1].boxes = litryn_page_line_boxes_at(given[1].chunk);
+    const litryn_line_box twice[1] = {{0, 0, 100, 20, 1, 1, 0}};
+    litryn_page_lines repeated;
+    CHECK(litryn_page_line_boxes_make(a, twice, 1, &repeated) == LITRYN_OK);
+    repeated.first_line = 2;
+    const litryn_page_lines second = given[1];
+    given[1] = repeated;
+    CHECK(litryn_native_edit_create(a, &held, limits, &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !refused);
+    given[1] = second;
+    litryn_page_line_boxes_drop(repeated.chunk);
+    litryn_page_line_boxes_drop(given[0].chunk);
+    litryn_page_line_boxes_drop(given[1].chunk);
+    puts("PASS given page lines: the index holds each page's chunk uncopied and answers as from "
+         "the same boxes; both ways, a misplaced entry, one past its chunk and a repeated order "
+         "refused");
     return 0;
 }
 
@@ -657,6 +787,7 @@ int main(int argc, char **argv)
     CHECK(blank_queries(argc == 3 && !strcmp(argv[1], "--blank-packet") ? argv[2] : NULL) == 0);
     CHECK(moved_ranges() == 0);
     CHECK(chunk_bands() == 0);
+    CHECK(given_page_lines() == 0);
     const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
     const litryn_native_edit_cell cells[] = {{.target = 0,
                                               .page = 0,
@@ -745,7 +876,8 @@ int main(int argc, char **argv)
                                               .logical_after_word = 0}};
     litryn_page_box boxes_d[2];
     test_page_boxes(boxes_d, 2);
-    const litryn_native_edit_descriptors d = {id, 2, 2, 3, 5, cells, 5, boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id, 2,       2,     3,    5,    cells,
+                                              5,  boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
                                               10000, 10000, 10000, 10000,  false, false};
     test_allocator_state allocations = {0};
@@ -936,7 +1068,7 @@ int main(int argc, char **argv)
             litryn_native_edit *u = NULL;
             const litryn_native_edit *from_index[2] = {f == 2 ? NULL : base, f == 2 ? NULL : base};
             CHECK(litryn_native_edit_assemble_pages(test_allocator_make(&t), &bare_d, segs,
-                                                    from_index, forms[f], 2, bare,
+                                                    from_index, forms[f], 2, NULL, bare,
                                                     &u) == LITRYN_OK);
             litryn_native_edit_view view;
             CHECK(litryn_native_edit_get(u, &view) == LITRYN_OK);
@@ -953,7 +1085,7 @@ int main(int argc, char **argv)
                 test_allocator_state fail = {.fail_on_attempt = i};
                 litryn_native_edit *candidate = u;
                 CHECK(litryn_native_edit_assemble_pages(test_allocator_make(&fail), &bare_d, segs,
-                                                        from_index, forms[f], 2, bare,
+                                                        from_index, forms[f], 2, NULL, bare,
                                                         &candidate) == LITRYN_ERROR_OUT_OF_MEMORY &&
                       candidate == u && !fail.live_count);
             }
@@ -1266,7 +1398,8 @@ int main(int argc, char **argv)
                                           .logical_after_word = 0}};
     litryn_page_box boxes_od[2];
     test_page_boxes(boxes_od, 2);
-    litryn_native_edit_descriptors od = {id, 1, 2, 2, 4, overlap, 4, boxes_od, false, NULL, NULL};
+    litryn_native_edit_descriptors od = {id, 1,        2,     2,    4,    overlap,
+                                         4,  boxes_od, false, NULL, NULL, NULL};
     litryn_native_edit *ov = NULL;
     CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &od, limits, &ov) ==
           LITRYN_OK);
@@ -1299,7 +1432,8 @@ int main(int argc, char **argv)
                                        .logical_after_word = 0};
     litryn_page_box boxes_ed[1];
     test_page_boxes(boxes_ed, 1);
-    litryn_native_edit_descriptors ed = {id, 1, 1, 1, 1, &extreme, 1, boxes_ed, false, NULL, NULL};
+    litryn_native_edit_descriptors ed = {id, 1,        1,     1,    1,    &extreme,
+                                         1,  boxes_ed, false, NULL, NULL, NULL};
     CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &ed, limits, &ov) ==
           LITRYN_OK);
     CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, 0, -1, 0, &h) == LITRYN_OK &&
@@ -1403,7 +1537,7 @@ int main(int argc, char **argv)
         litryn_page_box boxes_md[1024];
         test_page_boxes(boxes_md, pages);
         litryn_native_edit_descriptors md = {id,    1,        pages, pages, pages, many,
-                                             pages, boxes_md, false, NULL,  NULL};
+                                             pages, boxes_md, false, NULL,  NULL,  NULL};
         litryn_native_edit_limits ml = {1,      2048,  1024,  1000000, 100000, 1024,
                                         400000, 10000, 10000, 10000,   false,  false};
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &md, ml, &ov) ==

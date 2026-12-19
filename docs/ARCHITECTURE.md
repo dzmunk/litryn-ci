@@ -86,7 +86,7 @@ authority. Exact SVG reuse retains paint only, never an old generation.
 [PUBLISHING](PUBLISHING.md#update-transport) defines transfer admission.
 
 The Wasm bridge owns the reader's live generations; retiring one is terminal for it.
-Publications arrive as packet v18, the v16 records grouped by page and line; a reader decodes one
+Publications arrive as packet v19, the v16 records grouped by page and line; a reader decodes one
 whole, or reusing a live generation's unchanged lines, exactly as its flat v16 form decodes.
 The reader's interface version ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)) and the app
 wire must match their producers.

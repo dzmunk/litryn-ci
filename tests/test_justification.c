@@ -202,7 +202,8 @@ static bool basics(void)
         CHECK(v.lines[0].natural_advance == 60 && v.lines[0].effective_natural_advance == 50);
         CHECK(v.lines[0].requested_adjustment == 15 && v.lines[0].opportunity_count == 3);
         CHECK(v.opportunities[2].line_end_suppressed && !v.opportunities[2].adjustable);
-        CHECK(cv.display_utf8[cv.lines[0].display_start + cv.lines[0].display_length - 1] == ' ');
+        CHECK(cv.display_utf8[litryn_line_compose_line_at(&cv, 0).display_start +
+                              litryn_line_compose_line_at(&cv, 0).display_length - 1] == ' ');
         CHECK(v.lines[0].final_advance == (pass == 1 ? 54 : pass == 2 || pass == 4 ? 50 : 65));
         CHECK(v.lines[0].underfull == (pass == 1 || pass == 2 || pass == 4));
         if (pass == 4)
@@ -408,11 +409,11 @@ static bool controls(void)
             }
             for (size_t l = 0; l < v.line_count; ++l)
             {
-                if (cv.lines[l].end != LITRYN_LINEFLOW_SOFT_WRAP)
+                if (litryn_line_compose_line_at(&cv, l).end != LITRYN_LINEFLOW_SOFT_WRAP)
                     CHECK(!v.lines[l].justified && !v.lines[l].underfull &&
                           v.lines[l].applied_adjustment == 0 &&
                           v.lines[l].natural_advance == v.lines[l].final_advance);
-                if (cv.lines[l].display_length == 0)
+                if (litryn_line_compose_line_at(&cv, l).display_length == 0)
                     CHECK(v.lines[l].final_advance == 0 && v.lines[l].opportunity_count == 0);
             }
             litryn_justification_destroy(r.result);
@@ -489,7 +490,7 @@ static bool bidi_fragments(void)
     litryn_justification_report r;
     litryn_justification_view v;
     CHECK(justify(c.result, NULL, &r, &v));
-    CHECK(cv.lines[0].run_count == 2);
+    CHECK(litryn_line_compose_line_at(&cv, 0).run_count == 2);
     CHECK(cv.runs[0].measurement_fragment == cv.runs[1].measurement_fragment);
     CHECK(v.lines[0].natural_advance == 8 && v.lines[0].effective_natural_advance == 5);
     CHECK(r.work.fragments_recomputed == 1 && v.adjustments[0].advance_delta == -3);
@@ -641,7 +642,7 @@ static uint64_t snapshot(const litryn_line_compose_view *v)
 {
     uint64_t h = 0;
     h = bytes_hash(h, v->display_utf8, v->display_length * sizeof(*v->display_utf8));
-    h = bytes_hash(h, v->lines, v->line_count * sizeof(*v->lines));
+    h = bytes_hash(h, v->line_array, v->line_count * sizeof(*v->line_array));
     h = bytes_hash(h, v->mappings, v->mapping_count * sizeof(*v->mappings));
     h = bytes_hash(h, v->runs, v->run_count * sizeof(*v->runs));
     for (size_t i = 0; i < v->glyph_count; ++i)
@@ -654,7 +655,7 @@ static uint64_t snapshot(const litryn_line_compose_view *v)
         const litryn_line_compose_cluster c = litryn_line_compose_cluster_at(v, i);
         h = bytes_hash(h, &c, sizeof c);
     }
-    h = bytes_hash(h, v->bidi_runs, v->bidi_run_count * sizeof(*v->bidi_runs));
+    h = bytes_hash(h, v->bidi_array, v->bidi_run_count * sizeof(*v->bidi_array));
     h = bytes_hash(h, v->visual_clusters, v->visual_cluster_count * sizeof(*v->visual_clusters));
     return h;
 }

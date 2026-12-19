@@ -107,7 +107,8 @@ static inline litryn_result litryn_native_edit_source_read(litryn_native_edit_so
 }
 
 /* Whether two edit captures hold equal cells and stop sources on the pages x's display `view`
- * makes exact (NULL: every page, and as many of each), x holding none on another page. */
+ * makes exact (NULL: every page, and as many of each, and equal line boxes), x holding none on
+ * another page. */
 bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
                                        const litryn_native_edit_capture *y,
                                        const litryn_text_display_view *view);
@@ -121,24 +122,29 @@ bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
  * new cell shares its segment, which is then classified again. */
 typedef struct litryn_page_semantics
 {
-    litryn_vector bytes, ends; /* Signature bytes; size_t end per page. */
-    litryn_vector bases;       /* litryn_page_semantic_base per page. */
-    litryn_vector items;       /* Per page: where its items part ends and what it read. */
-    litryn_vector runs;        /* The item ranges the pages read, theirs in turn. */
-    /* Each line's piece of its page's items part (its items signed apart, which a moved line's
-     * next signature takes unread), and per display line its piece (SIZE_MAX: none). */
-    litryn_vector pieces, line_pieces;
-    size_t copied; /* Pages whose items part was copied (diagnostic). */
-    size_t taken;  /* Of them, pages taken by a paragraph-local edit, unread. */
+    /* Per page its signature, in a chunk a later capture of the story may share: its items part
+     * (with each line's piece of it, its items signed apart, which a moved line's next signature
+     * takes unread), then its paragraphs' kinds and gaps (read the pages through the functions
+     * below). */
+    litryn_vector pages;
+    litryn_vector bases; /* litryn_page_semantic_base per page. */
+    litryn_vector runs;  /* The item ranges the pages read, theirs in turn. */
+    size_t copied;       /* Pages whose items part was the last capture's (diagnostic). */
+    size_t taken;        /* Of them, pages taken by a paragraph-local edit, unread. */
+    size_t shared; /* Of them, pages whose whole chunk was the last capture's, by reference. */
     /* Line pieces taken from the last capture's (under verify, those that would be). */
     size_t taken_pieces;
+    /* Per line: its extent read (walked); its piece signed (made) or copied from the last
+     * capture's; its items compared with those of the line the last capture's page had. */
+    litryn_stage_count work;
 } litryn_page_semantics;
 
 /* The last capture of the same story, for pages the display matched to its pages (matches: each
  * page's, SIZE_MAX for none): a page whose items are that page's moved (the same held chunks,
- * entered at the same items, every kind's values moved by one delta) copies that page's items
- * part, its bases moved by those deltas. Under verify every page is signed, and one that would
- * have been copied must equal the copy, bytes and bases. */
+ * entered at the same items, every kind's values moved by one delta) takes that page's items
+ * part, its bases moved by those deltas, and that page's chunk itself when the rest of it signs
+ * the same. Under verify every page is signed, and one whose items part would have been taken
+ * must equal it, bytes and bases. */
 /* A paragraph-local edit (PUBLISHING "The paragraph-local edit"): only `paragraph`'s
  * records changed, every later source position moved by `source` (wrapping), the targets and
  * components the last capture's. A matched page none of whose lines is the paragraph's and none
@@ -171,12 +177,14 @@ typedef struct litryn_page_semantics_previous
     bool verify;
 } litryn_page_semantics_previous;
 
-litryn_result litryn_page_semantics_create(litryn_allocator, const litryn_render_frame *,
-                                           const litryn_forward_targets *,
-                                           const litryn_native_gap_placements *,
-                                           const litryn_authored_result *,
-                                           const litryn_page_semantics_previous *,
-                                           litryn_page_semantics *);
+/* `records` makes the page chunks, which a later capture of the story may share: it must outlive
+ * every capture that may reference them. A zero allocator gives the capture its own chunks and
+ * shares nothing. */
+litryn_result
+litryn_page_semantics_create(litryn_allocator, litryn_allocator records,
+                             const litryn_render_frame *, const litryn_forward_targets *,
+                             const litryn_native_gap_placements *, const litryn_authored_result *,
+                             const litryn_page_semantics_previous *, litryn_page_semantics *);
 void litryn_page_semantics_destroy(litryn_page_semantics *);
 /* For each line of the frame's display, the proof that a line the display took from the last
  * display (litryn_text_display_view.line_matches) reads the same items as that line, moved:
@@ -203,6 +211,9 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *,
                                           const litryn_forward_targets *previous_targets,
                                           const size_t *same_pages, litryn_vector *moves);
 
+size_t litryn_page_semantics_page_count(const litryn_page_semantics *);
+/* Per page its bases, which an inspection reuse reads (litryn_inspection_reuse.bases). */
+const litryn_page_semantic_base *litryn_page_semantics_bases(const litryn_page_semantics *);
 /* Whether page p of a and page q of b have equal semantic signatures. */
 bool litryn_page_semantics_equal(const litryn_page_semantics *a, size_t p,
                                  const litryn_page_semantics *b, size_t q);

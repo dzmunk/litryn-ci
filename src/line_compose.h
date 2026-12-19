@@ -224,11 +224,10 @@ typedef struct litryn_line_compose_report
     litryn_line_compose_work work;
 } litryn_line_compose_report;
 
-/* A composition's display bytes, mappings, runs, glyphs, clusters and visual clusters are pieces:
- * ranges of records in chunks that results share by reference, each numbered as the build that
- * made it numbered it, and what to add to each number to make it the result's. A patched
- * composition takes an unchanged paragraph's records this way instead of copying them; its
- * paragraphs, lines and bidi runs are its own, numbered as its own. */
+/* A composition's records are pieces: ranges of records in chunks that results share by
+ * reference, each numbered as the build that made it numbered it, and what to add to each number
+ * to make it the result's. A patched composition takes an unchanged paragraph's records this way
+ * instead of copying them. */
 enum
 {
     LITRYN_LINE_COMPOSE_BYTES,
@@ -237,6 +236,9 @@ enum
     LITRYN_LINE_COMPOSE_GLYPHS,
     LITRYN_LINE_COMPOSE_CLUSTERS,
     LITRYN_LINE_COMPOSE_VISUAL,
+    LITRYN_LINE_COMPOSE_LINES,
+    LITRYN_LINE_COMPOSE_BIDI,
+    LITRYN_LINE_COMPOSE_PARAGRAPHS,
     LITRYN_LINE_COMPOSE_KINDS
 };
 
@@ -249,14 +251,18 @@ typedef struct litryn_line_compose_piece
     const litryn_typesetting_glyph *glyphs;
     const litryn_line_compose_cluster *clusters;
     const litryn_line_compose_visual_cluster *visual;
-    /* The result's numbers of the piece's first records of each kind, and one past its last. */
+    const litryn_line_compose_line *lines;
+    const litryn_line_compose_bidi_run *bidi_runs;
+    const litryn_lineflow_paragraph *paragraphs;
+    /* The result's numbers of the piece's first records of each kind, and one past its last: of
+     * paragraphs, the input paragraphs whose records it holds. */
     size_t first[LITRYN_LINE_COMPOSE_KINDS], end[LITRYN_LINE_COMPOSE_KINDS];
-    /* What a chunk's number adds to become the result's, of each kind, of lines, bidi runs and
-     * measurement fragments, and of logical offsets. Sums wrap to each number's width. */
+    /* What a chunk's number adds to become the result's, of each kind (of paragraphs, a record's
+     * place among the chunk's), of measurement fragments, of logical offsets and of the input
+     * paragraph a line or paragraph record names. Sums wrap to each number's width. */
     size_t delta[LITRYN_LINE_COMPOSE_KINDS];
-    size_t lines, bidi, fragments, logical;
+    size_t fragments, logical, input_paragraphs;
     const litryn_line_compose_result *chunk;
-    size_t paragraph, paragraph_end; /* The input paragraphs whose records it holds. */
     /* Whether the chunk's clusters and glyphs are read through its runs (some read from shaping,
      * litryn_line_compose_run.shape_clusters; `clusters` and `glyphs` are then the others'), and
      * the chunk's run index for each: for every LITRYN_LINE_COMPOSE_BLOCK clusters, then glyphs,
@@ -272,12 +278,9 @@ typedef struct litryn_line_compose_view
 {
     const litryn_linebreak_result *linebreak;
     size_t display_length;
-    const litryn_lineflow_paragraph *paragraphs;
     size_t paragraph_count;
-    const litryn_line_compose_line *lines;
     size_t line_count;
     size_t mapping_count, run_count, glyph_count, cluster_count;
-    const litryn_line_compose_bidi_run *bidi_runs;
     size_t bidi_run_count;
     size_t visual_cluster_count;
     /* The pieces in order: read the records through the litryn_line_compose_*_at accessors, which
@@ -296,6 +299,9 @@ typedef struct litryn_line_compose_view
     const litryn_typesetting_glyph *glyph_array; /* cluster indexes composed clusters. */
     const litryn_line_compose_cluster *cluster_array;
     const litryn_line_compose_visual_cluster *visual_clusters;
+    const litryn_lineflow_paragraph *paragraph_array;
+    const litryn_line_compose_line *line_array;
+    const litryn_line_compose_bidi_run *bidi_array;
 } litryn_line_compose_view;
 
 /* The piece holding the view's record i of a kind; i is in range (the caller checks against the
@@ -420,7 +426,7 @@ litryn_line_compose_cluster_at(const litryn_line_compose_view *v, size_t i)
     c.first_mapping = (litryn_u32)(c.first_mapping + p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]);
     if (c.bidi_run != UINT32_MAX)
     {
-        c.bidi_run = (litryn_u32)(c.bidi_run + p->bidi);
+        c.bidi_run = (litryn_u32)(c.bidi_run + p->delta[LITRYN_LINE_COMPOSE_BIDI]);
     }
     return c;
 }
@@ -481,7 +487,7 @@ litryn_line_compose_read_cluster(litryn_line_compose_reader *r, size_t i)
     c.first_mapping = (litryn_u32)(c.first_mapping + p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]);
     if (c.bidi_run != UINT32_MAX)
     {
-        c.bidi_run = (litryn_u32)(c.bidi_run + p->bidi);
+        c.bidi_run = (litryn_u32)(c.bidi_run + p->delta[LITRYN_LINE_COMPOSE_BIDI]);
     }
     return c;
 }
@@ -496,7 +502,7 @@ litryn_line_compose_mapping_at(const litryn_line_compose_view *v, size_t i)
     const litryn_line_compose_piece *p =
         litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_MAPPINGS, i);
     litryn_line_compose_mapping m = p->mappings[i - p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]];
-    m.line += p->lines;
+    m.line += p->delta[LITRYN_LINE_COMPOSE_LINES];
     m.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
     m.logical_start += p->logical;
     return m;
@@ -637,11 +643,123 @@ litryn_line_compose_run_at(const litryn_line_compose_view *v, size_t i)
     const litryn_line_compose_run *r = &p->runs[i - p->delta[LITRYN_LINE_COMPOSE_RUNS]];
     return (litryn_line_compose_run_ref){
         .record = r,
-        .line = r->line + p->lines,
+        .line = r->line + p->delta[LITRYN_LINE_COMPOSE_LINES],
         .display_start = r->display_start + p->delta[LITRYN_LINE_COMPOSE_BYTES],
         .first_glyph = r->first_glyph + p->delta[LITRYN_LINE_COMPOSE_GLYPHS],
         .first_cluster = r->first_cluster + p->delta[LITRYN_LINE_COMPOSE_CLUSTERS],
         .measurement_fragment = r->measurement_fragment + p->fragments};
+}
+
+/* Line i of a piece's chunk, numbered as the view numbers it. */
+static inline litryn_line_compose_line
+litryn_line_compose_piece_line(const litryn_line_compose_piece *p, size_t i)
+{
+    litryn_line_compose_line l = p->lines[i - p->delta[LITRYN_LINE_COMPOSE_LINES]];
+    l.paragraph += p->input_paragraphs;
+    l.logical_start += p->logical;
+    l.consumed_boundary += p->logical;
+    l.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
+    l.first_run += p->delta[LITRYN_LINE_COMPOSE_RUNS];
+    l.first_mapping += p->delta[LITRYN_LINE_COMPOSE_MAPPINGS];
+    l.first_bidi_run += p->delta[LITRYN_LINE_COMPOSE_BIDI];
+    l.first_visual_cluster += p->delta[LITRYN_LINE_COMPOSE_VISUAL];
+    return l;
+}
+
+/* Line i of the view; i is in range. */
+static inline litryn_line_compose_line
+litryn_line_compose_line_at(const litryn_line_compose_view *v, size_t i)
+{
+    if (v->line_array)
+    {
+        return v->line_array[i];
+    }
+    return litryn_line_compose_piece_line(litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_LINES, i),
+                                          i);
+}
+
+/* Paragraph record i of the view; i is in range. */
+static inline litryn_lineflow_paragraph
+litryn_line_compose_paragraph_at(const litryn_line_compose_view *v, size_t i)
+{
+    if (v->paragraph_array)
+    {
+        return v->paragraph_array[i];
+    }
+    const litryn_line_compose_piece *p =
+        litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_PARAGRAPHS, i);
+    litryn_lineflow_paragraph r = p->paragraphs[i - p->delta[LITRYN_LINE_COMPOSE_PARAGRAPHS]];
+    r.input_paragraph += p->input_paragraphs;
+    r.first_line += p->delta[LITRYN_LINE_COMPOSE_LINES];
+    return r;
+}
+
+/* Bidi run i of the view; i is in range. */
+static inline litryn_line_compose_bidi_run
+litryn_line_compose_bidi_at(const litryn_line_compose_view *v, size_t i)
+{
+    if (v->bidi_array)
+    {
+        return v->bidi_array[i];
+    }
+    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_BIDI, i);
+    litryn_line_compose_bidi_run r = p->bidi_runs[i - p->delta[LITRYN_LINE_COMPOSE_BIDI]];
+    r.line += p->delta[LITRYN_LINE_COMPOSE_LINES];
+    r.logical_start += p->logical;
+    r.first_visual_cluster += p->delta[LITRYN_LINE_COMPOSE_VISUAL];
+    return r;
+}
+
+/* Reads lines mostly in order: finds the piece holding a line once, and reads the lines up to its
+ * end from it. Equal to litryn_line_compose_line_at. */
+typedef struct litryn_line_compose_line_reader
+{
+    const litryn_line_compose_view *view;
+    const litryn_line_compose_piece *piece;
+    size_t start, end; /* The lines the piece holds. */
+} litryn_line_compose_line_reader;
+
+static inline litryn_line_compose_line_reader
+litryn_line_compose_lines_read(const litryn_line_compose_view *v)
+{
+    return (litryn_line_compose_line_reader){.view = v};
+}
+
+/* The piece holding line i, once the view has pieces. */
+static inline const litryn_line_compose_piece *
+litryn_line_compose_reader_piece(litryn_line_compose_line_reader *r, size_t i)
+{
+    if (i < r->start || i >= r->end)
+    {
+        const litryn_line_compose_piece *p =
+            litryn_line_compose_seek(r->view, LITRYN_LINE_COMPOSE_LINES, i);
+        r->piece = p;
+        r->start = p->first[LITRYN_LINE_COMPOSE_LINES];
+        r->end = p->end[LITRYN_LINE_COMPOSE_LINES];
+    }
+    return r->piece;
+}
+
+static inline litryn_line_compose_line
+litryn_line_compose_read_line(litryn_line_compose_line_reader *r, size_t i)
+{
+    if (r->view->line_array)
+    {
+        return r->view->line_array[i];
+    }
+    return litryn_line_compose_piece_line(litryn_line_compose_reader_piece(r, i), i);
+}
+
+/* Line i's paragraph alone, as litryn_line_compose_read_line gives it. */
+static inline size_t litryn_line_compose_read_paragraph(litryn_line_compose_line_reader *r,
+                                                        size_t i)
+{
+    if (r->view->line_array)
+    {
+        return r->view->line_array[i].paragraph;
+    }
+    const litryn_line_compose_piece *p = litryn_line_compose_reader_piece(r, i);
+    return p->lines[i - p->delta[LITRYN_LINE_COMPOSE_LINES]].paragraph + p->input_paragraphs;
 }
 
 /* Complete owned display artifact, borrowing only linebreak -> typesetting ->

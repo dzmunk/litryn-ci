@@ -800,6 +800,10 @@ litryn_result litryn_text_itemize(litryn_allocator allocator, const litryn_sourc
                                   const litryn_typography_result *typography,
                                   litryn_text_itemize_report *out);
 void litryn_text_itemization_destroy(litryn_text_itemization *result);
+/* Whether two itemizations' views hold the same inline objects, their notations and artwork
+ * names by value. */
+bool litryn_text_objects_equal(const litryn_text_itemization_view *,
+                               const litryn_text_itemization_view *);
 /* Whether two itemizations hold the same bytes, paragraphs' extents and records, every number
  * the itemization's: the oracle for one that kept chunks (litryn_text_reuse). */
 bool litryn_text_itemization_equal(const litryn_text_itemization *,

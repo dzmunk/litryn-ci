@@ -58,12 +58,11 @@ static bool lower_fixture(lowering_fixture *fixture)
 static size_t count_kind(const litryn_authored_result *result, litryn_authored_kind kind)
 {
     size_t count = 0;
-    for (size_t index = 0; index < litryn_authored_result_node_count(result); ++index)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &h);)
     {
         litryn_authored_node_info info;
-        if (litryn_authored_result_node(result, (litryn_authored_handle){(litryn_u32)index},
-                                        &info) == LITRYN_OK &&
-            info.kind == kind)
+        if (litryn_authored_result_node(result, h, &info) == LITRYN_OK && info.kind == kind)
         {
             ++count;
         }
@@ -74,16 +73,15 @@ static size_t count_kind(const litryn_authored_result *result, litryn_authored_k
 static litryn_authored_handle find_kind(const litryn_authored_result *result,
                                         litryn_authored_kind kind, size_t ordinal)
 {
-    for (size_t index = 0; index < litryn_authored_result_node_count(result); ++index)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &h);)
     {
         litryn_authored_node_info info;
-        if (litryn_authored_result_node(result, (litryn_authored_handle){(litryn_u32)index},
-                                        &info) == LITRYN_OK &&
-            info.kind == kind)
+        if (litryn_authored_result_node(result, h, &info) == LITRYN_OK && info.kind == kind)
         {
             if (ordinal == 0)
             {
-                return (litryn_authored_handle){(litryn_u32)index};
+                return h;
             }
             --ordinal;
         }
@@ -114,19 +112,18 @@ static bool node_has_issue(const litryn_authored_result *result, litryn_authored
 static size_t count_syntax_issues(const litryn_authored_result *result)
 {
     size_t count = 0;
-    for (size_t node = 0; node < litryn_authored_result_node_count(result); ++node)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &h);)
     {
         litryn_authored_node_info info;
-        if (litryn_authored_result_node(result, (litryn_authored_handle){(litryn_u32)node},
-                                        &info) != LITRYN_OK)
+        if (litryn_authored_result_node(result, h, &info) != LITRYN_OK)
         {
             return SIZE_MAX;
         }
         for (size_t issue_index = 0; issue_index < info.issue_count; ++issue_index)
         {
             litryn_authored_issue issue;
-            if (litryn_authored_result_issue(result, (litryn_authored_handle){(litryn_u32)node},
-                                             issue_index, &issue) != LITRYN_OK)
+            if (litryn_authored_result_issue(result, h, issue_index, &issue) != LITRYN_OK)
             {
                 return SIZE_MAX;
             }
@@ -604,9 +601,9 @@ static bool native_option_issue_origins(void)
         lowering_fixture f;
         CHECK(parse_fixture(&f, cases[i].source, strlen(cases[i].source)) && lower_fixture(&f));
         bool found = false;
-        for (size_t n = 0; n < litryn_authored_result_node_count(f.authored); ++n)
+        for (litryn_authored_handle handle = litryn_authored_handle_null();
+             litryn_authored_result_next_node(f.authored, &handle);)
         {
-            litryn_authored_handle handle = {(litryn_u32)n};
             litryn_authored_node_info info;
             CHECK(litryn_authored_result_node(f.authored, handle, &info) == LITRYN_OK);
             for (size_t j = 0; j < info.issue_count; ++j)
@@ -1885,10 +1882,10 @@ static bool one_body_then_sibling_groups(void)
         lowering_fixture f;
         CHECK(parse_fixture(&f, invalid[i].source, strlen(invalid[i].source)) && lower_fixture(&f));
         bool found = false;
-        for (size_t n = 0; n < litryn_authored_result_node_count(f.authored); ++n)
+        for (litryn_authored_handle h = litryn_authored_handle_null();
+             litryn_authored_result_next_node(f.authored, &h);)
         {
             litryn_authored_node_info info;
-            const litryn_authored_handle h = {(litryn_u32)n};
             CHECK(litryn_authored_result_node(f.authored, h, &info) == LITRYN_OK);
             if (info.kind != invalid[i].kind || info.issue_count == 0)
                 continue;

@@ -4,6 +4,7 @@
 #include "forward_targets.h"
 #include "litryn/vector.h"
 #include "section_units.h"
+#include "stage_work.h"
 
 /* What a story's snapshot write left for the next one: its bindings units and its edit targets'
  * units, each held with the values it was written from as written (relative to the chunk or target
@@ -48,10 +49,30 @@ typedef struct litryn_section_piece
     /* 0, bytes the output's owner holds (complete output); the directory kind otherwise: 1, page
      * `unit`'s paint; 2, packet unit `unit`; 3, a story's snapshot chunk, whose unit is `held`.
      * LITRYN_SECTION_GROUP_PIECE: page group `unit`, taken whole from the last sections'
-     * segments (litryn_native_html_parts.held_groups), its bytes written nowhere. */
+     * segments (litryn_native_html_parts.held_groups), its bytes written nowhere.
+     * LITRYN_SECTION_RUN_PIECE: snapshot units that are `segment`'s, the last sections' segment
+     * (litryn_native_html_parts.runs), its bytes written nowhere and with no directory entries. */
     unsigned kind;
     litryn_section_unit *held;
+    litryn_section_segment *segment;
 } litryn_section_piece;
+
+/* The last sections' segments a stretch of snapshot units the writer refers to may be taken as,
+ * whole: each of their entries a whole unit (kind 3) the segment holds, and a segment ending
+ * wherever such entries start one (a cut after its last entry). Found by their first unit:
+ * `table` of `slots` (a power of two) holds 1 + the index in `segments` of each, at the first free
+ * slot from the hash of its first unit's address (litryn_section_run_slot). */
+typedef struct litryn_section_runs
+{
+    litryn_section_segment *const *segments;
+    const size_t *table;
+    size_t slots;
+} litryn_section_runs;
+
+static inline size_t litryn_section_run_slot(const litryn_section_unit *u, size_t slots)
+{
+    return (size_t)(((litryn_u64)(uintptr_t)u * 0x9E3779B97F4A7C15u) >> 32) & (slots - 1);
+}
 
 typedef struct litryn_native_html_parts
 {
@@ -77,6 +98,11 @@ typedef struct litryn_native_html_parts
      * (LITRYN_SECTION_GROUP_PIECE) and has no directory entries; its group says so (held). Its
      * page's paint is external, and its packet units kept and external. */
     const bool *held_groups;
+    /* Optional, sections with pieces: where a story's known snapshot chunks, or the known source
+     * chunks, are the units of one of these segments in order, they are written as one piece of
+     * no bytes (LITRYN_SECTION_RUN_PIECE) and no directory entries, which the sections take as
+     * that segment. */
+    const litryn_section_runs *runs;
     /* Optional: an initialized vector of litryn_section_piece that receives what the output
      * refers to rather than copies. In sections, the external units; in a complete output with
      * `held`, the svg, the packet (as base64) and the writer's buffers as they fill. */
@@ -128,6 +154,9 @@ typedef struct litryn_native_html_parts
     /* Diagnostic tuple v3 (hits, misses, key bytes, compared bytes, probes, restacked); no
      * reader/source authority. */
     size_t plan_reuse[6];
+    /* Diagnostic tuple v1: paragraphs shaped, and paragraphs whose shaping signatures were made
+     * (litryn_typesetting_work); no reader/source authority. */
+    size_t shape_reuse[2];
     size_t story_reuse[2]; /* Stories captured for this publication, and stories retained. */
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other
@@ -167,7 +196,10 @@ typedef struct litryn_native_html_parts
      * after a caret before text, the lowest the best. */
     size_t relocation_rank;
     bool relocation_reveal; /* A restored caret: the view scrolls to it. */
-    litryn_u64 resource_namespace, measure, page_extent;
+    litryn_u64 resource_namespace;
+    /* When not NULL, it gains the sections' work (stage_work.h): each directory entry written is a
+     * record encoded, each page whose entries are the last sections' one walked. */
+    litryn_stage_count *counted;
 } litryn_native_html_parts;
 
 /* Diagnostic serialization scope, not a combined semantic/editing owner. Each

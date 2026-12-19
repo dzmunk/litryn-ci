@@ -112,6 +112,15 @@ static inline bool test_regions_equal(const litryn_native_inspection *a,
     return true;
 }
 
+/* Line `line`'s reading order in a framed inspection; SIZE_MAX when it has none. */
+static inline size_t test_inspection_order(const litryn_native_inspection *v, size_t line)
+{
+    size_t page = 0;
+    litryn_line_box box;
+    return litryn_native_inspection_line_box(v, line, &page, &box) == LITRYN_OK ? box.order
+                                                                                : SIZE_MAX;
+}
+
 /* An inspection's descriptors with no regions or contributors, to create one without them. */
 static inline litryn_inspection_descriptors
 test_descriptors_without_records(const litryn_inspection_view *v)
@@ -125,7 +134,7 @@ test_descriptors_without_records(const litryn_inspection_view *v)
                                            .edit_target_count = v->edit_target_count,
                                            .page_boxes = v->page_boxes,
                                            .framed = v->framed,
-                                           .line_boxes = v->line_boxes};
+                                           .page_lines = v->page_lines};
 }
 
 /* Two display records equal field by field (a struct's padding is no part of its value). */

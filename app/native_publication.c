@@ -452,22 +452,22 @@ static void story_release(void *user, void *memory, size_t size, size_t alignmen
     }
 }
 
-/* The statement and view a story's evaluation may take its last one from: its retained result of
- * this lineage, evaluated at the statement's revision (litryn_document_local_edit). */
-void litryn_native_publication_take_local(litryn_document_request *request,
-                                          const litryn_native_publication_request *q,
-                                          const litryn_story_result *last)
+/* The change and view a story's evaluation may take its last one from: its retained result of
+ * this lineage, evaluated at the change's `since` (litryn_document_change). */
+void litryn_native_publication_take_change(litryn_document_request *request,
+                                           const litryn_native_publication_request *q,
+                                           const litryn_story_result *last)
 {
-    request->local = (litryn_document_local_edit){0};
+    request->change = (litryn_document_change){0};
     request->last = NULL;
     const litryn_evaluated_view *view =
         last && last->native.frame ? litryn_render_frame_semantics(last->native.frame) : NULL;
     litryn_evaluated_snapshot v;
-    if (last && q->local.stated && !q->paragraph_edits_full &&
+    if (last && q->change.stated && !q->paragraph_edits_full &&
         last->lineage == q->authored_lineage && view &&
-        litryn_evaluated_get(view, &v) == LITRYN_OK && v.identity.revision == q->local.since)
+        litryn_evaluated_get(view, &v) == LITRYN_OK && v.identity.revision == q->change.since)
     {
-        request->local = q->local;
+        request->change = q->change;
         request->last = view;
     }
 }
@@ -578,7 +578,7 @@ litryn_result litryn_native_publication_verify_kept(litryn_allocator a,
     }
     litryn_document_request cold = *request;
     cold.text.previous = NULL;
-    cold.local = (litryn_document_local_edit){0};
+    cold.change = (litryn_document_change){0};
     cold.last = NULL;
     /* The same table, but what it reads is the story's evaluation's to record, once. */
     litryn_semantic_pages quiet = {0};
@@ -1459,7 +1459,7 @@ static litryn_result produce(litryn_native_publication *p,
                 .locate = litryn_native_publication_locate_text,
                 .locate_user = (void *)(uintptr_t)request.document.authored,
                 .chunks = store->allocator};
-            litryn_native_publication_take_local(&request, q, last);
+            litryn_native_publication_take_change(&request, q, last);
         }
         else
         {
@@ -1590,6 +1590,7 @@ static litryn_result produce(litryn_native_publication *p,
                 .reuse = q->reuse ? q->reuse[i] : NULL,
                 .capture_limits = &report->capture_remaining,
                 .reference_search = q->reference_search,
+                .work = q->work,
                 .previous = previous,
                 .records_allocator = made ? store->allocator : p->allocator,
                 .authored_lineage = q->authored_lineage,
@@ -2145,7 +2146,8 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
             .exact_pending = shown.pending,
             .direct_story = true,
             .reuse = reuse,
-            .capture_limits = &q->capture};
+            .capture_limits = &q->capture,
+            .work = q->work};
         r = litryn_native_presentation_capture(
             p->allocator, document.result, request.document.source, q->syntax,
             request.document.authored, q->publication, &policy, q->projection, &child, &native);
@@ -2235,6 +2237,9 @@ litryn_result litryn_native_publication_create(litryn_allocator a,
     TRY(litryn_allocate(a, sizeof(*p), _Alignof(litryn_native_publication), (void **)&p));
     *p = (litryn_native_publication){.caller = a,
                                      .allocator = {p, allocate, release},
+                                     .lasting = q->stories && !q->reference_search
+                                                    ? q->stories->allocator
+                                                    : (litryn_allocator){0},
                                      .live = sizeof(*p),
                                      .peak = sizeof(*p),
                                      .cap = q->storage_bytes,

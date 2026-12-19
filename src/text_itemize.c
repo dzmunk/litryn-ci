@@ -2883,17 +2883,12 @@ static bool same_wrap(const litryn_publishing_wrap *a, const litryn_publishing_w
     return true;
 }
 
-bool litryn_text_itemization_equal(const litryn_text_itemization *a,
-                                   const litryn_text_itemization *b)
+bool litryn_text_objects_equal(const litryn_text_itemization_view *a,
+                               const litryn_text_itemization_view *b)
 {
-    litryn_text_itemization_view x;
-    litryn_text_itemization_view y;
-    if (!a || !b || litryn_text_itemization_get(a, &x) != LITRYN_OK ||
-        litryn_text_itemization_get(b, &y) != LITRYN_OK || x.utf8_length != y.utf8_length ||
-        x.paragraph_count != y.paragraph_count || x.item_count != y.item_count ||
-        x.mapping_count != y.mapping_count || x.boundary_count != y.boundary_count ||
-        x.object_count != y.object_count ||
-        (x.utf8_length && memcmp(x.utf8, y.utf8, x.utf8_length)))
+    const litryn_text_itemization_view x = *a;
+    const litryn_text_itemization_view y = *b;
+    if (x.object_count != y.object_count)
     {
         return false;
     }
@@ -2917,6 +2912,27 @@ bool litryn_text_itemization_equal(const litryn_text_itemization *a,
         {
             return false;
         }
+    }
+    return true;
+}
+
+bool litryn_text_itemization_equal(const litryn_text_itemization *a,
+                                   const litryn_text_itemization *b)
+{
+    litryn_text_itemization_view x;
+    litryn_text_itemization_view y;
+    if (!a || !b || litryn_text_itemization_get(a, &x) != LITRYN_OK ||
+        litryn_text_itemization_get(b, &y) != LITRYN_OK || x.utf8_length != y.utf8_length ||
+        x.paragraph_count != y.paragraph_count || x.item_count != y.item_count ||
+        x.mapping_count != y.mapping_count || x.boundary_count != y.boundary_count ||
+        x.object_count != y.object_count ||
+        (x.utf8_length && memcmp(x.utf8, y.utf8, x.utf8_length)))
+    {
+        return false;
+    }
+    if (!litryn_text_objects_equal(&x, &y))
+    {
+        return false;
     }
     for (size_t i = 0; i < x.paragraph_count; ++i)
     {

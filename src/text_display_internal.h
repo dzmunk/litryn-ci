@@ -81,6 +81,7 @@ struct litryn_text_display_signer
      * alone, no table made. */
     bool comparable, indexed;
     page_box_cache trims;
+    litryn_stage_count counted; /* Signatures made, taken and looked up (view.counted). */
 };
 
 /* A display's view, read in place. */

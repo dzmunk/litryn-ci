@@ -1596,8 +1596,9 @@ static litryn_result pdf_ink_use(writer *w, const litryn_text_display_view *v)
     }
     for (size_t i = 0; i < v->rule_count; ++i)
     {
-        w->lab = w->lab || v->rules[i].ink.space == LITRYN_INK_LAB;
-        w->registration = w->registration || v->rules[i].ink.space == LITRYN_INK_REGISTRATION;
+        w->lab = w->lab || litryn_text_display_rule_at(v, i).ink.space == LITRYN_INK_LAB;
+        w->registration = w->registration ||
+                          litryn_text_display_rule_at(v, i).ink.space == LITRYN_INK_REGISTRATION;
     }
     size_t page = 0;
     for (size_t i = 0; i < v->draw_count; ++i)
@@ -1637,11 +1638,12 @@ static litryn_result pdf_ink_use(writer *w, const litryn_text_display_view *v)
     }
     for (size_t i = 0; i < v->rule_count; ++i)
     {
-        if (v->rules[i].gradient)
+        if (litryn_text_display_rule_at(v, i).gradient)
         {
             /* A text line's shade, after every glyph's. */
             size_t k = 0;
-            TRY(litryn_text_svg_text_shade_find(w, v, v->rules[i].gradient, v->rules[i].line, &k));
+            TRY(litryn_text_svg_text_shade_find(w, v, litryn_text_display_rule_at(v, i).gradient,
+                                                litryn_text_display_rule_at(v, i).line, &k));
             for (size_t stop = 0; stop < w->text_shades[k].g.gradient.count; ++stop)
             {
                 const litryn_ink *ink = &w->text_shades[k].g.gradient.stops[stop].ink;
@@ -2134,8 +2136,9 @@ litryn_result litryn_text_svg_pdf_text_string(writer *w, const unsigned char *te
 static litryn_result pdf_page_sequences(writer *w, const litryn_text_display_view *v, size_t p,
                                         size_t *count)
 {
-    const size_t end = v->pages[p].first_glyph + v->pages[p].glyph_count;
-    for (size_t i = v->pages[p].first_glyph; i < end;)
+    const size_t end = litryn_text_display_page_at(v, p).first_glyph +
+                       litryn_text_display_page_at(v, p).glyph_count;
+    for (size_t i = litryn_text_display_page_at(v, p).first_glyph; i < end;)
     {
         const size_t line = draw_on(v, p, i).geometry.line;
         size_t last = i + 1;
@@ -2418,7 +2421,7 @@ static litryn_result pdf_plan(writer *w, const litryn_text_display_view *v)
     }
     for (size_t p = 0; p < v->page_count; ++p)
     {
-        w->page_cursor[p] = v->pages[p].first_line;
+        w->page_cursor[p] = litryn_text_display_page_at(v, p).first_line;
     }
     for (size_t i = 0; i < v->line_count; ++i)
     {
@@ -2428,7 +2431,8 @@ static litryn_result pdf_plan(writer *w, const litryn_text_display_view *v)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const size_t page = litryn_text_display_line_page(v, line);
-        if (w->page_cursor[page] == v->pages[page].first_line + v->pages[page].line_count)
+        if (w->page_cursor[page] == litryn_text_display_page_at(v, page).first_line +
+                                        litryn_text_display_page_at(v, page).line_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Not a permutation of the lines. */
         }
@@ -2452,7 +2456,8 @@ static litryn_result pdf_plan_links(writer *w, const litryn_text_display_view *v
             {
                 w->page_fragments[p] = count;
             }
-            const litryn_glyph_geometry_page *page = &v->pages[p];
+            const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, p),
+                                             *page = &held;
             for (size_t i = page->first_line; i < page->first_line + page->line_count; ++i)
             {
                 const size_t line = w->page_lines[i];
@@ -2485,7 +2490,8 @@ static litryn_result pdf_plan_links(writer *w, const litryn_text_display_view *v
                             pdf_fragment f = {
                                 .link = link, .line = line, .left = left, .right = right};
                             f.turned = l.turned && litryn_text_display_cluster_turn(
-                                                       &v->page_records[l.page], cluster, &f.turn);
+                                                       litryn_text_display_records_at(v, l.page),
+                                                       cluster, &f.turn);
                             w->fragments[count] = f;
                         }
                         ++count;
@@ -3275,7 +3281,8 @@ static bool pdf_line_bent(const litryn_text_display_view *v, size_t line)
         const litryn_text_display_cluster cluster = cluster_on(v, l.page, c);
         litryn_glyph_turn t;
         int64_t at[2];
-        if (!litryn_text_display_cluster_turn(&v->page_records[l.page], &cluster, &t))
+        if (!litryn_text_display_cluster_turn(litryn_text_display_records_at(v, l.page), &cluster,
+                                              &t))
         {
             continue;
         }
@@ -3314,7 +3321,8 @@ static litryn_result pdf_bent_quads(writer *w, const litryn_text_display_view *v
         if (w->text_codes[c] == UINT32_MAX || left < f->left || right > f->right ||
             w->order[f->line].repeated ||
             pdf_link_at(w, w->order[f->line].display, cluster.logical_start) != f->link ||
-            !litryn_text_display_cluster_turn(&v->page_records[l.page], &cluster, &t))
+            !litryn_text_display_cluster_turn(litryn_text_display_records_at(v, l.page), &cluster,
+                                              &t))
         {
             continue;
         }
@@ -4390,7 +4398,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         {
             ++next_graphic;
         }
-        while (next_rule < v->rule_count && v->rules[next_rule].page == p)
+        while (next_rule < v->rule_count && litryn_text_display_rule_at(v, next_rule).page == p)
         {
             ++next_rule;
         }

@@ -5042,7 +5042,8 @@ litryn_result litryn_optimizer_tracking_verify(builder *b, const litryn_tracking
         }
         litryn_tracking_intrinsic_certificate cert;
         ++b->report.interactive.selected_tracking_verifications;
-        TRY(tracking_pair(b, composed.lines[o->line].paragraph, sides[0], sides[1], &cert));
+        TRY(tracking_pair(b, litryn_line_compose_line_at(&composed, o->line).paragraph, sides[0],
+                          sides[1], &cert));
         if (!cert.certified || cert.capacity.adjustable != o->adjustable ||
             cert.capacity.stretch != o->stretch || cert.capacity.shrink != o->shrink ||
             b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)

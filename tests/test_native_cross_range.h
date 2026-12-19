@@ -29,8 +29,8 @@ static int cross_range_locality(void)
         const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
         litryn_page_box boxes_d[1];
         test_page_boxes(boxes_d, 1);
-        const litryn_native_edit_descriptors d = {id, n,       1,     1,    n,   cells,
-                                                  n,  boxes_d, false, NULL, NULL};
+        const litryn_native_edit_descriptors d = {id, n,       1,     1,    n,    cells,
+                                                  n,  boxes_d, false, NULL, NULL, NULL};
         const litryn_native_edit_limits limits = {n,        n * 2, n, 64000000, 100000, 10000,
                                                   64000000, 1,     1, 1,        false,  false};
         litryn_native_edit *owner = NULL;
@@ -260,8 +260,8 @@ static int cross_range_oracle(const char *filename, const char *answers)
     const size_t count = sizeof(cells) / sizeof(cells[0]);
     litryn_page_box boxes_d[3];
     test_page_boxes(boxes_d, 3);
-    const litryn_native_edit_descriptors d = {id,    10,      3,     8,    8,   cells,
-                                              count, boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id,    10,      3,     8,    8,    cells,
+                                              count, boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {20,     100, 100, 1000000, 10000, 100,
                                               100000, 20,  20,  20,      false, false};
     test_allocator_state memory = {0};

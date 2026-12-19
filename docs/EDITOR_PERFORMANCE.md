@@ -17,6 +17,24 @@ work actually avoided, not which top-level API was called. Locality allows neces
 persistent-index updates, fresh source bindings and genuinely global dependencies; it never
 trades away correct diagnostics or recovery.
 
+`litryn.publication_counted_work` counts what each stage of a publication made, copied, compared,
+encoded and walked (`src/stage_work.h`, added up through `litryn_live_native_policy.work`) for a
+letter, an Enter and a Backspace near the start of plain prose and of prose with a note on every
+third paragraph, at 17, 103 and 264 pages, with two pages in view and with every page exact. Every
+stage's counts must be equal at every length but pagination's, which may grow by four records a page
+added. `tests/counted_work.txt` lists the stages that still grow, at counts a run may not exceed;
+the test names the stages that count nothing yet. Today every stage counts, and all of them grow:
+each still copies, compares or walks a record per paragraph, line, page, authored node or source
+byte of the story. The realization counts per chunk (made, or taken with the occurrences and
+contexts before it copied), the view per chunk (made, or copied and its identity compared), the
+graph each authored node it walks, the source projection the bytes it scans (made), copies and
+compares, the editing targets each made target and each chunk's held targets moved, and the page
+semantics per line (its extent walked, its piece made or copied, its items compared). The
+inspection counts each line whose regions it builds and each visit of its capture; serialization
+each packet unit it encodes (the fixed head, a component, a page head, a line), each kept page's
+bindings it compares and each page or line it reads past; HTML each sections directory entry it
+writes and each page whose entries are the last sections'.
+
 - Dependencies are classified by content and semantics, text metrics, region and flow geometry,
   paint and effects, resources and fonts, and page-dependent generated fields. A local edit
   reflows its story from the right point until a proved convergence boundary; nothing assumes
@@ -720,7 +738,7 @@ A keystroke's copies are a different matter: 9 % of the typing worker's samples 
 appends of the story's kept results (the paragraph optimizer's splice, kept line-break analyses,
 page semantics, realization splices, the publication's serialization), copies at memory speed
 whose size follows the story rather than the edit. Sorting is under 0.1 % of a compile. Of
-those, the page semantics size their signature bytes and runs from the last capture at once
+those, the page semantics size their runs from the last capture at once
 rather than growing to them by doubling, which saved 0.7 % (−1.4 to +0.9) of 200 keys' typing,
 faster in 11 of 12 alternated rounds (GCC 15, the VM).
 

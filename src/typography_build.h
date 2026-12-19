@@ -444,14 +444,6 @@ litryn_result litryn_typography_store_take(litryn_typography_store *store,
  * context names one an earlier one made. */
 bool litryn_typography_gradients_equal(const litryn_typography_store *a,
                                        const litryn_typography_store *b, size_t start, size_t end);
-/* `properties` (a context's, in `store`'s records) with every node `rename` renames (true when it
- * gave the handle another) renamed, interned in the records: `properties` itself when it names
- * none. */
-typedef bool (*litryn_typography_rename_fn)(void *user, litryn_authored_handle *node);
-litryn_result litryn_typography_store_rename(litryn_typography_store *store,
-                                             const litryn_typography_provenance *properties,
-                                             litryn_typography_rename_fn rename, void *user,
-                                             const litryn_typography_provenance **out);
 litryn_result litryn_typography_build_baseline(litryn_typography_builder *b);
 litryn_result litryn_typography_build_root(litryn_typography_builder *b);
 litryn_result litryn_typography_build_authored(litryn_typography_builder *b,

@@ -154,7 +154,9 @@ static const litryn_line_compose_run *fragment_run(const litryn_line_geometry_vi
     {
         return NULL;
     }
-    for (size_t r = c.lines[line].first_run; r < c.lines[line].first_run + c.lines[line].run_count;
+    for (size_t r = litryn_line_compose_line_at(&c, line).first_run;
+         r < litryn_line_compose_line_at(&c, line).first_run +
+                 litryn_line_compose_line_at(&c, line).run_count;
          ++r)
     {
         const litryn_line_compose_run_ref ref = litryn_line_compose_run_at(&c, r);
@@ -272,8 +274,10 @@ static bool verify(const litryn_line_compose_view *c, const derived *d,
             const litryn_line_geometry_line *l = &v->lines[i];
             int64_t above = 0;
             int64_t below = 0;
-            for (size_t r = c->lines[i].first_run;
-                 r < c->lines[i].first_run + c->lines[i].run_count; ++r)
+            for (size_t r = litryn_line_compose_line_at(c, i).first_run;
+                 r < litryn_line_compose_line_at(c, i).first_run +
+                         litryn_line_compose_line_at(c, i).run_count;
+                 ++r)
             {
                 const litryn_line_compose_run *run = &c->runs[r];
                 int64_t size;

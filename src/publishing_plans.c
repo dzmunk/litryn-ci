@@ -2291,10 +2291,9 @@ static litryn_result expression_at(const litryn_publishing *p, size_t start,
                                    litryn_authored_handle *out, litryn_authored_origin *at)
 {
     const litryn_authored_result *a = p->authored;
-    const size_t count = litryn_authored_result_node_count(a);
-    for (size_t i = 0; i < count && i <= UINT32_MAX; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(a, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         litryn_authored_node_info n;
         litryn_authored_entry e;
         TRY(litryn_authored_result_node(a, h, &n));

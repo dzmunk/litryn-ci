@@ -127,7 +127,8 @@ await compare(
 // both sides of the range. A change in the middle moves the lines that follow. The composer
 // takes a range ending the story, with no lines following it, and the display takes the pages
 // before it. The first paragraph's range begins with the story's own contexts, which no range
-// replaces, so the full build takes it.
+// replaces, so the composition is the full build's; the realization walks it from the text's start,
+// and the view, editing targets and semantic lists take the rest.
 const whole = 'A paragraph of its own.';
 const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
 const first = prose.indexOf(paragraph(0));
@@ -148,8 +149,8 @@ await compare(
     [
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
-        'faces,graph',
-        'faces,graph',
+        'targets,realization,view,semantics,faces,graph',
+        'targets,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
     ],

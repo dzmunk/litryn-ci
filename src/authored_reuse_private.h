@@ -289,7 +289,10 @@ struct litryn_authored_reuse_result
 {
     reuse_domain *domain;
     litryn_authored_source_entry source;
+    /* Node handles are below node_count; node_holes of them name no node (forward entry 0): an
+     * edit leaves a removed node's handle a hole, and compaction renumbers them away. */
     size_t node_count;
+    size_t node_holes;
     size_t name_count;
     litryn_authored_handle root;
     litryn_authored_handle content;

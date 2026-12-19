@@ -357,7 +357,8 @@ static bool coverage(const litryn_line_compose_view *v)
     size_t clusters = 0;
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_line_compose_line *l = &v->lines[i];
+        const litryn_line_compose_line l_at = litryn_line_compose_line_at(v, i);
+        const litryn_line_compose_line *l = &l_at;
         CHECK(l->display_start == bytes);
         bytes += l->display_length;
         size_t count = 0;
@@ -433,7 +434,8 @@ static bool safe_oracle(void)
                 CHECK(v.line_count == fv.line_count && v.bidi_run_count == fv.bidi_run_count);
                 for (size_t j = 0; j < v.line_count; ++j)
                 {
-                    const litryn_line_compose_line *a = &v.lines[j];
+                    const litryn_line_compose_line a_at = litryn_line_compose_line_at(&v, j);
+                    const litryn_line_compose_line *a = &a_at;
                     const litryn_lineflow_line *z = &fv.lines[j];
                     CHECK(a->logical_start == z->logical_start &&
                           a->logical_length == z->logical_length &&
@@ -442,9 +444,11 @@ static bool safe_oracle(void)
                           a->overfull == z->overfull);
                 }
                 for (size_t j = 0; j < v.bidi_run_count; ++j)
-                    CHECK(v.bidi_runs[j].logical_start == fv.bidi_runs[j].logical_start &&
-                          v.bidi_runs[j].logical_length == fv.bidi_runs[j].logical_length &&
-                          v.bidi_runs[j].level == fv.bidi_runs[j].level);
+                    CHECK(litryn_line_compose_bidi_at(&v, j).logical_start ==
+                              fv.bidi_runs[j].logical_start &&
+                          litryn_line_compose_bidi_at(&v, j).logical_length ==
+                              fv.bidi_runs[j].logical_length &&
+                          litryn_line_compose_bidi_at(&v, j).level == fv.bidi_runs[j].level);
                 CHECK(coverage(&v));
                 litryn_line_compose_destroy(r.result);
                 litryn_lineflow_destroy(f.result);
@@ -516,8 +520,10 @@ static bool measured_plan(void)
     CHECK(coverage(&v) && v.display_length == 8 && !memcmp(v.display_utf8, "ab cd ef", 8));
     for (size_t i = 0; i < 3; ++i)
     {
-        CHECK(v.lines[i].max_inline_advance == (i == 2 ? 50 : measures[i]) &&
-              v.lines[i].natural_advance == natural[i] && v.lines[i].overfull == (i == 0));
+        CHECK(litryn_line_compose_line_at(&v, i).max_inline_advance ==
+                  (i == 2 ? 50 : measures[i]) &&
+              litryn_line_compose_line_at(&v, i).natural_advance == natural[i] &&
+              litryn_line_compose_line_at(&v, i).overfull == (i == 0));
     }
     const size_t attempts = memory.attempts;
     litryn_line_compose_destroy(r.result);
@@ -548,8 +554,9 @@ static bool patched(void)
         litryn_line_compose_report r;
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 25, &r, &v));
-        CHECK(v.line_count >= 2 && v.lines[0].consumed_boundary == 3);
-        CHECK(v.lines[0].natural_advance == (narrow ? 21 : 32) && v.lines[0].overfull == !narrow);
+        CHECK(v.line_count >= 2 && litryn_line_compose_line_at(&v, 0).consumed_boundary == 3);
+        CHECK(litryn_line_compose_line_at(&v, 0).natural_advance == (narrow ? 21 : 32) &&
+              litryn_line_compose_line_at(&v, 0).overfull == !narrow);
         CHECK(r.work.reconstructions >= 1 && r.work.prefix_lines >= 1 && coverage(&v));
         CHECK(litryn_line_compose_glyph_at(&v, 2).glyph == ' ' + 1000 &&
               litryn_line_compose_glyph_at(&v, 3).glyph == 'b' + 1000);
@@ -564,7 +571,7 @@ static bool patched(void)
         litryn_line_compose_report r;
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 25, &r, &v));
-        CHECK(v.lines[0].consumed_boundary == 4 && s.text.utf8[2] == 0xc2 &&
+        CHECK(litryn_line_compose_line_at(&v, 0).consumed_boundary == 4 && s.text.utf8[2] == 0xc2 &&
               s.text.utf8[3] == 0xad);
         CHECK(r.work.discretionaries == 1 && b.policies == 1 && coverage(&v));
         bool transformed = false;
@@ -612,12 +619,17 @@ static bool prefix_and_chains(void)
         CHECK(v.line_count == (k == 1 ? 2u : 1u));
         if (k == 1)
         {
-            CHECK(v.lines[1].logical_length == 0 && v.lines[1].logical_start == 4);
-            CHECK(v.lines[1].display_length == 3 && v.lines[1].natural_advance == 50);
-            CHECK(v.bidi_runs[v.lines[1].first_bidi_run].synthetic && v.lines[1].overfull);
+            CHECK(litryn_line_compose_line_at(&v, 1).logical_length == 0 &&
+                  litryn_line_compose_line_at(&v, 1).logical_start == 4);
+            CHECK(litryn_line_compose_line_at(&v, 1).display_length == 3 &&
+                  litryn_line_compose_line_at(&v, 1).natural_advance == 50);
+            CHECK(litryn_line_compose_bidi_at(&v, litryn_line_compose_line_at(&v, 1).first_bidi_run)
+                      .synthetic &&
+                  litryn_line_compose_line_at(&v, 1).overfull);
             const litryn_line_compose_cluster
                 c_value = litryn_line_compose_cluster_at(
-                    &v, v.visual_clusters[v.lines[1].first_visual_cluster].cluster),
+                    &v, v.visual_clusters[litryn_line_compose_line_at(&v, 1).first_visual_cluster]
+                            .cluster),
                 *c = &c_value;
             CHECK(c->logical_length == 0 && c->logical_start == 4 &&
                   c->affinity == LITRYN_LINE_COMPOSE_AFTER);
@@ -634,10 +646,11 @@ static bool prefix_and_chains(void)
         litryn_line_compose_report r;
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 25, &r, &v));
-        printf("prefix k=%u width=%lld end=%zu\n", k, (long long)v.lines[1].natural_advance,
-               v.lines[1].consumed_boundary);
-        CHECK(v.lines[1].natural_advance == (k ? 67 : 32));
-        CHECK(v.lines[1].overfull && r.work.prefix_lines > 0);
+        printf("prefix k=%u width=%lld end=%zu\n", k,
+               (long long)litryn_line_compose_line_at(&v, 1).natural_advance,
+               litryn_line_compose_line_at(&v, 1).consumed_boundary);
+        CHECK(litryn_line_compose_line_at(&v, 1).natural_advance == (k ? 67 : 32));
+        CHECK(litryn_line_compose_line_at(&v, 1).overfull && r.work.prefix_lines > 0);
         litryn_line_compose_destroy(r.result);
         cleanup(&s);
     }
@@ -649,7 +662,8 @@ static bool prefix_and_chains(void)
     litryn_line_compose_report r;
     litryn_line_compose_view v;
     CHECK(compose(&s, &b, 1, &r, &v));
-    CHECK(v.line_count == 2 && v.lines[1].consumed_boundary == s.text.utf8_length);
+    CHECK(v.line_count == 2 &&
+          litryn_line_compose_line_at(&v, 1).consumed_boundary == s.text.utf8_length);
     CHECK(coverage(&v));
     litryn_line_compose_destroy(r.result);
     cleanup(&s);
@@ -682,9 +696,9 @@ static bool display_controls(void)
         litryn_line_compose_report r;
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 45, &r, &v));
-        CHECK(v.lines[0].consumed_boundary == 8);
-        CHECK(v.lines[1].consumed_boundary == (k ? 10u : 12u));
-        CHECK(v.lines[1].natural_advance == (k ? 57 : 42));
+        CHECK(litryn_line_compose_line_at(&v, 0).consumed_boundary == 8);
+        CHECK(litryn_line_compose_line_at(&v, 1).consumed_boundary == (k ? 10u : 12u));
+        CHECK(litryn_line_compose_line_at(&v, 1).natural_advance == (k ? 57 : 42));
         litryn_line_compose_destroy(r.result);
         cleanup(&s);
     }
@@ -845,15 +859,17 @@ static uint64_t fingerprint(const litryn_line_compose_view *v, const litryn_line
     HASH(v->display_length);
     for (size_t i = 0; i < v->paragraph_count; ++i)
     {
-        HASH(v->paragraphs[i].input_paragraph);
-        HASH(v->paragraphs[i].first_line);
-        HASH(v->paragraphs[i].line_count);
+        const litryn_lineflow_paragraph p = litryn_line_compose_paragraph_at(v, i);
+        HASH(p.input_paragraph);
+        HASH(p.first_line);
+        HASH(p.line_count);
     }
     for (size_t i = 0; i < v->display_length; ++i)
         HASH(v->display_utf8[i]);
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_line_compose_line *x = &v->lines[i];
+        const litryn_line_compose_line x_at = litryn_line_compose_line_at(v, i);
+        const litryn_line_compose_line *x = &x_at;
         HASH(x->paragraph);
         HASH(x->logical_start);
         HASH(x->logical_length);
@@ -945,7 +961,8 @@ static uint64_t fingerprint(const litryn_line_compose_view *v, const litryn_line
     }
     for (size_t i = 0; i < v->bidi_run_count; ++i)
     {
-        const litryn_line_compose_bidi_run *x = &v->bidi_runs[i];
+        const litryn_line_compose_bidi_run x_at = litryn_line_compose_bidi_at(v, i);
+        const litryn_line_compose_bidi_run *x = &x_at;
         HASH(x->line);
         HASH(x->logical_start);
         HASH(x->logical_length);
@@ -1213,7 +1230,7 @@ static bool decimal_stops_measured_on_page(void)
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 100 * LITRYN_LAYOUT_ONE_INCH, &r, &v));
         CHECK(v.line_count == 1);
-        const litryn_layout_unit natural = v.lines[0].natural_advance;
+        const litryn_layout_unit natural = litryn_line_compose_line_at(&v, 0).natural_advance;
         litryn_line_compose_destroy(r.result);
         const litryn_layout_unit measures[] = {natural, natural - 1, natural - 3 * glyph};
         for (size_t m = 0; m < sizeof measures / sizeof *measures; ++m)
@@ -1222,7 +1239,8 @@ static bool decimal_stops_measured_on_page(void)
             CHECK(v.line_count == (m ? 2u : 1u));
             for (size_t j = 0; j < v.line_count; ++j)
             {
-                CHECK(!v.lines[j].overfull && v.lines[j].natural_advance <= measures[m]);
+                CHECK(!litryn_line_compose_line_at(&v, j).overfull &&
+                      litryn_line_compose_line_at(&v, j).natural_advance <= measures[m]);
             }
             litryn_lineflow_report f;
             litryn_lineflow_view fv;
@@ -1230,8 +1248,10 @@ static bool decimal_stops_measured_on_page(void)
             CHECK(fv.line_count == v.line_count);
             for (size_t j = 0; j < v.line_count; ++j)
             {
-                CHECK(fv.lines[j].logical_length == v.lines[j].logical_length &&
-                      fv.lines[j].natural_advance == v.lines[j].natural_advance);
+                CHECK(fv.lines[j].logical_length ==
+                          litryn_line_compose_line_at(&v, j).logical_length &&
+                      fv.lines[j].natural_advance ==
+                          litryn_line_compose_line_at(&v, j).natural_advance);
             }
             litryn_lineflow_destroy(f.result);
             litryn_line_compose_destroy(r.result);

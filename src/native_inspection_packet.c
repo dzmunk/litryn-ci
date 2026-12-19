@@ -82,12 +82,28 @@ static litryn_result add(size_t *n, size_t count, size_t width, size_t limit)
     return LITRYN_OK;
 }
 
-/* The records the encoders read, in the inspection's and the index's chunks. */
+/* The records the encoders read, in the inspection's and the index's chunks, and the page entries
+ * their line box reads walked past (litryn_page_lines_find). */
 typedef struct readers
 {
     litryn_inspection_reader inspection;
     litryn_native_edit_reader edit;
+    size_t walked;
 } readers;
+
+/* Line `line`'s box: the descriptors' own, or from their page lines, sought from page `near`
+ * (the line's page when the caller knows it, so the box is read without a search). */
+static litryn_line_box line_box(const litryn_inspection_descriptors *d, readers *rd, size_t line,
+                                size_t near)
+{
+    if (d->line_boxes)
+    {
+        return d->line_boxes[line];
+    }
+    const litryn_page_lines *e =
+        litryn_page_lines_find(d->page_lines, d->pages, line, &near, &rd->walked);
+    return litryn_page_lines_box(e, near, line - e->first_line);
+}
 
 static litryn_result packet_size(const litryn_inspection_descriptors *d,
                                  const litryn_native_edit_descriptors *e, size_t bent, size_t cap,
@@ -105,6 +121,8 @@ static litryn_result packet_size(const litryn_inspection_descriptors *d,
     return LITRYN_OK;
 }
 
+/* The packet's descriptors and length. The two indexes hold one box chunk per page (the
+ * display's), so their boxes are not compared; verify's cold build checks them. */
 static litryn_result packet_descriptors(const litryn_native_inspection *v,
                                         const litryn_native_edit *edit, size_t cap,
                                         litryn_inspection_descriptors *d,
@@ -127,7 +145,7 @@ static litryn_result packet_descriptors(const litryn_native_inspection *v,
                                          .edit_target_count = view.edit_target_count,
                                          .page_boxes = view.page_boxes,
                                          .framed = view.framed,
-                                         .line_boxes = view.line_boxes};
+                                         .page_lines = view.page_lines};
 
     if (edit)
     {
@@ -141,8 +159,7 @@ static litryn_result packet_descriptors(const litryn_native_inspection *v,
                                               .clusters = cells.clusters,
                                               .count = cells.count,
                                               .page_boxes = cells.page_boxes,
-                                              .framed = cells.framed,
-                                              .line_boxes = cells.line_boxes};
+                                              .framed = cells.framed};
         *bent = cells.bent;
         if (e->identity.frame != d->identity.frame ||
             e->identity.resources != d->identity.resources ||
@@ -161,16 +178,6 @@ static litryn_result packet_descriptors(const litryn_native_inspection *v,
         for (size_t i = 0; i < d->pages; ++i)
         {
             if (!litryn_page_box_equal(d->page_boxes[i], e->page_boxes[i]))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-    }
-    if (edit && d->framed)
-    {
-        for (size_t i = 0; i < d->lines; ++i)
-        {
-            if (!litryn_line_box_equal(d->line_boxes[i], e->line_boxes[i]))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -226,9 +233,11 @@ static litryn_result packet_emit(litryn_inspection_descriptors d, readers *rd,
         TRY(visit(user, p, PAGE));
     }
 
+    size_t near = 0;
     for (size_t i = 0; d.framed && i < d.lines; ++i)
     {
-        const litryn_line_box box = d.line_boxes[i];
+        const litryn_line_box box = line_box(&d, rd, i, near);
+        near = box.page;
         const litryn_u64 fields[] = {(litryn_u64)box.left,
                                      (litryn_u64)box.top,
                                      (litryn_u64)box.right,
@@ -891,7 +900,7 @@ litryn_result litryn_native_inspection_decode(litryn_allocator a, const void *by
     {
         litryn_native_edit_descriptors e = {
             d.identity, d.edit_target_count, d.pages,  d.lines,      d.clusters, cells,
-            cell_count, d.page_boxes,        d.framed, d.line_boxes, bends};
+            cell_count, d.page_boxes,        d.framed, d.line_boxes, bends,      d.page_lines};
         litryn_inspection_work w;
         litryn_inspection_view unused;
         s = litryn_native_inspection_get(view, &unused, &w);
@@ -941,32 +950,38 @@ litryn_result litryn_native_inspection_decode(litryn_allocator a, const void *by
     return s;
 }
 
-/* Packet v18 (OUTPUT, publication packet). All integers are little-endian.
- * After the 152-byte head (the v12 header fields at 8..136, the flat length at 136 and the run
- * count at 144):
- *   bindings: per page u64 bytes of its head unit, u64 bytes of its line units and u64 run count,
- *             then per run u64 reading-order, cluster, target, group, component and logical bases
+/* Packet v19 (OUTPUT, publication packet). All integers are little-endian.
+ * Its first unit is the 152-byte head: the v12 header fields at 8..136, the flat length at 136 and
+ * the turned-cell count at 144. Then:
  *   components: 16 bytes each, exactly as in v12
- *   per page, its head unit: the 64-byte page box, u32 line and run counts, u32 line count per
- *             run, then per line its line box when framed (four i64 bounds, u32 reading order
- *             relative to its run's, u32 frame), its extent (four i64: the smallest left and top
- *             and largest right and bottom of its regions and cells; its line box, or zeros,
- *             without any), its bases relative to its run's (u32 cluster, target, group, component
- *             and logical start: the smallest of each among its records, zero without any) and
- *             u32 region, contributor and cell counts;
+ *   per page, its head unit: the 64-byte page box, u32 line and run counts, the page's bindings
+ *             (reading order, then cluster, target, group, component and logical bases) as six i64
+ *             differences from the previous page's (the first page's from zero), per run its
+ *             bindings as six u64 relative to the page's, u32 line count per run, then per line
+ *             its line box when framed (four i64 bounds, u32 reading order relative to its run's,
+ *             u32 frame), its extent (four i64: the smallest left and top and largest right and
+ *             bottom of its regions and cells; its line box, or zeros, without any), its bases
+ *             relative to its run's (u32 cluster, target, group, component and logical start: the
+ *             smallest of each among its records, zero without any) and u32 region, contributor
+ *             and cell counts;
  *   then each line's own unit: its regions (52), u32 contributors, cells (56), every bound
  *   relative to the extent and every number to the line's bases.
  * A run is a maximal range of a page's lines with consecutive reading order: one story's stretch,
  * so the stories of a page shift independently. Unframed publications have one run per page. A
- * page whose records moved alike keeps its head unit; a line keeps its unit wherever it stands. */
+ * run's binding is the smallest of its lines' (a reading order, its first line's); a page's, the
+ * smallest of its runs' that have it (a reading order, its first run's), else the previous page's.
+ * A run's reading order is a signed difference from its page's, its bases offsets. So a page whose
+ * records moved alike keeps its head unit unless the page before it moved otherwise, and a line
+ * keeps its unit wherever it stands. */
 #define SEGMENT_HEAD LITRYN_NATIVE_PACKET_HEAD
-#define TABLE_PAGE 24u
-#define RUN_BINDINGS 48u
+#define PAGE_BINDINGS LITRYN_NATIVE_PACKET_BINDINGS
+#define RUN_BINDINGS LITRYN_NATIVE_PACKET_RUN
 #define LINE_FRAMED 40u
 #define LINE_ENTRY 68u
 #define LINE_REGION 52u
 #define LINE_CELL 56u
 #define PAGE_HEAD (PAGE + 8u)
+#define RUNS_AT (PAGE_HEAD + PAGE_BINDINGS)
 #define NONE32 UINT32_MAX
 
 enum
@@ -1044,18 +1059,33 @@ typedef struct page_cursor
      * and how many of each it has (several where lines moved onto it). */
     size_t inspection_segment, edit_segment, inspection_segments, edit_segments;
     size_t bent; /* Turned cells (their bends) before it. */
+    size_t runs; /* At a page's start: its reading-order runs. */
 } page_cursor;
 
 /* Framed records: a page's records are its segments' (records are page-major, a segment per page
- * with records) and its lines are those whose boxes are on it. */
-static litryn_result page_segments_extent(const litryn_inspection_descriptors *d,
+ * with records) and its lines are those whose boxes are on it: `lines` of them when known (a kept
+ * page's), proved by the boxes at its ends (line boxes ascend by page), else found box by box
+ * (SIZE_MAX). */
+static litryn_result page_segments_extent(const litryn_inspection_descriptors *d, readers *rd,
                                           const litryn_native_inspection *v,
-                                          const litryn_native_edit *edit, size_t page,
+                                          const litryn_native_edit *edit, size_t page, size_t lines,
                                           page_cursor at, page_cursor *end, size_t *ik, size_t *ek)
 {
     page_cursor next = at;
     next.inspection_segment = next.edit_segment = SIZE_MAX;
-    while (next.line < d->lines && d->line_boxes[next.line].page == page)
+    if (lines != SIZE_MAX)
+    {
+        if (lines > d->lines - at.line ||
+            (lines && (line_box(d, rd, at.line, page).page != page ||
+                       line_box(d, rd, at.line + lines - 1, page).page != page)) ||
+            (at.line + lines < d->lines && line_box(d, rd, at.line + lines, page).page == page))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        next.line += lines;
+    }
+    while (lines == SIZE_MAX && next.line < d->lines &&
+           line_box(d, rd, next.line, page).page == page)
     {
         ++next.line;
     }
@@ -1122,7 +1152,7 @@ static litryn_result page_extent(const litryn_inspection_descriptors *d, readers
     size_t previous_line = 0;
     if (d->framed)
     {
-        while (next.line < d->lines && d->line_boxes[next.line].page == page)
+        while (next.line < d->lines && line_box(d, rd, next.line, page).page == page)
         {
             ++next.line;
         }
@@ -1316,7 +1346,7 @@ static litryn_result measured(readers *rd, page_cursor c, page_cursor end, size_
 /* The records of line `line` from cursor c: its regions while theirs is this line, their
  * contributors (which follow the regions in order), then its cells. A page's records are in line
  * order, so its lines take every one of them. */
-static litryn_result line_measure(const litryn_inspection_descriptors *d, readers *rd,
+static litryn_result line_measure(const litryn_inspection_descriptors *d, readers *rd, size_t page,
                                   page_cursor c, page_cursor end, size_t line, line_scan *out)
 {
     line_scan s = {0};
@@ -1391,7 +1421,7 @@ static litryn_result line_measure(const litryn_inspection_descriptors *d, reader
     }
     if (!any && d->framed)
     {
-        const litryn_line_box box = d->line_boxes[line];
+        const litryn_line_box box = line_box(d, rd, line, page);
         s.extent[0] = box.left;
         s.extent[1] = box.top;
         s.extent[2] = box.right;
@@ -1420,30 +1450,34 @@ static size_t line_bytes(size_t regions, size_t contributors, size_t cells, size
     return regions * LINE_REGION + contributors * 4u + cells * LINE_CELL + bends * BEND;
 }
 
-/* A run's bindings: its first line's reading order and, per base, the smallest of its lines'. */
+/* A run's bindings: its first line's reading order and, per base, the smallest of its lines'
+ * (UINT64_MAX while encoding: no line has one). */
 typedef struct run_bindings
 {
     litryn_u64 order, bases[BASES];
 } run_bindings;
 
-static size_t run_end(const litryn_inspection_descriptors *d, size_t line, size_t page_end)
+static size_t run_end(const litryn_inspection_descriptors *d, readers *rd, size_t page, size_t line,
+                      size_t page_end)
 {
     if (!d->framed)
     {
         return page_end;
     }
     size_t end = line + 1;
-    while (end < page_end && d->line_boxes[end].order == d->line_boxes[end - 1].order + 1)
+    while (end < page_end &&
+           line_box(d, rd, end, page).order == line_box(d, rd, end - 1, page).order + 1)
     {
         ++end;
     }
     return end;
 }
 
-static size_t page_runs(const litryn_inspection_descriptors *d, page_cursor at, page_cursor end)
+static size_t page_runs(const litryn_inspection_descriptors *d, readers *rd, size_t page,
+                        page_cursor at, page_cursor end)
 {
     size_t runs = 0;
-    for (size_t line = at.line; line < end.line; line = run_end(d, line, end.line))
+    for (size_t line = at.line; line < end.line; line = run_end(d, rd, page, line, end.line))
     {
         ++runs;
     }
@@ -1451,10 +1485,10 @@ static size_t page_runs(const litryn_inspection_descriptors *d, page_cursor at, 
 }
 
 /* A run's bindings from its lines' scans. */
-static run_bindings run_of(const litryn_inspection_descriptors *d, size_t first, const line_scan *s,
-                           size_t count)
+static run_bindings run_of(const litryn_inspection_descriptors *d, readers *rd, size_t page,
+                           size_t first, const line_scan *s, size_t count)
 {
-    run_bindings r = {.order = d->framed ? d->line_boxes[first].order : 0};
+    run_bindings r = {.order = d->framed ? line_box(d, rd, first, page).order : 0};
     for (size_t k = 0; k < BASES; ++k)
     {
         litryn_u64 low = UINT64_MAX;
@@ -1465,18 +1499,19 @@ static run_bindings run_of(const litryn_inspection_descriptors *d, size_t first,
                 lowest(&low, s[i].bases[k]);
             }
         }
-        r.bases[k] = low == UINT64_MAX ? 0 : low;
+        r.bases[k] = low;
     }
     return r;
 }
 
 /* A line's head entry: its box when framed, extent, bases relative to its run's and counts. */
 static litryn_result put_line_entry(unsigned char *w, const litryn_inspection_descriptors *d,
-                                    size_t line, const line_scan *s, const run_bindings *run)
+                                    readers *rd, size_t page, size_t line, const line_scan *s,
+                                    const run_bindings *run)
 {
     if (d->framed)
     {
-        const litryn_line_box box = d->line_boxes[line];
+        const litryn_line_box box = line_box(d, rd, line, page);
         if (box.frame >= NONE32)
         {
             return LITRYN_ERROR_LIMIT;
@@ -1617,7 +1652,7 @@ static litryn_result page_size(const litryn_inspection_descriptors *d, page_curs
         return LITRYN_ERROR_LIMIT;
     }
     /* Every count is bounded by the checked flat length, so these cannot wrap. */
-    *head = PAGE_HEAD + runs * 4u + lines * line_entry(d->framed);
+    *head = RUNS_AT + runs * (RUN_BINDINGS + 4u) + lines * line_entry(d->framed);
     *body = line_bytes(end.region - at.region, end.contributor - at.contributor, end.cell - at.cell,
                        end.bent - at.bent);
     return LITRYN_OK;
@@ -1625,10 +1660,11 @@ static litryn_result page_size(const litryn_inspection_descriptors *d, page_curs
 
 /* A kept page of one run, by segment: its run's smallest values are its segments' (each its bases
  * plus its extent's least), so no record is read. */
-static litryn_result kept_bindings(const litryn_inspection_descriptors *d, readers *rd,
+static litryn_result kept_bindings(const litryn_inspection_descriptors *d, readers *rd, size_t page,
                                    page_cursor at, run_bindings *out)
 {
-    litryn_u64 b[BASES];
+    *out = (run_bindings){.order = d->framed ? line_box(d, rd, at.line, page).order : 0};
+    litryn_u64 *b = out->bases;
     for (size_t k = 0; k < BASES; ++k)
     {
         b[k] = UINT64_MAX;
@@ -1665,99 +1701,110 @@ static litryn_result kept_bindings(const litryn_inspection_descriptors *d, reade
         lowest(&b[BASE_GROUP], e.navigation_group + x.min_group);
         lowest(&b[BASE_LOGICAL], e.start + x.min_start);
     }
-    *out = (run_bindings){.order = d->framed ? d->line_boxes[at.line].order : 0};
+    return LITRYN_OK;
+}
+
+/* A page's bindings: its first run's reading order and, per base, the smallest of its runs' that
+ * have one; without either, the previous page's. */
+static run_bindings page_bindings(const run_bindings *runs, size_t count,
+                                  const run_bindings *previous)
+{
+    run_bindings p = {.order = count ? runs[0].order : previous->order};
     for (size_t k = 0; k < BASES; ++k)
     {
-        out->bases[k] = b[k] == UINT64_MAX ? 0 : b[k];
+        p.bases[k] = UINT64_MAX;
+    }
+    for (size_t r = 0; r < count; ++r)
+    {
+        for (size_t k = 0; k < BASES; ++k)
+        {
+            lowest(&p.bases[k], runs[r].bases[k]);
+        }
+    }
+    for (size_t k = 0; k < BASES; ++k)
+    {
+        p.bases[k] = p.bases[k] == UINT64_MAX ? previous->bases[k] : p.bases[k];
+    }
+    return p;
+}
+
+/* now - was as an i64 (modulo 2^64): a difference past the i64 range refuses. */
+static litryn_result put_difference(unsigned char *p, litryn_u64 now, litryn_u64 was)
+{
+    if (now >= was ? now - was > (litryn_u64)INT64_MAX : was - now > (litryn_u64)INT64_MAX + 1u)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    put(p, now - was);
+    return LITRYN_OK;
+}
+
+/* A head's bindings (at RUNS_AT less PAGE_HEAD): the page's as differences from the previous
+ * page's, then each run's relative to the page's: its reading order as a difference, each base it
+ * has as an offset (zero for a base no line of the run has). */
+static litryn_result put_page_bindings(unsigned char *w, const run_bindings *page,
+                                       const run_bindings *previous, const run_bindings *runs,
+                                       size_t count)
+{
+    TRY(put_difference(w, page->order, previous->order));
+    for (size_t k = 0; k < BASES; ++k)
+    {
+        TRY(put_difference(w + 8 + k * 8, page->bases[k], previous->bases[k]));
+    }
+    for (size_t r = 0; r < count; ++r)
+    {
+        unsigned char *t = w + PAGE_BINDINGS + r * RUN_BINDINGS;
+        TRY(put_difference(t, runs[r].order, page->order));
+        for (size_t k = 0; k < BASES; ++k)
+        {
+            put(t + 8 + k * 8,
+                runs[r].bases[k] == UINT64_MAX ? 0 : runs[r].bases[k] - page->bases[k]);
+        }
     }
     return LITRYN_OK;
 }
 
-static void put_bindings(unsigned char *t, const run_bindings *r)
-{
-    put(t, r->order);
-    for (size_t k = 0; k < BASES; ++k)
-    {
-        put(t + 8 + k * 8, r->bases[k]);
-    }
-}
-
-/* One page: its table entry written at t, its head unit and each line's unit appended to `out`
- * (unless kept) and their ends to `ends`. A null t omits the table entry and its bindings
- * when restoring units. A kept page of one run with segments reads no record:
- * its units' lengths are the caller's and its bindings its segments'. */
-static litryn_result encode_page(const litryn_inspection_descriptors *d, readers *rd, size_t page,
-                                 page_cursor at, page_cursor end, const litryn_packet_kept *kept,
-                                 const size_t *kept_lines, unsigned char *t, litryn_vector *scans,
-                                 litryn_vector *out, size_t *logical, litryn_vector *ends)
+/* A page's head unit at w from its lines' scans: box, counts, bindings (`bindings`, made by
+ * put_page_bindings), each run's line count and each line's entry. */
+static litryn_result put_head(unsigned char *w, const litryn_inspection_descriptors *d, readers *rd,
+                              size_t page, page_cursor at, page_cursor end, const line_scan *s,
+                              const run_bindings *runs, size_t run_count,
+                              const unsigned char *bindings)
 {
     const size_t lines = end.line - at.line;
-    const size_t runs = page_runs(d, at, end);
-    size_t head;
-    size_t body;
-    TRY(page_size(d, at, end, runs, &head, &body));
-    if (t)
+    put_page_box(w, d->page_boxes[page]);
+    put32(w + PAGE, (litryn_u32)lines);
+    put32(w + PAGE + 4, (litryn_u32)run_count);
+    memcpy(w + PAGE_HEAD, bindings, PAGE_BINDINGS + run_count * RUN_BINDINGS);
+    unsigned char *counts = w + RUNS_AT + run_count * RUN_BINDINGS;
+    unsigned char *entries = counts + run_count * 4u;
+    size_t run = 0;
+    for (size_t line = at.line; line < end.line; ++run)
     {
-        put(t, head);
-        put(t + 8, body);
-        put(t + 16, runs);
+        const size_t stop = run_end(d, rd, page, line, end.line);
+        for (size_t i = line; i < stop; ++i)
+        {
+            TRY(put_line_entry(entries + (i - at.line) * line_entry(d->framed), d, rd, page, i,
+                               &s[i - at.line], &runs[run]));
+        }
+        put32(counts + run * 4u, (litryn_u32)(stop - line));
+        line = stop;
     }
-    unsigned char *bindings = t ? t + TABLE_PAGE : NULL;
-    if (kept)
-    {
-        if (!kept->lengths || kept->count != lines + 1 || kept->lengths[0] != head)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        size_t sum = 0;
-        for (size_t i = 0; i < kept->count; ++i)
-        {
-            if (i && kept->lengths[i] > body - sum)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            sum += i ? kept->lengths[i] : 0;
-            *logical += kept->lengths[i];
-            TRY(litryn_vector_append(ends, logical, 1));
-        }
-        if (sum != body)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        /* Restoration has no table to fill. Checking the lengths above is enough
-         * even for several runs. No line on this page is about to be written. */
-        if (!bindings)
-        {
-            return LITRYN_OK;
-        }
-        /* A page holding no records (a pending page): each run's bindings are its first line's
-         * reading order and no bases, from its line boxes alone. */
-        if (at.region == end.region && at.contributor == end.contributor && at.cell == end.cell)
-        {
-            size_t run = 0;
-            for (size_t line = at.line; line < end.line; ++run)
-            {
-                const run_bindings r = {.order = d->framed ? d->line_boxes[line].order : 0};
-                put_bindings(bindings + run * RUN_BINDINGS, &r);
-                line = run_end(d, line, end.line);
-            }
-            return LITRYN_OK;
-        }
-        if (runs == 1 && at.inspection_segment != SIZE_MAX &&
-            (at.edit_segment != SIZE_MAX || end.cell == at.cell))
-        {
-            run_bindings r;
-            TRY(kept_bindings(d, rd, at, &r));
-            put_bindings(bindings, &r);
-            return LITRYN_OK;
-        }
-    }
+    return LITRYN_OK;
+}
+
+/* Each line's scan, and the page's records checked to be its lines' exactly. */
+static litryn_result page_scans(const litryn_inspection_descriptors *d, readers *rd, size_t page,
+                                page_cursor at, page_cursor end, litryn_vector *scans,
+                                line_scan **out)
+{
+    const size_t lines = end.line - at.line;
     TRY(litryn_vector_reserve(scans, lines));
     line_scan *s = scans->data;
     page_cursor c = at;
     for (size_t i = 0; i < lines; ++i)
     {
-        TRY(line_measure(d, rd, c, end, at.line + i, &s[i]));
+        TRY(line_measure(d, rd, page, c, end, at.line + i, &s[i]));
         c.region += s[i].regions;
         c.contributor += s[i].contributors;
         c.cell += s[i].cells;
@@ -1766,9 +1813,159 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    *out = s;
+    return LITRYN_OK;
+}
+
+/* Where an encoding stands: the previous page's bindings, scratch for scans, runs and a head's
+ * bindings, and the bytes and unit ends made. */
+typedef struct page_encoder
+{
+    run_bindings previous;
+    litryn_vector scans, runs, bindings;
+    litryn_vector *out, *ends;
+    litryn_vector *bound; /* Every page's bindings, when asked for (litryn_packet_pages). */
+    size_t *bound_ends;
+    size_t logical; /* The whole packet's length so far, kept units counted. */
+    bool restoring;
+    litryn_stage_count counted; /* litryn_packet_pages.counted */
+} page_encoder;
+
+/* One page: its head unit and each line's unit appended to `out` (unless kept) and their ends to
+ * `ends`. A kept page's units are the caller's: its lengths give their ends, its bindings come from
+ * its segments when it has one run, or from its line boxes when it holds no records, and it reads
+ * no line. Its head unit is still made when its bindings differ from those of the head it gives
+ * (`kept->head`, else `kept->bindings`), or it gives neither: the given head with these bindings,
+ * or one from its records (*written). Restoring, a kept page is only bound. */
+static litryn_result encode_page(const litryn_inspection_descriptors *d, readers *rd, size_t page,
+                                 page_cursor at, page_cursor end, const litryn_packet_kept *kept,
+                                 const size_t *kept_lines, page_encoder *pe, bool *written)
+{
+    const size_t lines = end.line - at.line;
+    const size_t runs = at.runs;
+    size_t head;
+    size_t body;
+    TRY(page_size(d, at, end, runs, &head, &body));
+    *written = false;
+    litryn_vector *out = pe->out;
+    if (kept)
+    {
+        if (!kept->lengths || kept->count != lines + 1 || kept->lengths[0] != head)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        /* Its units' ends, written in place. */
+        TRY(litryn_vector_reserve(pe->ends, pe->ends->length + kept->count));
+        size_t *to = (size_t *)pe->ends->data + pe->ends->length;
+        size_t sum = 0;
+        size_t logical = pe->logical;
+        for (size_t i = 0; i < kept->count; ++i)
+        {
+            if (i && kept->lengths[i] > body - sum)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            sum += i ? kept->lengths[i] : 0;
+            logical += kept->lengths[i];
+            to[i] = logical;
+        }
+        if (sum != body)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        pe->counted.walked += kept->count;
+        pe->ends->length += kept->count;
+        pe->logical = logical;
+    }
+    TRY(litryn_vector_reserve(&pe->runs, runs ? runs : 1));
+    TRY(litryn_vector_reserve(&pe->bindings, PAGE_BINDINGS + runs * RUN_BINDINGS));
+    run_bindings *rb = pe->runs.data;
+    line_scan *s = NULL;
+    const bool bare =
+        at.region == end.region && at.contributor == end.contributor && at.cell == end.cell;
+    if (kept && bare)
+    {
+        /* A page holding no records (a pending page): each run's bindings are its first line's
+         * reading order and no bases, from its line boxes alone. */
+        size_t run = 0;
+        pe->counted.walked += lines;
+        for (size_t line = at.line; line < end.line; ++run)
+        {
+            rb[run] = (run_bindings){.order = d->framed ? line_box(d, rd, line, page).order : 0};
+            for (size_t k = 0; k < BASES; ++k)
+            {
+                rb[run].bases[k] = UINT64_MAX;
+            }
+            line = run_end(d, rd, page, line, end.line);
+        }
+    }
+    else if (kept && runs == 1 && at.inspection_segment != SIZE_MAX &&
+             (at.edit_segment != SIZE_MAX || end.cell == at.cell))
+    {
+        TRY(kept_bindings(d, rd, page, at, &rb[0]));
+    }
+    else
+    {
+        TRY(page_scans(d, rd, page, at, end, &pe->scans, &s));
+        pe->counted.walked += lines;
+        size_t run = 0;
+        for (size_t line = at.line; line < end.line; ++run)
+        {
+            const size_t stop = run_end(d, rd, page, line, end.line);
+            rb[run] = run_of(d, rd, page, line, s + (line - at.line), stop - line);
+            line = stop;
+        }
+    }
+    const run_bindings base = page_bindings(rb, runs, &pe->previous);
+    unsigned char *bindings = pe->bindings.data;
+    TRY(put_page_bindings(bindings, &base, &pe->previous, rb, runs));
+    pe->previous = base;
+    const size_t bound = PAGE_BINDINGS + runs * RUN_BINDINGS;
+    if (pe->bound)
+    {
+        /* Reserved for every page before the first. */
+        TRY(litryn_vector_append(pe->bound, bindings, bound));
+        pe->bound_ends[page] = pe->bound->length;
+    }
+    if (kept)
+    {
+        const unsigned char *was = kept->head ? kept->head + PAGE_HEAD : kept->bindings;
+        const size_t was_length = kept->head ? bound : kept->bindings_length;
+        pe->counted.compared += !pe->restoring && was;
+        if (pe->restoring || (was && was_length == bound && !memcmp(was, bindings, bound)))
+        {
+            return LITRYN_OK;
+        }
+        /* Its head again: the given one with these bindings, or made from its records. */
+        if (!kept->head && !s)
+        {
+            TRY(page_scans(d, rd, page, at, end, &pe->scans, &s));
+            pe->counted.walked += lines;
+        }
+        /* Beyond what the other pages' units were reserved. */
+        if (head > SIZE_MAX - out->capacity)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        TRY(litryn_vector_reserve_exact(out, out->capacity + head));
+        unsigned char *w = (unsigned char *)out->data + out->length;
+        if (kept->head)
+        {
+            memcpy(w, kept->head, head);
+            memcpy(w + PAGE_HEAD, bindings, bound);
+        }
+        else
+        {
+            TRY(put_head(w, d, rd, page, at, end, s, rb, runs, bindings));
+        }
+        out->length += head;
+        ++pe->counted.encoded;
+        *written = true;
+        return LITRYN_OK;
+    }
     /* Lines whose units the caller holds: their bytes are left out. */
     size_t held = 0;
-    for (size_t i = 0; !kept && kept_lines && i < lines; ++i)
+    for (size_t i = 0; kept_lines && i < lines; ++i)
     {
         const size_t n = kept_lines[at.line + i];
         if (n != SIZE_MAX)
@@ -1780,55 +1977,28 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
             held += n;
         }
     }
-    if (!kept && head + body - held > out->capacity - out->length)
+    if (head + body - held > out->capacity - out->length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    unsigned char *w = kept ? NULL : (unsigned char *)out->data + out->length;
-    if (w)
-    {
-        put_page_box(w, d->page_boxes[page]);
-        put32(w + PAGE, (litryn_u32)lines);
-        put32(w + PAGE + 4, (litryn_u32)runs);
-    }
-    size_t run = 0;
-    for (size_t line = at.line; line < end.line; ++run)
-    {
-        const size_t stop = run_end(d, line, end.line);
-        const run_bindings r = run_of(d, line, s + (line - at.line), stop - line);
-        if (bindings)
-        {
-            put_bindings(bindings + run * RUN_BINDINGS, &r);
-        }
-        for (size_t i = line; w && i < stop; ++i)
-        {
-            TRY(put_line_entry(w + PAGE_HEAD + runs * 4u + (i - at.line) * line_entry(d->framed), d,
-                               i, &s[i - at.line], &r));
-        }
-        if (w)
-        {
-            put32(w + PAGE_HEAD + run * 4u, (litryn_u32)(stop - line));
-        }
-        line = stop;
-    }
-    if (kept)
-    {
-        return LITRYN_OK;
-    }
-    *logical += head;
-    TRY(litryn_vector_append(ends, logical, 1));
+    unsigned char *w = (unsigned char *)out->data + out->length;
+    TRY(put_head(w, d, rd, page, at, end, s, rb, runs, bindings));
+    ++pe->counted.encoded;
+    pe->logical += head;
+    TRY(litryn_vector_append(pe->ends, &pe->logical, 1));
     w += head;
-    c = at;
+    page_cursor c = at;
     for (size_t i = 0; i < lines; ++i)
     {
         const size_t n = line_bytes(s[i].regions, s[i].contributors, s[i].cells, s[i].bends);
         if (!kept_lines || kept_lines[at.line + i] == SIZE_MAX)
         {
             TRY(encode_line(w, rd, c, &s[i]));
+            ++pe->counted.encoded;
             w += n;
         }
-        *logical += n;
-        TRY(litryn_vector_append(ends, logical, 1));
+        pe->logical += n;
+        TRY(litryn_vector_append(pe->ends, &pe->logical, 1));
         c.region += s[i].regions;
         c.contributor += s[i].contributors;
         c.cell += s[i].cells;
@@ -1840,7 +2010,8 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
 static litryn_result segments(litryn_allocator a, const litryn_native_inspection *v,
                               const litryn_native_edit *edit, const litryn_packet_kept *kept,
                               const size_t *kept_lines, size_t restore_pages, size_t restore_lines,
-                              size_t cap, litryn_vector *out, litryn_vector *ends)
+                              size_t cap, litryn_vector *out, litryn_vector *ends,
+                              litryn_packet_pages *placed)
 {
     if (!out || !ends || !cap)
     {
@@ -1862,13 +2033,13 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
         return LITRYN_ERROR_OVERFLOW;
     }
     /* First every page's extent, runs and size, so the packet is reserved once and every unit is
-     * encoded in place. */
+     * encoded in place (a kept page's head made again is added to it). */
     page_cursor *cursors = NULL;
     TRY(litryn_allocate(a, (d.pages + 1) * sizeof(*cursors), _Alignof(page_cursor),
                         (void **)&cursors));
     litryn_vector bytes = {0};
     litryn_vector offsets = {0};
-    litryn_vector scans = {0};
+    page_encoder pe = {.out = &bytes, .ends = &offsets, .restoring = restoring};
     litryn_result s = litryn_vector_init(&bytes, a, 1, 1);
     if (s == LITRYN_OK)
     {
@@ -1876,21 +2047,41 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
     }
     if (s == LITRYN_OK)
     {
-        s = litryn_vector_init(&scans, a, sizeof(line_scan), _Alignof(line_scan));
+        s = litryn_vector_init(&pe.scans, a, sizeof(line_scan), _Alignof(line_scan));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&pe.runs, a, sizeof(run_bindings), _Alignof(run_bindings));
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&pe.bindings, a, 1, 1);
     }
     page_cursor at = {.inspection_segment = SIZE_MAX, .edit_segment = SIZE_MAX};
     size_t ik = 0;
     size_t ek = 0;
-    size_t table = 0;
-    size_t runs_total = 0;
     size_t units = 0;      /* Page bytes: every page's head and lines. */
     size_t kept_total = 0; /* Units of kept pages, left out of the bytes. */
+    size_t unit = 0;       /* Page units so far. */
     for (size_t page = 0; s == LITRYN_OK && page < d.pages; ++page)
     {
         page_cursor end = at;
-        s = d.framed ? page_segments_extent(&d, v, edit, page, at, &end, &ik, &ek)
-                     : page_extent(&d, &reader, &e, page, at, &end);
-        const size_t runs = s == LITRYN_OK ? page_runs(&d, at, end) : 0;
+        /* A kept page counted by its head reads no line. */
+        const litryn_packet_kept *held = kept && kept[page].count ? &kept[page] : NULL;
+        const bool counted = d.framed && held && held->counted;
+        s = d.framed
+                ? page_segments_extent(&d, &reader, v, edit, page,
+                                       counted ? held->count - 1 : SIZE_MAX, at, &end, &ik, &ek)
+                : page_extent(&d, &reader, &e, page, at, &end);
+        const size_t runs = s != LITRYN_OK ? 0
+                            : counted      ? held->runs
+                                           : page_runs(&d, &reader, page, at, end);
+        pe.counted.walked += 1 + (counted ? 0 : end.line - at.line);
+        if (s == LITRYN_OK && counted &&
+            (end.line == at.line ? runs != 0 : !runs || runs > end.line - at.line))
+        {
+            s = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         size_t head = 0;
         size_t lines = 0;
         if (s == LITRYN_OK)
@@ -1901,23 +2092,13 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
         {
             s = add(&units, head + lines, 1, cap);
         }
-        if (s == LITRYN_OK)
-        {
-            s = add(&table, 1, TABLE_PAGE, cap);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = add(&table, runs, RUN_BINDINGS, cap);
-        }
-        runs_total += runs;
-        if (s == LITRYN_OK && kept && kept[page].count)
+        if (s == LITRYN_OK && held)
         {
             kept_total += head + lines;
         }
         size_t remaining = lines;
-        for (size_t i = at.line; s == LITRYN_OK && kept_lines && !(kept && kept[page].count) &&
-                                 i < end.line && i < d.lines;
-             ++i)
+        for (size_t i = at.line;
+             s == LITRYN_OK && kept_lines && !held && i < end.line && i < d.lines; ++i)
         {
             if (kept_lines[i] != SIZE_MAX)
             {
@@ -1930,14 +2111,24 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
                 kept_total += kept_lines[i];
             }
         }
+        if (placed && placed->first)
+        {
+            placed->first[page] = unit;
+        }
+        unit += 1 + (end.line - at.line);
         /* The page's start, with the segments its extent found (kept_bindings reads them). */
         cursors[page] = at;
+        cursors[page].runs = runs;
         cursors[page].inspection_segment = end.inspection_segment;
         cursors[page].edit_segment = end.edit_segment;
         cursors[page].inspection_segments = end.inspection_segments;
         cursors[page].edit_segments = end.edit_segments;
         at = end;
         at.inspection_segment = at.edit_segment = SIZE_MAX;
+    }
+    if (placed && placed->first)
+    {
+        placed->first[d.pages] = unit;
     }
     cursors[d.pages] = at;
     if (s == LITRYN_OK && (at.line != d.lines || at.region != d.region_count ||
@@ -1948,10 +2139,6 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
     size_t body = SEGMENT_HEAD;
     if (s == LITRYN_OK)
     {
-        s = add(&body, table, 1, cap);
-    }
-    if (s == LITRYN_OK)
-    {
         s = add(&body, d.component_count, 16u, cap);
     }
     size_t total = body;
@@ -1960,7 +2147,7 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
         s = add(&total, units, 1, cap);
     }
     /* Keep the same admission and offsets as a whole packet. A restore reserves
-     * only its page units, not a second copy of the binding and component units. */
+     * only its page units, not a second copy of the head and component units. */
     const size_t omitted = restoring ? body : 0;
     if (s == LITRYN_OK)
     {
@@ -1972,14 +2159,14 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
     }
     if (s == LITRYN_OK && restoring)
     {
-        const size_t prefix[2] = {SEGMENT_HEAD + table, body};
+        const size_t prefix[2] = {SEGMENT_HEAD, body};
         s = litryn_vector_append(&offsets, prefix, 2);
     }
     else if (s == LITRYN_OK)
     {
         unsigned char *p = bytes.data;
         memset(p, 0, SEGMENT_HEAD);
-        memcpy(p, "LNI\022LE\0\0", 8);
+        memcpy(p, "LNI\023LE\0\0", 8);
         const litryn_u64 h[] = {total,
                                 d.identity.frame,
                                 d.identity.resources,
@@ -1997,14 +2184,14 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
                                 e.count,
                                 d.framed ? 1u : 0u,
                                 flat,
-                                runs_total,
                                 bent};
-        for (size_t i = 0; i < 19; ++i)
+        for (size_t i = 0; i < sizeof(h) / sizeof(*h); ++i)
         {
             put(p + 8 + i * 8, h[i]);
         }
-        size_t w = SEGMENT_HEAD + table;
+        size_t w = SEGMENT_HEAD;
         s = litryn_vector_append(&offsets, &w, 1);
+        pe.counted.encoded += 1 + d.component_count;
         for (size_t i = 0; i < d.component_count; ++i)
         {
             put(p + w, d.components[i].parent == SIZE_MAX ? UINT64_MAX : d.components[i].parent);
@@ -2017,23 +2204,46 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
         }
         bytes.length = body;
     }
-    size_t logical = body;
-    size_t t = SEGMENT_HEAD;
+    pe.logical = body;
+    if (s == LITRYN_OK && placed && placed->bindings)
+    {
+        /* Every page's bindings, reserved once: the page's, and a run's each. */
+        size_t bound = 0;
+        for (size_t page = 0; s == LITRYN_OK && page < d.pages; ++page)
+        {
+            s = add(&bound, 1, PAGE_BINDINGS, SIZE_MAX);
+            s = s == LITRYN_OK ? add(&bound, cursors[page].runs, RUN_BINDINGS, SIZE_MAX) : s;
+        }
+        placed->bindings->length = 0;
+        s = s == LITRYN_OK && !placed->binding_ends && d.pages ? LITRYN_ERROR_INVALID_ARGUMENT : s;
+        s = s == LITRYN_OK ? litryn_vector_reserve_exact(placed->bindings, bound) : s;
+        pe.bound = placed->bindings;
+        pe.bound_ends = placed->binding_ends;
+    }
+    size_t remade = 0; /* Kept pages' heads made again. */
     for (size_t page = 0; s == LITRYN_OK && page < d.pages; ++page)
     {
-        unsigned char *entry = restoring ? NULL : (unsigned char *)bytes.data + t;
-        s = encode_page(&d, &reader, page, cursors[page], cursors[page + 1],
-                        kept && kept[page].count ? &kept[page] : NULL, kept_lines, entry, &scans,
-                        &bytes, &logical, &offsets);
-        if (entry && s == LITRYN_OK)
+        bool written = false;
+        const litryn_packet_kept *held = kept && kept[page].count ? &kept[page] : NULL;
+        s = encode_page(&d, &reader, page, cursors[page], cursors[page + 1], held, kept_lines, &pe,
+                        &written);
+        remade += written ? held->lengths[0] : 0;
+        if (placed && placed->written)
         {
-            t += TABLE_PAGE + (size_t)get(entry + 16) * RUN_BINDINGS;
+            placed->written[page] = written;
         }
     }
     litryn_deallocate(a, cursors, (d.pages + 1) * sizeof(*cursors), _Alignof(page_cursor));
-    litryn_vector_destroy(&scans);
-    if (s == LITRYN_OK && (bytes.length != total - kept_total - omitted || logical != total ||
-                           (!restoring && t != SEGMENT_HEAD + table)))
+    if (s == LITRYN_OK && placed && placed->counted)
+    {
+        pe.counted.walked = litryn_stage_sum(pe.counted.walked, reader.walked);
+        litryn_stage_count_add(placed->counted, &pe.counted);
+    }
+    litryn_vector_destroy(&pe.scans);
+    litryn_vector_destroy(&pe.runs);
+    litryn_vector_destroy(&pe.bindings);
+    if (s == LITRYN_OK &&
+        (bytes.length != total - kept_total - omitted + remade || pe.logical != total))
     {
         s = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2048,14 +2258,41 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
     return LITRYN_OK;
 }
 
-litryn_result litryn_native_inspection_segments(litryn_allocator a,
-                                                const litryn_native_inspection *v,
-                                                const litryn_native_edit *edit,
-                                                const litryn_packet_kept *kept,
-                                                const size_t *kept_lines, size_t cap,
-                                                litryn_vector *out, litryn_vector *ends)
+bool litryn_native_packet_head(const unsigned char *head, size_t length, size_t *lines,
+                               size_t *runs)
 {
-    return segments(a, v, edit, kept, kept_lines, 0, 0, cap, out, ends);
+    if (!head || length < PAGE_HEAD)
+    {
+        return false;
+    }
+    *lines = get32(head + PAGE);
+    *runs = get32(head + PAGE + 4);
+    return true;
+}
+
+bool litryn_native_packet_heads_alike(const unsigned char *a, size_t a_length,
+                                      const unsigned char *b, size_t b_length)
+{
+    if (!a || !b || a_length != b_length || a_length < RUNS_AT || memcmp(a, b, PAGE_HEAD))
+    {
+        return false;
+    }
+    const size_t runs = get32(a + PAGE + 4);
+    if (runs > (a_length - RUNS_AT) / RUN_BINDINGS)
+    {
+        return false;
+    }
+    const size_t rest = RUNS_AT + runs * RUN_BINDINGS;
+    return !memcmp(a + rest, b + rest, a_length - rest);
+}
+
+litryn_result
+litryn_native_inspection_segments(litryn_allocator a, const litryn_native_inspection *v,
+                                  const litryn_native_edit *edit, const litryn_packet_kept *kept,
+                                  const size_t *kept_lines, size_t cap, litryn_vector *out,
+                                  litryn_vector *ends, litryn_packet_pages *pages)
+{
+    return segments(a, v, edit, kept, kept_lines, 0, 0, cap, out, ends, pages);
 }
 
 litryn_result litryn_native_inspection_restore_units(litryn_allocator a,
@@ -2069,12 +2306,12 @@ litryn_result litryn_native_inspection_restore_units(litryn_allocator a,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    return segments(a, v, edit, kept, lines.lengths, pages, lines.count, cap, out, ends);
+    return segments(a, v, edit, kept, lines.lengths, pages, lines.count, cap, out, ends, NULL);
 }
 
 bool litryn_native_inspection_is_segmented(const void *bytes, size_t n)
 {
-    return bytes && n >= 8 && !memcmp(bytes, "LNI\022LE\0\0", 8);
+    return bytes && n >= 8 && !memcmp(bytes, "LNI\023LE\0\0", 8);
 }
 
 static litryn_result rebind(litryn_u64 base, litryn_u32 relative, litryn_u64 *out)
@@ -2109,15 +2346,73 @@ typedef struct line_head
             return LITRYN_ERROR_INVALID_ARGUMENT; \
     } while (0)
 
-/* A run's bindings as the table holds them. */
-static run_bindings get_bindings(const unsigned char *t)
+/* A page's head unit as read: its line and run counts, its size and its bindings made absolute. */
+typedef struct page_head
 {
-    run_bindings r = {.order = get(t)};
+    size_t lines, runs, size;
+    run_bindings base;
+} page_head;
+
+/* was plus an i64 difference (modulo 2^64): a sum past the u64 range refuses. */
+static litryn_result add_difference(litryn_u64 was, litryn_u64 difference, litryn_u64 *out)
+{
+    const litryn_u64 now = was + difference;
+    REQUIRE((difference >> 63) ? now < was : now >= was);
+    *out = now;
+    return LITRYN_OK;
+}
+
+/* A page's head unit at hp (n bytes left), checked: its line and run counts (at most lines_left
+ * lines, every run holding some), its size, and its bindings made absolute from the previous
+ * page's. */
+static litryn_result page_head_read(const unsigned char *hp, size_t n, bool framed,
+                                    size_t lines_left, const run_bindings *previous, page_head *h)
+{
+    REQUIRE(n >= RUNS_AT);
+    h->lines = get32(hp + PAGE);
+    h->runs = get32(hp + PAGE + 4);
+    REQUIRE(h->lines <= lines_left && h->runs <= h->lines && (h->runs || !h->lines));
+    h->size = RUNS_AT;
+    TRY(add(&h->size, h->runs, RUN_BINDINGS + 4u, n));
+    TRY(add(&h->size, h->lines, line_entry(framed), n));
+    const unsigned char *counts = hp + RUNS_AT + h->runs * RUN_BINDINGS;
+    size_t sum = 0;
+    for (size_t r = 0; r < h->runs; ++r)
+    {
+        const size_t lines = get32(counts + r * 4u);
+        REQUIRE(lines && lines <= h->lines - sum);
+        sum += lines;
+    }
+    REQUIRE(sum == h->lines);
+    TRY(add_difference(previous->order, get(hp + PAGE_HEAD), &h->base.order));
     for (size_t k = 0; k < BASES; ++k)
     {
-        r.bases[k] = get(t + 8 + k * 8);
+        TRY(add_difference(previous->bases[k], get(hp + PAGE_HEAD + 8 + k * 8), &h->base.bases[k]));
     }
-    return r;
+    return LITRYN_OK;
+}
+
+/* Run r of a head read by page_head_read: its bindings made absolute, and its line count. */
+static litryn_result head_run(const unsigned char *hp, const page_head *h, size_t r,
+                              run_bindings *out, size_t *lines)
+{
+    const unsigned char *t = hp + RUNS_AT + r * RUN_BINDINGS;
+    TRY(add_difference(h->base.order, get(t), &out->order));
+    for (size_t k = 0; k < BASES; ++k)
+    {
+        const litryn_u64 v = get(t + 8 + k * 8);
+        REQUIRE(v <= UINT64_MAX - h->base.bases[k]);
+        out->bases[k] = h->base.bases[k] + v;
+    }
+    *lines = get32(hp + RUNS_AT + h->runs * RUN_BINDINGS + r * 4u);
+    return LITRYN_OK;
+}
+
+/* Line i's entry in a head read by page_head_read. */
+static const unsigned char *head_entry(const unsigned char *hp, const page_head *h, size_t i,
+                                       bool framed)
+{
+    return hp + RUNS_AT + h->runs * (RUN_BINDINGS + 4u) + i * line_entry(framed);
 }
 
 /* A line's head entry made absolute by its run's bindings. */
@@ -2287,18 +2582,18 @@ typedef struct line_info
     size_t page, first_region, first_contributor, first_cell;
 } line_info;
 
-/* A publication packet's header: its counts, where its table, components and pages start. */
+/* A publication packet's header: its counts, where its components and pages start. */
 typedef struct segmented_head
 {
     litryn_inspection_descriptors d;
-    size_t cells, runs, flat, components_at, pages_at;
+    size_t cells, flat, components_at, pages_at;
     size_t bent; /* Turned cells: their bends follow the cells in the flat form. */
 } segmented_head;
 
 static litryn_result segmented_head_read(const unsigned char *p, size_t n, size_t cap,
                                          segmented_head *h)
 {
-    if (n < SEGMENT_HEAD || memcmp(p, "LNI\022LE\0\0", 8))
+    if (n < SEGMENT_HEAD || memcmp(p, "LNI\023LE\0\0", 8))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2318,8 +2613,7 @@ static litryn_result segmented_head_read(const unsigned char *p, size_t n, size_
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(size_value(p + 144, &h->runs));
-    TRY(size_value(p + 152, &h->bent));
+    TRY(size_value(p + 144, &h->bent));
     d->framed = get(p + 128) != 0;
     e.count = h->cells;
     size_t declared;
@@ -2334,8 +2628,6 @@ static litryn_result segmented_head_read(const unsigned char *p, size_t n, size_
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     h->components_at = SEGMENT_HEAD;
-    TRY(add(&h->components_at, d->pages, TABLE_PAGE, n));
-    TRY(add(&h->components_at, h->runs, RUN_BINDINGS, n));
     h->pages_at = h->components_at;
     TRY(add(&h->pages_at, d->component_count, 16u, n));
     return LITRYN_OK;
@@ -2355,72 +2647,31 @@ static flat_writer flat_layout(unsigned char *f, const litryn_inspection_descrip
     return w;
 }
 
-/* One page's table entry at t (t_left bytes of table left), checked: its head and line bytes and
- * runs, and where the next entry starts. The head fits in n bytes; with whole, its lines after it
- * too (a changed load leaves reused lines out). */
-static litryn_result table_entry(const unsigned char *t, size_t t_left, size_t n, bool whole,
-                                 size_t *head, size_t *body, size_t *runs, size_t *next)
+/* One page's head unit and line units at p (n bytes left), checked against the packet's remaining
+ * counts, its bindings from the previous page's (*base, which becomes its own); its flat records
+ * written and its lines recorded when asked. */
+static litryn_result flatten_page(size_t page, const unsigned char *p, size_t n, bool framed,
+                                  flat_writer *w, page_cursor *at, const page_cursor *limit,
+                                  run_bindings *base, page_info *info, line_info *lines,
+                                  size_t *used)
 {
-    REQUIRE(t_left >= TABLE_PAGE);
-    TRY(size_value(t, head));
-    TRY(size_value(t + 8, body));
-    TRY(size_value(t + 16, runs));
-    REQUIRE(*head <= n && (!whole || *body <= n - *head) &&
-            *runs <= (t_left - TABLE_PAGE) / RUN_BINDINGS);
-    *next = TABLE_PAGE + *runs * RUN_BINDINGS;
-    return LITRYN_OK;
-}
-
-/* A page's head unit at hp checked against its table entry: its line count, run line counts and
- * size. */
-static litryn_result head_check(const unsigned char *hp, size_t head, size_t runs, bool framed,
-                                size_t lines_left, size_t *count)
-{
-    REQUIRE(head >= PAGE_HEAD);
-    *count = get32(hp + PAGE);
-    REQUIRE(get32(hp + PAGE + 4) == runs && runs <= (head - PAGE_HEAD) / 4u &&
-            *count <= lines_left);
-    const size_t entry = line_entry(framed);
-    const size_t entries = head - PAGE_HEAD - runs * 4u;
-    REQUIRE(entries % entry == 0 && entries / entry == *count);
-    size_t sum = 0;
-    for (size_t r = 0; r < runs; ++r)
-    {
-        const size_t lines = get32(hp + PAGE_HEAD + r * 4u);
-        REQUIRE(lines && lines <= *count - sum);
-        sum += lines;
-    }
-    REQUIRE(sum == *count && (runs || !*count));
-    return LITRYN_OK;
-}
-
-/* One page's head unit and line units at p (n bytes left), checked against its table entry t and
- * the packet's remaining counts; its flat records written and its lines recorded when asked. */
-static litryn_result flatten_page(const unsigned char *t, size_t t_left, size_t page,
-                                  const unsigned char *p, size_t n, bool framed, flat_writer *w,
-                                  page_cursor *at, const page_cursor *limit, page_info *info,
-                                  line_info *lines, size_t *table_used, size_t *used)
-{
-    size_t head;
-    size_t body;
-    size_t runs;
-    size_t count;
-    TRY(table_entry(t, t_left, n, true, &head, &body, &runs, table_used));
-    TRY(head_check(p, head, runs, framed, limit->line - at->line, &count));
+    page_head ph;
+    TRY(page_head_read(p, n, framed, limit->line - at->line, base, &ph));
+    *base = ph.base;
     memcpy(w->page, p, PAGE);
     w->page += PAGE;
     const page_cursor first = *at;
-    const unsigned char *u = p + head;
-    size_t left = body;
-    const size_t entry = line_entry(framed);
+    const unsigned char *u = p + ph.size;
+    size_t left = n - ph.size;
     size_t line = 0;
-    for (size_t r = 0; r < runs; ++r)
+    for (size_t r = 0; r < ph.runs; ++r)
     {
-        const run_bindings run = get_bindings(t + TABLE_PAGE + r * RUN_BINDINGS);
-        const size_t run_lines = get32(p + PAGE_HEAD + r * 4u);
+        run_bindings run;
+        size_t run_lines;
+        TRY(head_run(p, &ph, r, &run, &run_lines));
         for (size_t i = 0; i < run_lines; ++i, ++line)
         {
-            const unsigned char *e = p + PAGE_HEAD + runs * 4u + line * entry;
+            const unsigned char *e = head_entry(p, &ph, line, framed);
             line_head h;
             TRY(read_line_head(e, framed, &run, &h));
             if (h.regions > limit->region - at->region ||
@@ -2449,19 +2700,19 @@ static litryn_result flatten_page(const unsigned char *t, size_t t_left, size_t 
             at->bent += h.bends;
         }
     }
-    if (left || line != count)
+    if (line != ph.lines)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     if (info)
     {
-        *info = (page_info){first.line,        count,
+        *info = (page_info){first.line,        ph.lines,
                             first.region,      at->region - first.region,
                             first.contributor, at->contributor - first.contributor,
                             first.cell,        at->cell - first.cell,
                             SIZE_MAX,          SIZE_MAX};
     }
-    *used = head + body;
+    *used = (size_t)(u - p);
     return LITRYN_OK;
 }
 
@@ -2491,7 +2742,7 @@ static litryn_result flatten_all(litryn_allocator a, const unsigned char *p, siz
                    d->component_count * 16u);
         }
         size_t cursor = h->pages_at;
-        size_t t = SEGMENT_HEAD;
+        run_bindings base = {0};
         page_cursor at = {0};
         const page_cursor limit = {.line = d->lines,
                                    .region = d->region_count,
@@ -2502,16 +2753,14 @@ static litryn_result flatten_all(litryn_allocator a, const unsigned char *p, siz
                                    .bent = h->bent};
         for (size_t page = 0; s == LITRYN_OK && page < d->pages; ++page)
         {
-            size_t table_used = 0;
             size_t used = 0;
-            s = flatten_page(p + t, h->components_at - t, page, p + cursor, n - cursor, d->framed,
-                             &w, &at, &limit, info ? &info[page] : NULL, lines, &table_used, &used);
-            t += table_used;
+            s = flatten_page(page, p + cursor, n - cursor, d->framed, &w, &at, &limit, &base,
+                             info ? &info[page] : NULL, lines, &used);
             cursor += used;
         }
-        if (s == LITRYN_OK && (cursor != n || t != h->components_at || at.line != limit.line ||
-                               at.region != limit.region || at.contributor != limit.contributor ||
-                               at.cell != limit.cell || at.bent != limit.bent))
+        if (s == LITRYN_OK &&
+            (cursor != n || at.line != limit.line || at.region != limit.region ||
+             at.contributor != limit.contributor || at.cell != limit.cell || at.bent != limit.bent))
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2803,15 +3052,17 @@ typedef struct page_shift
     litryn_u64 target[2], group[2], component[2], logical[2], cluster[2];
 } page_shift;
 
-/* Whether a page of `count` lines (absolute heads at heads, box at hp) is base page j entire, its
- * lines in order with the same geometry and counts, every binding moved alike: then the base
- * page's chunks stand for it, moved by m. A line with no record of a kind holds its run's binding
- * for it, which moves as the run does, so every line takes part. */
-static bool whole_page(const unsigned char *hp, const line_head *heads, size_t count, bool framed,
-                       const size_t *reused, const litryn_native_inspection_pages *base,
-                       const litryn_page_box *boxes, const litryn_line_box *line_boxes,
-                       size_t *page_out, page_shift *m)
+/* Whether a page (its head at hp, read as ph; its lines' absolute heads at heads) is base page j
+ * entire, its lines in order with the same geometry and counts, every binding moved alike: then the
+ * base page's chunks stand for it, moved by m. A line with no record of a kind holds its run's
+ * binding for it, which moves as the run does, so every line takes part. */
+static bool whole_page(const unsigned char *hp, const page_head *ph, const line_head *heads,
+                       bool framed, const size_t *reused,
+                       const litryn_native_inspection_pages *base, const litryn_page_box *boxes,
+                       const litryn_native_inspection *base_inspection, size_t *page_out,
+                       page_shift *m)
 {
+    const size_t count = ph->lines;
     if (!count || reused[0] == SIZE_MAX || reused[0] >= base->line_count)
     {
         return false;
@@ -2829,8 +3080,6 @@ static bool whole_page(const unsigned char *hp, const line_head *heads, size_t c
         return false;
     }
     litryn_u64 *pairs[BASES] = {m->cluster, m->target, m->group, m->component, m->logical};
-    const size_t entry = line_entry(framed);
-    const size_t runs = get32(hp + PAGE + 4);
     for (size_t i = 0; i < count; ++i)
     {
         if (reused[i] != reused[0] + i)
@@ -2858,8 +3107,14 @@ static bool whole_page(const unsigned char *hp, const line_head *heads, size_t c
         }
         if (framed)
         {
-            const unsigned char *e = hp + PAGE_HEAD + runs * 4u + i * entry;
-            const litryn_line_box x = line_boxes[reused[0] + i];
+            const unsigned char *e = head_entry(hp, ph, i, framed);
+            litryn_line_box x;
+            size_t hint = 0;
+            if (litryn_native_inspection_line_box(base_inspection, reused[0] + i, &hint, &x) !=
+                LITRYN_OK)
+            {
+                return false;
+            }
             if (signed_value(get(e)) != x.left || signed_value(get(e + 8)) != x.top ||
                 signed_value(get(e + 16)) != x.right || signed_value(get(e + 24)) != x.bottom ||
                 get32(e + 36) != x.frame)
@@ -2950,32 +3205,26 @@ litryn_result litryn_native_inspection_decode_changed(
                                .inspection_segment = SIZE_MAX,
                                .edit_segment = SIZE_MAX,
                                .bent = h.bent};
-    const size_t entry = line_entry(d.framed);
     page_cursor at = {0};
     size_t cursor = h.pages_at;
-    size_t t = SEGMENT_HEAD;
+    run_bindings base_bindings = {0};
     for (size_t page = 0; s == LITRYN_OK && page < d.pages; ++page)
     {
-        size_t head = 0;
-        size_t body = 0;
-        size_t runs = 0;
-        size_t table_used = 0;
-        size_t count = 0;
+        page_head ph;
         const unsigned char *hp = p + cursor;
-        s = table_entry(p + t, h.components_at - t, n - cursor, false, &head, &body, &runs,
-                        &table_used);
-        if (s == LITRYN_OK)
-        {
-            s = head_check(hp, head, runs, d.framed, limit.line - at.line, &count);
-        }
+        s = cursor <= n ? page_head_read(hp, n - cursor, d.framed, limit.line - at.line,
+                                         &base_bindings, &ph)
+                        : LITRYN_ERROR_INVALID_ARGUMENT;
+        const size_t count = s == LITRYN_OK ? ph.lines : 0;
         /* Each line's head made absolute into its line_info, then its place. */
-        for (size_t i = 0, line = 0; s == LITRYN_OK && i < runs; ++i)
+        for (size_t i = 0, line = 0; s == LITRYN_OK && i < ph.runs; ++i)
         {
-            const run_bindings run = get_bindings(p + t + TABLE_PAGE + i * RUN_BINDINGS);
-            const size_t run_lines = get32(hp + PAGE_HEAD + i * 4u);
+            run_bindings run;
+            size_t run_lines = 0;
+            s = head_run(hp, &ph, i, &run, &run_lines);
             for (size_t k = 0; s == LITRYN_OK && k < run_lines; ++k, ++line)
             {
-                s = read_line_head(hp + PAGE_HEAD + runs * 4u + line * entry, d.framed, &run,
+                s = read_line_head(head_entry(hp, &ph, line, d.framed), d.framed, &run,
                                    &linfo[at.line + line].head);
             }
         }
@@ -2983,8 +3232,8 @@ litryn_result litryn_native_inspection_decode_changed(
         {
             break;
         }
-        t += table_used;
-        cursor += head;
+        base_bindings = ph.base;
+        cursor += ph.size;
         page_info *f = &info[page];
         *f = (page_info){.first_line = at.line,
                          .lines = count,
@@ -3031,8 +3280,7 @@ litryn_result litryn_native_inspection_decode_changed(
                 b ? 0
                   : line_bytes(l->head.regions, l->head.contributors, l->head.cells, l->head.bends);
         }
-        if (s != LITRYN_OK || arrived > n - cursor ||
-            line_bytes(regions, contributors, cells, bends) != body)
+        if (s != LITRYN_OK || arrived > n - cursor)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
@@ -3054,8 +3302,8 @@ litryn_result litryn_native_inspection_decode_changed(
             }
             if (s == LITRYN_OK)
             {
-                whole = whole_page(hp, copy, count, d.framed, reused + at.line, base_pages,
-                                   bv.page_boxes, bv.line_boxes, &j, &m);
+                whole = whole_page(hp, &ph, copy, d.framed, reused + at.line, base_pages,
+                                   bv.page_boxes, base, &j, &m);
             }
             litryn_deallocate(a, copy, count * sizeof(*copy), _Alignof(line_head));
         }
@@ -3066,9 +3314,11 @@ litryn_result litryn_native_inspection_decode_changed(
             boxes[page] = bv.page_boxes[j];
             for (size_t i = 0; d.framed && s == LITRYN_OK && i < count; ++i)
             {
-                litryn_line_box b = bv.line_boxes[g->first_line + i];
+                litryn_line_box b;
+                size_t hint = j;
+                s = litryn_native_inspection_line_box(base, g->first_line + i, &hint, &b);
                 b.page = page;
-                s = size_value_u64(linfo[at.line + i].head.order, &b.order);
+                s = s == LITRYN_OK ? size_value_u64(linfo[at.line + i].head.order, &b.order) : s;
                 lines[at.line + i] = b;
             }
             const litryn_u64 line_now = at.line;
@@ -3193,7 +3443,7 @@ litryn_result litryn_native_inspection_decode_changed(
         memcpy(w.page, hp, PAGE);
         for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
         {
-            const unsigned char *e = hp + PAGE_HEAD + runs * 4u + i * entry;
+            const unsigned char *e = head_entry(hp, &ph, i, d.framed);
             const line_info *l = &linfo[at.line + i];
             if (d.framed)
             {
@@ -3275,9 +3525,9 @@ litryn_result litryn_native_inspection_decode_changed(
         at.cell += cells;
         at.bent += bends;
     }
-    if (s == LITRYN_OK && (cursor != n || t != h.components_at || at.line != limit.line ||
-                           at.region != limit.region || at.contributor != limit.contributor ||
-                           at.cell != limit.cell || at.bent != limit.bent))
+    if (s == LITRYN_OK &&
+        (cursor != n || at.line != limit.line || at.region != limit.region ||
+         at.contributor != limit.contributor || at.cell != limit.cell || at.bent != limit.bent))
     {
         s = LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -3305,9 +3555,9 @@ litryn_result litryn_native_inspection_decode_changed(
     {
         const litryn_native_edit_descriptors e = {
             d.identity, d.edit_target_count, d.pages,  d.lines,      d.clusters, NULL,
-            h.cells,    d.page_boxes,        d.framed, d.line_boxes, NULL};
+            h.cells,    d.page_boxes,        d.framed, d.line_boxes, NULL,       d.page_lines};
         s = litryn_native_edit_assemble_pages(
-            a, &e, esegments, esources, efrom, ecount,
+            a, &e, esegments, esources, efrom, ecount, NULL,
             (litryn_native_edit_limits){limits.records, limits.records, limits.records,
                                         limits.storage_bytes - w.storage_bytes, limits.query_visits,
                                         limits.coverage,

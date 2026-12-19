@@ -220,18 +220,12 @@ window.litrynSnapshot = (input) => {
             )
                 fail();
         }
-        for (const [i, c] of story.components.entries()) {
+        for (const c of story.components) {
             if (
                 !Array.isArray(c) ||
-                c.length !== 5 ||
+                c.length !== 2 ||
                 !index(c[0], story.calls.length) ||
-                !nullable(c[1], i) ||
-                !integer(c[2]) ||
-                c[2] > i ||
-                !integer(c[3]) ||
-                c[3] <= i ||
-                c[3] > story.components.length ||
-                !integer(c[4])
+                !integer(c[1])
             )
                 fail();
         }
@@ -311,14 +305,7 @@ window.litrynSnapshot = (input) => {
                     s[3] === null ? null : context + s[3],
                 ]),
             });
-        for (const c of story.components)
-            flat.components.push([
-                call + c[0],
-                c[1] === null ? null : component + c[1],
-                component + c[2],
-                component + c[3],
-                c[4],
-            ]);
+        for (const c of story.components) flat.components.push([call + c[0], c[1]]);
         for (const m of story.mappings)
             flat.mappings.push({
                 ...m,
@@ -389,18 +376,12 @@ window.litrynSnapshotHead = (raw) => {
         )
             fail();
         ids.add(story.id);
-        for (const [i, c] of story.components.entries()) {
+        for (const c of story.components) {
             if (
                 !Array.isArray(c) ||
-                c.length !== 5 ||
+                c.length !== 2 ||
                 !index(c[0], story.calls.length) ||
-                !nullable(c[1], i) ||
-                !integer(c[2]) ||
-                c[2] > i ||
-                !integer(c[3]) ||
-                c[3] <= i ||
-                c[3] > story.components.length ||
-                !integer(c[4])
+                !integer(c[1])
             )
                 fail();
         }
@@ -415,14 +396,7 @@ window.litrynSnapshotHead = (raw) => {
             firstTarget: targets,
             targetCount: story.targets,
         });
-        for (const c of story.components)
-            components.push([
-                call + c[0],
-                c[1] === null ? null : component + c[1],
-                component + c[2],
-                component + c[3],
-                c[4],
-            ]);
+        for (const c of story.components) components.push([call + c[0], c[1]]);
         for (const c of story.calls) calls.push({ ...c, story: storyIndex });
         targets += story.targets;
     }

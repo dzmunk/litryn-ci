@@ -70,25 +70,30 @@ function pagesOf(reply) {
     assert.equal(starts.length, count, 'a section for each page of the table');
     const field = (i) => Number(part.packet.readBigUInt64LE(8 + i * 8));
     assert.equal(field(7), count, 'the packet has the page table’s pages');
-    // Per page 24 bytes (head length, lines' length, runs), then 48 a run; after them the
-    // components, 16 bytes each, and the pages' units in order.
+    // After the packet's 152-byte head the components, 16 bytes each, then each page's head and
+    // its lines' units (OUTPUT, publication packet): a head holds its lines and runs, its bindings,
+    // 48 bytes a run, a run's line count and an entry a line, which counts its line's records.
+    const framed = field(15) === 1,
+        entry = (framed ? 40 : 0) + 68;
     const pages = [];
-    let at = 160;
+    let at = 152 + 16 * field(10);
     for (let i = 0; i < count; ++i) {
-        const [head, lines, runs] = [0, 8, 16].map((k) =>
-            Number(part.packet.readBigUInt64LE(at + k)),
-        );
+        const lines = part.packet.readUInt32LE(at + 64),
+            runs = part.packet.readUInt32LE(at + 68),
+            entries = at + 120 + 52 * runs;
+        let length = 120 + 52 * runs + lines * entry;
+        for (let k = 0; k < lines; ++k) {
+            const [regions, contributors, cells, bends] = [52, 56, 60, 64].map((o) =>
+                part.packet.readUInt32LE(entries + k * entry + (framed ? 40 : 0) + o),
+            );
+            length += regions * 52 + contributors * 4 + cells * 56 + bends * 64;
+        }
         pages.push({
             state: part.pageTable.readUInt32BE(16 + 40 * i + 4),
             paint: paintOf(body.slice(starts[i], starts[i + 1] ?? body.length)),
-            length: head + lines,
+            units: part.packet.subarray(at, at + length),
         });
-        at += 24 + 48 * runs;
-    }
-    at += 16 * field(10);
-    for (const page of pages) {
-        page.units = part.packet.subarray(at, at + page.length);
-        at += page.length;
+        at += length;
     }
     assert.equal(at, part.packet.length, 'the pages’ units end the packet');
     return pages;

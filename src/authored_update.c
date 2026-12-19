@@ -205,9 +205,9 @@ static litryn_result fragment_has_document_form(const litryn_authored_result *fr
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out_found = false;
-    for (size_t i = 0; i < litryn_authored_result_node_count(fragment); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(fragment, &handle);)
     {
-        const litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
         litryn_result status = litryn_authored_result_node(fragment, handle, &info);
         if (status != LITRYN_OK)
@@ -967,7 +967,7 @@ litryn_result litryn_authored_update_plan_publish(litryn_authored_update_plan *p
                              plan->source_id, &plan->rebuilt, &plan->measurement);
             result = plan->rebuilt;
         }
-        else if (status == LITRYN_OK)
+        else if (status == LITRYN_OK && !plan->measurement.storage.renumbered)
         {
             litryn_authored_update_measurement *m = &plan->measurement;
             m->body_spliced = true;

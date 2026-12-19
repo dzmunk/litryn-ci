@@ -1,4 +1,5 @@
 #include "evaluated_view.h"
+#include "held_text.h"
 #include "litryn/vector.h"
 #include "utf8.h"
 #include <stddef.h>
@@ -28,6 +29,10 @@ struct litryn_evaluated_view
     litryn_evaluated_work work;
     bool limited, failed;
     litryn_vector bytes, text, paragraphs, boundaries;
+    /* Its inline objects and their notations, each artwork name held in `names`: the view
+     * outlives its realization. */
+    litryn_vector objects, math_bytes;
+    litryn_held_names names;
     /* The typography's contexts, held, not copied (litryn_typography_store). */
     const litryn_typography_store *store;
     occurrence_block *occurrences;
@@ -779,6 +784,23 @@ static bool same_source(const litryn_text_itemization_view *text, const litryn_e
                                  text->source.length == r->identity.source_length);
 }
 
+/* The itemization's inline objects and maths notations, each artwork name copied: charged as
+ * records and bytes. */
+static litryn_result objects_of(litryn_evaluated_view *v, const litryn_text_itemization_view *text)
+{
+    TRY(charge(&v->work.records, v->limits.records, text->object_count));
+    TRY(charge(&v->work.bytes, v->limits.bytes, text->math_bytes_length));
+    TRY(litryn_vector_reserve_exact(&v->objects, text->object_count));
+    for (size_t i = 0; i < text->object_count; ++i)
+    {
+        litryn_text_object x = text->objects[i];
+        TRY(litryn_held_names_copy(&v->names, x.artwork ? x.resource : NULL, &x.resource));
+        TRY(litryn_vector_append(&v->objects, &x, 1));
+    }
+    TRY(litryn_vector_reserve_exact(&v->math_bytes, text->math_bytes_length));
+    return litryn_vector_append(&v->math_bytes, text->math_bytes, text->math_bytes_length);
+}
+
 static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_request *r)
 {
     litryn_text_itemization_view text;
@@ -789,6 +811,7 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
     }
     TRY(charge(&v->work.bytes, v->limits.bytes, text.utf8_length));
     TRY(litryn_vector_append(&v->text, text.utf8, text.utf8_length));
+    TRY(objects_of(v, &text));
     if (!utf8(text.utf8, text.utf8_length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1150,6 +1173,7 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     TRY(charge_all(&v->work.visits, v->limits.visits, visits_charged, 6));
     TRY(litryn_vector_reserve_exact(&v->text, text.utf8_length));
     TRY(litryn_vector_append(&v->text, text.utf8, text.utf8_length));
+    TRY(objects_of(v, &text));
     TRY(litryn_vector_reserve_exact(&v->paragraphs, text.paragraph_count));
     TRY(litryn_vector_append(&v->paragraphs, text.paragraphs, text.paragraph_count));
     TRY(litryn_vector_reserve_exact(&v->boundaries, text.boundary_count));
@@ -1221,7 +1245,9 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     X(definitions, litryn_evaluated_definition) \
     X(made, size_t) \
     X(places, litryn_text_chunk_place) \
-    X(suppliers, litryn_text_supplier) X(bases, litryn_evaluated_chunk_bases)
+    X(suppliers, litryn_text_supplier) \
+    X(bases, litryn_evaluated_chunk_bases) \
+    X(objects, litryn_text_object) X(math_bytes, unsigned char)
 
 litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_evaluated_request *r,
                                       litryn_evaluated_report *out)
@@ -1266,6 +1292,7 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         status = litryn_vector_init(&v->name, bounded, sizeof(type), _Alignof(type));
     ARRAYS(INIT)
 #undef INIT
+    litryn_held_names_init(&v->names, bounded);
     bool taken = false;
     if (status == LITRYN_OK && r->last)
     {
@@ -1275,8 +1302,14 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
     {
         status = build(v, r);
     }
+    const size_t chunks = v->places.length;
+    const size_t again = taken ? v->made.length : chunks;
     litryn_evaluated_report report = {
-        .outcome = LITRYN_EVALUATED_PROJECTED, .view = v, .work = v->work, .taken = taken};
+        .outcome = LITRYN_EVALUATED_PROJECTED,
+        .view = v,
+        .work = v->work,
+        .taken = taken,
+        .stage = {.made = again, .copied = chunks - again, .compared = chunks - again}};
     if (status != LITRYN_OK)
     {
         if (v->limited && !v->failed)
@@ -1313,6 +1346,7 @@ void litryn_evaluated_destroy(litryn_evaluated_view *v)
 #define DESTROY(name, type) litryn_vector_destroy(&v->name);
     ARRAYS(DESTROY)
 #undef DESTROY
+    litryn_held_names_destroy(&v->names);
     litryn_deallocate(v->allocator, v, sizeof(*v), _Alignof(litryn_evaluated_view));
 }
 
@@ -1329,7 +1363,11 @@ static litryn_text_itemization_view records_of(const litryn_evaluated_view *v)
                                           .chunks = v->places.data,
                                           .chunk_count = v->places.length,
                                           .suppliers = v->suppliers.data,
-                                          .supplier_count = v->suppliers.length};
+                                          .supplier_count = v->suppliers.length,
+                                          .objects = v->objects.data,
+                                          .object_count = v->objects.length,
+                                          .math_bytes = v->math_bytes.data,
+                                          .math_bytes_length = v->math_bytes.length};
 }
 
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evaluated_snapshot *out)
@@ -1439,6 +1477,12 @@ bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluat
         !same_bytes(&a->suppliers, &b->suppliers) || !same_bytes(&a->bytes, &b->bytes) ||
         a->calls.length != b->calls.length || a->components.length != b->components.length ||
         a->forwards.length != b->forwards.length || a->bases.length != b->bases.length)
+    {
+        return false;
+    }
+    const litryn_text_itemization_view ra = records_of(a);
+    const litryn_text_itemization_view rb = records_of(b);
+    if (!litryn_text_objects_equal(&ra, &rb))
     {
         return false;
     }

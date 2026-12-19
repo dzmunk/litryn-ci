@@ -234,7 +234,8 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     CHECK(expected_lines == 4 && view.lines[0].owner.story == 0 && view.lines[0].owner.local == 0 &&
           view.lines[1].owner.story == 1 && view.lines[2].owner.story == 2 &&
           view.lines[3].owner.story == 0 && view.lines[3].owner.local == 1 &&
-          combined.line_boxes[0].order == 1 && combined.line_boxes[3].order == 0);
+          test_inspection_order(view.inspection, 0) == 1 &&
+          test_inspection_order(view.inspection, 3) == 0);
     size_t first[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
     size_t last[4] = {SIZE_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
     size_t bridges = 0;

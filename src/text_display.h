@@ -5,6 +5,8 @@
 #include "gradient.h"
 #include "ink.h"
 #include "page_box.h"
+#include "page_line_boxes.h"
+#include "stage_work.h"
 #include "stop_table.h"
 
 #include <limits.h>
@@ -502,8 +504,11 @@ typedef struct litryn_text_display_line_chunk
     size_t paragraph_below, paragraph_above;
     const litryn_glyph_geometry_line *lines;
     /* Framed: each line's box, its page zero and its reading order less its first line's input
-     * line; with lanes, its column's box alike (else NULL). */
+     * line, held in `box_chunk`, which the inspection and the editing index hold too (their page
+     * lines: that chunk, the page's order and frame zero); with lanes, its column's box alike (else
+     * NULL). */
     const litryn_line_box *boxes, *columns;
+    const litryn_page_line_boxes *box_chunk;
 } litryn_text_display_line_chunk;
 
 /* A page's lines: its line chunk (NULL for a page of none) and what makes its numbers global; a
@@ -529,7 +534,7 @@ typedef struct litryn_text_display_view
     litryn_u64 publication, resource_namespace;
     litryn_layout_unit inline_measure;
     const litryn_font_resources *resources;
-    const litryn_glyph_geometry_page *pages;
+    const litryn_glyph_geometry_page *page_store;
     size_t page_count;
     const litryn_page_box *page_boxes;
     /* Per page: its lines (read them through litryn_text_display_line_at and the functions after
@@ -543,11 +548,11 @@ typedef struct litryn_text_display_view
     const litryn_glyph_line_turn *empty_turns;
     size_t empty_turn_count;
     /* Per page: its clusters, draws and styles (read them through the functions below). */
-    const litryn_text_display_page_records *page_records;
+    const litryn_text_display_page_records *record_store;
     size_t cluster_count;
     size_t draw_count;
-    size_t draw_style_count;       /* Consecutive draws of one run share one. */
-    const litryn_text_rule *rules; /* Ordered by line, then visual position. */
+    size_t draw_style_count;            /* Consecutive draws of one run share one. */
+    const litryn_text_rule *rule_store; /* Ordered by line, then visual position. */
     size_t rule_count;
     /* The gradients draw styles fill with (litryn_text_draw_style.gradient), the request's, their
      * stops held in `stops`, the display's own lists. */
@@ -607,6 +612,10 @@ typedef struct litryn_text_display_view
     /* Lines of pages geometry left pending (litryn_glyph_geometry_view.built_pages): neither built
      * nor taken from an earlier display. */
     size_t unbuilt_lines;
+    /* What its capture did with records (stage_work.h): lines built and signed (made), pages'
+     * entries and signatures and lines taken (copied), lines whose signatures were looked up
+     * (compared), the page directory and line blocks written (walked). */
+    litryn_stage_count counted;
     /* Per exact line, the least numbers of its records as this display numbers them, kept where
      * its page's records were packed (a page shared whole keeps none): a later display carrying
      * the line moves them by the carry's differences rather than reading its records. NULL: none.
@@ -625,6 +634,39 @@ typedef struct litryn_text_display_view
     size_t sources_exact;
 } litryn_text_display_view;
 
+/* Whether page `page`'s records are a chunk proved, when it was built, against the line chunk the
+ * page's lines are (each cluster and draw naming the line whose clusters or glyphs hold it), with
+ * the same bases and as many records as its lines hold: its records then name their own lines,
+ * which a reader need not walk. */
+bool litryn_text_display_page_proved(const litryn_text_display_view *, size_t page);
+
+/* Readers outside the display read its pages, page records and rules through these, never through
+ * the view's page_store, record_store and rule_store: what the display holds for a page is its own
+ * to arrange (tools/validate.py modules lists the files that still read them). */
+
+/* Page p of a display (p below its page count): its first line, cluster and glyph as the display
+ * numbers them, their counts, its block extent and flags. */
+static inline litryn_glyph_geometry_page
+litryn_text_display_page_at(const litryn_text_display_view *d, size_t p)
+{
+    return d->page_store[p];
+}
+
+/* The records of page p of a display (p below its page count), read through
+ * litryn_text_display_page_cluster, _page_draw and the page's numbers. */
+static inline const litryn_text_display_page_records *
+litryn_text_display_records_at(const litryn_text_display_view *d, size_t p)
+{
+    return &d->record_store[p];
+}
+
+/* Rule i of a display (i below its rule count), in line order, then visual order. */
+static inline litryn_text_rule litryn_text_display_rule_at(const litryn_text_display_view *d,
+                                                           size_t i)
+{
+    return d->rule_store[i];
+}
+
 /* Lines a line block holds (litryn_text_display_view.line_blocks). */
 #define LITRYN_TEXT_DISPLAY_LINE_BLOCK 32u
 
@@ -638,14 +680,14 @@ static inline size_t litryn_text_display_line_page(const litryn_text_display_vie
     if (d->line_blocks)
     {
         const litryn_glyph_geometry_page *at =
-            &d->pages[d->line_blocks[li / LITRYN_TEXT_DISPLAY_LINE_BLOCK]];
+            &d->page_store[d->line_blocks[li / LITRYN_TEXT_DISPLAY_LINE_BLOCK]];
         if (li - at->first_line < at->line_count)
         {
-            return (size_t)(at - d->pages);
+            return (size_t)(at - d->page_store);
         }
-        if (at + 1 < d->pages + d->page_count && li - at[1].first_line < at[1].line_count)
+        if (at + 1 < d->page_store + d->page_count && li - at[1].first_line < at[1].line_count)
         {
-            return (size_t)(at + 1 - d->pages);
+            return (size_t)(at + 1 - d->page_store);
         }
     }
     return litryn_text_display_find_page(d, li);
@@ -900,7 +942,7 @@ litryn_text_display_read_mapping(litryn_text_display_reader *r, size_t i)
         p = r->piece = litryn_line_compose_seek(c, LITRYN_LINE_COMPOSE_MAPPINGS, i);
     }
     litryn_line_compose_mapping m = p->mappings[i - p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]];
-    m.line = litryn_text_display_source_line(r->view, m.line + p->lines);
+    m.line = litryn_text_display_source_line(r->view, m.line + p->delta[LITRYN_LINE_COMPOSE_LINES]);
     m.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
     m.logical_start += p->logical;
     return m;
@@ -964,6 +1006,9 @@ struct litryn_text_display_chunk
     size_t references, bytes;
     /* Its clusters' lines, and its draws', never decrease (litryn_text_display_lines_ascending). */
     bool ascending, unlisted;
+    /* The line chunk its records were proved against when it was built, one reference held, or
+     * NULL (litryn_text_display_page_proved). */
+    const litryn_text_display_line_chunk *proved;
     /* Each face and glyph its draws use, once, in the order of first use: face << 32 | glyph; none
      * (unlisted) when a draw's face value names a variable face's instance, which that packing
      * cannot hold (font_resources.h), and readers walk its draws instead. */
@@ -1164,7 +1209,7 @@ litryn_text_display_page_of(const litryn_text_display_view *d, size_t i, unsigne
     while (hi - lo > 1)
     {
         const size_t mid = lo + (hi - lo) / 2;
-        const litryn_text_display_page_records *r = &d->page_records[mid];
+        const litryn_text_display_page_records *r = &d->record_store[mid];
         const size_t first = what == 0   ? r->first_cluster
                              : what == 1 ? r->first_draw
                                          : r->first_style;
@@ -1180,7 +1225,7 @@ litryn_text_display_page_of(const litryn_text_display_view *d, size_t i, unsigne
     /* Pages without records start where the next does: step back to the one holding i. */
     while (lo)
     {
-        const litryn_text_display_page_records *r = &d->page_records[lo];
+        const litryn_text_display_page_records *r = &d->record_store[lo];
         const size_t first = what == 0   ? r->first_cluster
                              : what == 1 ? r->first_draw
                                          : r->first_style;
@@ -1193,7 +1238,7 @@ litryn_text_display_page_of(const litryn_text_display_view *d, size_t i, unsigne
         }
         --lo;
     }
-    return &d->page_records[lo];
+    return &d->record_store[lo];
 }
 
 /* The page holding cluster, draw or style i, from *page onward: constant time while i only grows,
@@ -1203,7 +1248,7 @@ litryn_text_display_seek(const litryn_text_display_view *d, size_t *page, size_t
 {
     for (size_t p = *page; p < d->page_count && p < *page + 4; ++p)
     {
-        const litryn_text_display_page_records *r = &d->page_records[p];
+        const litryn_text_display_page_records *r = &d->record_store[p];
         const size_t first = what == 0   ? r->first_cluster
                              : what == 1 ? r->first_draw
                                          : r->first_style;
@@ -1217,7 +1262,7 @@ litryn_text_display_seek(const litryn_text_display_view *d, size_t *page, size_t
         }
     }
     const litryn_text_display_page_records *r = litryn_text_display_page_of(d, i, what);
-    *page = (size_t)(r - d->page_records);
+    *page = (size_t)(r - d->record_store);
     return r;
 }
 
@@ -1304,7 +1349,7 @@ static inline bool litryn_text_display_line_end(const litryn_text_display_view *
     const litryn_glyph_geometry_line l = litryn_text_display_line_at(d, line);
     if (l.cluster_count)
     {
-        const litryn_text_display_page_records *shown = &d->page_records[l.page];
+        const litryn_text_display_page_records *shown = &d->record_store[l.page];
         size_t i = l.first_cluster + l.cluster_count - shown->first_cluster;
         litryn_text_display_cluster c = litryn_text_display_page_cluster(shown, --i);
         out->inline_at = c.geometry.inline_end;

@@ -2,6 +2,7 @@
 #define LITRYN_TEXT_LAYOUT_H
 #include "composition_diagnostics.h"
 #include "document_config.h"
+#include "stage_work.h"
 #include "text_display.h"
 
 /* Complete physical-line route. NULL composition (no composition record) uses
@@ -469,6 +470,9 @@ typedef struct litryn_text_layout_report
     litryn_text_layout_refusal refusal;
     /* With keep_continuation, the caller's: see litryn_text_layout_continue. NULL otherwise. */
     litryn_text_layout_continuation *continuation;
+    /* What each layout stage did with its records over every pass of this layout (stage_work.h):
+     * shaping, line breaks, the composer, line geometry, pagination, glyph geometry, display. */
+    litryn_stage_work work;
 } litryn_text_layout_report;
 
 /* The measure of `n` (2 or more) columns side by side from the first, or with `right` to the last,

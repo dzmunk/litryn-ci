@@ -1079,6 +1079,28 @@ size_t litryn_authored_result_node_count(const litryn_authored_result *result)
                : result->nodes.count;
 }
 
+bool litryn_authored_result_next_node(const litryn_authored_result *result,
+                                      litryn_authored_handle *handle)
+{
+    if (result == NULL || handle == NULL)
+    {
+        return false;
+    }
+    const size_t count = litryn_authored_result_node_count(result);
+    size_t i = handle->index == LITRYN_AUTHORED_INDEX_NONE ? 0 : (size_t)handle->index + 1;
+    while (i < count && result->backend == LITRYN_AUTHORED_BACKEND_REUSE_PROOF &&
+           !litryn_authored_reuse_node_live(result, i))
+    {
+        ++i;
+    }
+    if (i >= count)
+    {
+        return false;
+    }
+    handle->index = (litryn_u32)i;
+    return true;
+}
+
 litryn_authored_handle litryn_authored_result_root(const litryn_authored_result *result)
 {
     return result == NULL ? litryn_authored_handle_null()

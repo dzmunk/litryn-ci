@@ -31,6 +31,9 @@ typedef struct publication_child
 struct litryn_native_publication
 {
     litryn_allocator caller, allocator;
+    /* Its story store's, or none: what that allocator makes may outlive the store and this
+     * publication (its owner destroys a retention before its stores), so a retention holds it. */
+    litryn_allocator lasting;
     size_t live, peak, cap;
     bool limited;
     /* A complete output: its buffer, with the litryn_section_piece it refers to outside it, the
@@ -45,8 +48,8 @@ struct litryn_native_publication
     size_t sections_length;
     litryn_vector segments;
     /* The sections' packet layout while they live (litryn_native_publication_restore_units), and
-     * their packet units by index (bindings and components first), found from the segments when a
-     * released one is first asked for. */
+     * their packet units by index (the packet's head and components first), found from the segments
+     * when a released one is first asked for. */
     litryn_vector piece_layout, packet_units;
     /* The packet units litryn_native_publication_unit_bytes last gave bytes (by index among the
      * pages' units), which its next call lets go; how many pages they are, and the page after
@@ -182,9 +185,9 @@ typedef struct counts_check
 
 /* native_publication.c */
 /* The statement and view a story's evaluation may take its last one from. */
-void litryn_native_publication_take_local(litryn_document_request *request,
-                                          const litryn_native_publication_request *q,
-                                          const litryn_story_result *last);
+void litryn_native_publication_take_change(litryn_document_request *request,
+                                           const litryn_native_publication_request *q,
+                                           const litryn_story_result *last);
 /* The oracle for kept paragraphs and a taken realization. */
 litryn_result litryn_native_publication_verify_kept(litryn_allocator a,
                                                     const litryn_document_request *request,

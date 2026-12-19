@@ -669,7 +669,8 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_line_compose_line *line = &v->lines[q->line];
+    const litryn_line_compose_line line_at = litryn_line_compose_line_at(v, q->line);
+    const litryn_line_compose_line *line = &line_at;
     size_t left = SIZE_MAX;
     size_t right = SIZE_MAX;
     for (size_t i = 0; i < line->visual_cluster_count; ++i)

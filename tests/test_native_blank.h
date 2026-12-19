@@ -41,8 +41,8 @@ static int blank_queries(const char *filename)
     }
     litryn_page_box boxes_d[3];
     test_page_boxes(boxes_d, 3);
-    const litryn_native_edit_descriptors d = {identity, 3,       3,     5,    0,   cells,
-                                              3,        boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {identity, 3,       3,     5,    0,    cells,
+                                              3,        boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {3,     6, 3, 100000, 1000,  3,
                                               10000, 3, 3, 10000,  false, false};
     test_allocator_state memory = {0};

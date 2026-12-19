@@ -513,8 +513,8 @@ static size_t cluster_reader(const litryn_text_display_view *v, size_t page,
     for (size_t g = first; g < v->draw_count && g - first < c->geometry.glyph_count; ++g)
     {
         const litryn_text_draw d = draw_on(v, page, g);
-        if (litryn_text_draw_style_turned(
-                &v->page_records[page].styles[d.style - v->page_records[page].first_style]))
+        const litryn_text_display_page_records *r = litryn_text_display_records_at(v, page);
+        if (litryn_text_draw_style_turned(&r->styles[d.style - r->first_style]))
         {
             return first;
         }

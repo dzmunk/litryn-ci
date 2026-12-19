@@ -124,7 +124,7 @@ static uint64_t snapshot(const litryn_line_compose_view *c, const litryn_justifi
     uint64_t h = 0;
 #define SNAP(v, p, n) h = bytes(h, (v)->p, (v)->n * sizeof(*(v)->p))
     SNAP(c, display_utf8, display_length);
-    SNAP(c, lines, line_count);
+    SNAP(c, line_array, line_count);
     SNAP(c, runs, run_count);
     for (size_t i = 0; i < c->glyph_count; ++i)
     {
@@ -137,7 +137,7 @@ static uint64_t snapshot(const litryn_line_compose_view *c, const litryn_justifi
         h = bytes(h, &k, sizeof k);
     }
     SNAP(c, mappings, mapping_count);
-    SNAP(c, bidi_runs, bidi_run_count);
+    SNAP(c, bidi_array, bidi_run_count);
     SNAP(c, visual_clusters, visual_cluster_count);
     SNAP(j, lines, line_count);
     SNAP(j, opportunities, opportunity_count);
@@ -347,7 +347,7 @@ static bool fragments(void)
             CHECK(expand(litryn_allocator_system(), j.result, &p, &r, &v));
             if (i == 3 && mode == 0)
             {
-                CHECK(cv.lines[0].run_count == 2 &&
+                CHECK(litryn_line_compose_line_at(&cv, 0).run_count == 2 &&
                       cv.runs[0].measurement_fragment == cv.runs[1].measurement_fragment);
                 CHECK(v.lines[0].opportunity_count == 1 && v.opportunities[0].base_advance == 5);
                 CHECK(v.opportunities[0].cluster_count == 2 && v.lines[0].final_advance == 7 &&
@@ -359,7 +359,7 @@ static bool fragments(void)
                 CHECK(!v.adjustment_count);
             for (size_t li = 0; li < v.line_count; ++li)
             {
-                if (cv.lines[li].end != LITRYN_LINEFLOW_SOFT_WRAP)
+                if (litryn_line_compose_line_at(&cv, li).end != LITRYN_LINEFLOW_SOFT_WRAP)
                     CHECK(!v.lines[li].opportunity_count && !v.lines[li].expanded);
                 for (size_t oi = v.lines[li].first_opportunity;
                      oi < v.lines[li].first_opportunity + v.lines[li].opportunity_count; ++oi)
@@ -727,7 +727,7 @@ static bool retained_bidi_fragment(void)
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(planned(&s, &b, 3, 9, &c, &cv));
-    CHECK(cv.lines[0].run_count == 2 &&
+    CHECK(litryn_line_compose_line_at(&cv, 0).run_count == 2 &&
           cv.runs[0].measurement_fragment == cv.runs[1].measurement_fragment);
     CHECK(cv.runs[0].level != cv.runs[1].level);
     CHECK(cv.runs[0].direction != cv.runs[1].direction);

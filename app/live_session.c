@@ -361,15 +361,14 @@ static litryn_result lua_of_file(litryn_vector *out, const char *name, const lit
     litryn_vector bodies = {0};
     litryn_result r =
         litryn_vector_init(&bodies, out->allocator, sizeof(lua_body), _Alignof(lua_body));
-    const size_t count = authored ? litryn_authored_result_node_count(authored) : 0;
     if (!authored && r == LITRYN_OK)
     {
         const lua_body file = {0, litryn_source_length(source)};
         r = litryn_vector_append(&bodies, &file, 1);
     }
-    for (size_t i = 0; i < count && r == LITRYN_OK; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         r == LITRYN_OK && litryn_authored_result_next_node(authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         litryn_authored_node_info info;
         r = litryn_authored_result_node(authored, h, &info);
         lua_body body = {0}, declaration = {0};
@@ -842,7 +841,7 @@ static void drop_frontend(litryn_live_session *s)
     s->syntax = NULL;
     s->tokens = NULL;
     s->state.derived = false;
-    s->local.stated = false;
+    s->change.stated = false;
     s->text_splice.valid = false;
 }
 
@@ -1041,16 +1040,13 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
 #endif
     litryn_held_text_init(&s->report_names, s->allocator);
     litryn_vector_init(&s->report_diagnostic, s->allocator, 1, 1);
-    litryn_vector_init(&s->local_nodes, s->allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
+    litryn_vector_init(&s->change_nodes, s->allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
+    litryn_vector_init(&s->change_splices, s->allocator, sizeof(litryn_content_splice),
+                       _Alignof(litryn_content_splice));
     litryn_vector_init(&s->text_chunks, s->allocator, sizeof(litryn_publishing_text_chunks),
                        _Alignof(litryn_publishing_text_chunks));
     litryn_vector_init(&s->text_staged, s->allocator, sizeof(litryn_publishing_text_chunks),
                        _Alignof(litryn_publishing_text_chunks));
-    litryn_vector_init(&s->local_scratch, s->allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
-    litryn_vector_init(&s->local_moved, s->allocator, sizeof(litryn_content_node_move),
-                       _Alignof(litryn_content_node_move));
-    litryn_vector_init(&s->local_edit_moves, s->allocator, sizeof(litryn_content_node_move),
-                       _Alignof(litryn_content_node_move));
     litryn_held_text_init(&s->book_paths, s->allocator);
     litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
@@ -1344,11 +1340,9 @@ void litryn_live_destroy(litryn_live_session *s)
     drop_snapshot(&s->good);
     litryn_held_text_destroy(&s->report_names);
     litryn_vector_destroy(&s->report_diagnostic);
-    litryn_vector_destroy(&s->local_nodes);
+    litryn_vector_destroy(&s->change_nodes);
+    litryn_vector_destroy(&s->change_splices);
     litryn_live_text_chunks_drop(s);
-    litryn_vector_destroy(&s->local_scratch);
-    litryn_vector_destroy(&s->local_moved);
-    litryn_vector_destroy(&s->local_edit_moves);
     litryn_held_text_destroy(&s->book_paths);
     litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
     litryn_publishing_report_destroy(&s->font_graph);
@@ -1434,6 +1428,11 @@ litryn_live_state litryn_live_get(const litryn_live_session *s)
     return s ? s->state : (litryn_live_state){0};
 }
 
+litryn_stage_work *litryn_live_work(const litryn_live_session *s)
+{
+    return s && s->policy.native ? s->policy.native->work : NULL;
+}
+
 litryn_live_derivation litryn_live_derivation_of(const litryn_live_session *s)
 {
     const litryn_live_native_policy *policy = s ? s->policy.native : NULL;
@@ -1513,12 +1512,11 @@ static litryn_result source_problems(const litryn_syntax_tree *syntax,
                                      const litryn_authored_result *authored, size_t *out)
 {
     size_t count = litryn_syntax_tree_diagnostic_count(syntax);
-    const size_t nodes = litryn_authored_result_node_count(authored);
-    for (size_t i = 0; i < nodes; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(authored, &h);)
     {
         litryn_authored_node_info info;
-        const litryn_result r =
-            litryn_authored_result_node(authored, (litryn_authored_handle){(litryn_u32)i}, &info);
+        const litryn_result r = litryn_authored_result_node(authored, h, &info);
         if (r != LITRYN_OK)
         {
             return r;
@@ -2087,59 +2085,49 @@ static size_t transition_end(const litryn_text_transition *t)
                     (litryn_i64)t->old_length);
 }
 
-/* An edit the authored update made as one splice inside a story's text extends the statement it
- * continues: the first states the items it replaced, read in `was` (the authored result before
- * it), and a later one must replace items the statement's edits made. Any other edit ends it until
- * the next publication states anew. */
-static void state_local_edit(litryn_live_session *s, const litryn_authored_result *was,
-                             const litryn_authored_result *now, const litryn_text_transition *t,
-                             const litryn_authored_update_measurement *work)
+/* An edit the authored update made as one splice inside a story's text is added to the change it
+ * continues, in the same root child (litryn_live_change_compose). Any other edit ends it until the
+ * next publication states anew. */
+static void state_change(litryn_live_session *s, const litryn_authored_result *was,
+                         const litryn_text_transition *t,
+                         const litryn_authored_update_measurement *work)
 {
-    litryn_document_local_edit *local = &s->local;
+    litryn_document_change *change = &s->change;
     const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_count;
-    if (!local->stated || local->revision != t->old_revision || !splice || !t->count ||
-        (local->edited && (local->root_child != work->body_story ||
-                           work->body_first < local->item || work->body_count > local->count ||
-                           work->body_first - local->item > local->count - work->body_count)))
+    if (!change->stated || change->revision != t->old_revision || !splice || !t->count ||
+        (s->change_splices.length && change->root_child != work->body_story))
     {
-        local->stated = false;
+        change->stated = false;
         return;
     }
-    if (litryn_live_local_nodes(s, was, now, work) != LITRYN_OK)
+    if (!s->change_splices.length)
     {
-        local->stated = false;
+        litryn_vector_clear(&s->change_nodes);
+    }
+    if (litryn_live_change_nodes(s, was, work) != LITRYN_OK)
+    {
+        change->stated = false;
         return;
     }
     /* The bytes this transaction changed, in its old revision and its new. */
     const litryn_text_change *first = &t->changes[0];
     const litryn_text_change *last = &t->changes[t->count - 1];
-    const litryn_i64 difference = (litryn_i64)t->new_length - (litryn_i64)t->old_length;
     const size_t old_end = last->old_start + last->old_length;
-    const size_t new_end = transition_end(t);
-    if (!local->edited)
+    const litryn_content_splice e = {.first = work->body_first,
+                                     .was = work->body_count,
+                                     .made = work->body_made,
+                                     .start = first->old_start,
+                                     .end = old_end,
+                                     .length = transition_end(t) - first->old_start,
+                                     .paired = work->body_paired};
+    bool held = false;
+    if (litryn_live_change_compose(&s->change_splices, e, &held) != LITRYN_OK || !held)
     {
-        local->start = first->old_start;
-        local->end = new_end;
-        local->item = work->body_first;
-        local->count = work->body_made;
-        local->was = work->body_count;
-        local->paired = work->body_paired;
+        change->stated = false;
+        return;
     }
-    else
-    {
-        /* The bytes changed before, moved by this transaction, with its own. */
-        const size_t end = local->end >= old_end
-                               ? (size_t)((litryn_i64)local->end + difference)
-                               : (local->end > first->old_start ? new_end : local->end);
-        local->start = first->old_start < local->start ? first->old_start : local->start;
-        local->end = end > new_end ? end : new_end;
-        local->count = local->count - work->body_count + work->body_made;
-        local->paired &= work->body_paired;
-    }
-    local->edited = true;
-    local->root_child = work->body_story;
-    local->source += difference;
-    local->revision = t->new_revision;
+    change->root_child = work->body_story;
+    change->revision = t->new_revision;
 }
 
 static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
@@ -2331,9 +2319,9 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             }
             if (r == LITRYN_OK)
             {
-                state_local_edit(s, s->authored, authored, &t, &work);
-                s->local.stated &= !file_count; /* Another file's text is no story's item. */
-                litryn_live_text_splice_follow(s, authored, &t, &work, !file_count);
+                state_change(s, s->authored, &t, &work);
+                s->change.stated &= !file_count; /* Another file's text is no story's item. */
+                litryn_live_text_splice_follow(s, &t, &work, !file_count);
                 /* A splice inside one story's text that replaced and made no Lua body leaves every
                  * Lua body's bytes as they were: the digest of the Lua reached holds. */
                 if (s->lua_known && s->lua_revision == t.old_revision && work.body_spliced &&
@@ -2366,6 +2354,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
                 else
                 {
                     ++s->state.authored_spliced;
+                    s->state.authored_compactions += work.storage.renumbered;
                 }
             }
         }
@@ -2652,11 +2641,11 @@ static litryn_result node_maths(const litryn_authored_result *authored, litryn_a
 static litryn_result document_maths(const litryn_authored_result *authored, bool *holds)
 {
     *holds = false;
-    const size_t count = litryn_authored_result_node_count(authored);
-    for (size_t i = 0; i < count && !*holds; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         !*holds && litryn_authored_result_next_node(authored, &h);)
     {
         litryn_authored_node_info info;
-        MATHS_TRY(node_maths(authored, (litryn_authored_handle){(litryn_u32)i}, &info, holds));
+        MATHS_TRY(node_maths(authored, h, &info, holds));
     }
     return LITRYN_OK;
 }
@@ -3309,11 +3298,13 @@ static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_
     const litryn_publishing_derivation from = litryn_live_text_derivation(s, revision);
     litryn_result r = lua_reached_trusted(s, &trusted);
     r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &from, &graph) : r;
-    const litryn_authored_result *authored = document_authored(s);
+    if (r == LITRYN_OK && s->policy.native->work)
+    {
+        litryn_stage_count_add(&s->policy.native->work->stage[LITRYN_STAGE_GRAPH], &graph.work);
+    }
     const litryn_result staged = litryn_live_text_chunks_stage(
         s, r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY ? graph.result : NULL,
-        revision, authored ? litryn_authored_result_node_count(authored) : 0,
-        &report->text_items_made);
+        revision, &report->text_items_made);
     r = r == LITRYN_OK ? staged : r;
     litryn_publishing_view view = {0};
     if (r == LITRYN_OK && graph.result)
@@ -3683,9 +3674,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     size_t sources[3];
     size_t source_count = 0;
     size_t spans = 0;
-    if (s->local.stated && s->local.edited && s->local.revision == request.revision)
+    if (s->change.stated && s->change_splices.length && s->change.revision == request.revision)
     {
-        sources[source_count++] = s->local.end;
+        sources[source_count++] = litryn_live_change_end(s);
     }
     else if (s->edit_revision == request.revision)
     {
@@ -3698,13 +3689,14 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
-    litryn_document_local_edit local = s->local.stated && s->local.revision == request.revision
-                                           ? s->local
-                                           : (litryn_document_local_edit){0};
-    local.replaced = s->local_nodes.data;
-    local.replaced_count = local.edited ? s->local_nodes.length : 0;
-    local.moved = s->local_moved.data;
-    local.moved_count = local.edited ? s->local_moved.length : 0;
+    litryn_document_change change = s->change.stated && s->change.revision == request.revision
+                                        ? s->change
+                                        : (litryn_document_change){0};
+    const size_t splices = change.stated ? s->change_splices.length : 0;
+    change.splices = s->change_splices.data;
+    change.splice_count = splices;
+    change.replaced = s->change_nodes.data;
+    change.replaced_count = splices ? s->change_nodes.length : 0;
     litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
@@ -3730,8 +3722,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .exact_source_count = source_count,
         .exact_spans = spans,
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
+        .work = s->policy.native->work,
         .authored_lineage = s->authored_lineage,
-        .local = local,
+        .change = change,
         .faces_kept = s->faces_kept,
         .queries_elsewhere = s->policy.native->queries_elsewhere,
         .inspection_part_regions = s->policy.native->capture_limits
@@ -3742,10 +3735,10 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                        ? &s->font_graph
                        : NULL,
         .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL,
-        .first_pages =
-            s->first_pages_revision && s->local.stated && s->local.since == s->first_pages_revision
-                ? &s->first_pages
-                : NULL};
+        .first_pages = s->first_pages_revision && s->change.stated &&
+                               s->change.since == s->first_pages_revision
+                           ? &s->first_pages
+                           : NULL};
     expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     /* The session holds the compile report (about 30 KB): a frame stays within its budget. */
@@ -3753,8 +3746,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     *c = (litryn_publication_compile_report){0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, c);
     /* Every story it evaluated is of this revision: the next edits are stated from it. */
-    s->local = (litryn_document_local_edit){
+    s->change = (litryn_document_change){
         .stated = true, .since = request.revision, .revision = request.revision};
+    litryn_vector_clear(&s->change_splices);
     report->page_passes = c->page_passes;
     report->page_pass_searches = c->page_pass_searches;
     report->wrap_passes = c->wrap_passes;

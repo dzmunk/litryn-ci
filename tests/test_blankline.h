@@ -153,9 +153,9 @@ static bool blankline_syntax(void)
         if (cases[i].diagnosed && cases[i].texts == 1)
         {
             bool body_retained = false;
-            for (size_t n = 0; n < litryn_authored_result_node_count(f.authored); ++n)
+            for (litryn_authored_handle handle = litryn_authored_handle_null();
+                 litryn_authored_result_next_node(f.authored, &handle);)
             {
-                litryn_authored_handle handle = {(litryn_u32)n};
                 litryn_authored_node_info info;
                 CHECK(litryn_authored_result_node(f.authored, handle, &info) == LITRYN_OK);
                 if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)

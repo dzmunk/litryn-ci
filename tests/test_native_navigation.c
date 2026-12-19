@@ -491,8 +491,8 @@ int main(int argc, char **argv)
     const size_t n = sizeof(cells) / sizeof(*cells);
     litryn_page_box boxes_d[4];
     test_page_boxes(boxes_d, 4);
-    const litryn_native_edit_descriptors d = {identity, 2,       4,     8,    n,   cells,
-                                              n,        boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {identity, 2,       4,     8,    n,    cells,
+                                              n,        boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {2,      2 * n, n,     1000000, 100000, n,
                                               100000, 10000, 10000, 10000,   false,  false};
     test_allocator_state allocations = {0};
@@ -760,7 +760,7 @@ int main(int argc, char **argv)
         litryn_page_box boxes_md[2];
         test_page_boxes(boxes_md, 2);
         litryn_native_edit_descriptors md = {identity,  1,        2,     2,    2 * width, many,
-                                             2 * width, boxes_md, false, NULL, NULL};
+                                             2 * width, boxes_md, false, NULL, NULL,      NULL};
         litryn_native_edit_limits ml = {1,       4 * width, 2 * width, 64000000,
                                         2000000, 2 * width, 64000000,  10000,
                                         10000,   10000,     false,     false};

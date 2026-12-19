@@ -270,6 +270,7 @@ static litryn_result graph_results(litryn_allocator allocator, const litryn_sour
     *ran = 0;
     litryn_command_manifest *commands = NULL;
     litryn_publishing_report report = {0};
+    litryn_stage_count work = {0}; /* Every round's. */
     /* Each round gives every call it met a value; a later round meets only calls a stand-in kept
      * the earlier from reaching, so the rounds end. */
     while (r == LITRYN_OK)
@@ -277,6 +278,8 @@ static litryn_result graph_results(litryn_allocator allocator, const litryn_sour
         report = (litryn_publishing_report){0};
         r = litryn_publishing_build_values(allocator, source, id, authored, occurrences, libraries,
                                            values, pictures, from, &report);
+        litryn_stage_count_add(&work, &report.work);
+        report.work = work;
         const size_t misses = litryn_publishing_lua_values_misses(values);
         /* A file still to be supplied comes first: no Lua runs until the graph has them all. */
         if (r != LITRYN_OK || !misses || !trusted || report.outcome == LITRYN_PUBLISHING_DEPENDENCY)

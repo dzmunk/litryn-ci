@@ -921,7 +921,7 @@ static inline bool table_packet_round_trip(litryn_editor_session *session)
     CHECK(litryn_vector_init(&units, a, 1, 1) == LITRYN_OK &&
           litryn_vector_init(&ends, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
     CHECK(litryn_native_inspection_segments(a, snap.inspection, snap.interaction, NULL, NULL,
-                                            16000000, &units, &ends) == LITRYN_OK);
+                                            16000000, &units, &ends, NULL) == LITRYN_OK);
     CHECK(litryn_native_inspection_is_segmented(units.data, units.length));
     CHECK(litryn_native_inspection_flatten(a, units.data, units.length, 16000000, &flat) ==
               LITRYN_OK &&

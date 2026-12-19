@@ -78,16 +78,18 @@ litryn_result litryn_font_expansion_visit_view(const litryn_line_compose_view *v
                                                void *user, litryn_font_expansion_line *line,
                                                litryn_font_expansion_report *report)
 {
-    if (!v->lines[li].display_length)
+    if (!litryn_line_compose_line_at(v, li).display_length)
     {
         return LITRYN_OK;
     }
-    const litryn_line_compose_line *input = &v->lines[li];
+    const litryn_line_compose_line input_at = litryn_line_compose_line_at(v, li);
+    const litryn_line_compose_line *input = &input_at;
     litryn_justification_reader reader = {.view = spacing};
     const litryn_justification_line justified_line = litryn_justification_line_at(&reader, li);
     const litryn_justification_line *justified = &justified_line;
     /* A soft line, or a justified last or forced one (`full-justify`). */
-    if (v->lines[li].end != LITRYN_LINEFLOW_SOFT_WRAP && !justified->justified)
+    if (litryn_line_compose_line_at(v, li).end != LITRYN_LINEFLOW_SOFT_WRAP &&
+        !justified->justified)
     {
         return LITRYN_OK;
     }
@@ -194,7 +196,8 @@ litryn_result litryn_font_expansion_visit_view(const litryn_line_compose_view *v
                 }
             }
         }
-        litryn_font_expansion_policy_request q = {.paragraph = v->lines[li].paragraph,
+        litryn_font_expansion_policy_request q = {.paragraph =
+                                                      litryn_line_compose_line_at(v, li).paragraph,
                                                   .linebreak = v->linebreak,
                                                   .key = o.key,
                                                   .face = o.face,

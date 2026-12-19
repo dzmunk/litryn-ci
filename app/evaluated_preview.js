@@ -2035,8 +2035,6 @@ const litrynBuildPreview = async (
             sourceId: data.sourceId,
             presentation: 'native',
             resources: data.native.resources || '0',
-            measure: data.native.measure || '0',
-            pageExtent: data.native.pageExtent || '0',
         }),
         isActive: () => active && (!editorHost || associated()),
         // Its pages left pending (PUBLISHING "Pending pages"): the exact ones before the first

@@ -187,7 +187,7 @@ static litryn_result text_make(void *user, litryn_driver_build *build, size_t at
 
 /* `last`, made from the text as the edits found it, walked to the text now: NULL in *out where the
  * driver cannot (the text then made whole). The change names the replaced items' chunks, by their
- * identities, and every node that may have moved. */
+ * identities. */
 static litryn_result derived(collector *c, size_t root_child, litryn_authored_handle body,
                              const litryn_driver_sequence *last, scratch *s,
                              litryn_driver_sequence **out, size_t *made)
@@ -224,11 +224,6 @@ static litryn_result derived(collector *c, size_t root_child, litryn_authored_ha
         litryn_driver_chunk chunk;
         r = litryn_driver_sequence_chunk(last, i, &chunk);
         r = r == LITRYN_OK ? litryn_vector_append(&named, &chunk.identity, 1) : r;
-    }
-    for (size_t h = d->moved_from; r == LITRYN_OK && h < d->moved_to; ++h)
-    {
-        const litryn_u64 identity = (litryn_u64)h + 1;
-        r = litryn_vector_append(&named, &identity, 1);
     }
     text_stage stage = {.c = c,
                         .body = body,
@@ -441,16 +436,16 @@ static litryn_result verify(collector *c, scratch *s)
     }
     const litryn_authored_handle *listed = c->graph_nodes.data;
     size_t at = 0;
-    const size_t count = litryn_authored_result_node_count(c->authored);
-    for (size_t i = 0; i < count; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(c->authored, &h);)
     {
         litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(c->authored, (litryn_authored_handle){(litryn_u32)i}, &n));
+        TRY(litryn_authored_result_node(c->authored, h, &n));
         if (!litryn_publish_graph_node(&n))
         {
             continue;
         }
-        if (at >= c->graph_nodes.length || listed[at].index != i)
+        if (at >= c->graph_nodes.length || listed[at].index != h.index)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }

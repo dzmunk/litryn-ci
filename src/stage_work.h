@@ -1,0 +1,66 @@
+#ifndef LITRYN_STAGE_WORK_H
+#define LITRYN_STAGE_WORK_H
+#include <stddef.h>
+#include <stdint.h>
+
+/* What one stage did with its records in one publication, each record in the stage's own unit (a
+ * paragraph, a line, a page, a unit of the reply): those it made anew, copied or moved from a held
+ * result, compared with another record, encoded as bytes for a reader, and walked, read past
+ * without any of those. A record taken by reference counts in none. Work that grows with the
+ * document shows here as counts that grow with it. */
+typedef struct litryn_stage_count
+{
+    size_t made, copied, compared, encoded, walked;
+} litryn_stage_count;
+
+/* The stages of a publication, in the order they run. */
+typedef enum litryn_stage
+{
+    LITRYN_STAGE_REALIZATION,
+    LITRYN_STAGE_VIEW,
+    LITRYN_STAGE_GRAPH,
+    LITRYN_STAGE_PROJECTION,
+    LITRYN_STAGE_LAYOUT_INPUTS,
+    LITRYN_STAGE_SHAPING,
+    LITRYN_STAGE_LINE_BREAKS,
+    LITRYN_STAGE_COMPOSER,
+    LITRYN_STAGE_LINE_GEOMETRY,
+    LITRYN_STAGE_PAGINATION,
+    LITRYN_STAGE_GLYPH_GEOMETRY,
+    LITRYN_STAGE_DISPLAY,
+    LITRYN_STAGE_TARGETS,
+    LITRYN_STAGE_PAGE_SEMANTICS,
+    LITRYN_STAGE_INSPECTION,
+    LITRYN_STAGE_SERIALIZATION,
+    LITRYN_STAGE_HTML,
+    LITRYN_STAGES
+} litryn_stage;
+
+typedef struct litryn_stage_work
+{
+    litryn_stage_count stage[LITRYN_STAGES];
+} litryn_stage_work;
+
+static inline size_t litryn_stage_sum(size_t a, size_t b)
+{
+    return b > SIZE_MAX - a ? SIZE_MAX : a + b;
+}
+
+/* `to` gains `from`'s counts, each saturating. */
+static inline void litryn_stage_count_add(litryn_stage_count *to, const litryn_stage_count *from)
+{
+    to->made = litryn_stage_sum(to->made, from->made);
+    to->copied = litryn_stage_sum(to->copied, from->copied);
+    to->compared = litryn_stage_sum(to->compared, from->compared);
+    to->encoded = litryn_stage_sum(to->encoded, from->encoded);
+    to->walked = litryn_stage_sum(to->walked, from->walked);
+}
+
+static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_stage_work *from)
+{
+    for (size_t i = 0; i < LITRYN_STAGES; ++i)
+    {
+        litryn_stage_count_add(&to->stage[i], &from->stage[i]);
+    }
+}
+#endif

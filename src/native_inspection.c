@@ -595,6 +595,7 @@ struct litryn_native_inspection
     size_t leaves;
     node *nodes;
     node *pages;
+    litryn_page_lines *page_lines; /* Per page when framed: its lines' boxes, its chunk held. */
     size_t *line_pages;
     held cluster_lines; /* While construct checks regions. */
     size_t *outermost;
@@ -819,7 +820,11 @@ void litryn_native_inspection_destroy(litryn_native_inspection *v)
     FREE(v->pages, v->data.pages, node);
     FREE(v->data.page_boxes, v->data.pages, litryn_page_box);
     FREE(v->line_pages, v->data.lines, size_t);
-    FREE(v->data.line_boxes, v->data.framed ? v->data.lines : 0, litryn_line_box);
+    for (size_t i = 0; v->page_lines && i < v->data.pages; ++i)
+    {
+        litryn_page_line_boxes_drop(v->page_lines[i].chunk);
+    }
+    FREE(v->page_lines, v->page_lines ? v->data.pages : 0, litryn_page_lines);
     held_free(v->allocator, &v->cluster_lines);
     FREE(v, 1, litryn_native_inspection);
 #undef FREE
@@ -891,12 +896,81 @@ static bool segments_cover(const litryn_inspection_descriptors *d,
     return regions == d->region_count && contributors == d->contributor_count;
 }
 
+/* Line `line`'s box in a framed inspection whose page lines are made (*hint as
+ * litryn_page_lines_find's). */
+static litryn_line_box own_box(const litryn_native_inspection *v, size_t line, size_t *hint,
+                               size_t *walked)
+{
+    const litryn_page_lines *e =
+        litryn_page_lines_find(v->page_lines, v->data.pages, line, hint, walked);
+    return litryn_page_lines_box(e, *hint, line - e->first_line);
+}
+
+/* The inspection's page lines from the descriptors: each page's given chunk held, or a chunk made
+ * of its boxes; then every box checked as litryn_line_boxes_valid checks them, `line_pages`
+ * (lines entries) the scratch. */
+static litryn_result page_lines(litryn_native_inspection *v, const litryn_inspection_descriptors *d)
+{
+    size_t line = 0;
+    for (size_t p = 0; p < d->pages; ++p)
+    {
+        litryn_page_lines *e = &v->page_lines[p];
+        if (d->page_lines)
+        {
+            const litryn_page_lines g = d->page_lines[p];
+            REQUIRE(g.first_line == line && g.count <= d->lines - line &&
+                    (g.count ? g.chunk && litryn_page_line_boxes_count(g.chunk) == g.count &&
+                                   g.boxes == litryn_page_line_boxes_at(g.chunk)
+                             : !g.chunk));
+            if (g.chunk)
+            {
+                litryn_page_line_boxes_hold(g.chunk);
+            }
+            *e = g;
+        }
+        else
+        {
+            size_t n = 0;
+            while (line + n < d->lines && d->line_boxes[line + n].page == p)
+            {
+                ++n;
+            }
+            *e = (litryn_page_lines){.first_line = line};
+            if (n)
+            {
+                TRY(litryn_page_line_boxes_make(v->allocator, d->line_boxes + line, n, e));
+                e->first_line = line;
+            }
+        }
+        line += e->count;
+    }
+    REQUIRE(line == d->lines);
+    size_t *seen = v->line_pages;
+    for (size_t i = 0; i < d->lines; ++i)
+    {
+        seen[i] = SIZE_MAX;
+    }
+    for (size_t p = 0; p < d->pages; ++p)
+    {
+        const litryn_page_lines *e = &v->page_lines[p];
+        REQUIRE(!e->count || !d->page_boxes[p].blank);
+        for (size_t i = 0; i < e->count; ++i)
+        {
+            const litryn_line_box b = litryn_page_lines_box(e, p, i);
+            REQUIRE(b.left < b.right && b.top < b.bottom && b.order < d->lines &&
+                    seen[b.order] == SIZE_MAX);
+            seen[b.order] = e->first_line + i;
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Whether segment k is a chunk validated in another inspection whose every check still holds here:
  * the same chunk and counts there, the same page box, line boxes equal on every line it spans,
  * and its largest numbers within this inspection's counts. Regions are checked against no more
  * than these (and themselves), so they need not be read again. */
 static bool proved(const litryn_native_inspection *v, const litryn_inspection_descriptors *d,
-                   const source *src, size_t k)
+                   const source *src, size_t k, size_t *walked)
 {
     const litryn_native_inspection *o = src->sources ? src->sources[k] : NULL;
     const size_t f = src->from ? src->from[k] : SIZE_MAX;
@@ -945,10 +1019,12 @@ static bool proved(const litryn_native_inspection *v, const litryn_inspection_de
      * does, as does one that holds every cell of the segment. */
     const litryn_i64 cell_top = e.cell_top + g->y;
     const litryn_i64 cell_bottom = e.cell_bottom + g->y;
+    size_t was_page = old->page;
+    size_t page = g->page;
     for (size_t r = 0; r <= lines; ++r)
     {
-        const litryn_line_box x = o->data.line_boxes[was_line + r];
-        const litryn_line_box y = d->line_boxes[line + r];
+        const litryn_line_box x = own_box(o, was_line + r, &was_page, walked);
+        const litryn_line_box y = own_box(v, line + r, &page, walked);
         const bool moved = x.left + dx == y.left && x.top + dy == y.top &&
                            x.right + dx == y.right && x.bottom + dy == y.bottom;
         const bool holds =
@@ -992,7 +1068,8 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
 #define COPY(field, src, count, T) \
     TRY(allocate(v->allocator, src, count, sizeof(T), _Alignof(T), (void **)&(field)))
     COPY(v->data.page_boxes, d->page_boxes, d->pages, litryn_page_box);
-    COPY(v->data.line_boxes, d->line_boxes, d->framed ? d->lines : 0, litryn_line_box);
+    COPY(v->page_lines, NULL, d->framed ? d->pages : 0, litryn_page_lines);
+    v->data.page_lines = v->page_lines;
     COPY(v->data.components, d->components, d->component_count, litryn_inspection_component);
     COPY(v->outermost, NULL, d->component_count, size_t);
     /* Coverage serves selection, which the host without hits makes elsewhere too. */
@@ -1010,8 +1087,10 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
                 (d->framed || litryn_page_box_same_layout(d->page_boxes[0], d->page_boxes[i])));
         v->pages[i].region = EMPTY;
     }
-    REQUIRE(!d->framed || litryn_line_boxes_valid(d->line_boxes, d->lines, d->page_boxes, d->pages,
-                                                  v->line_pages));
+    if (d->framed)
+    {
+        TRY(page_lines(v, d));
+    }
     for (size_t i = 0; i < d->lines; ++i)
     {
         v->line_pages[i] = SIZE_MAX;
@@ -1054,7 +1133,7 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
             }
             const size_t k = src->segment_at;
             const litryn_inspection_segment *g = k < src->count ? &src->segments[k] : NULL;
-            if (g && g->first_region == i && proved(v, d, src, k))
+            if (g && g->first_region == i && proved(v, d, src, k, &v->data.box_walks))
             {
                 const litryn_inspection_chunk_extent e = g->extent;
                 REQUIRE((!i || previous_page <= g->page) && at == g->first_contributor && v->pages);
@@ -1104,7 +1183,8 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
         const litryn_inspection_region r = source_region(d, src, i);
         ++v->data.checked_regions;
         REQUIRE(r.page < d->pages && r.line < d->lines);
-        const litryn_line_box box = d->framed ? d->line_boxes[r.line]
+        size_t box_page = r.page;
+        const litryn_line_box box = d->framed ? own_box(v, r.line, &box_page, &v->data.box_walks)
                                               : (litryn_line_box){d->page_boxes[r.page].body_left,
                                                                   d->page_boxes[r.page].body_top,
                                                                   d->page_boxes[r.page].body_right,
@@ -1267,7 +1347,8 @@ static litryn_result create_with(litryn_allocator a, const litryn_inspection_des
              ? !d->regions && !d->contributors && segments_cover(d, segments, segment_count)
              : (!d->region_count || d->regions) && (!d->contributor_count || d->contributors)) &&
         (!d->pages || d->page_boxes) &&
-        (d->framed ? (!d->lines || d->line_boxes) : !d->line_boxes));
+        (d->framed ? (!d->lines || d->line_boxes || d->page_lines)
+                   : !d->line_boxes && !d->page_lines));
     if (d->edit_target_count > limits.records)
     {
         return LITRYN_ERROR_LIMIT;
@@ -1288,6 +1369,7 @@ static litryn_result create_with(litryn_allocator a, const litryn_inspection_des
     COUNT(d->pages, litryn_page_box);
     COUNT(d->lines, size_t);
     COUNT(d->framed ? d->lines : 0, litryn_line_box);
+    COUNT(d->framed ? d->pages : 0, litryn_page_lines);
     COUNT(d->component_count, litryn_inspection_component);
     COUNT(d->component_count, size_t);
     COUNT(d->region_count, litryn_inspection_chunk_region);
@@ -1664,6 +1746,7 @@ litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection 
     size_t depth = 0;
     size_t count = 0;
     size_t visits = 0;
+    size_t hint = page;
     bool ordinary = false, matched = false, generated = false;
     size_t first = SIZE_MAX;
     size_t regions = 0;
@@ -1696,7 +1779,8 @@ litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection 
                 litryn_inspection_segment_region(g, k - g->first_region);
             if ((size_t)r.page != page || x < r.left || x >= r.right || y < r.top ||
                 y >= r.bottom ||
-                (frame != SIZE_MAX && v->data.framed && v->data.line_boxes[r.line].frame != frame))
+                (frame != SIZE_MAX && v->data.framed &&
+                 own_box(v, r.line, &hint, NULL).frame != frame))
             {
                 continue;
             }
@@ -1770,6 +1854,7 @@ litryn_result litryn_native_inspection_frame_nearest(const litryn_native_inspect
     REQUIRE(v && near_x && near_y && found && work && identity(id, v->data.identity) &&
             page < v->data.pages);
     size_t visits = 0;
+    size_t hint = page;
     size_t best = SIZE_MAX;
     litryn_u64 dx = UINT64_MAX;
     litryn_u64 dy = UINT64_MAX;
@@ -1788,7 +1873,7 @@ litryn_result litryn_native_inspection_frame_nearest(const litryn_native_inspect
         const litryn_inspection_region r =
             litryn_inspection_segment_region(&v->segments[k], i - v->segments[k].first_region);
         if (r.page != page || r.left >= r.right || r.top >= r.bottom ||
-            (frame != SIZE_MAX && v->data.framed && v->data.line_boxes[r.line].frame != frame))
+            (frame != SIZE_MAX && v->data.framed && own_box(v, r.line, &hint, NULL).frame != frame))
         {
             continue;
         }
@@ -1799,7 +1884,7 @@ litryn_result litryn_native_inspection_frame_nearest(const litryn_native_inspect
         bool column = false;
         if (v->data.framed)
         {
-            const litryn_line_box b = v->data.line_boxes[r.line];
+            const litryn_line_box b = own_box(v, r.line, &hint, NULL);
             column = x >= b.left && x < b.right && y >= b.top && y < b.bottom;
         }
         if (best == SIZE_MAX || (column && !inside) ||
@@ -1914,5 +1999,13 @@ litryn_result litryn_native_inspection_page_bounds(const litryn_native_inspectio
                                       .bottom = n.bottom,
                                       .page = (litryn_u32)page};
     *present = n.region != EMPTY;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_inspection_line_box(const litryn_native_inspection *v, size_t line,
+                                                size_t *page, litryn_line_box *out)
+{
+    REQUIRE(v && page && out && v->data.framed && line < v->data.lines);
+    *out = own_box(v, line, page, NULL);
     return LITRYN_OK;
 }

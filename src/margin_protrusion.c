@@ -101,7 +101,8 @@ static litryn_result suppression(builder *b, size_t li, size_t *first, size_t *a
 
 static size_t edge(builder *b, size_t li, size_t first, size_t after, bool right)
 {
-    const litryn_line_compose_line *l = &b->composed.lines[li];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, li);
+    const litryn_line_compose_line *l = &l_at;
     for (size_t i = 0; i < l->visual_cluster_count; ++i)
     {
         size_t vi = l->first_visual_cluster + (right ? l->visual_cluster_count - 1 - i : i);
@@ -230,7 +231,7 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
     if (b->request->policy)
     {
         litryn_margin_protrusion_policy_request q = {
-            .paragraph = v->lines[o.line].paragraph,
+            .paragraph = litryn_line_compose_line_at(v, o.line).paragraph,
             .line_in_paragraph = b->line_in_paragraph,
             .alone = alone,
             .linebreak = v->linebreak,
@@ -443,9 +444,9 @@ static litryn_result build(builder *b)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_margin_protrusion_result *r = b->result;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t li = 0; li < b->composed.line_count; ++li)
     {
-        const litryn_line_compose_line *lines = b->composed.lines;
         if (b->previous)
         {
             size_t carried = 0;
@@ -457,7 +458,8 @@ static litryn_result build(builder *b)
                 continue;
             }
         }
-        if (!li || lines[li - 1].paragraph != lines[li].paragraph)
+        const size_t paragraph = litryn_line_compose_read_paragraph(&lines, li);
+        if (!li || litryn_line_compose_read_paragraph(&lines, li - 1) != paragraph)
         {
             b->line_in_paragraph = 0;
         }
@@ -470,7 +472,7 @@ static litryn_result build(builder *b)
             /* After carried lines, counted back to its paragraph's first: rare, as a patch keeps
              * whole paragraphs. */
             size_t first = li;
-            while (first && lines[first - 1].paragraph == lines[li].paragraph)
+            while (first && litryn_line_compose_read_paragraph(&lines, first - 1) == paragraph)
             {
                 --first;
             }

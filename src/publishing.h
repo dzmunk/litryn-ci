@@ -10,6 +10,7 @@
 #include "presentation_value.h"
 #include "quantity.h"
 #include "semantic_index.h"
+#include "stage_work.h"
 #include "stop_table.h"
 #include "tab_table.h"
 #include "tiff.h"
@@ -2999,6 +3000,8 @@ typedef struct litryn_publishing_report
     litryn_publishing_hint hint;             /* The problem a refusal names, or none. */
     litryn_publishing_dependency dependency; /* Set with DEPENDENCY; its texts held in `text`. */
     litryn_held_text text;
+    /* Per authored node: every node, which the build walks at least once (walked). */
+    litryn_stage_count work;
 } litryn_publishing_report;
 
 /* Gives back its graph and the texts it holds, and leaves it empty; a copy of a report is
@@ -3214,8 +3217,7 @@ typedef struct litryn_publishing_text_chunks
 /* What a graph may derive its text chunks from: the last graph's (`last`, made from the authored
  * result the edits since started from), and what those authored updates replaced: root child
  * `root_child`'s text items [item, item + was) with the items [item, item + count) when `edited`,
- * every other node keeping its handle but those with a handle in [moved_from, moved_to), which a
- * splice shrinking the store may have moved. Under `verify` the graph makes every chunk again too
+ * every other node keeping its handle. Under `verify` the graph makes every chunk again too
  * and refuses as INVALID_ARGUMENT when they differ. */
 typedef struct litryn_publishing_derivation
 {
@@ -3223,7 +3225,6 @@ typedef struct litryn_publishing_derivation
     size_t last_count;
     bool edited;
     size_t root_child, item, was, count;
-    size_t moved_from, moved_to;
     bool verify;
 } litryn_publishing_derivation;
 

@@ -189,6 +189,16 @@ litryn_result litryn_publication_declared_fonts(litryn_allocator allocator, litr
     return r;
 }
 
+/* A graph built for the compile: its work, to the request's counts. */
+static void graph_counted(const litryn_publication_compile_request *q,
+                          const litryn_publishing_report *graph)
+{
+    if (q->work)
+    {
+        litryn_stage_count_add(&q->work->stage[LITRYN_STAGE_GRAPH], &graph->work);
+    }
+}
+
 static litryn_result stores_get(const litryn_publication_stores *stores,
                                 const litryn_publishing_view *graph, bool sizing,
                                 litryn_paragraph_reuse **out)
@@ -227,8 +237,9 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
         .exact_source_count = q->exact_source_count,
         .exact_spans = q->exact_spans,
         .paragraph_edits_full = q->paragraph_edits_full,
+        .work = q->work,
         .authored_lineage = q->authored_lineage,
-        .local = q->local,
+        .change = q->change,
         .faces_kept = q->faces_kept};
     if (r == LITRYN_OK)
     {
@@ -254,6 +265,7 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
             allocator, document->document.source, document->document.source_id,
             document->document.authored, &counts, q->libraries, !document->untrusted,
             document->document.pictures, &resolved);
+        graph_counted(q, &resolved);
         if (r == LITRYN_OK && resolved.outcome != LITRYN_PUBLISHING_READY)
         {
             r = LITRYN_ERROR_LIMIT; /* The resolved counts did not build a graph. */
@@ -371,10 +383,11 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .exact_spans = q->exact_spans,
         .stop_passes = q->stop_passes,
         .paragraph_edits_full = q->paragraph_edits_full,
+        .work = q->work,
         .effects = {.cache = q->stores.reuse ? q->effects : NULL,
                     .verify = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY},
         .authored_lineage = q->authored_lineage,
-        .local = q->local,
+        .change = q->change,
         .faces_kept = q->faces_kept,
         .graph_counted = q->graph_counted,
         .semantics = semantics,
@@ -466,6 +479,10 @@ static litryn_result speculate_at(litryn_allocator allocator,
                                   allocator, minimum->document.source, minimum->document.source_id,
                                   minimum->document.authored, &counts, q->libraries,
                                   !minimum->untrusted, minimum->document.pictures, &resolved);
+    if (!built)
+    {
+        graph_counted(q, &resolved);
+    }
     litryn_native_publication *publication = NULL;
     litryn_native_flow_report flow = {.failed = SIZE_MAX};
     if (r == LITRYN_OK)
@@ -693,6 +710,7 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
                                        document->document.source_id, document->document.authored,
                                        &at, q->libraries, !document->untrusted,
                                        document->document.pictures, &placed);
+    graph_counted(q, &placed);
     if (r == LITRYN_OK && placed.outcome != LITRYN_PUBLISHING_READY)
     {
         /* Refused where the graph with those places refuses, as the minimum graph is. */
@@ -859,6 +877,7 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
         r = litryn_preview_graph_composing(
             allocator, document.document.source, document.document.source_id,
             document.document.authored, wraps, q->libraries, !document.untrusted, NULL, &minimum);
+        graph_counted(q, &minimum);
     }
     if (r != LITRYN_OK)
     {
@@ -898,6 +917,7 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
                                            document.document.source_id, document.document.authored,
                                            wraps, q->libraries, !document.untrusted,
                                            document.document.pictures, &drawn);
+        graph_counted(q, &drawn);
         if (r == LITRYN_OK && drawn.outcome != LITRYN_PUBLISHING_READY)
         {
             /* Refused at the call that made the picture. */
@@ -1285,7 +1305,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     litryn_publication_first_pages first_pages = {0};
     litryn_story_store_mark *mark = NULL;
     stopped.first_pages = NULL;
-    if (q->first_pages && q->first_pages->known && q->local.stated && q->local.edited &&
+    if (q->first_pages && q->first_pages->known && q->change.stated && q->change.splice_count &&
         q->stores.reuse && q->stories && !q->expected_wraps && !q->paragraph_edits_full &&
         litryn_story_store_mark_create(q->stories, &mark) == LITRYN_OK)
     {

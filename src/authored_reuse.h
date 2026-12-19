@@ -31,6 +31,7 @@ typedef struct litryn_authored_reuse_storage_state
     size_t semantic_pages;
     size_t shared_semantic_pages;
     size_t live_node_slots;
+    size_t node_holes; /* Handles below the node count that name no node. */
     size_t unused_node_slots;
     size_t live_name_slots;
     size_t unused_name_slots;
@@ -50,6 +51,10 @@ typedef struct litryn_authored_reuse_storage_state
     litryn_u32 page_id_high_water;
     litryn_u32 origin_group_id_high_water;
 } litryn_authored_reuse_storage_state;
+
+/* The node handles left holes below which a store is never compacted: so few cost less than the
+ * whole publication a renumbering asks for. */
+#define LITRYN_REUSE_COMPACT_FLOOR 1024u
 
 typedef struct litryn_authored_reuse_measurement
 {
@@ -98,6 +103,9 @@ typedef struct litryn_authored_reuse_measurement
     /* Every made node took the handle of the replaced node it stands for: the items were made
      * again in the shape they had, node for node of one kind with as many children. */
     bool body_paired;
+    /* Every node handle was renumbered: the edit compacted the store (remap_nodes), so no
+     * handle of the last result names the same node here. */
+    bool renumbered;
 } litryn_authored_reuse_measurement;
 
 /* Private reusable locator. Opaque domain membership plus immutable page/slot
@@ -113,10 +121,6 @@ bool litryn_authored_result_has_locators(const litryn_authored_result *result);
 litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *result,
                                                   litryn_authored_handle handle,
                                                   litryn_authored_locator *out_locator);
-/* The handle of the node `locator` names in `result`, a result of the same domain. */
-litryn_result litryn_authored_locator_handle(const litryn_authored_result *result,
-                                             litryn_authored_locator locator,
-                                             litryn_authored_handle *out_handle);
 
 litryn_result litryn_authored_reuse_initialize(const litryn_authored_result *flat,
                                                litryn_authored_result **out_result,
@@ -148,6 +152,8 @@ void litryn_authored_reuse_destroy(litryn_authored_reuse_result *reuse);
 
 size_t litryn_authored_reuse_source_count(const litryn_authored_result *result);
 size_t litryn_authored_reuse_node_count(const litryn_authored_result *result);
+/* Whether `index`, below the node count, names a node rather than a hole. */
+bool litryn_authored_reuse_node_live(const litryn_authored_result *result, size_t index);
 litryn_authored_handle litryn_authored_reuse_root(const litryn_authored_result *result);
 litryn_result litryn_authored_reuse_source(const litryn_authored_result *result, size_t index,
                                            litryn_authored_source_entry *out_entry);

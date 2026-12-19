@@ -491,15 +491,17 @@ static uint64_t compose_fingerprint(const litryn_line_compose_view *v,
     HASH(v->display_length);
     for (size_t i = 0; i < v->paragraph_count; ++i)
     {
-        HASH(v->paragraphs[i].input_paragraph);
-        HASH(v->paragraphs[i].first_line);
-        HASH(v->paragraphs[i].line_count);
+        const litryn_lineflow_paragraph p = litryn_line_compose_paragraph_at(v, i);
+        HASH(p.input_paragraph);
+        HASH(p.first_line);
+        HASH(p.line_count);
     }
     for (size_t i = 0; i < v->display_length; ++i)
         HASH(*litryn_line_compose_text(v, i));
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_line_compose_line *x = &v->lines[i];
+        const litryn_line_compose_line x_at = litryn_line_compose_line_at(v, i);
+        const litryn_line_compose_line *x = &x_at;
         HASH(x->paragraph);
         HASH(x->logical_start);
         HASH(x->logical_length);
@@ -594,7 +596,8 @@ static uint64_t compose_fingerprint(const litryn_line_compose_view *v,
     }
     for (size_t i = 0; i < v->bidi_run_count; ++i)
     {
-        const litryn_line_compose_bidi_run *x = &v->bidi_runs[i];
+        const litryn_line_compose_bidi_run x_at = litryn_line_compose_bidi_at(v, i);
+        const litryn_line_compose_bidi_run *x = &x_at;
         HASH(x->line);
         HASH(x->logical_start);
         HASH(x->logical_length);
@@ -902,7 +905,7 @@ static bool global(void)
     CHECK(litryn_line_compose_build(litryn_allocator_system(), &greedy, &gr) == LITRYN_OK &&
           gr.result);
     CHECK(litryn_line_compose_get(gr.result, &gv) == LITRYN_OK && gv.line_count == 3 &&
-          gv.lines[0].consumed_boundary == 4);
+          litryn_line_compose_line_at(&gv, 0).consumed_boundary == 4);
     printf("optimizer global: greedy first=4 lines=3; optimum first=8 lines=2 score=%llu\n",
            (unsigned long long)v.paragraphs[0].demerits);
     litryn_line_compose_destroy(gr.result);
@@ -1095,7 +1098,8 @@ static bool zone_barred_line(const litryn_paragraph_optimizer_request *q,
           jr.result);
     CHECK(litryn_justification_get(jr.result, &jv) == LITRYN_OK && jv.line_count == k + 2);
     CHECK(litryn_line_compose_get(cr.result, &cv) == LITRYN_OK && cv.line_count == k + 2);
-    *barred = cv.lines[k].max_inline_advance - jv.lines[k].effective_natural_advance <=
+    *barred = litryn_line_compose_line_at(&cv, k).max_inline_advance -
+                  jv.lines[k].effective_natural_advance <=
               q->scoring.hyphenate_zone;
     litryn_justification_destroy(jr.result);
     litryn_line_compose_destroy(cr.result);
@@ -1773,7 +1777,8 @@ static bool terminal_and_plan_validation(void)
           v.lines[1].selected.logical_start == 4 && v.lines[1].natural_advance == 5);
     litryn_line_compose_view cv;
     CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);
-    CHECK(cv.lines[1].logical_length == 0 && cv.lines[1].display_length == 3);
+    CHECK(litryn_line_compose_line_at(&cv, 1).logical_length == 0 &&
+          litryn_line_compose_line_at(&cv, 1).display_length == 3);
     suite = hash_value(suite, fingerprint(&v, &r.work));
     litryn_line_plan_line lines[2] = {v.lines[0].selected, v.lines[1].selected};
     litryn_line_plan plan = {.linebreak = s.breaks.result, .lines = lines, .line_count = 2};
@@ -1794,11 +1799,15 @@ static bool terminal_and_plan_validation(void)
           cr.result);
     litryn_line_compose_view varying;
     CHECK(litryn_line_compose_get(cr.result, &varying) == LITRYN_OK);
-    CHECK(varying.line_count == 2 && varying.lines[0].max_inline_advance == 30 &&
-          varying.lines[1].max_inline_advance == 3 && varying.lines[1].natural_advance == 5 &&
-          varying.lines[1].overfull && varying.display_length == cv.display_length &&
+    CHECK(varying.line_count == 2 &&
+          litryn_line_compose_line_at(&varying, 0).max_inline_advance == 30 &&
+          litryn_line_compose_line_at(&varying, 1).max_inline_advance == 3 &&
+          litryn_line_compose_line_at(&varying, 1).natural_advance == 5 &&
+          litryn_line_compose_line_at(&varying, 1).overfull &&
+          varying.display_length == cv.display_length &&
           !memcmp(varying.display_utf8, cv.display_utf8, cv.display_length));
-    CHECK(cv.lines[0].max_inline_advance == 20 && cv.lines[1].max_inline_advance == 20);
+    CHECK(litryn_line_compose_line_at(&cv, 0).max_inline_advance == 20 &&
+          litryn_line_compose_line_at(&cv, 1).max_inline_advance == 20);
     litryn_line_compose_destroy(cr.result);
     for (unsigned bad = 0; bad < 6; ++bad)
     {
@@ -2238,7 +2247,8 @@ static litryn_result region_height(void *user, const litryn_line_compose_view *v
 {
     (void)user;
     *out = (litryn_paragraph_vertical){12, 8, 0};
-    const litryn_line_compose_line *l = &v->lines[line];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(v, line);
+    const litryn_line_compose_line *l = &l_at;
     for (size_t i = 0; i < l->display_length; ++i)
         if (*litryn_line_compose_text(v, l->display_start + i) == 'Q')
             out->above = 37; /* Deterministic tall fragment, including losing edges. */
@@ -2359,10 +2369,10 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
     const region_reuse_metrics *metrics = user;
     if (metrics->fail)
         return LITRYN_ERROR_OUT_OF_MEMORY;
-    if (line >= v->line_count || v->lines[line].paragraph >= 3)
+    if (line >= v->line_count || litryn_line_compose_line_at(v, line).paragraph >= 3)
         return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = (litryn_paragraph_vertical){(litryn_layout_unit)metrics->words[v->lines[line].paragraph],
-                                       8, 0};
+    *out = (litryn_paragraph_vertical){
+        (litryn_layout_unit)metrics->words[litryn_line_compose_line_at(v, line).paragraph], 8, 0};
     return LITRYN_OK;
 }
 
@@ -2376,8 +2386,8 @@ static litryn_result unplaced_height(void *user, const litryn_line_compose_view 
     (void)user;
     if (line >= v->line_count)
         return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = (litryn_paragraph_vertical){(litryn_layout_unit)(8 + v->lines[line].logical_start % 3),
-                                       2, 0};
+    *out = (litryn_paragraph_vertical){
+        (litryn_layout_unit)(8 + litryn_line_compose_line_at(v, line).logical_start % 3), 2, 0};
     return LITRYN_OK;
 }
 
@@ -6588,7 +6598,7 @@ static bool measured_reuse_scope(void)
         for (size_t i = 0; i < v.line_count; ++i)
         {
             CHECK(v.lines[i].selected.measure == expected.lines[i].selected.measure &&
-                  composed.lines[i].max_inline_advance ==
+                  litryn_line_compose_line_at(&composed, i).max_inline_advance ==
                       (i < q.line_measure_count ? widths[i] : 55));
         }
         litryn_paragraph_optimizer_destroy(r.result);
@@ -6636,7 +6646,7 @@ static bool measured_search(void)
             {
                 const litryn_layout_unit expected = i < 4 ? widths[shape][i] : 55;
                 CHECK(v.lines[i].selected.measure == expected &&
-                      composed.lines[i].max_inline_advance == expected);
+                      litryn_line_compose_line_at(&composed, i).max_inline_advance == expected);
             }
             CHECK(quality_reuse(&q, NULL, &v));
             CHECK(differential(&q, true, false, NULL));

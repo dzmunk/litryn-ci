@@ -380,10 +380,11 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     /* Every page taken from this very capture: the copies are the records built above, and a
      * failure at any allocation leaves nothing behind. */
     litryn_page_semantics semantics;
-    CHECK(litryn_page_semantics_create(a, frame, &targets, &gaps, f->authored, NULL, &semantics) ==
-          LITRYN_OK);
+    CHECK(litryn_page_semantics_create(a, (litryn_allocator){0}, frame, &targets, &gaps,
+                                       f->authored, NULL, &semantics) == LITRYN_OK);
     size_t same[64];
-    CHECK(paint.page_count <= 64 && semantics.ends.length == paint.page_count);
+    CHECK(paint.page_count <= 64 &&
+          litryn_page_semantics_page_count(&semantics) == paint.page_count);
     for (size_t p = 0; p < paint.page_count; ++p)
     {
         same[p] = p;
@@ -392,8 +393,9 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     const litryn_inspection_reuse reuse = {.pages = same,
                                            .display = display,
                                            .previous_display = display,
-                                           .bases = semantics.bases.data,
-                                           .previous_bases = semantics.bases.data,
+                                           .bases = litryn_page_semantics_bases(&semantics),
+                                           .previous_bases =
+                                               litryn_page_semantics_bases(&semantics),
                                            .inspection = inspection,
                                            .interaction = &capture};
     /* Copied (no records allocator), then shared: a matched page references its chunk. */
@@ -441,7 +443,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                               LITRYN_OK &&
                           (ex.chunk == ey.chunk) == (share != 0));
                 }
-                /* The stop sources too: each line's chunk referenced when shared, copied when
+                /* The stop sources too: each page's chunk referenced when shared, copied when
                  * not. */
                 const litryn_native_edit_source_segment *sx = capture.source_segments.data;
                 const litryn_native_edit_source_segment *sy = again_edit.source_segments.data;
@@ -489,15 +491,67 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
             }
             CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && fail < 10000);
         }
+    /* Signed again against itself, each exact page holding lines takes its items part from that
+     * page: its chunk copied without a records allocator, referenced with one, and a failure at
+     * any allocation leaves nothing behind. A page with no line has no items part to take: its
+     * signature is made as it stands. */
+    litryn_evaluated_snapshot semantic_view;
+    CHECK(litryn_evaluated_get(litryn_render_frame_semantics(frame), &semantic_view) == LITRYN_OK);
+    size_t exact = 0;
+    for (size_t p = 0; p < paint.page_count; ++p)
+    {
+        exact += litryn_text_display_page_exact(&paint, p) &&
+                 litryn_text_display_page_at(&paint, p).line_count;
+    }
+    for (unsigned share = 0; share < 2; ++share)
+    {
+        const litryn_allocator records = share ? a : (litryn_allocator){0};
+        litryn_page_semantics first;
+        CHECK(litryn_page_semantics_create(a, records, frame, &targets, &gaps, f->authored, NULL,
+                                           &first) == LITRYN_OK);
+        const litryn_page_semantics_previous previous = {.semantics = &first,
+                                                         .view = &semantic_view,
+                                                         .targets = &targets,
+                                                         .matches = same,
+                                                         .match_count = paint.page_count};
+        for (size_t fail = 1;; ++fail)
+        {
+            test_allocator_state copies = {.fail_on_attempt = fail};
+            const litryn_allocator c = test_allocator_make(&copies);
+            litryn_page_semantics again = {0};
+            const litryn_result r = litryn_page_semantics_create(c, records, frame, &targets, &gaps,
+                                                                 f->authored, &previous, &again);
+            if (r == LITRYN_OK)
+            {
+                CHECK(again.copied == exact && again.shared == (share ? exact : 0) &&
+                      litryn_page_semantics_page_count(&again) == paint.page_count);
+                for (size_t p = 0; p < paint.page_count; ++p)
+                {
+                    CHECK(litryn_page_semantics_equal(&again, p, &semantics, p));
+                }
+            }
+            litryn_page_semantics_destroy(&again);
+            CHECK(!copies.live_count && !copies.metadata_error);
+            if (r == LITRYN_OK)
+            {
+                break;
+            }
+            CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && fail < 10000);
+        }
+        litryn_page_semantics_destroy(&first);
+    }
     litryn_page_semantics_destroy(&semantics);
     size_t current_stops = 0;
     for (size_t i = 0; i < edit.count; ++i)
     {
         const litryn_native_edit_cell cell = test_cell(capture.geometry, i);
-        CHECK(litryn_line_box_equal(edit.line_boxes[cell.line],
-                                    litryn_text_display_line_box(&paint, cell.line)));
-        CHECK(cell.top >= edit.line_boxes[cell.line].top &&
-              cell.bottom <= edit.line_boxes[cell.line].bottom);
+        size_t box_page = cell.page;
+        litryn_line_box box = {0};
+        CHECK(litryn_native_edit_line_box(capture.geometry, cell.line, &box_page, &box) ==
+              LITRYN_OK);
+        CHECK(box_page == cell.page &&
+              litryn_line_box_equal(box, litryn_text_display_line_box(&paint, cell.line)));
+        CHECK(cell.top >= box.top && cell.bottom <= box.bottom);
         if (cell.suppressed)
             continue;
         litryn_native_edit_stop stop;
@@ -4129,11 +4183,11 @@ static bool composition_pipeline(void)
     {
         CHECK(litryn_text_display_cluster_at(&display,
                                              litryn_text_display_line_at(&display, i).first_cluster)
-                  .logical_start == cv.lines[i].logical_start);
+                  .logical_start == litryn_line_compose_line_at(&cv, i).logical_start);
         CHECK(litryn_text_display_line_placed(&display, i)->logical_inline_advance ==
               jv.lines[i].final_advance);
         CHECK(litryn_text_display_line_placed(&display, i)->cluster_count ==
-              cv.lines[i].visual_cluster_count);
+              litryn_line_compose_line_at(&cv, i).visual_cluster_count);
     }
     policy.optimized = false;
     litryn_text_layout_report greedy;
@@ -4899,7 +4953,7 @@ static bool profiles_pipeline(bool automatic)
                   final - x.optical_left - x.optical_right);
             CHECK(x.fitting_target ==
                   q.measure + x.optical_left + (x.optical_justify ? x.optical_right : 0));
-            CHECK(composition.lines[i].max_inline_advance == q.measure);
+            CHECK(litryn_line_compose_line_at(&composition, i).max_inline_advance == q.measure);
         }
         printf("profiles mask=%u%s: %zu lines, %zu expansions, %zu pairs, %zu optical edges; "
                "%zu exact / %zu interactive materializations, %zu fitting certificates; "

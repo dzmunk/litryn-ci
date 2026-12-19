@@ -262,13 +262,14 @@ static bool frame_thread(void)
     litryn_line_plan_line selected[7];
     for (size_t i = 0; i < 7; ++i)
     {
-        selected[i] = (litryn_line_plan_line){.source_index = i,
-                                              .logical_start = cv.lines[i].logical_start,
-                                              .visible_end = cv.lines[i].logical_start +
-                                                             cv.lines[i].logical_length,
-                                              .consumed_boundary = cv.lines[i].consumed_boundary,
-                                              .end = cv.lines[i].end,
-                                              .measure = i < 4 ? 100 : 50};
+        selected[i] = (litryn_line_plan_line){
+            .source_index = i,
+            .logical_start = litryn_line_compose_line_at(&cv, i).logical_start,
+            .visible_end = litryn_line_compose_line_at(&cv, i).logical_start +
+                           litryn_line_compose_line_at(&cv, i).logical_length,
+            .consumed_boundary = litryn_line_compose_line_at(&cv, i).consumed_boundary,
+            .end = litryn_line_compose_line_at(&cv, i).end,
+            .measure = i < 4 ? 100 : 50};
     }
     litryn_line_plan plan = {.linebreak = s.breaks.result, .lines = selected, .line_count = 7};
     litryn_line_compose_request cq = {.linebreak = s.breaks.result,

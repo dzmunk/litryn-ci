@@ -2996,13 +2996,14 @@ static litryn_result missing_nodes(const litryn_authored_result *a, litryn_alloc
     {
         return LITRYN_OK;
     }
-    for (size_t i = 0; i < set->count; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(a, &h);)
     {
-        TRY(litryn_authored_result_node(a, (litryn_authored_handle){(litryn_u32)i}, &n));
+        TRY(litryn_authored_result_node(a, h, &n));
         if (n.kind == LITRYN_AUTHORED_MISSING)
         {
             TRY(left_out_init(set, allocator));
-            set->hidden[i] = 1;
+            set->hidden[h.index] = 1;
         }
     }
     return LITRYN_OK;
@@ -3385,8 +3386,14 @@ litryn_result litryn_publishing_build_values(
     const litryn_publishing_pictures *pictures, const litryn_publishing_derivation *from,
     litryn_publishing_report *out)
 {
-    return build_standing(allocator, source, id, authored, occurrences, libraries, values, pictures,
-                          from, out);
+    const litryn_result r = build_standing(allocator, source, id, authored, occurrences, libraries,
+                                           values, pictures, from, out);
+    if (r == LITRYN_OK && authored)
+    {
+        out->work.walked =
+            litryn_stage_sum(out->work.walked, litryn_authored_result_node_count(authored));
+    }
+    return r;
 }
 
 const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *p,

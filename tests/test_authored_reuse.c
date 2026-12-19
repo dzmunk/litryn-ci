@@ -178,10 +178,10 @@ static bool equal_to_oracle(const litryn_authored_result *result,
 static bool find_first_kind(const litryn_authored_result *result, litryn_authored_kind kind,
                             litryn_authored_handle *out_handle)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(result); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &handle);)
     {
         litryn_authored_node_info info;
-        litryn_authored_handle handle = {(litryn_u32)i};
         CHECK(litryn_authored_result_node(result, handle, &info) == LITRYN_OK);
         if (info.kind == kind)
         {
@@ -913,7 +913,7 @@ static bool repeated_equal_cardinality_keys(void)
     return true;
 }
 
-static bool dense_handle_adversarial_deletion(void)
+static bool large_deletion_compacts(void)
 {
     unsigned char *paragraphs = NULL;
     unsigned char *construct = NULL;
@@ -927,17 +927,15 @@ static bool dense_handle_adversarial_deletion(void)
     litryn_authored_result *updated = NULL;
     litryn_authored_reuse_measurement measurement;
     litryn_authored_reuse_storage_state state;
-    litryn_authored_reuse_storage_state old_state;
     litryn_authored_handle removed_child;
     litryn_authored_handle old_prefix;
     litryn_authored_handle new_prefix;
     CHECK(make_paragraphs(100, &paragraphs, &paragraph_length));
-    CHECK(make_construct(180, true, false, &construct, &construct_length));
+    CHECK(make_construct(600, true, false, &construct, &construct_length));
     CHECK(join_bytes(paragraphs, paragraph_length, construct, construct_length, &combined,
                      &combined_length));
     CHECK(fixture_build(&fixture, combined, combined_length));
     CHECK(litryn_authored_reuse_initialize(fixture.flat, &old, NULL) == LITRYN_OK);
-    CHECK(litryn_authored_reuse_get_storage_state(old, NULL, &old_state) == LITRYN_OK);
     CHECK(body_child(old, 100, &removed_child));
     CHECK(semantic_subtree_count(old, removed_child, &removed_nodes));
     CHECK(body_child(old, 0, &old_prefix));
@@ -946,16 +944,17 @@ static bool dense_handle_adversarial_deletion(void)
     CHECK(equal_to_oracle(updated, fixture.flat));
     CHECK(body_child(updated, 0, &new_prefix));
     CHECK(shared_subtree_storage(old, old_prefix, updated, new_prefix));
-    CHECK(measurement.dense_holes_inspected > 100 &&
-          measurement.dense_holes_inspected <= removed_nodes + 3);
-    CHECK(measurement.dense_tail_candidates_inspected <=
-          litryn_authored_result_node_count(old) + old_state.live_name_slots);
-    CHECK(measurement.dense_tail_candidates_inspected > 100);
+    /* Most of the store removed: its holes pass half of the handles and the floor, so the edit
+     * compacts it. */
+    CHECK(removed_nodes * 2 > litryn_authored_result_node_count(old) &&
+          removed_nodes >= LITRYN_REUSE_COMPACT_FLOOR && measurement.renumbered);
     CHECK(measurement.catalog_entries_removed != 0);
     litryn_authored_result_destroy(old);
     CHECK(litryn_authored_result_check(updated) == LITRYN_OK);
     CHECK(litryn_authored_reuse_get_storage_state(updated, NULL, &state) == LITRYN_OK);
     CHECK(state.domain_pages_reclaimed != 0);
+    CHECK(state.node_holes == 0 &&
+          state.live_node_slots == litryn_authored_result_node_count(updated));
     litryn_authored_result_destroy(updated);
     fixture_destroy(&fixture);
     litryn_deallocate(litryn_allocator_system(), combined, combined_length, 1);
@@ -1048,6 +1047,152 @@ static bool repeated_front_insert_remove(void)
     litryn_authored_result_destroy(current);
     fixture_destroy(&fixture);
     litryn_deallocate(litryn_allocator_system(), bytes, length, 1);
+    return true;
+}
+
+/* The first paragraph of `current` removed with its blank line (make_paragraphs' unit). */
+static bool remove_front(proof_fixture *fixture, const litryn_authored_result *current,
+                         litryn_authored_result **out,
+                         litryn_authored_reuse_measurement *measurement)
+{
+    CHECK(apply_replacement(fixture, current, 0, 9, 0, 1, NULL, 0, out, measurement));
+    CHECK(equal_to_oracle(*out, fixture->flat));
+    CHECK(litryn_authored_result_check(*out) == LITRYN_OK);
+    return true;
+}
+
+/* An edit moves no live node's handle: a removed node's handle is left a hole that names no node
+ * again, a made node takes a handle past the last, and holes past half of the handles compact the
+ * store in the edit that leaves them, which renumbers every handle and leaves none. */
+/* An edit moves no live node's handle: a removed node's handle is left a hole that names no node
+ * again, and a made node takes a handle past the last; holes past half of the handles but fewer
+ * than the floor leave the store as it is. */
+static bool edits_leave_holes_and_move_no_handle(void)
+{
+    enum
+    {
+        PARAGRAPHS = 40
+    };
+
+    static const char made[] = "N.\n\n";
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    proof_fixture fixture;
+    litryn_authored_result *current = NULL;
+    litryn_authored_handle kept[PARAGRAPHS];
+    CHECK(make_paragraphs(PARAGRAPHS, &bytes, &length));
+    CHECK(fixture_build(&fixture, bytes, length));
+    CHECK(litryn_authored_reuse_initialize(fixture.flat, &current, NULL) == LITRYN_OK);
+    for (size_t k = 0; k < PARAGRAPHS; ++k)
+    {
+        CHECK(body_child(current, k, &kept[k]));
+    }
+    for (size_t removed = 0; removed + 4 < PARAGRAPHS; ++removed)
+    {
+        litryn_authored_result *next = NULL;
+        litryn_authored_reuse_measurement measurement;
+        litryn_authored_reuse_storage_state state;
+        const size_t count = litryn_authored_result_node_count(current);
+        CHECK(remove_front(&fixture, current, &next, &measurement));
+        CHECK(litryn_authored_reuse_get_storage_state(next, NULL, &state) == LITRYN_OK);
+        /* The document and its content are made again with their handles: no node more. */
+        CHECK(!measurement.renumbered && state.node_holes != 0);
+        CHECK(litryn_authored_result_node_count(next) == count);
+        CHECK(!litryn_authored_reuse_node_live(next, kept[removed].index));
+        for (size_t k = removed + 1; k < PARAGRAPHS; ++k)
+        {
+            litryn_authored_handle now;
+            CHECK(body_child(next, k - removed - 1, &now));
+            CHECK(now.index == kept[k].index);
+        }
+        litryn_authored_result_destroy(current);
+        current = next;
+    }
+    {
+        litryn_authored_result *before = NULL;
+        litryn_authored_result *next = NULL;
+        litryn_authored_reuse_measurement measurement;
+        litryn_authored_handle now;
+        CHECK(remove_front(&fixture, current, &before, &measurement));
+        const size_t count = litryn_authored_result_node_count(before);
+        CHECK(apply_replacement(&fixture, before, 0, 0, 0, 0, made, sizeof(made) - 1, &next,
+                                &measurement));
+        CHECK(equal_to_oracle(next, fixture.flat));
+        CHECK(litryn_authored_result_check(next) == LITRYN_OK);
+        CHECK(!measurement.renumbered);
+        CHECK(body_child(next, 0, &now));
+        CHECK(now.index >= count);
+        litryn_authored_result_destroy(next);
+        litryn_authored_result_destroy(before);
+    }
+    litryn_authored_result_destroy(current);
+    fixture_destroy(&fixture);
+    litryn_deallocate(litryn_allocator_system(), bytes, length, 1);
+    return true;
+}
+
+/* An edit whose holes compact the store, each allocation of it failing in turn: a failed edit
+ * leaves the last result whole, and the edit made again compacts. */
+static bool compaction_failure_atomicity(void)
+{
+    unsigned char *paragraphs = NULL;
+    unsigned char *construct = NULL;
+    unsigned char *combined = NULL;
+    size_t paragraph_length = 0;
+    size_t construct_length = 0;
+    size_t combined_length = 0;
+    size_t failures = 0;
+    bool reached_success = false;
+    CHECK(make_paragraphs(8, &paragraphs, &paragraph_length));
+    CHECK(make_construct(600, false, false, &construct, &construct_length));
+    CHECK(join_bytes(paragraphs, paragraph_length, construct, construct_length, &combined,
+                     &combined_length));
+    /* Every allocation early, then ever more sparsely through the holes and the renumbering. */
+    for (size_t fail_offset = 1; !reached_success && fail_offset < 1u << 20;
+         fail_offset += 1 + fail_offset / 16)
+    {
+        test_allocator_state state = {0};
+        proof_fixture fixture;
+        litryn_authored_result *old = NULL;
+        litryn_authored_result *next = NULL;
+        litryn_authored_reuse_measurement measurement = {0};
+        CHECK(fixture_build_with_allocator(&fixture, combined, combined_length,
+                                           test_allocator_make(&state)));
+        CHECK(litryn_authored_reuse_initialize(fixture.flat, &old, NULL) == LITRYN_OK);
+        const litryn_text_change change = {paragraph_length, construct_length, 0};
+        const litryn_text_transition transition = {
+            1, 2, combined_length, combined_length - construct_length, &change, 1};
+        CHECK(fixture_apply(&fixture, paragraph_length, construct_length, NULL, 0));
+        const litryn_authored_reuse_edit edit = {
+            &transition, {PROOF_SOURCE_ID}, fixture.source, 8, 1, NULL};
+        state.fail_on_attempt = state.attempts + fail_offset;
+        next = old;
+        const litryn_result r = litryn_authored_reuse_replace(old, &edit, &next, &measurement);
+        state.fail_on_attempt = 0;
+        if (r == LITRYN_OK)
+        {
+            reached_success = true;
+        }
+        else
+        {
+            ++failures;
+            CHECK(next == old);
+            CHECK(litryn_authored_result_check(old) == LITRYN_OK);
+            CHECK(litryn_authored_reuse_replace(old, &edit, &next, &measurement) == LITRYN_OK);
+        }
+        CHECK(measurement.renumbered);
+        CHECK(equal_to_oracle(next, fixture.flat));
+        CHECK(litryn_authored_result_check(next) == LITRYN_OK);
+        litryn_authored_result_destroy(next);
+        litryn_authored_result_destroy(old);
+        fixture_destroy(&fixture);
+        CHECK(!state.metadata_error && state.live_count == 0 &&
+              state.allocations == state.deallocations);
+    }
+    CHECK(reached_success && failures > 20);
+    litryn_deallocate(litryn_allocator_system(), combined, combined_length, 1);
+    litryn_deallocate(litryn_allocator_system(), construct, construct_length, 1);
+    litryn_deallocate(litryn_allocator_system(), paragraphs, paragraph_length, 1);
     return true;
 }
 
@@ -1326,7 +1471,7 @@ static bool structural_replacement_and_old_new_views(void)
     return true;
 }
 
-static bool reverse_replacement_changes_dense_handles(void)
+static bool replacement_keeps_the_handles_before_it(void)
 {
     static const char old_bytes[] = "First.\n\nAlpha \\strong{bold}.\n\nBeta.";
     static const char replacement[] = "Alpha.\n";
@@ -1370,7 +1515,7 @@ static bool reverse_replacement_changes_dense_handles(void)
     CHECK(body_child(updated, 0, &new_rich));
     CHECK(test_reuse_probe_root_child(updated, 0, &new_probe) == LITRYN_OK);
     CHECK(old_probe.semantic_record_identity == new_probe.semantic_record_identity);
-    CHECK(old_rich.index != new_rich.index);
+    CHECK(old_rich.index == new_rich.index);
     CHECK(litryn_authored_reuse_get_storage_state(updated, old, &state) == LITRYN_OK);
     CHECK(state.unused_node_slots != 0 && state.shared_semantic_pages != 0);
     CHECK(measurement.catalog_entries_removed != 0);
@@ -1521,11 +1666,11 @@ static bool syntax_displacement_and_missing_origins(void)
                                                   1,           fixed_donor.flat};
         CHECK(litryn_authored_reuse_replace(updated, &fixed_edit, &fixed, NULL) == LITRYN_OK);
         CHECK(equal_to_oracle(fixed, fixture.flat));
-        for (size_t i = 0; i < litryn_authored_result_node_count(fixed); ++i)
+        for (litryn_authored_handle h = litryn_authored_handle_null();
+             litryn_authored_result_next_node(fixed, &h);)
         {
             litryn_authored_node_info info;
-            CHECK(litryn_authored_result_node(fixed, (litryn_authored_handle){(litryn_u32)i},
-                                              &info) == LITRYN_OK);
+            CHECK(litryn_authored_result_node(fixed, h, &info) == LITRYN_OK);
             CHECK(info.kind != LITRYN_AUTHORED_MISSING);
         }
         fixture_destroy(&fixed_donor);
@@ -2183,13 +2328,15 @@ static bool all_reuse_tests(void)
     CHECK(multi_page_replacement_and_shift());
     CHECK(cardinality_and_order_key_cases());
     CHECK(repeated_equal_cardinality_keys());
-    CHECK(dense_handle_adversarial_deletion());
+    CHECK(large_deletion_compacts());
     CHECK(sustained_growth_shrink_history());
     CHECK(repeated_front_insert_remove());
+    CHECK(edits_leave_holes_and_move_no_handle());
+    CHECK(compaction_failure_atomicity());
     CHECK(multi_page_failure_atomicity());
     CHECK(placement_rebase_failure_atomicity());
     CHECK(structural_replacement_and_old_new_views());
-    CHECK(reverse_replacement_changes_dense_handles());
+    CHECK(replacement_keeps_the_handles_before_it());
     CHECK(syntax_displacement_and_missing_origins());
     CHECK(large_ordered_content_and_rebase());
     CHECK(invalid_inputs_and_summary_detection());

@@ -1847,7 +1847,7 @@ static bool rule_skips(const litryn_text_rule *r)
 static litryn_result rule_keep(const litryn_text_display_view *v, size_t i, hb_font_t *const *fonts,
                                litryn_vector *spans, bool *cut)
 {
-    const litryn_text_rule *r = &v->rules[i];
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, i), *r = &rule;
     *cut = false;
     spans->length = 0;
     if (!rule_skips(r))
@@ -1864,7 +1864,7 @@ static litryn_result rule_keep(const litryn_text_display_view *v, size_t i, hb_f
     }
     const double one = 4294967296.0, th = (double)(bottom - top) / one;
     /* Its line's glyphs among its page's draws (a publication's view keeps no lines). */
-    const litryn_text_display_page_records *page = &v->page_records[r->page];
+    const litryn_text_display_page_records *page = litryn_text_display_records_at(v, r->page);
     /* A turned cell's page point back into its line: anchor + axes^-1 (point - place). */
     const bool turned = r->axes[0] || r->axes[1];
     double inverse[6] = {1, 0, 0, 1, 0, 0};
@@ -1991,7 +1991,13 @@ static litryn_result rule_keep(const litryn_text_display_view *v, size_t i, hb_f
 /* Whether rule i of a view continues the outline of rule i - 1 (litryn_text_rule_joins). */
 static bool rule_continues(const litryn_text_display_view *v, size_t i)
 {
-    return i && i < v->rule_count && litryn_text_rule_joins(&v->rules[i - 1], &v->rules[i]);
+    if (!i || i >= v->rule_count)
+    {
+        return false;
+    }
+    const litryn_text_rule a = litryn_text_display_rule_at(v, i - 1),
+                           b = litryn_text_display_rule_at(v, i);
+    return litryn_text_rule_joins(&a, &b);
 }
 
 /* The outline the writers fill for rule i of a view, (x, y) pairs into `points` (int64_t): its four
@@ -2004,7 +2010,7 @@ static bool rule_continues(const litryn_text_display_view *v, size_t i)
 static litryn_result rule_outline(const litryn_text_display_view *v, size_t i, hb_font_t *font,
                                   litryn_vector *points, litryn_layout_unit box[4], bool *square)
 {
-    const litryn_text_rule *r = &v->rules[i];
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, i), *r = &rule;
     const int64_t one = INT64_C(1) << 32, a = r->axes[0], b = r->axes[1];
     *square =
         !r->bent && ((!a && !b) || (r->axes[2] == -b && r->axes[3] == a && (a == 0) != (b == 0) &&
@@ -2027,7 +2033,8 @@ static litryn_result rule_outline(const litryn_text_display_view *v, size_t i, h
     {
         if (k + 1 < end)
         {
-            TRY(rule_corners(&v->rules[k + 1], font, next));
+            const litryn_text_rule after = litryn_text_display_rule_at(v, k + 1);
+            TRY(rule_corners(&after, font, next));
             int64_t mean[2];
             litryn_turn_mean(corner + 2, next, mean);
             TRY(litryn_vector_append(points, mean, 2));
@@ -2043,7 +2050,8 @@ static litryn_result rule_outline(const litryn_text_display_view *v, size_t i, h
         if (k > i)
         {
             litryn_layout_unit before[8];
-            TRY(rule_corners(&v->rules[k - 1], font, before));
+            const litryn_text_rule earlier = litryn_text_display_rule_at(v, k - 1);
+            TRY(rule_corners(&earlier, font, before));
             int64_t mean[2];
             litryn_turn_mean(corner + 6, before + 4, mean);
             TRY(litryn_vector_append(points, mean, 2));
@@ -2073,7 +2081,7 @@ static litryn_result face_rule_outline(const litryn_text_display_view *v, size_t
                                        hb_font_t *const *fonts, litryn_vector *points,
                                        litryn_layout_unit box[4], bool *square)
 {
-    const litryn_text_rule *r = &v->rules[i];
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, i), *r = &rule;
     hb_font_t *base = fonts[litryn_font_face_id(r->face.value) - 1], *font = NULL;
     TRY(litryn_font_opentype_instance(base, r->face.value, &font));
     const litryn_result s = rule_outline(v, i, font, points, box, square);
@@ -2160,7 +2168,7 @@ static litryn_result svg_rule_path(writer *w, const litryn_text_rule *r,
 static litryn_result svg_rule(writer *w, const litryn_text_display_view *v, size_t index,
                               hb_font_t **fonts, size_t p)
 {
-    const litryn_text_rule *r = &v->rules[index];
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, index), *r = &rule;
     if (rule_continues(v, index))
     {
         return LITRYN_OK; /* Its outline is its first piece's. */
@@ -2231,7 +2239,7 @@ static litryn_result pdf_rule_path(writer *w, const litryn_text_display_view *v,
 static litryn_result pdf_rule(writer *w, const litryn_text_display_view *v, size_t index,
                               hb_font_t **fonts)
 {
-    const litryn_text_rule *r = &v->rules[index];
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, index), *r = &rule;
     if (rule_continues(v, index))
     {
         return LITRYN_OK; /* Its outline is its first piece's. */
@@ -2315,7 +2323,8 @@ litryn_result litryn_text_svg_rules_through(writer *w, const litryn_text_display
                                             hb_font_t **fonts, size_t page, size_t line,
                                             size_t *next)
 {
-    while (*next < v->rule_count && v->rules[*next].page == page && v->rules[*next].line <= line)
+    while (*next < v->rule_count && litryn_text_display_rule_at(v, *next).page == page &&
+           litryn_text_display_rule_at(v, *next).line <= line)
     {
         TRY(w->pdf ? pdf_rule(w, v, *next, fonts) : svg_rule(w, v, *next, fonts, page));
         ++*next;
@@ -2337,7 +2346,8 @@ static litryn_result rule_elements(writer *w, const litryn_text_display_view *v,
     {
         return LITRYN_OK;
     }
-    if (!rule_skips(&v->rules[i]))
+    const litryn_text_rule rule = litryn_text_display_rule_at(v, i);
+    if (!rule_skips(&rule))
     {
         *count = 1;
         return LITRYN_OK;
@@ -2367,7 +2377,9 @@ static litryn_result frame_runs(writer *w, const litryn_text_display_view *v, hb
             ++glyphs;
         }
         /* The rule elements the page writes, which Layers counts. */
-        for (; rule < v->rule_count && v->rules[rule].page == p && v->rules[rule].line == l; ++rule)
+        for (; rule < v->rule_count && litryn_text_display_rule_at(v, rule).page == p &&
+               litryn_text_display_rule_at(v, rule).line == l;
+             ++rule)
         {
             size_t elements = 0;
             TRY(rule_elements(w, v, rule, fonts, &elements));
@@ -2499,7 +2511,7 @@ static litryn_result page_heads(writer *w, const litryn_text_display_view *v, si
     }
     w->head_view = NULL;
     w->head_count = 0;
-    const litryn_glyph_geometry_page *page = &v->pages[p];
+    const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, p), *page = &held;
     const size_t end = page->first_glyph + page->glyph_count;
     litryn_text_svg_paging *paging = w->paging;
     size_t last = SIZE_MAX;
@@ -2606,16 +2618,16 @@ static const line_head *head_at(const writer *w, size_t k)
  * have no owner), read from its lines' heads (page_heads). Painted diagnostics are relative to
  * their run, so an unchanged page keeps identical bytes when earlier text of any story moves,
  * though it paints several stories. SIZE_MAX when the heads are not the page's. */
-static size_t run_bases(writer *w, const litryn_text_display_view *v,
-                        const litryn_glyph_geometry_page *page, size_t first, size_t bases[3])
+static size_t run_bases(writer *w, const litryn_text_display_view *v, size_t p, size_t first,
+                        size_t bases[3])
 {
-    const size_t end = page->first_glyph + page->glyph_count;
+    const litryn_glyph_geometry_page page = litryn_text_display_page_at(v, p);
+    const size_t end = page.first_glyph + page.glyph_count;
     bases[0] = bases[1] = bases[2] = SIZE_MAX;
     if (first >= end)
     {
         return end;
     }
-    const size_t p = (size_t)(page - v->pages);
     if (page_heads(w, v, p) != LITRYN_OK)
     {
         return SIZE_MAX;
@@ -2835,7 +2847,7 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
                                    size_t graphic_count, litryn_vector *key)
 {
     const size_t start = key->length;
-    const litryn_glyph_geometry_page *page = &v->pages[p];
+    const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, p), *page = &held;
     const litryn_page_box *box = &v->page_boxes[p];
     KEY((litryn_u64)box->paper_width, (litryn_u64)box->paper_height, box->source_page,
         page->glyph_count, order != NULL, page->line_count);
@@ -2851,9 +2863,10 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
         }
     }
     /* A rule writes its global line, and a graphic its source index: both stay exact. */
-    for (size_t i = next_rule; i < v->rule_count && v->rules[i].page == p; ++i)
+    for (size_t i = next_rule; i < v->rule_count && litryn_text_display_rule_at(v, i).page == p;
+         ++i)
     {
-        const litryn_text_rule *r = &v->rules[i];
+        const litryn_text_rule rule = litryn_text_display_rule_at(v, i), *r = &rule;
         KEY(1, r->line, r->face.value, (litryn_u64)r->inline_start, (litryn_u64)r->inline_end,
             (litryn_u64)r->baseline, (litryn_u64)r->materialized_size, r->units_per_em, r->kind,
             r->color, r->line_set, (litryn_u64)r->line_width, (litryn_u64)r->line_offset,
@@ -2955,7 +2968,7 @@ static litryn_result page_key_glyphs(writer *w, const litryn_text_display_view *
                                      litryn_vector *key)
 {
     const litryn_text_svg_paging *paging = w->paging;
-    const litryn_glyph_geometry_page *page = &v->pages[p];
+    const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, p), *page = &held;
     size_t bases[3] = {0};
     size_t run_end = page->first_glyph;
     const size_t end = page->first_glyph + page->glyph_count;
@@ -2964,7 +2977,7 @@ static litryn_result page_key_glyphs(writer *w, const litryn_text_display_view *
     {
         if (i == run_end)
         {
-            run_end = run_bases(w, v, page, i, bases);
+            run_end = run_bases(w, v, p, i, bases);
             TRY(run_end == SIZE_MAX ? w->status : LITRYN_OK);
         }
         const line_head *head = head_at(w, i);
@@ -3073,7 +3086,7 @@ static bool walk_next(glyph_walk *g, litryn_u64 *face, litryn_u32 *glyph)
         size_t expected = 0;
         for (size_t p = 0; p < v->page_count && !g->by_draw; ++p)
         {
-            const litryn_text_display_page_records *r = &v->page_records[p];
+            const litryn_text_display_page_records *r = litryn_text_display_records_at(v, p);
             g->by_draw = r->first_draw != expected || r->draw_count > v->draw_count - expected;
             expected += g->by_draw ? 0 : r->draw_count;
         }
@@ -3096,7 +3109,7 @@ static bool walk_next(glyph_walk *g, litryn_u64 *face, litryn_u32 *glyph)
     }
     for (; g->page < v->page_count; ++g->page, g->draw = 0)
     {
-        const litryn_text_display_page_records *r = &v->page_records[g->page];
+        const litryn_text_display_page_records *r = litryn_text_display_records_at(v, g->page);
         if (g->draw < r->draw_count)
         {
             if (!g->k)
@@ -3257,7 +3270,7 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
         }
         if (i == *frame_end)
         {
-            *frame_end = run_bases(w, v, page, i, bases);
+            *frame_end = run_bases(w, v, p, i, bases);
             TRY(*frame_end == SIZE_MAX ? w->status : LITRYN_OK);
         }
         TRY(integer(w, line - bases[0]));
@@ -3277,7 +3290,8 @@ static litryn_result glyph_run(writer *w, const litryn_text_display_view *v, siz
             const size_t next = draw_on(v, p, i).geometry.line;
             /* A strike rule after this line, or a graphic before the next, ends the run. */
             for (size_t k = next_rule;
-                 more && k < v->rule_count && v->rules[k].page == p && v->rules[k].line <= line;
+                 more && k < v->rule_count && litryn_text_display_rule_at(v, k).page == p &&
+                 litryn_text_display_rule_at(v, k).line <= line;
                  ++k)
             {
                 more = false;
@@ -3755,7 +3769,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     }
     for (size_t p = 0; p < v->page_count; ++p)
     {
-        const litryn_glyph_geometry_page *page = &v->pages[p];
+        const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, p), *page = &held;
         const bool pending = !litryn_text_display_page_exact(v, p);
         if (proof && p != w->proof_page)
         {
@@ -3763,7 +3777,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             {
                 ++next_graphic;
             }
-            while (next_rule < v->rule_count && v->rules[next_rule].page == p)
+            while (next_rule < v->rule_count && litryn_text_display_rule_at(v, next_rule).page == p)
             {
                 ++next_rule;
             }
@@ -3857,16 +3871,6 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             TRY(integer(w, p));
             TRY(literal(w, "\" data-resource=\""));
             TRY(integer(w, v->resource_namespace));
-            TRY(literal(w, "\" data-source-page=\""));
-            TRY(integer(w, v->page_boxes[p].source_page ? 1 : 0));
-            TRY(literal(w, "\" data-lines=\""));
-            TRY(integer(w, page->line_count));
-            TRY(literal(w, "\" data-measure=\""));
-            TRY(signed_integer(w, v->page_boxes[p].paper_width));
-            TRY(literal(w, "\" data-extent=\""));
-            TRY(signed_integer(w, v->page_boxes[p].paper_height));
-            TRY(literal(w, "\" data-overfull=\""));
-            TRY(integer(w, page->overfull ? 1 : 0));
             TRY(literal(w, "\""));
             TRY(spread_attributes(w, p));
             if (w->order && same && old->frames)
@@ -3905,7 +3909,8 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                         w->paging->reused[p] = true;
                     }
                     w->work.glyphs += page->glyph_count;
-                    while (next_rule < v->rule_count && v->rules[next_rule].page == p)
+                    while (next_rule < v->rule_count &&
+                           litryn_text_display_rule_at(v, next_rule).page == p)
                     {
                         ++next_rule;
                         ++w->work.rules;
@@ -3920,7 +3925,8 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             }
             if (pending)
             {
-                while (next_rule < v->rule_count && v->rules[next_rule].page == p)
+                while (next_rule < v->rule_count &&
+                       litryn_text_display_rule_at(v, next_rule).page == p)
                 {
                     ++next_rule;
                 }
@@ -3968,7 +3974,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         {
             if (i == run_end)
             {
-                run_end = run_bases(w, v, page, i, bases);
+                run_end = run_bases(w, v, p, i, bases);
                 TRY(run_end == SIZE_MAX ? w->status : LITRYN_OK);
             }
             const litryn_text_draw drawn = draw_on(v, p, i);
@@ -4098,7 +4104,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                 TRY(litryn_text_svg_rules_through(w, v, fonts, p, g->line, &next_rule));
             }
         }
-        if (next_rule < v->rule_count && v->rules[next_rule].page == p)
+        if (next_rule < v->rule_count && litryn_text_display_rule_at(v, next_rule).page == p)
         {
             TRY(literal(w, "/Artifact BMC\n"));
             TRY(litryn_text_svg_rules_through(w, v, fonts, p, SIZE_MAX, &next_rule));
@@ -4438,12 +4444,15 @@ litryn_result litryn_text_svg_glyph_outline(litryn_text_svg_outlines *o, litryn_
     return s;
 }
 
-litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *o, const litryn_text_rule *r,
+litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *o, size_t index,
                                            litryn_vector *out)
 {
-    if (!o || !r || !out || !o->view || !o->view->rules || r < o->view->rules ||
-        r >= o->view->rules + o->view->rule_count || !litryn_font_face_id(r->face.value) ||
-        litryn_font_face_id(r->face.value) > o->faces)
+    if (!o || !out || !o->view || index >= o->view->rule_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_text_rule rule = litryn_text_display_rule_at(o->view, index), *r = &rule;
+    if (!litryn_font_face_id(r->face.value) || litryn_font_face_id(r->face.value) > o->faces)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -4451,7 +4460,6 @@ litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *o, const li
     TRY(litryn_vector_init(&points, o->allocator, sizeof(int64_t), _Alignof(int64_t)));
     litryn_layout_unit box[4];
     bool square = true, cut = false;
-    const size_t index = (size_t)(r - o->view->rules);
     litryn_result s = litryn_vector_init(&kept, o->allocator, sizeof(litryn_layout_unit),
                                          _Alignof(litryn_layout_unit));
     s = s == LITRYN_OK ? rule_keep(o->view, index, o->fonts, &kept, &cut) : s;
@@ -4495,14 +4503,15 @@ litryn_result litryn_text_svg_rule_outline(litryn_text_svg_outlines *o, const li
     return s;
 }
 
-litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *o, const litryn_text_rule *r,
+litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *o, size_t index,
                                             size_t *count)
 {
-    if (!o || !r || !count)
+    if (!o || !count || !o->view || index >= o->view->rule_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (!r->bent && !rule_skips(r))
+    const litryn_text_rule r = litryn_text_display_rule_at(o->view, index);
+    if (!r.bent && !rule_skips(&r))
     {
         *count = 5;
         return LITRYN_OK;
@@ -4510,7 +4519,7 @@ litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *o, const l
     litryn_vector segments;
     TRY(litryn_vector_init(&segments, o->allocator, sizeof(litryn_path_segment),
                            _Alignof(litryn_path_segment)));
-    const litryn_result s = litryn_text_svg_rule_outline(o, r, &segments);
+    const litryn_result s = litryn_text_svg_rule_outline(o, index, &segments);
     *count = segments.length;
     litryn_vector_destroy(&segments);
     return s;

@@ -1212,9 +1212,9 @@ static bool options_case(const char *text, const char *subject, const litryn_opt
     CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
     const size_t at = (size_t)(strstr(text, "\\block") - text);
     litryn_authored_handle call = litryn_authored_handle_null();
-    for (size_t i = 0; i < litryn_authored_result_node_count(f.authored); ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f.authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         litryn_authored_node_info n;
         litryn_authored_origin o;
         if (litryn_authored_result_node(f.authored, h, &n) == LITRYN_OK &&

@@ -2405,17 +2405,15 @@ static bool publishing_paragraph_styles(void)
         fixture f;
         CHECK(create(&f, source, 0));
         size_t refused = 0;
-        for (size_t i = 0; i < litryn_authored_result_node_count(f.authored); ++i)
+        for (litryn_authored_handle h = litryn_authored_handle_null();
+             litryn_authored_result_next_node(f.authored, &h);)
         {
             litryn_authored_node_info info;
-            CHECK(litryn_authored_result_node(f.authored, (litryn_authored_handle){(litryn_u32)i},
-                                              &info) == LITRYN_OK);
+            CHECK(litryn_authored_result_node(f.authored, h, &info) == LITRYN_OK);
             for (size_t k = 0; k < info.issue_count; ++k)
             {
                 litryn_authored_issue issue;
-                CHECK(litryn_authored_result_issue(f.authored,
-                                                   (litryn_authored_handle){(litryn_u32)i}, k,
-                                                   &issue) == LITRYN_OK);
+                CHECK(litryn_authored_result_issue(f.authored, h, k, &issue) == LITRYN_OK);
                 refused += issue.domain == LITRYN_AUTHORED_ISSUE_LOWERING &&
                            issue.code == LITRYN_AUTHORED_LOWERING_BLOCK_SITE && issue.has_origin &&
                            !memcmp(source + issue.origin.start, "\\block(accent)", 14);

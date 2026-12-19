@@ -543,7 +543,7 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
     size_t drawn = 0;
     for (size_t p = 0; s == LITRYN_OK && p < d.exact_pages; ++p)
     {
-        const litryn_text_display_page_records *r = &d.page_records[p];
+        const litryn_text_display_page_records *r = litryn_text_display_records_at(&d, p);
         if (skip && skip[p])
         {
             continue;
@@ -571,8 +571,8 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
         litryn_u32 *start = starts.data;
         for (size_t p = 0; s == LITRYN_OK && p < d.exact_pages; ++p)
         {
-            const size_t first = d.pages[p].first_line;
-            const size_t count = d.pages[p].line_count;
+            const size_t first = litryn_text_display_page_at(&d, p).first_line;
+            const size_t count = litryn_text_display_page_at(&d, p).line_count;
             if (first > d.exact_lines || count > d.exact_lines - first)
             {
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -583,7 +583,7 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
             const litryn_text_display_page_lines *e = &d.page_lines[p];
             if (skip && skip[p] && count && !e->pending)
             {
-                const size_t glyphs = d.page_records[p].draw_count;
+                const size_t glyphs = litryn_text_display_records_at(&d, p)->draw_count;
                 if (e->glyph != draw || glyphs > d.exact_draws - draw)
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;

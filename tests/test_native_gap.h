@@ -44,7 +44,8 @@ static int gap_queries(const char *filename)
     }
     litryn_page_box boxes_d[2];
     test_page_boxes(boxes_d, 2);
-    const litryn_native_edit_descriptors d = {id, 4, 2, 4, 1, cells, 4, boxes_d, false, NULL, NULL};
+    const litryn_native_edit_descriptors d = {id, 4,       2,     4,    1,    cells,
+                                              4,  boxes_d, false, NULL, NULL, NULL};
     const litryn_native_edit_limits limits = {4,     8, 4, 100000, 1000,  4,
                                               10000, 4, 4, 4,      false, false};
     test_allocator_state memory = {0};

@@ -11,9 +11,9 @@ export function packetOracle(native) {
     const out = Buffer.from(native.packet, 'base64');
     assert.equal(out.toString('base64'), native.packet);
     assert.equal(out.length, native.packetLength);
-    return out[3] === 18 ? Buffer.from(flatPacket(out)) : out;
+    return out[3] === 19 ? Buffer.from(flatPacket(out)) : out;
 }
-// Independent reconstruction of the flat v16 records from line units (packet v18), never
+// Independent reconstruction of the flat v16 records from line units (packet v19), never
 // generated from the producer: every field is rebound here by its documented rule
 // (OUTPUT). A pure function of a Uint8Array, so browser tests can also evaluate it in
 // the page.
@@ -21,7 +21,7 @@ export function flatPacket(wire) {
     const fail = (message) => {
         throw Error(message);
     };
-    if (wire[3] !== 18) fail('Not a packet v18');
+    if (wire[3] !== 19) fail('Not a packet v19');
     const view = new DataView(wire.buffer, wire.byteOffset, wire.byteLength),
         u64 = (at) => view.getBigUint64(at, true),
         u32 = (at) => view.getUint32(at, true),
@@ -39,19 +39,20 @@ export function flatPacket(wire) {
         write = (at, n) => put.setBigUint64(at, BigInt.asUintN(64, BigInt(n)), true),
         none = 0xffffffffffffffffn,
         mask = (n) => BigInt.asUintN(64, n);
-    const runs = number(144),
-        bent = number(152),
+    const bent = number(144),
         cells = number(120);
     out.set([76, 78, 73, 16, 76, 69, 0, 0]);
     write(8, flat);
     out.set(wire.subarray(16, 136), 16);
-    const componentsAt = 160 + pages * 24 + runs * 48;
+    const componentsAt = 152;
     out.set(
         wire.subarray(componentsAt, componentsAt + components * 16),
         136 + pages * 64 + (framed ? lines * 56 : 0),
     );
     const entrySize = (framed ? 40 : 0) + 68;
-    let table = 160,
+    // A page's bindings, reading order then cluster, target, group, component and logical: the
+    // previous page's plus its head's signed differences, none below zero or past 2^64.
+    let pageBindings = [0n, 0n, 0n, 0n, 0n, 0n],
         at = componentsAt + components * 16,
         pageAt = 136,
         boxAt = pageAt + pages * 64,
@@ -65,20 +66,24 @@ export function flatPacket(wire) {
         line = 0,
         contributorBase = 0;
     for (let page = 0; page < pages; page++) {
-        const head = number(table),
-            body = number(table + 8),
-            pageRuns = number(table + 16),
-            count = u32(at + 64);
-        if (u32(at + 68) !== pageRuns) fail('Run count');
-        if (head !== 72 + pageRuns * 4 + count * entrySize) fail('Head size');
+        const count = u32(at + 64),
+            pageRuns = u32(at + 68),
+            head = 120 + pageRuns * 52 + count * entrySize;
+        pageBindings = pageBindings.map((was, k) => {
+            const now = was + BigInt.asIntN(64, u64(at + 72 + k * 8));
+            if (now < 0n || now > none) fail('Page bindings');
+            return now;
+        });
         out.set(wire.subarray(at, at + 64), pageAt);
         pageAt += 64;
         let unit = at + head,
-            entry = at + 72 + pageRuns * 4;
+            entry = at + 120 + pageRuns * 52;
         for (let run = 0; run < pageRuns; run++) {
-            // A run's bindings: reading order, then cluster, target, group, component and logical.
-            const binding = (k) => u64(table + 24 + run * 48 + k * 8),
-                runLines = u32(at + 72 + run * 4);
+            // A run's bindings: the page's plus its own, its reading order's a signed difference.
+            const order = pageBindings[0] + BigInt.asIntN(64, u64(at + 120 + run * 48)),
+                binding = (k) => (k ? pageBindings[k] + u64(at + 120 + run * 48 + k * 8) : order),
+                runLines = u32(at + 120 + pageRuns * 48 + run * 4);
+            if (order < 0n || order > none) fail('Run order');
             for (let i = 0; i < runLines; i++, line++, entry += entrySize) {
                 let e = entry;
                 if (framed) {
@@ -159,12 +164,9 @@ export function flatPacket(wire) {
                 contributorBase += lineContributors;
             }
         }
-        if (unit !== at + head + body) fail('Page size');
         at = unit;
-        table += 24 + pageRuns * 48;
     }
-    if (at !== wire.length || line !== lines || table !== componentsAt || bends !== bent)
-        fail('Packet tail');
+    if (at !== wire.length || line !== lines || bends !== bent) fail('Packet tail');
     return out;
 }
 export function base64Packet(bytes) {

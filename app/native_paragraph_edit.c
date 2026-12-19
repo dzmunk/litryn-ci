@@ -345,11 +345,11 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
     size_t count = 0;
     for (size_t p = 0; p < y.page_count && !count; ++p)
     {
-        const size_t at = y.pages[p].first_line;
+        const size_t at = y.page_store[p].first_line;
         size_t least = 0;
         size_t most = 0;
         litryn_text_display_page_paragraphs(&y, p, &least, &most);
-        if (!y.pages[p].line_count)
+        if (!y.page_store[p].line_count)
         {
             continue;
         }
@@ -359,7 +359,7 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
             end = first != SIZE_MAX && end == SIZE_MAX ? at : end;
             continue;
         }
-        for (size_t l = at; l < at + y.pages[p].line_count; ++l)
+        for (size_t l = at; l < at + y.page_store[p].line_count; ++l)
         {
             const bool in = in_range(edit, litryn_text_display_read_paragraph(&y_read, l), false);
             if (first == SIZE_MAX)
@@ -436,8 +436,8 @@ litryn_result litryn_native_edit_lines(const litryn_native_presentation *was,
     for (size_t i = 0; i < y.page_count; ++i)
     {
         const bool whole = (i < first_page || i > last_page) && y.matches[i] == i;
-        for (size_t l = y.pages[i].first_line;
-             !whole && l < y.pages[i].first_line + y.pages[i].line_count; ++l)
+        for (size_t l = y.page_store[i].first_line;
+             !whole && l < y.page_store[i].first_line + y.page_store[i].line_count; ++l)
         {
             if (l >= first && l < end)
             {

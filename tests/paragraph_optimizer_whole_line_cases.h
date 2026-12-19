@@ -440,7 +440,7 @@ static bool whole_line_text(hb_font_t *font, const char *name, const char *text,
     if (resource_first == 0)
     {
         for (size_t i = 0; i < cv.line_count; ++i)
-            CHECK(whole_line_compare(font, &cv, &cv.lines[i], s.text.utf8, paragraph_start,
+            CHECK(whole_line_compare(font, &cv, &cv.line_array[i], s.text.utf8, paragraph_start,
                                      paragraph_end, &glyphs));
         litryn_paragraph_optimizer_view z;
         CHECK(litryn_paragraph_optimizer_build_interactive(
@@ -945,13 +945,13 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
     size_t shaped = 0;
     for (size_t i = 0; !runs && !(resources & 4) && i < cv.line_count; ++i)
         CHECK(whole_line_compare(
-            font, &cv, &cv.lines[i], s.text.utf8, s.bv.paragraphs[0].logical_start,
+            font, &cv, &cv.line_array[i], s.text.utf8, s.bv.paragraphs[0].logical_start,
             s.bv.paragraphs[0].logical_start + s.bv.paragraphs[0].logical_length, &shaped));
     for (size_t i = 0; i < cv.line_count; ++i)
     {
-        out->natural[i] = cv.lines[i].natural_advance;
-        out->starts[i] = cv.lines[i].logical_start;
-        out->ends[i] = cv.lines[i].consumed_boundary;
+        out->natural[i] = litryn_line_compose_line_at(&cv, i).natural_advance;
+        out->starts[i] = litryn_line_compose_line_at(&cv, i).logical_start;
+        out->ends[i] = litryn_line_compose_line_at(&cv, i).consumed_boundary;
     }
     /* Reshaped glyphs: those of a marked boundary's cluster without its mark. */
     out->reshaped = 0;

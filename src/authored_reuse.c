@@ -279,12 +279,12 @@ litryn_result litryn_authored_reuse_initialize(const litryn_authored_result *fla
             if (measurement != NULL)
             {
                 measurement->source_bytes = source_entry.length;
-                measurement->live_nodes = reuse->node_count;
+                measurement->live_nodes = reuse->node_count - reuse->node_holes;
                 measurement->live_names = reuse->name_count;
                 measurement->semantic_pages_live = reuse->live_pages;
-                measurement->semantic_page_slots_live = reuse->node_count;
+                measurement->semantic_page_slots_live = reuse->node_count - reuse->node_holes;
                 measurement->semantic_page_slots_unused =
-                    reuse->catalog_node_capacity - reuse->node_count;
+                    reuse->catalog_node_capacity - (reuse->node_count - reuse->node_holes);
             }
             *out_result = result;
             result = NULL;
@@ -699,8 +699,8 @@ static litryn_result replace_region(const litryn_authored_result *old_result,
         {
             /* Header refs are added after imported refs; handle values are
              * deliberately result-local and need not retain allocation order. */
-            status = litryn_reuse_store_remap_dense(
-                reuse, true, (reuse_ref *)removed_names.data, removed_names.length,
+            status = litryn_reuse_store_remap_names(
+                reuse, (reuse_ref *)removed_names.data, removed_names.length,
                 (reuse_ref *)imported.names.data, imported.names.length, measurement);
         }
         if (status == LITRYN_OK)
@@ -725,9 +725,12 @@ static litryn_result replace_region(const litryn_authored_result *old_result,
                     }
                     added[imported.nodes.length] = new_content_ref;
                     added[imported.nodes.length + 1] = new_document_ref;
-                    status = litryn_reuse_store_remap_dense(
-                        reuse, false, (reuse_ref *)removed_nodes.data, removed_nodes.length, added,
-                        added_count, measurement);
+                    const reuse_handle_pair shell[2] = {
+                        {.made = new_content_ref, .handle = old->content.index},
+                        {.made = new_document_ref, .handle = old->root.index}};
+                    status = litryn_reuse_store_remap_nodes(reuse, (reuse_ref *)removed_nodes.data,
+                                                            removed_nodes.length, added,
+                                                            added_count, shell, 2, measurement);
                 }
                 litryn_deallocate(reuse->domain->allocator, added, bytes, alignof(reuse_ref));
             }
@@ -759,16 +762,16 @@ static litryn_result replace_region(const litryn_authored_result *old_result,
             if (measurement != NULL)
             {
                 measurement->source_bytes = reuse->source.length;
-                measurement->live_nodes = reuse->node_count;
+                measurement->live_nodes = reuse->node_count - reuse->node_holes;
                 measurement->live_names = reuse->name_count;
                 measurement->semantic_pages_live = reuse->live_pages;
                 measurement->semantic_pages_shared =
                     old->live_pages >= measurement->catalog_entries_removed
                         ? old->live_pages - measurement->catalog_entries_removed
                         : 0;
-                measurement->semantic_page_slots_live = reuse->node_count;
+                measurement->semantic_page_slots_live = reuse->node_count - reuse->node_holes;
                 measurement->semantic_page_slots_unused =
-                    reuse->catalog_node_capacity - reuse->node_count;
+                    reuse->catalog_node_capacity - (reuse->node_count - reuse->node_holes);
                 measurement->validation_records_visited =
                     removed_nodes.length + imported.nodes.length + 2;
                 measurement->validation_relations_visited = replacement_items.length + 2;
@@ -889,27 +892,6 @@ static litryn_result map_targets(const litryn_authored_result *result, litryn_au
     return status;
 }
 
-/* A made node standing for a removed one, which takes its handle. */
-typedef struct handle_pair
-{
-    reuse_ref made;
-    litryn_u32 handle;
-} handle_pair;
-
-static int compare_pair_made(const void *left, const void *right)
-{
-    const reuse_ref a = ((const handle_pair *)left)->made;
-    const reuse_ref b = ((const handle_pair *)right)->made;
-    return a < b ? -1 : a > b ? 1 : 0;
-}
-
-static int compare_pair_handle(const void *left, const void *right)
-{
-    const litryn_u32 a = ((const handle_pair *)left)->handle;
-    const litryn_u32 b = ((const handle_pair *)right)->handle;
-    return a < b ? -1 : a > b ? 1 : 0;
-}
-
 /* A made node, in its page though not yet given a handle; NULL when none. */
 static reuse_node *made_node(const litryn_authored_reuse_result *reuse, reuse_ref ref,
                              reuse_view **out_view)
@@ -974,7 +956,7 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
             return status == LITRYN_OK || status == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK
                                                                                   : status;
         }
-        const handle_pair pair = {.made = now, .handle = handle.index};
+        const reuse_handle_pair pair = {.made = now, .handle = handle.index};
         status = litryn_vector_append(pairs, &pair, 1);
         for (size_t i = 0; status == LITRYN_OK && i < a->children.count; ++i)
         {
@@ -1000,134 +982,40 @@ static litryn_result pair_subtree(const litryn_authored_reuse_result *old,
     return status;
 }
 
-/* The made nodes in the order the dense remap gives the removed handles, ascending, so that each
- * made node standing for a removed one (pair_subtree, and the four rebuilt above the body) takes
- * that one's handle and the others take the rest in their order: a paragraph made again in the
- * shape it had keeps its handles, which what was derived from it names (PUBLISHING "The
- * paragraph-local edit"). With at least as many made nodes as removed only, the further ones
- * appended after the holes are filled; else the order stays. */
-static litryn_result carry_handles(const litryn_authored_reuse_result *old,
-                                   const litryn_authored_reuse_result *reuse,
-                                   const litryn_vector *removed, litryn_vector *made,
-                                   const handle_pair *fixed, size_t fixed_count,
-                                   const reuse_rope_item *made_items, const reuse_rope *body,
-                                   size_t first, size_t count, bool *paired)
+/* The made nodes standing for removed ones, each with that one's handle, appended to `pairs`: the
+ * four made again above the body (`fixed`), then each made item's subtree where it has the shape
+ * of the item it replaces (pair_subtree), so that a paragraph made again in the shape it had keeps
+ * its handles, which what was derived from it names (PUBLISHING "The paragraph-local edit").
+ * *paired when every removed node has a made one standing for it and every made one a removed
+ * one. */
+static litryn_result pair_handles(const litryn_authored_reuse_result *old,
+                                  const litryn_authored_reuse_result *reuse, size_t removed_count,
+                                  size_t made_count, const reuse_handle_pair *fixed,
+                                  size_t fixed_count, const reuse_rope_item *made_items,
+                                  const reuse_rope *body, size_t first, size_t count,
+                                  litryn_vector *pairs, bool *paired)
 {
-    const size_t n = removed->length;
-    const size_t m = made->length;
-    *paired = false;
-    if (m < n || n == 0)
-    {
-        return LITRYN_OK;
-    }
-    if (m > UINT32_MAX || m > SIZE_MAX / sizeof(handle_pair))
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    litryn_vector pairs;
     litryn_vector stack;
-    litryn_result status = litryn_vector_init(&pairs, old->domain->allocator, sizeof(handle_pair),
-                                              alignof(handle_pair));
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    status =
+    *paired = false;
+    litryn_result status =
         litryn_vector_init(&stack, old->domain->allocator, sizeof(reuse_ref), alignof(reuse_ref));
     if (status != LITRYN_OK)
     {
-        litryn_vector_destroy(&pairs);
         return status;
     }
-    status = litryn_vector_append(&pairs, fixed, fixed_count);
+    status = litryn_vector_append(pairs, fixed, fixed_count);
     for (size_t k = 0; status == LITRYN_OK && made_items && k < count; ++k)
     {
         reuse_rope_item item;
         status = litryn_reuse_sequence_get(body, first + k, &item, NULL);
         if (status == LITRYN_OK)
         {
-            status = pair_subtree(old, reuse, made_items[k].child, item.child, &pairs, &stack);
+            status = pair_subtree(old, reuse, made_items[k].child, item.child, pairs, &stack);
         }
     }
-    *paired = status == LITRYN_OK && made_items && m == n && pairs.length == m;
-    /* The removed handles ascending; the made nodes by ref, to find each pair's. */
-    handle_pair *holes = NULL;
-    handle_pair *order = NULL;
-    const size_t bytes = m * sizeof(handle_pair);
-    if (status == LITRYN_OK)
-    {
-        status = litryn_allocate(old->domain->allocator, n * sizeof(handle_pair),
-                                 alignof(handle_pair), (void **)&holes);
-    }
-    if (status == LITRYN_OK)
-    {
-        status =
-            litryn_allocate(old->domain->allocator, bytes, alignof(handle_pair), (void **)&order);
-    }
-    for (size_t i = 0; status == LITRYN_OK && i < n; ++i)
-    {
-        litryn_authored_handle h;
-        status = litryn_reuse_query_ref_to_public(old, ((const reuse_ref *)removed->data)[i], &h);
-        holes[i] = (handle_pair){.made = REUSE_REF_NONE, .handle = h.index};
-    }
-    for (size_t i = 0; status == LITRYN_OK && i < m; ++i)
-    {
-        /* Each made node, unpaired (UINT32_MAX) until a pair names it, in its order. */
-        order[i] = (handle_pair){.made = ((const reuse_ref *)made->data)[i], .handle = UINT32_MAX};
-    }
-    handle_pair *by_made = NULL;
-    if (status == LITRYN_OK)
-    {
-        status =
-            litryn_allocate(old->domain->allocator, bytes, alignof(handle_pair), (void **)&by_made);
-    }
-    if (status == LITRYN_OK)
-    {
-        qsort(holes, n, sizeof(handle_pair), compare_pair_handle);
-        memcpy(by_made, order, bytes);
-        for (size_t i = 0; i < m; ++i)
-        {
-            by_made[i].handle = (litryn_u32)i; /* Its place in `order`. */
-        }
-        qsort(by_made, m, sizeof(handle_pair), compare_pair_made);
-        const handle_pair *pair = pairs.data;
-        for (size_t i = 0; i < pairs.length; ++i)
-        {
-            const handle_pair key = {.made = pair[i].made};
-            const handle_pair *at =
-                bsearch(&key, by_made, m, sizeof(handle_pair), compare_pair_made);
-            const handle_pair *hole =
-                bsearch(&pair[i], holes, n, sizeof(handle_pair), compare_pair_handle);
-            if (at && hole && hole->made == REUSE_REF_NONE &&
-                order[at->handle].handle == UINT32_MAX)
-            {
-                order[at->handle].handle = pair[i].handle;
-                holes[hole - holes].made = pair[i].made;
-            }
-        }
-        /* Each hole in turn: the made node carrying it, else the next unpaired one; then the
-         * unpaired ones left. */
-        reuse_ref *out = made->data;
-        size_t next = 0;
-        for (size_t i = 0; i < m; ++i)
-        {
-            if (i < n && holes[i].made != REUSE_REF_NONE)
-            {
-                out[i] = holes[i].made;
-                continue;
-            }
-            while (order[next].handle != UINT32_MAX)
-            {
-                ++next;
-            }
-            out[i] = order[next++].made;
-        }
-    }
-    litryn_deallocate(old->domain->allocator, by_made, bytes, alignof(handle_pair));
-    litryn_deallocate(old->domain->allocator, order, bytes, alignof(handle_pair));
-    litryn_deallocate(old->domain->allocator, holes, n * sizeof(handle_pair), alignof(handle_pair));
+    *paired = status == LITRYN_OK && made_items && made_count == removed_count &&
+              pairs->length == made_count;
     litryn_vector_destroy(&stack);
-    litryn_vector_destroy(&pairs);
     return status;
 }
 
@@ -1232,6 +1120,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     litryn_vector removed_nodes = {0};
     litryn_vector removed_names = {0};
     litryn_vector items = {0};
+    litryn_vector pairs = {0}; /* reuse_handle_pair: made nodes keeping removed ones' handles. */
     reuse_rope *new_body = NULL;
     reuse_rope *new_root = NULL;
     reuse_page *header = NULL;
@@ -1244,6 +1133,11 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     {
         status = litryn_vector_init(&removed_nodes, old->domain->allocator, sizeof(reuse_ref),
                                     alignof(reuse_ref));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&pairs, old->domain->allocator, sizeof(reuse_handle_pair),
+                                    alignof(reuse_handle_pair));
     }
     if (status == LITRYN_OK)
     {
@@ -1495,8 +1389,8 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_reuse_store_remap_dense(
-            reuse, true, (reuse_ref *)removed_names.data, removed_names.length,
+        status = litryn_reuse_store_remap_names(
+            reuse, (reuse_ref *)removed_names.data, removed_names.length,
             (reuse_ref *)imported.names.data, imported.names.length, measurement);
     }
     if (status == LITRYN_OK)
@@ -1522,19 +1416,20 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     }
     if (status == LITRYN_OK)
     {
-        const handle_pair fixed[4] = {{.made = construct_ref, .handle = construct.index},
-                                      {.made = body_ref, .handle = body.index},
-                                      {.made = new_content_ref, .handle = old->content.index},
-                                      {.made = new_document_ref, .handle = old->root.index}};
-        status = carry_handles(old, reuse, &removed_nodes, &imported.nodes, fixed, 4,
-                               count == imported.items.length ? imported.items.data : NULL,
-                               story.body, first, count, &paired);
+        const reuse_handle_pair fixed[4] = {{.made = construct_ref, .handle = construct.index},
+                                            {.made = body_ref, .handle = body.index},
+                                            {.made = new_content_ref, .handle = old->content.index},
+                                            {.made = new_document_ref, .handle = old->root.index}};
+        status = pair_handles(old, reuse, removed_nodes.length, imported.nodes.length, fixed, 4,
+                              count == imported.items.length ? imported.items.data : NULL,
+                              story.body, first, count, &pairs, &paired);
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_reuse_store_remap_dense(
-            reuse, false, (reuse_ref *)removed_nodes.data, removed_nodes.length,
-            (reuse_ref *)imported.nodes.data, imported.nodes.length, measurement);
+        status = litryn_reuse_store_remap_nodes(
+            reuse, (reuse_ref *)removed_nodes.data, removed_nodes.length,
+            (reuse_ref *)imported.nodes.data, imported.nodes.length, pairs.data, pairs.length,
+            measurement);
     }
     if (status == LITRYN_OK)
     {
@@ -1559,12 +1454,12 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
         if (measurement != NULL)
         {
             measurement->source_bytes = reuse->source.length;
-            measurement->live_nodes = reuse->node_count;
+            measurement->live_nodes = reuse->node_count - reuse->node_holes;
             measurement->live_names = reuse->name_count;
             measurement->semantic_pages_live = reuse->live_pages;
-            measurement->semantic_page_slots_live = reuse->node_count;
+            measurement->semantic_page_slots_live = reuse->node_count - reuse->node_holes;
             measurement->semantic_page_slots_unused =
-                reuse->catalog_node_capacity - reuse->node_count;
+                reuse->catalog_node_capacity - (reuse->node_count - reuse->node_holes);
             measurement->validation_records_visited = removed_nodes.length + imported.nodes.length;
             measurement->body_paired = paired;
         }
@@ -1577,6 +1472,7 @@ litryn_result litryn_authored_reuse_replace_body(const litryn_authored_result *o
     litryn_reuse_sequence_release(new_root);
     litryn_reuse_sequence_release(new_body);
     litryn_vector_destroy(&targets);
+    litryn_vector_destroy(&pairs);
     litryn_vector_destroy(&items);
     litryn_vector_destroy(&removed_names);
     litryn_vector_destroy(&removed_nodes);
@@ -2069,9 +1965,8 @@ litryn_result litryn_authored_reuse_replace_regions(
 
     if (status == LITRYN_OK)
     {
-        status =
-            litryn_reuse_store_remap_dense(reuse, true, removed_names.data, removed_names.length,
-                                           added_names.data, added_names.length, measurement);
+        status = litryn_reuse_store_remap_names(reuse, removed_names.data, removed_names.length,
+                                                added_names.data, added_names.length, measurement);
     }
     if (status == LITRYN_OK)
     {
@@ -2081,9 +1976,11 @@ litryn_result litryn_authored_reuse_replace_regions(
     }
     if (status == LITRYN_OK)
     {
-        status =
-            litryn_reuse_store_remap_dense(reuse, false, removed_nodes.data, removed_nodes.length,
-                                           added_nodes.data, added_nodes.length, measurement);
+        const reuse_handle_pair shell[2] = {{.made = new_content_ref, .handle = old->content.index},
+                                            {.made = new_document_ref, .handle = old->root.index}};
+        status = litryn_reuse_store_remap_nodes(reuse, removed_nodes.data, removed_nodes.length,
+                                                added_nodes.data, added_nodes.length, shell, 2,
+                                                measurement);
     }
     if (status == LITRYN_OK)
     {
@@ -2101,16 +1998,16 @@ litryn_result litryn_authored_reuse_replace_regions(
         if (measurement != NULL)
         {
             measurement->source_bytes = reuse->source.length;
-            measurement->live_nodes = reuse->node_count;
+            measurement->live_nodes = reuse->node_count - reuse->node_holes;
             measurement->live_names = reuse->name_count;
             measurement->semantic_pages_live = reuse->live_pages;
             measurement->semantic_pages_shared =
                 old->live_pages >= measurement->catalog_entries_removed
                     ? old->live_pages - measurement->catalog_entries_removed
                     : 0;
-            measurement->semantic_page_slots_live = reuse->node_count;
+            measurement->semantic_page_slots_live = reuse->node_count - reuse->node_holes;
             measurement->semantic_page_slots_unused =
-                reuse->catalog_node_capacity - reuse->node_count;
+                reuse->catalog_node_capacity - (reuse->node_count - reuse->node_holes);
             metric_add(&measurement->validation_records_visited, removed_nodes.length);
             metric_add(&measurement->validation_records_visited, added_nodes.length);
             metric_add(&measurement->validation_relations_visited, region_count);

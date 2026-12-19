@@ -528,7 +528,7 @@ litryn_result litryn_text_svg_pdf_page_order(const writer *w, const litryn_text_
                                              size_t page, size_t next_graphic, size_t next_rule,
                                              const size_t *rank, pdf_unit *units, size_t *count)
 {
-    const litryn_glyph_geometry_page *pg = &v->pages[page];
+    const litryn_glyph_geometry_page held = litryn_text_display_page_at(v, page), *pg = &held;
     const size_t end = pg->first_glyph + pg->glyph_count;
     size_t n = 0;
     double box[4];
@@ -558,24 +558,27 @@ litryn_result litryn_text_svg_pdf_page_order(const writer *w, const litryn_text_
             TRY(litryn_text_svg_pdf_draw_box(w, v, page, k, box));
             box_add(u->box, box);
         }
-        while (next_rule < v->rule_count && v->rules[next_rule].page == page &&
-               v->rules[next_rule].line <= line)
+        while (next_rule < v->rule_count &&
+               litryn_text_display_rule_at(v, next_rule).page == page &&
+               litryn_text_display_rule_at(v, next_rule).line <= line)
         {
-            TRY(rule_box(v, &v->rules[next_rule], box));
+            const litryn_text_rule rule = litryn_text_display_rule_at(v, next_rule);
+            TRY(rule_box(v, &rule, box));
             box_add(u->box, box);
             ++next_rule;
         }
         u->rule_end = next_rule;
         i = last;
     }
-    if (next_rule < v->rule_count && v->rules[next_rule].page == page)
+    if (next_rule < v->rule_count && litryn_text_display_rule_at(v, next_rule).page == page)
     {
         pdf_unit *u = &units[n++];
         *u = (pdf_unit){.kind = PDF_UNIT_RULES, .rule_first = next_rule, .key = SIZE_MAX};
         box_empty(u->box);
-        while (next_rule < v->rule_count && v->rules[next_rule].page == page)
+        while (next_rule < v->rule_count && litryn_text_display_rule_at(v, next_rule).page == page)
         {
-            TRY(rule_box(v, &v->rules[next_rule], box));
+            const litryn_text_rule rule = litryn_text_display_rule_at(v, next_rule);
+            TRY(rule_box(v, &rule, box));
             box_add(u->box, box);
             ++next_rule;
         }
@@ -634,7 +637,7 @@ litryn_result litryn_text_svg_pdf_order_plan(writer *w, const litryn_text_displa
             ++graphics;
             ++graphic;
         }
-        const size_t count = v->pages[p].glyph_count;
+        const size_t count = litryn_text_display_page_at(v, p).glyph_count;
         draws = count > draws ? count : draws;
         if (count > SIZE_MAX - 2 - graphics)
         {

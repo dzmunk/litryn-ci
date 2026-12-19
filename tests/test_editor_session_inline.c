@@ -3509,7 +3509,7 @@ static bool published_edit(litryn_editor_session *session, litryn_native_inspect
     CHECK(litryn_vector_init(&units, a, 1, 1) == LITRYN_OK &&
           litryn_vector_init(&ends, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
     CHECK(litryn_native_inspection_segments(a, snap.inspection, snap.interaction, NULL, NULL,
-                                            16000000, &units, &ends) == LITRYN_OK);
+                                            16000000, &units, &ends, NULL) == LITRYN_OK);
     CHECK(litryn_native_inspection_decode_publication(a, units.data, units.length, 16000000, limits,
                                                       inspection, edit, &pages) == LITRYN_OK);
     litryn_native_inspection_pages_destroy(pages);

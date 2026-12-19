@@ -758,6 +758,13 @@ litryn_typography_identity_take(litryn_allocator allocator, const litryn_typogra
                                 const litryn_typography_identity *own,
                                 litryn_typography_identity *spare);
 void litryn_typography_identity_drop(const litryn_typography_identity *);
+/* Whether the store `identity` names now reads its contexts' records as `store` does: it is
+ * `store`, or it lives and shares `store`'s records (litryn_typography_store_derive), and `store`
+ * holds its text at the same offsets. A record one of its contexts points at is then the same
+ * record of `store` at the same address, and reads the same strings, so a reader that remembered
+ * the records a context pointed at, not its index, finds them in `store` unchanged. */
+bool litryn_typography_identity_shares(const litryn_typography_identity *identity,
+                                       const litryn_typography_store *store);
 /* Its strings at their offsets, as bytes appended to `out` (of bytes), for a reader keeping
  * offsets past the store's life; and whether a store holds the strings such bytes describe, at
  * the same offsets. */

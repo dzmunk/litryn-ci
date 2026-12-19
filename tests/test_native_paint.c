@@ -104,7 +104,7 @@ static void page_bases(const litryn_text_display_view *view, size_t i, size_t ba
     bases[0] = bases[1] = bases[2] = SIZE_MAX;
     for (size_t p = 0; p < view->page_count; ++p)
     {
-        const litryn_glyph_geometry_page *page = &view->pages[p];
+        const litryn_glyph_geometry_page held = litryn_text_display_page_at(view, p), *page = &held;
         if (i < page->first_glyph || i - page->first_glyph >= page->glyph_count)
             continue;
         for (size_t j = page->first_glyph; j < page->first_glyph + page->glyph_count; ++j)
@@ -121,6 +121,44 @@ static void page_bases(const litryn_text_display_view *view, size_t i, size_t ba
 
 /* Independent serialization oracle: expected fields come from the detached
  * display, not the painter or the JavaScript tuple decoder. Scan once in order. */
+/* Each page proved against its lines (litryn_text_display_page_proved) read record by record: every
+ * cluster and draw names the line whose clusters or glyphs hold it, and the page holds as many as
+ * its lines. *proved counts the pages. */
+static bool proved_pages_name_their_lines(const litryn_text_display_view *v, size_t *proved)
+{
+    *proved = 0;
+    for (size_t page = 0; page < v->page_count; ++page)
+    {
+        if (!litryn_text_display_page_proved(v, page))
+        {
+            continue;
+        }
+        ++*proved;
+        const litryn_text_display_page_lines *e = &v->page_lines[page];
+        const litryn_text_display_page_records *r = litryn_text_display_records_at(v, page);
+        size_t clusters = 0;
+        size_t glyphs = 0;
+        for (size_t i = e->first_line; i < e->first_line + e->chunk->count; ++i)
+        {
+            const litryn_glyph_geometry_line line = litryn_text_display_line_at(v, i);
+            CHECK(line.first_cluster == r->first_cluster + clusters &&
+                  line.first_glyph == r->first_draw + glyphs);
+            for (size_t k = 0; k < line.cluster_count; ++k)
+            {
+                CHECK(litryn_text_display_page_cluster(r, clusters + k).geometry.line == i);
+            }
+            for (size_t k = 0; k < line.glyph_count; ++k)
+            {
+                CHECK(litryn_text_display_page_draw(r, glyphs + k).geometry.line == i);
+            }
+            clusters += line.cluster_count;
+            glyphs += line.glyph_count;
+        }
+        CHECK(clusters == r->cluster_count && glyphs == r->draw_count);
+    }
+    return true;
+}
+
 static bool svg_metadata(const litryn_vector *html, const litryn_text_display_view *view)
 {
     const char marker[] = "data-draw=\"";
@@ -591,7 +629,7 @@ static bool strike_paint(void)
         const litryn_text_draw y = litryn_text_display_draw_at(&plain, i);
         CHECK(test_draws_equal(&x, &y));
     }
-    const litryn_text_rule r = struck.rules[0];
+    const litryn_text_rule r = litryn_text_display_rule_at(&struck, 0);
     const litryn_glyph_geometry_line line = litryn_text_display_line_at(&struck, r.line);
     size_t first = SIZE_MAX, last = SIZE_MAX;
     for (size_t i = 0; i < struck.cluster_count; ++i)
@@ -1849,6 +1887,11 @@ static bool forward_geometry(void)
     litryn_text_display_view b;
     CHECK(litryn_text_display_get(litryn_render_frame_display(frames[0].frame), &a) == LITRYN_OK &&
           litryn_text_display_get(litryn_render_frame_display(frames[1].frame), &b) == LITRYN_OK);
+    size_t proved_a = 0;
+    size_t proved_b = 0;
+    CHECK(proved_pages_name_their_lines(&a, &proved_a) &&
+          proved_pages_name_their_lines(&b, &proved_b) && proved_a == a.page_count &&
+          proved_b == b.page_count);
     CHECK(a.draw_count == b.draw_count && a.cluster_count == b.cluster_count &&
           a.page_count == b.page_count && a.line_count == b.line_count && a.draw_count == 3 &&
           litryn_text_display_cluster_at(&b, 0).logical_length == 2 &&
@@ -2028,7 +2071,7 @@ static bool blank_paint_translation(void)
         {
             reference[0] = litryn_text_display_draw_at(&d, 0);
             reference[1] = litryn_text_display_draw_at(&d, 1);
-            base_extent = d.pages[0].block_extent;
+            base_extent = litryn_text_display_page_at(&d, 0).block_extent;
         }
         else
         {
@@ -2042,7 +2085,8 @@ static bool blank_paint_translation(void)
             if (markers == 1)
                 increment = contribution;
             CHECK(contribution == increment &&
-                  d.pages[0].block_extent == base_extent + (litryn_layout_unit)markers * increment);
+                  litryn_text_display_page_at(&d, 0).block_extent ==
+                      base_extent + (litryn_layout_unit)markers * increment);
             for (size_t i = 0; i < 2; ++i)
             {
                 const litryn_glyph_geometry_glyph *a = &reference[i].geometry;

@@ -169,6 +169,10 @@ typedef struct litryn_optimizer_builder
     litryn_vector reuse_from;
     /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits. */
     litryn_vector reuse_numbers, reuse_digits;
+    /* The head of every key this build makes, its first reuse_request_common bytes the request's
+     * and the rest what a position-free key reads of the flow (key_head in paragraph_reuse.c). */
+    litryn_vector reuse_request;
+    size_t reuse_request_common;
     size_t paragraph_first_line;
     /* The paragraph's automatic hyphenation candidates, [hyphen_base, + hyphen_count), and
      * whether its candidate lines are collected yet: a kept paragraph's are only when needed

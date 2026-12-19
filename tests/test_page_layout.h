@@ -30,8 +30,14 @@ static bool page_translation(const litryn_text_display_view *a, const litryn_tex
     CHECK(a->display_length == b->display_length && text_same(a, b));
     for (size_t i = 0; i < a->page_count; ++i)
     {
-        CHECK(!memcmp(&a->pages[i], &b->pages[i], sizeof(a->pages[i])));
-        CHECK(b->page_boxes[i].consumed_flow_extent == a->pages[i].block_extent);
+        const litryn_glyph_geometry_page pa = litryn_text_display_page_at(a, i),
+                                         pb = litryn_text_display_page_at(b, i);
+        CHECK(pa.input_page == pb.input_page && pa.first_line == pb.first_line &&
+              pa.line_count == pb.line_count && pa.first_cluster == pb.first_cluster &&
+              pa.cluster_count == pb.cluster_count && pa.first_glyph == pb.first_glyph &&
+              pa.glyph_count == pb.glyph_count && pa.block_extent == pb.block_extent &&
+              pa.blank == pb.blank && pa.overfull == pb.overfull);
+        CHECK(b->page_boxes[i].consumed_flow_extent == pa.block_extent);
     }
     for (size_t i = 0; i < a->line_count; ++i)
     {
@@ -143,7 +149,8 @@ static bool page_layout_case(litryn_font_opentype *fonts, const char *body, unsi
     }
     else if (variant != 3)
     {
-        CHECK(b.page_count > 1 && b.pages[b.page_count - 1].block_extent < page.paper_height);
+        CHECK(b.page_count > 1 &&
+              litryn_text_display_page_at(&b, b.page_count - 1).block_extent < page.paper_height);
     }
     printf("page layout variant=%u storage=%u pages=%zu lines=%zu clusters=%zu display-bytes=%zu "
            "allocations=%zu\n",

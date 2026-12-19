@@ -103,9 +103,9 @@ typedef struct litryn_native_publication_request
     /* Optional kept shadows and glows (native_scene.h); NULL cache computes every effect. */
     litryn_native_scene_effects effects;
     litryn_u64 authored_lineage; /* The session's; see litryn_live_native_policy. */
-    /* The edits since the session's last publication (litryn_document_local_edit): a story whose
-     * retained evaluation is of revision local.since may take it but for the edited item. */
-    litryn_document_local_edit local;
+    /* The change since the session's last publication (litryn_document_change): a story whose
+     * retained evaluation is of revision change.since may take it but for the replaced items. */
+    litryn_document_change change;
     /* The session took its faces from the last selection, the edits since stated (snapshot's
      * paragraphEdits). */
     bool faces_kept;
@@ -115,6 +115,9 @@ typedef struct litryn_native_publication_request
     /* Independent oracle control for tests: complete paragraph traversal. It must select the
      * same lines; no product route sets it. */
     bool reference_search;
+    /* Optional, borrowed: every capture's counted work is added to it
+     * (litryn_live_native_policy.work). */
+    litryn_stage_work *work;
     /* Optional, seeded by the caller: one place per page written in a paginate's text, in page
      * order. A story captured here writes the places its layout gives its own written pages
      * (LANGUAGE §4 rule 3); a retained story's stay as seeded. */

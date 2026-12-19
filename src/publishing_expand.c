@@ -1946,7 +1946,6 @@ static litryn_result quoted_styles(collector *c, unsigned char *used)
     const litryn_publishing_style *styles = m->styles.data;
     const size_t length = litryn_source_length(m->source);
     const size_t main_entry = litryn_authored_result_main_entry(c->authored);
-    const size_t count = litryn_authored_result_node_count(c->authored);
     void *bytes = NULL;
     if (!length)
     {
@@ -1956,9 +1955,9 @@ static litryn_result quoted_styles(collector *c, unsigned char *used)
     TRY(litryn_allocate(m->allocator, length, 1, &bytes));
     litryn_result s = litryn_source_copy(m->source, m->revision, 0, length, bytes);
     const unsigned char *text = bytes;
-    for (size_t node = 0; s == LITRYN_OK && node < count; ++node)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         s == LITRYN_OK && litryn_authored_result_next_node(c->authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)node};
         litryn_authored_node_info n;
         s = litryn_authored_result_node(c->authored, h, &n);
         for (size_t k = 0; s == LITRYN_OK && k < n.origin_count; ++k)

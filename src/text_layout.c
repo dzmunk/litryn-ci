@@ -508,7 +508,7 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
                                     litryn_optical_fitting_allowance *out)
 {
     const litryn_composition_spec *p =
-        paragraph_policy(user, q->composition->lines[q->line].paragraph);
+        paragraph_policy(user, litryn_line_compose_line_at(q->composition, q->line).paragraph);
     if (!p)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -519,12 +519,14 @@ static litryn_result scoped_fitting(void *user, const litryn_optical_fitting_req
         return LITRYN_OK;
     }
     litryn_prose_margins margins;
-    if (!margins_of(user, p, q->composition->lines[q->line].paragraph, &margins))
+    if (!margins_of(user, p, litryn_line_compose_line_at(q->composition, q->line).paragraph,
+                    &margins))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_line_compose_view *v = q->composition;
-    const litryn_line_compose_line *line = &v->lines[q->line];
+    const litryn_line_compose_line line_at = litryn_line_compose_line_at(v, q->line);
+    const litryn_line_compose_line *line = &line_at;
     litryn_result s = litryn_prose_fitting(&margins, q, out);
     const composition_context *context = user;
     if (s == LITRYN_OK && context->optical && spine_fitting(p) &&
@@ -1447,16 +1449,17 @@ static litryn_result frame_vertical(void *user, const litryn_line_compose_view *
                                     litryn_paragraph_vertical *out)
 {
     const frame_composition *f = user;
-    if (line >= v->line_count || v->lines[line].paragraph >= f->paragraphs ||
+    if (line >= v->line_count || litryn_line_compose_line_at(v, line).paragraph >= f->paragraphs ||
         v->linebreak != f->linebreak)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_line_geometry_measure_request q = {.composition = v,
-                                                    .line = line,
-                                                    .strut = f->struts[v->lines[line].paragraph],
-                                                    .font_metrics = f->request->metrics,
-                                                    .font_metrics_user = f->request->metrics_user};
+    const litryn_line_geometry_measure_request q = {
+        .composition = v,
+        .line = line,
+        .strut = f->struts[litryn_line_compose_line_at(v, line).paragraph],
+        .font_metrics = f->request->metrics,
+        .font_metrics_user = f->request->metrics_user};
     litryn_line_geometry_measurement measured;
     litryn_result s = litryn_line_geometry_measure(&q, &measured);
     if (s != LITRYN_OK)
@@ -1471,7 +1474,8 @@ static litryn_result frame_vertical(void *user, const litryn_line_compose_view *
                                        .below = measured.line.below_baseline,
                                        .ascent = measured.line.content_ascent};
     const litryn_text_layout_frames *frames = f->request->frames;
-    if (frames->indent_count && frames->hanging_ends[v->lines[line].paragraph])
+    if (frames->indent_count &&
+        frames->hanging_ends[litryn_line_compose_line_at(v, line).paragraph])
     {
         *out = (litryn_paragraph_vertical){0}; /* A hanging marker takes no block extent. */
     }
@@ -4656,6 +4660,7 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     litryn_text_layout_report r = c->report;
     r.display = NULL;
     r.continuation = NULL;
+    r.work = (litryn_stage_work){0}; /* The stopped layout's was counted with its capture. */
     /* The values the request borrows for this call; the rest are what the layout read. */
     litryn_text_display_request dq = c->dq;
     dq.resources = q->resources;
@@ -4725,6 +4730,7 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     {
         r.matched_pages = captured.matched_pages;
         r.matched_lines = captured.matched_lines;
+        litryn_stage_count_add(&r.work.stage[LITRYN_STAGE_DISPLAY], &captured.counted);
     }
     const size_t stood = q->stand_ins ? q->stand_ins->length : 0;
     const size_t placed = q->placements ? q->placements->length : 0;
@@ -4905,6 +4911,7 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     const size_t stood = q->stand_ins ? q->stand_ins->length : 0;
     const size_t placed = q->placements ? q->placements->length : 0;
     litryn_result s = text_layout(a, q, out);
+    litryn_stage_work spent = out->work; /* Every setting's, whichever setting's report stands. */
     if (s != LITRYN_OK || !q->stand_ins || !q->frames)
     {
         return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
@@ -4985,8 +4992,13 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
             q->placements->length = placed;
         }
         s = s == LITRYN_OK ? litryn_vector_append(q->stand_ins, found.data, found.length) : s;
-        s = s == LITRYN_OK ? text_layout(a, &again, out) : s;
+        if (s == LITRYN_OK)
+        {
+            s = text_layout(a, &again, out);
+            litryn_stage_work_add(&spent, &out->work);
+        }
     }
+    out->work = spent;
     litryn_vector_destroy(&found);
     litryn_deallocate(a, roles, roles ? n : 0, 1);
     return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
@@ -5008,14 +5020,16 @@ static litryn_result optical_placement(optical_pages *pages, const frame_composi
     }
     size_t count = 0;
     optical_edge previous = {0};
+    litryn_line_compose_line_reader reader = litryn_line_compose_lines_read(lines);
     for (size_t i = 0; i < flow->line_count; ++i)
     {
         const size_t column = flow->lines[i].column;
-        const litryn_line_compose_line *line = &lines->lines[i];
         if (column == SIZE_MAX)
         {
             continue;
         }
+        const litryn_line_compose_line line_at = litryn_line_compose_read_line(&reader, i);
+        const litryn_line_compose_line *line = &line_at;
         const litryn_composition_spec *policy = paragraph_policy(context, line->paragraph);
         if (!policy || column >= flow->column_count)
         {
@@ -5067,11 +5081,13 @@ static litryn_result optical_placement(optical_pages *pages, const frame_composi
     for (size_t i = 0; i < flow->line_count; ++i)
     {
         const size_t column = flow->lines[i].column;
-        const litryn_line_compose_line *line = &lines->lines[i];
-        if (column == SIZE_MAX || !spine_fitting(paragraph_policy(context, line->paragraph)))
+        if (column == SIZE_MAX || !spine_fitting(paragraph_policy(
+                                      context, litryn_line_compose_read_paragraph(&reader, i))))
         {
             continue;
         }
+        const litryn_line_compose_line line_at = litryn_line_compose_read_line(&reader, i);
+        const litryn_line_compose_line *line = &line_at;
         const bool left = flow->columns[column].box.side == LITRYN_PUBLISHING_SIDE_LEFT;
         if (left != (previous.paragraph == line->paragraph && previous.left))
         {
@@ -5096,7 +5112,11 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
     optical_pages optical = {.pass = 1};
     const size_t stood = q->stand_ins ? q->stand_ins->length : 0;
     const size_t placed = q->placements ? q->placements->length : 0;
+    /* Every pass's work, whichever pass's report stands. */
+    litryn_stage_work spent = {0};
+    out->work = spent;
     litryn_result s = layout_pass(a, q, out, &optical);
+    litryn_stage_work_add(&spent, &out->work);
     while (s == LITRYN_OK && optical.retry)
     {
         if (q->stand_ins)
@@ -5109,11 +5129,62 @@ static litryn_result text_layout(litryn_allocator a, const litryn_text_layout_re
         }
         ++optical.pass;
         optical.retry = false;
+        out->work = (litryn_stage_work){0};
         s = layout_pass(a, q, out, &optical);
+        litryn_stage_work_add(&spent, &out->work);
     }
+    out->work = spent;
     litryn_vector_destroy(&optical.changes);
     return s;
 }
+
+/* What each stage of a pass did with its records, from their reports (litryn_stage_work), added
+ * to what the pass counted itself. */
+static void
+count_stages(litryn_text_layout_report *r, const litryn_typesetting_report *shape,
+             const litryn_linebreak_report *breaks, const litryn_margin_protrusion_report *protrude,
+             const litryn_line_geometry_report *lines, const litryn_block_layout_report *blocks,
+             const litryn_publishing_flow_result *flow, const litryn_glyph_geometry_report *glyphs)
+{
+    litryn_stage_count *c = r->work.stage;
+    litryn_stage_count_add(&c[LITRYN_STAGE_SHAPING], &shape->work.counted);
+    c[LITRYN_STAGE_SHAPING].made += shape->work.paragraphs;
+    c[LITRYN_STAGE_LINE_BREAKS].made += breaks->work.paragraphs;
+    c[LITRYN_STAGE_LINE_BREAKS].copied += breaks->work.kept_paragraphs;
+    /* Protrusion's and line geometry's lines made, block layout's every line. */
+    c[LITRYN_STAGE_LINE_GEOMETRY].made +=
+        protrude->work.lines + lines->work.lines + blocks->work.lines;
+    litryn_publishing_flow_view placed;
+    if (flow && litryn_publishing_flow_get(flow, &placed) == LITRYN_OK)
+    {
+        const bool taking = placed.taken_paragraphs || placed.placed_end > placed.placed_from;
+        c[LITRYN_STAGE_PAGINATION].made +=
+            taking ? placed.placed_end - placed.placed_from : blocks->work.paragraphs;
+        c[LITRYN_STAGE_PAGINATION].copied += placed.taken_paragraphs;
+    }
+    litryn_stage_count_add(&c[LITRYN_STAGE_GLYPH_GEOMETRY], &glyphs->work.counted);
+    litryn_text_display_view shown;
+    if (r->display && litryn_text_display_get(r->display, &shown) == LITRYN_OK)
+    {
+        litryn_stage_count_add(&c[LITRYN_STAGE_DISPLAY], &shown.counted);
+    }
+}
+
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* Hyphenation's and the composer's part of count_stages. */
+static void count_composer(litryn_text_layout_report *r, const litryn_hyphenation_report *hyphens,
+                           const litryn_paragraph_optimizer_report *optimized)
+{
+    litryn_stage_count *c = r->work.stage;
+    c[LITRYN_STAGE_LINE_BREAKS].made += hyphens->work.paragraphs - hyphens->work.kept_paragraphs;
+    c[LITRYN_STAGE_LINE_BREAKS].copied += hyphens->work.kept_paragraphs;
+    litryn_stage_count_add(&c[LITRYN_STAGE_COMPOSER], &optimized->counted);
+    /* Paragraphs searched, and the justified and expanded lines kept from the last search. */
+    c[LITRYN_STAGE_COMPOSER].made += optimized->reuse_misses;
+    c[LITRYN_STAGE_COMPOSER].copied +=
+        optimized->kept_spacing_lines + optimized->kept_expansion_lines;
+}
+#endif
 
 static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_request *q,
                                  litryn_text_layout_report *out, optical_pages *optical)
@@ -5664,6 +5735,7 @@ shaping:
     for (size_t i = 0; i < context.shaped.run_count && !context.caps; ++i)
     {
         context.caps = context.shaped.runs[i].drop_cap != 0;
+        ++r.work.stage[LITRYN_STAGE_SHAPING].walked;
     }
     if ((spaces || letters) && q->face_metrics)
     {
@@ -6219,6 +6291,7 @@ shaping:
             {
                 r.automatic_breaks += view.paragraphs[i].automatic_hyphens;
             }
+            r.work.stage[LITRYN_STAGE_LINE_BREAKS].walked += view.paragraph_count;
         }
     }
     else
@@ -6252,6 +6325,7 @@ shaping:
          * the runs it forms in their paragraphs, where the first ones stand (warning 4067). */
         litryn_typesetting_view set;
         RUN(litryn_typesetting_get(shape.result, &set));
+        r.work.stage[LITRYN_STAGE_SHAPING].walked += set.run_count;
         for (size_t i = 0; i < set.run_count;)
         {
             if (!(set.runs[i].face.value & LITRYN_TYPESETTING_FACE_REGION_DEFAULT))
@@ -6319,6 +6393,8 @@ shaping:
     {
         r.overfull_lines += tracking_view.lines[i].overfull;
     }
+    r.work.stage[LITRYN_STAGE_COMPOSER].walked +=
+        tracking_view.adjustment_count + tracking_view.line_count;
     const litryn_margin_protrusion_request pq = {.tracking = selected_tracking,
                                                  .policy =
                                                      policy.protrusion ? scoped_protrusion : NULL,
@@ -6349,13 +6425,17 @@ shaping:
     litryn_line_compose_view composed_view;
     RUN(litryn_typesetting_get(shape.result, &shaped_view));
     RUN(litryn_line_compose_get(spacing_view.composition, &composed_view));
+    litryn_line_compose_line_reader composed_lines = litryn_line_compose_lines_read(&composed_view);
+    r.work.stage[LITRYN_STAGE_LINE_GEOMETRY].walked += protrusion_view.adjustment_count;
     for (size_t i = 0; i < protrusion_view.adjustment_count; ++i)
     {
         const litryn_margin_protrusion_adjustment av =
             litryn_margin_protrusion_adjustment_at(&protrusion_view, i);
         const litryn_margin_protrusion_adjustment *adjustment = &av;
         const bool rtl =
-            (shaped_view.paragraphs[composed_view.lines[adjustment->line].paragraph].base_level &
+            (shaped_view
+                 .paragraphs[litryn_line_compose_read_paragraph(&composed_lines, adjustment->line)]
+                 .base_level &
              1u) != 0;
         const bool aligned =
             litryn_justification_line_at(&spacing_reader, adjustment->line).optical_justify ||
@@ -6836,9 +6916,11 @@ shaping:
                 identities[i] = selected.paragraphs[i].identity;
                 first_lines[i] = SIZE_MAX;
             }
+            litryn_line_compose_line_reader paragraph_lines =
+                litryn_line_compose_lines_read(&composed_view);
             for (size_t i = composed_view.line_count; i > 0; --i)
             {
-                const size_t par = composed_view.lines[i - 1].paragraph;
+                const size_t par = litryn_line_compose_read_paragraph(&paragraph_lines, i - 1);
                 if (par < identity_count)
                 {
                     first_lines[par] = i - 1;
@@ -6952,7 +7034,8 @@ shaping:
         r.line_usage[i] = (litryn_composition_line_usage){
             .line = i,
             .page = g->page,
-            .body = composed_view.lines[g->composition_line].max_inline_advance,
+            .body =
+                litryn_line_compose_line_at(&composed_view, g->composition_line).max_inline_advance,
             .target = j->target_advance,
             .logical = g->logical_inline_advance,
             .optical = g->optical_inline_advance,
@@ -7057,6 +7140,10 @@ shaping:
     }
     phase(q, &r, LITRYN_TEXT_LAYOUT_READY);
 cleanup:
+    count_stages(&r, &shape, &breaks, &protrude, &lines, &blocks, frame_flow, &glyphs);
+#ifdef LITRYN_TEXT_OPTIMIZER
+    count_composer(&r, &hyphens, &optimized);
+#endif
     litryn_deallocate(a, styled, styled_count * sizeof(size_t), _Alignof(size_t));
     litryn_text_display_signer_destroy(signer);
     litryn_deallocate(a, faces, face_capacity * sizeof(*faces), _Alignof(litryn_prose_face_space));

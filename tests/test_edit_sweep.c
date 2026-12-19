@@ -76,12 +76,11 @@ static bool problems_of(const unsigned char *bytes, size_t length, size_t *out)
         litryn_authored_lower_full(a, source, syntax, (litryn_source_id){11103}, &authored) ==
             LITRYN_OK;
     size_t count = ok ? litryn_syntax_tree_diagnostic_count(syntax) : 0;
-    const size_t nodes = ok ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; ok && i < nodes; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         ok && litryn_authored_result_next_node(authored, &h);)
     {
         litryn_authored_node_info info;
-        ok = litryn_authored_result_node(authored, (litryn_authored_handle){(litryn_u32)i},
-                                         &info) == LITRYN_OK;
+        ok = litryn_authored_result_node(authored, h, &info) == LITRYN_OK;
         count += ok ? info.issue_count : 0;
     }
     litryn_authored_result_destroy(authored);

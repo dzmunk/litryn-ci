@@ -167,6 +167,18 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         fclose(f);
         CHECK(length < CAP);
     }
+    /* A source naming a maths face is set with the bundled STIX Two Math. */
+    static unsigned char stix[1u << 20];
+    if (file && (source[length] = '\0', strstr(source, "math-font")))
+    {
+        FILE *m = fopen(
+            LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf", "rb");
+        CHECK(m);
+        const size_t read = fread(stix, 1, sizeof(stix), m);
+        fclose(m);
+        CHECK(read && read < sizeof(stix));
+        native.math_font = (litryn_font_resource){.bytes = stix, .length = read};
+    }
     const char *numbered = getenv("LITRYN_PROFILE_AT");
     numbered = file && numbered && strstr(numbered, "%d") ? numbered : NULL;
     const char *from = getenv("LITRYN_PROFILE_FROM");
@@ -182,6 +194,30 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
+    /* LITRYN_PROFILE_CUT "FROM|TO": deleted once, published, before anything is measured, from
+     * the first FROM to the first TO (the store left with that many holes: PUBLISHING "Node
+     * handles"). */
+    const char *cut = getenv("LITRYN_PROFILE_CUT");
+    if (cut && strchr(cut, '|'))
+    {
+        char first[128];
+        size_t byte_from = 0, byte_to = 0;
+        snprintf(first, sizeof(first), "%.*s", (int)(strchr(cut, '|') - cut), cut);
+        litryn_live_report opened;
+        CHECK(litryn_editor_session_prepare(s, &opened) == LITRYN_OK);
+        const size_t cut_from = profile_position(s, first, &byte_from);
+        const size_t cut_to = profile_position(s, strchr(cut, '|') + 1, &byte_to);
+        CHECK(cut_from != SIZE_MAX && cut_to != SIZE_MAX && cut_from < cut_to);
+        const litryn_editor_source_change change = {cut_from, cut_to, "", 0};
+        litryn_editor_command command = {.sequence = 1,
+                                         .revision = opened.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
     if (file && !numbered)
     {
         /* Where to edit: before the first LITRYN_PROFILE_AT, "Paragraph" by default, as the
@@ -230,7 +266,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
             CHECK(byte != SIZE_MAX);
         }
         const litryn_editor_source_change change = {at - deleted, at, insert, strlen(insert)};
-        litryn_editor_command command = {.sequence = e + 1,
+        litryn_editor_command command = {.sequence = e + 2,
                                          .revision = revision,
                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
                                          .changes = &change,
@@ -267,9 +303,9 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         snapshot_whole(&snap, &whole))
     {
         const char *html = whole.data;
-        static const char *const tuples[] = {"\"planReuse\":[", "\"pageReuse\":[",
-                                             "\"paragraphEdits\":["};
-        for (size_t k = 0; k < 3; ++k)
+        static const char *const tuples[] = {"\"planReuse\":[", "\"shapeReuse\":[",
+                                             "\"pageReuse\":[", "\"paragraphEdits\":["};
+        for (size_t k = 0; k < 4; ++k)
         {
             const size_t n = strlen(tuples[k]);
             for (size_t i = 0; i + n <= whole.length; ++i)
@@ -287,9 +323,9 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
     }
     litryn_vector_destroy(&whole);
     printf("  captured %zu retained %zu edit+prepare mean=%.1fms cpu_us:", report.stories_evaluated,
-           report.stories_retained, total / (double)edits);
+           report.stories_retained, total / (double)(edits ? edits : 1));
     for (size_t i = 0; i < 10; ++i)
-        printf(" %llu", (unsigned long long)(cpu[i] / edits));
+        printf(" %llu", (unsigned long long)(cpu[i] / (edits ? edits : 1)));
     printf("\n");
     printf("  serialization (last edit) us: source %llu packet %llu svg %llu parts %llu html %llu "
            "cleanup %llu; bytes packet %zu svg %zu output %zu\n",
@@ -1624,6 +1660,100 @@ static bool inserted_paragraph_keeps_other_context_units(void)
     return true;
 }
 
+/* A letter typed on the first page of a long document changes, of the packet's page units, only
+ * that page's (its head and the line it is on) and the second page's head, and of that only the
+ * difference of its bindings from the first page's (bytes 72 to 120: its clusters and logical
+ * starts moved, the first page's did not); every later page's head and line units keep their
+ * bytes. With and without verify, which encodes every unit. */
+static bool a_letter_changes_one_page_and_the_next_bindings(void)
+{
+    for (int verify = 0; verify < 2; ++verify)
+    {
+        session t = {0};
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){Short first.\n\n");
+        for (size_t p = 0; p < 120; ++p)
+        {
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  "Paragraph %zu of the body has enough words to wrap across "
+                                  "several lines of its generated page, and then a few more.\n\n",
+                                  p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        litryn_vector whole[2] = {0};
+        litryn_vector units[2] = {0};
+        for (size_t i = 0; i < 2; ++i)
+        {
+            if (i)
+            {
+                const size_t at = offset_of(t.s, "first.");
+                CHECK(session_edit(&t, at, at, "A"));
+            }
+            litryn_live_snapshot snap;
+            CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+                  snapshot_whole(&snap, &whole[i]) && kind_units(&whole[i], 2, &units[i]));
+        }
+        CHECK(units[0].length == units[1].length && units[0].length > 4);
+        const size_t *u[2] = {units[0].data, units[1].data};
+        const unsigned char *b[2] = {whole[0].data, whole[1].data};
+        const size_t count = units[0].length / 2;
+        size_t page = 0;
+        size_t changed_lines = 0;
+        for (size_t k = 2; k < count; ++page)
+        {
+            /* A page's head, its line count at 64, then that many line units. */
+            const size_t length = u[0][2 * k + 1] - u[0][2 * k];
+            CHECK(length >= 120 && u[1][2 * k + 1] - u[1][2 * k] == length);
+            const unsigned char *h[2] = {b[0] + u[0][2 * k], b[1] + u[1][2 * k]};
+            const size_t lines = (size_t)h[0][64] | (size_t)h[0][65] << 8 | (size_t)h[0][66] << 16 |
+                                 (size_t)h[0][67] << 24;
+            CHECK(lines < count - k);
+            if (page == 0)
+            {
+                CHECK(memcmp(h[0], h[1], length));
+            }
+            else if (page == 1)
+            {
+                CHECK(!memcmp(h[0], h[1], 72) && memcmp(h[0] + 72, h[1] + 72, 48) &&
+                      !memcmp(h[0] + 120, h[1] + 120, length - 120));
+            }
+            else
+            {
+                CHECK(!memcmp(h[0], h[1], length));
+            }
+            for (size_t j = k + 1; j <= k + lines; ++j)
+            {
+                const size_t line = u[0][2 * j + 1] - u[0][2 * j];
+                const bool same = u[1][2 * j + 1] - u[1][2 * j] == line &&
+                                  !memcmp(b[0] + u[0][2 * j], b[1] + u[1][2 * j], line);
+                CHECK(same || page == 0);
+                changed_lines += !same;
+            }
+            k += 1 + lines;
+        }
+        CHECK(page >= 4 && changed_lines == 1);
+        for (size_t i = 0; i < 2; ++i)
+        {
+            litryn_vector_destroy(&units[i]);
+            litryn_vector_destroy(&whole[i]);
+        }
+        session_close(&t);
+    }
+    puts("PASS a letter changes its page's packet units and the next page's bindings alone");
+    return true;
+}
+
 /* Of the snapshot units (kind 3) of the last publication starting with `head` and then a byte of
  * `next` (any, when NULL): how many there are, and how many were written rather than kept from
  * `before` (snapshot_units_hold). */
@@ -2664,8 +2794,11 @@ static bool splice_allocation_failures(const char *opening, int edited, const ch
         CHECK(equals_cold(t.s, &t.report));
         /* What was typed taken away is taken as before: what the failed publication left is what
          * the next one starts from. */
+        /* Unless its holes compacted the node store, which makes the story whole. */
+        const size_t compactions = litryn_editor_session_state(t.s).authored_compactions;
         CHECK(session_edit(&t, at + 2, at + 2 + length, ""));
-        fast += paragraph_edits_taken(t.s) == removed && semantics_listed(t.s) == 1;
+        fast += (paragraph_edits_taken(t.s) == removed && semantics_listed(t.s) == 1) ||
+                litryn_editor_session_state(t.s).authored_compactions != compactions;
         CHECK(sites < 100000);
     }
     CHECK(sites > 100 && fast == sites);
@@ -5952,32 +6085,38 @@ static size_t reuse_tuple(litryn_editor_session *s, const char *name, size_t *ou
     return n;
 }
 
-/* One edit, the same in each session: every one equal to cold, and the reusing one's sections
- * equal to verify's (without plan reuse they refer to other units: cold is its oracle). */
-static bool edit_all(session *t, size_t count, const char *from, const char *to, const char *name)
+/* Edits applied in turn, each its own transaction, the same in each of `count` sessions, then one
+ * publication: with more than one, every one equal to cold, and the reusing one's sections equal
+ * to verify's (without plan reuse they refer to other units: cold is its oracle). */
+static bool edits_all(session *t, size_t count, const char *const *from, const char *const *to,
+                      size_t edits, const char *name)
 {
     litryn_vector whole[2] = {0};
     for (size_t i = 0; i < count; ++i)
     {
-        const size_t byte = offset_of(t[i].s, from), at = position_of(t[i].s, from);
-        CHECK(at != SIZE_MAX);
-        const size_t end = at + utf16_units((const unsigned char *)from, strlen(from));
-        const litryn_editor_source_change change = {at, end, to, strlen(to)};
-        litryn_editor_command command = {.sequence = ++t[i].sequence,
-                                         .revision = t[i].report.revision,
-                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
-                                         .changes = &change,
-                                         .count = 1};
-        litryn_editor_receipt receipt;
-        CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK);
-        size_t length = 0;
-        const unsigned char *bytes = litryn_editor_session_bytes(t[i].s, &length);
-        CHECK(byte + strlen(to) <= length && !memcmp(bytes + byte, to, strlen(to)));
+        for (size_t k = 0; k < edits; ++k)
+        {
+            const size_t byte = offset_of(t[i].s, from[k]), at = position_of(t[i].s, from[k]);
+            CHECK(at != SIZE_MAX);
+            const size_t end = at + utf16_units((const unsigned char *)from[k], strlen(from[k]));
+            const litryn_editor_source_change change = {at, end, to[k], strlen(to[k])};
+            litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                             .revision = t[i].report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            t[i].report.revision = receipt.update.revision;
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(t[i].s, &length);
+            CHECK(byte + strlen(to[k]) <= length && !memcmp(bytes + byte, to[k], strlen(to[k])));
+        }
         const litryn_result prepared = litryn_editor_session_prepare(t[i].s, &t[i].report);
         if (prepared != LITRYN_OK || t[i].report.phase != LITRYN_LIVE_READY ||
             t[i].report.status != LITRYN_OK)
-            fprintf(stderr, "%s: \"%s\" in session %zu: %d phase %d status %d\n", name, from, i,
+            fprintf(stderr, "%s: \"%s\" in session %zu: %d phase %d status %d\n", name, from[0], i,
                     (int)prepared, (int)t[i].report.phase, (int)t[i].report.status);
         CHECK(prepared == LITRYN_OK && t[i].report.phase == LITRYN_LIVE_READY &&
               t[i].report.status == LITRYN_OK);
@@ -5987,21 +6126,29 @@ static bool edit_all(session *t, size_t count, const char *from, const char *to,
             CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK);
             CHECK(snapshot_whole(&snap, &whole[i]));
         }
-        CHECK(equals_cold(t[i].s, &t[i].report));
+        CHECK(count == 1 || equals_cold(t[i].s, &t[i].report));
     }
-    if (whole[0].length != whole[1].length || memcmp(whole[0].data, whole[1].data, whole[0].length))
-        fprintf(stderr, "%s: \"%s\": sections differ from verify's\n", name, from);
-    CHECK(whole[0].length == whole[1].length &&
-          !memcmp(whole[0].data, whole[1].data, whole[0].length));
+    const bool differ = count > 1 && (whole[0].length != whole[1].length ||
+                                      memcmp(whole[0].data, whole[1].data, whole[0].length));
+    if (differ)
+        fprintf(stderr, "%s: \"%s\": sections differ from verify's\n", name, from[0]);
+    CHECK(!differ);
     litryn_vector_destroy(&whole[0]);
     litryn_vector_destroy(&whole[1]);
     return true;
 }
 
-/* A session that reuses, one that verifies every copy, and one without plan reuse. */
-static bool open_three(session *t, const char *text, size_t n, bool worker)
+/* One edit, the same in each session (edits_all). */
+static bool edit_all(session *t, size_t count, const char *from, const char *to, const char *name)
 {
-    for (size_t i = 0; i < 3; ++i)
+    return edits_all(t, count, &from, &to, 1, name);
+}
+
+/* The first `count` of a session that reuses, one that verifies every copy, and one without plan
+ * reuse. */
+static bool open_sessions(session *t, size_t count, const char *text, size_t n, bool worker)
+{
+    for (size_t i = 0; i < count; ++i)
     {
         t[i] = (session){0};
         t[i].native = session_native;
@@ -6023,14 +6170,24 @@ static bool open_three(session *t, const char *text, size_t n, bool worker)
     return true;
 }
 
-static bool close_three(session *t)
+static bool open_three(session *t, const char *text, size_t n, bool worker)
 {
-    for (size_t i = 0; i < 3; ++i)
+    return open_sessions(t, 3, text, n, worker);
+}
+
+static bool close_sessions(session *t, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
     {
         session_close(&t[i]);
         CHECK(!t[i].memory.live_count && !t[i].memory.metadata_error);
     }
     return true;
+}
+
+static bool close_three(session *t)
+{
+    return close_sessions(t, 3);
 }
 
 /* Each running copy draws on just one page. Its other pages may be empty
@@ -6052,6 +6209,105 @@ static bool margin_on_mixed_paper(void)
     CHECK(edit_all(t, 3, "First draft", "Last", "header after trim change"));
     CHECK(close_three(t));
     puts("PASS empty pages of a running story match by paper");
+    return true;
+}
+
+/* A letter's editing index and inspection hold one page chunk for each page's line boxes, and
+ * every page but the edited one holds the last publication's chunk, its boxes unread; a verifying
+ * session's index equals the cold one's, boxes included. */
+static bool a_letter_takes_its_other_pages(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(a,width:4in,height:3in){");
+    for (size_t i = 0; i < 60; ++i)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the long text, set across its pages.\n\n", i);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+    CHECK(n < CAP);
+    session t[3];
+    CHECK(open_three(t, source, n, true));
+    const litryn_page_line_boxes *was[64] = {0};
+    size_t was_pages = 0;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        CHECK(edit_all(t, 3, k ? "Paragraph 31x" : "Paragraph 31",
+                       k ? "Paragraph 31xy" : "Paragraph 31x", "a letter mid-text"));
+        litryn_live_snapshot snap;
+        litryn_native_edit_view view;
+        litryn_inspection_view own;
+        litryn_inspection_work work;
+        CHECK(litryn_editor_session_snapshot(t[0].s, &snap) == LITRYN_OK && snap.interaction &&
+              snap.inspection && litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK &&
+              litryn_native_inspection_get(snap.inspection, &own, &work) == LITRYN_OK &&
+              own.pages == view.pages);
+        CHECK(view.framed && view.pages >= 6 && view.pages <= 64);
+        size_t kept = 0;
+        for (size_t p = 0; p < view.pages; ++p)
+        {
+            const litryn_page_lines *lines = &view.page_lines[p];
+            CHECK((lines->count != 0) == (lines->chunk != NULL) &&
+                  lines->chunk == own.page_lines[p].chunk);
+            kept += k && p < was_pages && lines->chunk == was[p];
+        }
+        CHECK(!k || kept + 1 == view.pages);
+        for (size_t p = 0; p < was_pages; ++p)
+        {
+            litryn_page_line_boxes_drop(was[p]);
+        }
+        was_pages = view.pages;
+        for (size_t p = 0; p < view.pages; ++p)
+        {
+            was[p] = view.page_lines[p].chunk;
+            if (was[p])
+            {
+                litryn_page_line_boxes_hold(was[p]);
+            }
+        }
+    }
+    for (size_t p = 0; p < was_pages; ++p)
+    {
+        litryn_page_line_boxes_drop(was[p]);
+    }
+    CHECK(close_three(t));
+    puts("PASS a letter's indexes share each page's box chunk, and every other page keeps its own");
+    return true;
+}
+
+/* A session's retention holds the page box chunks its story store made, and none that a
+ * publication or its scene made (a page of a running header's lines and the body's): each is
+ * released before what made it, by a session reusing, verifying or not reusing. */
+static bool retained_page_chunks_end_with_their_session(void)
+{
+    size_t n = (size_t)snprintf(source, CAP,
+                                "\\document(header:{Draft})\n\\paginate(a,width:4in,height:3in){");
+    for (size_t i = 0; i < 40; ++i)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the long text, set across its pages.\n\n", i);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+    CHECK(n < CAP);
+    session t[3];
+    CHECK(open_three(t, source, n, true));
+    CHECK(edit_all(t, 3, "Paragraph 21", "Paragraph 21x", "a letter under a running header"));
+    CHECK(edit_all(t, 3, "Paragraph 21x", "Paragraph 21xy", "another letter there"));
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_live_snapshot snap;
+        litryn_inspection_view view;
+        litryn_inspection_work work;
+        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK && snap.inspection &&
+              litryn_native_inspection_get(snap.inspection, &view, &work) == LITRYN_OK &&
+              view.framed && view.pages >= 4);
+        for (size_t p = 0; p < view.pages; ++p)
+        {
+            const litryn_page_lines *lines = &view.page_lines[p];
+            CHECK((lines->count != 0) == (lines->chunk != NULL));
+        }
+    }
+    CHECK(close_three(t));
+    puts("PASS retained page box chunks end with their session, whichever owner made them");
     return true;
 }
 
@@ -6404,6 +6660,239 @@ static bool letters_by_notes_take_the_realization(void)
     return true;
 }
 
+/* A story whose paragraphs hold inline maths, with an equation among them: an inline object's
+ * record and notation lie in its chunk, so the driver makes the realization from the last one,
+ * making again only the chunks the edit replaced and taking every other chunk's objects with it,
+ * and the evaluated view takes the last one's records but for them. A letter beside maths, in a
+ * paragraph holding it, in its notation or in the equation's, a split and a join beside it and
+ * maths added are taken so. Three sessions (open_three) agree with each other and with cold, the
+ * verifying one comparing each taken realization and view, objects included, with the full one. */
+static bool letters_by_maths_take_the_realization(void)
+{
+    static char text[64 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text),
+                                "\\document(math-font: \"STIX Two Math\")\n\\paginate(s){");
+    for (int p = 0; p < 24; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page%s, and then some more words.\n\n",
+                              p, p % 3 == 1 ? " where \\(a^{2} + b\\) holds" : "");
+        if (p == 12)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "\\equation{x^2 = y}\n\n");
+        }
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    static unsigned char stix[1u << 20];
+    size_t length = 0;
+    CHECK(read_file("dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf", stix, sizeof(stix),
+                    &length));
+    /* Every session's and the cold one's maths face, until the sessions close. */
+    const litryn_live_native_policy saved = session_native;
+    session_native.math_font = (litryn_font_resource){.bytes = stix, .length = length};
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+
+    static const struct
+    {
+        const char *from, *to, *name;
+    } edits[] = {
+        {"Paragraph 0 has", "Paragraph 0z has", "a letter before every maths"},
+        {"Paragraph 11 has", "Paragraph 11z has", "a letter after maths"},
+        {"Paragraph 13 has", "Paragraph 13z has", "a letter in a paragraph holding maths"},
+        {"Paragraph 16 has enough words to wrap across several lines of the page where \\(a^{2} + "
+         "b",
+         "Paragraph 16 has enough words to wrap across several lines of the page where \\(a^{2} + "
+         "bc",
+         "a letter in a maths notation"},
+        {"x^2 = y", "x^2 = yz", "a letter in an equation"},
+        {"Paragraph 19 has enough", "Paragraph 19 has\n\nenough",
+         "a paragraph holding maths split"},
+        {"more words.\n\nParagraph 20 has", "more words. Paragraph 20 has",
+         "a paragraph holding maths joined to the next"},
+        {"Paragraph 21 has", "Paragraph 21 \\(z\\) has", "maths added"},
+    };
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        for (size_t i = 0; i < 2; ++i)
+        {
+            size_t taken[19] = {0};
+            CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 15) == 15);
+            /* A view is taken only from a realization the driver made from the last one
+             * (litryn_evaluated_taken_from). */
+            if (taken[9 + LITRYN_PARAGRAPH_STAGE_VIEW] != 1)
+                fprintf(stderr, "%s: view not taken in session %zu\n", edits[e].name, i);
+            CHECK(taken[9 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
+        }
+    }
+    CHECK(close_three(t));
+    session_native = saved;
+    puts("PASS a letter beside or in maths, a split, a join and maths added take the last "
+         "realization and view but for the chunks made again, each object's record its chunk's");
+    return true;
+}
+
+/* Edits at several places between two publications, each its own transaction: the change holds
+ * their splices apart, in order, a splice inside items an earlier one made joined with it. Every
+ * session agrees with cold and the verifying one with the full computation, and the driver takes
+ * the change whole: letters, splits and notes in several paragraphs, more places than the edit
+ * map holds runs, and a letter in a paragraph a split made. */
+static bool edits_between_publications_agree(void)
+{
+    static char text[64 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 24; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page%s, and then some more words.\n\n",
+                              p, p % 3 == 1 ? "\\footnote{A note on it.}" : "");
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+
+    static const struct
+    {
+        const char *from[5], *to[5], *name;
+        size_t edits;
+    } cases[] = {
+        {{"Paragraph 8 has", "Paragraph 8z has"},
+         {"Paragraph 8z has", "Paragraph 8zy has"},
+         "a letter after a letter in one paragraph",
+         2},
+        {{"Paragraph 3 has", "Paragraph 17 has"},
+         {"Paragraph 3z has", "Paragraph 17z has"},
+         "letters in two paragraphs apart",
+         2},
+        {{"Paragraph 5 has", "Paragraph 11 has", "Paragraph 20 has"},
+         {"Paragraph 5z has", "Paragraph 11z has", "Paragraph 20z has"},
+         "letters in three paragraphs apart",
+         3},
+        {{"A note on", "Paragraph 21 has"},
+         {"A notez on", "Paragraph 21z has"},
+         "a letter in a note and one in a later paragraph",
+         2},
+        {{"Paragraph 6 has enough", "Paragraph 14 has enough"},
+         {"Paragraph 6 has\n\nenough", "Paragraph 14 has\n\nenough"},
+         "paragraphs split in two places apart",
+         2},
+        {{"more words.\n\nParagraph 9 has", "more words.\n\nParagraph 15 has"},
+         {"more words. Paragraph 9 has", "more words. Paragraph 15 has"},
+         "paragraphs joined in two places apart",
+         2},
+        {{"Paragraph 2 has", "Paragraph 18 has enough"},
+         {"Paragraph 2z has", "Paragraph 18 has\n\nenough"},
+         "a letter and a paragraph split apart",
+         2},
+        {{"Paragraph 12 has enough", "Paragraph 12 has\n\nenough"},
+         {"Paragraph 12 has\n\nenough", "Paragraph 12 has\n\nenoughz"},
+         "a paragraph split and a letter in what it made",
+         2},
+        {{"Paragraph 7 has enough", "Paragraph 16 has enough"},
+         {"Paragraph 7 has\n\nenough", "Paragraph 16 has\n\nenough"},
+         "paragraphs with notes split apart",
+         2},
+        {{"Paragraph 0 has", "Paragraph 10 has", "Paragraph 13 has", "Paragraph 19 has",
+          "Paragraph 23 has"},
+         {"Paragraph 0z has", "Paragraph 10z has", "Paragraph 13z has", "Paragraph 19z has",
+          "Paragraph 23z has"},
+         "letters in five paragraphs apart",
+         5},
+    };
+
+    for (size_t e = 0; e < sizeof(cases) / sizeof(*cases); ++e)
+    {
+        CHECK(edits_all(t, 3, cases[e].from, cases[e].to, cases[e].edits, cases[e].name));
+        for (size_t i = 0; i < 2; ++i)
+        {
+            size_t taken[19] = {0};
+            CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+        }
+    }
+    CHECK(close_three(t));
+    puts("PASS edits at several places between publications agree with cold, the driver taking "
+         "letters, splits, joins and notes in several paragraphs together");
+    return true;
+}
+
+/* Backspace joins near the start of prose of 247, 1545 and 3955 paragraphs (17, 103 and 264
+ * pages), after a split made new nodes before them: no edit gives a live node another handle, so
+ * each join takes the last realization, view and composition and makes as many semantic lists at
+ * every length. The smallest agrees with cold and the verifying session too; the longer ones, one
+ * reusing session alone, are not compared with cold, for their memory. */
+static bool joins_near_the_start_are_taken_at_any_length(void)
+{
+    static const size_t sizes[] = {247, 1545, 3955};
+
+    static const struct
+    {
+        const char *from, *to, *name;
+    } edits[] = {
+        {"Paragraph 1. ", "Paragraph 1.\n\n", "a split near the start"},
+        {"font.\n\nParagraph 4.", "font.Paragraph 4.", "a join after it"},
+        {"font.\n\nParagraph 3.", "font.Paragraph 3.", "a join before that one"},
+        {"Paragraph 1.\n\n", "Paragraph 1. ", "a join of what the split made"},
+    };
+
+    size_t lists[sizeof(edits) / sizeof(*edits)] = {0};
+    const size_t capacity = 4000 * 300;
+    char *text = NULL;
+    CHECK(litryn_allocate(litryn_allocator_system(), capacity, 1, (void **)&text) == LITRYN_OK);
+    for (size_t z = 0; z < sizeof(sizes) / sizeof(*sizes); ++z)
+    {
+        size_t n =
+            (size_t)snprintf(text, capacity,
+                             "\\style(basic, font-family:\"Tinos\", font-size:12pt, "
+                             "align:justify, hyphenate:true)\n\\document(style: basic)\n"
+                             "\\paginate(text, margin:(top:0.75in, right:1in, bottom:0.75in, "
+                             "left:1in)){\n\n");
+        for (size_t p = 0; p < sizes[z]; ++p)
+        {
+            n += (size_t)snprintf(
+                text + n, capacity - n,
+                "Paragraph %zu. Typography begins with words and spaces. A paragraph can choose "
+                "its lines together so that a short word on one line leaves more room for the "
+                "next sentence. The native engine measures every glyph from the supplied font.\n\n",
+                p);
+        }
+        n += (size_t)snprintf(text + n, capacity - n, "}\n");
+        CHECK(n < capacity);
+        session t[3];
+        const size_t count = z == 0 ? 3 : 1;
+        CHECK(open_sessions(t, count, text, n, true));
+        for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+        {
+            CHECK(edit_all(t, count, edits[e].from, edits[e].to, edits[e].name));
+            for (size_t i = 0; i < (count < 2 ? count : 2); ++i)
+            {
+                size_t c[22] = {0};
+                CHECK(reuse_tuple(t[i].s, "paragraphEdits", c, 22) == 22);
+                if (c[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != 1 ||
+                    c[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != 1 ||
+                    c[8 + LITRYN_PARAGRAPH_SPLICE_TAKEN] != 1 || (z && c[21] != lists[e]))
+                    fprintf(stderr, "%s at %zu: realization %zu view %zu composer %zu lists %zu\n",
+                            edits[e].name, sizes[z], c[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION],
+                            c[13 + LITRYN_PARAGRAPH_STAGE_VIEW],
+                            c[8 + LITRYN_PARAGRAPH_SPLICE_TAKEN], c[21]);
+                CHECK(c[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+                CHECK(c[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
+                CHECK(c[8 + LITRYN_PARAGRAPH_SPLICE_TAKEN] == 1);
+                CHECK(z == 0 ? (lists[e] = c[21]) <= 2 : c[21] == lists[e]);
+            }
+        }
+        CHECK(close_sessions(t, count));
+    }
+    litryn_deallocate(litryn_allocator_system(), text, capacity, 1);
+    puts("PASS Backspace joins near the start of 17, 103 and 264 pages take the realization, view "
+         "and composition, making as many semantic lists at every length");
+    return true;
+}
+
 /* One edit applied to three sessions (edit_all), and whether the driver took the realization and
  * the view: 1 or 0 as `taken` states, either for 2; and the semantic lists, made from the last
  * ones in both reusing sessions as `listed` states, either for 2. */
@@ -6639,6 +7128,47 @@ static bool edit_realized(session *t, const char *from, const char *to, const ch
             CHECK(taken == 1);
         }
     }
+    return true;
+}
+
+/* A split walks on a store derived from the last one, sharing its records: the shaping keeps every
+ * other paragraph by its records' identity, shaping and signing the two halves alone; a join
+ * shapes and signs the one paragraph it makes, and a letter, on the last store, its own. */
+static bool splits_shape_alone(void)
+{
+    session t[3] = {0};
+    char text[2048];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 8; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has words enough to wrap across the line, and then "
+                              "it has more words after it.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    CHECK(open_three(t, text, n, true));
+    {
+        static const char *const edits[][2] = {
+            {"Paragraph 4 has words enough", "Paragraph 4 has words\n\nenough"},
+            {"Paragraph 4 has words\n\nenough", "Paragraph 4 has words enough"},
+            {"Paragraph 6 has", "Paragraph 6 had"},
+        };
+        static const size_t made[] = {2, 1, 1};
+        for (size_t e = 0; e < 3; ++e)
+        {
+            CHECK(edit_all(t, 3, edits[e][0], edits[e][1],
+                           "a split, a join and a letter, shaped alone"));
+            size_t shaped[2] = {0};
+            CHECK(reuse_tuple(t[0].s, "shapeReuse", shaped, 2) == 2);
+            if (shaped[0] != made[e] || shaped[1] != made[e])
+                fprintf(stderr, "edit %zu: %zu shaped, %zu signed\n", e, shaped[0], shaped[1]);
+            CHECK(shaped[0] == made[e] && shaped[1] == made[e]);
+        }
+    }
+    CHECK(close_three(t));
+    puts("PASS a split or a join walked on a store sharing the last one's records, and a letter "
+         "on the last store, shape and sign only the paragraphs they make");
     return true;
 }
 
@@ -9083,6 +9613,8 @@ static bool stops_refused_by_cause(void)
     return true;
 }
 
+#include "counted_work_checks.h"
+
 int main(int argc, char **argv)
 {
     test_allocator_state fonts = {0};
@@ -9106,6 +9638,11 @@ int main(int argc, char **argv)
                      ? 0
                      : 1;
     }
+    else if (argc == 2 &&
+             (!strcmp(argv[1], "--counted-work") || !strcmp(argv[1], "--counted-work-table")))
+    {
+        result = counted_work(!strcmp(argv[1], "--counted-work-table")) ? 0 : 1;
+    }
     else if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
     {
         /* A sanitizer tree's reduced size: the main suite's 100 pages reach the same code. */
@@ -9126,10 +9663,16 @@ int main(int argc, char **argv)
                     retained_story_edits() && sections_refer_to_retained_units() &&
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    letters_by_notes_take_the_realization() && declared_inputs_equal_cold() &&
-                    margin_on_mixed_paper() && margin_story_order() && margin_moves_body() &&
-                    snapshot_chunks_keep_their_bytes() && section_transport_allocation_failures() &&
+                    letters_by_notes_take_the_realization() &&
+                    letters_by_maths_take_the_realization() && edits_between_publications_agree() &&
+                    joins_near_the_start_are_taken_at_any_length() &&
+                    declared_inputs_equal_cold() && splits_shape_alone() &&
+                    margin_on_mixed_paper() && a_letter_takes_its_other_pages() &&
+                    retained_page_chunks_end_with_their_session() && margin_story_order() &&
+                    margin_moves_body() && snapshot_chunks_keep_their_bytes() &&
+                    section_transport_allocation_failures() &&
                     inserted_paragraph_keeps_other_context_units() &&
+                    a_letter_changes_one_page_and_the_next_bindings() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&

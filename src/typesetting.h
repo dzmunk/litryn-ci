@@ -3,6 +3,7 @@
 
 #include "edit_map.h"
 #include "math_layout.h"
+#include "stage_work.h"
 #include "tab_table.h"
 #include "text_itemize.h"
 
@@ -550,10 +551,14 @@ typedef struct litryn_typesetting_work
     size_t fallback_calls, shape_runs, shaper_calls, glyphs, clusters, peak_paragraph_scalars;
     size_t kept_paragraphs; /* From `previous`, not shaped (nor counted above). */
     /* With `retain`, paragraphs whose signatures were made; the others' are `previous`'s own,
-     * kept by the identity of their chunk and contexts within one typography store. */
+     * kept by the identity of their chunk and their contexts' records among the stores sharing
+     * those records (litryn_typography_identity_shares). */
     size_t signed_paragraphs;
     size_t first_line_probes; /* Shaped as first-line probes (litryn_typesetting_request). */
     size_t joined_notes;      /* Runs shaped in one buffer with the margin notes they join. */
+    /* Against `previous`: paragraphs compared with one they were, and paragraph, run and mark
+     * records moved or renumbered in place (copied) or passed over (walked). */
+    litryn_stage_count counted;
 } litryn_typesetting_work;
 
 typedef struct litryn_typesetting_report

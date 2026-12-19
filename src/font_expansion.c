@@ -270,7 +270,7 @@ static litryn_result line_body(builder *b, size_t li)
     const litryn_justification_line input_line =
         litryn_justification_line_at(&b->spacing_reader, li);
     const litryn_justification_line *input = &input_line;
-    if (b->enabled && b->composed.lines[li].paragraph >= b->enabled_count)
+    if (b->enabled && litryn_line_compose_line_at(&b->composed, li).paragraph >= b->enabled_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -280,8 +280,10 @@ static litryn_result line_body(builder *b, size_t li)
                                        .first_opportunity = b->result->opportunities.length,
                                        .first_adjustment = b->result->adjustments.length};
     /* A justified last or forced line (`full-justify`) scales as a soft line does. */
-    bool eligible = (b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP || input->justified) &&
-                    b->composed.lines[li].display_length != 0;
+    bool eligible =
+        (litryn_line_compose_line_at(&b->composed, li).end == LITRYN_LINEFLOW_SOFT_WRAP ||
+         input->justified) &&
+        litryn_line_compose_line_at(&b->composed, li).display_length != 0;
     if (eligible)
     {
         ++b->report.work.eligible_lines;
@@ -290,8 +292,9 @@ static litryn_result line_body(builder *b, size_t li)
         {
             TRY(litryn_font_expansion_visit_view(
                 &b->composed, &b->spacing, li,
-                b->enabled && !b->enabled[b->composed.lines[li].paragraph] ? NULL
-                                                                           : b->request->policy,
+                b->enabled && !b->enabled[litryn_line_compose_line_at(&b->composed, li).paragraph]
+                    ? NULL
+                    : b->request->policy,
                 b->request->policy_user, append_opportunity, b, &line, &b->report));
             if (b->report.outcome != LITRYN_FONT_EXPANSION_READY)
             {
@@ -373,11 +376,13 @@ static litryn_result build(builder *b)
     }
     size_t opportunities = 0;
     size_t adjustments = 0;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t li = 0; li < b->spacing.line_count;)
     {
-        const size_t paragraph = b->composed.lines[li].paragraph;
+        const size_t paragraph = litryn_line_compose_read_paragraph(&lines, li);
         size_t end = li + 1;
-        while (end < b->spacing.line_count && b->composed.lines[end].paragraph == paragraph)
+        while (end < b->spacing.line_count &&
+               litryn_line_compose_read_paragraph(&lines, end) == paragraph)
         {
             ++end;
         }

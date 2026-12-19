@@ -5,6 +5,7 @@
 #include "evaluated_view.h"
 #include "litryn/vector.h"
 #include "publishing.h"
+#include "stage_work.h"
 
 /* Private Text and persistent-marker capabilities. View and current frontend are checked
  * during capture; owned records contain no source/VM pointers. The view identity
@@ -71,6 +72,9 @@ typedef struct litryn_forward_held
     size_t target, mapping;      /* Its first target's number and its first mapping's. */
     size_t occurrence, logical;
     litryn_u64 source;
+    /* The chunk's targets, relative, and how many: read in place by litryn_forward_target_at. */
+    const litryn_forward_target *targets;
+    size_t count;
 } litryn_forward_held;
 
 /* A capture's held chunks, one per chunk of its view (one for a view without chunks), in order:
@@ -102,14 +106,48 @@ typedef struct litryn_forward_targets
     size_t answers_kept;  /* Text admissions taken from the story's last answers. */
     size_t
         taken; /* Targets taken from the story's last targets by an edit (litryn_visual_local). */
+    /* Targets made; with an edit, each chunk's held targets moved into its place (copied). */
+    litryn_stage_count work;
 } litryn_forward_targets;
 
 /* How many targets a capture has: they are numbered from zero. */
 size_t litryn_forward_target_count(const litryn_forward_targets *);
+/* Target `id` (below the count), absolute: litryn_forward_target_at. */
+litryn_forward_target litryn_forward_target_find(const litryn_forward_targets *, size_t *hint,
+                                                 size_t id);
+
+/* A held chunk's target, relative, made absolute. */
+static inline litryn_forward_target litryn_forward_target_absolute(const litryn_forward_held *h,
+                                                                   litryn_forward_target x)
+{
+    x.occurrence += h->occurrence; /* Modular: exact either way. */
+    x.logical_start += h->logical;
+    if (x.kind == LITRYN_FORWARD_TARGET_OBJECT && !x.marker_origin.source_entry)
+    {
+        x.marker_origin.start += (size_t)h->source;
+    }
+    return x;
+}
+
 /* Target `id` (below the count), absolute. `hint` (optional) is a chunk a reader keeps between
- * reads of near targets: read from and set to the chunk holding it. */
-litryn_forward_target litryn_forward_target_at(const litryn_forward_targets *, size_t *hint,
-                                               size_t id);
+ * reads of near targets: read from and set to the chunk holding it, which is read in place. */
+static inline litryn_forward_target litryn_forward_target_at(const litryn_forward_targets *t,
+                                                             size_t *hint, size_t id)
+{
+    /* The hint's chunk or the next few (a chunk often holds one target, or none). */
+    for (size_t k = hint ? *hint : SIZE_MAX;
+         id < t->held_targets && k < t->spine->count && k - *hint < 4; ++k)
+    {
+        const litryn_forward_held *h = &t->spine->held[k];
+        if (id - h->target < h->count) /* Modular: below its first is past its count. */
+        {
+            *hint = k;
+            return litryn_forward_target_absolute(h, h->targets[id - h->target]);
+        }
+    }
+    return litryn_forward_target_find(t, hint, id);
+}
+
 /* The target mapping `mapping` of the view holds, SIZE_MAX for none; `hint` as above. */
 size_t litryn_forward_mapping_target(const litryn_forward_targets *, size_t *hint, size_t mapping);
 /* The blank line's or empty story's target of paragraph `paragraph`, SIZE_MAX for none. */

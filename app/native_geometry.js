@@ -60,13 +60,13 @@ window.litrynDecodedPages = (native) => {
     if (size !== native.packetLength) throw Error('Invalid native packet encoding');
     return { pages, size };
 };
-// The pages of a publication packet's units (packet v18): bindings, components, then per page its
+// The pages of a publication packet's units (packet v19): its head, components, then per page its
 // head unit (its line count at byte 64) and a unit per line. Each page's head unit and line count,
 // or null when the units are not laid out so.
 const litrynPacketPages = (units) => {
-    if (units.length < 2 || units[0].length < 160) return null;
-    const bindings = new DataView(units[0].buffer, units[0].byteOffset, units[0].byteLength),
-        pages = Number(bindings.getBigUint64(64, true)),
+    if (units.length < 2 || units[0].length < 152) return null;
+    const counts = new DataView(units[0].buffer, units[0].byteOffset, units[0].byteLength),
+        pages = Number(counts.getBigUint64(64, true)),
         out = [];
     let unit = 2;
     for (let i = 0; i < pages; i++) {
@@ -286,7 +286,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
               })();
         performance.mark('litryn-geometry-bytes');
         // Copies units into the module and loads them: every page, or (with a base generation of
-        // this module) the bindings, components and only the pages whose units changed.
+        // this module) the packet's head, components and only the pages whose units changed.
         const load = (units, reused) => {
             const size = units.reduce((n, unit) => n + unit.length, 0),
                 pointer = engine._malloc(size),
@@ -316,7 +316,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 if (map) engine._free(map);
             }
         };
-        // The units are the packet's: bindings, components (empty without any), then per page its
+        // The units are the packet's: its head, components (empty without any), then per page its
         // head unit and a unit per line.
         const layout = data.native.packetUnits ? litrynPacketPages(decoded.pages) : null,
             base = window.litrynReaderBase,
@@ -385,15 +385,22 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         }
         if (engine._litryn_inspection_count_field(5) !== (data.native.edits?.length || 0))
             throw Error('Edit target count mismatch');
+        // Each component's call and occurrence are the snapshot's; its place in the tree is the
+        // packet's alone: [call, parent, outermost, end, occurrence], outermost its root's.
         if (engine._litryn_inspection_count_field(3) !== data.components.length)
             throw Error('Native component count mismatch');
         for (let i = 0; i < data.components.length; ++i) {
-            if (
-                engine._litryn_inspection_component_field(i, 0) >>> 0 !==
-                    (data.components[i][1] ?? 4294967295) ||
-                engine._litryn_inspection_component_field(i, 1) !== data.components[i][3]
-            )
-                throw Error('Native component topology mismatch');
+            const [call, occurrence] = data.components[i],
+                up = engine._litryn_inspection_component_field(i, 0) >>> 0,
+                parent = up === 4294967295 ? null : up;
+            if (parent !== null && parent >= i) throw Error('Native component tree mismatch');
+            data.components[i] = [
+                call,
+                parent,
+                parent === null ? i : data.components[parent][2],
+                engine._litryn_inspection_component_field(i, 1),
+                occurrence,
+            ];
         }
         let active = true,
             queries = 0,
@@ -426,12 +433,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             )
                 throw Error('Native paint association mismatch');
             const pageBox = (n) => engine._litryn_inspection_page_box_field(i, n);
-            if (
-                !pending &&
-                (pageBox(0) !== BigInt(attribute('data-measure')) ||
-                    pageBox(1) !== BigInt(attribute('data-extent')))
-            )
-                throw Error('Native page rectangle association mismatch');
             const svg = keep ? keep.record.svg : section.querySelector('svg.page');
             if (!svg) throw Error('Missing native page');
             // Allocate host space for actual native overflow. This viewport change

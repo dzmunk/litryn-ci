@@ -7,7 +7,8 @@ static litryn_result guarded_fitting(void *user, const litryn_optical_fitting_re
 {
     (void)user;
     const litryn_line_compose_view *v = q->composition;
-    const litryn_line_compose_line *line = &v->lines[q->line];
+    const litryn_line_compose_line line_at = litryn_line_compose_line_at(v, q->line);
+    const litryn_line_compose_line *line = &line_at;
     *out = (litryn_optical_fitting_allowance){.justify = true};
     for (size_t i = 0; i < line->visual_cluster_count; ++i)
     {

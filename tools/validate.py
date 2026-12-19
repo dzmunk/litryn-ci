@@ -1246,13 +1246,17 @@ def module_check() -> None:
             text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
             if itemize_header in closure or re.search(r"\blitryn_text_itemiz\w*\s*\(", text):
                 raise SystemExit(f"lower/editor layer depends on text itemization: {path}")
+    # Its work counts what it did with its records as every stage does (stage_work.h).
     if dependencies(ROOT / "src/evaluated_view.h") - {
         ROOT / "src/content_realize.h",
         ROOT / "src/command_binding.h",
+        ROOT / "src/stage_work.h",
     }:
         raise SystemExit("evaluated view acquired execution/editing authority")
+    # It holds its inline objects' artwork names past its realization (held_text.h).
     if dependencies(ROOT / "src/evaluated_view.c") - {
         ROOT / "src/evaluated_view.h",
+        ROOT / "src/held_text.h",
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }:
@@ -1261,12 +1265,14 @@ def module_check() -> None:
     adapter = ROOT / "src/typesetting_harfbuzz.h"
     # Tab stops (LANGUAGE §4): shared stop lists a tab's run names by handle. Maths
     # (LANGUAGE §12): the provider-free layout an object's run is set by, its face a callback.
-    # A patch states the runs of paragraphs it made again as an edit map states its runs.
+    # A patch states the runs of paragraphs it made again as an edit map states its runs. Its work
+    # counts what it did with its records as every stage does (stage_work.h).
     if dependencies(typesetting) != {
         itemize_header,
         ROOT / "src/tab_table.h",
         ROOT / "src/math_layout.h",
         ROOT / "src/edit_map.h",
+        ROOT / "src/stage_work.h",
     } or dependencies(adapter) != {typesetting}:
         raise SystemExit("typesetting interfaces acquired backend/upward dependencies")
     allowed = {
@@ -2274,6 +2280,8 @@ def module_check() -> None:
     }
     exact = {
         "publishing.h": {
+            # Its work counts what it did with its records as every stage does.
+            "stage_work.h",
             "affine.h",
             "path_geometry.h",
             "quantity.h",
@@ -2553,13 +2561,16 @@ def module_check() -> None:
         "value_matrix.c": {"value_matrix.h"},
         "page_box.h": {"litryn/types.h"},
         "page_box.c": {"page_box.h"},
+        # A page's line boxes held by reference, shared by the editing index and the inspection.
+        "page_line_boxes.h": {"litryn/allocator.h", "page_box.h"},
+        "page_line_boxes.c": {"page_line_boxes.h"},
         "page_geometry.h": {"document_config.h", "layout_unit.h", "page_box.h"},
         "page_geometry.c": {"page_geometry.h", "integer_ratio.h"},
         "unicode_word.h": {"litryn/result.h"},
         "unicode_word_data.h": {"litryn/types.h"},
         "unicode_word_data.c": {"unicode_word_data.h"},
         "unicode_word.c": {"unicode_word.h", "utf8.h", "unicode_word_data.h"},
-        "native_edit.h": {"native_inspection.h"},
+        "native_edit.h": {"native_inspection.h", "page_line_boxes.h"},
         # turn_map.h: a turned cell's caret and hits go through the arithmetic that placed its
         # glyphs, header-only so the inspection module links no geometry.
         "native_edit.c": {"native_edit.h", "turn_map.h"},
@@ -2570,10 +2581,15 @@ def module_check() -> None:
             "turn_map.h",
             "utf8.h",
         },
-        "native_inspection.h": {"litryn/allocator.h", "litryn/types.h", "page_box.h"},
+        "native_inspection.h": {
+            "litryn/allocator.h",
+            "litryn/types.h",
+            "page_box.h",
+            "page_line_boxes.h",
+        },
         "native_inspection.c": {"native_inspection.h", "hash_slot.h"},
         "hash_slot.h": {"litryn/types.h"},
-        "native_inspection_packet.h": {"native_edit.h", "litryn/vector.h"},
+        "native_inspection_packet.h": {"native_edit.h", "litryn/vector.h", "stage_work.h"},
         "native_inspection_packet.c": {"native_inspection_packet.h", "turn_map.h"},
         "inspection_capture.h": {"native_inspection.h", "render_frame.h", "native_gap.h"},
         "native_gap.h": {"forward_targets.h", "render_frame.h"},
@@ -2584,6 +2600,7 @@ def module_check() -> None:
             "evaluated_view.h",
             "litryn/vector.h",
             "publishing.h",
+            "stage_work.h",
         },
         "forward_targets.c": {"forward_targets.h", "authored_profile.h", "hash_slot.h"},
         "editor_range.h": {"editor_delete.h"},
@@ -2604,8 +2621,10 @@ def module_check() -> None:
             "font_resources.h",
             "glyph_geometry.h",
             "page_box.h",
+            "page_line_boxes.h",
             "ink.h",
             "gradient.h",
+            "stage_work.h",
             "stop_table.h",
         },
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
@@ -2613,7 +2632,12 @@ def module_check() -> None:
         "text_display_internal.h": {"text_display.h"},
         "text_display.c": {"text_display_internal.h", "hash_slot.h", "turn_map.h"},
         "text_display_signature.c": {"text_display_internal.h"},
-        "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
+        "text_layout.h": {
+            "text_display.h",
+            "document_config.h",
+            "composition_diagnostics.h",
+            "stage_work.h",
+        },
         "text_layout.c": {
             "text_layout.h",
             "composition_policy.h",
@@ -2685,7 +2709,9 @@ def module_check() -> None:
             "hash_slot.h",
             "pdf.h",
         },
-        "glyph_geometry.h": {"pagination.h"},
+        "glyph_geometry.h": {"pagination.h", "stage_work.h"},
+        # What a stage did with its records in one publication, counted by every stage.
+        "stage_work.h": set(),
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
         "pagination.h": {"block_layout.h", "page_geometry.h"},
@@ -2750,6 +2776,7 @@ def module_check() -> None:
         "paragraph_optimizer.h": {
             "shaped_fragment.h",
             "hyphenation.h",
+            "stage_work.h",
             "tracking.h",
             "discretionary_certificate.h",
         },
@@ -2946,6 +2973,7 @@ def module_check() -> None:
     print("PASS: quantity runtime depends only on authored/source queries and allocation storage")
     edit_module_check(dependencies, reachable)
     reuse_module_check(dependencies, reachable)
+    display_storage_check()
     print(f"PASS: {len(paths)} header dependency graphs and core/editing/host boundaries")
     editor_architecture_check()
     file_size_check()
@@ -3251,6 +3279,44 @@ def reuse_module_check(dependencies, reachable) -> None:
         if re.search(r"\blitryn_reuse_(?:store|sequence|import)_\w+\s*\(", path.read_text()):
             raise SystemExit(f"canonical oracle depends on reusable construction: {path}")
     print("PASS: reusable representation, call direction, query and publication boundaries")
+
+
+# A display view's page, page record and rule arrays are the display's own storage: every other
+# file reads them through litryn_text_display_page_at, _records_at and _rule_at. The merged view
+# (text_svg_publication.c) is built from those arrays. RAW_DISPLAY_READERS still read them and
+# leave this list when they read through the accessors.
+DISPLAY_STORAGE = re.compile(r"\b(?:page_store|record_store|rule_store)\b")
+DISPLAY_STORAGE_OWNERS = {"src/text_svg_publication.c"}
+RAW_DISPLAY_READERS = {
+    "app/native_paragraph_edit.c",
+    "src/native_edit_capture.c",
+}
+
+
+def display_storage_check() -> None:
+    readers = set()
+    for path in sorted(
+        p for d in ("src", "app", "cli", "include", "tests") for p in (ROOT / d).rglob("*.[ch]")
+    ):
+        name = path.relative_to(ROOT).as_posix()
+        if name.startswith("src/text_display") or name in DISPLAY_STORAGE_OWNERS:
+            continue
+        if DISPLAY_STORAGE.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)):
+            readers.add(name)
+    if readers - RAW_DISPLAY_READERS:
+        raise SystemExit(
+            "read a display's pages, records and rules through its accessors: "
+            + ", ".join(sorted(readers - RAW_DISPLAY_READERS))
+        )
+    if RAW_DISPLAY_READERS - readers:
+        raise SystemExit(
+            "no longer reads a display's storage; remove from RAW_DISPLAY_READERS: "
+            + ", ".join(sorted(RAW_DISPLAY_READERS - readers))
+        )
+    print(
+        f"PASS: display storage read only through its accessors"
+        f" ({len(RAW_DISPLAY_READERS)} files still listed)"
+    )
 
 
 def header_check(compiler: str, build_root: Path, private: bool = False) -> None:

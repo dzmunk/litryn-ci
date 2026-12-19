@@ -71,9 +71,9 @@ static bool first_paragraph(const stream_fixture *f, litryn_authored_handle *out
 {
     bool found = false;
     size_t first = SIZE_MAX;
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(f->authored, node, &info) != LITRYN_OK ||
             info.kind != LITRYN_AUTHORED_PARAGRAPH)

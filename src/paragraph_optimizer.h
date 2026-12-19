@@ -3,6 +3,7 @@
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
 #include "shaped_fragment.h"
+#include "stage_work.h"
 #include "tracking.h"
 
 typedef enum litryn_paragraph_fitness
@@ -1089,6 +1090,9 @@ typedef struct litryn_paragraph_optimizer_report
     /* Paragraphs whose final composition was copied from the story's retained one. */
     size_t copied_paragraphs;
     size_t balance_trials; /* Extents the balanced frame tried (litryn_paragraph_flow.balance). */
+    /* Against the reuse store: paragraphs whose plans were compared with a kept one, and the
+     * paragraph and line records restored from held plans (copied). */
+    litryn_stage_count counted;
 } litryn_paragraph_optimizer_report;
 
 typedef struct litryn_paragraph_optimizer_view

@@ -68,7 +68,9 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
     for (size_t li = 0; li < v->line_count; ++li)
     {
         const litryn_glyph_geometry_line *line = &v->lines[li];
-        const litryn_line_compose_line *lower = &cv->lines[line->composition_line];
+        const litryn_line_compose_line lower_at =
+            litryn_line_compose_line_at(cv, line->composition_line);
+        const litryn_line_compose_line *lower = &lower_at;
         CHECK(line->first_cluster == cluster_count && line->first_glyph == glyph_count);
         int64_t pen = 0;
         for (size_t vi = 0; vi < line->cluster_count; ++vi)

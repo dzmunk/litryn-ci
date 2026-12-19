@@ -427,9 +427,6 @@ console.log(
         for (const [name, value] of [
             ['data-page', i],
             ['data-resource', '1'],
-            // The pending page's tag is the shown publication's: another size is not compared.
-            ['data-measure', i ? 300 : 100],
-            ['data-extent', 200],
         ])
             section.setAttribute(name, value);
         section.querySelector = () => svg;

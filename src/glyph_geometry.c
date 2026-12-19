@@ -307,7 +307,6 @@ static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q
     STORAGE(b->tracking, opportunities, opportunity_count);
     STORAGE(b->expansion, segments, line_count);
     STORAGE(b->spacing, segments, line_count);
-    STORAGE(b->composed, lines, line_count);
 #undef STORAGE
     /* A composition's records are its arrays or its pieces. */
 #define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field || (view).piece_count)
@@ -335,7 +334,8 @@ static litryn_result check_line(builder *b, size_t li, const line_starts *at, bo
                                 line_starts *next)
 {
     const litryn_line_compose_view *c = &b->composed;
-    const litryn_line_compose_line *l = &c->lines[li];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+    const litryn_line_compose_line *l = &l_at;
     line_starts n = *at;
     REQUIRE(l->first_run == n.runs && range(n.runs, l->run_count, c->run_count));
     REQUIRE(l->first_visual_cluster == n.clusters &&
@@ -382,7 +382,8 @@ static litryn_result line_start(builder *b, size_t li, line_starts *at)
     {
         return LITRYN_OK;
     }
-    const litryn_line_compose_line *l = &b->composed.lines[li - 1];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, li - 1);
+    const litryn_line_compose_line *l = &l_at;
     const litryn_justification_line j = litryn_justification_line_at(&b->spacing_reader, li - 1);
     const litryn_font_expansion_line e =
         litryn_font_expansion_line_at(&b->expansion_reader, li - 1);
@@ -478,7 +479,7 @@ static litryn_result topology(builder *b)
                     gl->paragraph < b->geometry.paragraph_count);
             const size_t input_paragraph =
                 litryn_line_geometry_paragraph_at(&b->geometry, gl->paragraph).input_paragraph;
-            REQUIRE(input_paragraph == c->lines[gl->input_line].paragraph);
+            REQUIRE(input_paragraph == litryn_line_compose_line_at(c, gl->input_line).paragraph);
             REQUIRE(b->blocks.paragraphs[bl->paragraph].input_paragraph == input_paragraph);
             REQUIRE(bl->block_start >= flow && bl->block_end <= p->flow_end &&
                     bl->block_start <= bl->baseline && bl->baseline <= bl->block_end);
@@ -524,7 +525,8 @@ static cluster_fact *fact(builder *b, size_t ci)
 static litryn_result line_facts(builder *b, size_t li)
 {
     const litryn_line_compose_view *c = &b->composed;
-    const litryn_line_compose_line *l = &c->lines[li];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+    const litryn_line_compose_line *l = &l_at;
     TRY(check_read_line(b, li));
     b->fact_base = l->run_count ? litryn_line_compose_run_at(c, l->first_run).first_cluster : 0;
     b->fact_count = l->visual_cluster_count;
@@ -692,7 +694,8 @@ static litryn_result transform(const cluster_fact *f, litryn_u32 upem, int64_t d
 static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t *effective)
 {
     const litryn_line_compose_view *c = &b->composed;
-    const litryn_line_compose_line *l = &c->lines[li];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+    const litryn_line_compose_line *l = &l_at;
     size_t previous = 0;
     bool have = false;
     for (size_t ri = l->first_run; ri < l->first_run + l->run_count;)
@@ -994,7 +997,8 @@ static unsigned line_cap(const builder *b, size_t geometry_line, size_t *ordinal
 /* How far a line's content stands from its start edge: optical fitting, or its placement. */
 static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn_layout_unit *out)
 {
-    const litryn_line_compose_line *l = &b->composed.lines[ci_line];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, ci_line);
+    const litryn_line_compose_line *l = &l_at;
     const litryn_margin_protrusion_line mv =
         litryn_margin_protrusion_line_at(&b->protrusion, ci_line);
     const litryn_margin_protrusion_line *m = &mv;
@@ -1034,10 +1038,12 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
     const unsigned char placed =
         l->paragraph < b->placement_count ? b->placements[l->paragraph] : 0;
     const unsigned single = (placed >> 2) & 7u;
-    const bool lone = single &&
-                      (!ci_line || b->composed.lines[ci_line - 1].paragraph != l->paragraph) &&
-                      (ci_line + 1 >= b->composed.line_count ||
-                       b->composed.lines[ci_line + 1].paragraph != l->paragraph);
+    const bool lone =
+        single &&
+        (!ci_line ||
+         litryn_line_compose_line_at(&b->composed, ci_line - 1).paragraph != l->paragraph) &&
+        (ci_line + 1 >= b->composed.line_count ||
+         litryn_line_compose_line_at(&b->composed, ci_line + 1).paragraph != l->paragraph);
     unsigned placement = lone ? single - 1 : placed & 3u;
     const bool left_page =
         page < b->model.page_count && b->model.pages[page].side == LITRYN_PUBLISHING_SIDE_LEFT;
@@ -1075,10 +1081,12 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
 static litryn_result place_line(builder *b, size_t page, const litryn_pagination_line *pl,
                                 litryn_layout_unit left, litryn_glyph_geometry_line *placed)
 {
+    ++b->work.counted.made;
     const size_t geometry_line = b->blocks.lines[pl->input_line].input_line;
     size_t ci_line = litryn_line_geometry_line_at(&b->geometry_reader, geometry_line).input_line;
     TRY(check_read_line(b, ci_line));
-    const litryn_line_compose_line *l = &b->composed.lines[ci_line];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, ci_line);
+    const litryn_line_compose_line *l = &l_at;
     const litryn_margin_protrusion_line mv =
         litryn_margin_protrusion_line_at(&b->protrusion, ci_line);
     const litryn_margin_protrusion_line *m = &mv;
@@ -1194,6 +1202,7 @@ static litryn_result take_page(builder *b, litryn_glyph_geometry_page *p, const 
     }
     /* An input line is its composition line and its block layout's (topology). */
     size_t clusters = 0;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t r = 0; r < count; ++r)
     {
         REQUIRE(ranges[r][0] <= b->composed.line_count &&
@@ -1201,7 +1210,7 @@ static litryn_result take_page(builder *b, litryn_glyph_geometry_page *p, const 
                 b->blocks.line_count == b->composed.line_count);
         for (size_t input = ranges[r][0]; input < ranges[r][0] + ranges[r][1]; ++input)
         {
-            const size_t n = b->composed.lines[input].visual_cluster_count;
+            const size_t n = litryn_line_compose_read_line(&lines, input).visual_cluster_count;
             REQUIRE(n <= b->result->cluster_capacity &&
                     clusters <= b->result->cluster_capacity - n);
             clusters += n;
@@ -1230,7 +1239,8 @@ static litryn_result take_page(builder *b, litryn_glyph_geometry_page *p, const 
         for (size_t input = ranges[r][0]; input < ranges[r][0] + ranges[r][1]; ++input, ++k)
         {
             REQUIRE(k < p->line_count);
-            const litryn_line_compose_line *l = &b->composed.lines[input];
+            const litryn_line_compose_line l_at = litryn_line_compose_read_line(&lines, input);
+            const litryn_line_compose_line *l = &l_at;
             const litryn_glyph_geometry_line *x = &was[k];
             REQUIRE(x->cluster_count == l->visual_cluster_count &&
                     x->logical_length == l->logical_length && !x->turned);
@@ -1568,7 +1578,8 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
     litryn_glyph_geometry_line out = *placed;
     const size_t ci_line = out.composition_line;
     const size_t page = out.page;
-    const litryn_line_compose_line *l = &b->composed.lines[ci_line];
+    const litryn_line_compose_line l_at = litryn_line_compose_line_at(&b->composed, ci_line);
+    const litryn_line_compose_line *l = &l_at;
     litryn_glyph_geometry_view *v = &b->result->view;
     out.first_cluster = v->cluster_count;
     out.first_glyph = v->glyph_count;
@@ -1795,8 +1806,9 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
 /* The glyphs a line can hold: its composition's (a suppressed cluster's emit none). */
 static size_t line_glyph_bound(const builder *b, size_t li)
 {
-    const litryn_line_compose_line *l =
-        &b->composed.lines[b->result->view.lines[li].composition_line];
+    const litryn_line_compose_line l_at =
+        litryn_line_compose_line_at(&b->composed, b->result->view.lines[li].composition_line);
+    const litryn_line_compose_line *l = &l_at;
     size_t n = 0;
     for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
     {
@@ -1856,6 +1868,7 @@ static litryn_result decide_page(builder *b, litryn_glyph_geometry_page *p, bool
         previous = taken_page;
         was = taken_lines;
         ++b->work.taken_pages;
+        ++b->work.counted.copied;
         if (b->took)
         {
             TRY(b->took(b->reuse_user, p->input_page, p, lines + p->first_line));
@@ -1876,6 +1889,7 @@ static litryn_result decide_page(builder *b, litryn_glyph_geometry_page *p, bool
         }
         ((size_t *)v->reused)[p->input_page] = previous;
         ++b->work.reused_pages;
+        b->work.counted.copied += taken ? 0 : 1;
         b->decided_clusters += p->cluster_count;
         return LITRYN_OK;
     }
@@ -2419,7 +2433,8 @@ static litryn_result thread_topology(builder *b)
             const litryn_margin_protrusion_line mv =
                 litryn_margin_protrusion_line_at(&b->protrusion, next);
             const litryn_margin_protrusion_line *m = &mv;
-            const size_t composed_paragraph = b->composed.lines[next].paragraph;
+            const size_t composed_paragraph =
+                litryn_line_compose_line_at(&b->composed, next).paragraph;
             const bool marker = b->indent_count && b->hanging_ends[composed_paragraph];
             const bool block = b->anchors && b->anchors[composed_paragraph];
             /* The box it is set in: its column, or its lane within the column. */
@@ -2473,19 +2488,21 @@ static litryn_result thread_topology(builder *b)
             }
             REQUIRE(line->input_line == next && line->column == ci &&
                     line->required_measure == (width > indent ? width - indent : 1) &&
-                    b->composed.lines[next].max_inline_advance == line->required_measure);
+                    litryn_line_compose_line_at(&b->composed, next).max_inline_advance ==
+                        line->required_measure);
             REQUIRE(
                 bl->input_line == next && gl->input_line == next &&
                 bl->paragraph == gl->paragraph && gl->paragraph < b->geometry.paragraph_count &&
                 bl->paragraph < b->blocks.paragraph_count &&
                 litryn_line_geometry_paragraph_at(&b->geometry, gl->paragraph).input_paragraph ==
-                    b->composed.lines[next].paragraph &&
+                    litryn_line_compose_line_at(&b->composed, next).paragraph &&
                 b->blocks.paragraphs[bl->paragraph].input_paragraph ==
                     litryn_line_geometry_paragraph_at(&b->geometry, gl->paragraph).input_paragraph);
             const unsigned char cell = b->cells ? b->cells[composed_paragraph] : 0;
             const unsigned row_span = cell && b->row_spans ? b->row_spans[composed_paragraph] : 0;
             const bool opens =
-                cell && (!next || b->composed.lines[next - 1].paragraph != composed_paragraph);
+                cell && (!next || litryn_line_compose_line_at(&b->composed, next - 1).paragraph !=
+                                      composed_paragraph);
             if (opens && (cell & LITRYN_PUBLISHING_ROW_OPENS))
             {
                 /* Spanning cells whose rows are all opened are below; the rest stand beside. */
@@ -2622,13 +2639,16 @@ static litryn_result cell_blocks(builder *b, const litryn_publishing_flow_column
     const litryn_glyph_geometry_line *lines = b->result->view.lines;
     for (size_t i = first; i < end;)
     {
-        const size_t input = b->composed.lines[lines[i].composition_line].paragraph;
+        const size_t input =
+            litryn_line_compose_line_at(&b->composed, lines[i].composition_line).paragraph;
         const unsigned char turn = b->cells && b->cells[input] ? b->cell_turns[input] : 0;
         size_t last = i;
         size_t last_input = input;
         while (turn && last + 1 < end)
         {
-            const size_t next = b->composed.lines[lines[last + 1].composition_line].paragraph;
+            const size_t next =
+                litryn_line_compose_line_at(&b->composed, lines[last + 1].composition_line)
+                    .paragraph;
             /* One cell's: the same paragraph, or the next of a cell not closed by the one before.
              */
             if (next != last_input && ((b->cells[last_input] & LITRYN_PUBLISHING_CELL_CLOSES) ||

@@ -33,6 +33,14 @@ struct litryn_forward_chunk
 
 #define NO_TARGET INT64_MIN
 
+/* A held chunk with its targets in view of litryn_forward_target_at's quick read. */
+static litryn_forward_held held_view(litryn_forward_held h)
+{
+    h.targets = h.chunk ? h.chunk->targets : NULL;
+    h.count = h.chunk ? h.chunk->target_count : 0;
+    return h;
+}
+
 static void chunk_hold(litryn_forward_chunk *c)
 {
     if (c)
@@ -132,13 +140,7 @@ void litryn_forward_targets_destroy(litryn_forward_targets *t)
 /* A held target made absolute. */
 static litryn_forward_target absolute(const litryn_forward_held *h, litryn_forward_target x)
 {
-    x.occurrence += h->occurrence; /* Modular: exact either way. */
-    x.logical_start += h->logical;
-    if (x.kind == LITRYN_FORWARD_TARGET_OBJECT && !x.marker_origin.source_entry)
-    {
-        x.marker_origin.start += (size_t)h->source;
-    }
-    return x;
+    return litryn_forward_target_absolute(h, x);
 }
 
 /* The chunk holding the first held target or mapping past `at` in space `mapping` (else
@@ -184,8 +186,8 @@ size_t litryn_forward_target_count(const litryn_forward_targets *t)
     return t->held_targets + t->extras.length;
 }
 
-litryn_forward_target litryn_forward_target_at(const litryn_forward_targets *t, size_t *hint,
-                                               size_t id)
+litryn_forward_target litryn_forward_target_find(const litryn_forward_targets *t, size_t *hint,
+                                                 size_t id)
 {
     if (id >= t->held_targets)
     {
@@ -1592,7 +1594,8 @@ static litryn_result chunks_taken(const text_answering *c, litryn_forward_target
             fits = fits && (!k || h.chunk);
             total += h.chunk ? h.chunk->target_count : 0;
             moved_targets += h.chunk ? h.chunk->target_count : 0;
-            spine->held[i] = h;
+            spine->held[i] = held_view(h);
+            ++t->work.copied;
             kept_from = j;
             if (h.chunk && h.chunk->target_count)
             {
@@ -1658,7 +1661,8 @@ static litryn_result chunks_taken(const text_answering *c, litryn_forward_target
         s = fits ? chunk_pack(held_by, &h, made, out.length, to, mapped.length, &h.chunk) : s;
         last_occurrence = out.length ? made[out.length - 1].occurrence : last_occurrence;
         total += out.length;
-        spine->held[i] = h;
+        t->work.made += out.length;
+        spine->held[i] = held_view(h);
     }
     litryn_vector_destroy(&index);
     litryn_vector_destroy(&mapped);
@@ -1704,6 +1708,7 @@ static litryn_result chunks_taken(const text_answering *c, litryn_forward_target
     }
     spine_drop(spine);
     /* Not taken: as it was. */
+    t->work = (litryn_stage_count){0};
     t->visits = visits;
     t->answers_kept = kept;
     t->planner_records = records;
@@ -2312,7 +2317,7 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
             chunked && i + 1 < chunks ? v.records.chunks[i + 1].mapping : v.mapping_count;
         s = chunk_pack(held_by, &h, made + first, end - first, mapped + h.mapping, m1 - h.mapping,
                        &h.chunk);
-        t.spine->held[i] = h;
+        t.spine->held[i] = held_view(h);
     }
     t.held_targets = flat.length;
     if (s == LITRYN_OK && admission.answers)
@@ -2351,6 +2356,8 @@ done:
     }
     else
     {
+        /* Made in full: every target. */
+        t.work.made = t.work.made || t.work.copied ? t.work.made : litryn_forward_target_count(&t);
         *out = t;
     }
     return s;

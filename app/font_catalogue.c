@@ -138,10 +138,9 @@ static litryn_result verb_bytes(void *user, const unsigned char *bytes, size_t l
 static litryn_result has_code(const litryn_authored_result *authored, const litryn_source *source,
                               const litryn_library_bank *bank, bool *code)
 {
-    const size_t count = authored && source ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; i < count && !*code; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         source && !*code && litryn_authored_result_next_node(authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         litryn_authored_node_info info;
         litryn_authored_construct_info construct = {0};
         litryn_result r = litryn_authored_result_node(authored, h, &info);

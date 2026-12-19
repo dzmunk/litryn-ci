@@ -26,7 +26,7 @@ static uint64_t snapshot(const litryn_line_compose_view *c, const litryn_justifi
     uint64_t h = 0;
 #define SNAP(v, p, n) h = bytes(h, (v)->p, (v)->n * sizeof(*(v)->p))
     SNAP(c, display_utf8, display_length);
-    SNAP(c, lines, line_count);
+    SNAP(c, line_array, line_count);
     SNAP(c, runs, run_count);
     for (size_t i = 0; i < c->glyph_count; ++i)
     {
@@ -39,7 +39,7 @@ static uint64_t snapshot(const litryn_line_compose_view *c, const litryn_justifi
         h = bytes(h, &k, sizeof k);
     }
     SNAP(c, mappings, mapping_count);
-    SNAP(c, bidi_runs, bidi_run_count);
+    SNAP(c, bidi_array, bidi_run_count);
     SNAP(c, visual_clusters, visual_cluster_count);
     SNAP(j, lines, line_count);
     SNAP(j, opportunities, opportunity_count);

@@ -3638,11 +3638,11 @@ static litryn_result problems_of(litryn_allocator allocator, const unsigned char
                                                     (litryn_source_id){11103}, &authored)
                        : r;
     size_t count = r == LITRYN_OK ? litryn_syntax_tree_diagnostic_count(syntax) : 0;
-    const size_t nodes = r == LITRYN_OK ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; r == LITRYN_OK && i < nodes; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         r == LITRYN_OK && litryn_authored_result_next_node(authored, &h);)
     {
         litryn_authored_node_info info;
-        r = litryn_authored_result_node(authored, (litryn_authored_handle){(litryn_u32)i}, &info);
+        r = litryn_authored_result_node(authored, h, &info);
         count += r == LITRYN_OK ? info.issue_count : 0;
     }
     litryn_authored_result_destroy(authored);

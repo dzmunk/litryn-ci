@@ -174,19 +174,24 @@ IDs, preorder, consistency, contributor partition and rectangles. Unknown versio
 refuse; there is no other decoder. Edit cells require an edit-reader output, refused before
 allocation without one. Source strings stay inert.
 
-### Publication packet (version 18)
+### Publication packet (version 19)
 
-Publications travel as version 18, the same records grouped by page and line, so a page moved alike
-keeps its head unit and a line keeps its unit wherever it stands. It is imported only by rebinding
-it byte for byte into the flat form (`_litryn_inspection_load` accepts either); the flat length is
-checked and capped before allocation. Its units are a table of the pages' units and runs with each
-run's bases, the components, then per page a head (its box, and per line its framed line box,
-extent, bases relative to its run's and record counts) and per line a unit of records; the encoder
-(`litryn_native_inspection_encode`) holds the layout.
+Publications travel as version 19, the same records grouped by page and line, so a line keeps its
+unit wherever it stands and a page moved alike keeps its head unit unless the page before it moved
+otherwise. It is imported only by rebinding it byte for byte into the flat form
+(`_litryn_inspection_load` accepts either); the flat length is checked and capped before allocation.
+Its units are a fixed head (identity and counts), the components, then per page a head (its box, its
+bindings, and per line its framed line box, extent, bases relative to its run's and record counts)
+and per line a unit of records; the encoder (`litryn_native_inspection_segments`) holds the layout.
+No unit holds a table over the pages: an edit rewrites the fixed head, its own page's units and at
+most the next page's head.
 
 A run is a maximal range of a page's lines with consecutive reading order (one story's stretch), so
 a page's stories shift independently. A line's bases are its records' smallest values (a run's, its
-lines'), its extent the bounds of its regions and cells, else its line box. A region keeps its left
+lines'; a page's, its runs' that have one, else the previous page's), its extent the bounds of its
+regions and cells, else its line box. A page's head holds its bindings (reading order and bases) as
+signed differences from the previous page's, and each run's relative to the page's; a reader sums
+them page by page, refusing a difference past 64 signed bits or a sum below zero or past 2^64. A region keeps its left
 and top less the extent's and the extent's right and bottom less its own (modulo 2^64), u32 cluster
 (`0xffffffff` for none), first contributor, count and target relative to the line's, and kind |
 flags<<8 | state<<16; a contributor is a relative u32; a cell is u32 target, cluster, logical start,
@@ -196,7 +201,14 @@ left and top. A field past 32 bits refuses at encoding.
 The worker leaves out a page's units when it proved the page copied from the one it last published,
 and a line's when it proved the line taken whole from the last capture
 (`litryn_inspection_reuse.passed`, `record_lines`); host and browser neither receive nor hash those
-bytes. Verify encodes every line and refuses a taken line that differs. Oracles:
+bytes. The worker keeps every page's bindings beside its units (48 bytes and 48 a run), so a head
+whose bytes it let go is still compared and still gives its runs. Such a page whose retained head
+or bindings give its lines and runs reads none of its lines: its line count is proved by the line
+boxes at its ends, and a one-run page's bindings come from its segments. Its head is made again only
+when its bindings differ from the retained ones: the retained head with the new bindings, or one
+made from its records when its bytes were let go (`tests/test_publication_locality.c`: a letter on the first page changes that page's units
+and the second page's bindings alone).
+Verify encodes every line and refuses a taken line that differs. Oracles:
 `litryn_native_inspection_flatten` against `litryn_native_inspection_encode`
 (`tests/native_scene_publication_checks.h`), and `flatPacket` in `tests/native_packet_oracle.mjs`,
 rebinding by these rules independently of the producer.
@@ -205,7 +217,7 @@ rebinding by these rules independently of the producer.
 
 A frame loads by changed pages (`litryn_inspection_load_changed`,
 `litryn_native_inspection_decode_changed`) when the module holds the last generation it loaded, live
-or retired, and its page units match the bindings' table. A page whose lines are all one base page's
+or retired, and its page units are laid out as its page heads count them. A page whose lines are all one base page's
 in order, with the same box, line geometry and counts and its bindings moved alike, is that base
 page, its chunks taken with moved bases; a line whose unit the base had is the base line's records
 moved; every other line is flattened and checked as the flat decoder does. A page whose stories

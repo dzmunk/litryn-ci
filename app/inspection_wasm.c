@@ -153,9 +153,10 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_inspection_load(const unsigned char *b
 }
 
 /* Loads a publication packet whose unchanged lines are a live generation's: bytes holds its
- * bindings and components, then per page its head unit and the units of its lines reused[i] marks
- * SIZE_MAX, in order; the others name the line of `base` whose unit had line i's very bytes (the
- * caller proves it by the unit's digest). Every live generation is left as it was. */
+ * the packet's head and components, then per page its head unit and the units of its lines
+ * reused[i] marks SIZE_MAX, in order; the others name the line of `base` whose unit had line i's
+ * very bytes (the caller proves it by the unit's digest). Every live generation is left as it was.
+ */
 EMSCRIPTEN_KEEPALIVE litryn_result litryn_inspection_load_changed(unsigned base,
                                                                   const unsigned char *bytes,
                                                                   size_t length,
@@ -383,7 +384,14 @@ EMSCRIPTEN_KEEPALIVE litryn_i64 litryn_inspection_region_field(unsigned generati
         case 8:
             return r.ordinary || r.contributor_count > 1;
         case 9:
-            return d.framed ? (litryn_i64)d.line_boxes[r.line].frame : -1;
+        {
+            size_t page = r.page;
+            litryn_line_box box;
+            return d.framed && litryn_native_inspection_line_box(rd->view, r.line, &page, &box) ==
+                                   LITRYN_OK
+                       ? (litryn_i64)box.frame
+                       : -1;
+        }
         default:
             return 0;
     }
@@ -883,9 +891,10 @@ EMSCRIPTEN_KEEPALIVE litryn_u64 litryn_edit_stop_field(unsigned generation, size
             return s.after ? 1u : 0u;
         case 9:
         {
-            litryn_native_edit_view d;
-            return litryn_native_edit_get(rd->edit, &d) == LITRYN_OK && d.framed
-                       ? d.line_boxes[s.line].frame
+            size_t page = s.page;
+            litryn_line_box box;
+            return litryn_native_edit_line_box(rd->edit, s.line, &page, &box) == LITRYN_OK
+                       ? box.frame
                        : UINT64_MAX;
         }
         case 10:
@@ -941,7 +950,14 @@ EMSCRIPTEN_KEEPALIVE litryn_u64 litryn_edit_cell_field(unsigned generation, size
         case 6:
             return c->cluster == SIZE_MAX ? UINT64_MAX : c->cluster;
         case 7:
-            return d.framed ? d.line_boxes[c->line].frame : UINT64_MAX;
+        {
+            size_t page = c->page;
+            litryn_line_box box;
+            return d.framed &&
+                           litryn_native_edit_line_box(rd->edit, c->line, &page, &box) == LITRYN_OK
+                       ? box.frame
+                       : UINT64_MAX;
+        }
         case 8:
             return c->bent ? 1u : 0u;
         default:

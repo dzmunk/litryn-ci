@@ -22,7 +22,9 @@ typedef struct litryn_assembly_request
      * child count, after the gap after its last child, before the first footnote's body not among
      * `footnotes`; SIZE_MAX: never. Resumed at the text's child count, the gap after its last
      * child read before, it enters the bodies of `footnotes` (authored \\footnote nodes, in order)
-     * as its footnotes, and no other, each after that gap as a walk of the whole text does. */
+     * as its footnotes, and no other, each after that gap as a walk of the whole text does. At
+     * child zero the gap before it is read, as a walk of the whole text reads it (the value a
+     * walk resumes from at the text's start is the one its entering leaves). */
     bool resume;
     size_t resume_child, resume_occurrence, pause;
     const litryn_authored_handle *footnotes;

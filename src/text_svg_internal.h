@@ -614,20 +614,20 @@ static inline litryn_result glyph_inked(hb_font_t **fonts, const litryn_text_dra
 /* Draw i, cluster i and style i of a display, on page p: read through the page's records. */
 static inline litryn_text_draw draw_on(const litryn_text_display_view *v, size_t p, size_t i)
 {
-    const litryn_text_display_page_records *r = &v->page_records[p];
+    const litryn_text_display_page_records *r = litryn_text_display_records_at(v, p);
     return litryn_text_display_page_draw(r, i - r->first_draw);
 }
 
 static inline litryn_text_display_cluster cluster_on(const litryn_text_display_view *v, size_t p,
                                                      size_t i)
 {
-    const litryn_text_display_page_records *r = &v->page_records[p];
+    const litryn_text_display_page_records *r = litryn_text_display_records_at(v, p);
     return litryn_text_display_page_cluster(r, i - r->first_cluster);
 }
 
 static inline litryn_text_draw_style style_on(const litryn_text_display_view *v, size_t p, size_t i)
 {
-    const litryn_text_display_page_records *r = &v->page_records[p];
+    const litryn_text_display_page_records *r = litryn_text_display_records_at(v, p);
     return r->styles[i - r->first_style];
 }
 

@@ -994,7 +994,7 @@ static litryn_result walk(litryn_content_assembly *a)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
-                if (f->next < f->info.child_count)
+                if (f->next && f->next < f->info.child_count)
                 {
                     litryn_authored_handle child;
                     litryn_authored_origin o = {0};

@@ -143,6 +143,7 @@ try {
         const copy = JSON.parse(JSON.stringify(data));
         for (const name of [
             'planReuse',
+            'shapeReuse',
             'storyReuse',
             'pageReuse',
             'paragraphEdits',

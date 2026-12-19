@@ -346,13 +346,15 @@ static litryn_result composition(const litryn_block_layout_view *blocks,
     const size_t n = blocks->line_count;
     if (geometry.line_count != n || protrusion.line_count != n || tracking.line_count != n ||
         expansion.line_count != n || spacing.line_count != n || out->line_count != n ||
-        (n && (!out->lines || !geometry.segments)))
+        (n && !geometry.segments))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(out);
     for (size_t i = 0; i < n; ++i)
     {
-        if (blocks->lines[i].input_line != i || out->lines[i].max_inline_advance <= 0)
+        if (blocks->lines[i].input_line != i ||
+            litryn_line_compose_read_line(&lines, i).max_inline_advance <= 0)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -956,7 +958,8 @@ static litryn_result place_thread(litryn_publishing_flow_result *r,
                     advance_column(r, &column, i);
                     continue;
                 }
-                if (composed->lines[i].max_inline_advance != c->box.right - c->box.left &&
+                if (litryn_line_compose_line_at(composed, i).max_inline_advance !=
+                        c->box.right - c->box.left &&
                     r->view.first_width_mismatch == SIZE_MAX)
                 {
                     /* Even a skipped candidate needs composition at its own width
@@ -1263,7 +1266,8 @@ static litryn_result place_turned(litryn_publishing_flow_result *r,
             narrowed += first;
         }
         if (selected.column != column || selected.lane || selected.block_start != row->turn_used ||
-            composed->lines[i].max_inline_advance != (width > narrowed ? width - narrowed : 1))
+            litryn_line_compose_line_at(composed, i).max_inline_advance !=
+                (width > narrowed ? width - narrowed : 1))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1273,7 +1277,7 @@ static litryn_result place_turned(litryn_publishing_flow_result *r,
             litryn_publishing_flow_column *c =
                 &((litryn_publishing_flow_column *)r->columns.data)[column];
             line.column = column;
-            line.required_measure = composed->lines[i].max_inline_advance;
+            line.required_measure = litryn_line_compose_line_at(composed, i).max_inline_advance;
             set_in_column(&line, &c->box);
             TRY(add(c->box.top, row->turn_used, &line.block_start));
             TRY(add(line.block_start, input->baseline - input->block_start, &line.baseline));
@@ -2340,7 +2344,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 TRY(add(part.top, part.used, &at));
                 if (selected.lane != part.lane || selected.lane >= split.lanes ||
                     selected.block_start != at || height > capacity(r, column) - at ||
-                    composed->lines[i].max_inline_advance !=
+                    litryn_line_compose_line_at(composed, i).max_inline_advance !=
                         (lane_width > narrowed ? lane_width - narrowed : 1))
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2362,7 +2366,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 }
                 line.column = column;
                 line.lane = part.lane;
-                line.required_measure = composed->lines[i].max_inline_advance;
+                line.required_measure = litryn_line_compose_line_at(composed, i).max_inline_advance;
                 line.left = split.from_right ? area_right - lane_width - step : area_left + step;
                 line.right = line.left + lane_width;
                 TRY(add(c->box.top, at, &line.block_start));
@@ -2450,14 +2454,14 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 if ((selected.block_start != at && !walked) || selected.lane ||
                     wrap == PLACE_WRAP_DOWN || wrap == PLACE_WRAP_NEXT ||
                     height > capacity(r, column) - at ||
-                    composed->lines[i].max_inline_advance !=
+                    litryn_line_compose_line_at(composed, i).max_inline_advance !=
                         (width > narrowed ? width - narrowed : 1) ||
                     (!seated && c->used == capacity(r, column)))
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 line.column = column;
-                line.required_measure = composed->lines[i].max_inline_advance;
+                line.required_measure = litryn_line_compose_line_at(composed, i).max_inline_advance;
                 set_in_column(&line, &c->box);
                 if (width != full_width)
                 {

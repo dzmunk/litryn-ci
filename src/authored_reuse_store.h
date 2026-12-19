@@ -37,9 +37,29 @@ litryn_result litryn_reuse_store_replace_pv(reuse_pv *target, reuse_pv replaceme
 litryn_result litryn_reuse_store_catalog_add_page(litryn_authored_reuse_result *reuse,
                                                   reuse_page *page,
                                                   litryn_authored_reuse_measurement *measurement);
-litryn_result litryn_reuse_store_remap_dense(litryn_authored_reuse_result *reuse, bool names,
+/* Name handles stay dense: the added names fill the removed names' handles, then the names
+ * past the new count move into the holes left, then the rest append. */
+litryn_result litryn_reuse_store_remap_names(litryn_authored_reuse_result *reuse,
                                              const reuse_ref *removed, size_t removed_count,
                                              const reuse_ref *added, size_t added_count,
+                                             litryn_authored_reuse_measurement *measurement);
+
+/* A made node standing for a removed one, which takes its handle. */
+typedef struct reuse_handle_pair
+{
+    reuse_ref made;
+    litryn_u32 handle;
+} reuse_handle_pair;
+
+/* Node handles never move: each pair gives its made node the handle of the removed node it
+ * stands for, every other removed node's handle becomes a hole that names no node again, and
+ * every other added node takes a new handle past the last. Once holes pass half of the handles
+ * and LITRYN_REUSE_COMPACT_FLOOR the store is compacted in the same edit (measurement->renumbered).
+ */
+litryn_result litryn_reuse_store_remap_nodes(litryn_authored_reuse_result *reuse,
+                                             const reuse_ref *removed, size_t removed_count,
+                                             const reuse_ref *added, size_t added_count,
+                                             const reuse_handle_pair *pairs, size_t pair_count,
                                              litryn_authored_reuse_measurement *measurement);
 litryn_result litryn_reuse_store_locator_set(litryn_authored_reuse_result *reuse, litryn_u32 group,
                                              litryn_u64 key, litryn_u64 parent,

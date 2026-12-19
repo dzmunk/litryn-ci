@@ -242,6 +242,12 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
             COMMAND litryn_publication_locality_tests --burst-capacity)
         set_tests_properties(litryn.publication_burst_capacity PROPERTIES
             LABELS "editor;runtime;integration;capacity" RESOURCE_LOCK litryn_capacity_memory)
+        # Each stage's work for a keystroke near the start at 17, 103 and 264 pages, equal at every
+        # length but for the known exceptions of tests/counted_work.txt: about 40 s and 1 GB.
+        add_test(NAME litryn.publication_counted_work
+            COMMAND litryn_publication_locality_tests --counted-work)
+        set_tests_properties(litryn.publication_counted_work PROPERTIES
+            LABELS "editor;runtime;integration" TIMEOUT 900 RESOURCE_LOCK litryn_capacity_memory)
     endif()
     add_executable(litryn_live_session_tests tests/test_live_session.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_live_session_tests)

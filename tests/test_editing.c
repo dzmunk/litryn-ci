@@ -332,9 +332,9 @@ static bool expected_tree(const fixture *f, const tree_expect *tree, size_t base
  * This is a restricted selection precondition, not general caret/grapheme logic. */
 static bool atomic_selection(const fixture *f, size_t start, size_t length)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(f->authored, h, &info) != LITRYN_OK)
         {
@@ -936,10 +936,10 @@ static bool sole_child(const litryn_authored_result *r, litryn_authored_handle o
 static size_t authored_kind_count(const litryn_authored_result *result, litryn_authored_kind kind)
 {
     size_t count = 0;
-    for (size_t i = 0; i < litryn_authored_result_node_count(result); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &node);)
     {
         litryn_authored_node_info info;
-        const litryn_authored_handle node = {(litryn_u32)i};
         if (litryn_authored_result_node(result, node, &info) != LITRYN_OK)
         {
             return SIZE_MAX;
@@ -956,11 +956,11 @@ static size_t authored_core_count(const litryn_authored_result *result,
                                   litryn_authored_core_form core)
 {
     size_t count = 0;
-    for (size_t i = 0; i < litryn_authored_result_node_count(result); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(result, &node);)
     {
         litryn_authored_node_info info;
         litryn_authored_construct_info construct;
-        const litryn_authored_handle node = {(litryn_u32)i};
         if (litryn_authored_result_node(result, node, &info) != LITRYN_OK)
         {
             return SIZE_MAX;
@@ -978,11 +978,11 @@ static size_t authored_core_count(const litryn_authored_result *result,
 static bool find_core_at(const fixture *f, litryn_authored_core_form core, size_t start,
                          size_t length, litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &node);)
     {
         litryn_authored_node_info info;
         litryn_authored_construct_info construct;
-        const litryn_authored_handle node = {(litryn_u32)i};
         CHECK(litryn_authored_result_node(f->authored, node, &info) == LITRYN_OK);
         if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
             litryn_authored_result_construct(f->authored, node, &construct) == LITRYN_OK &&
@@ -999,9 +999,9 @@ static bool find_core_at(const fixture *f, litryn_authored_core_form core, size_
 static bool find_paragraph_at_origin(const fixture *f, size_t start, size_t length,
                                      litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         CHECK(litryn_authored_result_node(f->authored, node, &info) == LITRYN_OK);
         if (info.kind == LITRYN_AUTHORED_PARAGRAPH &&
@@ -1538,9 +1538,9 @@ static bool counterexamples(void)
 
 static bool find_text_at(const fixture *f, size_t position, litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &handle);)
     {
-        const litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(f->authored, handle, &info) != LITRYN_OK ||
             info.kind != LITRYN_AUTHORED_TEXT)
@@ -1567,12 +1567,33 @@ static bool find_text_at(const fixture *f, size_t position, litryn_authored_hand
 
 static bool find_kind(const fixture *f, litryn_authored_kind kind, litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &handle);)
     {
-        const litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(f->authored, handle, &info) == LITRYN_OK &&
             info.kind == kind)
+        {
+            *out = handle;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The first node of `kind` whose whole origin starts at or past `start`. */
+static bool find_kind_from(const fixture *f, litryn_authored_kind kind, size_t start,
+                           litryn_authored_handle *out)
+{
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &handle);)
+    {
+        litryn_authored_node_info info;
+        litryn_authored_origin origin;
+        if (litryn_authored_result_node(f->authored, handle, &info) == LITRYN_OK &&
+            info.kind == kind && info.origin_count &&
+            litryn_authored_result_origin(f->authored, handle, 0, &origin) == LITRYN_OK &&
+            origin.start >= start)
         {
             *out = handle;
             return true;
@@ -2126,7 +2147,7 @@ static bool generated_middle_run_and_construct_neighbors(void)
         litryn_authored_text_edit_plan *plan = NULL;
         CHECK(build_fixture(&f, before, before_length));
         CHECK(find_text_at(&f, base, &text));
-        CHECK(find_kind(&f, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, &construct));
+        CHECK(find_kind_from(&f, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, base, &construct));
         CHECK(has_origin(f.authored, construct, LITRYN_AUTHORED_ORIGIN_WHOLE, base + 2, 7));
         const litryn_authored_text_edit_request request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, base, 1, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -2134,7 +2155,7 @@ static bool generated_middle_run_and_construct_neighbors(void)
         CHECK(expect_plan(&request, base, 1, (bytes)B("A"), base + 1,
                           LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
         CHECK(apply_owned_plan(&f, plan, after, after_length, NULL));
-        CHECK(find_kind(&f, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, &construct));
+        CHECK(find_kind_from(&f, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, base, &construct));
         CHECK(has_origin(f.authored, construct, LITRYN_AUTHORED_ORIGIN_WHOLE, base + 2, 7));
         litryn_authored_text_edit_plan_destroy(plan);
         destroy_fixture(&f);
@@ -5438,9 +5459,9 @@ static bool configured_deletion_domains(void)
         litryn_authored_handle paragraph = litryn_authored_handle_null();
         litryn_authored_handle text;
         size_t comments = 0;
-        for (size_t n = 0; n < litryn_authored_result_node_count(f.authored); ++n)
+        for (litryn_authored_handle candidate = litryn_authored_handle_null();
+             litryn_authored_result_next_node(f.authored, &candidate);)
         {
-            const litryn_authored_handle candidate = {(litryn_u32)n};
             litryn_authored_node_info info;
             CHECK(litryn_authored_result_node(f.authored, candidate, &info) == LITRYN_OK);
             if (info.kind != LITRYN_AUTHORED_PARAGRAPH)
@@ -6279,9 +6300,9 @@ typedef struct wrapped_deletion
 /* The Text holding the byte after `position` (`after`), or the byte before it. */
 static bool text_beside(const fixture *f, size_t position, bool after, litryn_authored_handle *out)
 {
-    for (size_t i = 0; i < litryn_authored_result_node_count(f->authored); ++i)
+    for (litryn_authored_handle handle = litryn_authored_handle_null();
+         litryn_authored_result_next_node(f->authored, &handle);)
     {
-        const litryn_authored_handle handle = {(litryn_u32)i};
         litryn_authored_node_info info;
         litryn_authored_origin whole;
         if (litryn_authored_result_node(f->authored, handle, &info) != LITRYN_OK ||

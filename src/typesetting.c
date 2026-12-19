@@ -128,10 +128,15 @@ typedef struct builder
     struct context_memo *memo;
     /* Paragraph i's mark is the result's (i - signed_from)th while it is shaped. */
     size_t signed_from;
-    /* Whether `previous` was signed against this store, which then holds its strings. */
-    bool same_store;
-    /* While same_pair signs: a paragraph kept against the same store is one the last realization
-     * had, chunk and all, so its mark may hold even a chunk that is not keepable (holdable). */
+    /* Whether `previous` was signed against a store sharing this one's records, which then holds
+     * its strings at their offsets (litryn_typography_identity_shares). */
+    bool shares;
+    /* The store's contexts, which sign_identity reads by index. */
+    const litryn_typography_context *contexts;
+    size_t context_count;
+    /* While same_pair signs: a paragraph kept against a store sharing its records is one the last
+     * realization had, chunk and all, so its mark may hold even a chunk that is not keepable
+     * (holdable). */
     bool kept;
 } builder;
 
@@ -2478,11 +2483,13 @@ static litryn_result sign_first_line(const builder *b, const litryn_text_paragra
     return put_u64(out, 0);
 }
 
-/* What names its inputs within one typography store, beside its chunk and its place in it
- * (paragraph_mark): each of its suppliers' contexts, which within one store is its values
- * (litryn_typography_context.values). The suppliers are counted from the chunk places, which lie
- * side by side, so that no chunk is read: a chunk's suppliers are its place's up to the next
- * one's. */
+/* What names its inputs among the stores that share one typography store's records, beside its
+ * chunk and its place in it (paragraph_mark): which of its suppliers share a context, and each
+ * context by the records it points at, which within those stores are its values
+ * (litryn_typography_identity_shares): its values record (with its strings), whether it breaks,
+ * and its paragraph scope's block (its tab stops). The suppliers are counted from the chunk
+ * places, which lie side by side, so that no chunk is read: a chunk's suppliers are its place's
+ * up to the next one's. */
 static litryn_result sign_identity(const builder *b, size_t i, signer *out)
 {
     const litryn_text_chunk_place *place = &b->input.chunks[i];
@@ -2491,7 +2498,30 @@ static litryn_result sign_identity(const builder *b, size_t i, signer *out)
     PUT(put_u64(out, count));
     for (size_t k = 0; k < count; ++k)
     {
-        PUT(put_u64(out, suppliers[k].context));
+        size_t first = 0;
+        while (suppliers[first].context != suppliers[k].context)
+        {
+            ++first;
+        }
+        PUT(put_u64(out, first));
+        if (first != k)
+        {
+            continue;
+        }
+        const size_t at = suppliers[k].context;
+        const litryn_typography_context *context = at < b->context_count ? &b->contexts[at] : NULL;
+        const litryn_typography_context *scope =
+            context && context->paragraph_scope < b->context_count
+                ? &b->contexts[context->paragraph_scope]
+                : NULL;
+        /* Addresses as they are, a fixed width each: what the count and `first` say follows. */
+        const void *named[] = {context ? (const void *)context->values : NULL,
+                               scope ? (const void *)scope->paragraph_defaults : NULL};
+        unsigned char record[1 + sizeof(named)];
+        record[0] = (unsigned char)((context != NULL) | (scope != NULL) << 1 |
+                                    (context && context->nobreak) << 2);
+        memcpy(record + 1, named, sizeof(named));
+        PUT(put(out, record, sizeof(record)));
     }
     return LITRYN_OK;
 }
@@ -2610,13 +2640,13 @@ static litryn_result sign_range(builder *b, litryn_typesetting_result *r, size_t
     return LITRYN_OK;
 }
 
-/* Whether paragraph i, against the same typography store as `previous`, has the signature of
- * `previous`'s paragraph j without being signed: j simple, and i of the same chunk at the same
- * place, still simple, with the same identity part and plan inputs. Within one store a context
- * index names one context, and so its values, tab stops and strings; with the chunk at its place
- * (whose OBJECT items are the paragraph's objects) they give every other byte of the signature
- * (sign_suppliers). The identity and plan inputs are signed into `scratch` and compared with the
- * start of j's own. */
+/* Whether paragraph i, against a store sharing the records of the one `previous` was signed
+ * against, has the signature of `previous`'s paragraph j without being signed: j simple, and i of
+ * the same chunk at the same place, still simple, with the same identity part and plan inputs.
+ * The records its contexts point at give their values, tab stops and strings; with the chunk at
+ * its place (whose OBJECT items are the paragraph's objects) they give every other byte of the
+ * signature (sign_suppliers). The identity and plan inputs are signed into `scratch` and compared
+ * with the start of j's own. */
 static litryn_result same_identity(const builder *b, const litryn_typesetting_result *previous,
                                    size_t j, size_t i, litryn_vector *scratch, bool *same)
 {
@@ -2633,7 +2663,10 @@ static litryn_result same_identity(const builder *b, const litryn_typesetting_re
         return LITRYN_OK;
     }
     litryn_vector_clear(scratch);
-    signer w = {.out = scratch};
+    /* Not {.out = scratch}, which would clear its buffer for every paragraph compared. */
+    signer w;
+    w.out = scratch;
+    w.n = 0;
     PUT(sign_identity(b, i, &w));
     PUT(flush(&w));
     if (scratch->length != m->identity)
@@ -2708,10 +2741,10 @@ enum
     SAME_SIGNATURE
 };
 
-/* How paragraph i compares with `previous`'s paragraph j. Against the store `previous` was signed
- * against: by identity, which signs nothing, else signed into `r`'s bytes as `slot` (once,
- * whichever paragraph it is compared with) and compared. Against another, by the marks of `r`,
- * which has every paragraph's. */
+/* How paragraph i compares with `previous`'s paragraph j. Against a store sharing the records of
+ * the one `previous` was signed against: by identity, which signs nothing, else signed into `r`'s
+ * bytes as `slot` (once, whichever paragraph it is compared with) and compared. Against another, by
+ * the marks of `r`, which has every paragraph's. */
 static litryn_result same_pair(builder *b, const litryn_typesetting_result *previous, size_t j,
                                litryn_typesetting_result *r, size_t i, probe *slot,
                                litryn_vector scratch[2], unsigned char *how)
@@ -2719,7 +2752,8 @@ static litryn_result same_pair(builder *b, const litryn_typesetting_result *prev
     const paragraph_mark *was = (const paragraph_mark *)previous->marks.data + j;
     bool same = false;
     *how = CHANGED;
-    if (!b->same_store)
+    ++b->report.work.counted.compared;
+    if (!b->shares)
     {
         PUT(same_signature(previous, was, r, (const paragraph_mark *)r->marks.data + i, scratch,
                            &same));
@@ -2782,8 +2816,8 @@ static litryn_result run_step(run_list *l, size_t old, size_t now, bool kept)
  * made again, in `runs`. Each paragraph is paired with a last one: equal runs at the front and
  * the back, and between them one for one but for where paragraphs were added or removed, which is
  * one place, the one keeping the most pairs; a pair is kept where its signatures are equal
- * (same_pair), the rest made again. Against the same store a kept paragraph signed to be compared
- * is listed in `replaced`, and the marks of those made again are `r`'s, in order. */
+ * (same_pair), the rest made again. Against a store sharing its records a kept paragraph signed to
+ * be compared is listed in `replaced`, and the marks of those made again are `r`'s, in order. */
 static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result *previous,
                                      litryn_typesetting_result *r, litryn_vector *runs,
                                      litryn_vector *replaced, litryn_vector scratch[2])
@@ -2801,27 +2835,29 @@ static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result
         {
             break;
         }
-        if (how == SAME_SIGNATURE && b->same_store)
+        if (how == SAME_SIGNATURE && b->shares)
         {
             PUT(litryn_vector_append(replaced, &ends[0], 1));
         }
         ++front;
     }
-    /* The back's kept by signature, last first, listed in `replaced` after the others. */
+    /* The back's kept by signature, last first, listed in `replaced` after the others. The
+     * paragraph the front stopped at, met again, is compared as it was signed there. */
     litryn_vector behind = {0};
     PUT(litryn_vector_init(&behind, r->allocator, sizeof(probe), _Alignof(probe)));
     size_t back = 0;
     litryn_result s = LITRYN_OK;
     while (s == LITRYN_OK && back < most - front)
     {
-        s = same_pair(b, previous, was - 1 - back, r, now - 1 - back, &ends[1], scratch, &how);
+        probe *end = ends[0].at == now - 1 - back ? &ends[0] : &ends[1];
+        s = same_pair(b, previous, was - 1 - back, r, now - 1 - back, end, scratch, &how);
         if (s != LITRYN_OK || how == CHANGED)
         {
             break;
         }
-        if (how == SAME_SIGNATURE && b->same_store)
+        if (how == SAME_SIGNATURE && b->shares)
         {
-            s = litryn_vector_append(&behind, &ends[1], 1);
+            s = litryn_vector_append(&behind, end, 1);
         }
         ++back;
     }
@@ -2893,7 +2929,7 @@ static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result
         }
         const unsigned char h = paired[k < place ? k : shorter + k];
         const size_t i = l.now;
-        if (h == SAME_SIGNATURE && b->same_store)
+        if (h == SAME_SIGNATURE && b->shares)
         {
             s = litryn_vector_append(replaced, &slot[i - front], 1);
         }
@@ -2903,11 +2939,11 @@ static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result
     {
         s = litryn_vector_append(replaced, (const probe *)behind.data + k, 1);
     }
-    /* Against the same store, the marks of the paragraphs made again: each signed while compared
-     * holds only a keepable chunk (holdable), and the others are signed now. */
+    /* Against a store sharing its records, the marks of the paragraphs made again: each signed
+     * while compared holds only a keepable chunk (holdable), and the others are signed now. */
     const litryn_edit_range *run = runs->data;
     size_t moved = 0;
-    for (size_t k = 0; s == LITRYN_OK && b->same_store && k < runs->length; ++k)
+    for (size_t k = 0; s == LITRYN_OK && b->shares && k < runs->length; ++k)
     {
         const size_t first = run[k].start + moved;
         s = litryn_vector_reserve_exact(&r->marks, r->marks.length + run[k].length);
@@ -2936,7 +2972,7 @@ static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result
         }
         moved += run[k].length - (run[k].end - run[k].start);
     }
-    r->retained = r->retained || b->same_store;
+    r->retained = r->retained || b->shares;
     litryn_vector_destroy(&behind);
     litryn_vector_destroy(&slots);
     litryn_vector_destroy(&hows);
@@ -3367,14 +3403,16 @@ typedef struct block
     size_t from, at, count;
 } block;
 
-static void move_blocks(void *base, size_t size, const block *blocks, size_t n)
+static size_t move_blocks(void *base, size_t size, const block *blocks, size_t n)
 {
     unsigned char *p = base;
+    size_t moved = 0;
     for (size_t k = 0; k < n; ++k)
     {
         if (blocks[k].at < blocks[k].from && blocks[k].count)
         {
             memmove(p + blocks[k].at * size, p + blocks[k].from * size, blocks[k].count * size);
+            moved += blocks[k].count;
         }
     }
     for (size_t k = n; k-- > 0;)
@@ -3382,8 +3420,10 @@ static void move_blocks(void *base, size_t size, const block *blocks, size_t n)
         if (blocks[k].at > blocks[k].from && blocks[k].count)
         {
             memmove(p + blocks[k].at * size, p + blocks[k].from * size, blocks[k].count * size);
+            moved += blocks[k].count;
         }
     }
+    return moved;
 }
 
 /* Room in `previous` for its marks and signatures with `made`'s added (splice_marks). */
@@ -3402,10 +3442,11 @@ static litryn_result marks_room(litryn_typesetting_result *previous,
  * made again replaced by `made`'s, and those `replaced` lists replaced by theirs: the marks put
  * in hold their chunks and those taken out let theirs go. `made`'s bytes are added to its own;
  * the bytes of the marks taken out are no mark's (garbage) until compact. Room is made
- * (marks_room) and `blocks` has a block per segment: nothing fails. */
-static void splice_marks(const builder *b, litryn_typesetting_result *previous,
-                         litryn_typesetting_result *made, const litryn_vector *replaced,
-                         const litryn_vector *runs, const litryn_vector *segments, block *blocks)
+ * (marks_room) and `blocks` has a block per segment: nothing fails. Returns the marks moved or
+ * renumbered. */
+static size_t splice_marks(const builder *b, litryn_typesetting_result *previous,
+                           litryn_typesetting_result *made, const litryn_vector *replaced,
+                           const litryn_vector *runs, const litryn_vector *segments, block *blocks)
 {
     paragraph_mark *marks = previous->marks.data;
     const size_t now = b->input.paragraph_count;
@@ -3434,7 +3475,7 @@ static void splice_marks(const builder *b, litryn_typesetting_result *previous,
             blocks[n++] = (block){g[k].from, g[k].at, g[k].count};
         }
     }
-    move_blocks(marks, sizeof(*marks), blocks, n);
+    size_t copied = move_blocks(marks, sizeof(*marks), blocks, n);
     const paragraph_mark *fresh = made->marks.data;
     for (size_t k = 0; k < segments->length; ++k)
     {
@@ -3455,6 +3496,7 @@ static void splice_marks(const builder *b, litryn_typesetting_result *previous,
             {
                 marks[i].first_item = b->input.paragraphs[i].first_item;
             }
+            copied += g[k].count;
         }
     }
     made->marks.length = 0; /* Their chunks are held by `previous` now. */
@@ -3471,6 +3513,7 @@ static void splice_marks(const builder *b, litryn_typesetting_result *previous,
         to->form = to->form == SIZE_MAX ? SIZE_MAX : to->form + base;
         litryn_text_chunk_hold(to->chunk);
     }
+    return copied;
 }
 
 /* Room in `fresh` for `previous`'s signatures' bytes that a mark will have once splice_marks has
@@ -3594,13 +3637,14 @@ static litryn_result add_pieces(const builder *b, litryn_vector *pieces,
 
 /* Paragraphs [from, to) of `r`, in place, numbered as themselves and moved by `d`; with `kept`,
  * each's bytes by where its input paragraph now starts. Their runs move with them. */
-static void renumber(const builder *b, litryn_typesetting_result *r, size_t from, size_t to,
-                     shift d, bool kept)
+static size_t renumber(const builder *b, litryn_typesetting_result *r, size_t from, size_t to,
+                       shift d, bool kept)
 {
     litryn_typesetting_paragraph *p = r->paragraphs.data;
     litryn_typesetting_run *runs = r->runs.data;
     const bool records = d.index.scalar || d.index.grapheme || d.index.run;
     const bool numbers = d.index.glyph || d.index.cluster;
+    size_t written = 0;
     for (size_t i = from; i < to; ++i)
     {
         d.byte = kept ? b->input.paragraphs[i].logical_start - p[i].logical_start : d.byte;
@@ -3608,6 +3652,7 @@ static void renumber(const builder *b, litryn_typesetting_result *r, size_t from
         {
             continue;
         }
+        written += 1 + p[i].run_count;
         p[i].input_paragraph = i;
         p[i].logical_start += d.byte;
         p[i].first_scalar += d.index.scalar;
@@ -3622,6 +3667,7 @@ static void renumber(const builder *b, litryn_typesetting_result *r, size_t from
             runs[k].first_cluster += d.index.cluster;
         }
     }
+    return written;
 }
 
 /* Counts a with c added, or taken away, modular. */
@@ -3690,8 +3736,8 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     /* A kept run's key names strings by offset (litryn_typesetting_key): where this store holds
      * the strings the old one did, at the same offsets, they name the same bytes. */
     const litryn_typography_store *store = litryn_typography_store_of(b->input.typography);
-    const bool same_strings = b->same_store || litryn_typography_store_same_strings(
-                                                   store, old->strings.data, old->strings.length);
+    const bool same_strings = b->shares || litryn_typography_store_same_strings(
+                                               store, old->strings.data, old->strings.length);
     s = s == LITRYN_OK ? room(&old->paragraphs, now) : s;
     s = s == LITRYN_OK ? room(&old->runs, lengths[2]) : s;
     s = s == LITRYN_OK
@@ -3710,6 +3756,7 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
         const shift d = {.index = counts_less(at[k], read[k])};
         s = add_pieces(b, &pieces, g[k].made ? middle : old, g[k].from, g[k].from + g[k].count,
                        g[k].at - g[k].from, d, !g[k].made);
+        b->report.work.counted.walked += g[k].made ? 0 : g[k].count;
     }
     if (s == LITRYN_OK && !same_strings)
     {
@@ -3756,7 +3803,8 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
             blocks[count++] = (block){g[k].from, g[k].at, g[k].count};
         }
     }
-    move_blocks(paragraphs, sizeof(*paragraphs), blocks, count);
+    litryn_stage_count *counted = &b->report.work.counted;
+    counted->copied += move_blocks(paragraphs, sizeof(*paragraphs), blocks, count);
     count = 0;
     for (size_t k = 0; k < n; ++k)
     {
@@ -3765,7 +3813,7 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
             blocks[count++] = (block){read[k].run, at[k].run, read_end[k].run - read[k].run};
         }
     }
-    move_blocks(runs, sizeof(*runs), blocks, count);
+    counted->copied += move_blocks(runs, sizeof(*runs), blocks, count);
     const litryn_typesetting_view made = view_of(middle);
     for (size_t k = 0; k < n; ++k)
     {
@@ -3785,7 +3833,7 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     for (size_t k = 0; k < n; ++k)
     {
         const shift d = {.index = counts_less(at[k], read[k])};
-        renumber(b, old, g[k].at, g[k].at + g[k].count, d, !g[k].made);
+        counted->copied += renumber(b, old, g[k].at, g[k].at + g[k].count, d, !g[k].made);
     }
     if (!same_strings)
     {
@@ -3798,6 +3846,7 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
                 runs[i].key = (key++)->key;
             }
         }
+        counted->copied += kept_runs;
     }
     litryn_vector_destroy(&keys);
     litryn_vector_destroy(&numbers);
@@ -4013,13 +4062,17 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         status = litryn_typography_identity_reserve(allocator, store, given ? given->store : NULL,
                                                     &spare);
     }
-    /* Against the store `previous` was signed against, whose identity it holds, a paragraph of
-     * the same chunk, place and contexts keeps its signature unsigned (same_identity): only the
-     * paragraphs shaped and the kept ones not kept so are signed, and the marks of the others stay
-     * where they are. Against another store every paragraph is signed. */
-    const bool by_identity =
-        previous && previous->store && previous->store == litryn_typography_store_identity(store);
-    b.same_store = by_identity;
+    /* Against a store sharing the records of the one `previous` was signed against, whose
+     * identity it holds (litryn_typography_identity_shares), a paragraph of the same chunk, place
+     * and contexts' records keeps its signature unsigned (same_identity): only the paragraphs
+     * shaped and the kept ones not kept so are signed, and the marks of the others stay where
+     * they are. Against another store every paragraph is signed. */
+    const bool by_identity = previous && litryn_typography_identity_shares(previous->store, store);
+    /* The strings `previous` holds are this store's only if it is the same store. */
+    const bool same_store =
+        by_identity && previous->store == litryn_typography_store_identity(store);
+    b.shares = by_identity;
+    b.contexts = store ? litryn_typography_store_contexts(store, &b.context_count) : NULL;
     context_memo memo = {.allocator = allocator};
     b.memo = &memo;
     if (status == LITRYN_OK && request->retain)
@@ -4064,7 +4117,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     {
         previous = NULL; /* Nothing kept. */
     }
-    if (status == LITRYN_OK && request->retain && !by_identity)
+    if (status == LITRYN_OK && request->retain && !same_store)
     {
         /* Its store's strings, unless those `previous` keeps are of the same store. */
         status = litryn_typography_store_strings(store, &result->strings);
@@ -4093,7 +4146,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     {
         status = shape_range(&b, 0, now);
     }
-    /* Each run made again, its marks the result's in order against the same store. */
+    /* Each run made again, its marks the result's in order against a store sharing its records. */
     size_t moved = 0;
     size_t shaped = 0;
     for (size_t k = 0; status == LITRYN_OK && previous && k < runs.length; ++k)
@@ -4118,7 +4171,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         b.report.work.kept_paragraphs = now - made;
         b.report.was = previous->paragraphs.length;
         b.report.previous_generation = previous->generation;
-        /* Against the same store the marks kept stay where they are, others replaced; against
+        /* Against a store sharing its records the marks kept stay, others replaced; against
          * another every mark is replaced. */
         litryn_vector fresh = {0};
         status = segments_of(&runs, previous->paragraphs.length, &segments);
@@ -4132,7 +4185,8 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         status = status == LITRYN_OK ? join(&b, previous, result, &segments) : status;
         if (status == LITRYN_OK && by_identity)
         {
-            splice_marks(&b, previous, result, &replaced, &runs, &segments, blocks.data);
+            b.report.work.counted.copied +=
+                splice_marks(&b, previous, result, &replaced, &runs, &segments, blocks.data);
             compact(previous, &fresh);
         }
         else if (status == LITRYN_OK)
@@ -4157,7 +4211,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         litryn_vector_destroy(&fresh);
         if (status == LITRYN_OK)
         {
-            if (!by_identity)
+            if (!same_store)
             {
                 const litryn_vector swap = previous->strings;
                 previous->strings = result->strings;

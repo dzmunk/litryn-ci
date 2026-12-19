@@ -173,7 +173,8 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
     CHECK(v->line_count == c->line_count);
     for (size_t li = 0; li < c->line_count; ++li)
     {
-        const litryn_line_compose_line *l = &c->lines[li];
+        const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+        const litryn_line_compose_line *l = &l_at;
         size_t left = SIZE_MAX;
         size_t right = SIZE_MAX;
         for (size_t vi = 0; vi < l->visual_cluster_count; ++vi)
@@ -531,8 +532,8 @@ static bool edge_witnesses(void)
         }
         if (i == 6)
         {
-            CHECK(cv.line_count == 2 && !cv.lines[1].logical_length &&
-                  cv.lines[1].display_length == 3);
+            CHECK(cv.line_count == 2 && !litryn_line_compose_line_at(&cv, 1).logical_length &&
+                  litryn_line_compose_line_at(&cv, 1).display_length == 3);
             CHECK(d.pv.lines[1].has_left && d.pv.lines[1].has_right &&
                   d.pv.lines[1].opportunity_count == 2);
             CHECK(opportunity_of(&d.pv, 2).geometry.origin_mask == LITRYN_FONT_EXPANSION_INSERTION);

@@ -72,6 +72,9 @@ typedef struct litryn_live_native_policy
     /* Optional remaining stage ceilings. A session takes only its inspection's part_regions. */
     const litryn_native_capture_limits *capture_limits;
     litryn_serialization_profile *serialization; /* Borrowed, opt-in request observation. */
+    /* Borrowed, opt-in request observation: each stage's counted work (stage_work.h) is added to
+     * it, a capture's layout and its own, whatever the outcome. NULL counts nothing. */
+    litryn_stage_work *work;
     /* Optional, borrowed for the call: this story's last presentation, stopped or whole, whose
      * composition is the one the reuse store holds. Its display's pages are matched to the new
      * ones by signature (a pending page offers nothing); with verify_pages, a matched page whose

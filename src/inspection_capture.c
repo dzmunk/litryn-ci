@@ -43,6 +43,7 @@ typedef struct capture
     size_t band_count, band_next;
     litryn_inspection_edit_state edit_state;
     size_t edit_target;
+    size_t near;   /* The chunk of the target read last (litryn_forward_target_at). */
     size_t item;   /* The last cluster's first item: where the next one's search starts. */
     bool too_wide; /* A region index past its 32-bit width: refused when the capture ends. */
     size_t staged_cluster; /* The largest cluster of the regions staged, SIZE_MAX none. */
@@ -102,14 +103,14 @@ static litryn_u32 narrow(capture *b, size_t value)
     return (litryn_u32)value;
 }
 
-static bool direct_source(const capture *b, litryn_inspection_edit_state state, size_t target)
+static bool direct_source(capture *b, litryn_inspection_edit_state state, size_t target)
 {
     if (state != LITRYN_INSPECTION_EDIT_TARGET || !b->targets ||
         target >= litryn_forward_target_count(b->targets))
     {
         return false;
     }
-    const litryn_forward_target held = litryn_forward_target_at(b->targets, NULL, target);
+    const litryn_forward_target held = litryn_forward_target_at(b->targets, &b->near, target);
     const litryn_forward_target *t = &held;
     if (t->authority >= b->targets->authorities.length)
     {
@@ -192,7 +193,7 @@ static bool piece_continues(const litryn_text_display_page_records *records,
  * it opens or continues its piece run there (from *left); the last one shown there (`more`
  * false) takes the run's left, as its one native cell, or its continuation cell on a line it
  * does not end on, does (native_edit_capture.c). */
-static bool turned_piece(const capture *b, const litryn_text_display_cluster *c, size_t line,
+static bool turned_piece(capture *b, const litryn_text_display_cluster *c, size_t line,
                          int64_t left, bool more, size_t *at_line, size_t *at_target,
                          int64_t *at_left)
 {
@@ -201,7 +202,8 @@ static bool turned_piece(const capture *b, const litryn_text_display_cluster *c,
     {
         return false;
     }
-    const litryn_forward_target held = litryn_forward_target_at(b->targets, NULL, b->edit_target);
+    const litryn_forward_target held =
+        litryn_forward_target_at(b->targets, &b->near, b->edit_target);
     const litryn_forward_target *t = &held;
     if (t->kind != LITRYN_FORWARD_TARGET_OBJECT || c->logical_length >= t->logical_length)
     {
@@ -872,6 +874,8 @@ static litryn_result copy_regions(capture *b, const litryn_text_display_view *d,
     const size_t components = u->bases[p].component - u->previous_bases[q].component;
     const size_t targets = u->bases[p].target - u->previous_bases[q].target;
     /* Page q's first segment, if it has regions: segments are in page order. */
+    const litryn_glyph_geometry_page was = litryn_text_display_page_at(&o, q);
+    const litryn_glyph_geometry_page now = litryn_text_display_page_at(d, p);
     size_t lo = 0;
     size_t hi = in.segment_count;
     litryn_inspection_segment g = {0};
@@ -896,7 +900,7 @@ static litryn_result copy_regions(capture *b, const litryn_text_display_view *d,
         {
             break;
         }
-        TRY(pass_segment(b, u, &g, k, p, &o.pages[q], &d->pages[p], components, targets));
+        TRY(pass_segment(b, u, &g, k, p, &was, &now, components, targets));
     }
     return LITRYN_OK;
 }
@@ -997,6 +1001,75 @@ static litryn_result caret_region(capture *b, const litryn_text_display_view *d,
     return region(b, r);
 }
 
+/* Page p's display lines [first, first + count) as the display holds their boxes, when their box
+ * orders are the chunk's plus the page's base (always, unless ranking gave each line its own). */
+static bool display_boxes(const litryn_text_display_view *d, size_t p, size_t first, size_t count,
+                          litryn_page_lines *e)
+{
+    const litryn_text_display_page_lines *at = &d->page_lines[p];
+    const litryn_page_line_boxes *chunk = at->chunk ? at->chunk->box_chunk : NULL;
+    if (!chunk || at->first_line != first || litryn_page_line_boxes_count(chunk) != count)
+    {
+        return false;
+    }
+    const litryn_line_box *boxes = litryn_page_line_boxes_at(chunk);
+    for (size_t i = 0; d->ranked_orders && i < count; ++i)
+    {
+        if (d->ranked_orders[first + i] != boxes[i].order + at->order)
+        {
+            return false;
+        }
+    }
+    *e = (litryn_page_lines){
+        .chunk = chunk, .boxes = boxes, .first_line = first, .count = count, .order = at->order};
+    litryn_page_line_boxes_hold(chunk);
+    return true;
+}
+
+/* Each page's exact lines' boxes, one reference each the caller's: the display's page box chunk,
+ * which the display made with the page's lines; a chunk of their boxes only where ranking gave
+ * each line its own order. */
+static litryn_result page_line_boxes(capture *b, const litryn_text_display_view *d,
+                                     litryn_text_display_reader *read, litryn_page_lines *out)
+{
+    if (!out)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_allocator a = litryn_allocator_is_valid(b->records) ? b->records : b->allocator;
+    litryn_vector scratch = {0};
+    TRY(litryn_vector_init(&scratch, b->allocator, sizeof(litryn_line_box),
+                           _Alignof(litryn_line_box)));
+    litryn_result r = LITRYN_OK;
+    for (size_t p = 0; r == LITRYN_OK && p < d->page_count; ++p)
+    {
+        const litryn_glyph_geometry_page page = litryn_text_display_page_at(d, p);
+        const size_t first = page.first_line;
+        const size_t end = first + page.line_count;
+        const size_t count =
+            first >= d->exact_lines ? 0 : (end < d->exact_lines ? end : d->exact_lines) - first;
+        out[p] = (litryn_page_lines){.first_line = first < d->exact_lines ? first : d->exact_lines};
+        if (!count || display_boxes(d, p, first, count, &out[p]))
+        {
+            continue;
+        }
+        scratch.length = 0;
+        r = litryn_vector_reserve(&scratch, count);
+        litryn_line_box *boxes = scratch.data;
+        for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+        {
+            boxes[i] = litryn_text_display_read_box(read, first + i, false);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_page_line_boxes_make(a, boxes, count, &out[p]);
+            out[p].first_line = first;
+        }
+    }
+    litryn_vector_destroy(&scratch);
+    return r;
+}
+
 static litryn_result build(capture *b, const litryn_text_display_view *d,
                            const litryn_evaluated_snapshot *s, const litryn_inspection_reuse *reuse,
                            litryn_native_inspection **out)
@@ -1029,14 +1102,14 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
             continue;
         }
         /* A page holding a band is built: the last capture's need not have it. */
+        const litryn_glyph_geometry_page page = litryn_text_display_page_at(d, physical->page);
         const bool banded = b->band_next < b->band_count &&
-                            b->bands[b->band_next].line < d->pages[physical->page].first_line +
-                                                              d->pages[physical->page].line_count;
-        if (reuse && reuse->pages[physical->page] != SIZE_MAX &&
-            line_id == d->pages[physical->page].first_line && !banded)
+                            b->bands[b->band_next].line < page.first_line + page.line_count;
+        if (reuse && reuse->pages[physical->page] != SIZE_MAX && line_id == page.first_line &&
+            !banded)
         {
             TRY(copy_regions(b, d, reuse, physical->page));
-            const size_t end = line_id + d->pages[physical->page].line_count;
+            const size_t end = line_id + page.line_count;
             while (
                 b->gaps && gap_cursor < b->gaps->placements.length &&
                 ((const litryn_native_gap_placement *)b->gaps->placements.data)[gap_cursor].line <
@@ -1060,6 +1133,10 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 }
                 continue;
             }
+        }
+        if (reuse && reuse->made_lines)
+        {
+            ++*reuse->made_lines;
         }
         if (physical->turned)
         {
@@ -1085,7 +1162,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                  i < physical->first_cluster + physical->cluster_count; ++i)
             {
                 TRY(charge(b));
-                const litryn_text_display_page_records *records = &d->page_records[physical->page];
+                const litryn_text_display_page_records *records =
+                    litryn_text_display_records_at(d, physical->page);
                 const litryn_text_display_cluster c =
                     litryn_text_display_page_cluster(records, i - records->first_cluster);
                 const litryn_glyph_geometry_cluster *g = &c.geometry;
@@ -1121,7 +1199,7 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 const bool edited = b->edit_state == LITRYN_INSPECTION_EDIT_TARGET && b->targets &&
                                     b->edit_target < litryn_forward_target_count(b->targets);
                 const litryn_forward_target held =
-                    edited ? litryn_forward_target_at(b->targets, NULL, b->edit_target)
+                    edited ? litryn_forward_target_at(b->targets, &b->near, b->edit_target)
                            : (litryn_forward_target){0};
                 const litryn_forward_target *object = edited ? &held : NULL;
                 const bool more =
@@ -1275,7 +1353,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
              i < physical->first_cluster + physical->cluster_count; ++i)
         {
             TRY(charge(b));
-            const litryn_text_display_page_records *records = &d->page_records[physical->page];
+            const litryn_text_display_page_records *records =
+                litryn_text_display_records_at(d, physical->page);
             const litryn_text_display_cluster c_value =
                 litryn_text_display_page_cluster(records, i - records->first_cluster);
             const litryn_text_display_cluster *c = &c_value;
@@ -1332,7 +1411,7 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 b->edit_target < litryn_forward_target_count(b->targets))
             {
                 const litryn_forward_target held =
-                    litryn_forward_target_at(b->targets, NULL, b->edit_target);
+                    litryn_forward_target_at(b->targets, &b->near, b->edit_target);
                 const litryn_forward_target *t = &held;
                 whole_object = t->kind == LITRYN_FORWARD_TARGET_OBJECT &&
                                c->logical_start == t->logical_start &&
@@ -1413,29 +1492,29 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         }
     }
     TRY(flush(b));
-    /* The exact lines' boxes, which the inspection copies. */
-    litryn_line_box *boxes = NULL;
-    const size_t box_count = d->framed ? d->exact_lines : 0;
-    if (box_count)
+    /* The exact lines' boxes page by page, which the inspection holds (and the editing index
+     * with it): a page matched to one of the last capture takes its chunk where its boxes are
+     * those but for their bases. */
+    litryn_page_lines *lines = NULL;
+    const size_t line_pages = d->framed ? d->page_count : 0;
+    if (line_pages)
     {
-        if (box_count > SIZE_MAX / sizeof(litryn_line_box))
+        if (line_pages > SIZE_MAX / sizeof(litryn_page_lines))
         {
             return LITRYN_ERROR_LIMIT;
         }
-        TRY(litryn_allocate(b->allocator, box_count * sizeof(litryn_line_box),
-                            _Alignof(litryn_line_box), (void **)&boxes));
-        for (size_t i = 0; i < box_count; ++i)
-        {
-            boxes[i] = litryn_text_display_read_box(&d_read, i, false);
-        }
+        TRY(litryn_allocate(b->allocator, line_pages * sizeof(litryn_page_lines),
+                            _Alignof(litryn_page_lines), (void **)&lines));
+        memset(lines, 0, line_pages * sizeof(litryn_page_lines));
     }
+    litryn_result made = page_line_boxes(b, d, &d_read, lines);
     litryn_inspection_descriptors q = {
         .identity = {d->publication, d->resource_namespace, s->identity.evaluation,
                      s->identity.source_id.value, s->identity.revision, s->identity.source_length},
         .pages = d->page_count,
         .page_boxes = d->page_boxes,
         .framed = d->framed,
-        .line_boxes = boxes,
+        .page_lines = lines,
         /* A pending page's lines are left out (PUBLISHING "Pending pages"). */
         .lines = d->exact_lines,
         .clusters = d->exact_clusters,
@@ -1445,8 +1524,9 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         .contributor_count = b->contributor_base,
         .edit_target_count = b->targets ? litryn_forward_target_count(b->targets) : 0};
     litryn_inspection_limits limits = b->limits;
-    litryn_result made =
-        b->storage >= limits.storage_bytes || b->too_wide ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+    made = made == LITRYN_OK && (b->storage >= limits.storage_bytes || b->too_wide)
+               ? LITRYN_ERROR_LIMIT
+               : made;
     limits.storage_bytes -= made == LITRYN_OK ? b->storage : 0;
     /* The inspection references the page chunks, the last capture's shared ones among them; the
      * capture's own references go when it ends. */
@@ -1454,8 +1534,12 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                                                                  b->sources.data, b->from.data,
                                                                  b->segments.length, limits, out)
                              : made;
-    litryn_deallocate(b->allocator, boxes, box_count * sizeof(litryn_line_box),
-                      _Alignof(litryn_line_box));
+    for (size_t p = 0; p < line_pages; ++p)
+    {
+        litryn_page_line_boxes_drop(lines[p].chunk);
+    }
+    litryn_deallocate(b->allocator, lines, line_pages * sizeof(litryn_page_lines),
+                      _Alignof(litryn_page_lines));
     return made;
 }
 

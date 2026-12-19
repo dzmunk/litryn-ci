@@ -82,8 +82,9 @@ static bool persistent_empty_layout(void)
                 continue;
             CHECK(!s.tv.paragraphs[i].logical_length && !s.tv.paragraphs[i].run_count &&
                   !s.tv.paragraphs[i].scalar_count);
-            CHECK(!cv.lines[i].run_count && !cv.lines[i].logical_length &&
-                  !cv.lines[i].display_length);
+            CHECK(!litryn_line_compose_line_at(&cv, i).run_count &&
+                  !litryn_line_compose_line_at(&cv, i).logical_length &&
+                  !litryn_line_compose_line_at(&cv, i).display_length);
             const litryn_line_geometry_line *line = &c.gv.lines[i];
             CHECK(!line->content_ascent && !line->content_descent && !line->fragment_count &&
                   line->block_end - line->block_start == line->strut_above + line->strut_below &&

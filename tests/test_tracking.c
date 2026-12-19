@@ -220,7 +220,8 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
     size_t oi = 0;
     for (size_t li = 0; li < c->line_count; ++li)
     {
-        const litryn_line_compose_line *l = &c->lines[li];
+        const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
+        const litryn_line_compose_line *l = &l_at;
         const litryn_tracking_line *t = &v->lines[li];
         CHECK(t->first_opportunity == oi);
         if (policy && l->end == LITRYN_LINEFLOW_SOFT_WRAP)
@@ -475,7 +476,7 @@ static bool matrix(void)
                 CHECK(d.tv.opportunities[0].left_cluster == 3 &&
                       d.tv.opportunities[0].right_cluster == 2);
             if (i == 9)
-                CHECK(cv.line_count == 2 && !cv.lines[1].logical_length &&
+                CHECK(cv.line_count == 2 && !litryn_line_compose_line_at(&cv, 1).logical_length &&
                       !d.tv.lines[1].opportunity_count);
             release(&d);
             CHECK(!d.allocator.live_count);

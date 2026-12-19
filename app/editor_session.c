@@ -92,10 +92,9 @@ litryn_editor_checkpoint_info litryn_editor_session_checkpoints(const litryn_edi
 static bool lowering_found(const litryn_authored_result *authored, litryn_publishing_hint hint,
                            size_t start, size_t length)
 {
-    const size_t nodes = authored ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; i < nodes && hint != LITRYN_PUBLISHING_HINT_NONE; ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         hint != LITRYN_PUBLISHING_HINT_NONE && litryn_authored_result_next_node(authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(authored, node, &info) != LITRYN_OK)
         {
@@ -150,10 +149,9 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
     /* What lowering located in the text, each standing in where it is (LANGUAGE "Problems and
      * their stand-ins"). */
     const litryn_authored_result *authored = litryn_live_authored(s->live);
-    const size_t nodes = authored ? litryn_authored_result_node_count(authored) : 0;
-    for (size_t i = 0; i < nodes && count < capacity; ++i)
+    for (litryn_authored_handle node = litryn_authored_handle_null();
+         count < capacity && litryn_authored_result_next_node(authored, &node);)
     {
-        const litryn_authored_handle node = {(litryn_u32)i};
         litryn_authored_node_info info;
         if (litryn_authored_result_node(authored, node, &info) != LITRYN_OK)
         {
@@ -532,6 +530,23 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
     return r;
 }
 
+/* What making a projection did, in bytes: those scanned (made), those copied from the last one, and
+ * those its patch compared. */
+static void projection_counted(litryn_editor_session *s, const preparation *p, bool derived)
+{
+    if (!s->work)
+    {
+        return;
+    }
+    const litryn_source_projection_info info = litryn_source_projection_get(p->projection);
+    const litryn_stage_count c = {.made = info.visited_bytes,
+                                  .copied = derived && info.text_bytes > info.visited_bytes
+                                                ? info.text_bytes - info.visited_bytes
+                                                : 0,
+                                  .compared = p->patch.visited_bytes};
+    litryn_stage_count_add(&s->work->stage[LITRYN_STAGE_PROJECTION], &c);
+}
+
 /* The projection of p's bytes, the edits' outcome, and its patch from the session's: derived
  * from the session's (litryn_source_projection_derive) but under the whole control, and compared
  * with the whole under verify. */
@@ -547,6 +562,10 @@ static litryn_result projection_follow(litryn_editor_session *s, const litryn_so
             s->allocator, s->projection, s->bytes, p->bytes, p->length, from, to,
             to + p->length - s->length, revision, LITRYN_EDITOR_PROJECTION_BYTES, &p->projection,
             &p->patch);
+        if (r == LITRYN_OK)
+        {
+            projection_counted(s, p, true);
+        }
         if (r != LITRYN_OK || derivation != LITRYN_LIVE_VERIFIED)
         {
             return r;
@@ -570,9 +589,14 @@ static litryn_result projection_follow(litryn_editor_session *s, const litryn_so
     litryn_result r =
         litryn_source_projection_create(s->allocator, p->bytes, p->length, revision,
                                         LITRYN_EDITOR_PROJECTION_BYTES, &p->projection);
-    return r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes,
-                                                                p->projection, p->bytes, &p->patch)
-                          : r;
+    r = r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes, p->projection,
+                                                             p->bytes, &p->patch)
+                       : r;
+    if (r == LITRYN_OK)
+    {
+        projection_counted(s, p, false);
+    }
+    return r;
 }
 
 static litryn_result prepare(void *user, const litryn_source *source,
@@ -796,6 +820,7 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
                                                                   : LITRYN_AUTHORED_EDIT_LINE_LF;
         r = litryn_live_create_with_files(allocator, document, &configured, bytes, length, files,
                                           count, refused, &s->live);
+        s->work = r == LITRYN_OK ? litryn_live_work(s->live) : NULL;
         if (r == LITRYN_OK)
         {
             r = litryn_live_frontend_prepare(s->live);

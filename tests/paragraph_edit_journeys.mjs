@@ -50,7 +50,14 @@ function start(environment) {
 // The snapshot's facts: everything but the diagnostic counters, which differ by design.
 function facts(snapshot) {
     const data = JSON.parse(snapshot.toString());
-    for (const name of ['planReuse', 'storyReuse', 'pageReuse', 'paragraphEdits', 'optimizerCpu'])
+    for (const name of [
+        'planReuse',
+        'shapeReuse',
+        'storyReuse',
+        'pageReuse',
+        'paragraphEdits',
+        'optimizerCpu',
+    ])
         delete data[name];
     return JSON.stringify(data);
 }

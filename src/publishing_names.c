@@ -594,10 +594,9 @@ void litryn_publish_nested_setup(collector *c)
             top = child;
         }
     }
-    const size_t count = litryn_authored_result_node_count(c->authored);
-    for (size_t i = 0; i < count; ++i)
+    for (litryn_authored_handle h = litryn_authored_handle_null();
+         litryn_authored_result_next_node(c->authored, &h);)
     {
-        const litryn_authored_handle h = {(litryn_u32)i};
         if (omitted(c, h))
         {
             continue; /* Left out: as if not written. */
