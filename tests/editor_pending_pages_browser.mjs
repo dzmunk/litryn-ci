@@ -426,16 +426,16 @@ try {
                 JSON.stringify(await selection()) === JSON.stringify(before),
                 'A press on a blank page places no caret',
             );
-            await b.evaluate(
-                '(window.__sendCompletion(),delete window.__sendCompletion,delete window.litrynCompletionHeld)',
-            );
-            await ready();
+            // The press lands once its own page is exact, the pages between still pending.
+            await b.evaluate('(window.__sendCompletion(),delete window.__sendCompletion)');
             await b.wait(async () => (await sections()).focusPage === last);
             const presses = await placed();
             check(
                 !early(presses, last),
                 'The waiting press places no caret before its page is exact',
             );
+            await b.evaluate('delete window.litrynCompletionHeld');
+            await ready();
             const clicked = await selection();
             await paintMatches();
             const again = await pageAt(last, 0.5, 0.1);
