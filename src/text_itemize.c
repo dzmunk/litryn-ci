@@ -115,7 +115,8 @@ static bool chunk_reaches(litryn_text_chunk *c, litryn_text_chunk_reach *out)
 {
     for (size_t k = 0; k < c->supplier_count; ++k)
     {
-        out[k] = (litryn_text_chunk_reach){INT64_MAX, INT64_MAX, INT64_MIN, false, false};
+        out[k] =
+            (litryn_text_chunk_reach){INT64_MAX, INT64_MAX, INT64_MIN, false, false, INT64_MIN};
     }
     for (size_t i = 0; i < c->mapping_count; ++i)
     {
@@ -141,6 +142,10 @@ static bool chunk_reaches(litryn_text_chunk *c, litryn_text_chunk_reach *out)
         *least = start < *least ? start : *least;
         const int64_t end = start + (int64_t)m->origin_length;
         r->end = end > r->end ? end : r->end;
+        if (m->origin_length)
+        {
+            r->written_end = end > r->written_end ? end : r->written_end;
+        }
         r->mapped = true;
     }
     for (size_t i = 0; i < c->item_count; ++i)
@@ -164,14 +169,15 @@ static bool chunk_reaches(litryn_text_chunk *c, litryn_text_chunk_reach *out)
     return true;
 }
 
-/* Whether the chunk at `place` may hold a written mapping starting at or before byte `at` of the
- * document (*starts) or ending at or after it (*ends). */
-static void chunk_spans(const litryn_text_itemization_view *v, const litryn_text_chunk_place *place,
-                        size_t at, bool *starts, bool *ends)
+/* The document bytes the written mappings of the chunk at `place` span (litryn_text_source_span),
+ * false where it has none. Its reaches are known. */
+static bool chunk_span(const litryn_text_supplier *suppliers, const litryn_text_chunk_place *place,
+                       size_t *start, size_t *end)
 {
     const litryn_text_chunk *c = place->chunk;
-    *starts = *ends = !c->reaches;
-    for (size_t k = 0; c->reaches && k < c->supplier_count; ++k)
+    *start = SIZE_MAX;
+    *end = 0;
+    for (size_t k = 0; k < c->supplier_count; ++k)
     {
         const litryn_text_chunk_reach *r = &c->reaches[k];
         if (r->start == INT64_MAX)
@@ -179,57 +185,221 @@ static void chunk_spans(const litryn_text_itemization_view *v, const litryn_text
             continue; /* Nothing written. */
         }
         /* Offsets from the base, modular as the mappings' are. */
-        const size_t base = v->suppliers[place->supplier + k].origin_base;
-        *starts = *starts || base + (size_t)r->start <= at;
-        *ends = *ends || base + (size_t)r->end >= at;
+        const size_t base = suppliers[place->supplier + k].origin_base;
+        const size_t from = base + (size_t)r->start;
+        const size_t to = base + (size_t)r->written_end;
+        *start = from < *start ? from : *start;
+        *end = to > *end ? to : *end;
     }
+    return *start != SIZE_MAX;
+}
+
+/* Whether span a comes before span b: by start, the larger first, then by chunk. */
+static bool span_before(const litryn_text_source_span *a, const litryn_text_source_span *b)
+{
+    return a->start != b->start ? a->start < b->start
+           : a->end != b->end   ? a->end > b->end
+                                : a->chunk < b->chunk;
+}
+
+/* Puts the n spans in order: runs already in order merged pairwise until one remains, through
+ * `scratch` (n of them), so the text's spans and the bodies' after them take one pass. */
+static void spans_sort(litryn_text_source_span *spans, litryn_text_source_span *scratch, size_t n)
+{
+    for (size_t runs = 2; runs > 1;)
+    {
+        runs = 0;
+        for (size_t lo = 0; lo < n; ++runs)
+        {
+            size_t mid = lo + 1;
+            while (mid < n && !span_before(&spans[mid], &spans[mid - 1]))
+            {
+                ++mid;
+            }
+            size_t hi = mid;
+            while (hi < n && (hi == mid || !span_before(&spans[hi], &spans[hi - 1])))
+            {
+                ++hi;
+            }
+            size_t i = lo;
+            size_t j = mid;
+            for (size_t k = lo; k < hi; ++k)
+            {
+                scratch[k] = j == hi || (i < mid && !span_before(&spans[j], &spans[i]))
+                                 ? spans[i++]
+                                 : spans[j++];
+            }
+            memcpy(spans + lo, scratch + lo, (hi - lo) * sizeof(*spans));
+            lo = hi;
+        }
+    }
+}
+
+/* The itemization's spans in order, each with its parent; none where a chunk's reaches are not
+ * known or two spans overlap without one holding the other. */
+static litryn_result order_spans(litryn_text_itemization *r)
+{
+    const litryn_text_chunk_place *places = r->chunks.data;
+    const litryn_text_supplier *suppliers = r->suppliers.data;
+    litryn_result status =
+        litryn_vector_init(&r->spans, r->chunk_allocator, sizeof(litryn_text_source_span),
+                           _Alignof(litryn_text_source_span));
+    size_t written = 0;
+    for (size_t i = 0; i < r->chunks.length; ++i)
+    {
+        size_t start;
+        size_t end;
+        if (!places[i].chunk->reaches)
+        {
+            return status;
+        }
+        written += chunk_span(suppliers, &places[i], &start, &end);
+    }
+    status = status == LITRYN_OK ? litryn_vector_reserve_exact(&r->spans, written) : status;
+    litryn_text_source_span *scratch = NULL;
+    if (status == LITRYN_OK && written)
+    {
+        status = litryn_allocate(r->allocator, written * sizeof(*scratch),
+                                 _Alignof(litryn_text_source_span), (void **)&scratch);
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_vector_destroy(&r->spans);
+        return status;
+    }
+    litryn_text_source_span *spans = r->spans.data;
+    for (size_t i = 0, k = 0; i < r->chunks.length; ++i)
+    {
+        size_t start;
+        size_t end;
+        if (chunk_span(suppliers, &places[i], &start, &end))
+        {
+            spans[k++] = (litryn_text_source_span){i, start, end, SIZE_MAX};
+        }
+    }
+    spans_sort(spans, scratch, written);
+    if (scratch)
+    {
+        litryn_deallocate(r->allocator, scratch, written * sizeof(*scratch),
+                          _Alignof(litryn_text_source_span));
+    }
+    /* The spans open at each one's start are its parent's chain, so the chain is the stack. */
+    size_t open = SIZE_MAX;
+    for (size_t i = 0; i < written; ++i)
+    {
+        while (open != SIZE_MAX && spans[open].end <= spans[i].start)
+        {
+            open = spans[open].parent;
+        }
+        if (open != SIZE_MAX && spans[i].end > spans[open].end)
+        {
+            return LITRYN_OK; /* Overlapping: no spans, every mapping is read. */
+        }
+        spans[i].parent = open;
+        open = i;
+    }
+    r->spans.length = written;
+    return LITRYN_OK;
+}
+
+/* Reads the chunk at `place` for byte `at`: the written mapping starting last at or before it (of
+ * two alike, the one giving the greater position) if after *start, and whether one ends at or
+ * after it (*reaches). */
+static void chunk_position(const litryn_text_itemization_view *v,
+                           const litryn_text_chunk_place *place, size_t at, bool *found,
+                           size_t *start, size_t *position, bool *reaches, size_t *visited)
+{
+    for (size_t m = 0; m < place->chunk->mapping_count; ++m)
+    {
+        const litryn_text_mapping_record r = litryn_text_chunk_mapping(place->chunk, m);
+        if (visited)
+        {
+            ++*visited;
+        }
+        if (r.source_entry || !r.origin_length)
+        {
+            continue;
+        }
+        const size_t from = v->suppliers[place->supplier + r.supplier].origin_base + r.origin_start;
+        *reaches = *reaches || from >= at || r.origin_length >= at - from;
+        if (from > at)
+        {
+            continue;
+        }
+        const size_t into = at - from;
+        const size_t here =
+            place->logical + r.logical_start + (into < r.logical_length ? into : r.logical_length);
+        if (!*found || from > *start || (from == *start && here > *position))
+        {
+            *found = true;
+            *start = from;
+            *position = here;
+        }
+    }
+}
+
+/* The source position read from every chunk. */
+static bool position_by_every(const litryn_text_itemization_view *v, size_t at, size_t *position,
+                              size_t *visited)
+{
+    bool found = false;
+    bool reaches = false;
+    size_t start = 0;
+    for (size_t i = 0; i < v->chunk_count; ++i)
+    {
+        chunk_position(v, &v->chunks[i], at, &found, &start, position, &reaches, visited);
+    }
+    return found && reaches;
 }
 
 bool litryn_text_source_position(const litryn_text_itemization_view *v, size_t at, size_t *position,
                                  size_t *visited)
 {
-    /* The mappings follow the text and their ends never fall (an item's share its interval), so
-     * once one ends at or before the best position found, none before it gives a greater one. */
-    bool found = false;
-    bool settled = false;
-    bool within_one = false;
-    for (size_t i = v->chunk_count; i-- && !(settled && within_one);)
+    if (!v->spans)
     {
-        const litryn_text_chunk_place *place = &v->chunks[i];
-        settled = found;
-        bool starts;
-        bool ends;
-        chunk_spans(v, place, at, &starts, &ends);
-        if ((settled || !starts) && (within_one || !ends))
+        return position_by_every(v, at, position, visited);
+    }
+    bool found = false;
+    bool reaches = false;
+    size_t start = 0;
+    /* The span starting last at or before `at`, then while one ends before it the span holding
+     * it: every span between them ends before the one found starts, and every span after it
+     * starts after `at`. */
+    size_t lo = 0;
+    size_t hi = v->span_count;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (visited)
         {
-            continue;
+            ++*visited;
         }
-        for (size_t m = place->chunk->mapping_count; m-- && !(settled && within_one);)
+        if (v->spans[mid].start <= at)
         {
-            const litryn_text_mapping_record r = litryn_text_chunk_mapping(place->chunk, m);
-            if (visited)
-            {
-                ++*visited;
-            }
-            const size_t logical = place->logical + r.logical_start;
-            settled = settled || (found && logical + r.logical_length <= *position);
-            if (r.source_entry || !r.origin_length)
-            {
-                continue;
-            }
-            const size_t start =
-                v->suppliers[place->supplier + r.supplier].origin_base + r.origin_start;
-            within_one = within_one || start >= at || r.origin_length >= at - start;
-            if (!settled && start <= at)
-            {
-                const size_t into = at - start;
-                const size_t here = logical + (into < r.logical_length ? into : r.logical_length);
-                *position = found && *position > here ? *position : here;
-                found = true;
-            }
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
         }
     }
-    return found && within_one;
+    reaches = lo < v->span_count;
+    for (size_t k = lo ? lo - 1 : SIZE_MAX; k != SIZE_MAX; k = v->spans[k].parent)
+    {
+        chunk_position(v, &v->chunks[v->spans[k].chunk], at, &found, &start, position, &reaches,
+                       visited);
+        if (v->spans[k].end >= at)
+        {
+            break;
+        }
+    }
+    return found && reaches;
+}
+
+bool litryn_text_source_position_read_all(const litryn_text_itemization_view *v, size_t at,
+                                          size_t *position)
+{
+    return position_by_every(v, at, position, NULL);
 }
 
 /* Scratch mapping m as its chunk's record, its supplier already made. */
@@ -1948,6 +2118,10 @@ litryn_result litryn_text_itemize(litryn_allocator allocator, const litryn_sourc
     {
         status = chunk_trailing(result);
     }
+    if (status == LITRYN_OK && b.report.outcome == LITRYN_TEXT_ITEMIZED)
+    {
+        status = litryn_text_itemization_seal(result);
+    }
     hold_scope(&b, &litryn_typography_no_paragraph);
     litryn_vector_destroy(&stack);
     b.report.work.paragraphs = result->paragraphs.length;
@@ -1969,6 +2143,107 @@ litryn_result litryn_text_itemize(litryn_allocator allocator, const litryn_sourc
     return status;
 }
 
+struct litryn_text_source_index
+{
+    litryn_allocator allocator;
+    size_t references;
+    litryn_vector places, suppliers, spans;
+};
+
+static void places_release(litryn_vector *places)
+{
+    litryn_text_chunk_place *p = places->data;
+    for (size_t i = 0; i < places->length; ++i)
+    {
+        chunk_release((litryn_text_chunk *)(void *)p[i].chunk);
+    }
+    litryn_vector_destroy(places);
+}
+
+const litryn_text_source_index *
+litryn_text_itemization_source_index(const litryn_text_itemization *r)
+{
+    return r ? r->index : NULL;
+}
+
+void litryn_text_source_index_hold(const litryn_text_source_index *x)
+{
+    ++((litryn_text_source_index *)(void *)(uintptr_t)x)->references;
+}
+
+void litryn_text_source_index_drop(const litryn_text_source_index *held)
+{
+    litryn_text_source_index *x = (litryn_text_source_index *)(void *)(uintptr_t)held;
+    if (!x || --x->references)
+    {
+        return;
+    }
+    places_release(&x->places);
+    litryn_vector_destroy(&x->suppliers);
+    litryn_vector_destroy(&x->spans);
+    litryn_deallocate(x->allocator, x, sizeof(*x), _Alignof(litryn_text_source_index));
+}
+
+bool litryn_text_source_index_made_with(const litryn_text_source_index *x, litryn_allocator a)
+{
+    return x && x->allocator.user == a.user && x->allocator.allocate == a.allocate &&
+           x->allocator.deallocate == a.deallocate;
+}
+
+litryn_text_itemization_view litryn_text_source_index_view(const litryn_text_source_index *x)
+{
+    return (litryn_text_itemization_view){.chunks = x->places.data,
+                                          .chunk_count = x->places.length,
+                                          .suppliers = x->suppliers.data,
+                                          .supplier_count = x->suppliers.length,
+                                          .spans = x->spans.length ? x->spans.data : NULL,
+                                          .span_count = x->spans.length};
+}
+
+litryn_result litryn_text_itemization_lasting(litryn_text_itemization *r, litryn_allocator chunks)
+{
+    if (r->chunks.data || r->suppliers.data || r->index || !litryn_allocator_is_valid(chunks))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    r->chunk_allocator = chunks;
+    r->chunks.allocator = r->suppliers.allocator = chunks;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_text_itemization_seal(litryn_text_itemization *r)
+{
+    if (r->index)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_text_source_index *x = NULL;
+    litryn_result made = order_spans(r);
+    made = made == LITRYN_OK ? litryn_allocate(r->chunk_allocator, sizeof(*x),
+                                               _Alignof(litryn_text_source_index), (void **)&x)
+                             : made;
+    if (made != LITRYN_OK)
+    {
+        litryn_vector_destroy(&r->spans);
+        return made;
+    }
+    *x = (litryn_text_source_index){.allocator = r->chunk_allocator,
+                                    .references = 1,
+                                    .places = r->chunks,
+                                    .suppliers = r->suppliers,
+                                    .spans = r->spans};
+    r->index = x;
+    return LITRYN_OK;
+}
+
+size_t litryn_text_itemization_lasting_bytes(const litryn_text_itemization *r)
+{
+    return r->chunk_bytes + r->chunks.capacity * r->chunks.element_size +
+           r->suppliers.capacity * r->suppliers.element_size +
+           r->spans.capacity * r->spans.element_size +
+           (r->index ? sizeof(litryn_text_source_index) : 0);
+}
+
 void litryn_text_itemization_destroy(litryn_text_itemization *result)
 {
     if (result == NULL)
@@ -1980,13 +2255,16 @@ void litryn_text_itemization_destroy(litryn_text_itemization *result)
     litryn_vector_destroy(&result->items);
     litryn_vector_destroy(&result->mappings);
     litryn_vector_destroy(&result->boundaries);
-    litryn_text_chunk_place *places = result->chunks.data;
-    for (size_t i = 0; i < result->chunks.length; ++i)
+    if (result->index)
     {
-        chunk_release((litryn_text_chunk *)(void *)places[i].chunk);
+        litryn_text_source_index_drop(result->index);
     }
-    litryn_vector_destroy(&result->chunks);
-    litryn_vector_destroy(&result->suppliers);
+    else
+    {
+        places_release(&result->chunks);
+        litryn_vector_destroy(&result->suppliers);
+        litryn_vector_destroy(&result->spans);
+    }
     litryn_vector_destroy(&result->objects);
     litryn_vector_destroy(&result->math_bytes);
     litryn_held_names_destroy(&result->names);
@@ -2014,6 +2292,8 @@ litryn_result litryn_text_itemization_get(const litryn_text_itemization *result,
                                           .boundary_count = result->boundaries.length,
                                           .chunks = result->chunks.data,
                                           .chunk_count = result->chunks.length,
+                                          .spans = result->spans.length ? result->spans.data : NULL,
+                                          .span_count = result->spans.length,
                                           .suppliers = result->suppliers.data,
                                           .supplier_count = result->suppliers.length,
                                           .objects = result->objects.data,
@@ -2834,7 +3114,10 @@ litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_r
     litryn_result status = litryn_text_flow_init(&b, allocator, typography);
     if (status == LITRYN_OK)
     {
-        b.result->chunk_allocator = chunks;
+        status = litryn_text_itemization_lasting(b.result, chunks);
+    }
+    if (status == LITRYN_OK)
+    {
         status = paragraph_alone(&b, fragments, ends, count, generated);
     }
     litryn_vector_destroy(&b.log);

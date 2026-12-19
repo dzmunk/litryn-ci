@@ -98,10 +98,14 @@ inspection has no document-settings authority.
 
 13 `reveal_source` maps a current native selection to projected source positions, or a projected
 selection to an exact native location; 14 `reveal_component` maps an inspected component to its
-generating invocation, never a union of glyph origins or an editing grant. One scan of the native
-source-stop capture needs unique exact endpoints and an admitted range, without allocating,
-evaluating or rebuilding; affinity ties, syntax-only locations and missing geometry refuse, with no
-nearest caret. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
+generating invocation, never a union of glyph origins or an editing grant. Each end is found in the
+native source-stop capture without allocating, evaluating or rebuilding, by halving: the text's
+held source index names its logical position, its flow's lines the page and line, and that line's
+cells alone its stop (a place no written mapping holds, such as an empty paragraph's, reads every
+stop). It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
+and missing geometry refuse, with no nearest caret. A place on a page left
+[pending](PUBLISHING.md#pending-pages) refuses with `reveal_page` one more than that page, which the
+page then asks for alone (JSON `ask`) before it reveals again. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
 Undo or Redo of an object's step ("Undo and Redo of an object"); `reveal_epoch` to
 `reveal_focus` carry the native location (zero `reveal_epoch`: none). Only the Source pane receives
 source coordinates. Undo and Redo return the affected interval as a reveal fallback.
@@ -132,13 +136,17 @@ the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
-Each body follows a four-byte big-endian length. A request header is ten big-endian u64 words (80
-bytes), a response header 255 (2,040 bytes). The request header's last two words say where the page
-looks: the preview's viewport's first page and its last plus one, 0 when not stated. The page
-measures them once a frame after a scroll, a resize, a change of scale or an installation
-(`litrynViewport`; a document not shown yet opens at its first page, so `[0, 1]`), every request
-carries them (JSON `viewport`, `[first, end]`; the host keeps the writer's last ones for the worker
-requests that follow), and they are outside every replay identity. Every request names a closed
+Each body follows a four-byte big-endian length. A request header is twelve big-endian u64 words
+(96 bytes), a response header 255 (2,040 bytes). The request header's last four words say where the
+page looks and what it is about to look at. The first two are the preview's viewport's first page
+and its last plus one, 0 when not stated. The page measures them once a frame after a scroll, a
+resize, a change of scale or an installation (`litrynViewport`; a document not shown yet opens at
+its first page, so `[0, 1]`), every request carries them (JSON `viewport`, `[first, end]`; the host
+keeps the writer's last ones for the worker requests that follow). The last two are the pages the
+request asks for before the page shows them, its first and its last plus one (JSON `ask`), which
+the sections it renders make exact besides the viewport's ([Pending pages](PUBLISHING.md#pending-pages));
+the host carries them to the worker requests serving that request alone. All four are outside
+every replay identity. Every request names a closed
 operation and a document capability; a mutation also needs the writer lease, an increasing sequence, an operation identity
 and the expected revision (decimal strings in JSON). Its replay identity includes `typing` ([Typing
 and Undo](#typing-and-undo)) and `source_format` (`sourceFormat`: 0 readable, 1 compact, admitted

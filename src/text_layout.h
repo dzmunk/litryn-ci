@@ -363,11 +363,11 @@ typedef struct litryn_text_layout_request
      * exact_sources and sources_read_later. */
     bool exact_set;
     size_t exact_from;
-    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
+    size_t exact_prefix;          /* See litryn_text_display_request.exact_prefix. */
+    size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
     const bool *exact_pending;
     const size_t *exact_sources;
     size_t exact_source_count;
-    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     bool sources_read_later;
     /* With exact_pages and a plan store: when the display stops before the last page, the report
      * holds the layout's continuation (litryn_text_layout_continue). */

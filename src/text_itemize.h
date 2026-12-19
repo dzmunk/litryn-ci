@@ -394,13 +394,14 @@ typedef struct litryn_text_chunk litryn_text_chunk;
 
 /* What a chunk's mappings and items read of one of its suppliers, fixed when it is built: over its
  * mappings into the document itself (source entry zero), the least origin start of a non-empty
- * one and of an empty one (INT64_MAX: none) and the greatest end (INT64_MIN: none), as signed
- * offsets from the supplier's origin base; whether any mapping is its, and whether some item's
- * first mapping is. */
+ * one and of an empty one (INT64_MAX: none) and the greatest end, of any and of a non-empty one
+ * (INT64_MIN: none), as signed offsets from the supplier's origin base; whether any mapping is its,
+ * and whether some item's first mapping is. */
 typedef struct litryn_text_chunk_reach
 {
     int64_t start, empty_start, end;
     bool mapped, itemed;
+    int64_t written_end;
 } litryn_text_chunk_reach;
 
 struct litryn_text_chunk
@@ -480,6 +481,17 @@ typedef struct litryn_text_chunk_place
     size_t logical, item, mapping, supplier;
 } litryn_text_chunk_place;
 
+/* The document bytes a chunk's written mappings (non-empty, into the document itself) span:
+ * [start, end), start the least of their starts and end the greatest of their ends. A finished
+ * itemization's spans are in order of start (a larger span first where two start alike) and nest:
+ * two either hold no byte in common or one holds the other, `parent` (SIZE_MAX: none) being the
+ * index of the least span holding this one, as a footnote's body is held by the paragraph its
+ * \footnote stands in, whose text the realization enters before every body. */
+typedef struct litryn_text_source_span
+{
+    size_t chunk, start, end, parent;
+} litryn_text_source_span;
+
 /* Another holder of a chunk (one more reference), and its end: a chunk outlives its itemization
  * while held. The chunk's allocator must outlive every holder. */
 void litryn_text_chunk_hold(const litryn_text_chunk *);
@@ -504,6 +516,10 @@ typedef struct litryn_text_itemization_view
     size_t chunk_count;
     const litryn_text_supplier *suppliers;
     size_t supplier_count;
+    /* The chunks' spans, each chunk with a written mapping once (span_count of them), when
+     * finished and every chunk's reaches are known and its spans nest; NULL otherwise. */
+    const litryn_text_source_span *spans;
+    size_t span_count;
     const litryn_text_object *objects; /* In logical order, one per OBJECT item. */
     size_t object_count;
     const unsigned char *math_bytes; /* The maths objects' notations. */
@@ -513,12 +529,19 @@ typedef struct litryn_text_itemization_view
     litryn_allocator chunk_allocator;
 } litryn_text_itemization_view;
 
-/* Where byte `at` of the document itself lies in the text: the greatest position a written mapping
- * starting at or before it gives, its end at most; false when none starts there, or none ends at or
- * after it. Read from the end, as far as the answer needs; *visited (optional) adds the
- * mappings read, none of a paragraph whose reach rules it out. */
+/* Where byte `at` of the document itself lies in the text: in the written mapping starting last at
+ * or before it (of two starting alike, the one giving the greater position), its position `at`
+ * less its start past the mapping's, its end at most; false when none starts there, or no written
+ * mapping ends at or after it. Text after a footnote's mark is therefore the text's, though every
+ * note body before it lies later in logical order. With spans, the span starting last at or before
+ * `at` is found by halving and then, while one ends before `at`, the span holding it: as many as
+ * spans nest, each chunk's mappings read; *visited (optional) adds the spans halved over and the
+ * mappings read. Without, every mapping is read. */
 bool litryn_text_source_position(const litryn_text_itemization_view *, size_t at, size_t *position,
                                  size_t *visited);
+/* Oracle: the same from every written mapping of every chunk, without spans. */
+bool litryn_text_source_position_read_all(const litryn_text_itemization_view *, size_t at,
+                                          size_t *position);
 
 /* The first inline object at or after logical byte `at` (object_count for none). */
 static inline size_t litryn_text_object_from(const litryn_text_itemization_view *v, size_t at)
@@ -800,6 +823,22 @@ litryn_result litryn_text_itemize(litryn_allocator allocator, const litryn_sourc
                                   const litryn_typography_result *typography,
                                   litryn_text_itemize_report *out);
 void litryn_text_itemization_destroy(litryn_text_itemization *result);
+/* A finished itemization's chunk places and suppliers, with the chunks they place: what finds a
+ * document byte's place in its text (litryn_text_source_position), held apart from the
+ * itemization by a holder that outlives it and its maker (a display). Made with the itemization's
+ * chunk allocator, which must outlive every holder; one per itemization. */
+typedef struct litryn_text_source_index litryn_text_source_index;
+/* The itemization's; NULL before it is finished. */
+const litryn_text_source_index *
+litryn_text_itemization_source_index(const litryn_text_itemization *);
+/* Another holder of an index, and its end: the last frees it and lets its chunks go. */
+void litryn_text_source_index_hold(const litryn_text_source_index *);
+void litryn_text_source_index_drop(const litryn_text_source_index *);
+/* Whether the index was made with `allocator`. */
+bool litryn_text_source_index_made_with(const litryn_text_source_index *, litryn_allocator);
+/* A view of the index holding its chunks and suppliers alone, the rest zero: read by
+ * litryn_text_source_position and litryn_text_source_position_read_all only. */
+litryn_text_itemization_view litryn_text_source_index_view(const litryn_text_source_index *);
 /* Whether two itemizations' views hold the same inline objects, their notations and artwork
  * names by value. */
 bool litryn_text_objects_equal(const litryn_text_itemization_view *,

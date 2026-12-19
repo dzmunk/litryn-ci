@@ -457,9 +457,15 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     // A refused file is one more than its index in the request.
     if (fields[FIELD.refused_file] > BigInt(Number.MAX_SAFE_INTEGER))
         throw Error('Invalid refused file');
+    // A pending reveal's page is one more than its index, and names a page only on a refusal.
+    if (
+        fields[FIELD.reveal_page] > BigInt(Number.MAX_SAFE_INTEGER) ||
+        (fields[FIELD.reveal_page] && !fields[FIELD.status])
+    )
+        throw Error('Invalid reveal page');
     for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
-    for (let i = FIELD.search_reserved_0; i <= FIELD.search_reserved_4; i++)
+    for (let i = FIELD.search_reserved_1; i <= FIELD.search_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid optimizer usage');
     const composition = [
         OP.composition_state,
@@ -652,6 +658,8 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         reveal: fields[FIELD.reveal_epoch]
             ? fields.slice(FIELD.reveal_epoch, FIELD.patch_from).map(String)
             : null,
+        // A reveal refused because its place's page is pending: that page, asked for again.
+        revealPage: fields[FIELD.reveal_page] > 0n ? Number(fields[FIELD.reveal_page] - 1n) : null,
         problems,
         snapshot: String(fields[FIELD.snapshot]),
         saved: fields[FIELD.saved] === 1n,

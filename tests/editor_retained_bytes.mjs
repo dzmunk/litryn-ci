@@ -3,8 +3,9 @@
 // session test released_units_restored writes whole outputs). Three workers take the same requests:
 // the default, which releases; LITRYN_RETAINED_BYTES=keep, the same-build control that keeps them;
 // and LITRYN_PUBLICATION_REUSE=verify, which makes every released unit again and compares it with
-// the bytes retained at the time, refusing the next render on a difference. Every render's
-// sections, and how many of their bytes were references, are equal across the three: through
+// the bytes retained at the time, refusing the next render on a difference. A retained unit stands
+// for one by proof alone, never by comparing bytes, so every render's sections, and how many of
+// their bytes were references, are equal across the three: through
 // reused pages, pages added and removed, pending pages completed, and a selected story's sections
 // between the stream's. A command's lost response, replayed after one more edit and its render,
 // carries the receipt first sent and the session's state now: a render is never replayed, and a

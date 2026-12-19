@@ -150,8 +150,16 @@ export async function afterCompletion(v: VisualInput, intention: Intention) {
     const { continuation } = state;
     if (!continuation.hold(intention)) return;
     state.completing = true;
+    // A move naming the page it reaches asks for that page alone, once: still waiting after it,
+    // the move waits for every page.
+    const ask = intention.move?.ask;
+    const current = deps.session.current;
+    const asked = ask === undefined ? null : `${current?.document}:${current?.revision}:${ask}`;
+    const once = asked !== null && state.askedPage !== asked;
+    state.askedPage = asked;
     try {
-        await deps.session.completePages();
+        if (once) await deps.session.askPage(ask!);
+        else await deps.session.completePages();
     } catch (error) {
         interrupt(v, 'pages-pending');
         deps.message(shown(error));

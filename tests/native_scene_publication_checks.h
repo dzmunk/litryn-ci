@@ -1949,10 +1949,10 @@ static bool scene_html_checks(const fixture *f, const litryn_publishing *graph,
             lengths[i] = lengths[i] * 256 + ((const unsigned char *)sections.data)[8 + i * 8 + k];
         }
     }
-    /* The page table stands between the packet and the directory: its head and 40 bytes a page. */
+    /* The page table stands between the packet and the directory: its head and 16 bytes a run. */
     const size_t table = sections.length - 48 - lengths[0] - lengths[1] - lengths[2] - lengths[4];
     CHECK(lengths[0] + lengths[1] + lengths[2] + lengths[4] < sections.length - 48 && table >= 16 &&
-          (table - 16) % 40 == 0 && lengths[3] == html.length);
+          (table - 16) % 16 == 0 && lengths[3] == html.length);
     if (path)
     {
         FILE *file = fopen(path, "wb");

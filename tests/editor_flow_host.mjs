@@ -454,6 +454,35 @@ try {
         assert.equal(read.revision, at.revision, 'the edit of the page that went was never made');
         assert.equal(host.snapshot().revision, at.revision);
     }
+    // The pages a request asks for (EDITOR_APP "Protocol") reach the worker requests serving it
+    // alone, never a later one; an ask that names no page refuses.
+    {
+        const at = current,
+            asked = { writer, page, document: at.document, revision: at.revision };
+        const seen = [];
+        const request = worker.request;
+        worker.request = function (...args) {
+            seen.push([...this.ask]);
+            return request.apply(this, args);
+        };
+        try {
+            const render = await host.post('render', { ...asked, sections: true, ask: [0, 1] });
+            assert.equal(render.status, 0);
+            assert(seen.length && seen.every(([a, b]) => a === 0 && b === 1), `${seen}`);
+            seen.length = 0;
+            assert.equal((await host.post('outline', asked)).status, 0);
+            assert(seen.length && seen.every(([a, b]) => a === 0 && b === 0), `${seen}`);
+            for (const ask of [[1, 1], [2, 1], [-1, 1], [0], 'page']) {
+                await assert.rejects(
+                    host.post('render', { ...asked, sections: true, ask }),
+                    /Invalid ask/,
+                );
+                assert.deepEqual(worker.ask, [0, 0]);
+            }
+        } finally {
+            worker.request = request;
+        }
+    }
 } finally {
     worker.close();
 }

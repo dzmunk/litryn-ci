@@ -235,7 +235,9 @@ struct litryn_live_session
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 
     /* Providers of declared faces, by their digests. Publications hold them, so they stay; as
-     * many as the document has used (DEVELOPMENT "No artificial limits": no table). */
+     * many as the document has used (DEVELOPMENT "No artificial limits": no table). Each lives
+     * until the session ends: the plan stores, reuse_fonts and the story result key compare a
+     * set by its address on that basis (DEVELOPMENT "Module map"). */
     font_set *font_sets;
     size_t font_set_count, font_set_capacity;
     /* The faces the release's join (release_fonts) at the last selection: what decides which
@@ -423,5 +425,27 @@ size_t litryn_live_selection_paragraph(const native_selection *proof, size_t tar
 /* The scope `*scope` as written: a bare cell's paragraph stands in its row's. */
 litryn_result litryn_live_written_scope(litryn_live_session *s,
                                         const litryn_evaluated_snapshot *view, size_t *scope);
+/* A source position's stop with an affinity on the publication's edit index, found through its
+ * page (PUBLISHING "Pending pages"): the source index its display holds gives its logical
+ * position, the display's composition the lines holding it, each line's flow its page and display
+ * line, and that line's cells alone its stop, so a reveal reads the logarithms of the text, its
+ * lines and its pages, and the cells of one line.
+ * *matches counts the stops matched (the last in *stop, global); *pending the story page of a line
+ * holding it that is left pending, SIZE_MAX for none; *walked adds the records read. *known is
+ * false where a display holds no source index (the control without plan stores, whose
+ * itemization dies with its realization) or no written mapping holds the position (an empty
+ * paragraph's, an object's end, a gap): every stop is read instead. */
+litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position,
+                                         litryn_authored_edit_affinity affinity, size_t *stop,
+                                         size_t *pending, size_t *matches, bool *known,
+                                         size_t *walked);
+/* Every stop of the publication's edit index read for the positions' (the reveal's control):
+ * how many stops each matches, and the last one matched. */
+litryn_result litryn_live_stops_by_walk(litryn_live_session *s, const litryn_native_scene *scene,
+                                        const litryn_native_edit *interaction,
+                                        const litryn_native_edit_view *view,
+                                        const size_t positions[2],
+                                        const litryn_authored_edit_affinity affinities[2],
+                                        size_t matches[2], size_t stops[2]);
 
 #endif

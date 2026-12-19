@@ -49,7 +49,7 @@ function setup(pages: number) {
         },
         async post(route: string, body: Record<string, unknown>) {
             assert.equal(route, 'render');
-            asked.push(body.complete);
+            asked.push(body.ask ?? body.complete);
             // Asked for every page, the host leaves none pending.
             if (body.complete === 0) shown.pending = null;
             return current('1');
@@ -175,6 +175,17 @@ test('what reads every page completes them all first, then goes on', async () =>
     shown.upToDate = false;
     s.state.current = { ...s.state.current!, preview: 'outdated' } as never;
     await assert.rejects(completePages(s), /a problem stops the whole document/);
+    s.state.current = null;
+});
+
+test('a page asked for alone is asked once, not every page, and a page none pending asks nothing', async () => {
+    const { s, asked, shown } = setup(5);
+    await completePages(s, 3);
+    assert.deepEqual(asked, [[3, 4]]);
+    assert.notEqual(shown.pending, null, 'the other pages stay pending');
+    shown.pending = null;
+    await completePages(s, 4);
+    assert.deepEqual(asked, [[3, 4]]);
     s.state.current = null;
 });
 

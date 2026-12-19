@@ -41,6 +41,7 @@ export interface CommandServices {
         | 'pump'
         | 'sourceBarrier'
         | 'completePages'
+        | 'askPage'
         | 'settled'
         | 'changePublishing'
         | 'supplyLibrary'

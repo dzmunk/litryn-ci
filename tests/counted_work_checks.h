@@ -5,27 +5,29 @@
 /* Counted work: what each stage of a publication made, copied, compared,
  * encoded and walked for one keystroke near the start of plain prose, and of prose with a note on
  * every third paragraph, at 17, 103 and 264 pages, with two pages in view and with every page
- * exact. Every stage's counts must be equal at every length but pagination's, which may grow by
- * a few records per page added. tests/counted_work.txt lists today's exceptions, each a stage's
+ * exact, and for a reveal of the last paragraph. Every stage's counts must be equal at every length
+ * but pagination's, which may grow by a few records per page added, and a reveal's, which halves
+ * over the text, its lines, its pages and a page's cells and so may grow by a few records each
+ * time the document doubles. tests/counted_work.txt lists today's exceptions, each a stage's
  * counts at the three lengths, which a run may not exceed; a row whose stage now passes, or one
  * a run no longer needs, fails until it is taken out. */
 enum
 {
     WORK_LENGTHS = 3,
     WORK_DOCUMENTS = 2,
-    WORK_EDITS = 3,
+    WORK_EDITS = 4,
     WORK_MODES = 2,
     WORK_FIELDS = 5,
-    WORK_PAGE_RECORDS = 4 /* Pagination's records per page added. */
+    WORK_PAGE_RECORDS = 4,   /* Pagination's records per page added. */
+    WORK_REVEAL_RECORDS = 16 /* A reveal's records each time the pages double. */
 };
 
 static const char *const work_stages[LITRYN_STAGES] = {
-    "realization",    "view",        "graph",    "projection",     "layout-inputs",
-    "shaping",        "line-breaks", "composer", "line-geometry",  "pagination",
-    "glyph-geometry", "display",     "targets",  "page-semantics", "inspection",
-    "serialization",  "html"};
+    "realization", "view",           "graph",         "projection",    "layout-inputs",  "shaping",
+    "line-breaks", "composer",       "line-geometry", "pagination",    "glyph-geometry", "display",
+    "targets",     "page-semantics", "inspection",    "serialization", "html",           "reveal"};
 static const char *const work_documents[WORK_DOCUMENTS] = {"prose", "notes"};
-static const char *const work_edits[WORK_EDITS] = {"letter", "enter", "backspace"};
+static const char *const work_edits[WORK_EDITS] = {"letter", "enter", "backspace", "reveal"};
 static const char *const work_modes[WORK_MODES] = {"view", "whole"};
 /* Paragraphs giving 17, 103 and 264 pages. */
 static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {{247, 1545, 3955},
@@ -77,8 +79,24 @@ static bool work_edit(litryn_editor_session *s, litryn_u64 *revision, litryn_u64
     return true;
 }
 
+/* A reveal of the story's last paragraph, far past the edits: found on its page when that page
+ * is exact, else refused naming it (EDITOR_APP "Protocol"). */
+static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, size_t paragraphs)
+{
+    char needle[48];
+    snprintf(needle, sizeof(needle), "Paragraph %zu. ", paragraphs - 1);
+    const size_t at = position_of(s, needle);
+    CHECK(at != SIZE_MAX);
+    const litryn_editor_command command = {.revision = revision, .from = at + 4, .to = at + 4};
+    litryn_editor_receipt receipt = {0};
+    const litryn_result r = litryn_editor_session_reveal(s, &command, &receipt);
+    CHECK(r == LITRYN_OK ? receipt.has_selection && !receipt.reveal_page : receipt.reveal_page > 0);
+    return true;
+}
+
 /* Each edit's counts in one session of a document at one length: a letter typed twice into one
- * paragraph, two Enters and two Backspaces, each second one counted. */
+ * paragraph, two Enters and two Backspaces, each second one counted, then two reveals of the last
+ * paragraph, the second counted. */
 static bool work_measure(size_t document, size_t length, size_t mode,
                          litryn_stage_work counts[WORK_EDITS], size_t *pages)
 {
@@ -133,6 +151,11 @@ static bool work_measure(size_t document, size_t length, size_t mode,
         {
             /* The edit's own work (its source projection) and its publication's. */
             work = (litryn_stage_work){0};
+            if (e == WORK_EDITS - 1)
+            {
+                CHECK(work_reveal(s, revision, work_paragraphs[document][length]));
+                continue;
+            }
             CHECK(work_edit(s, &revision, ++sequence, steps[e][k].needle, steps[e][k].deleted,
                             steps[e][k].insert));
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
@@ -214,21 +237,30 @@ static bool work_table(work_row *rows, size_t room, size_t *count)
     return good;
 }
 
-/* Whether a stage's counts pass: equal at every length, or pagination's growing by at most
- * WORK_PAGE_RECORDS records a page added. */
+/* Whether a stage's counts pass: equal at every length, pagination's growing by at most
+ * WORK_PAGE_RECORDS records a page added, or a reveal's by at most WORK_REVEAL_RECORDS each time
+ * the pages double. */
 static bool work_passes(size_t stage, const litryn_stage_count c[WORK_LENGTHS],
                         const size_t pages[WORK_LENGTHS])
 {
     for (size_t l = 1; l < WORK_LENGTHS; ++l)
     {
+        size_t doublings = 0;
+        while (pages[0] && pages[0] << doublings < pages[l])
+        {
+            ++doublings;
+        }
         for (size_t f = 0; f < WORK_FIELDS; ++f)
         {
             const size_t first = work_field(&c[0], f);
             const size_t here = work_field(&c[l], f);
             const size_t allowed = stage == LITRYN_STAGE_PAGINATION && pages[l] > pages[0]
                                        ? first + WORK_PAGE_RECORDS * (pages[l] - pages[0])
+                                   : stage == LITRYN_STAGE_REVEAL
+                                       ? first + WORK_REVEAL_RECORDS * doublings
                                        : first;
-            if (here > allowed || (stage != LITRYN_STAGE_PAGINATION && here != first))
+            const bool grows = stage == LITRYN_STAGE_PAGINATION || stage == LITRYN_STAGE_REVEAL;
+            if (here > allowed || (!grows && here != first))
             {
                 return false;
             }

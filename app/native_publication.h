@@ -88,13 +88,13 @@ typedef struct litryn_native_publication_request
      * (litryn_text_display_request.exact_set), the window [exact_from, exact_pages). */
     bool exact_set;
     size_t exact_from;
-    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
+    size_t exact_prefix;          /* See litryn_text_display_request.exact_prefix. */
+    size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
     /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
      * pages are exact too (litryn_live_native_policy.exact_sources). A story they stop later
      * raises the stop of every story captured after it (litryn_native_publication_stops). */
     const size_t *exact_sources;
     size_t exact_source_count;
-    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     /* Compositions of this revision made before this one that stopped a story at fewer pages than
      * another's sources asked for (litryn_native_publication_stops), stated in its snapshot. */
     size_t stop_passes;

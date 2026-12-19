@@ -2856,6 +2856,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         [LITRYN_APP_FIELD_REVEAL_TARGET] = receipt->reveal.target,
         [LITRYN_APP_FIELD_REVEAL_ANCHOR] = receipt->reveal.anchor,
         [LITRYN_APP_FIELD_REVEAL_FOCUS] = receipt->reveal.focus,
+        [LITRYN_APP_FIELD_REVEAL_PAGE] = receipt->reveal_page,
         [LITRYN_APP_FIELD_PATCH_FROM] = receipt->patch.from,
         [LITRYN_APP_FIELD_PATCH_TO] = receipt->patch.to,
         [LITRYN_APP_FIELD_PATCH_INSERTED] = receipt->patch.inserted,

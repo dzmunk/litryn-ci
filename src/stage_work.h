@@ -33,6 +33,10 @@ typedef enum litryn_stage
     LITRYN_STAGE_INSPECTION,
     LITRYN_STAGE_SERIALIZATION,
     LITRYN_STAGE_HTML,
+    /* Not a publication's: a reveal finding a source place's stop or its pending page, walking the
+     * source index's chunks and mappings, the composition's lines and the page's cells (the
+     * control without a held source index, every stop). */
+    LITRYN_STAGE_REVEAL,
     LITRYN_STAGES
 } litryn_stage;
 

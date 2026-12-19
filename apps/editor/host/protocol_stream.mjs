@@ -14,8 +14,10 @@ export class ProtocolWorker {
         // replaces a range of (EDITOR_APP "Source replacements").
         this.lastSource = null;
         this.protocol = protocol;
-        // The page's viewport, its first page and its last plus one, as its last request stated it.
+        // The page's viewport, its first page and its last plus one, as its last request stated it,
+        // and the pages the request being served asks for before the page shows them.
         this.viewport = [0, 0];
+        this.ask = [0, 0];
         this.write = write;
         this.shutdown = shutdown;
         this.pending = null;
@@ -57,8 +59,9 @@ export class ProtocolWorker {
             throw Error('Worker unavailable or request too large');
         const frame = Buffer.alloc(4 + REQUEST_HEADER + payload.length);
         frame.writeUInt32BE(frame.length - 4);
-        // The last two header words are where the page looks (EDITOR_APP "Protocol"), outside
-        // replay identity: its viewport's first page and its last plus one, 0 when not stated.
+        // The last four header words are where the page looks and what it is about to look at
+        // (EDITOR_APP "Protocol"), outside replay identity: its viewport's first page and its
+        // last plus one, then the asked pages' alike, 0 when not stated.
         [
             this.protocol,
             op,
@@ -69,6 +72,7 @@ export class ProtocolWorker {
             sourceFormat,
             typing,
             ...this.viewport,
+            ...this.ask,
         ].forEach((v, i) => frame.writeBigUInt64BE(BigInt(v), 4 + i * 8));
         payload.copy(frame, 4 + REQUEST_HEADER);
         return new Promise((resolve, reject) => {

@@ -108,7 +108,8 @@ typedef struct litryn_live_native_policy
      * that serializes itself captures every page. */
     size_t exact_pages;
     size_t exact_from;
-    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
+    size_t exact_prefix;          /* See litryn_text_display_request.exact_prefix. */
+    size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
     /* Rechecking a retained story against its paint: borrow its exact page set for this
      * capture only, as in litryn_text_display_request. */
     const bool *exact_pending;
@@ -117,7 +118,6 @@ typedef struct litryn_live_native_policy
      * later than exact_pages. */
     const size_t *exact_sources;
     size_t exact_source_count;
-    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
      * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
      * the call. When the layout request may continue it, the capture continues it instead of

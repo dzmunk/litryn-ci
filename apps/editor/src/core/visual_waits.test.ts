@@ -67,11 +67,17 @@ function setup(answer?: () => Promise<unknown>) {
     const w = work();
     let draws = 0;
     const page = { pending: true, revision: 1 };
+    const asked: string[] = [];
+    const shown = { document: 'd' };
     const preview = pagePreview(page, log, () => v);
     const v = createVisualInputState({
         session: {
             get current() {
-                return { document: 'd', revision: String(page.revision), preview: 'current' };
+                return {
+                    document: shown.document,
+                    revision: String(page.revision),
+                    preview: 'current',
+                };
             },
             get busy() {
                 return !w.idle;
@@ -84,6 +90,12 @@ function setup(answer?: () => Promise<unknown>) {
             settled: w.ended,
             waitSlot: async () => {},
             async completePages() {
+                asked.push('every');
+                await w.ended();
+                page.pending = false;
+            },
+            async askPage(at: number) {
+                asked.push(`page ${at}`);
                 await w.ended();
                 page.pending = false;
             },
@@ -104,7 +116,7 @@ function setup(answer?: () => Promise<unknown>) {
         message: (text: string) => void messages.push(text),
         status: () => void ++draws,
     } as never);
-    return { v, log, messages, end: w.end, drawn: () => draws };
+    return { v, log, messages, end: w.end, drawn: () => draws, page, asked, shown };
 }
 
 test('a move that reaches a pending page is made once every page is exact, before what follows', async () => {
@@ -115,6 +127,28 @@ test('a move that reaches a pending page is made once every page is exact, befor
     await end();
     assert.deepEqual(log, ['ArrowDown', 'ArrowRight', 'x']);
     assert.deepEqual(messages, []);
+});
+
+test('a move naming its page asks for it alone, once per document and revision', async () => {
+    const { v, log, end, page, asked, shown } = setup();
+    awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
+    await end();
+    page.pending = true;
+    // Still waiting at the same revision: every page.
+    awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
+    await end();
+    // Another document opened at the same revision asks for its page alone again.
+    shown.document = 'e';
+    page.pending = true;
+    awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
+    await end();
+    assert.deepEqual(
+        [asked, log],
+        [
+            ['page 1', 'every', 'page 1'],
+            ['End', 'End', 'End'],
+        ],
+    );
 });
 
 test('a carried move that reaches a pending page waits there in its turn, commands behind it', async () => {

@@ -2378,6 +2378,12 @@ static litryn_result old_lines(const litryn_native_publication *p,
             record[i] = now->record_lines.data;
             record_count[i] = now->record_lines.length;
         }
+        /* A continued layout's draws are those of the lines its records name. */
+        else if (now->record_publication == was[k].captured && display && now->layout_continued)
+        {
+            record[i] = now->record_lines.data;
+            record_count[i] = now->record_lines.length;
+        }
         else if (now->record_publication == was[k].captured && display && now->frame)
         {
             litryn_text_display_view shown;
@@ -3177,13 +3183,17 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                     page->frames_length = painted->frames[i]->length;
                 }
             }
-            /* The retained units are current when they are this page's exact relative bytes:
-             * left out, by the page's proof; otherwise unit by unit. */
+            /* A retained unit stands for a unit only by proof, never by comparing bytes, so a
+             * worker that lets them go refers to the same units as one that keeps them: the
+             * page's (its records the same, or none as before), a line's (its regions and cells
+             * taken from a line of the last capture), or a pending page's head. */
             const size_t from = first_unit[i];
             const size_t count = first_unit[i + 1] - from;
             size_t old = 0;
             size_t old_count;
             const bool held = retained_page(records, i, &old, &old_count) && old_count == count;
+            const bool *proof = bare ? bare : identical;
+            const bool proved = held && proof && proof[i];
             const bool left_out = held && kept_arg && kept_arg[i].count;
             /* A page left out whose head the packet made again, its bindings having moved. */
             const bool head_made = left_out && heads_made && heads_made[i];
@@ -3201,31 +3211,30 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             {
                 const size_t u = from + k + 2;
                 const size_t length = unit_ends[u] - unit_ends[u - 1];
-                /* A line taken by proof (its bytes left out without verify), else this page's
-                 * own retained unit when its bytes are the same. */
+                /* A line taken by proof (its bytes left out without verify), else the page's. */
                 const size_t line = from - i + k - 1;
-                const size_t moved = !left_out && k && line_from ? line_from[line] : 0;
+                const size_t moved = !proved && k && line_from ? line_from[line] : 0;
                 /* The last publication's head of a pending page, where its units are the records.
                  */
                 const size_t head = !k && records == retention && last_heads ? last_heads[i] : 0;
-                const size_t kept = moved ? moved : head ? head : held ? old + k + 1 : 0;
+                const size_t kept = moved ? moved : head ? head : proved ? old + k + 1 : 0;
                 const litryn_section_unit *was = kept ? records->packets[kept - 1] : NULL;
                 const bool out_here = left_out && (k || !head_made);
                 const bool absent_here =
                     out_here || (moved && kept_lines && kept_lines[line] != SIZE_MAX);
                 const unsigned char *bytes = raw + unit_ends[u - 1] - absent;
-                const bool same = was && (out_here || absent_here || head ||
-                                          (was->length == length && was->bytes &&
-                                           !memcmp(litryn_section_unit_bytes(was), bytes, length)));
-                /* Under verify every line is encoded: a proved line whose unit is not its bytes
-                 * refuses the publication, as does a bare page's whose head differs but for its
-                 * bindings, which the encoder makes again wherever they moved. A unit whose bytes
-                 * are released is not compared: the line's own are used. */
-                if (((moved && !absent_here) || (verify && bare && bare[i])) && !same && was &&
-                    was->bytes &&
-                    (k || !(verify && bare && bare[i]) ||
-                     !litryn_native_packet_heads_alike(litryn_section_unit_bytes(was), was->length,
-                                                       bytes, length)))
+                /* Under verify every unit is encoded and compared with the unit standing for it:
+                 * a proved unit that is not its bytes refuses the publication. A proved page's
+                 * head is its own only with the bindings it had, which the encoder otherwise
+                 * makes again (head_made): one differing but for its bindings is written. */
+                const bool equal = verify && was && was->bytes && was->length == length &&
+                                   !memcmp(litryn_section_unit_bytes(was), bytes, length);
+                const bool own_head = !k && proved && !head;
+                const bool same =
+                    was && (verify ? equal || !own_head : out_here || absent_here || head || moved);
+                if (verify && was && was->bytes && !equal &&
+                    (!own_head || !litryn_native_packet_heads_alike(litryn_section_unit_bytes(was),
+                                                                    was->length, bytes, length)))
                 {
                     r = LITRYN_ERROR_INVALID_ARGUMENT;
                 }

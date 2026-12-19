@@ -70,7 +70,8 @@ function movedTo(asked: Element | null): 'field' | 'source' | null {
 
 /** The page's caret or selection moved to the source range `from`–`to`, once the page shows it;
  * whether the page has a place for it (generated text and syntax have none). A place on a page
- * still pending (PUBLISHING "Pending pages") is shown once every page is complete. The page takes
+ * still pending (PUBLISHING "Pending pages") is shown once that page is asked for and exact. The
+ * page takes
  * the keyboard, unless the person has gone to a field or Source since this was asked, when `asked`
  * held it: their keys go where they put them. */
 export async function showOnPage(
@@ -82,12 +83,22 @@ export async function showOnPage(
     const { services } = context;
     if (await settle(services, 'page')) return false;
     const shown = await placeOnPage(context, from, to, asked);
+    if (typeof shown === 'number') {
+        // Its page is pending: that page is asked for, then the place revealed again.
+        try {
+            await services.session.askPage(shown);
+        } catch {
+            return false;
+        }
+        return (await placeOnPage(context, from, to, asked)) === true;
+    }
     if (shown !== 'pending') return shown;
     if (await settle(services, 'whole')) return false;
     return (await placeOnPage(context, from, to, asked)) === true;
 }
 
-/** Moves the page's selection to the range, or says the page holding it is still pending. */
+/** Moves the page's selection to the range, or says the page holding it is still pending: the
+ * page's number when the reveal names it (one left pending holds no place yet). */
 async function placeOnPage(
     context: CommandContext,
     from: number,
@@ -101,8 +112,9 @@ async function placeOnPage(
         services.post('reveal', revealBody(context, null, from, to)),
     );
     const p = preview(context);
-    if (session.current?.revision !== revision || result.status || !result.reveal || !p)
-        return false;
+    if (session.current?.revision !== revision) return false;
+    if (result.status && typeof result.revealPage === 'number') return result.revealPage;
+    if (result.status || !result.reveal || !p) return false;
     if (p.identity.publication !== result.reveal[4]) return false;
     const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
     const moved = movedTo(asked);

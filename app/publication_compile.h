@@ -109,9 +109,9 @@ typedef struct litryn_publication_compile_request
     bool exact_set;                 /* See litryn_native_publication_request.exact_set. */
     size_t exact_from;              /* See litryn_native_publication_request.exact_from. */
     size_t exact_prefix;            /* See litryn_native_publication_request.exact_prefix. */
+    size_t asked_from, asked_end;   /* See litryn_text_display_request.asked_from. */
     const size_t *exact_sources;    /* See litryn_native_publication_request.exact_sources. */
     size_t exact_source_count;
-    size_t exact_spans;            /* See litryn_text_display_request.exact_spans. */
     size_t stop_passes;            /* See litryn_native_publication_request.stop_passes. */
     bool paragraph_edits_full;     /* See litryn_live_native_policy.paragraph_edits_full. */
     litryn_stage_work *work;       /* See litryn_live_native_policy.work. */

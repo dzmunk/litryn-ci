@@ -3,11 +3,11 @@
 import { publicationLimit, sectionSlice, type SectionBytes } from './section_bytes.ts';
 
 // A publication's page table: each page's state word (bit 0 exact, else pending; bit 1 its
-// generated read-only fields pending) and mark digest, and the generation it completes (0: none).
-export type PageTable = { base: number; states: Uint8Array; marks: Uint8Array };
+// generated read-only fields pending; bit 2 pending with no last paint).
+export type PageTable = { states: Uint8Array };
 // The sections' header: the body, snapshot and packet lengths, the complete length and the
 // directory's, each checked against the sections; the page table stands between the packet and
-// the directory, its 16-byte head (page count, base generation) and 40 bytes a page.
+// the directory, its 16-byte head (page count, run count) and 16 bytes a run of pages.
 export function sectionLengths(bytes: SectionBytes) {
     if (bytes.length < 48 || bytes.length > publicationLimit)
         throw Error('Invalid native sections');
@@ -31,7 +31,7 @@ export function sectionLengths(bytes: SectionBytes) {
         packet > bytes.length - 48 - body - snapshot ||
         directory > bytes.length - 48 - body - snapshot - packet ||
         table < 16 ||
-        (table - 16) % 40 ||
+        (table - 16) % 16 ||
         completeBytes < body + snapshot + packet ||
         completeBytes > publicationLimit - 48
     )
@@ -46,22 +46,31 @@ export function sectionLengths(bytes: SectionBytes) {
         pages: pageTable(sectionSlice(bytes, tableAt, tableAt + table)),
     };
 }
-// The page table read and checked: its count matches its length, and a state word with a bit
+// The page table read and checked: runs of pages in one state, each of at least one page and
+// none repeating the state before it, covering its page count exactly; a state word with a bit
 // other than the three it defines, with only bit 1, or with bit 2 beside another, refuses.
 function pageTable(table: Uint8Array): PageTable {
     const view = new DataView(table.buffer, table.byteOffset, table.byteLength),
-        count = (table.length - 16) / 40;
-    if (view.getUint32(0) || view.getUint32(4) !== count || view.getUint32(8))
+        count = view.getBigUint64(0);
+    if (
+        view.getBigUint64(8) !== BigInt((table.length - 16) / 16) ||
+        count > BigInt(publicationLimit)
+    )
         throw Error('Contradictory native page table');
-    const states = new Uint8Array(count),
-        marks = new Uint8Array(count * 32);
-    for (let i = 0; i < count; i++) {
-        const at = 16 + i * 40,
-            word = view.getUint32(at + 4);
-        if (view.getUint32(at) || (word > 3 && word !== 4) || word === 2)
+    const states = new Uint8Array(Number(count));
+    let at = 0,
+        last = -1;
+    for (let i = 16; i < table.length; i += 16) {
+        const n = view.getBigUint64(i),
+            high = view.getUint32(i + 8),
+            word = view.getUint32(i + 12);
+        if (!n || n > BigInt(states.length - at) || word === last)
+            throw Error('Contradictory native page table');
+        if (high || (word > 3 && word !== 4) || word === 2)
             throw Error('Invalid native page state');
-        states[i] = word;
-        marks.set(table.subarray(at + 8, at + 40), i * 32);
+        states.fill(word, at, (at += Number(n)));
+        last = word;
     }
-    return { base: view.getUint32(12), states, marks };
+    if (at !== states.length) throw Error('Contradictory native page table');
+    return { states };
 }

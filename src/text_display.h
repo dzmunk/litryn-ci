@@ -6,6 +6,7 @@
 #include "ink.h"
 #include "page_box.h"
 #include "page_line_boxes.h"
+#include "page_view.h"
 #include "stage_work.h"
 #include "stop_table.h"
 
@@ -274,6 +275,9 @@ typedef struct litryn_text_display_request
     size_t exact_from;
     /* With exact_set: pages [0, exact_prefix) are exact too, as a completion's batch asks. */
     size_t exact_prefix;
+    /* With exact_set: pages [asked_from, asked_end) are exact too, the pages a request asks for
+     * before it shows them (EDITOR_APP "Protocol"), wherever they stand. */
+    size_t asked_from, asked_end;
     /* Optional, with exact_set: the pending pages before exact_pages, given rather than decided
      * (page_count flags), as an oracle stops where another display stopped
      * (litryn_text_display_view.pending). */
@@ -284,13 +288,13 @@ typedef struct litryn_text_display_request
      * outside this text's own origins adds none. */
     const size_t *exact_sources;
     size_t exact_source_count;
-    /* With exact_set: the last 2 * exact_spans sources are pairs, a selection's two ends, every
-     * page between whose pages is exact too (PUBLISHING "Pending pages"). */
-    size_t exact_spans;
     /* With exact_sources: a later text's stop reads this one's (litryn_text_display_view
      * .sources_exact), so they are found even when every page is exact; otherwise only while some
      * page would be pending. */
     bool sources_read_later;
+    /* The paragraphs from this one on are the notes' bodies (LITRYN_PAGE_FLOW_NOTES), composed
+     * after the text; zero when the text has none. */
+    size_t note_paragraph;
 } litryn_text_display_request;
 
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
@@ -509,6 +513,10 @@ typedef struct litryn_text_display_line_chunk
      * NULL). */
     const litryn_line_box *boxes, *columns;
     const litryn_page_line_boxes *box_chunk;
+    /* Its lines' runs by flow (src/page_view.h), relative to its first line: what a search by
+     * composition line finds the page's lines from. */
+    const litryn_page_flow_view *flows;
+    size_t flow_count;
 } litryn_text_display_line_chunk;
 
 /* A page's lines: its line chunk (NULL for a page of none) and what makes its numbers global; a
@@ -519,6 +527,11 @@ typedef struct litryn_text_display_page_lines
 {
     const litryn_text_display_line_chunk *chunk;
     size_t first_line, input_line, composition_line, paragraph, logical, cluster, glyph, order;
+    /* Where each flow (src/page_view.h) stands at the page's start: the end of the furthest of its
+     * composition lines set on an earlier page. Not decreasing from page to page, so the page
+     * holding a flow's composition line is found by halving (litryn_text_display_composition_page).
+     */
+    size_t flow_at[LITRYN_PAGE_FLOWS];
     bool pending;
 } litryn_text_display_page_lines;
 
@@ -563,6 +576,10 @@ typedef struct litryn_text_display_view
      * composition line, and its text are the display's (litryn_text_display_mapping,
      * litryn_text_display_text). A merged view's holds only its text. */
     const litryn_line_compose_view *composition;
+    /* The source index of the itemization that composition was made from, held by the display
+     * (NULL where made with another allocator than the display's chunks): a source position's
+     * logical one is read from it (litryn_text_source_index_view). */
+    const struct litryn_text_source_index *source_index;
     size_t mapping_count;
     size_t display_length;
     size_t storage_bytes;
@@ -598,6 +615,9 @@ typedef struct litryn_text_display_view
     const unsigned char *line_signatures;
     const size_t *line_signature_ends;
     size_t matched_lines;
+    /* Some flow's lines are not placed in its composition order from page to page: a search by
+     * composition line reads every page (litryn_text_display_composition_page). */
+    bool flows_unordered;
     /* With matched lines: for each line, the previous display's line it was taken from (on a page
      * that matched none), or whose records it was built with exactly as taking that line would
      * give them (a line of a paragraph composed again, whose signature names its new plan), or
@@ -770,6 +790,12 @@ static inline size_t litryn_text_display_page_composition_line(const litryn_text
     return litryn_text_display_page_placed(d, p, li)->composition_line +
            d->page_lines[p].composition_line;
 }
+
+/* The page and display line holding composition line k of flow `flow` (src/page_view.h), found by
+ * halving over the pages' flow_at and reading the runs of the page found; false when no page sets
+ * it (an overset line). *visited (optional) adds the pages read. */
+bool litryn_text_display_composition_page(const litryn_text_display_view *d, unsigned flow,
+                                          size_t k, size_t *page, size_t *line, size_t *visited);
 
 static inline size_t litryn_text_display_line_paragraph(const litryn_text_display_view *d,
                                                         size_t li)

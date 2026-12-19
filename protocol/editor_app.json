@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "9c5642e3f4ecb017",
+  "payloadLayouts": "431694beda5e9fdf",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -18,7 +18,9 @@
     "source_format",
     "typing",
     "viewport_start",
-    "viewport_end"
+    "viewport_end",
+    "ask_start",
+    "ask_end"
   ],
   "response": [
     "version",
@@ -142,7 +144,7 @@
     "optimizer_edges",
     "optimizer_certified",
     "optimizer_exact",
-    "search_reserved_0",
+    "reveal_page",
     "search_reserved_1",
     "search_reserved_2",
     "search_reserved_3",

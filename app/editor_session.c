@@ -1271,17 +1271,24 @@ litryn_result litryn_editor_session_reveal(litryn_editor_session *s, const litry
     }
     litryn_authored_edit_selection source;
     litryn_editor_receipt result = {0};
-    r = c->reveal_component ? litryn_live_reveal_component(s->live, c->target, &source)
-                            : litryn_live_reveal(s->live, selected, &source, &result.reveal);
+    size_t pending = SIZE_MAX;
+    r = c->reveal_component
+            ? litryn_live_reveal_component(s->live, c->target, &source)
+            : litryn_live_reveal_at(s->live, selected, &source, &result.reveal, &pending);
     /* The source widget supplies a position, not a native affinity. Prefer
      * BEFORE_NEXT; at a Text end only AFTER_PREVIOUS may have an exact stop.
      * Each query still requires one unique current source/affinity placement. */
     if (r == LITRYN_ERROR_INVALID_ARGUMENT && !c->format_visual && !c->reveal_component &&
-        c->from == c->to)
+        c->from == c->to && pending == SIZE_MAX)
     {
         selected.source.start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
         selected.source.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-        r = litryn_live_reveal(s->live, selected, &source, &result.reveal);
+        r = litryn_live_reveal_at(s->live, selected, &source, &result.reveal, &pending);
+    }
+    if (r != LITRYN_OK && pending != SIZE_MAX)
+    {
+        out->reveal_page = pending + 1;
+        return r;
     }
     if (r == LITRYN_OK)
     {

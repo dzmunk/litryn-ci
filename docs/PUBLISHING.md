@@ -2041,14 +2041,17 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   never names the publication, so a
   kept page keeps its tag. The producer charges the omitted shell and base64 to the caller's aggregate
   allowance, with no allowance per section; failure leaves output unchanged.
-- **Page table** (`app/evaluated_html.c`): a big-endian u64 page count and base generation,
-  then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
-  marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
-  fields (a folio's page count) are pending while its story text is exact; bit 2 alone says the
-  page is pending with no last paint, drawn blank ([Pending pages](#pending-pages)); any other bit,
-  bit 1 alone or bit 2 beside another refuses. The host checks the count against the length; the worker's reply refers to an
-  unchanged table as to a plain unit. A page is pending when the publication left it so
-  ([Pending pages](#pending-pages)).
+- **Page table** (`app/evaluated_html.c`): a big-endian u64 page count and run count, then per
+  run of consecutive pages in one state a big-endian u64 page count (at least one) and state word,
+  no run repeating the state of the one before it, the runs covering the page count exactly: its
+  size is the number of state changes, so a document whose pages are all exact is one run. Bit 0
+  is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only fields (a
+  folio's page count) are pending while its story text is exact; bit 2 alone says the page is
+  pending with no last paint, drawn blank ([Pending pages](#pending-pages)); any other bit, bit 1
+  alone or bit 2 beside another refuses. The host checks the runs (`pageRuns`,
+  `apps/editor/host/sections.mjs`); the page reads each page's state from them
+  (`section_head.ts`); the worker's reply refers to an unchanged table as to a plain unit. A page
+  is pending when the publication left it so ([Pending pages](#pending-pages)).
 - **Pending pages on the page.** The installer reads the states (`section_head.ts`) over a body
   holding every page; a table of another page count refuses. A pending page keeps the shown
   publication's section, svg and paint as they stand, marked (`data-pending`), or, when it has
@@ -2250,12 +2253,11 @@ The exact pages are a set, and a key makes no other page exact. For a publicatio
 (`exact_set`, which every sections publication the worker asks for has) they are:
 
 - the viewport's pages, [first, last] (the request's viewport words, which the worker gives as
-  `exact_from` and `exact_pages`), and a completion's first pages;
+  `exact_from` and `exact_pages`), the pages the request asks for (its ask words, `asked_from` and
+  `asked_end`: a page the person is taken to before it is shown), and a completion's first pages;
 - the page of the edit's end and of each caret end (both pages where it is one paragraph's end and
   the next one's start), and the page after it where that end stands on its page's last line, from
   which the next key may reach it;
-- every page between a selection's ends, so a multi-page selection or a Find hit (a selection) is
-  exact whole (`exact_spans`);
 - every page taken whole from an exact page of the last capture, at no cost;
 - every page, when pages holding lines are taken whole after the last page the edit changed: the
   edit has come back in step before the text's end, and only the changed pages are built.
@@ -2307,6 +2309,18 @@ build. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exa
 against an always-whole session, pending pages against their last paint, and the publication made
 whole again against a cold open; `pending_pages_keep_their_pictures` checks that every picture a
 pending page's paint places is defined after the only other use is deleted.
+A display holds the source index of the itemization its composition was made from (its chunk
+places, suppliers and spans, made with the chunk allocator and charged to the realization's
+storage), so a reveal maps a source position to its place in the text the display was made from
+whatever has been made since. A chunk's span is the source bytes its written mappings cover; the
+spans are kept in order of start and nest (a footnote's body inside the paragraph its mark stands
+in, though the realization lays every body after the text), so a position is found by halving to
+the last span starting at or before it and, while that span ends before it, the span holding it.
+A byte after a note's mark is thus the text's, for a reveal and for the page an edit or caret
+there makes exact. One index stands for each
+display alive: at most three publications are held at once (the shown one, the candidate and the
+one being prepared), a story store's kept result being one of theirs, so a story holds at most
+three indexes, each a place and its suppliers per paragraph.
 A retained story proves its current source against the exact pages it painted. Recapture borrows
 that display's pending flags only for the call. The replacement still has to match the scene.
 Recapture takes its story's plan store as the session holds it then, never one the publication was

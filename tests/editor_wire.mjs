@@ -2730,7 +2730,7 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     );
 }
 // Words 220..239 are the 20 field suppliers (0 engine to 5 enclosing); 240..242, 200..202, 209..214
-// and 121..125 are reserved zero.
+// and 122..125 are reserved zero; word 121 is a refused reveal's pending page, one-based.
 // Words 191..198 are the origins of fields 16 to 19 (the scoring's penalties, the direction and
 // the composer), after the first sixteen's at 80..111; word 199 is the composer, 1 line.
 // Word 203 is a closed tree refusal; word 204 names a refused Open's file, one-based.
@@ -2788,8 +2788,8 @@ for (const [at, v] of [
     // Field 206 is a refused change's problem: a code outside 3001-3999 is
     // refused.
     [206, 1],
-    // Words 121-125 are reserved zero.
-    [121, 1],
+    // Words 122-125 are reserved zero.
+    [122, 1],
     [125, 1],
 ]) {
     const bad = Buffer.from(scoped);
@@ -2798,6 +2798,15 @@ for (const [at, v] of [
         () => decodeResponse(bad, { protocol: 35, op: 57 }),
         /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage/,
     );
+}
+{
+    // A reveal names a pending page only when it is refused, as a safe integer: a success naming
+    // one is malformed.
+    const named = Buffer.from(scoped);
+    named.writeBigUInt64BE(1n, 121 * 8);
+    assert.throws(() => decodeResponse(named, { protocol: 35, op: 57 }), /Invalid reveal page/);
+    named.writeBigUInt64BE(2n ** 53n, 121 * 8);
+    assert.throws(() => decodeResponse(named, { protocol: 35, op: 57 }), /Invalid reveal page/);
 }
 {
     // Every operation's refusal may name its problem, a code of the document's (3001 to 3999); any

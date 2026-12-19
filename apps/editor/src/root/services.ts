@@ -354,9 +354,11 @@ function loadCaretDeps(root: ServiceRoot, parts: Parts) {
         async pageOf(from: number, to: number, document: string, revision: string) {
             const target = Array(10).fill('0') as string[];
             const reply = await reveal({ document, revision, visual: false, target, from, to });
-            return reply.status ? null : (reply.reveal ?? null);
+            if (reply.status) return typeof reply.revealPage === 'number' ? reply.revealPage : null;
+            return reply.reveal ?? null;
         },
         completePages: () => parts.session.completePages(),
+        askPage: (page: number) => parts.session.askPage(page),
         page: () => parts.publication.frame.contentWindow,
         onRest: (listener: () => void) => void parts.rest.onRest(listener),
         storage: tabStorage(),

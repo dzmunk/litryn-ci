@@ -76,7 +76,10 @@ function emptyMenu(trigger: HTMLButtonElement, label: string) {
     return list;
 }
 
-/** Opens and closes the menu: a click outside closes it, Escape returns to the trigger. */
+/** Opens and closes the menu: a click outside closes it, Escape returns to the trigger. It opens
+ * over the page, placed under the trigger as it stands, so no container clips it and opening it
+ * changes no layout (a toolbar fits its controls to its width, and would move the field away);
+ * scrolling anything else closes it, as a select's list does. */
 function menuOf(
     root: HTMLElement,
     trigger: HTMLButtonElement,
@@ -90,10 +93,14 @@ function menuOf(
         list.hidden = true;
         trigger.setAttribute('aria-expanded', 'false');
         document.removeEventListener('pointerdown', outside, true);
+        document.removeEventListener('scroll', scrolled, true);
         if (restore) trigger.focus();
     };
     const outside = (event: Event) => {
         if (!root.contains(event.target as Node)) close(false);
+    };
+    const scrolled = (event: Event) => {
+        if (!list.contains(event.target as Node)) close(false);
     };
     const open = () => {
         const entries = options.choices().map((choice) =>
@@ -113,9 +120,13 @@ function menuOf(
         list = fresh;
         list.append(...entries);
         menuKeys(list, entries, close);
+        const at = trigger.getBoundingClientRect();
+        list.style.top = `${at.bottom}px`;
+        list.style.left = `${at.left}px`;
         list.hidden = false;
         trigger.setAttribute('aria-expanded', 'true');
         document.addEventListener('pointerdown', outside, true);
+        document.addEventListener('scroll', scrolled, true);
         const chosen = entries.find((e) => e.getAttribute('aria-checked') === 'true');
         (chosen ?? entries[0] ?? list).focus();
     };

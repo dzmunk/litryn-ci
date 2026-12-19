@@ -4683,10 +4683,11 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     dq.exact_set = q->exact_set;
     dq.exact_from = q->exact_from;
     dq.exact_prefix = q->exact_prefix;
+    dq.asked_from = q->asked_from;
+    dq.asked_end = q->asked_end;
     dq.exact_pending = q->exact_pending;
     dq.exact_sources = q->exact_sources;
     dq.exact_source_count = q->exact_source_count;
-    dq.exact_spans = q->exact_spans;
     dq.sources_read_later = q->sources_read_later;
     dq.local = c->dq.local ? &c->local : NULL;
     /* The realization and graph the layout read are gone with their publication: this
@@ -6987,11 +6988,13 @@ shaping:
     dq.exact_set = q->exact_set;
     dq.exact_from = q->exact_from;
     dq.exact_prefix = q->exact_prefix;
+    dq.asked_from = q->asked_from;
+    dq.asked_end = q->asked_end;
     dq.exact_pending = q->exact_pending;
     dq.exact_sources = q->exact_sources;
     dq.exact_source_count = q->exact_source_count;
-    dq.exact_spans = q->exact_spans;
     dq.sources_read_later = q->sources_read_later;
+    dq.note_paragraph = frames.note_paragraph < frames.paragraphs ? frames.note_paragraph : 0;
     litryn_glyph_geometry_request geometry_request = {
         .reuse = signer ? litryn_text_display_sign_page : NULL,
         .reuse_line = signer ? litryn_text_display_sign_line : NULL,

@@ -8,6 +8,7 @@ import {
     sectionsDelta,
     resolveSections,
     sectionRootInput,
+    pageStates,
 } from '../apps/editor/host/sections.mjs';
 import { createHash } from 'node:crypto';
 import {
@@ -35,13 +36,19 @@ const directoryBytes = (units) => {
     });
     return out;
 };
-// A page table of `pages` exact pages without marks (PUBLISHING "Update transport").
-const pageTableBytes = (pages = 1, state = 1) => {
-    const table = Buffer.alloc(16 + 40 * pages);
-    table.writeBigUInt64BE(BigInt(pages), 0);
-    for (let i = 0; i < pages; i++) table.writeBigUInt64BE(BigInt(state), 16 + i * 40);
+// A page table (PUBLISHING "Update transport") of runs, each [pages, state]: by default one run
+// of `pages` pages in `state`.
+const pageRunBytes = (runs, count = runs.reduce((n, [pages]) => n + pages, 0)) => {
+    const table = Buffer.alloc(16 + 16 * runs.length);
+    table.writeBigUInt64BE(BigInt(count), 0);
+    table.writeBigUInt64BE(BigInt(runs.length), 8);
+    runs.forEach(([pages, state], i) => {
+        table.writeBigUInt64BE(BigInt(pages), 16 + i * 16);
+        table.writeBigUInt64BE(BigInt(state), 24 + i * 16);
+    });
     return table;
 };
+const pageTableBytes = (pages = 1, state = 1) => pageRunBytes([[pages, state]]);
 // Sections laid out without a page table, given one: its bytes before the directory and its
 // entry, the last.
 const withPages = (sections, table = pageTableBytes()) => {
@@ -85,7 +92,7 @@ assert.equal(fullPublication(bytes, shell(html)), html);
 assert.equal(sections(bytes).body.toString(), body);
 assert.deepEqual(decodePublicationSections(new Uint8Array(bytes)), {
     version: 1,
-    pages: { base: 0, states: new Uint8Array([1]), marks: new Uint8Array(32) },
+    pages: { states: new Uint8Array([1]) },
     body,
     snapshot,
     packetLength: 2,
@@ -103,6 +110,13 @@ assert.deepEqual(decodePublicationSections(new Uint8Array(bytes)), {
     assert.deepEqual([...states(pageTableBytes(3, 0))], [0, 0, 0]);
     assert.deepEqual([...states(pageTableBytes(2, 3))], [3, 3]);
     assert.deepEqual([...states(pageTableBytes(2, 4))], [4, 4]);
+    const mixed = pageRunBytes([
+        [2, 1],
+        [3, 0],
+        [1, 4],
+    ]);
+    assert.deepEqual([...states(mixed)], [1, 1, 0, 0, 0, 4]);
+    assert.deepEqual([...pageStates(mixed)], [1, 1, 0, 0, 0, 4]);
     for (const [table, label] of [
         [pageTableBytes(1, 8), 'an undefined state bit'],
         [pageTableBytes(1, 5), 'a blank page that is exact'],
@@ -116,11 +130,35 @@ assert.deepEqual(decodePublicationSections(new Uint8Array(bytes)), {
             })(),
             'a count past the table',
         ],
+        [pageRunBytes([[2, 1]], 1), 'a run past the count'],
+        [
+            pageRunBytes([
+                [1, 1],
+                [0, 0],
+            ]),
+            'an empty run',
+        ],
+        [
+            pageRunBytes([
+                [1, 1],
+                [1, 1],
+            ]),
+            'a run repeating the state before it',
+        ],
+        [
+            (() => {
+                const t = pageTableBytes(2);
+                t.writeBigUInt64BE(2n, 8);
+                return t;
+            })(),
+            'a run count past the table',
+        ],
     ]) {
         const bytes = withPages(envelopeBare(), table);
         assert.throws(() => decodePublicationSections(new Uint8Array(bytes)), /native/, label);
-        // The host reads the table's count only; the page reads its states.
-        if (label.startsWith('a count')) assert.throws(() => sections(bytes), /native/, label);
+        // The host checks the runs; the page reads the state words too.
+        if (!/^(an undefined|a blank|generated)/.test(label))
+            assert.throws(() => sections(bytes), /native/, label);
     }
     // The page table's entry moved before the packet's: the host refuses the directory.
     const moved = withPages(envelopeBare()),

@@ -4729,9 +4729,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         request.exact_pending = policy->exact_pending;
         request.exact_from = policy->exact_from;
         request.exact_prefix = policy->exact_prefix;
+        request.asked_from = policy->asked_from;
+        request.asked_end = policy->asked_end;
         request.exact_sources = policy->exact_sources;
         request.exact_source_count = policy->exact_source_count;
-        request.exact_spans = policy->exact_spans;
         request.sources_read_later = policy->sources_read_later;
         /* What layout stands in follows what this presentation stood in for tables' cells. */
         if (s == LITRYN_OK && !stood.element_size)

@@ -85,8 +85,10 @@ async function ask(context: CommandContext, visual: boolean) {
     )
         return true;
     if (result.status || !result.postSelection) {
-        // A place on a page still pending has no stop yet: every page is completed, then asked.
+        // A place on a page still pending has no stop yet: the page the reply names is asked for,
+        // else every page is completed, then the place asked again.
         const p = services.publication.frame.contentWindow?.litrynPreview;
+        if (!visual && typeof result.revealPage === 'number') return result.revealPage;
         if (!visual && p?.pendingPages?.()) return false;
         context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
         return true;
@@ -95,18 +97,22 @@ async function ask(context: CommandContext, visual: boolean) {
 }
 
 /** Show in Source (`visual`) or Show on Page. Show in Source shows a selected object's
- * declaration first, when an object is selected. Show on Page to a page still pending completes
- * every page first, then asks again. */
+ * declaration first, when an object is selected. Show on Page to a page still pending asks for
+ * the page the reply names (else completes every page) first, then asks again. */
 export async function reveal(context: CommandContext, visual: boolean) {
     const { services } = context;
     if (visual && (revealInText(context) || services.revealSubject())) return;
     const blocked = await settle(services, 'page');
     if (blocked) return context.notify(blocked);
     try {
-        if (await ask(context, visual)) return;
-        const whole = await settle(services, 'whole');
-        if (whole) return context.notify(whole);
-        if (!(await ask(context, visual))) throw refusal('editor.changed-meanwhile');
+        const first = await ask(context, visual);
+        if (first === true) return;
+        if (typeof first === 'number') await services.session.askPage(first);
+        else {
+            const whole = await settle(services, 'whole');
+            if (whole) return context.notify(whole);
+        }
+        if ((await ask(context, visual)) !== true) throw refusal('editor.changed-meanwhile');
     } catch (error) {
         context.notify(shown(error));
     } finally {

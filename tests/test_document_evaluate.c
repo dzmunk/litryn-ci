@@ -4060,6 +4060,137 @@ static litryn_result stub_shape(void *user, const litryn_typesetting_shape_reque
     return emit(sink, glyphs, count, 1000, 0);
 }
 
+/* Every source byte's place in a story whose first paragraph holds 40 notes, whose bodies the
+ * realization enters after the text: the text after a mark is the text's, not past the bodies
+ * before it, each read by halving over the spans and one note body and paragraph at most, as many
+ * mappings as with one note; against every mapping read. */
+static bool note_source_positions(void)
+{
+    char source[4096];
+    size_t n = (size_t)snprintf(source, sizeof(source), "\\paginate(s){Start");
+    for (size_t k = 0; k < 40; ++k)
+    {
+        n += (size_t)snprintf(source + n, sizeof(source) - n, " w%zu\\footnote{Note %zu.}", k, k);
+    }
+    n += (size_t)snprintf(source + n, sizeof(source) - n,
+                          " tail.\n\nAfter\\footnote{Last.} end.}\n");
+    CHECK(n < sizeof(source));
+    fixture f;
+    litryn_publishing_report graph = {0};
+    litryn_document_report report;
+    CHECK(story_report(&f, source, &graph, &report) && report.result);
+    const litryn_text_itemization *items =
+        litryn_content_realization_items(litryn_document_realization(report.result));
+    litryn_text_itemization_view v;
+    /* A span for each paragraph writing a mapping: the two of the text, and each body's. */
+    CHECK(litryn_text_itemization_get(items, &v) == LITRYN_OK && v.spans && v.span_count >= 43);
+    size_t halvings = 1;
+    for (size_t k = v.span_count; k; k /= 2)
+    {
+        ++halvings;
+    }
+    /* The two chunks with most mappings: what one lookup reads at most besides halving. */
+    size_t most[2] = {0, 0};
+    for (size_t i = 0; i < v.chunk_count; ++i)
+    {
+        const size_t m = v.chunks[i].chunk->mapping_count;
+        if (m > most[0])
+        {
+            most[1] = most[0];
+            most[0] = m;
+        }
+        else if (m > most[1])
+        {
+            most[1] = m;
+        }
+    }
+    const char *tail = strstr(source, " tail.");
+    for (size_t at = 0; at <= n + 1; ++at)
+    {
+        size_t expected = 0;
+        size_t latest = 0;
+        bool starts = false;
+        bool ends = false;
+        for (size_t i = 0; i < v.mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_get(&v, i);
+            if (m.origin.source_entry || !m.origin.length)
+            {
+                continue;
+            }
+            ends = ends || m.origin.start + m.origin.length >= at;
+            if (m.origin.start <= at)
+            {
+                const size_t into = at - m.origin.start;
+                const size_t place =
+                    m.logical_start + (into < m.logical_length ? into : m.logical_length);
+                if (!starts || m.origin.start > latest ||
+                    (m.origin.start == latest && place > expected))
+                {
+                    expected = place;
+                    latest = m.origin.start;
+                }
+                starts = true;
+            }
+        }
+        size_t position = 0;
+        size_t visited = 0;
+        const bool found = litryn_text_source_position(&v, at, &position, &visited);
+        CHECK(found == (starts && ends) && (!found || position == expected) &&
+              visited <= halvings + most[0] + most[1]);
+        size_t read = 0;
+        CHECK(litryn_text_source_position_read_all(&v, at, &read) == found &&
+              (!found || read == position));
+        if (at == (size_t)(tail - source) + 2)
+        {
+            /* "tail" is the first paragraph's, before every body. */
+            CHECK(found && position >= v.paragraphs[0].logical_start &&
+                  position < v.paragraphs[0].logical_start + v.paragraphs[0].logical_length &&
+                  !memcmp(v.utf8 + position - 1, "tail", 4));
+        }
+    }
+    litryn_document_destroy(report.result);
+    litryn_publishing_destroy(graph.result);
+    destroy(&f);
+    /* Bodies laid after the text order their spans by merging: a failed allocation anywhere,
+     * that one's included, leaves nothing and no report. */
+    static const char few[] = "\\paginate(s){A\\footnote{One.} b\\footnote{Two.} c.\n\n"
+                              "D\\footnote{Three.} e.}\n";
+    CHECK(create(&f, few, 0));
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+          graph.result);
+    litryn_document_request request = document_request(&f);
+    request.document.publishing = graph.result;
+    test_allocator_state state = {0};
+    CHECK(litryn_document_evaluate(test_allocator_make(&state), &request, &report) == LITRYN_OK &&
+          report.result);
+    CHECK(litryn_text_itemization_get(
+              litryn_content_realization_items(litryn_document_realization(report.result)), &v) ==
+              LITRYN_OK &&
+          v.span_count == 5 && v.spans[1].parent == 0);
+    const size_t attempts = state.attempts;
+    litryn_document_destroy(report.result);
+    litryn_document_report_release(&report);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        state = (test_allocator_state){.fail_on_attempt = fail};
+        litryn_document_report sentinel = {.outcome = LITRYN_DOCUMENT_REALIZATION,
+                                           .result = (void *)(uintptr_t)1};
+        report = sentinel;
+        CHECK(litryn_document_evaluate(test_allocator_make(&state), &request, &report) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              !memcmp(&report, &sentinel, sizeof(report)) && state.live_count == 0 &&
+              !state.metadata_error);
+    }
+    litryn_publishing_destroy(graph.result);
+    destroy(&f);
+    puts("PASS a source byte after a note's mark lies in the text, read by halving whatever the "
+         "notes before it");
+    return true;
+}
+
 /* A note's mark at the edge of a \\nobreak body (LANGUAGE "its edges stay as they are"): the breaks
  * beside the body stay, whether the mark ends the body or follows it, and those inside it go. Each
  * case's first paragraph, its optional breaks' boundaries. */
@@ -6479,8 +6610,9 @@ int main(int argc, char **argv)
         !text_strokes() || !space_kinds() || !call_kinds() || !needs_trust() || !quote_blocks() ||
         !endnote_collection() || !label_styles() || !indent_after_paragraphs() ||
         !unknown_label_style_at_its_name() || !caption_separators() || !nobreak_note_marks() ||
-        !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
-        !generated_pictures() || !built_in_looks() || !table_looks() || !cell_looks())
+        !note_source_positions() || !indent_cascade() || !paragraph_boxes() || !input_kinds() ||
+        !shared_contexts() || !generated_pictures() || !built_in_looks() || !table_looks() ||
+        !cell_looks())
         return 1;
     puts("PASS explicit source document evaluation");
     return 0;

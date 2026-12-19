@@ -63,7 +63,7 @@ export class SectionView {
     }
 }
 // The header's lengths, checked against the sections' length: the page table is what remains
-// between the packet and the directory, its 16-byte head and 40 bytes a page.
+// between the packet and the directory, its 16-byte head and 16 bytes a run of pages.
 function sectionLengths(head, length) {
     if (!head.subarray(0, 8).equals(Buffer.from('LITRYNU3')))
         throw Error('Invalid native sections');
@@ -83,7 +83,7 @@ function sectionLengths(head, length) {
         packet > length - HEADER - body - snapshot ||
         directory > length - HEADER - body - snapshot - packet ||
         pages < 16 ||
-        (pages - 16) % 40 ||
+        (pages - 16) % 16 ||
         complete < body + snapshot + packet ||
         complete > sectionLimit - HEADER
     )
@@ -97,13 +97,43 @@ function sectionHead(view) {
     const head = view.slice(0, HEADER),
         lengths = sectionLengths(head, view.length),
         table = HEADER + lengths.body + lengths.snapshot + lengths.packet;
-    if (Number(view.slice(table, table + 8).readBigUInt64BE(0)) * 40 + 16 !== lengths.pages)
-        throw Error('Contradictory native page table');
+    pageRuns(view.slice(table, table + lengths.pages));
     return {
         head,
         ...lengths,
         directory: view.slice(view.length - lengths.directory, view.length),
     };
+}
+// The page table (evaluated_html.c), checked: its page count, then runs of pages in one state, each
+// a page count of at least one and a state word; the runs cover the count exactly and no run
+// repeats the state of the one before it. Its count and runs ([pages, word] pairs).
+export function pageRuns(table) {
+    if (table.length < 16 || (table.length - 16) % 16) throw Error('Invalid native page table');
+    const count = table.readBigUInt64BE(0);
+    if (BigInt(table.length) !== 16n + table.readBigUInt64BE(8) * 16n || count > sectionLimit)
+        throw Error('Contradictory native page table');
+    const runs = [];
+    let at = 0n,
+        last = -1n;
+    for (let i = 16; i < table.length; i += 16) {
+        const n = table.readBigUInt64BE(i),
+            word = table.readBigUInt64BE(i + 8);
+        if (!n || n > count - at || word === last || word > 255n)
+            throw Error('Contradictory native page table');
+        runs.push([Number(n), Number(word)]);
+        at += n;
+        last = word;
+    }
+    if (at !== count) throw Error('Contradictory native page table');
+    return { count: Number(count), runs };
+}
+// Each page's state, one byte a page (tests and tools; the page reads them in section_head.ts).
+export function pageStates(table) {
+    const { count, runs } = pageRuns(table),
+        states = new Uint8Array(count);
+    let at = 0;
+    for (const [n, word] of runs) states.fill(word, at, (at += n));
+    return states;
 }
 export function sections(bytes) {
     if (!Buffer.isBuffer(bytes) || bytes.length < HEADER || bytes.length > sectionLimit)

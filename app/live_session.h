@@ -670,6 +670,12 @@ typedef struct litryn_live_format_selection
  * source mutation, evaluation, or new visual permission. */
 litryn_result litryn_live_reveal(litryn_live_session *, litryn_live_format_selection,
                                  litryn_authored_edit_selection *, litryn_live_edit_target *);
+/* As litryn_live_reveal; a place on a page left pending refuses, with *pending_page (optional) that
+ * page of its story, which a sections publication asking for it makes exact (EDITOR_APP
+ * "Protocol"); SIZE_MAX otherwise. */
+litryn_result litryn_live_reveal_at(litryn_live_session *, litryn_live_format_selection,
+                                    litryn_authored_edit_selection *, litryn_live_edit_target *,
+                                    size_t *pending_page);
 /* Inspect a current component's exact generating invocation, not its output
  * text union and not an editable range. target is explicitly a component here. */
 litryn_result litryn_live_reveal_component(litryn_live_session *, litryn_live_edit_target,

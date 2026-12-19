@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OP } from '../apps/editor/host/protocol_constants.mjs';
-import { sections } from '../apps/editor/host/sections.mjs';
+import { pageStates, sections } from '../apps/editor/host/sections.mjs';
 import { openFilesPayload } from '../apps/editor/host/session.mjs';
 import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
 
@@ -65,7 +65,8 @@ function paintOf(section) {
 function pagesOf(reply) {
     const part = sections(reply.sections),
         body = part.body.toString('latin1'),
-        count = (part.pageTable.length - 16) / 40;
+        states = pageStates(part.pageTable),
+        count = states.length;
     const starts = [...body.matchAll(/<section data-page="\d+"/g)].map((m) => m.index);
     assert.equal(starts.length, count, 'a section for each page of the table');
     const field = (i) => Number(part.packet.readBigUInt64LE(8 + i * 8));
@@ -89,7 +90,7 @@ function pagesOf(reply) {
             length += regions * 52 + contributors * 4 + cells * 56 + bends * 64;
         }
         pages.push({
-            state: part.pageTable.readUInt32BE(16 + 40 * i + 4),
+            state: states[i],
             paint: paintOf(body.slice(starts[i], starts[i + 1] ?? body.length)),
             units: part.packet.subarray(at, at + length),
         });

@@ -241,8 +241,8 @@ async function completeBatch(s: Session) {
 }
 
 /** One completing publication of the current revision, exact through `stop` pages (0: every
- * page), adopted as a render's. */
-async function sendCompletion(s: Session, stop: number) {
+ * page), or exact on the asked page `ask` besides the viewport's, adopted as a render's. */
+async function sendCompletion(s: Session, stop: number, ask?: number) {
     const { state, deps } = s;
     const current = state.current!;
     state.busy = true;
@@ -254,7 +254,7 @@ async function sendCompletion(s: Session, stop: number) {
             document: current.document,
             revision: current.revision,
             sections: true,
-            complete: stop,
+            ...(ask === undefined ? { complete: stop } : { ask: [ask, ask + 1] }),
         });
         // A gesture begun while it was asked keeps the publication it started on: a new one
         // would end it. Input waits behind it as behind the request.
@@ -265,7 +265,9 @@ async function sendCompletion(s: Session, stop: number) {
         deps.message(shown(error));
     } finally {
         // A completion that left the shown publication as it was is not asked for again.
-        state.completion.failed = state.current?.artifact?.publication === before ? before : null;
+        if (ask === undefined)
+            state.completion.failed =
+                state.current?.artifact?.publication === before ? before : null;
         state.busy = false;
         state.busyYields = false;
         deps.status();
@@ -291,8 +293,9 @@ export async function settled(s: Session) {
  * print, save, Find, a page it goes to): waits for the session to settle, then asks for every
  * page, and resolves once that publication is shown with the session idle (`settled`), so an
  * action that awaits it never finds its own completion still installing. Refuses when the page
- * cannot show the current revision. */
-export async function completePages(s: Session) {
+ * cannot show the current revision. With `page`, asks for that page alone (EDITOR_APP "Exact
+ * source reveal"), as a reveal refused for a place on a pending page does. */
+export async function completePages(s: Session, page?: number) {
     const { state, deps } = s;
     let completed: string | null = null;
     for (;;) {
@@ -305,7 +308,8 @@ export async function completePages(s: Session) {
             // asked for again.
             const shown = state.current.artifact?.publication ?? null;
             if (shown === completed) throw refusal('editor.still-updating');
-            await sendCompletion(s, 0);
+            await sendCompletion(s, 0, page);
+            if (page !== undefined) return settled(s);
             if (state.completion.failed) throw refusal('editor.still-updating');
             completed = state.current?.artifact?.publication ?? null;
             continue;

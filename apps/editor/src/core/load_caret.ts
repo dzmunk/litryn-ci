@@ -35,10 +35,18 @@ interface LoadCaretDeps {
         document: string,
         revision: string,
     ): Promise<{ from: number; to: number } | null>;
-    /** The source range as the page's stops: op 13's reveal, or null where it has none. */
-    pageOf(from: number, to: number, document: string, revision: string): Promise<string[] | null>;
+    /** The source range as the page's stops: op 13's reveal; the page it stands on where that
+     * page is pending; null where it has none. */
+    pageOf(
+        from: number,
+        to: number,
+        document: string,
+        revision: string,
+    ): Promise<string[] | number | null>;
     /** Every page of the shown publication exact, the session idle. */
     completePages(): Promise<void>;
+    /** That page of the shown publication exact, the session idle. */
+    askPage(page: number): Promise<void>;
     /** The page's window, while one is shown. */
     page(): Window | null;
     onRest(listener: () => void): void;
@@ -202,12 +210,17 @@ async function restore(
     if (!at) return atStart(deps, s, take);
     s.restoring = true;
     try {
-        if (await reveal(deps, s, current, at, take)) return;
+        const first = await reveal(deps, s, current, at, take);
+        if (first === true) return;
         // Its place may stand on a page still pending: no caret stands, so no key is taken, until
-        // every page is exact.
-        if (!s.moved && deps.page()?.litrynPreview?.pendingPages?.()) {
-            await deps.completePages().catch(() => {});
-            if (await reveal(deps, s, current, at, take)) return;
+        // the page the reply names is exact (else every page).
+        if (
+            !s.moved &&
+            (typeof first === 'number' || deps.page()?.litrynPreview?.pendingPages?.())
+        ) {
+            if (typeof first === 'number') await deps.askPage(first).catch(() => {});
+            else await deps.completePages().catch(() => {});
+            if ((await reveal(deps, s, current, at, take)) === true) return;
         }
         atStart(deps, s, take);
     } finally {
@@ -216,7 +229,7 @@ async function restore(
 }
 
 /** Shows the kept place, unless the person placed a caret meanwhile; false where the page shown
- * has no place for it. */
+ * has no place for it, the page's number where its page is pending. */
 async function reveal(deps: LoadCaretDeps, s: State, loaded: Snapshot, at: Rested, take: boolean) {
     const current = deps.current();
     if (current?.document !== loaded.document || s.moved) return true;
@@ -225,6 +238,7 @@ async function reveal(deps: LoadCaretDeps, s: State, loaded: Snapshot, at: Reste
         .pageOf(at.from, at.to, current.document, current.revision)
         .catch(() => null);
     if (s.moved || deps.current()?.document !== loaded.document) return true;
+    if (typeof place === 'number') return place;
     const page = deps.page()?.litrynPreview;
     if (!place || !page?.isActive() || page.identity.publication !== place[4]) return false;
     const [story, anchor, focus] = place.slice(7) as [string, string, string];

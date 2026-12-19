@@ -3075,6 +3075,37 @@ litryn_result litryn_native_edit_segment_get(const litryn_native_edit *v, size_t
     return LITRYN_OK;
 }
 
+void litryn_native_edit_page_cells(const litryn_native_edit *v, size_t page, size_t *first,
+                                   size_t *count, size_t *visited)
+{
+    const size_t n = v ? v->data.segment_count : 0;
+    size_t lo = 0, hi = n, read = 0;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        ++read;
+        if (v->segments[mid].page < page)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    *first = lo < n ? v->segments[lo].first_cell : 0;
+    *count = 0;
+    for (size_t k = lo; k < n && v->segments[k].page == page; ++k)
+    {
+        ++read;
+        *count += v->segments[k].count;
+    }
+    if (visited)
+    {
+        *visited += read;
+    }
+}
+
 litryn_result litryn_native_edit_reader_seek(litryn_native_edit_reader *r, size_t i)
 {
     REQUIRE(r && r->index);

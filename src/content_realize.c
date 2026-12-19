@@ -1828,9 +1828,9 @@ static litryn_result build(builder *b, litryn_allocator allocator)
     b->flow.locate_user = b->request->text.locate_user;
     /* Never the bounded allocator, whose state is this realization: a view may hold a chunk
      * past it. The chunks are charged to it below, as it holds them. */
-    b->flow.result->chunk_allocator = litryn_allocator_is_valid(b->request->text.chunks)
-                                          ? b->request->text.chunks
-                                          : b->result->allocator;
+    TRY(litryn_text_itemization_lasting(
+        b->flow.result, litryn_allocator_is_valid(b->request->text.chunks) ? b->request->text.chunks
+                                                                           : b->result->allocator));
     return b->request->assembly != NULL ? walk_assembly(b, initial) : walk(b, initial);
 }
 
@@ -2139,10 +2139,14 @@ static litryn_result realize(litryn_allocator allocator,
     }
     result->typography = b.typography.result;
     result->items = b.flow.result;
+    if (status == LITRYN_OK && b.report.outcome == LITRYN_CONTENT_REALIZED && result->items)
+    {
+        status = litryn_text_itemization_seal(result->items);
+    }
     /* The chunks its itemization holds, and its typography's contexts, count as its storage,
      * wherever they were made. */
     const size_t chunked =
-        (b.flow.result ? b.flow.result->chunk_bytes : 0) +
+        (b.flow.result ? litryn_text_itemization_lasting_bytes(b.flow.result) : 0) +
         litryn_typography_store_bytes(litryn_typography_store_of(result->typography));
     if (chunked > result->cap - result->live)
     {
@@ -3536,7 +3540,7 @@ static litryn_result start(resumed *rd)
     b->flow.previous = q->reuse.previous;
     b->flow.locate = q->reuse.locate;
     b->flow.locate_user = q->reuse.locate_user;
-    b->flow.result->chunk_allocator = d->chunk_allocator;
+    DRIVE_TRY(litryn_text_itemization_lasting(b->flow.result, d->chunk_allocator));
     litryn_authored_node_info text;
     DRIVE_TRY(litryn_authored_result_node(q->authored, q->text, &text));
     rd->children = text.child_count;
@@ -4403,11 +4407,14 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
     INIT(items, litryn_text_item);
     INIT(mappings, litryn_text_mapping);
     INIT(boundaries, litryn_text_boundary);
-    INIT(chunks, litryn_text_chunk_place);
-    INIT(suppliers, litryn_text_supplier);
     INIT(objects, litryn_text_object);
     INIT(math_bytes, unsigned char);
 #undef INIT
+    /* Where the display that holds its source index may keep them (litryn_text_source_index). */
+    DRIVE_TRY(litryn_vector_init(&r->chunks, d->chunk_allocator, sizeof(litryn_text_chunk_place),
+                                 _Alignof(litryn_text_chunk_place)));
+    DRIVE_TRY(litryn_vector_init(&r->suppliers, d->chunk_allocator, sizeof(litryn_text_supplier),
+                                 _Alignof(litryn_text_supplier)));
     DRIVE_TRY(assemble(d, chunks, r));
     if (d->outcome != LITRYN_CONTENT_DRIVE_NONE)
     {
@@ -4549,8 +4556,12 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     litryn_vector_destroy(&d.read);
     litryn_vector_destroy(&d.now);
     litryn_vector_destroy(&d.held);
+    if (status == LITRYN_OK && d.outcome == LITRYN_CONTENT_DRIVE_TAKEN)
+    {
+        status = litryn_text_itemization_seal(result->items);
+    }
     const size_t chunked =
-        (result->items ? result->items->chunk_bytes : 0) +
+        (result->items ? litryn_text_itemization_lasting_bytes(result->items) : 0) +
         (result->typography ? litryn_typography_store_bytes(result->typography->store) : 0) +
         litryn_driver_sequence_bytes(result->chunks);
     if (status == LITRYN_OK && d.outcome == LITRYN_CONTENT_DRIVE_TAKEN)

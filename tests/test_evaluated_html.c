@@ -95,30 +95,27 @@ static bool html_publication(void)
                 section_lengths[i] * 256 + ((const unsigned char *)sections.data)[8 + i * 8 + j];
         }
     }
-    /* The page table, between the packet and the directory: its page count, base generation 0,
-     * and each page exact (state word 1) with no marks; the directory's last unit, kind 4. */
+    /* The page table, between the packet and the directory: its page count and, with pages, one
+     * run of them all exact (state word 1); the directory's last unit, kind 4. */
     const size_t table_at = 48 + section_lengths[0] + section_lengths[1] + section_lengths[2];
     const size_t table = sections.length - table_at - section_lengths[4];
-    CHECK(table_at + section_lengths[4] < sections.length && table >= 16 && (table - 16) % 40 == 0);
+    CHECK(table_at + section_lengths[4] < sections.length && (table == 16 || table == 32));
     {
         const unsigned char *t = (const unsigned char *)sections.data + table_at;
         const unsigned char *last = (const unsigned char *)sections.data + sections.length - 16;
-        size_t pages = 0;
+        size_t words[4] = {0};
         size_t last_length = 0;
         for (size_t j = 0; j < 8; ++j)
         {
-            pages = pages * 256 + t[j];
-            CHECK(t[8 + j] == 0);
+            for (size_t w = 0; w < 4; ++w)
+            {
+                words[w] = words[w] * 256 + t[w * 8 + j];
+            }
             last_length = last_length * 256 + last[8 + j];
         }
-        CHECK(table == 16 + 40 * pages && last[7] == 4 && last_length == table);
-        for (size_t i = 0; i < pages; ++i)
-        {
-            for (size_t j = 0; j < 40; ++j)
-            {
-                CHECK(t[16 + i * 40 + j] == (j == 7 ? 1 : 0));
-            }
-        }
+        CHECK((table == 16 ? !words[0] && !words[1]
+                           : words[0] && words[1] == 1 && words[2] == words[0] && words[3] == 1) &&
+              last[7] == 4 && last_length == table);
     }
     CHECK(section_lengths[3] == output.length);
     /* Independent complete-output substring oracle. Neither section writer nor

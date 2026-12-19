@@ -253,6 +253,9 @@ typedef struct litryn_editor_receipt
     litryn_u64 snapshot;
     litryn_live_format_info format;
     bool has_selection; /* Undo's and Redo's runs from its anchor to its head, either way round. */
+    /* A reveal refused because its place stands on a page left pending: one more than that
+     * page, which a request asking for it makes exact; zero otherwise. */
+    size_t reveal_page;
     size_t selection_from;
     size_t selection_to;
     /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,

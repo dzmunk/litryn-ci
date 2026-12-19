@@ -1,13 +1,16 @@
 // Opening a long document makes exact only the pages in view; every later page is pending and,
 // with no earlier paint to show, blank: an empty page of its paper's size (PUBLISHING "Pending
-// pages"). A move that reaches a blank page waits until every page is exact, then lands as it
-// does in the document made whole:
+// pages"). A move that reaches a blank page waits until that page is exact, asked for alone while
+// the completion of every page is held, then lands as it does in the document made whole:
 // - Ctrl+End, which puts the caret at the story's end on the last page;
 // - Shift+Ctrl+Home after it, which keeps the selection's other end there;
+// - Select All, which asks for its far end's page;
+// - Show on Page from Source, at the story's last paragraph;
 // - Page Down, pressed from the first page until it goes past the exact pages;
 // - Right onto the end of the last exact page's last line, whose paragraph goes on;
 // - a click on a blank page, which waits on that page, and text typed at once after it.
-// Another document opened from the last page opens at its own first page.
+// Ctrl+End, Select All and Show on Page ask for no whole completion: the pages between stay
+// pending. Another document opened from the last page opens at its own first page.
 // Each publication's capture is checked against a whole cold one in the worker
 // (LITRYN_PUBLICATION_REUSE=verify), and every page shown is compared with the native artifact.
 import assert from 'node:assert/strict';
@@ -20,6 +23,7 @@ import {
     check,
     openSourcePane,
     awaitShownPage,
+    sourceTextPoint,
 } from './editor_browser_driver.mjs';
 import { documentSource, paragraph } from './editor_prose_fixtures.mjs';
 import { paragraphStart } from './story_fixture.mjs';
@@ -91,6 +95,23 @@ try {
         await b.evaluate(
             `(()=>{const original=window.fetch;window.fetch=async(...a)=>{try{const body=a[1]?.body&&typeof a[1].body==='string'?JSON.parse(a[1].body):null;if(body?.writer&&body?.page)window.__owner={writer:body.writer,page:body.page};}catch{}return original(...a)};})()`,
         );
+        // How many renders asked to complete every page: a move's ask for its own page is not one.
+        await b.evaluate(
+            `(()=>{window.__whole=0;const original=window.fetch;window.fetch=async(...a)=>{try{if(String(a[0])==='render'&&JSON.parse(a[1].body).complete!==undefined)window.__whole++;}catch{}return original(...a)};})()`,
+        );
+        const wholeCompletions = () => b.evaluate('window.__whole');
+        // A move that asked for its own page alone: no whole completion since `from`, the last
+        // page exact and the pages between still pending.
+        const askedAlone = async (from, label) => {
+            const now = await sections();
+            check(
+                (await wholeCompletions()) === from &&
+                    now.marked.length > 0 &&
+                    !now.marked.includes(now.focusPage),
+                `${label} asks for its own page alone: ` +
+                    JSON.stringify([from, await wholeCompletions(), now]),
+            );
+        };
         // The page shows the current revision and publication, every page exact unless `whole`
         // is false.
         const ready = (whole = true) =>
@@ -114,16 +135,16 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${frame}),s=f.contentDocument.querySelectorAll('svg.page')[${page}];s.scrollIntoView({block:'start'});const r=f.getBoundingClientRect(),q=s.getBoundingClientRect();return {x:r.left+q.left+q.width*${fx},y:r.top+q.top+q.height*${fy}};})()`,
             );
-        // Each caret the page places: its page, and whether any page was pending as it did.
+        // Each caret the page places: its page, and whether that page was pending as it did.
         const recordPlacing = () =>
             b.evaluate(
-                `(()=>{const h=window.litrynEditorFrame,s=h.selection;window.__placed=[];window.__selection=s;h.selection=(w)=>{window.__placed.push([w.litrynPreview?.selectionState().focusPage,!!w.litrynPreview?.pendingPages()]);return s(w);};})()`,
+                `(()=>{const h=window.litrynEditorFrame,s=h.selection;window.__placed=[];window.__selection=s;h.selection=(w)=>{const f=w.litrynPreview?.selectionState().focusPage,x=w.document.querySelectorAll('#document > section[data-page]')[f];window.__placed.push([f,!!x?.hasAttribute('data-pending')]);return s(w);};})()`,
             );
         const placed = () =>
             b.evaluate(
                 '(()=>{const p=window.__placed;window.litrynEditorFrame.selection=window.__selection;delete window.__placed;delete window.__selection;return p;})()',
             );
-        // Whether a caret was placed on page `first` or a later one with any page pending.
+        // Whether a caret was placed on page `first` or a later one while its page was pending.
         const early = (log, first) => log.some(([page, pending]) => pending && page >= first);
         // The page equals the native artifact of its publication, every page drawn.
         const paintMatches = async () => {
@@ -173,13 +194,16 @@ try {
             await b.click(start.x, start.y);
             await b.wait(async () => (await sections()).focusPage === 0);
             await recordPlacing();
+            const whole = await wholeCompletions();
             await b.key('End', [modifier]);
             await b.wait(async () => (await sections()).focusPage === opened.pages - 1);
             const log = await placed();
             check(
                 log.length > 0 && !early(log, 0),
-                'Ctrl+End places its caret only once no page is pending: ' + JSON.stringify(log),
+                'Ctrl+End places its caret only once its page is exact: ' + JSON.stringify(log),
             );
+            await askedAlone(whole, 'Ctrl+End');
+            await b.evaluate('delete window.litrynCompletionHeld');
             await ready();
             await b.wait(async () => (await selection())[1] === storyEnd);
             check(
@@ -195,6 +219,46 @@ try {
                 'Shift+Ctrl+Home keeps the end Ctrl+End reached: ' +
                     JSON.stringify(await selection()),
             );
+        }
+
+        // Select All asks for its far end's page alone.
+        opened = await openHeld();
+        {
+            const start = await pageAt(0, 0.3, 0.15);
+            await b.click(start.x, start.y);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            const whole = await wholeCompletions();
+            await b.key('a', [modifier]);
+            await b.wait(async () => (await sections()).focusPage === opened.pages - 1);
+            const all = (await selection()).sort((x, y) => x - y);
+            check(
+                JSON.stringify(all) === JSON.stringify([storyStart, storyEnd]),
+                'Select All selects the story: ' + JSON.stringify(all),
+            );
+            await askedAlone(whole, 'Select All');
+            await b.evaluate('delete window.litrynCompletionHeld');
+            await ready();
+        }
+
+        // Show on Page from Source at the story's last paragraph asks for its page alone.
+        opened = await openHeld();
+        {
+            const at = source.indexOf('Paragraph 79.') + 4;
+            await b.evaluate(
+                "(()=>{const s=document.querySelector('.cm-scroller');s.scrollTop=s.scrollHeight;})()",
+            );
+            await b.wait(() =>
+                b.evaluate(`(${sourceTextPoint('Paragraph 79.', 4)})(false)!==null`),
+            );
+            await b.clickAt(sourceTextPoint('Paragraph 79.', 4));
+            const whole = await wholeCompletions();
+            await b.clickElement(hook('selection.reveal-document'));
+            await b.wait(
+                async () => JSON.stringify(await selection()) === JSON.stringify([at, at]),
+            );
+            await askedAlone(whole, 'Show on Page');
+            await b.evaluate('delete window.litrynCompletionHeld');
+            await ready();
         }
 
         // Page Down from the first page until it goes past the pages made exact, then the same
@@ -217,9 +281,10 @@ try {
             const log = await placed();
             check(
                 presses > 0 && log.at(-1)[0] >= exact && !early(log, exact),
-                'Page Down onto a pending page places its caret only once no page is pending: ' +
+                'Page Down onto a pending page places its caret only once its page is exact: ' +
                     JSON.stringify(log),
             );
+            await b.evaluate('delete window.litrynCompletionHeld');
             await ready();
             landed = await selection();
             await paintMatches();
@@ -263,6 +328,7 @@ try {
             const page = opened.marked[0] - 1;
             await recordPlacing();
             await ontoLineEnd(page);
+            await b.evaluate('delete window.litrynCompletionHeld');
             await ready();
             const log = await placed();
             check(
@@ -336,12 +402,13 @@ try {
             const last = opened.pages - 1;
             const at = await pageAt(last, 0.5, 0.1);
             const before = await selection();
-            // Hold the explicit completion before it reaches the worker. Otherwise a request
-            // for the original selection can arrive after its publication has already changed.
+            // Hold the page's ask before it reaches the worker. Otherwise a request for the
+            // original selection can arrive after its publication has already changed.
             await b.evaluate(`(() => {
                 const send = window.fetch;
                 window.fetch = async (...args) => {
-                    if (String(args[0]) === 'render' && JSON.parse(args[1].body).complete === 0) {
+                    const body = String(args[0]) === 'render' ? JSON.parse(args[1].body) : null;
+                    if (body && (body.complete === 0 || body.ask)) {
                         window.fetch = send;
                         await new Promise(resolve => { window.__sendCompletion = resolve; });
                     }
@@ -405,7 +472,7 @@ try {
             );
         }
         console.log(
-            'PASS pending and blank pages after Open: Ctrl+End, Shift+Ctrl+Home, Page Down, Right onto the next page, a click and typing after one',
+            'PASS pending and blank pages after Open: Ctrl+End, Shift+Ctrl+Home, Select All and Show on Page asking for their page alone, Page Down, Right onto the next page, a click and typing after one',
         );
     });
 } finally {

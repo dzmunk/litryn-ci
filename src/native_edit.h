@@ -441,6 +441,11 @@ litryn_result litryn_native_edit_read_cell(const litryn_native_edit *, size_t i,
                                            litryn_native_edit_cell *);
 litryn_result litryn_native_edit_segment_get(const litryn_native_edit *, size_t k,
                                              litryn_native_edit_segment *);
+/* Page `page`'s cells, [*first, *first + *count) (none: a count of zero), found by halving over
+ * the segments, which stand in cell order with their pages not decreasing; *visited (optional)
+ * adds the segments read. */
+void litryn_native_edit_page_cells(const litryn_native_edit *, size_t page, size_t *first,
+                                   size_t *count, size_t *visited);
 
 /* Reads cells in any order, in constant time while the order is the index's: it keeps the segment
  * of the last read. Zero-initialize, then set index. */

@@ -3300,31 +3300,53 @@ static void directory_write(writer *w, const litryn_native_html_parts *native, s
     }
 }
 
-/* The page table (PUBLISHING "Update transport"): big-endian u64 page count and
- * base generation (0: the publication completes no partial one), then per page a u64 state word
- * and the 32-byte digest of its mark unit (zero: no marks). A page is exact (bit 0) unless it is
- * pending, and blank (bit 2: pending with no paint, an empty page of its size)
- * (litryn_native_html_parts.page_states). */
+/* The page table (PUBLISHING "Update transport"): big-endian u64 page count and run count, then
+ * per run of pages in one state a u64 page count and the u64 state word: bit 0 exact, else
+ * pending; bit 2 pending with no paint, drawn blank (litryn_native_html_parts.page_states). A
+ * document whose pages are all exact is one run. */
+static void be64(unsigned char *at, litryn_u64 value)
+{
+    for (size_t j = 8; j > 0; --j)
+    {
+        at[j - 1] = (unsigned char)(value & 255);
+        value >>= 8;
+    }
+}
+
+static unsigned page_word(const litryn_native_html_parts *native, size_t i)
+{
+    const unsigned state =
+        native->pending_pages && native->page_states ? native->page_states[i] : 0u;
+    return (state & 1u ? 0u : 1u) | (state & 2u ? 4u : 0u);
+}
+
 static size_t page_table_write(writer *w, const litryn_native_html_parts *native)
 {
     const size_t pages = native->page_spans ? native->page_span_count / 2 : native->pages;
-    unsigned char head[16] = {0};
-    litryn_u64 value = pages;
-    for (size_t j = 8; j > 0; --j)
-    {
-        head[j - 1] = (unsigned char)(value & 255);
-        value >>= 8;
-    }
-    append(w, head, sizeof(head));
-    unsigned char page[40] = {0};
+    size_t runs = 0;
     for (size_t i = 0; i < pages; ++i)
     {
-        const unsigned state =
-            native->pending_pages && native->page_states ? native->page_states[i] : 0u;
-        page[7] = (unsigned char)((state & 1u ? 0u : 1u) | (state & 2u ? 4u : 0u));
-        append(w, page, sizeof(page));
+        runs += !i || page_word(native, i) != page_word(native, i - 1);
     }
-    return sizeof(head) + pages * sizeof(page);
+    unsigned char head[16];
+    be64(head, pages);
+    be64(head + 8, runs);
+    append(w, head, sizeof(head));
+    for (size_t i = 0; i < pages;)
+    {
+        const unsigned word = page_word(native, i);
+        size_t end = i + 1;
+        while (end < pages && page_word(native, end) == word)
+        {
+            ++end;
+        }
+        unsigned char run[16];
+        be64(run, end - i);
+        be64(run + 8, word);
+        append(w, run, sizeof(run));
+        i = end;
+    }
+    return sizeof(head) + runs * 16;
 }
 
 static litryn_result html(litryn_allocator allocator, const litryn_evaluated_view *view,

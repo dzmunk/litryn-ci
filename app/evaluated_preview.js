@@ -1552,10 +1552,10 @@ const litrynBuildPreview = async (
             endWaits: waits(end, (page) => pending.slice(page)),
         };
     };
-    // A caret key whose move reaches a page still pending goes to the editor, which completes
-    // every page and then makes it here (EDITOR_APP "The caret"): the caret is placed only on an
-    // exact page, never by a pending page's geometry.
-    const awaitPages = (move) => {
+    // A caret key whose move reaches a page still pending goes to the editor, which asks for the
+    // page it names (`ask`), else completes every page, and then makes it here (EDITOR_APP "The
+    // caret"): the caret is placed only on an exact page, never by a pending page's geometry.
+    const awaitPages = (move, ask) => {
         if (!editorHost || !litrynPreviewLifetime.pendingPages) return false;
         const { press } = move;
         editorHost.complete(window, 'move', {
@@ -1563,9 +1563,12 @@ const litrynBuildPreview = async (
             shift: !!move.shift,
             unit: !!move.unit,
             ...(press ? { press } : {}),
+            ...(Number.isSafeInteger(ask) && ask >= 0 ? { ask } : {}),
         });
         return true;
     };
+    // The page beside stop `id`'s, down or up: the one a line move past its page reaches.
+    const besidePage = (id, down) => geometry.stop(id).page + (down ? 1 : -1);
     const selectStory = (move = STORY_MOVE) => {
         if (!nativeSelection || editController) {
             refuseKey();
@@ -1573,7 +1576,14 @@ const litrynBuildPreview = async (
         }
         try {
             const edges = storyEdges(nativeSelection.focus);
-            if (edges && (edges.startWaits || edges.endWaits) && awaitPages(move)) return;
+            // One end waiting asks for its page; both, every page.
+            const ask =
+                edges && edges.startWaits !== edges.endWaits
+                    ? edges.startWaits
+                        ? 0
+                        : litrynPreviewLifetime.pendingPages.length - 1
+                    : undefined;
+            if (edges && (edges.startWaits || edges.endWaits) && awaitPages(move, ask)) return;
             if (edges && navigable(edges.start) && navigable(edges.end))
                 setRange(edges.start, edges.end);
         } catch (error) {
@@ -1594,7 +1604,8 @@ const litrynBuildPreview = async (
         for (let i = 0; i < 4096; ++i) {
             const stop = geometry.move(next, down ? 3 : 2, preferredX);
             // The view's worth of lines goes on to a page still pending: the move waits for it.
-            if (geometry.passesPending(next, stop) && awaitPages(move)) return;
+            if (geometry.passesPending(next, stop) && awaitPages(move, besidePage(next, down)))
+                return;
             if (stop === null) break;
             next = stop;
             const at = geometry.stopPoint(next);
@@ -1641,10 +1652,15 @@ const litrynBuildPreview = async (
             }
             if ((key === 'Home' || key === 'End') && unit) {
                 const edges = storyEdges(focus);
+                // The story's end stands on its last page, its start on its first: the one
+                // asked for when that end waits.
                 if (
                     edges &&
                     (key === 'End' ? edges.endWaits : edges.startWaits) &&
-                    awaitPages(move)
+                    awaitPages(
+                        move,
+                        key === 'End' ? litrynPreviewLifetime.pendingPages.length - 1 : 0,
+                    )
                 )
                     return;
                 const next = edges && (key === 'End' ? edges.end : edges.start);
@@ -1669,7 +1685,8 @@ const litrynBuildPreview = async (
             const waits =
                 geometry.passesPending(focus, next) ||
                 (key === 'ArrowRight' && geometry.endsBeforePending(next));
-            if (waits && awaitPages(move)) return;
+            if (waits && awaitPages(move, besidePage(focus, direction === 3 || direction === 1)))
+                return;
             if (navigable(next))
                 setRange(shift ? nativeSelection.anchor : next, next, direction >= 2 && !paragraph);
         } catch (error) {
@@ -1893,13 +1910,15 @@ const litrynBuildPreview = async (
             if (place) {
                 const id = geometry.places.stopAt(place);
                 const waits = id === null || geometry.pagePending(geometry.stop(id).page);
-                if (waits) return awaitPages(move);
+                // A place on a pending page asks for that page; one with no stop, every page.
+                if (waits)
+                    return awaitPages(move, id === null ? undefined : geometry.stop(id).page);
                 pressStop(id, keys, count, false);
             } else {
                 const svg = litrynCurrentPaint?.pages[page]?.svg,
                     matrix = svg?.isConnected && svg.getScreenCTM();
                 if (!matrix) return false;
-                if (geometry.pagePending(page)) return awaitPages(move);
+                if (geometry.pagePending(page)) return awaitPages(move, page);
                 const at = new DOMPoint(x, y).matrixTransform(matrix);
                 pressNow({ clientX: at.x, clientY: at.y, target: svg, ...keys }, count, false);
             }
@@ -3001,6 +3020,12 @@ window.litrynPreviewInstallation = Object.freeze({
                             ? previous.pages[i].tag
                             : litrynSectionTag(page.before))),
         );
+        // A pending page kept as this publication carries it (a blank page carried alike again)
+        // is marked as a retained one is.
+        kept.forEach((keep, i) => {
+            if (keep && pending[i] && !shownPending[i])
+                tags[i] = new Map(tags[i]).set('data-pending', '');
+        });
         // A page whose prepared paint is the previous one's (the same paint bytes, and every
         // outline it draws the same path) is equal as it stands: only the others are compared.
         const reuse = kept.map(
@@ -3254,8 +3279,9 @@ window.litrynPreviewInstallation = Object.freeze({
                                 keys: page.keys ?? null,
                                 prepared: preparedPaint[i],
                                 before: page.before,
-                                // The tag's attributes as read from `before`, for a kept page.
-                                tag: shownPending[i] ? null : (tags[i] ?? null),
+                                // The tag's attributes as read from `before`, for a kept page;
+                                // a pending page's, marked, is read again once it is exact.
+                                tag: pending[i] ? null : (tags[i] ?? null),
                                 after: page.after,
                                 draws: visual[i].draws,
                                 group: groups[i],

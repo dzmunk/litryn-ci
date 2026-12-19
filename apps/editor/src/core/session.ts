@@ -73,6 +73,7 @@ export interface SessionService extends Fields {
     /** Completes the shown publication's pending pages, for what reads every page
      * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
     completePages(): Promise<void>;
+    askPage(page: number): Promise<void>;
     /** Whether the view holds a page left pending, which is then asked for without waiting for
      * the session to be quiet a while (PUBLISHING "Pending pages"). */
     pendingInView(pending: boolean): void;
@@ -276,6 +277,7 @@ const behindPage = (s: Session): PropertyDescriptorMap => ({
 /** The shown publication's pages still pending, completed (PUBLISHING "Pending pages"). */
 const pendingPages = (s: Session): PropertyDescriptorMap => ({
     completePages: { value: () => completePages(s), enumerable: true },
+    askPage: { value: (page: number) => completePages(s, page), enumerable: true },
     pendingInView: { value: (pending: boolean) => pendingInView(s, pending), enumerable: true },
 });
 

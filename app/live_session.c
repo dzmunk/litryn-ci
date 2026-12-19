@@ -816,17 +816,6 @@ litryn_result litryn_live_story_current(litryn_live_session *s, size_t story)
 #endif
 }
 
-static litryn_i64 story_shift(const litryn_live_session *s, size_t story)
-{
-#ifdef LITRYN_TEXT_OPTIMIZER
-    return story == SIZE_MAX ? 0 : litryn_native_publication_story_shift(s->good.complete, story);
-#else
-    (void)s;
-    (void)story;
-    return 0;
-#endif
-}
-
 static void drop_frontend(litryn_live_session *s)
 {
     litryn_library_book_destroy(&s->book);
@@ -3669,11 +3658,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             return created;
         }
     }
-    /* The edit's end and the caret's ends, whose pages are exact as the viewport's are
-     * (PUBLISHING "Pending pages"). */
+    /* The edit's end and the caret's ends (a selection's two, a Find hit's included), whose pages
+     * are exact as the viewport's are; the pages between a selection's ends are not (PUBLISHING
+     * "Pending pages"). */
     size_t sources[3];
     size_t source_count = 0;
-    size_t spans = 0;
     if (s->change.stated && s->change_splices.length && s->change.revision == request.revision)
     {
         sources[source_count++] = litryn_live_change_end(s);
@@ -3685,7 +3674,6 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (s->post.revision == request.revision &&
         s->post.source_id.value == request.document.source_id.value)
     {
-        spans = 1; /* The selection, a Find hit's included. */
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
@@ -3720,7 +3708,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .exact_prefix = s->policy.native->exact_prefix,
         .exact_sources = source_count ? sources : NULL,
         .exact_source_count = source_count,
-        .exact_spans = spans,
+        .asked_from = s->policy.native->asked_from,
+        .asked_end = s->policy.native->asked_end,
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .work = s->policy.native->work,
         .authored_lineage = s->authored_lineage,
@@ -4771,10 +4760,11 @@ litryn_result litryn_live_snapshot_unit_bytes(const litryn_live_snapshot *snap,
                                               const litryn_section_unit *unit)
 {
     litryn_live_session *s = snap ? snap->owner : NULL;
-    snapshot *p = !s || !snap->segments                          ? NULL
-                  : snap->segments == s->good.info.segments      ? &s->good
-                  : snap->segments == s->candidate.info.segments ? &s->candidate
-                                                                 : NULL;
+    /* By its publication's id, which no later publication of the session takes again. */
+    snapshot *p = !s || !snap->segments || !snap->publication          ? NULL
+                  : snap->publication == s->good.info.publication      ? &s->good
+                  : snap->publication == s->candidate.info.publication ? &s->candidate
+                                                                       : NULL;
     return p ? unit_bytes(p, unit) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
@@ -6001,6 +5991,17 @@ litryn_result litryn_live_reveal(litryn_live_session *s, litryn_live_format_sele
                                  litryn_authored_edit_selection *out_source,
                                  litryn_live_edit_target *out_target)
 {
+    return litryn_live_reveal_at(s, selected, out_source, out_target, NULL);
+}
+
+litryn_result litryn_live_reveal_at(litryn_live_session *s, litryn_live_format_selection selected,
+                                    litryn_authored_edit_selection *out_source,
+                                    litryn_live_edit_target *out_target, size_t *pending_page)
+{
+    if (pending_page)
+    {
+        *pending_page = SIZE_MAX;
+    }
     if (!s || !out_source || !out_target || !s->state.derived || !s->policy.native)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -6032,69 +6033,64 @@ litryn_result litryn_live_reveal(litryn_live_session *s, litryn_live_format_sele
                                      selected.source.start + selected.source.length};
         const litryn_authored_edit_affinity affinities[2] = {selected.source.start_affinity,
                                                              selected.source.end_affinity};
-        litryn_native_edit_reader cells = {.index = interaction};
-        for (size_t i = 0; i < geometry.count * 2; ++i)
+        bool known = true;
+        size_t pending[2] = {SIZE_MAX, SIZE_MAX};
+        for (size_t side = 0; side < 2 && known; ++side)
         {
-            litryn_native_edit_cell cell;
-            r = litryn_native_edit_read(&cells, i / 2, &cell);
+            size_t walked = 0;
+            r = litryn_live_stop_by_source(s, positions[side], affinities[side], &stops[side],
+                                           &pending[side], &matches[side], &known, &walked);
+            if (s->policy.native->work)
+            {
+                s->policy.native->work->stage[LITRYN_STAGE_REVEAL].walked += walked;
+            }
             if (r != LITRYN_OK)
             {
                 return r;
             }
-            if (cell.suppressed)
+        }
+        if (known && (pending[0] != SIZE_MAX || pending[1] != SIZE_MAX))
+        {
+            /* A place on a page left pending holds no stop yet: its page is asked for. */
+            if (pending_page)
             {
-                continue;
+                *pending_page = pending[0] != SIZE_MAX ? pending[0] : pending[1];
             }
-            const litryn_native_presentation *owner = &s->good.native;
-            size_t local = i;
-            size_t scene_story = SIZE_MAX;
-            litryn_native_edit_stop stop;
-            if (litryn_native_edit_stop_get(interaction, geometry.identity, i, &stop) != LITRYN_OK)
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (!known || s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
+        {
+            /* The control, and under verify the oracle: every stop of the publication read. */
+            size_t walked[2] = {0, 0};
+            size_t walked_stops[2] = {0, 0};
+            r = litryn_live_stops_by_walk(s, scene, interaction, &geometry, positions, affinities,
+                                          walked, walked_stops);
+            if (s->policy.native->work)
             {
-                continue;
+                s->policy.native->work->stage[LITRYN_STAGE_REVEAL].walked += geometry.count * 2;
             }
-            if (scene)
-            {
-                litryn_native_scene_ref ref;
-                r = litryn_native_scene_stop(scene, geometry.identity, i, &ref);
-                if (r == LITRYN_OK)
-                {
-                    r = litryn_native_scene_child(scene, ref.story, &owner);
-                }
-                if (r != LITRYN_OK)
-                {
-                    return r;
-                }
-                local = ref.local;
-                scene_story = ref.story;
-            }
-            litryn_native_edit_source_reader reader = {.capture = &owner->interaction};
-            litryn_native_edit_source source;
-            r = litryn_native_edit_source_read(&reader, local, &source);
             if (r != LITRYN_OK)
             {
                 return r;
             }
-            if (source.position == SIZE_MAX)
+            if (known)
             {
-                continue;
-            }
-            /* A retained story's stops are where its bytes were; only the distance moved. */
-            const size_t position = source.position + (size_t)story_shift(s, scene_story);
-            for (size_t side = 0; side < 2; ++side)
-            {
-                if (position == positions[side] && source.affinity == affinities[side])
+                if (walked[0] != matches[0] || walked[1] != matches[1] ||
+                    (walked[0] == 1 && walked_stops[0] != stops[0]) ||
+                    (walked[1] == 1 && walked_stops[1] != stops[1]))
                 {
-                    ++matches[side];
-                    stops[side] = i;
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
             }
+            memcpy(matches, walked, sizeof(matches));
+            memcpy(stops, walked_stops, sizeof(stops));
         }
         if (matches[0] != 1 || matches[1] != 1)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         litryn_native_edit_cell first;
+        litryn_native_edit_reader cells = {.index = interaction};
         r = litryn_native_edit_read(&cells, stops[0] / 2, &first);
         if (r != LITRYN_OK)
         {

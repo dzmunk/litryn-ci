@@ -29,6 +29,7 @@ export interface VisualInputDeps {
         | 'ask'
         | 'settled'
         | 'completePages'
+        | 'askPage'
         | 'following'
         | 'follow'
         | 'typedOver'
@@ -112,6 +113,9 @@ interface VisualInputState {
     /** The continuation waits for every page to be exact: its first intention reaches a page
      * still pending. */
     completing: boolean;
+    /** The page last asked for a move that waited (document, revision and page): asked for
+     * again, every page is completed instead. */
+    askedPage: string | null;
     /** The command having its turn, with those that joined it. */
     running: Running | null;
     /** A key pressed on the page is being taken: the command it runs was given there. */
@@ -159,6 +163,7 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             again: false,
             moving: false,
             completing: false,
+            askedPage: null,
             running: null,
             key: false,
             presses: null,

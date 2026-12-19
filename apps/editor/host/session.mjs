@@ -1096,6 +1096,21 @@ export async function createEditorHost({
             throw Error('Invalid viewport');
         worker.viewport = [start, end];
     }
+    // The pages a request asks for before its page shows them (EDITOR_APP "Protocol"): the first
+    // and the last plus one, carried to the worker requests that serve it alone.
+    function askOf(body) {
+        if (body.ask === undefined) return;
+        const [start, end] = Array.isArray(body.ask) ? body.ask : [];
+        if (
+            body.ask.length !== 2 ||
+            !Number.isSafeInteger(start) ||
+            !Number.isSafeInteger(end) ||
+            start < 0 ||
+            end <= start
+        )
+            throw Error('Invalid ask');
+        worker.ask = [start, end];
+    }
 
     // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
     // waits for its turn and is served after, in the order made, never refused for it. `serve`
@@ -1111,6 +1126,7 @@ export async function createEditorHost({
                 if (gone?.aborted) throw Object.assign(Error('The page is gone'), { status: 410 });
                 return await run(dispatch);
             } finally {
+                worker.ask = [0, 0];
                 serving--;
             }
         };
@@ -1156,6 +1172,7 @@ export async function createEditorHost({
         if (body.writer !== writer || body.page !== writerPage || !writer)
             return refuse(403, 'Writer lease revoked or required');
         viewportOf(body);
+        askOf(body);
         if (route === 'release') {
             writer = null;
             writerPage = null;
@@ -2451,6 +2468,9 @@ export async function createEditorHost({
                     format: reply.format,
                     postSelection: reply.postSelection,
                     reveal: reply.reveal,
+                    ...(route === 'reveal' && reply.revealPage !== null
+                        ? { revealPage: reply.revealPage }
+                        : {}),
                 };
             }
             adopt(reply);

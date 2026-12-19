@@ -913,6 +913,54 @@ static size_t story_page(const litryn_publishing_view *graph, size_t story)
                                                          : SIZE_MAX;
 }
 
+/* The records of a capture whose layout continued the stopped capture `was` (PUBLISHING "Pending
+ * pages") are stated as that capture's: the pages and lines it made exact are this capture's own,
+ * built from the same geometry on the same revision, so their regions, cells and draws are its
+ * and its publication's units stand for them. Its own proofs, against the capture `was` read,
+ * name no unit of that publication: none is stated where the displays differ in shape. */
+static litryn_result continued_records(litryn_allocator a, const litryn_native_presentation *was,
+                                       litryn_native_presentation *now)
+{
+    litryn_vector_destroy(&now->record_pages);
+    litryn_vector_destroy(&now->record_lines);
+    now->record_publication = 0;
+    litryn_text_display_view old;
+    litryn_text_display_view shown;
+    if (!was->frame || !now->frame ||
+        litryn_text_display_get(litryn_render_frame_display(was->frame), &old) != LITRYN_OK ||
+        litryn_text_display_get(litryn_render_frame_display(now->frame), &shown) != LITRYN_OK ||
+        old.page_count != shown.page_count || old.line_count != shown.line_count)
+    {
+        return LITRYN_OK;
+    }
+    litryn_vector pages = {0};
+    litryn_vector lines = {0};
+    litryn_result r = litryn_vector_init(&pages, a, sizeof(size_t), _Alignof(size_t));
+    r = r == LITRYN_OK ? litryn_vector_init(&lines, a, sizeof(size_t), _Alignof(size_t)) : r;
+    r = r == LITRYN_OK ? litryn_vector_reserve_exact(&pages, shown.page_count) : r;
+    r = r == LITRYN_OK ? litryn_vector_reserve_exact(&lines, shown.line_count) : r;
+    for (size_t i = 0; r == LITRYN_OK && i < shown.page_count; ++i)
+    {
+        const size_t from = litryn_text_display_page_exact(&old, i) ? i : SIZE_MAX;
+        r = litryn_vector_append(&pages, &from, 1);
+    }
+    for (size_t l = 0; r == LITRYN_OK && l < shown.line_count; ++l)
+    {
+        const size_t from = litryn_text_display_line_exact(&old, l) ? l : SIZE_MAX;
+        r = litryn_vector_append(&lines, &from, 1);
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&pages);
+        litryn_vector_destroy(&lines);
+        return r;
+    }
+    now->record_pages = pages;
+    now->record_lines = lines;
+    now->record_publication = old.publication;
+    return LITRYN_OK;
+}
+
 static litryn_result place_fields(const litryn_vector *reads,
                                   const litryn_authored_result *authored,
                                   const litryn_text_itemization_view *items,
@@ -1015,9 +1063,11 @@ static litryn_result fields_add(litryn_vector *all, const litryn_vector *fields,
 }
 
 /* Whether a kept result has every page exact that a request wants (PUBLISHING "Pending pages"):
- * it is whole, or a stopped request's window [from, exact_pages) and pages [0, prefix) are exact
- * in it. */
-static bool covers(const litryn_story_result *kept, size_t exact_pages, size_t from, size_t prefix)
+ * it is whole, or a stopped request's window [from, exact_pages), pages [0, prefix) and, of a set,
+ * the pages it asks for are exact in it. With exact_pages 0 (q may be NULL): whether it is
+ * whole. */
+static bool covers(const litryn_story_result *kept, size_t exact_pages,
+                   const litryn_native_publication_request *q)
 {
     litryn_text_display_view v;
     if (!kept->native.frame ||
@@ -1033,10 +1083,19 @@ static bool covers(const litryn_story_result *kept, size_t exact_pages, size_t f
     {
         return false;
     }
+    const size_t from = q->exact_set ? q->exact_from : 0;
+    const size_t prefix = q->exact_set ? q->exact_prefix : 0;
     const size_t end = exact_pages < v.page_count ? exact_pages : v.page_count;
     for (size_t p = 0; p < end || p < prefix; ++p)
     {
         if ((p >= from || p < prefix) && p < v.page_count && !litryn_text_display_page_exact(&v, p))
+        {
+            return false;
+        }
+    }
+    for (size_t p = q->asked_from; q->exact_set && p < q->asked_end && p < v.page_count; ++p)
+    {
+        if (!litryn_text_display_page_exact(&v, p))
         {
             return false;
         }
@@ -1357,9 +1416,7 @@ static litryn_result produce(litryn_native_publication *p,
                 kept = ((story_entry *)store->entries.data)[candidates[c]].result;
                 if (kept->key.length == key.length &&
                     !memcmp(kept->key.data, key.data, key.length) &&
-                    reads_hold(&p->pages, &kept->reads) &&
-                    covers(kept, p->stop, q->exact_set ? q->exact_from : 0,
-                           q->exact_set ? q->exact_prefix : 0))
+                    reads_hold(&p->pages, &kept->reads) && covers(kept, p->stop, q))
                 {
                     const litryn_result replayed = story_retained(p, report, kept, &admitted);
                     if (replayed != LITRYN_OK)
@@ -1599,9 +1656,10 @@ static litryn_result produce(litryn_native_publication *p,
                 .exact_set = q->exact_set && graph->story_count == 1,
                 .exact_from = q->exact_from,
                 .exact_prefix = q->exact_prefix,
+                .asked_from = q->asked_from,
+                .asked_end = q->asked_end,
                 .exact_sources = q->exact_sources,
                 .exact_source_count = q->exact_source_count,
-                .exact_spans = q->exact_spans,
                 .sources_read_later = i + 1 < graph->story_count,
                 .paragraph_edits_full = q->paragraph_edits_full,
                 .continuation = continuing ? continuing->native.continuation : NULL,
@@ -1610,6 +1668,10 @@ static litryn_result produce(litryn_native_publication *p,
                 child_allocator, document.result, request.document.source, q->syntax,
                 request.document.authored, q->publication, &policy, report->projection_remaining,
                 &child, &report->native);
+        }
+        if (r == LITRYN_OK && continuing && child.layout_continued)
+        {
+            r = continued_records(child_allocator, &continuing->native, &child);
         }
         capture_input input = {0};
         if (r == LITRYN_OK)
@@ -1730,7 +1792,7 @@ static litryn_result produce(litryn_native_publication *p,
             story_entry *at = slot != SIZE_MAX ? (story_entry *)store->entries.data + slot : NULL;
             litryn_story_result *continued = at && !assumed ? continued_take(store, at) : NULL;
             const bool counted = continued && continued == at->result;
-            const bool pending = !covers(made, 0, 0, 0);
+            const bool pending = !covers(made, 0, NULL);
             const bool replaced = !assumed && pending && made->native.continuation;
             if (replaced || !pending || !report->native.layout_continued)
             {

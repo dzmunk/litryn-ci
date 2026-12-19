@@ -3,7 +3,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { EditorWorker, encodeChanges } from '../apps/editor/host/worker.mjs';
-import { sections, shell, fullPublication, verifySections } from '../apps/editor/host/sections.mjs';
+import {
+    pageStates,
+    sections,
+    shell,
+    fullPublication,
+    verifySections,
+} from '../apps/editor/host/sections.mjs';
 import { documentSource, fixtures, variedParagraph } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
 const executable = process.argv[2];
@@ -134,8 +140,9 @@ for (const row of rows) {
 }
 // Completing pages left pending (PUBLISHING "Pending pages"): with the viewport on the first page,
 // a publication of a painted document leaves every later page pending in its page table; op 101
-// `complete` makes it exact through the pages it asks for, the viewport's at least, and through
-// every page when it asks for 0. A completion of another revision, or without its stop, refuses.
+// `complete` makes it exact through the pages it asks for, the viewport's at least, a page its ask
+// words name besides, and through every page when it asks for 0. A completion of another
+// revision, or without its stop, refuses.
 {
     // Varied prose: in repeated prose, whose three-line paragraphs no page splits, every later
     // page stands as one before it did and is taken whole.
@@ -147,11 +154,7 @@ for (const row of rows) {
         ),
     ]);
     const exact = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => table.readUInt32BE(16 + 40 * i + 4) & 1,
-        );
+        return Array.from(pageStates(sections(reply.sections).pageTable), (state) => state & 1);
     };
     const stop = (n) => {
         const b = Buffer.alloc(8);
@@ -197,6 +200,12 @@ for (const row of rows) {
             ...Array(pages - first - 1).fill(0),
         ]);
         assert.notEqual(batch.publication, stopped.publication);
+        // The last page asked for, as Go to page asks: exact besides the pages taken whole.
+        w.ask = [pages - 1, pages];
+        const asked = await w.request(101, 1, 0, revision, stop(1));
+        w.ask = [0, 0];
+        assert.equal(asked.renderStatus, 0);
+        assert.deepEqual(exact(asked), [...exact(batch).slice(0, pages - 1), 1]);
         const completed = await w.request(101, 1, 0, revision, stop(0));
         assert.deepEqual(exact(completed), Array(pages).fill(1));
         for (const [stale, payload] of [
@@ -229,11 +238,8 @@ for (const row of rows) {
     let written = 0;
     w.child.stdout.on('data', (chunk) => (written += chunk.length));
     const pending = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => !(table.readUInt32BE(16 + 40 * i + 4) & 1),
-        ).filter(Boolean).length;
+        return pageStates(sections(reply.sections).pageTable).filter((state) => !(state & 1))
+            .length;
     };
     try {
         assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
@@ -303,8 +309,7 @@ for (const row of rows) {
         const parts = sections(shown.sections);
         const pages = (parts.body.toString().match(/<section data-page=/g) || []).length;
         assert(pages >= 1);
-        assert.equal(parts.pageTable.readBigUInt64BE(0), BigInt(pages));
-        for (let i = 0; i < pages; i++) assert.equal(parts.pageTable.readUInt32BE(20 + 40 * i), 1);
+        assert.deepEqual([...pageStates(parts.pageTable)], Array(pages).fill(1));
         console.log(JSON.stringify({ case: 'selected story', pages, pageTable: true }));
     } finally {
         w.close();
@@ -401,11 +406,9 @@ for (const mode of ['first', 'scroll']) {
         ),
     ]);
     const exact = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from(
-            { length: (table.length - 16) / 40 },
-            (_, i) => table.readUInt32BE(16 + 40 * i + 4) & 1,
-        ).flatMap((state, i) => (state ? [i] : []));
+        return Array.from(pageStates(sections(reply.sections).pageTable)).flatMap((state, i) =>
+            state & 1 ? [i] : [],
+        );
     };
     // The pages whose packet head is sent: a head counts the line units after it.
     const headsSent = (reply) => {
@@ -484,12 +487,7 @@ for (const mode of ['first', 'scroll']) {
             (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
         ),
     ]);
-    const states = (reply) => {
-        const table = sections(reply.sections).pageTable;
-        return Array.from({ length: (table.length - 16) / 40 }, (_, i) =>
-            table.readUInt32BE(16 + 40 * i + 4),
-        );
-    };
+    const states = (reply) => Array.from(pageStates(sections(reply.sections).pageTable));
     try {
         assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
         assert.equal((await w.request(8, 1, 1, 1)).status, 0);

@@ -264,9 +264,13 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
     return true;
 }
 
-/* Each source byte's place in the text, and past the last one's, against every mapping read. */
+/* Each source byte's place in the text, and past the last one's, against every mapping read, by
+ * the spans and without them. */
 static bool source_positions(const litryn_text_itemization_view *v)
 {
+    litryn_text_itemization_view without = *v;
+    without.spans = NULL;
+    without.span_count = 0;
     size_t end = 0;
     for (size_t i = 0; i < v->mapping_count; ++i)
     {
@@ -277,6 +281,7 @@ static bool source_positions(const litryn_text_itemization_view *v)
     for (size_t at = 0; at <= end + 2; ++at)
     {
         size_t expected = 0;
+        size_t latest = 0;
         bool starts = false;
         bool ends = false;
         for (size_t i = 0; i < v->mapping_count; ++i)
@@ -292,15 +297,30 @@ static bool source_positions(const litryn_text_itemization_view *v)
                 const size_t into = at - m.origin.start;
                 const size_t place =
                     m.logical_start + (into < m.logical_length ? into : m.logical_length);
-                expected = place > expected ? place : expected;
+                if (!starts || m.origin.start > latest ||
+                    (m.origin.start == latest && place > expected))
+                {
+                    expected = place;
+                    latest = m.origin.start;
+                }
                 starts = true;
             }
         }
         size_t position = 0;
         size_t visited = 0;
         const bool found = litryn_text_source_position(v, at, &position, &visited);
+        size_t halvings = 1;
+        for (size_t n = v->span_count; n; n /= 2)
+        {
+            ++halvings;
+        }
         CHECK(found == (starts && ends) && (!found || position == expected) &&
-              visited <= v->mapping_count);
+              visited <= v->mapping_count + halvings);
+        size_t read = 0;
+        CHECK(litryn_text_source_position_read_all(v, at, &read) == found &&
+              (!found || read == position));
+        CHECK(litryn_text_source_position(&without, at, &read, NULL) == found &&
+              (!found || read == position));
     }
     return true;
 }
@@ -821,6 +841,53 @@ static bool suppliers(void)
     return true;
 }
 
+/* A held source index outlives its itemization: it reads every position as the itemization did,
+ * and its last holder frees it and the chunks it places. */
+static bool source_index_outlives(void)
+{
+    fixture f;
+    CHECK(create(&f, "  a \\strong{ b\\space()é} \\newline() c\n\nd e  ", 2));
+    litryn_typography_result *typography;
+    CHECK(resolve(&f, &typography));
+    test_allocator_state state = {0};
+    litryn_text_itemize_report report;
+    CHECK(litryn_text_itemize(test_allocator_make(&state), f.source, source_id, typography,
+                              &report) == LITRYN_OK &&
+          report.outcome == LITRYN_TEXT_ITEMIZED);
+    litryn_text_itemization_view v;
+    CHECK(litryn_text_itemization_get(report.result, &v) == LITRYN_OK);
+    const litryn_text_source_index *index = litryn_text_itemization_source_index(report.result);
+    CHECK(index && litryn_text_source_index_made_with(index, test_allocator_make(&state)));
+
+    enum
+    {
+        AT = 48
+    };
+
+    bool found[AT];
+    size_t positions[AT];
+    for (size_t at = 0; at < AT; ++at)
+    {
+        positions[at] = 0;
+        found[at] = litryn_text_source_position(&v, at, &positions[at], NULL);
+    }
+    litryn_text_source_index_hold(index);
+    litryn_text_itemization_destroy(report.result);
+    CHECK(state.live_count);
+    const litryn_text_itemization_view held = litryn_text_source_index_view(index);
+    for (size_t at = 0; at < AT; ++at)
+    {
+        size_t position = 0;
+        CHECK(litryn_text_source_position(&held, at, &position, NULL) == found[at] &&
+              (!found[at] || position == positions[at]));
+    }
+    litryn_text_source_index_drop(index);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    litryn_typography_destroy(typography);
+    destroy(&f);
+    return true;
+}
+
 static bool lifetime_failures(void)
 {
     fixture f;
@@ -1317,9 +1384,9 @@ static bool edit_maps(void)
 int main(void)
 {
     if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
-        !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
-        !full_body_failures() || !depth_and_partial() || !document_defaults() ||
-        !packed_records() || !edit_maps())
+        !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() ||
+        !source_index_outlives() || !work() || !full_body_failures() || !depth_and_partial() ||
+        !document_defaults() || !packed_records() || !edit_maps())
     {
         return 1;
     }

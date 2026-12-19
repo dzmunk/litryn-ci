@@ -794,6 +794,7 @@ DISPLAY_CONSUMERS = {
     "live_session_format.c",
     "live_session_local.c",
     "live_session_objects.c",
+    "live_session_reveal.c",
     "live_session_typing.c",
     "live_session_internal.h",
     "editor_worker.c",
@@ -2622,11 +2623,13 @@ def module_check() -> None:
             "glyph_geometry.h",
             "page_box.h",
             "page_line_boxes.h",
+            "page_view.h",
             "ink.h",
             "gradient.h",
             "stage_work.h",
             "stop_table.h",
         },
+        "page_view.h": set(),
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
         # one map, read by the arithmetic that placed them.
         "text_display_internal.h": {"text_display.h"},

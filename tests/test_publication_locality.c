@@ -2037,7 +2037,17 @@ static size_t sections_pages(const litryn_vector *whole)
 }
 
 /* Each page's state word in a whole sections output's page table (PUBLISHING "Update
- * transport"): 1 exact, 0 pending, 4 pending and blank. */
+ * transport"), its runs read out: 1 exact, 0 pending, 4 pending and blank. */
+static size_t table_word(const unsigned char *at)
+{
+    size_t value = 0;
+    for (size_t j = 0; j < 8; ++j)
+    {
+        value = value * 256 + at[j];
+    }
+    return value;
+}
+
 static bool page_states(const litryn_vector *whole, size_t pages, unsigned char *states)
 {
     const unsigned char *b = whole->data;
@@ -2051,15 +2061,19 @@ static bool page_states(const litryn_vector *whole, size_t pages, unsigned char 
         }
     }
     const size_t at = 48 + lengths[0] + lengths[1] + lengths[2];
-    CHECK(at + 16 + 40 * pages + lengths[4] == whole->length);
-    for (size_t i = 0; i < pages; ++i)
+    const size_t runs = table_word(b + at + 8);
+    CHECK(table_word(b + at) == pages && runs <= pages &&
+          at + 16 + 16 * runs + lengths[4] == whole->length);
+    size_t page = 0;
+    for (size_t r = 0; r < runs; ++r)
     {
-        for (size_t j = 0; j < 7; ++j)
-        {
-            CHECK(!b[at + 16 + 40 * i + j]);
-        }
-        states[i] = b[at + 16 + 40 * i + 7];
+        const size_t n = table_word(b + at + 16 + 16 * r);
+        const size_t word = table_word(b + at + 24 + 16 * r);
+        CHECK(n && n <= pages - page && word < 256 && (!r || word != states[page - 1]));
+        memset(states + page, (int)word, n);
+        page += n;
     }
+    CHECK(page == pages);
     return true;
 }
 
@@ -8910,8 +8924,9 @@ static bool stopped_object_read(void)
  * window, the edit's page, and the pages taken whole from the last
  * publication's exact ones, and no other page; the pages between stay pending, those never painted
  * blank. The exact pages paint as the whole session's; a second key there makes no more pages
- * exact; a window moved further on makes its own pages exact besides, and a completion's batch its
- * first pages; the completion equals the whole session's, and a cold build. */
+ * exact; a window moved further on makes its own pages exact besides, a completion's batch its
+ * first pages, and an asked page its own; the completion equals the whole session's, and a cold
+ * build. */
 static bool exact_pages_are_a_set(void)
 {
     size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
@@ -8968,6 +8983,12 @@ static bool exact_pages_are_a_set(void)
     CHECK(set_states(t, 8, 10, 0, moved));
     const size_t batch[] = {0, 1, 2, 3, 4, 5, 8, 9, edited, SIZE_MAX};
     CHECK(set_states(t, 8, 10, 6, batch));
+    /* A page asked for past the window, as Go to page asks: its own besides. */
+    t[1].native.asked_from = edited + 2;
+    t[1].native.asked_end = edited + 3;
+    const size_t asked[] = {0, 1, 2, 3, 4, 5, 8, 9, edited, edited + 2, SIZE_MAX};
+    CHECK(set_states(t, 8, 10, 0, asked));
+    t[1].native.asked_from = t[1].native.asked_end = 0;
     t[1].native.exact_set = false;
     litryn_vector whole[2] = {0};
     CHECK(completed_alike(t, whole, true));
@@ -8978,6 +8999,64 @@ static bool exact_pages_are_a_set(void)
     session_close(&t[1]);
     puts("PASS exact pages are the window, the edit's page, a batch's first pages, and "
          "pages taken whole");
+    return true;
+}
+
+/* A selection makes exact its two ends' pages and none between (PUBLISHING "Pending pages"): the
+ * whole of 264 pages selected, its first and last pages exact, a publication with the window on the
+ * first page makes exact those two alone, each painted as the whole session's, every page between
+ * left pending; a letter typed over it leaves one page, exact. */
+static bool a_selection_makes_its_ends_exact(void)
+{
+    enum
+    {
+        LINES = 8,
+        PAGES = 264,
+        PARAGRAPHS = PAGES * LINES
+    };
+
+    size_t n = (size_t)snprintf(
+        source, CAP,
+        "\\style(basic,font-size:12pt,leading:18pt,space-before:0pt,space-after:0pt)\n"
+        "\\document(style:basic)\n\\paginate(a,width:3in,height:2.5in,margin:0.25in){");
+    for (size_t k = 0; k < PARAGRAPHS; ++k)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "%sLine %zu.", k ? "\n\n" : "", k);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    session t[2];
+    CHECK(open_stopping(t, source, n, 1));
+    t[1].native.exact_set = true;
+    const size_t ends[] = {0, PAGES - 1, SIZE_MAX};
+    CHECK(set_states(t, PAGES - 1, PAGES, 1, ends));
+    char last[16];
+    snprintf(last, sizeof(last), "Line %d.", PARAGRAPHS - 1);
+    const size_t from = offset_of(t[1].s, "Line 0."), to = offset_of(t[1].s, last) + strlen(last);
+    litryn_editor_command select = {.revision = t[1].report.revision, .from = from, .to = to};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_reveal(t[1].s, &select, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.has_selection);
+    CHECK(set_states(t, 0, 1, 0, ends));
+    /* A letter over the selection, in both sessions. */
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const litryn_editor_source_change change = {from, to, "Z", 1};
+        litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                         .revision = t[i].report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(litryn_editor_session_prepare(t[0].s, &t[0].report) == LITRYN_OK &&
+          t[0].report.phase == LITRYN_LIVE_READY && t[0].report.status == LITRYN_OK);
+    const size_t one[] = {0, SIZE_MAX};
+    CHECK(set_states(t, 0, 1, 0, one));
+    t[1].native.exact_set = false;
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS a selection over 264 pages makes exact the window and its two ends' pages alone");
     return true;
 }
 
@@ -9155,6 +9234,166 @@ static bool exact_pages_follow_the_edit(void)
     session_close(&t[1]);
     puts("PASS exact pages run to the edit's and the caret's page; a text stopped short composes "
          "again");
+    return true;
+}
+
+/* An edit after a note's mark, with the first two pages in view (PUBLISHING "Pending pages"): the
+ * mark's paragraph runs on past its page, and the page made exact for the edit at its end is that
+ * end's, not the page of the mark's note body (which the realization lays after the text), so a
+ * reveal of it finds its stop at once; the last page stays pending, a reveal there is refused
+ * naming it until a publication asks for it, and completed, the session equals a cold open. */
+static bool exact_pages_follow_an_edit_after_a_note(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
+    for (size_t p = 0; p < 120; ++p)
+    {
+        char note[64] = "";
+        if (p % 3 == 0)
+        {
+            snprintf(note, sizeof(note), "\\footnote{Note %zu.}", p);
+        }
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body%s has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.",
+                              p, note);
+        for (size_t k = 0; p == 60 && k < 60; ++k)
+        {
+            n += (size_t)snprintf(source + n, CAP - n,
+                                  " Its sentence %zu goes on to carry the paragraph past its page.",
+                                  k);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "%s\n\n", p == 60 ? " End of sixty." : "");
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    session t[2];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        t[i] = (session){0};
+        t[i].native = session_native;
+        t[i].native.reuse_plans = true;
+        t[i].native.update_sections = true;
+        t[i].native.queries_elsewhere = t[i].native.glyph_runs = true;
+        t[i].native.publication_reuse =
+            i ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t[i].native.retention_allocator = litryn_allocator_system();
+        t[i].native.exact_set = i;
+        t[i].native.exact_pages = i ? 2 : 0;
+        t[i].policy = session_policy();
+        t[i].policy.native = &t[i].native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
+                                                      &t[i].policy, source, n, NULL, 0, NULL,
+                                                      &t[i].s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+    }
+    litryn_vector whole[2] = {0};
+    CHECK(stopping_edit(t, 2, " End of sixty.", " Z End of sixty.", whole));
+    const size_t pages = sections_pages(&whole[0]);
+    unsigned char states[64];
+    CHECK(pages >= 6 && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
+          page_states(&whole[1], pages, states));
+    CHECK((states[0] & 1) && (states[1] & 1) && !(states[pages - 1] & 1));
+    /* The caret after the Z: its page exact, its stop found without a page asked for. */
+    const size_t at = offset_of(t[1].s, " Z End of sixty.");
+    CHECK(at != SIZE_MAX);
+    const litryn_editor_command command = {
+        .revision = t[1].report.revision, .from = at + 2, .to = at + 2};
+    litryn_editor_receipt receipt = {0};
+    CHECK(litryn_editor_session_reveal(t[1].s, &command, &receipt) == LITRYN_OK &&
+          receipt.has_selection && !receipt.reveal_page);
+    /* A place on the last page, pending: the reveal is refused naming that page, which a
+     * publication asking for it alone makes exact, and the same reveal then finds the place. */
+    const size_t last = offset_of(t[1].s, "Last of it.");
+    CHECK(last != SIZE_MAX);
+    const litryn_editor_command far = {
+        .revision = t[1].report.revision, .from = last + 2, .to = last + 2};
+    receipt = (litryn_editor_receipt){0};
+    CHECK(litryn_editor_session_reveal(t[1].s, &far, &receipt) != LITRYN_OK &&
+          receipt.reveal_page == pages);
+    t[1].native.exact_pages = 2;
+    t[1].native.asked_from = pages - 1;
+    t[1].native.asked_end = pages;
+    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
+          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
+    t[1].native.exact_pages = t[1].native.asked_from = t[1].native.asked_end = 0;
+    receipt = (litryn_editor_receipt){0};
+    CHECK(litryn_editor_session_reveal(t[1].s, &far, &receipt) == LITRYN_OK &&
+          receipt.has_selection && !receipt.reveal_page);
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    t[1].native.exact_set = false;
+    CHECK(completed_alike(t, whole, true));
+    CHECK(equals_cold(t[1].s, &t[1].report));
+    litryn_vector_destroy(&whole[0]);
+    litryn_vector_destroy(&whole[1]);
+    session_close(&t[0]);
+    session_close(&t[1]);
+    puts("PASS an edit after a note's mark makes its own page exact, not its note body's");
+    return true;
+}
+
+/* A reveal at a story's very end, its last page left pending (PUBLISHING "Pending pages"): it is
+ * refused naming that page, a publication asking for that page alone makes it exact, and the same
+ * reveal then selects the end, under verify as the walk of every stop finds it; completed, the
+ * session equals a cold open. */
+static bool a_reveal_at_a_story_end_asks_its_page(void)
+{
+    size_t n =
+        (size_t)snprintf(source, CAP,
+                         "\\document(width: 6in, height: 4in, margin: 0.5in, font-size: "
+                         "14pt, hyphenate: false)\n\\paginate(story){Alpha opens the story.");
+    for (size_t p = 1; p <= 40; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "\n\nParagraph %zu holds a line.", p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "\n\nOmega ends it.}\n");
+    for (int verify = 0; verify < 2; ++verify)
+    {
+        session t = {0};
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.update_sections = true;
+        t.native.queries_elsewhere = t.native.glyph_runs = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.native.exact_set = true;
+        t.native.exact_pages = 1;
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        litryn_native_edit_view view;
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK && view.pages > 2);
+        const size_t pages = view.pages;
+        const size_t end = offset_of(t.s, "ends it.}");
+        CHECK(end != SIZE_MAX);
+        const litryn_editor_command at = {
+            .revision = t.report.revision, .from = end + 8, .to = end + 8};
+        litryn_editor_receipt receipt = {0};
+        CHECK(litryn_editor_session_reveal(t.s, &at, &receipt) != LITRYN_OK &&
+              receipt.reveal_page == pages);
+        t.native.asked_from = pages - 1;
+        t.native.asked_end = pages;
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        t.native.asked_from = t.native.asked_end = 0;
+        receipt = (litryn_editor_receipt){0};
+        CHECK(litryn_editor_session_reveal(t.s, &at, &receipt) == LITRYN_OK &&
+              receipt.has_selection && !receipt.reveal_page && receipt.selection_from == end + 8 &&
+              receipt.selection_to == end + 8);
+        t.native.exact_set = false;
+        t.native.exact_pages = 0;
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        CHECK(equals_cold(t.s, &t.report));
+        session_close(&t);
+    }
+    puts("PASS a reveal at a story's end asks for its pending page, then selects the end");
     return true;
 }
 
@@ -9624,7 +9863,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--exact-set"))
     {
         result = stopped_object_read() && exact_pages_are_a_set() &&
-                         last_lines_take_the_next_page() && source_pages_by_reach()
+                         a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
+                         source_pages_by_reach()
                      ? 0
                      : 1;
     }
@@ -9678,7 +9918,9 @@ int main(int argc, char **argv)
                     pending_pages_keep_their_pictures() &&
                     completions_continue_the_stopped_layout() && burst_then_completion(100, 6, 1) &&
                     burst_then_completion(30, 5, 3) && exact_pages_follow_the_edit() &&
-                    stopped_object_read() && exact_pages_are_a_set() &&
+                    exact_pages_follow_an_edit_after_a_note() &&
+                    a_reveal_at_a_story_end_asks_its_page() && stopped_object_read() &&
+                    exact_pages_are_a_set() && a_selection_makes_its_ends_exact() &&
                     last_lines_take_the_next_page() && source_pages_by_reach() &&
                     taken_pages_stay_exact() && a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&

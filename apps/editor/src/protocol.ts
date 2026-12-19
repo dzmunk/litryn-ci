@@ -1082,6 +1082,9 @@ export type Snapshot = {
     };
     patch: ProjectionPatch;
     reveal: string[] | null;
+    /** A reveal refused because its place stands on a page left pending: that page, which a
+     * render asking for it makes exact (PUBLISHING "Pending pages"). */
+    revealPage?: number;
     problems: Problem[];
     format: FormatInfo;
     /** The interval a reveal maps to, or Undo or Redo restored; `object` when that step changed an

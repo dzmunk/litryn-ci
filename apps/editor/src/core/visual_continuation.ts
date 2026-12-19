@@ -1,7 +1,14 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
  * selection with `shift`. Or a `press` on the page, as the page described it. */
-export type CaretMove = { key: string; shift: boolean; unit: boolean; press?: object };
+/** `ask`: a page still pending the move reaches, which is asked for before it is made. */
+export type CaretMove = {
+    key: string;
+    shift: boolean;
+    unit: boolean;
+    press?: object;
+    ask?: number;
+};
 /** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
  * told it was dropped; one that `joins` runs with others that do straight after it. */
 export interface Turn {
