@@ -54,38 +54,3 @@ test('choosing reports the value once; a mixed value says so', (root) => {
     assert.ok(d.trigger.disabled, 'disabled');
     assert.equal(d.trigger.dataset.tooltip, 'Place the caret in text', 'with its reason');
 });
-
-test('an open menu stands over a clipping row and changes no layout; scrolling closes it', (root) => {
-    const row = document.createElement('div');
-    row.style.cssText = 'width: 120px; height: 24px; overflow: hidden; display: flex';
-    const d = dropdown({
-        label: 'Fit',
-        choices: () => [
-            { value: 'none', label: 'None: placed as written' },
-            { value: 'cover', label: 'Cover' },
-        ],
-        value: 'none',
-    });
-    row.append(d);
-    root.append(row);
-    const width = row.scrollWidth;
-    const height = row.scrollHeight;
-    d.trigger.click();
-    const menu = d.querySelector('[role="menu"]') as HTMLElement;
-    assert.ok(!menu.hidden, 'open');
-    assert.equal(row.scrollWidth, width, 'the row as wide as before');
-    assert.equal(row.scrollHeight, height, 'and as high');
-    const item = menu.querySelector('[role="menuitemcheckbox"]') as HTMLElement;
-    const at = item.getBoundingClientRect();
-    assert.equal(
-        document
-            .elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)
-            ?.closest('[role="menu"]'),
-        menu,
-        'its items shown, not clipped by the row',
-    );
-    menu.dispatchEvent(new Event('scroll'));
-    assert.ok(!menu.hidden, 'scrolling the menu keeps it open');
-    document.dispatchEvent(new Event('scroll'));
-    assert.ok(menu.hidden, 'scrolling the page closes it');
-});

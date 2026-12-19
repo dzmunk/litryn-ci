@@ -47,10 +47,9 @@
     width: var(--icon-xs);
     height: var(--icon-xs);
 }
-/* Over the page, under the trigger (its place set as it opens). */
-.kit-menu.kit-dropdown__menu {
-    position: fixed;
-    margin-top: var(--s-1);
+.kit-dropdown__menu {
+    top: calc(100% + var(--s-1));
+    left: 0;
     max-height: 60vh;
     overflow: auto;
 }
