@@ -1307,6 +1307,8 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         }
         bool reused = false;
         bool replayed = false;
+        litryn_vector_clear(&b->found);
+        b->selected_resume = NULL;
         observe(b, 1, pi);
         const litryn_optimizer_group current = {group, group_line, group_automatic, group_selected,
                                                 group_cursor};
@@ -1404,6 +1406,8 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             bool first_short = false, reverted = false;
             b->across_count = 0;
         recompose:;
+            litryn_vector_clear(&b->found);
+            b->selected_resume = NULL;
             litryn_optimizer_segment_fn flow_compose = compose;
             /* A drop cap's lines have their own measures, a span's and a lane's are not the
              * index's, and a first line's break is forced: placed by the exact search. A split
@@ -1599,7 +1603,10 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
                 ++b->report.interactive.mixed_paragraphs;
             }
         }
+        TRY(litryn_optimizer_reuse_origins(b, pi, &p, replayed));
         p.identity = litryn_optimizer_reuse_identity(b, pi);
+        litryn_optimizer_resume_name(b->selected_resume, p.identity);
+        b->selected_resume = NULL;
         TRY(litryn_vector_append(&b->result->paragraphs, &p, 1));
         ++b->report.work.paragraphs;
         observe(b, 1, pi);
@@ -1697,9 +1704,17 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     }
     observe(b, 3, SIZE_MAX);
     litryn_optimizer_clear_states(b);
+    /* Each composed line names its origin as the selection set it. */
+    const litryn_paragraph_optimizer_line *selected_lines = b->result->lines.data;
+    if (b->result->lines.length != b->result->plan.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_line_plan plan = {.linebreak = b->request->linebreak,
                              .lines = b->result->plan.data,
-                             .line_count = b->result->plan.length};
+                             .line_count = b->result->plan.length,
+                             .origins = selected_lines ? &selected_lines[0].origin : NULL,
+                             .origin_stride = sizeof(litryn_paragraph_optimizer_line)};
     TRY(litryn_optimizer_prepared_verify(b));
     litryn_line_compose_report composed;
     /* Paragraphs whose plan identity the story's retained composition holds are copied from it. */
@@ -2734,6 +2749,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                                 &b.reverse,
                                 &b.forced,
                                 &b.forced_plan,
+                                &b.found,
                                 &b.starts,
                                 &b.spanning};
     const size_t sizes[] = {sizeof(litryn_paragraph_optimizer_paragraph),
@@ -2745,6 +2761,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                             sizeof(size_t),
                             sizeof(litryn_line_plan_line),
                             sizeof(size_t),
+                            sizeof(size_t),
                             sizeof(litryn_optimizer_span)};
     const size_t aligns[] = {_Alignof(litryn_paragraph_optimizer_paragraph),
                              _Alignof(litryn_paragraph_optimizer_line),
@@ -2754,6 +2771,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                              _Alignof(size_t),
                              _Alignof(size_t),
                              _Alignof(litryn_line_plan_line),
+                             _Alignof(size_t),
                              _Alignof(size_t),
                              _Alignof(litryn_optimizer_span)};
     litryn_result status = LITRYN_OK;
@@ -2933,6 +2951,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     litryn_vector_destroy(&b.reverse);
     litryn_vector_destroy(&b.forced);
     litryn_vector_destroy(&b.forced_plan);
+    litryn_vector_destroy(&b.found);
     litryn_vector_destroy(&b.starts);
     litryn_vector_destroy(&b.spanning);
     litryn_vector_destroy(&b.floors);

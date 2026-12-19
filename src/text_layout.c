@@ -1,5 +1,6 @@
 #include "text_layout.h"
 #include "composition_policy.h"
+#include "text_decorations.h"
 #include <string.h>
 #ifdef LITRYN_TEXT_LIANG
 #include "hyphenation_liang.h"
@@ -71,6 +72,10 @@ typedef struct carried_lines
      * generation (litryn_paragraph_reuse_generation) whose plans it placed; NULL for none. */
     litryn_publishing_flow_result *flow;
     litryn_u64 flow_generation;
+    /* Its glyph runs (litryn_glyph_geometry_runs), with the plan store's generation and the
+     * composition's stamp they were made from; NULL for none. */
+    const litryn_driver_sequence *runs;
+    litryn_u64 runs_generation, runs_stamp;
 } carried_lines;
 
 static void carried_destroy(void *state)
@@ -81,6 +86,7 @@ static void carried_destroy(void *state)
         litryn_publishing_flow_destroy(c->flow);
         litryn_line_geometry_destroy(c->geometry);
         litryn_margin_protrusion_destroy(c->protrusion);
+        litryn_driver_sequence_drop(c->runs);
         litryn_deallocate(c->allocator, c, sizeof(*c), _Alignof(carried_lines));
     }
 }
@@ -3200,6 +3206,7 @@ static litryn_result learn_turned(frame_composition *f, const litryn_paragraph_o
     litryn_paragraph_optimizer_request probe = *q;
     probe.reuse = NULL;
     probe.reuse_verify = false;
+    probe.ids = NULL;
     probe.shaped = NULL;
     probe.observe_work = NULL;
     litryn_result s =
@@ -3255,698 +3262,6 @@ _Static_assert((int)LITRYN_FLOW_CELL_OPENS == (int)LITRYN_PUBLISHING_CELL_OPENS 
                    (int)LITRYN_FLOW_ROW_FOOTER == (int)LITRYN_PUBLISHING_ROW_FOOTER,
                "table cell bits and row parts agree between composition and placement");
 #endif
-
-/* Struck itemized pieces, merged into sorted disjoint intervals for capture.
- * Paint resolves decoration here; capture never reads typography. Two passes
- * apply one merge rule: count, then fill the exact array. */
-enum
-{
-    STRIKE_KINDS = 3
-};
-
-/* Whether a scan for decoration bits `decorations` (or, with `color`, for any color or overprint)
- * can pass chunk c over: none of its suppliers' contexts has any, so each of its mappings with
- * bytes closes an open interval and none opens one (*closes: it has such a mapping). False, to scan
- * it, when a supplier's context is missing: the scan decides whether that refuses. */
-/* What the contexts of a typography result draw at all: their decorations' bits, and whether
- * any is coloured (or overprints) or stroked; everything for a context it cannot read. */
-typedef struct context_draws
-{
-    litryn_u32 decorations;
-    bool colored, stroked;
-} context_draws;
-
-static context_draws context_drawing(const litryn_typography_result *t)
-{
-    context_draws d = {0};
-    const size_t count = litryn_typography_context_count(t);
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_typography_context *context = litryn_typography_context_at(t, i);
-        if (!context)
-        {
-            return (context_draws){UINT32_MAX, true, true};
-        }
-        d.decorations |= context->values->decoration;
-        d.colored |= context->values->color || context->values->overprint;
-        d.stroked |= context->values->stroked;
-    }
-    return d;
-}
-
-static bool passed_over(const litryn_text_itemization_view *v, size_t c, litryn_u32 decorations,
-                        bool color, bool *closes)
-{
-    const litryn_text_chunk_place *place = &v->chunks[c];
-    const litryn_text_chunk *k = place->chunk;
-    for (size_t j = 0; j < k->supplier_count; ++j)
-    {
-        const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, v->suppliers[place->supplier + j].context);
-        if (!context || (context->values->decoration & decorations) ||
-            (color && (context->values->color || context->values->overprint)))
-        {
-            return false;
-        }
-    }
-    *closes = false;
-    for (size_t j = 0; j < k->mapping_count && !*closes; ++j)
-    {
-        *closes = litryn_text_chunk_mapping(k, j).logical_length != 0;
-    }
-    return true;
-}
-
-static litryn_result strike_intervals(litryn_allocator a, const litryn_text_itemization_view *v,
-                                      const litryn_u32 decorations[STRIKE_KINDS],
-                                      litryn_text_display_strike *out[STRIKE_KINDS],
-                                      size_t out_count[STRIKE_KINDS])
-{
-    /* Every kind in one scan of the mappings, which looks each context up once. */
-    litryn_text_display_strike *spans[STRIKE_KINDS] = {0};
-    size_t count[STRIKE_KINDS] = {0};
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        bool open[STRIKE_KINDS] = {0};
-        size_t end[STRIKE_KINDS] = {0};
-        for (size_t k = 0; k < STRIKE_KINDS; ++k)
-        {
-            count[k] = 0;
-        }
-        size_t item_at = 0;
-        size_t mapping_at = 0;
-        const litryn_u32 wanted = decorations[0] | decorations[1] | decorations[2];
-        for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
-        {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
-            bool closes = false;
-            if (passed_over(v, c, wanted, false, &closes))
-            {
-                for (size_t k = 0; k < STRIKE_KINDS && closes; ++k)
-                {
-                    open[k] = false;
-                }
-                i = chunk_end;
-                continue;
-            }
-            for (; i < chunk_end; ++i)
-            {
-                const litryn_text_item t_value = litryn_text_item_at(v, &item_at, i);
-                const litryn_text_item *t = &t_value;
-                if (t->first_mapping > v->mapping_count ||
-                    t->mapping_count > v->mapping_count - t->first_mapping)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                for (size_t j = t->first_mapping; j < t->first_mapping + t->mapping_count; ++j)
-                {
-                    const litryn_text_mapping m_value = litryn_text_mapping_at(v, &mapping_at, j);
-                    const litryn_text_mapping *m = &m_value;
-                    if (!m->logical_length)
-                    {
-                        continue;
-                    }
-                    const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
-                    if (!context)
-                    {
-                        return LITRYN_ERROR_INVALID_ARGUMENT;
-                    }
-                    for (size_t k = 0; k < STRIKE_KINDS; ++k)
-                    {
-                        if (!(context->values->decoration & decorations[k]) ||
-                            m->logical_start < end[k] ||
-                            m->logical_start > SIZE_MAX - m->logical_length)
-                        {
-                            open[k] = false;
-                            continue;
-                        }
-                        if (open[k] && m->logical_start == end[k])
-                        {
-                            if (spans[k])
-                            {
-                                spans[k][count[k] - 1].logical_length += m->logical_length;
-                            }
-                        }
-                        else
-                        {
-                            if (spans[k])
-                            {
-                                spans[k][count[k]] = (litryn_text_display_strike){
-                                    m->logical_start, m->logical_length};
-                            }
-                            ++count[k];
-                        }
-                        open[k] = true;
-                        end[k] = m->logical_start + m->logical_length;
-                    }
-                }
-            }
-        }
-        if (!count[0] && !count[1] && !count[2])
-        {
-            break;
-        }
-        if (pass == 0)
-        {
-            for (size_t k = 0; k < STRIKE_KINDS; ++k)
-            {
-                if (!count[k])
-                {
-                    continue;
-                }
-                const litryn_result s =
-                    litryn_allocate(a, count[k] * sizeof(*spans[k]),
-                                    _Alignof(litryn_text_display_strike), (void **)&spans[k]);
-                if (s != LITRYN_OK)
-                {
-                    for (size_t x = 0; x < k; ++x)
-                    {
-                        if (spans[x])
-                        {
-                            litryn_deallocate(a, spans[x], count[x] * sizeof(*spans[x]),
-                                              _Alignof(litryn_text_display_strike));
-                        }
-                    }
-                    return s;
-                }
-            }
-        }
-    }
-    for (size_t k = 0; k < STRIKE_KINDS; ++k)
-    {
-        out[k] = spans[k];
-        out_count[k] = count[k];
-    }
-    return LITRYN_OK;
-}
-
-/* Colored logical bytes with one color each, in the same two passes. Mappings arrive in byte
- * order, so equal adjacent colors merge and unequal ones may touch. */
-/* A drop cap's colour (LANGUAGE §4): its letters' bytes take its style's. */
-typedef struct cap_color
-{
-    size_t start, end;
-    litryn_u32 color;
-    litryn_ink ink;
-    litryn_u32 gradient; /* The colour's gradient (litryn_typography_values.gradient), or zero. */
-    bool twin; /* A first line's text: each piece in its context's twin's colour instead. */
-} cap_color;
-
-/* The colour intervals as they are built: the last one's colour and end. */
-typedef struct color_spans
-{
-    litryn_text_display_color *spans;
-    size_t count, end;
-    litryn_u32 open;
-    litryn_ink open_ink;
-    litryn_u32 open_gradient;
-} color_spans;
-
-static void color_piece(color_spans *s, size_t start, size_t length, litryn_u32 color,
-                        litryn_ink ink, litryn_u32 gradient);
-
-/* A piece in the colour text in `values` paints, its overprint folded in, and its gradient. */
-static void printed_piece(color_spans *s, size_t start, size_t length,
-                          const litryn_typography_values *values)
-{
-    litryn_u32 color;
-    litryn_ink ink;
-    litryn_typography_printed(values, &color, &ink);
-    color_piece(s, start, length, color, ink, values->gradient);
-}
-
-static void color_piece(color_spans *s, size_t start, size_t length, litryn_u32 color,
-                        litryn_ink ink, litryn_u32 gradient)
-{
-    if (!color || start < s->end)
-    {
-        s->open = 0;
-        return;
-    }
-    if (s->open == color && litryn_ink_equal(&s->open_ink, &ink) && s->open_gradient == gradient &&
-        start == s->end)
-    {
-        if (s->spans)
-        {
-            s->spans[s->count - 1].logical_length += length;
-        }
-    }
-    else
-    {
-        if (s->spans)
-        {
-            s->spans[s->count] =
-                (litryn_text_display_color){start, length, color, ink, .gradient = gradient};
-        }
-        ++s->count;
-    }
-    s->open = color;
-    s->open_ink = ink;
-    s->open_gradient = gradient;
-    s->end = start + length;
-}
-
-static litryn_result color_intervals(litryn_allocator a, const litryn_text_itemization_view *v,
-                                     const cap_color *caps, size_t cap_count,
-                                     litryn_text_display_color **out, size_t *out_count)
-{
-    color_spans s = {0};
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        s = (color_spans){.spans = s.spans};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
-        size_t cap = 0;
-        for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
-        {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
-            bool closes = false;
-            if (!cap_count && passed_over(v, c, 0, true, &closes))
-            {
-                s.open = closes ? 0 : s.open;
-                i = chunk_end;
-                continue;
-            }
-            for (; i < chunk_end; ++i)
-            {
-                const litryn_text_item t_value = litryn_text_item_at(v, &item_at, i);
-                const litryn_text_item *t = &t_value;
-                for (size_t j = t->first_mapping; j < t->first_mapping + t->mapping_count; ++j)
-                {
-                    const litryn_text_mapping m_value = litryn_text_mapping_at(v, &mapping_at, j);
-                    const litryn_text_mapping *m = &m_value;
-                    if (!m->logical_length)
-                    {
-                        continue;
-                    }
-                    const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
-                    if (!context)
-                    {
-                        return LITRYN_ERROR_INVALID_ARGUMENT;
-                    }
-                    size_t at = m->logical_start;
-                    const size_t end = m->logical_start + m->logical_length;
-                    while (cap < cap_count && caps[cap].end <= at)
-                    {
-                        ++cap;
-                    }
-                    /* Before a cap, the cap, then after it: each piece its own colour. */
-                    while (cap < cap_count && caps[cap].start < end)
-                    {
-                        if (at < caps[cap].start)
-                        {
-                            printed_piece(&s, at, caps[cap].start - at, context->values);
-                            at = caps[cap].start;
-                        }
-                        const size_t stop = caps[cap].end < end ? caps[cap].end : end;
-                        const litryn_typography_context *twin =
-                            caps[cap].twin && context->first_line
-                                ? litryn_typography_context_at(v->typography,
-                                                               context->first_line - 1)
-                                : context;
-                        if (!twin)
-                        {
-                            return LITRYN_ERROR_INVALID_ARGUMENT;
-                        }
-                        if (caps[cap].twin)
-                        {
-                            printed_piece(&s, at, stop - at, twin->values);
-                        }
-                        else
-                        {
-                            color_piece(&s, at, stop - at, caps[cap].color, caps[cap].ink,
-                                        caps[cap].gradient);
-                        }
-                        at = stop;
-                        if (caps[cap].end > end)
-                        {
-                            break;
-                        }
-                        ++cap;
-                    }
-                    if (at < end)
-                    {
-                        printed_piece(&s, at, end - at, context->values);
-                    }
-                }
-            }
-        }
-        if (!s.count)
-        {
-            break;
-        }
-        if (pass == 0)
-        {
-            const litryn_result r =
-                litryn_allocate(a, s.count * sizeof(*s.spans), _Alignof(litryn_text_display_color),
-                                (void **)&s.spans);
-            if (r != LITRYN_OK)
-            {
-                return r;
-            }
-        }
-    }
-    *out = s.spans;
-    *out_count = s.count;
-    return LITRYN_OK;
-}
-
-/* Each drop cap with a style (LANGUAGE §4), in paragraph order: its letters' bytes and the
- * colour its style gives them; and around it each first line's styled text, whose pieces take
- * their contexts' twins' colours. NULL with neither. */
-static litryn_result cap_colors(litryn_allocator a, const litryn_text_itemization_view *v,
-                                const litryn_typesetting_result *shaped, cap_color **out,
-                                size_t *count)
-{
-    litryn_typesetting_view text;
-    litryn_result s = litryn_typesetting_get(shaped, &text);
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    *out = NULL;
-    *count = 0;
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        size_t n = 0;
-        for (size_t p = 0; p < text.paragraph_count; ++p)
-        {
-            const litryn_typesetting_paragraph *tp = &text.paragraphs[p];
-            const size_t cap_style =
-                v->paragraphs[tp->input_paragraph].paragraph_defaults->drop_cap_context;
-            size_t start = SIZE_MAX;
-            size_t end = 0;
-            for (size_t r = tp->first_run; cap_style && r < tp->first_run + tp->run_count; ++r)
-            {
-                if (text.runs[r].drop_cap)
-                {
-                    start = start < text.runs[r].logical_start ? start : text.runs[r].logical_start;
-                    end = text.runs[r].logical_start + text.runs[r].logical_length;
-                }
-            }
-            const size_t line_start = tp->logical_start;
-            const size_t line_end = tp->first_line == LITRYN_TYPESETTING_FIRST_LINE_NONE
-                                        ? line_start
-                                        : line_start + tp->first_line;
-            if (start >= end)
-            {
-                start = end = line_end;
-            }
-            if (line_start < start && line_start < line_end)
-            {
-                if (*out)
-                {
-                    (*out)[n] = (cap_color){.start = line_start,
-                                            .end = start < line_end ? start : line_end,
-                                            .twin = true};
-                }
-                ++n;
-            }
-            if (start < end)
-            {
-                const litryn_typography_context *style =
-                    litryn_typography_context_at(v->typography, cap_style - 1);
-                if (!style)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                if (*out)
-                {
-                    (*out)[n] = (cap_color){
-                        .start = start, .end = end, .gradient = style->values->gradient};
-                    litryn_typography_printed(style->values, &(*out)[n].color, &(*out)[n].ink);
-                }
-                ++n;
-            }
-            if (end < line_end)
-            {
-                if (*out)
-                {
-                    (*out)[n] = (cap_color){.start = end > line_start ? end : line_start,
-                                            .end = line_end,
-                                            .twin = true};
-                }
-                ++n;
-            }
-        }
-        if (!n || *out)
-        {
-            *count = n;
-            break;
-        }
-        s = litryn_allocate(a, n * sizeof(cap_color), _Alignof(cap_color), (void **)out);
-        if (s != LITRYN_OK)
-        {
-            return s;
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* Underlines drawn as lines other than the face's in the text's colour (LANGUAGE §5), in the
- * same two passes: equal adjacent lines merge, and unequal ones may touch. */
-static bool same_quantity(litryn_quantity_length a, litryn_quantity_length b)
-{
-    return a.absolute.numerator == b.absolute.numerator &&
-           a.absolute.denominator == b.absolute.denominator &&
-           a.absolute.negative == b.absolute.negative && a.em.numerator == b.em.numerator &&
-           a.em.denominator == b.em.denominator && a.em.negative == b.em.negative;
-}
-
-static bool same_line(const litryn_text_display_line *a, const litryn_typography_line *b)
-{
-    return a->color == b->color && litryn_ink_equal(&a->ink, &b->ink) && a->set == b->set &&
-           same_quantity(a->width, b->width) && same_quantity(a->offset, b->offset) &&
-           a->dash_count == b->dash_count && a->dash == b->dash && a->gradient == b->gradient;
-}
-
-/* One kind of text line (`bit`: an underline, an overline or a strike) drawn as a line. */
-static litryn_result line_intervals(litryn_allocator a, const litryn_text_itemization_view *v,
-                                    litryn_u32 bit, litryn_text_display_line **out,
-                                    size_t *out_count)
-{
-    litryn_text_display_line *spans = NULL;
-    size_t count = 0;
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        count = 0;
-        size_t end = 0;
-        bool open = false;
-        litryn_text_display_line last = {0};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
-        for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
-        {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
-            bool closes = false;
-            if (passed_over(v, c, bit, false, &closes))
-            {
-                open = closes ? false : open;
-                i = chunk_end;
-                continue;
-            }
-            for (; i < chunk_end; ++i)
-            {
-                const litryn_text_item t_value = litryn_text_item_at(v, &item_at, i);
-                const litryn_text_item *t = &t_value;
-                for (size_t j = t->first_mapping; j < t->first_mapping + t->mapping_count; ++j)
-                {
-                    const litryn_text_mapping m_value = litryn_text_mapping_at(v, &mapping_at, j);
-                    const litryn_text_mapping *m = &m_value;
-                    if (!m->logical_length)
-                    {
-                        continue;
-                    }
-                    const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
-                    if (!context)
-                    {
-                        return LITRYN_ERROR_INVALID_ARGUMENT;
-                    }
-                    const litryn_typography_line *line =
-                        bit == LITRYN_TYPOGRAPHY_UNDERLINE  ? &context->values->underline
-                        : bit == LITRYN_TYPOGRAPHY_OVERLINE ? &context->values->overline
-                                                            : &context->values->strike;
-                    if (!(context->values->decoration & bit) || (!line->color && !line->set) ||
-                        m->logical_start < end)
-                    {
-                        open = false;
-                        continue;
-                    }
-                    if (open && same_line(&last, line) && m->logical_start == end)
-                    {
-                        if (spans)
-                        {
-                            spans[count - 1].logical_length += m->logical_length;
-                        }
-                    }
-                    else
-                    {
-                        last = (litryn_text_display_line){.logical_start = m->logical_start,
-                                                          .logical_length = m->logical_length,
-                                                          .color = line->color,
-                                                          .ink = line->ink,
-                                                          .set = line->set,
-                                                          .width = line->width,
-                                                          .offset = line->offset,
-                                                          .dash_count = line->dash_count,
-                                                          .dash = line->dash,
-                                                          .gradient = line->gradient};
-                        if (spans)
-                        {
-                            spans[count] = last;
-                        }
-                        ++count;
-                    }
-                    open = true;
-                    end = m->logical_start + m->logical_length;
-                }
-            }
-        }
-        if (!count)
-        {
-            break;
-        }
-        if (pass == 0)
-        {
-            const litryn_result s = litryn_allocate(
-                a, count * sizeof(*spans), _Alignof(litryn_text_display_line), (void **)&spans);
-            if (s != LITRYN_OK)
-            {
-                return s;
-            }
-        }
-    }
-    *out = spans;
-    *out_count = count;
-    return LITRYN_OK;
-}
-
-/* Whether a scan for text-strokes can pass chunk c over, as passed_over does for decorations. */
-static bool stroke_passed_over(const litryn_text_itemization_view *v, size_t c, bool *closes)
-{
-    const litryn_text_chunk_place *place = &v->chunks[c];
-    const litryn_text_chunk *k = place->chunk;
-    for (size_t j = 0; j < k->supplier_count; ++j)
-    {
-        const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, v->suppliers[place->supplier + j].context);
-        if (!context || context->values->stroked)
-        {
-            return false;
-        }
-    }
-    *closes = false;
-    for (size_t j = 0; j < k->mapping_count && !*closes; ++j)
-    {
-        *closes = litryn_text_chunk_mapping(k, j).logical_length != 0;
-    }
-    return true;
-}
-
-/* Text-strokes (LANGUAGE §5, §6) as line spans, in the same two passes as line_intervals: each
- * span's paint is the colour it strokes in, the text's where the stroke has none, and its ink says
- * how it prints (litryn_typography_stroke_printed); `set` & 1 its width (else 1pt), `join` its
- * join where `set` & 8. Equal adjacent strokes merge. */
-static litryn_result stroke_intervals(litryn_allocator a, const litryn_text_itemization_view *v,
-                                      litryn_text_display_line **out, size_t *out_count)
-{
-    litryn_text_display_line *spans = NULL;
-    size_t count = 0;
-    for (int pass = 0; pass < 2; ++pass)
-    {
-        count = 0;
-        size_t end = 0;
-        bool open = false;
-        litryn_text_display_line last = {0};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
-        for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
-        {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
-            bool closes = false;
-            if (stroke_passed_over(v, c, &closes))
-            {
-                open = closes ? false : open;
-                i = chunk_end;
-                continue;
-            }
-            for (; i < chunk_end; ++i)
-            {
-                const litryn_text_item t_value = litryn_text_item_at(v, &item_at, i);
-                const litryn_text_item *t = &t_value;
-                for (size_t j = t->first_mapping; j < t->first_mapping + t->mapping_count; ++j)
-                {
-                    const litryn_text_mapping m_value = litryn_text_mapping_at(v, &mapping_at, j);
-                    const litryn_text_mapping *m = &m_value;
-                    if (!m->logical_length)
-                    {
-                        continue;
-                    }
-                    const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
-                    if (!context)
-                    {
-                        return LITRYN_ERROR_INVALID_ARGUMENT;
-                    }
-                    litryn_typography_line line = context->values->text_stroke;
-                    if (!litryn_typography_stroke_printed(context->values, &line.color,
-                                                          &line.ink) ||
-                        m->logical_start < end)
-                    {
-                        open = false;
-                        continue;
-                    }
-                    line.set &= LITRYN_TYPOGRAPHY_LINE_WIDTH | LITRYN_TYPOGRAPHY_LINE_JOIN;
-                    line.dash_count = 0;
-                    if (open && same_line(&last, &line) && last.join == line.join &&
-                        m->logical_start == end)
-                    {
-                        if (spans)
-                        {
-                            spans[count - 1].logical_length += m->logical_length;
-                        }
-                    }
-                    else
-                    {
-                        last = (litryn_text_display_line){.logical_start = m->logical_start,
-                                                          .logical_length = m->logical_length,
-                                                          .color = line.color,
-                                                          .ink = line.ink,
-                                                          .set = line.set,
-                                                          .width = line.width,
-                                                          .join = line.join};
-                        if (spans)
-                        {
-                            spans[count] = last;
-                        }
-                        ++count;
-                    }
-                    open = true;
-                    end = m->logical_start + m->logical_length;
-                }
-            }
-        }
-        if (!count)
-        {
-            break;
-        }
-        if (pass == 0)
-        {
-            const litryn_result s = litryn_allocate(
-                a, count * sizeof(*spans), _Alignof(litryn_text_display_line), (void **)&spans);
-            if (s != LITRYN_OK)
-            {
-                return s;
-            }
-        }
-    }
-    *out = spans;
-    *out_count = count;
-    return LITRYN_OK;
-}
 
 /* Exactly `value` layout units (2^-32 inch), a nonnegative length, reduced. */
 static litryn_quantity_length layout_length(litryn_layout_unit value)
@@ -4520,7 +3835,8 @@ litryn_text_layout_hyphenation_generation(const struct litryn_hyphenation_liang_
 #endif
 }
 
-/* What glyph geometry reads of a request's frames, which a continuation's request makes again. */
+/* What glyph geometry reads of a request's frames and its record ids, which a continuation's
+ * request gives again. */
 static void geometry_frames(litryn_glyph_geometry_request *g, const litryn_text_layout_request *q)
 {
     const bool indents = q->frames && q->frames->indent_count;
@@ -4536,6 +3852,7 @@ static void geometry_frames(litryn_glyph_geometry_request *g, const litryn_text_
     g->anchors = q->frames && q->frames->anchor_count ? q->frames->anchors : NULL;
     g->nudges = q->frames && q->frames->nudge_count ? q->frames->nudges : NULL;
     g->side_offsets = q->frames && q->frames->side_count ? q->frames->side_offsets : NULL;
+    g->ids = q->ids;
 }
 
 struct litryn_text_layout_continuation
@@ -4576,7 +3893,7 @@ struct litryn_text_layout_continuation
     size_t strike_count, underline_count, overline_count;
     litryn_text_display_color *colors;
     size_t color_count;
-    cap_color *cap_colored;
+    litryn_text_cap_color *cap_colored;
     size_t cap_colored_count;
     litryn_text_display_line *lines_drawn[3];
     size_t line_count[3];
@@ -4625,7 +3942,7 @@ void litryn_text_layout_continuation_destroy(litryn_text_layout_continuation *c)
     litryn_deallocate(a, c->colors, c->color_count * sizeof(*c->colors),
                       _Alignof(litryn_text_display_color));
     litryn_deallocate(a, c->cap_colored, c->cap_colored_count * sizeof(*c->cap_colored),
-                      _Alignof(cap_color));
+                      _Alignof(litryn_text_cap_color));
     for (size_t k = 0; k < 3; ++k)
     {
         litryn_deallocate(a, c->lines_drawn[k], c->line_count[k] * sizeof(*c->lines_drawn[k]),
@@ -5164,6 +4481,9 @@ count_stages(litryn_text_layout_report *r, const litryn_typesetting_report *shap
         c[LITRYN_STAGE_PAGINATION].copied += placed.taken_paragraphs;
     }
     litryn_stage_count_add(&c[LITRYN_STAGE_GLYPH_GEOMETRY], &glyphs->work.counted);
+    r->work.runs_made = litryn_stage_sum(r->work.runs_made, glyphs->work.runs_made);
+    r->work.runs_rederived = litryn_stage_sum(r->work.runs_rederived, glyphs->work.runs_rederived);
+    r->work.runs_redone = litryn_stage_sum(r->work.runs_redone, glyphs->work.runs_redone);
     litryn_text_display_view shown;
     if (r->display && litryn_text_display_get(r->display, &shown) == LITRYN_OK)
     {
@@ -5564,6 +4884,11 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     litryn_pagination_report pages = {0};
     litryn_publishing_flow_result *frame_flow = NULL;
     litryn_u64 flow_generation = 0; /* The plan store's generation frame_flow placed. */
+    /* The glyph runs this layout's glyphs hold, the plan store's generation and the composition's
+     * patch they were made from, kept in the store (carried_lines). */
+    const litryn_driver_sequence *glyph_runs = NULL;
+    litryn_u64 runs_generation = 0;
+    litryn_line_compose_patch runs_patch = {0};
     litryn_glyph_geometry_report glyphs = {0};
     /* With keep_continuation: what this layout keeps for a capture past its stop. */
     litryn_text_layout_continuation *continued = NULL;
@@ -5574,7 +4899,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     size_t underline_count = 0;
     size_t overline_count = 0;
     litryn_text_display_color *colors = NULL;
-    cap_color *cap_colored = NULL;
+    litryn_text_cap_color *cap_colored = NULL;
     size_t cap_colored_count = 0;
     size_t color_count = 0;
     litryn_text_display_line *lines_drawn[3] = {NULL, NULL, NULL};
@@ -5951,6 +5276,7 @@ shaping:
             .reuse_composition_defaults = &defaults,
             .reuse_protrusion_tables = q->protrusion_tables,
             .reuse_verify = q->verify_reuse,
+            .ids = q->ids,
             /* The composition keeps a patch from the one the display it reads was made from. */
             .reuse_reach = litryn_text_display_composition(q->previous),
             .shaped = &planned,
@@ -6041,6 +5367,7 @@ shaping:
             litryn_paragraph_optimizer_request probe = oq;
             probe.reuse = NULL;
             probe.reuse_verify = false;
+            probe.ids = NULL;
             probe.shaped = NULL;
             probe.observe_work = NULL;
             litryn_typesetting_view shaped;
@@ -6830,18 +6157,18 @@ shaping:
     }
     /* What any context of the story draws: a decoration, colour or stroke none has gives no span,
      * and the walk over the story that finds spans is not made for it. */
-    const context_draws drawn = context_drawing(items.typography);
+    const litryn_text_draws drawn = litryn_text_draws_of(items.typography);
     /* Decorations and the display request come first: with plan identities, a signer reads them
      * as geometry places each page, and a page matching the story's last display is taken from it
      * instead of built. */
     {
-        static const litryn_u32 kinds[STRIKE_KINDS] = {
+        static const litryn_u32 kinds[LITRYN_TEXT_STRIKE_KINDS] = {
             LITRYN_TYPOGRAPHY_STRIKE, LITRYN_TYPOGRAPHY_UNDERLINE, LITRYN_TYPOGRAPHY_OVERLINE};
-        litryn_text_display_strike *spans[STRIKE_KINDS] = {0};
-        size_t counts[STRIKE_KINDS] = {0};
+        litryn_text_display_strike *spans[LITRYN_TEXT_STRIKE_KINDS] = {0};
+        size_t counts[LITRYN_TEXT_STRIKE_KINDS] = {0};
         if (drawn.decorations & (kinds[0] | kinds[1] | kinds[2]))
         {
-            RUN(strike_intervals(a, &items, kinds, spans, counts));
+            RUN(litryn_text_strike_intervals(a, &items, kinds, spans, counts));
         }
         strikes = spans[0];
         strike_count = counts[0];
@@ -6850,10 +6177,11 @@ shaping:
         overlines = spans[2];
         overline_count = counts[2];
     }
-    RUN(cap_colors(a, &items, shape.result, &cap_colored, &cap_colored_count));
+    RUN(litryn_text_cap_colors(a, &items, shape.result, &cap_colored, &cap_colored_count));
     if (drawn.colored || cap_colored_count)
     {
-        RUN(color_intervals(a, &items, cap_colored, cap_colored_count, &colors, &color_count));
+        RUN(litryn_text_color_intervals(a, &items, cap_colored, cap_colored_count, &colors,
+                                        &color_count));
     }
     {
         /* By litryn_text_rule_kind: strike, underline, overline. */
@@ -6863,17 +6191,19 @@ shaping:
         {
             if (drawn.decorations & kinds[k])
             {
-                RUN(line_intervals(a, &items, kinds[k], &lines_drawn[k], &line_count[k]));
+                RUN(litryn_text_line_intervals(a, &items, kinds[k], &lines_drawn[k],
+                                               &line_count[k]));
             }
         }
     }
     if (drawn.stroked)
     {
-        RUN(stroke_intervals(a, &items, &strokes, &stroke_count));
+        RUN(litryn_text_stroke_intervals(a, &items, &strokes, &stroke_count));
     }
     /* Geometry asks the signer about reuse before display capture. */
     dq = (litryn_text_display_request){
         .verify = q->verify_reuse,
+        .ids = q->ids,
         .resources = q->resources,
         .resource_namespace = q->resource_namespace,
         .publication = q->publication,
@@ -6997,7 +6327,6 @@ shaping:
     dq.note_paragraph = frames.note_paragraph < frames.paragraphs ? frames.note_paragraph : 0;
     litryn_glyph_geometry_request geometry_request = {
         .reuse = signer ? litryn_text_display_sign_page : NULL,
-        .reuse_line = signer ? litryn_text_display_sign_line : NULL,
         .take = signer ? litryn_text_display_take_page : NULL,
         .took = signer ? litryn_text_display_took_page : NULL,
         .defer = litryn_text_display_signer_defers(signer) ? litryn_text_display_defer_page : NULL,
@@ -7021,7 +6350,38 @@ shaping:
         .cap_count = cap_count,
         .cell_measures = turn_measures};
     geometry_frames(&geometry_request, q);
+#ifdef LITRYN_TEXT_OPTIMIZER
+    /* The runs the last layout's glyphs held, taken where the composition still holds them, and
+     * where its lines may be new: its patch of the composition they were made from (its own, or
+     * the one it keeps from the composition the display read, across layouts that made no
+     * glyphs), else every line. */
+    if (q->reuse && optimized.result && was_carried && was_carried->runs)
+    {
+        litryn_line_compose_patch patch;
+        RUN(litryn_line_compose_patch_get(spacing_view.composition, &patch));
+        bool patched = patch.from && patch.from == was_carried->runs_stamp;
+        if (!patched)
+        {
+            RUN(litryn_line_compose_reach_get(spacing_view.composition, &patch));
+            patched = patch.from && patch.from == was_carried->runs_stamp;
+        }
+        if (patched || was_carried->runs_generation == plan_was)
+        {
+            geometry_request.runs = was_carried->runs;
+            geometry_request.changed_lines[0] = patched ? patch.front_lines : 0;
+            geometry_request.changed_lines[1] = patched ? patch.tail_to : composed_view.line_count;
+        }
+    }
+    geometry_request.run_allocator = q->reuse ? litryn_paragraph_reuse_allocator(q->reuse) : a;
+    geometry_request.verify_runs = q->verify_reuse;
+#endif
     RUN(litryn_glyph_geometry_build(a, &geometry_request, &glyphs));
+#ifdef LITRYN_TEXT_OPTIMIZER
+    glyph_runs = litryn_glyph_geometry_runs(glyphs.result);
+    litryn_driver_sequence_hold(glyph_runs);
+    runs_generation = q->reuse ? litryn_paragraph_reuse_generation(q->reuse) : 0;
+    RUN(litryn_line_compose_patch_get(spacing_view.composition, &runs_patch));
+#endif
     litryn_glyph_geometry_view glyph_view;
     RUN(litryn_glyph_geometry_get(glyphs.result, &glyph_view));
     r.line_usage_count = glyph_view.line_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES
@@ -7164,7 +6524,7 @@ cleanup:
     litryn_deallocate(a, colors, color_count * sizeof(*colors),
                       _Alignof(litryn_text_display_color));
     litryn_deallocate(a, cap_colored, cap_colored_count * sizeof(*cap_colored),
-                      _Alignof(cap_color));
+                      _Alignof(litryn_text_cap_color));
     for (size_t k = 0; k < 3; ++k)
     {
         litryn_deallocate(a, lines_drawn[k], line_count[k] * sizeof(*lines_drawn[k]),
@@ -7201,6 +6561,15 @@ cleanup:
             lines.result = NULL;
             c->flow = frame_flow;
             c->flow_generation = flow_generation;
+            /* A layout that made no glyphs keeps the last ones. */
+            if (glyph_runs)
+            {
+                litryn_driver_sequence_drop(c->runs);
+                c->runs = glyph_runs;
+                glyph_runs = NULL;
+                c->runs_generation = runs_generation;
+                c->runs_stamp = runs_patch.stamp;
+            }
             frame_flow = NULL;
             carried = (litryn_paragraph_reuse_lines){c, carried_destroy};
         }
@@ -7216,6 +6585,7 @@ cleanup:
     {
         carried.destroy(carried.state);
     }
+    litryn_driver_sequence_drop(glyph_runs);
 #endif
     litryn_publishing_flow_destroy(frame_flow);
     litryn_line_geometry_destroy(lines.result);

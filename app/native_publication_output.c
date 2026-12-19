@@ -3692,7 +3692,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                 parts.page_reuse[2] += child->reused_records;
                 parts.page_reuse[3] += shown.matched_lines;
                 parts.page_reuse[4] += child->interaction.lines_passed;
-                parts.page_reuse[5] += shown.carried_lines;
                 parts.page_reuse[6] += child->page_semantics.taken_pieces;
                 parts.page_reuse[7] += child->layout_continued;
                 parts.page_reuse[8] += shown.undecided_pages;

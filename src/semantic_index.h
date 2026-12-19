@@ -232,7 +232,9 @@ typedef struct litryn_semantic_page
 
 typedef struct litryn_semantic_pages
 {
-    const litryn_semantic_page *items; /* Where targets were set; NULL on the first pass. */
+    /* Where targets were set, ascending by label (strcmp), each label once; NULL on the first
+     * pass. */
+    const litryn_semantic_page *items;
     size_t count;
     bool placed;             /* False on the first pass: every value is assumed. */
     litryn_vector *reads;    /* Out, optional: each value read, appended. */
@@ -242,6 +244,12 @@ typedef struct litryn_semantic_pages
 /* The page label a reference to label reads: where it was set, else the assumption on the first
  * pass, else empty (a target never set on a page). */
 const char *litryn_semantic_page_of(const litryn_semantic_pages *, const char *label);
+/* The row setting label's page, found in time logarithmic in the table; NULL for none. */
+const litryn_semantic_page *litryn_semantic_page_find(const litryn_semantic_pages *,
+                                                      const char *label);
+/* Sorts a table's `count` rows by label, keeping of rows with one label the first: its order then
+ * that of litryn_semantic_pages.items. *kept is how many rows remain. */
+void litryn_semantic_pages_order(litryn_semantic_page *rows, size_t count, size_t *kept);
 /* That value, also recorded with the reading origin when the pages collect reads. */
 litryn_result litryn_semantic_page_read(const litryn_semantic_pages *, const char *label,
                                         litryn_authored_origin origin, const char **page);
@@ -312,6 +320,32 @@ litryn_result litryn_semantic_read_reference(litryn_semantic_index *holder, cons
                                              litryn_source_id, const litryn_authored_result *,
                                              litryn_authored_handle, size_t story, bool *present,
                                              litryn_semantic_reference *);
+/* What readers read of the index, appended to `out` (a vector of bytes) to be held apart from it
+ * and stated against later (litryn_semantic_changes_state): of each entry by node, all but where
+ * it is written, and of each kind's entries in order what a listing reads. Nothing when the index
+ * may hold generated entries. */
+litryn_result litryn_semantic_index_reading(const litryn_semantic_index *, litryn_vector *out);
+
+/* What changed in an index since one built at revision `since`, when `stated`: the nodes whose
+ * entries differ in anything a reader reads of them or in their place among the entries, or that
+ * only one of the two has (litryn_u32 handles, ascending), and a bit (1u << kind) for each kind
+ * whose entries differ in which nodes, their order, levels or what a listing reads of them. */
+typedef struct litryn_semantic_changes
+{
+    bool stated;
+    litryn_u64 since;
+    litryn_vector changed;
+    unsigned listings;
+} litryn_semantic_changes;
+
+litryn_result litryn_semantic_changes_init(litryn_semantic_changes *, litryn_allocator);
+void litryn_semantic_changes_destroy(litryn_semantic_changes *);
+/* States what changed in `index` since an index built at revision `since` whose reading was the
+ * `length` bytes `last`: nothing stated when either reading is empty. A pass over both readings. */
+litryn_result litryn_semantic_changes_state(litryn_semantic_changes *,
+                                            const litryn_semantic_index *index,
+                                            const unsigned char *last, size_t length,
+                                            litryn_u64 since);
 /* `length` bytes held in the index's text, NUL-ended, where they never move: *out them, or ""
  * for none. */
 litryn_result litryn_semantic_index_hold(litryn_semantic_index *, const char *bytes, size_t length,

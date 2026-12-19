@@ -266,6 +266,13 @@ typedef struct litryn_optimizer_builder
     litryn_u64 bound_overflow, bound_score;
     litryn_u32 bound_parts;
     litryn_vector forced, forced_plan;
+    /* The paragraph being composed: for each line its resumed search selected so far, the line of
+     * the store's last generation for the paragraph it keeps, or SIZE_MAX (PARAGRAPH_OPTIMIZATION
+     * "Kept lines"; litryn_optimizer_resume_found). */
+    litryn_vector found;
+    /* The kept search that selected the paragraph's lines, named by its plan once saved
+     * (litryn_optimizer_resume_name); NULL for none. */
+    struct litryn_optimizer_resume *selected_resume;
     /* The exact search's open starts (exact_search): each a `from`, the candidate after its
      * line's start, ascending; one whose states have all retired, or that the window of lines has
      * closed, leaves it. */
@@ -640,6 +647,21 @@ litryn_result litryn_optimizer_place_kept_line(litryn_optimizer_builder *, size_
 litryn_result litryn_optimizer_reuse_restack(litryn_optimizer_builder *, size_t,
                                              litryn_optimizer_state *summary, bool *done);
 litryn_u64 litryn_optimizer_reuse_identity(const litryn_optimizer_builder *, size_t paragraph);
+/* Paragraph pi's composed lines' origins (PARAGRAPH_OPTIMIZATION "Kept lines"), before it is
+ * saved: each line b->found names that equals the line it keeps keeps that line's origin; then the
+ * old lines standing in runs of their making only partly kept are made new, and the new lines
+ * take one making from the request's ids. Under reuse_verify a line found kept but not equal
+ * refuses. A replayed plan's lines (`replayed`) take theirs when it is saved
+ * (litryn_optimizer_reuse_save): the replayed plan's where it keeps its identity, else new. */
+litryn_result litryn_optimizer_reuse_origins(litryn_optimizer_builder *, size_t pi,
+                                             const litryn_paragraph_optimizer_paragraph *,
+                                             bool replayed);
+/* Line j of the plan the store's last generation holds for paragraph pi, positions relative to
+ * the paragraph, when that plan has `count` lines and identity `identity` (not zero); false
+ * otherwise. */
+bool litryn_optimizer_reuse_last_line(const litryn_optimizer_builder *, size_t pi, size_t j,
+                                      size_t count, litryn_u64 identity,
+                                      litryn_line_plan_line *out);
 /* The story's retained composition (this store's or its partner's) and, for each input paragraph,
  * its paragraph with the same plan identity or SIZE_MAX; *map (paragraph_count entries, the
  * result's allocator) is the caller's to free when set. None retained: out->previous NULL. */
@@ -737,6 +759,7 @@ typedef struct litryn_optimizer_resumption
     size_t tail, tail_candidate;
     litryn_optimizer_resume_shift shift;
     size_t parted;
+    litryn_optimizer_resume *kept; /* This search, kept (litryn_optimizer_resume_keep); or NULL. */
 } litryn_optimizer_resumption;
 
 /* Candidates [candidate, + candidates) whose states, [state, + states) here, are the kept
@@ -769,6 +792,20 @@ litryn_result litryn_optimizer_resume_find(litryn_optimizer_builder *, size_t la
 /* Keeps the search just completed over candidates [0, last] for the next (a failure keeps none). */
 litryn_result litryn_optimizer_resume_keep(litryn_optimizer_builder *, size_t last,
                                            litryn_optimizer_resumption *);
+/* After a search kept by x is selected (b->reverse, litryn_optimizer_finish_segment): its selected
+ * states and their lines, in order, for a search of the paragraph after an edit to find which of
+ * its lines it keeps. A path out of order keeps none. */
+litryn_result litryn_optimizer_resume_select(litryn_optimizer_builder *,
+                                             litryn_optimizer_resumption *x);
+/* Names the kept search r (NULL: none) by the identity of the plan its selection set
+ * (litryn_paragraph_optimizer_paragraph.identity): a later search finds lines it keeps only where
+ * the last generation's plan has that identity. */
+void litryn_optimizer_resume_name(litryn_optimizer_resume *r, litryn_u64 identity);
+/* After a selection (b->reverse) by a search resumed from x->from, or by any other: appends to
+ * b->found, for each line it selected, the line of the store's last generation for the paragraph
+ * it keeps (PARAGRAPH_OPTIMIZATION "Kept lines"), or SIZE_MAX. */
+litryn_result litryn_optimizer_resume_found(litryn_optimizer_builder *,
+                                            const litryn_optimizer_resumption *x);
 const litryn_optimizer_resume_mark *litryn_optimizer_resume_marks(const litryn_optimizer_resume *);
 const void *litryn_optimizer_resume_starts(const litryn_optimizer_resume *);
 const litryn_optimizer_state *litryn_optimizer_resume_states(const litryn_optimizer_resume *);

@@ -4869,6 +4869,7 @@ static litryn_result resumed_search(builder *b, size_t first, size_t last, size_
     litryn_optimizer_resumption *x = &b->fast->resumption;
     x->keep = false;
     x->from = NULL;
+    x->kept = NULL;
     x->candidate = 0;
     if (first == 0)
     {
@@ -4930,9 +4931,23 @@ static litryn_result segment(builder *b, size_t first, size_t last, size_t start
         restart = false;
         TRY(resumed_search(b, first, last, start, summary, paragraph, false, true, &restart));
     }
-    return b->report.outcome == LITRYN_PARAGRAPH_OPTIMIZER_READY
-               ? litryn_optimizer_finish_segment(b, last, summary)
-               : LITRYN_OK;
+    if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_optimizer_finish_segment(b, last, summary));
+    if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+    {
+        return LITRYN_OK;
+    }
+    /* Its lines the last selection set, kept (PARAGRAPH_OPTIMIZATION "Kept lines"), and its own
+     * selection for the next search. */
+    litryn_optimizer_resumption *x = &b->fast->resumption;
+    TRY(litryn_optimizer_resume_found(b, x));
+    const litryn_result selected = litryn_optimizer_resume_select(b, x);
+    b->selected_resume = x->kept;
+    x->kept = NULL;
+    return selected;
 }
 
 litryn_result litryn_paragraph_optimizer_build_interactive(

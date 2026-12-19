@@ -45,7 +45,8 @@ static litryn_result add_chunk(const model *m, litryn_driver_build *b, size_t i,
     if (s == LITRYN_OK && m->read[i])
     {
         const size_t name = (size_t)m->read[i] - 1;
-        s = litryn_driver_build_read(b, m->read[i], m->values[name], m->value_length[name]);
+        s = litryn_driver_build_read(b, m->read[i], (litryn_u64)i + 501, m->values[name],
+                                     m->value_length[name]);
     }
     return s;
 }
@@ -224,6 +225,41 @@ static void a_changed_read_makes_its_reader_again(void)
     CHECK(state.live_count == 0);
 }
 
+/* The chunks reading names in a range are found in the index, ascending and each once, and each
+ * read keeps the node that read it. */
+static void readers_are_found_by_name(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    model m;
+    model_init(&m);
+    litryn_driver_sequence *last = NULL;
+    CHECK(full(&m, a, &last) == LITRYN_OK);
+    litryn_vector found;
+    CHECK(litryn_vector_init(&found, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
+    CHECK(litryn_driver_sequence_readers(last, 2, 4, &found) == LITRYN_OK);
+    size_t expected = 0;
+    for (size_t i = 0; i < ITEMS; ++i)
+    {
+        if (m.read[i] < 2 || m.read[i] >= 4)
+        {
+            continue;
+        }
+        CHECK(expected < found.length && ((const size_t *)found.data)[expected] == i);
+        litryn_driver_chunk c;
+        CHECK(litryn_driver_sequence_chunk(last, i, &c) == LITRYN_OK && c.read_count == 1 &&
+              c.reads[0].name == m.read[i] && c.reads[0].reader == (litryn_u64)i + 501);
+        ++expected;
+    }
+    CHECK(expected > 1 && found.length == expected);
+    found.length = 0;
+    CHECK(litryn_driver_sequence_readers(last, NAMES + 1, NAMES + 9, &found) == LITRYN_OK &&
+          found.length == 0);
+    litryn_vector_destroy(&found);
+    litryn_driver_sequence_drop(last);
+    CHECK(state.live_count == 0);
+}
+
 static void an_unchanged_walk_holds_the_last_sequence(void)
 {
     test_allocator_state state = {0};
@@ -330,7 +366,7 @@ static litryn_result long_add(const long_model *m, litryn_driver_build *b, size_
 {
     size_t count[LITRYN_DRIVER_SPACES] = {i == m->edited ? m->bytes : 10, 1};
     litryn_result s = litryn_driver_build_chunk(b, (litryn_u64)i + 1, count, NULL);
-    return s == LITRYN_OK && i % 50 == 7 ? litryn_driver_build_read(b, 1, &m->value, 1) : s;
+    return s == LITRYN_OK && i % 50 == 7 ? litryn_driver_build_read(b, 1, 0, &m->value, 1) : s;
 }
 
 static litryn_result long_read(void *user, litryn_u64 name, const unsigned char **value,
@@ -484,7 +520,7 @@ static litryn_result list_add(const list_model *m, litryn_driver_build *b, size_
     if (s == LITRYN_OK && x->read)
     {
         const size_t name = (size_t)x->read - 1;
-        s = litryn_driver_build_read(b, x->read, m->values[name], m->value_length[name]);
+        s = litryn_driver_build_read(b, x->read, 0, m->values[name], m->value_length[name]);
     }
     return s;
 }
@@ -725,6 +761,7 @@ int main(void)
     named_chunks_are_made_again();
     a_changed_prefix_is_carried_until_it_converges();
     a_changed_read_makes_its_reader_again();
+    readers_are_found_by_name();
     an_unchanged_walk_holds_the_last_sequence();
     allocation_failures_leave_nothing();
     a_walk_follows_its_made_chunks();

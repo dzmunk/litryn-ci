@@ -1036,6 +1036,7 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
                        _Alignof(litryn_publishing_text_chunks));
     litryn_vector_init(&s->text_staged, s->allocator, sizeof(litryn_publishing_text_chunks),
                        _Alignof(litryn_publishing_text_chunks));
+    litryn_vector_init(&s->semantic_reading, s->allocator, 1, 1);
     litryn_held_text_init(&s->book_paths, s->allocator);
     litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
@@ -1332,6 +1333,8 @@ void litryn_live_destroy(litryn_live_session *s)
     litryn_vector_destroy(&s->change_nodes);
     litryn_vector_destroy(&s->change_splices);
     litryn_live_text_chunks_drop(s);
+    litryn_vector_destroy(&s->semantic_reading);
+    litryn_publication_first_pages_release(&s->settled_pages);
     litryn_held_text_destroy(&s->book_paths);
     litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
     litryn_publishing_report_destroy(&s->font_graph);
@@ -3685,6 +3688,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     change.splice_count = splices;
     change.replaced = s->change_nodes.data;
     change.replaced_count = splices ? s->change_nodes.length : 0;
+    if (s->semantic_revision && change.stated && change.since == s->semantic_revision)
+    {
+        request.document.semantic_reading = s->semantic_reading.data;
+        request.document.semantic_reading_length = s->semantic_reading.length;
+        request.document.semantic_revision = s->semantic_revision;
+    }
     litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
@@ -3712,6 +3721,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .asked_end = s->policy.native->asked_end,
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .work = s->policy.native->work,
+        .ids = &s->record_ids,
         .authored_lineage = s->authored_lineage,
         .change = change,
         .faces_kept = s->faces_kept,
@@ -3727,7 +3737,11 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .first_pages = s->first_pages_revision && s->change.stated &&
                                s->change.since == s->first_pages_revision
                            ? &s->first_pages
-                           : NULL};
+                           : NULL,
+        .settled_pages =
+            s->settled_pages_revision && change.stated && change.since == s->settled_pages_revision
+                ? &s->settled_pages
+                : NULL};
     expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     /* The session holds the compile report (about 30 KB): a frame stays within its budget. */
@@ -3750,6 +3764,21 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         c->first_pages = (litryn_publication_first_pages){0};
     }
     s->first_pages_revision = r == LITRYN_OK && s->first_pages.known ? request.revision : 0;
+    /* Where its targets settled, for the next compile to state which pages changed. */
+    litryn_publication_first_pages_release(&s->settled_pages);
+    s->settled_pages = r == LITRYN_OK ? c->settled_pages : (litryn_publication_first_pages){0};
+    c->settled_pages = r == LITRYN_OK ? (litryn_publication_first_pages){0} : c->settled_pages;
+    s->settled_pages_revision = s->settled_pages.known ? request.revision : 0;
+    /* What its index's readers read, for the next compile to state what changed: losing it
+     * (no memory) only loses that statement. */
+    litryn_vector_clear(&s->semantic_reading);
+    s->semantic_revision =
+        r == LITRYN_OK && compiled.graph &&
+                litryn_semantic_index_reading(litryn_publishing_semantics(compiled.graph),
+                                              &s->semantic_reading) == LITRYN_OK &&
+                s->semantic_reading.length
+            ? request.revision
+            : 0;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;

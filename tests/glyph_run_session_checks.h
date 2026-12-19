@@ -1,0 +1,244 @@
+#ifndef LITRYN_GLYPH_RUN_SESSION_CHECKS_H
+#define LITRYN_GLYPH_RUN_SESSION_CHECKS_H
+/* Included by test_publication_locality.c after its sessions, sources and edits: glyph runs
+ * (PUBLISHING "Run records and page views") and display runs ("Display runs") as a session's
+ * edits make and take them. */
+
+/* Identical paragraphs: each holds its own lines' origins, so every glyph run has its own id. A
+ * letter in one twin, then taken back so that it is a twin again, then a letter in another, each
+ * walks the runs near the edit only (no walk found over every line, none made whole) and takes
+ * every other twin's runs: the glyph geometry's counts are the same with 60 twins and with 180.
+ * A verifying session compares every run taken with one made. */
+static bool twins_keep_their_runs(void)
+{
+    static const char twin[] = "Twin words repeat here and every twin sets the same lines, the "
+                               "same breaks and the same glyphs as each other twin in the story, "
+                               "so its plan is found by its key wherever it stands.";
+    static const size_t counts[] = {60, 180};
+    litryn_stage_count made[2][3] = {{{0}}};
+    for (size_t run = 0; run < 4; ++run)
+    {
+        const size_t l = run / 2;
+        const bool verify = run % 2;
+        size_t n = (size_t)snprintf(source, CAP, "\\paginate(s,margin:0.75in){");
+        const size_t head = n;
+        for (size_t p = 0; p < counts[l]; ++p)
+            n += (size_t)snprintf(source + n, CAP - n, "%s\n\n", twin);
+        n += (size_t)snprintf(source + n, CAP - n, "End.}\n");
+        litryn_stage_work work = {0};
+        session t = {0};
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.native.update_sections = t.native.queries_elsewhere = t.native.glyph_runs = true;
+        t.native.work = &work;
+        t.native.exact_set = true; /* The first two pages exact, as a view shows them. */
+        t.native.exact_from = 0;
+        t.native.exact_pages = 2;
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        /* The end of twin 3, then of twin 6. */
+        const size_t ends[3] = {head + 4 * (sizeof(twin) + 1) - 2,
+                                head + 4 * (sizeof(twin) + 1) - 2,
+                                head + 7 * (sizeof(twin) + 1) - 2};
+        static const char *const typed[3][2] = {{"", "x"}, {"x", ""}, {"", "y"}};
+        for (size_t e = 0; e < 3; ++e)
+        {
+            work = (litryn_stage_work){0};
+            const litryn_editor_source_change change = {ends[e], ends[e] + strlen(typed[e][0]),
+                                                        typed[e][1], strlen(typed[e][1])};
+            litryn_editor_command command = {.sequence = ++t.sequence,
+                                             .revision = t.report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+                  t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+            CHECK(!work.runs_rederived && !work.runs_redone);
+            if (!verify)
+                made[l][e] = work.stage[LITRYN_STAGE_GLYPH_GEOMETRY];
+        }
+        session_close(&t);
+        CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    }
+    for (size_t e = 0; e < 3; ++e)
+        CHECK(made[0][e].made == made[1][e].made && made[0][e].compared == made[1][e].compared);
+    puts("PASS identical paragraphs keep their own runs: an edit in one twin walks near it and "
+         "takes the others, verified, at 60 and 180 twins alike");
+    return true;
+}
+
+/* One paragraph of about 300 lines and one of about 900: a letter near its start makes again
+ * the runs near the letter only, the rest of the paragraph's taken (no walk found over every line,
+ * none made whole), so glyph geometry makes as many runs at both lengths; a verifying session at
+ * the shorter compares every run taken with one made. The first letter's search is from the
+ * paragraph's start, and the second's may resume a tolerance pass the first did not select. */
+static bool long_paragraph_takes_its_runs(void)
+{
+    static const char *const words[] = {"harbour", "nets", "at",    "quiet", "responsibility",
+                                        "gulls",   "a",    "boats", "early", "interpretation"};
+    static const size_t lines[] = {300, 900};
+    size_t made[2] = {0};
+    for (size_t run = 0; run < 3; ++run)
+    {
+        /* On at both lengths, then verified at the shorter. */
+        const size_t l = run == 1;
+        const bool verify = run == 2;
+        size_t n = (size_t)snprintf(
+            source, CAP,
+            "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",align:justify,"
+            "hyphenate:true)\n\\document(style: basic)\n\\paginate(s,margin:0.75in){");
+        const size_t head = n;
+        /* Words in no period, as prose: a periodic text breaks as well shifted by a word. */
+        litryn_u64 x = 88172645463325252u;
+        for (size_t i = 0; i < lines[l] * 15 && n < CAP; ++i)
+        {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            n += (size_t)snprintf(source + n, CAP - n, "%s%s", i ? " " : "", words[x % 10]);
+        }
+        n += (size_t)snprintf(source + n, CAP > n ? CAP - n : 0, ".}\n");
+        CHECK(n < CAP - 1);
+        litryn_stage_work work = {0};
+        session t = {0};
+        t.native = session_native;
+        t.native.reuse_plans = true;
+        t.native.publication_reuse =
+            verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        t.native.retention_allocator = litryn_allocator_system();
+        t.native.update_sections = t.native.queries_elsewhere = t.native.glyph_runs = true;
+        t.native.work = &work;
+        t.native.exact_set = true; /* The first two pages exact, as a view shows them. */
+        t.native.exact_from = 0;
+        t.native.exact_pages = 2;
+        t.policy = session_policy();
+        t.policy.native = &t.native;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                      source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        /* Three letters in its second line's words, each a publication. */
+        for (size_t e = 0; e < 3; ++e)
+        {
+            work = (litryn_stage_work){0};
+            const size_t at = head + 120;
+            const litryn_editor_source_change change = {at, at, "q", 1};
+            litryn_editor_command command = {.sequence = ++t.sequence,
+                                             .revision = t.report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+                  t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+            CHECK(!work.runs_rederived && !work.runs_redone);
+        }
+        if (!verify)
+        {
+            made[l] = work.runs_made;
+        }
+        session_close(&t);
+        CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    }
+    CHECK(made[0] && made[0] <= 2 && made[0] == made[1]);
+    puts("PASS a letter near the start of a 900-line paragraph makes the runs near it only, as in "
+         "a 300-line one, verified");
+    return true;
+}
+
+/* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
+ * and a moved line's unit, and the rest after it, are sent as the host's units holding those very
+ * bytes, so only what changed travels. The transport verifies every reference against the
+ * sections it sent before. The display carries the moved lines, referencing their records
+ * unbuilt. */
+static bool moved_lines_keep_their_paint_units(void)
+{
+    session t = {0};
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
+    for (size_t p = 0; p < 40; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n,
+                              "Paragraph %zu of the body has enough words to wrap across several "
+                              "lines of its generated page, and then a few more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.native.glyph_runs = true;        /* The editor's paint: lines of glyph run text. */
+    t.native.queries_elsewhere = true; /* The worker's indexes: the host answers queries. */
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    litryn_editor_section_transport transport;
+    CHECK(litryn_editor_section_transport_init(&transport, litryn_allocator_system()) == LITRYN_OK);
+    transport.verify = true;
+    litryn_vector host = {0};
+    CHECK(sections_sent(t.s, &t.report, &transport, &host));
+    CHECK(session_edit(&t, offset_of(t.s, "Paragraph 3 "), offset_of(t.s, "Paragraph 3 "),
+                       "A paragraph inserted.\n\n"));
+    CHECK(sections_sent(t.s, &t.report, &transport, &host));
+    litryn_live_snapshot snap;
+    litryn_vector now = {0};
+    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now));
+    size_t paint[2] = {0, 0}; /* Bytes of kind 1 and of kind 5. */
+    size_t lines = 0;
+    for (unsigned kind = 1; kind <= 5; kind += 4)
+    {
+        litryn_vector units = {0};
+        CHECK(kind_units(&now, kind, &units));
+        const size_t *u = units.data;
+        for (size_t k = 0; k < units.length / 2; ++k)
+        {
+            paint[kind == 5] += u[2 * k + 1] - u[2 * k];
+            lines += kind == 5;
+        }
+        litryn_vector_destroy(&units);
+    }
+    /* Most lines moved, each the unit holding its bytes before: of their text only the new
+     * paragraph's is sent, and besides it the moved pages' leads, which hold their lines'
+     * headers (their new places). */
+    const size_t *sent = transport.literal_bytes;
+    CHECK(lines > 60 && transport.literal_units[5] * 10 < lines);
+    CHECK(sent[5] * 10 < paint[1] && (sent[1] + sent[5]) * 4 < paint[0] + paint[1]);
+    litryn_editor_section_transport_destroy(&transport);
+    litryn_vector_destroy(&host);
+    /* Pages, matched pages, pages whose records were taken, and lines the display matched to the
+     * last display's (line_matches): most of the moved lines. */
+    size_t pages[4] = {0};
+    CHECK(reuse_tuple(t.s, "pageReuse", pages, 4) == 4);
+    CHECK(pages[3] * 2 > lines);
+    /* The moved lines' inspection regions and editing cells are ranges of the last capture's,
+     * proved by their extents and line boxes: few are read one by one. */
+    litryn_inspection_view iv;
+    litryn_inspection_work iw;
+    litryn_native_edit_view ev;
+    CHECK(snap.inspection && litryn_native_inspection_get(snap.inspection, &iv, &iw) == LITRYN_OK &&
+          iv.checked_regions * 4 < iv.region_count);
+    CHECK(snap.interaction && litryn_native_edit_get(snap.interaction, &ev) == LITRYN_OK &&
+          ev.checked_cells * 4 < ev.count);
+    litryn_vector_destroy(&now);
+    session_close(&t);
+    puts("PASS a paragraph inserted keeps every moved line's paint unit");
+    return true;
+}
+
+#endif

@@ -186,6 +186,8 @@ typedef struct litryn_line_compose_line
     bool overfull;
     size_t first_run, run_count, first_mapping, mapping_count;
     size_t first_bidi_run, bidi_run_count, first_visual_cluster, visual_cluster_count;
+    /* Where it came from (litryn_line_plan.origins): its plan line's, zero without one. */
+    litryn_line_origin origin;
 } litryn_line_compose_line;
 
 typedef struct litryn_line_compose_bidi_run

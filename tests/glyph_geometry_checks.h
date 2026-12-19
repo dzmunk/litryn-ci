@@ -4,6 +4,41 @@
 
 /* Independent small-number oracle: fixtures keep all products within int64.
  * It deliberately does not call either production layout scaling helper. */
+/* Record number k of a view whose pages are built, whole: found in the line holding it. */
+static size_t geometry_holder(const litryn_glyph_geometry_view *v, size_t k, bool glyphs)
+{
+    size_t low = 0;
+    size_t high = v->line_count;
+    while (high - low > 1)
+    {
+        const size_t mid = low + (high - low) / 2;
+        const size_t first = glyphs ? v->lines[mid].first_glyph : v->lines[mid].first_cluster;
+        if (first <= k)
+        {
+            low = mid;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    while (low && (glyphs ? v->lines[low].glyph_count : v->lines[low].cluster_count) == 0)
+    {
+        --low; /* An empty line numbered at the record's holder. */
+    }
+    return low;
+}
+
+static litryn_glyph_geometry_cluster geometry_cluster(const litryn_glyph_geometry_view *v, size_t k)
+{
+    return litryn_glyph_geometry_cluster_at(v, geometry_holder(v, k, false), k);
+}
+
+static litryn_glyph_geometry_glyph geometry_glyph(const litryn_glyph_geometry_view *v, size_t k)
+{
+    return litryn_glyph_geometry_glyph_at(v, geometry_holder(v, k, true), k);
+}
+
 static int64_t geometry_round(int64_t value, uint64_t n, uint64_t d)
 {
     bool negative = value < 0;
@@ -79,7 +114,8 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
             const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(cv, ci),
                                               *cl = &cl_value;
             const litryn_line_compose_run *run = &cv->runs[cl->run];
-            const litryn_glyph_geometry_cluster *out = &v->clusters[cluster_count];
+            const litryn_glyph_geometry_cluster *out =
+                &(litryn_glyph_geometry_cluster[1]){geometry_cluster(v, cluster_count)}[0];
             bool suppressed = false;
             int64_t word = 0;
             int64_t track_delta = 0;
@@ -158,7 +194,8 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
                     size_t gi = cl->first_glyph + g;
                     const litryn_typesetting_glyph in_value = litryn_line_compose_glyph_at(cv, gi),
                                                    *in = &in_value;
-                    const litryn_glyph_geometry_glyph *glyph = &v->glyphs[glyph_count++];
+                    const litryn_glyph_geometry_glyph *glyph =
+                        &(litryn_glyph_geometry_glyph[1]){geometry_glyph(v, glyph_count++)}[0];
                     int64_t xorigin = geometry_transform(prefix + in->x_offset, size,
                                                          run->units_per_em, orientation, num, den) -
                                       before + glyph_pen;
@@ -250,7 +287,8 @@ static uint64_t geometry_fingerprint(const litryn_glyph_geometry_view *v,
     }
     for (size_t i = 0; i < v->cluster_count; ++i)
     {
-        const litryn_glyph_geometry_cluster *r = &v->clusters[i];
+        const litryn_glyph_geometry_cluster *r =
+            &(litryn_glyph_geometry_cluster[1]){geometry_cluster(v, i)}[0];
         F(source_cluster);
         F(page);
         F(line);
@@ -272,7 +310,8 @@ static uint64_t geometry_fingerprint(const litryn_glyph_geometry_view *v,
     }
     for (size_t i = 0; i < v->glyph_count; ++i)
     {
-        const litryn_glyph_geometry_glyph *r = &v->glyphs[i];
+        const litryn_glyph_geometry_glyph *r =
+            &(litryn_glyph_geometry_glyph[1]){geometry_glyph(v, i)}[0];
         F(source_glyph);
         F(source_cluster);
         F(page);

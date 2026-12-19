@@ -53,6 +53,10 @@ struct litryn_optimizer_resume
     litryn_vector context, spans;
     litryn_vector scalars, graphemes, runs, clusters, glyphs, opportunities, hyphens;
     litryn_vector candidates, marks, starts, states, flags, edges;
+    /* Once selected (litryn_optimizer_resume_select): its selected lines in order, each as its
+     * state's index times two plus the line's record in that state. */
+    litryn_vector selected;
+    litryn_u64 plan; /* See litryn_optimizer_resume_name; zero for none. */
 };
 
 void litryn_optimizer_resume_destroy(litryn_optimizer_resume *r)
@@ -64,7 +68,7 @@ void litryn_optimizer_resume_destroy(litryn_optimizer_resume *r)
     litryn_vector *v[] = {&r->context, &r->spans,      &r->scalars, &r->graphemes,
                           &r->runs,    &r->clusters,   &r->glyphs,  &r->opportunities,
                           &r->hyphens, &r->candidates, &r->marks,   &r->starts,
-                          &r->states,  &r->flags,      &r->edges};
+                          &r->states,  &r->flags,      &r->edges,   &r->selected};
     for (size_t i = 0; i < sizeof(v) / sizeof(*v); ++i)
     {
         litryn_vector_destroy(v[i]);
@@ -97,26 +101,34 @@ void litryn_optimizer_resumption_destroy(litryn_optimizer_resumption *x)
     litryn_vector_destroy(&x->taken);
 }
 
-bool litryn_optimizer_resumption_prefixed(const litryn_optimizer_resumption *x, size_t i)
+/* The kept state this search's state i is, taken before the candidate it resumed from or where it
+ * converged; SIZE_MAX for a state of its own. */
+static size_t kept_state(const litryn_optimizer_resumption *x, size_t i)
 {
     if (!x->from)
     {
-        return false;
+        return SIZE_MAX;
     }
     const litryn_optimizer_resume_mark *marks = x->from->marks.data;
     if (x->candidate && i < marks[x->candidate].first_state)
     {
-        return litryn_optimizer_resume_prefixed(x->from, i);
+        return i;
     }
     const litryn_optimizer_resume_taken *t = x->taken.data;
     for (size_t k = 0; k < x->taken.length; ++k)
     {
         if (i >= t[k].state && i - t[k].state < t[k].states)
         {
-            return litryn_optimizer_resume_prefixed(x->from, i - t[k].state + t[k].kept_state);
+            return i - t[k].state + t[k].kept_state;
         }
     }
-    return false;
+    return SIZE_MAX;
+}
+
+bool litryn_optimizer_resumption_prefixed(const litryn_optimizer_resumption *x, size_t i)
+{
+    const size_t k = kept_state(x, i);
+    return k != SIZE_MAX && litryn_optimizer_resume_prefixed(x->from, k);
 }
 
 const litryn_optimizer_resume_mark *litryn_optimizer_resume_marks(const litryn_optimizer_resume *r)
@@ -1192,5 +1204,151 @@ litryn_result litryn_optimizer_resume_keep(builder *b, size_t last, litryn_optim
         return status;
     }
     litryn_optimizer_reuse_keep_resume(b, r);
+    x->kept = r;
+    return LITRYN_OK;
+}
+
+void litryn_optimizer_resume_name(litryn_optimizer_resume *r, litryn_u64 identity)
+{
+    if (r)
+    {
+        r->plan = identity;
+    }
+}
+
+litryn_result litryn_optimizer_resume_select(builder *b, litryn_optimizer_resumption *x)
+{
+    litryn_optimizer_resume *r = x->kept;
+    if (!r)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_vector_init(&r->selected, r->allocator, sizeof(size_t), _Alignof(size_t)));
+    const size_t *path = b->reverse.data;
+    const state *states = b->states.data;
+    size_t last = 0;
+    for (size_t i = b->reverse.length; i > 0; --i)
+    {
+        const size_t n = path[i - 1];
+        if (n < last || n > SIZE_MAX / 2 - 1)
+        {
+            /* Out of order: no line of it can be found by its state. */
+            litryn_vector_clear(&r->selected);
+            return LITRYN_OK;
+        }
+        last = n + 1;
+        for (size_t k = 0; k < states[n].record_count && k < 2; ++k)
+        {
+            const size_t code = 2 * n + k;
+            TRY(litryn_vector_append(&r->selected, &code, 1));
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The kept selection's line from kept candidate `from` to `to` (one line of its state), or
+ * SIZE_MAX: the selection runs forward in candidates, so it is found by its end. */
+static size_t selected_between(const litryn_optimizer_resume *r, size_t from, size_t to)
+{
+    const size_t *codes = r->selected.data;
+    const state *kept = r->states.data;
+    size_t low = 0;
+    size_t high = r->selected.length;
+    while (low < high)
+    {
+        const size_t mid = low + (high - low) / 2;
+        if (kept[codes[mid] / 2].candidate < to)
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    if (low == r->selected.length || codes[low] % 2)
+    {
+        return SIZE_MAX;
+    }
+    const state *k = &kept[codes[low] / 2];
+    /* From the paragraph's start (`from` SIZE_MAX), the line follows the kept search's first state.
+     */
+    return k->candidate == to && k->record_count == 1 && k->predecessor < r->states.length &&
+                   (from == SIZE_MAX ? k->predecessor == 0
+                                     : k->predecessor && kept[k->predecessor].candidate == from)
+               ? low
+               : SIZE_MAX;
+}
+
+/* Whether this search's line `line`, set by record `record` of state n, is the kept selection's
+ * line j (PARAGRAPH_OPTIMIZATION "Kept lines"): it runs between two candidates both before the one
+ * the search resumed from, or both from the one past which every candidate and all its edges read
+ * is the kept one's moved, and the kept selection holds the line between those two, which the
+ * last generation's plan holds there, in the same place among the first and last lines and the
+ * measures. The line then has the same breaks, and the text between them is the same, moved. */
+static size_t kept_line(const builder *b, const litryn_optimizer_resumption *x, size_t n,
+                        size_t record, size_t line, bool last)
+{
+    const litryn_optimizer_resume *r = x->from;
+    const state *states = b->states.data;
+    const state *kept = r->states.data;
+    const size_t p = states[n].predecessor;
+    size_t j = SIZE_MAX;
+    if (record == 0 && states[n].record_count == 1 && p < b->states.length)
+    {
+        const size_t from = p ? states[p].candidate : SIZE_MAX;
+        const size_t to = states[n].candidate;
+        if (to < x->candidate)
+        {
+            j = selected_between(r, from, to);
+        }
+        else if (x->tail_candidate != SIZE_MAX && p && from != SIZE_MAX &&
+                 from >= x->tail_candidate)
+        {
+            j = selected_between(r, from - x->shift.candidates, to - x->shift.candidates);
+        }
+    }
+    if (j == SIZE_MAX || (line == 0) != (j == 0) || last != (j + 1 == r->selected.length) ||
+        (b->request->line_measure_count && line != j))
+    {
+        return SIZE_MAX;
+    }
+    const size_t code = ((const size_t *)r->selected.data)[j];
+    const litryn_line_plan_line *was = &kept[code / 2].records[code % 2].selected;
+    const size_t pi = was->paragraph;
+    const size_t start = b->text.paragraphs[pi].logical_start;
+    litryn_line_plan_line held;
+    if (!litryn_optimizer_reuse_last_line(b, pi, j, r->selected.length, r->plan, &held) ||
+        held.logical_start + start != was->logical_start ||
+        held.visible_end + start != was->visible_end ||
+        held.consumed_boundary + start != was->consumed_boundary || held.end != was->end ||
+        held.source != was->source || held.continuation != was->continuation)
+    {
+        return SIZE_MAX;
+    }
+    return j;
+}
+
+litryn_result litryn_optimizer_resume_found(builder *b, const litryn_optimizer_resumption *x)
+{
+    const size_t *path = b->reverse.data;
+    const state *states = b->states.data;
+    const bool kept = x && x->from && x->from->selected.length;
+    size_t lines = b->found.length;
+    for (size_t i = 0; i < b->reverse.length; ++i)
+    {
+        const state *s = &states[path[i]];
+        lines += s->record_count < 2 ? s->record_count : 2;
+    }
+    for (size_t i = b->reverse.length; i > 0; --i)
+    {
+        const size_t n = path[i - 1];
+        for (size_t k = 0; k < states[n].record_count && k < 2; ++k)
+        {
+            const size_t at = b->found.length;
+            const size_t j = kept ? kept_line(b, x, n, k, at, at + 1 == lines) : SIZE_MAX;
+            TRY(litryn_vector_append(&b->found, &j, 1));
+        }
+    }
     return LITRYN_OK;
 }

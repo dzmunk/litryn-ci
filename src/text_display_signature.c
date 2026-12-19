@@ -499,8 +499,6 @@ void litryn_text_display_signer_destroy(litryn_text_display_signer *g)
     litryn_deallocate(g->allocator, g->table, g->slots * sizeof(size_t), _Alignof(size_t));
     litryn_vector_destroy(&g->line_bytes);
     litryn_vector_destroy(&g->line_ends);
-    litryn_deallocate(g->allocator, g->line_table, g->line_slots * sizeof(size_t),
-                      _Alignof(size_t));
     litryn_deallocate(g->allocator, g, sizeof(*g), _Alignof(litryn_text_display_signer));
 }
 
@@ -613,40 +611,6 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
         {
             g->slots = g->table ? g->slots : 0;
         }
-        /* The previous display's lines by signature, when it signed them. */
-        if (s == LITRYN_OK && o->line_signature_ends && o->line_count)
-        {
-            g->line_slots = 2;
-            while (s == LITRYN_OK && g->line_slots < 2 * o->line_count)
-            {
-                s = g->line_slots > SIZE_MAX / 4 ? LITRYN_ERROR_LIMIT : LITRYN_OK;
-                g->line_slots *= 2;
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_text_display_copy(a, NULL, g->line_slots, sizeof(size_t),
-                                             _Alignof(size_t), (const void **)&g->line_table);
-            }
-            if (s != LITRYN_OK)
-            {
-                g->line_slots = g->line_table ? g->line_slots : 0;
-            }
-            for (size_t i = 0; s == LITRYN_OK && i < o->exact_lines; ++i)
-            {
-                const size_t at = line_signature_start(o, i);
-                const size_t n = o->line_signature_ends[i] - at;
-                if (!n || !litryn_text_display_line_exact(o, i))
-                {
-                    continue;
-                }
-                size_t k = (size_t)signature_hash(o->line_signatures + at, n) & (g->line_slots - 1);
-                while (g->line_table[k])
-                {
-                    k = (k + 1) & (g->line_slots - 1);
-                }
-                g->line_table[k] = i + 1;
-            }
-        }
     }
     else
     {
@@ -672,13 +636,6 @@ static const litryn_glyph_geometry_line *named_lines(litryn_text_display_signer 
     g->lines_from[page] = source;
     const litryn_text_display_line_chunk *k = o->page_lines[source].chunk;
     return k ? k->lines : &none;
-}
-
-/* The previous display's line i as its page's line chunk holds it, for its advances and counts. */
-static const litryn_glyph_geometry_line *line_of(const litryn_text_display_view *o, size_t i)
-{
-    const litryn_text_display_page_lines *e = &o->page_lines[litryn_text_display_line_page(o, i)];
-    return &e->chunk->lines[i - e->first_line];
 }
 
 static litryn_result signature_room(litryn_text_display_signer *g, size_t more)
@@ -1328,93 +1285,6 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
         ++g->matched;
         *previous_page = i;
         *previous_lines = named_lines(g, o, page, i);
-    }
-    return LITRYN_OK;
-}
-
-/* Whether the previous display's line i is signed as `bytes` with the record's clusters. */
-static bool line_signed_as(const litryn_text_display_view *o, size_t i, const unsigned char *bytes,
-                           size_t n, const litryn_glyph_geometry_line *record)
-{
-    const size_t at = line_signature_start(o, i);
-    return o->line_signature_ends[i] - at == n && !memcmp(o->line_signatures + at, bytes, n) &&
-           litryn_text_display_line_placed(o, i)->cluster_count == record->cluster_count;
-}
-
-litryn_result litryn_text_display_sign_line(void *user, size_t line,
-                                            const litryn_glyph_geometry_line *record,
-                                            size_t *previous_line,
-                                            const litryn_glyph_geometry_line **previous)
-{
-    litryn_text_display_signer *g = user;
-    REQUIRE(g && record && previous_line && previous && line < g->line_ends.length);
-    *previous_line = SIZE_MAX;
-    *previous = NULL;
-    const size_t *ends = g->line_ends.data;
-    const size_t start = line ? ends[line - 1] : 0;
-    const size_t n = ends[line] - start;
-    if (!n || (!g->line_slots && !g->indexed))
-    {
-        return LITRYN_OK;
-    }
-    ++g->counted.compared;
-    const unsigned char *bytes = (const unsigned char *)g->line_bytes.data + start;
-    const litryn_text_display_view *o = litryn_text_display_view_of(g->q->previous);
-    if (g->indexed)
-    {
-        /* The line it was: at its index before the edited paragraphs, and after them at its index
-         * moved by the changed paragraphs' growth in lines. */
-        const litryn_text_display_local *local = g->q->local;
-        size_t was = line;
-        if (record->paragraph >= local->paragraph &&
-            record->paragraph - local->paragraph >= local->edited)
-        {
-            was = line + local->lines_was >= local->lines ? line + local->lines_was - local->lines
-                                                          : SIZE_MAX;
-        }
-        const bool exact = was < o->line_count && litryn_text_display_line_exact(o, was);
-        const size_t at = exact ? line_signature_start(o, was) : 0;
-        if (exact && o->line_signature_ends[was] - at == n &&
-            !memcmp(o->line_signatures + at, bytes, n) &&
-            litryn_text_display_line_placed(o, was)->cluster_count == record->cluster_count)
-        {
-            ++g->matched_lines;
-            *previous_line = was;
-            *previous = line_of(o, was);
-        }
-        return LITRYN_OK;
-    }
-    /* Of the previous lines signed the same (a text repeating its words has several), the one
-     * nearest where the lines before it moved to: moved lines run together, so the line at the
-     * last match's distance is tried first, and the composition's patch then proves that one. */
-    const size_t near = g->line_moved_later
-                            ? (line >= g->line_moved ? line - g->line_moved : SIZE_MAX)
-                            : (line <= SIZE_MAX - g->line_moved ? line + g->line_moved : SIZE_MAX);
-    size_t best = SIZE_MAX, distance = SIZE_MAX;
-    if (near < o->exact_lines && litryn_text_display_line_exact(o, near) &&
-        line_signed_as(o, near, bytes, n, record))
-    {
-        best = near;
-    }
-    for (size_t k = (size_t)signature_hash(bytes, n) & (g->line_slots - 1);
-         best != near && g->line_table[k]; k = (k + 1) & (g->line_slots - 1))
-    {
-        const size_t i = g->line_table[k] - 1;
-        const size_t anchor = near != SIZE_MAX ? near : line;
-        const size_t d = i > anchor ? i - anchor : anchor - i;
-        if (d < distance && line_signed_as(o, i, bytes, n, record))
-        {
-            best = i;
-            distance = d;
-        }
-    }
-    if (best != SIZE_MAX)
-    {
-        ++g->matched_lines;
-        *previous_line = best;
-        *previous = line_of(o, best);
-        g->line_moved_later = best < line;
-        g->line_moved = best < line ? line - best : best - line;
     }
     return LITRYN_OK;
 }

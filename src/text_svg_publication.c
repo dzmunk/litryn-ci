@@ -795,8 +795,9 @@ static bool line_records(const litryn_text_display_view *v, size_t l, size_t *cl
         return false;
     }
     /* Each record names the line, as the copy would make it: in a chunk whose lines ascend, its
-     * first and last record of each kind decide it. */
+     * first and last record of each kind decide it. A piece's records are read through it. */
     const bool ascending = litryn_text_display_lines_ascending(r);
+    const litryn_text_display_piece *in = r->piece_count ? *piece : NULL;
     for (size_t k = 0; k < clusters; ++k)
     {
         if (ascending && k && k + 1 < clusters)
@@ -804,7 +805,10 @@ static bool line_records(const litryn_text_display_view *v, size_t l, size_t *cl
             k = clusters - 2;
             continue;
         }
-        if (litryn_text_display_page_cluster(r, *cluster + k).geometry.line != l)
+        const litryn_text_display_cluster c =
+            in ? litryn_text_display_piece_cluster(r, in, *cluster + k)
+               : litryn_text_display_raw_cluster(r, *cluster + k);
+        if ((litryn_u32)(r->line + c.geometry.line) != l)
         {
             return false;
         }
@@ -816,7 +820,9 @@ static bool line_records(const litryn_text_display_view *v, size_t l, size_t *cl
             k = draws - 2;
             continue;
         }
-        if (litryn_text_display_page_draw(r, *draw + k).geometry.line != l)
+        const litryn_text_draw d = in ? litryn_text_display_piece_draw(r, in, *draw + k)
+                                      : litryn_text_display_raw_draw(r, *draw + k);
+        if ((litryn_u32)(r->line + d.geometry.line) != l)
         {
             return false;
         }

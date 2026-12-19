@@ -447,6 +447,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
             .capture_limits = &capture,
             .reference_search = q->reference_search,
             .work = q->work,
+            .ids = q->ids,
             .on_layout = litryn_native_publication_anchor_layout,
             .on_layout_user = &anchors};
         r = litryn_native_presentation_capture(a, document.result, request.document.source,

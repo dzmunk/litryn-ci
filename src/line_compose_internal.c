@@ -2051,7 +2051,8 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
             l->logical_start - start != x->logical_start - from.logical ||
             l->consumed_boundary - start != x->consumed_boundary - from.logical ||
             l->end != x->end ||
-            x->max_inline_advance != (l->measure ? l->measure : b->request->max_inline_advance))
+            x->max_inline_advance != (l->measure ? l->measure : b->request->max_inline_advance) ||
+            !litryn_line_origin_equal(x->origin, litryn_line_plan_origin(plan, at + k)))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2109,6 +2110,7 @@ static litryn_result copy_paragraph(builder *b, const litryn_line_plan *plan, si
         x->first_mapping = CMOVE(x->first_mapping, mappings);
         x->first_bidi_run = CMOVE(x->first_bidi_run, bidi);
         x->first_visual_cluster = CMOVE(x->first_visual_cluster, visual);
+        x->origin = litryn_line_plan_origin(plan, *at + k);
     }
     litryn_line_compose_mapping *maps;
     SLICE(&b->result->mappings, c->mappings.data, cf.mappings, ct.mappings,
@@ -2581,8 +2583,11 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
             litryn_layout_unit following =
                 at < plan->line_count && plan->lines[at].continuation ? plan->lines[at].measure : 0;
             TRY(selected_line(b, l, following));
+            litryn_line_compose_line *made = (litryn_line_compose_line *)b->result->lines.data;
+            made[before].origin = litryn_line_plan_origin(plan, at - 1);
             if (b->result->lines.length - before == 2)
             {
+                made[before + 1].origin = litryn_line_plan_origin(plan, at);
                 if (at == plan->line_count)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -3163,7 +3168,8 @@ static bool line_equal(const litryn_line_compose_line *a, const litryn_line_comp
            a->first_mapping == b->first_mapping && a->mapping_count == b->mapping_count &&
            a->first_bidi_run == b->first_bidi_run && a->bidi_run_count == b->bidi_run_count &&
            a->first_visual_cluster == b->first_visual_cluster &&
-           a->visual_cluster_count == b->visual_cluster_count;
+           a->visual_cluster_count == b->visual_cluster_count &&
+           litryn_line_origin_equal(a->origin, b->origin);
 }
 
 static bool bidi_equal(const litryn_line_compose_bidi_run *a, const litryn_line_compose_bidi_run *b)

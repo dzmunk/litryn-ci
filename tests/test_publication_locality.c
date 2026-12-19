@@ -1896,89 +1896,6 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
     return true;
 }
 
-/* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
- * and a moved line's unit, and the rest after it, are sent as the host's units holding those very
- * bytes, so only what changed travels. The transport verifies every reference against the
- * sections it sent before. The display carries the moved lines, referencing their records
- * unbuilt. */
-static bool moved_lines_keep_their_paint_units(void)
-{
-    session t = {0};
-    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
-    for (size_t p = 0; p < 40; ++p)
-    {
-        n += (size_t)snprintf(source + n, CAP - n,
-                              "Paragraph %zu of the body has enough words to wrap across several "
-                              "lines of its generated page, and then a few more words.\n\n",
-                              p);
-    }
-    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
-    t.native = session_native;
-    t.native.reuse_plans = true;
-    t.native.update_sections = true;
-    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
-    t.native.retention_allocator = litryn_allocator_system();
-    t.native.glyph_runs = true;        /* The editor's paint: lines of glyph run text. */
-    t.native.queries_elsewhere = true; /* The worker's indexes: the host answers queries. */
-    t.policy = session_policy();
-    t.policy.native = &t.native;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
-                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
-    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
-          t.report.phase == LITRYN_LIVE_READY);
-    litryn_editor_section_transport transport;
-    CHECK(litryn_editor_section_transport_init(&transport, litryn_allocator_system()) == LITRYN_OK);
-    transport.verify = true;
-    litryn_vector host = {0};
-    CHECK(sections_sent(t.s, &t.report, &transport, &host));
-    CHECK(session_edit(&t, offset_of(t.s, "Paragraph 3 "), offset_of(t.s, "Paragraph 3 "),
-                       "A paragraph inserted.\n\n"));
-    CHECK(sections_sent(t.s, &t.report, &transport, &host));
-    litryn_live_snapshot snap;
-    litryn_vector now = {0};
-    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snapshot_whole(&snap, &now));
-    size_t paint[2] = {0, 0}; /* Bytes of kind 1 and of kind 5. */
-    size_t lines = 0;
-    for (unsigned kind = 1; kind <= 5; kind += 4)
-    {
-        litryn_vector units = {0};
-        CHECK(kind_units(&now, kind, &units));
-        const size_t *u = units.data;
-        for (size_t k = 0; k < units.length / 2; ++k)
-        {
-            paint[kind == 5] += u[2 * k + 1] - u[2 * k];
-            lines += kind == 5;
-        }
-        litryn_vector_destroy(&units);
-    }
-    /* Most lines moved, each the unit holding its bytes before: of their text only the new
-     * paragraph's is sent, and besides it the moved pages' leads, which hold their lines'
-     * headers (their new places). */
-    const size_t *sent = transport.literal_bytes;
-    CHECK(lines > 60 && transport.literal_units[5] * 10 < lines);
-    CHECK(sent[5] * 10 < paint[1] && (sent[1] + sent[5]) * 4 < paint[0] + paint[1]);
-    litryn_editor_section_transport_destroy(&transport);
-    litryn_vector_destroy(&host);
-    /* Pages, matched pages, pages whose records were taken, lines taken from the last display,
-     * those whose editing cells were, and those carried. */
-    size_t pages[6] = {0};
-    CHECK(reuse_tuple(t.s, "pageReuse", pages, 6) == 6);
-    CHECK(pages[3] * 2 > lines && pages[5] * 4 > pages[3] * 3);
-    /* The moved lines' inspection regions and editing cells are ranges of the last capture's,
-     * proved by their extents and line boxes: few are read one by one. */
-    litryn_inspection_view iv;
-    litryn_inspection_work iw;
-    litryn_native_edit_view ev;
-    CHECK(snap.inspection && litryn_native_inspection_get(snap.inspection, &iv, &iw) == LITRYN_OK &&
-          iv.checked_regions * 4 < iv.region_count);
-    CHECK(snap.interaction && litryn_native_edit_get(snap.interaction, &ev) == LITRYN_OK &&
-          ev.checked_cells * 4 < ev.count);
-    litryn_vector_destroy(&now);
-    session_close(&t);
-    puts("PASS a paragraph inserted keeps every moved line's paint unit");
-    return true;
-}
-
 /* The first occurrence of text in bytes [from, end) of a whole output (which holds NULs), or
  * NULL. */
 static const char *find(const litryn_vector *whole, const char *from, const char *text)
@@ -2722,6 +2639,22 @@ static size_t semantics_listed(litryn_editor_session *s)
     return reuse_tuple(s, "paragraphEdits", counts, 19) == 19
                ? counts[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS]
                : SIZE_MAX;
+}
+
+/* An opening for splice_allocation_failures: a contents with its pages, a heading it lists and
+ * a page of text before the paragraphs edited, so that their heading is set on the second page. */
+static const char *contents_opening(void)
+{
+    static char text[4096];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\contents(page-numbers: true)\n\n");
+    for (int p = 0; p < 40; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Opening %d has words enough to wrap across a few of the lines.\n\n",
+                              p);
+    }
+    snprintf(text + n, sizeof(text) - n, "\\heading{Part A}\n\n");
+    return text;
 }
 
 /* The paragraph-local fast path's splices may fail at any allocation (LIVE_PUBLISHING "The
@@ -6749,6 +6682,73 @@ static bool letters_by_maths_take_the_realization(void)
     return true;
 }
 
+/* A story opening with a contents of its headings, their pages beside them: each entry is a
+ * paragraph and a chunk of its own, reading its heading's entry, the page that heading was set on
+ * and which headings there are, so the driver makes the realization from the last one. A letter in
+ * the text takes every entry, and a letter in a heading's title makes that heading's chunk and its
+ * entry again, the rest taken; the evaluated view takes the last one's records but for them. A
+ * split, a letter in the first heading, whose entry shares the text's first chunk, a heading added
+ * and one removed agree too. Three sessions (open_three) agree with each other and with cold, the
+ * verifying one comparing each driven realization and view with the full one and the page reads it
+ * records with those the full one records. */
+static bool letters_by_contents_take_the_realization(void)
+{
+    static char text[64 * 1024];
+    size_t n =
+        (size_t)snprintf(text, sizeof(text), "\\paginate(s){\\contents(page-numbers: true)\n\n");
+    for (int p = 0; p < 48; ++p)
+    {
+        if (p % 6 == 0)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "\\heading(level: %d){Part %d}\n\n",
+                                  1 + p % 12 / 6, p / 6);
+        }
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page, and then some more words.\n\n",
+                              p);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+
+    static const struct
+    {
+        const char *from, *to, *name;
+        bool taken;
+    } edits[] = {
+        {"Paragraph 2 has", "Paragraph 2z has", "a letter in the text", true},
+        {"Paragraph 40 has", "Paragraph 40z has", "a letter on a later page", true},
+        {"Part 3", "Part 3z", "a letter in a heading", true},
+        {"Part 0", "Part 0z", "a letter in the first heading", false},
+        {"Paragraph 9 has enough", "Paragraph 9 has\n\nenough", "a paragraph split", false},
+        {"Paragraph 20 has", "\\heading(level: 2){Added}\n\nParagraph 20 has", "a heading added",
+         false},
+        {"\\heading(level: 2){Part 5}\n\n", "", "a heading removed", false},
+    };
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        for (size_t i = 0; edits[e].taken && i < 2; ++i)
+        {
+            size_t taken[19] = {0};
+            CHECK(reuse_tuple(t[i].s, "paragraphEdits", taken, 19) == 19);
+            if (taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] != 1 ||
+                taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] != 1)
+                fprintf(stderr, "%s: realization taken %zu, view %zu in session %zu\n",
+                        edits[e].name, taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION],
+                        taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW], i);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_REALIZATION] == 1);
+            CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_VIEW] == 1);
+        }
+    }
+    CHECK(close_three(t));
+    puts("PASS a letter in the text or a heading beside a contents takes the last realization and "
+         "view but for the chunks made again, each entry a chunk reading its heading and page");
+    return true;
+}
+
 /* Edits at several places between two publications, each its own transaction: the change holds
  * their splices apart, in order, a splice inside items an earlier one made joined with it. Every
  * session agrees with cold and the verifying one with the full computation, and the driver takes
@@ -8210,12 +8210,11 @@ static bool indent_after_recomposes_next(void)
     return true;
 }
 
-/* Moved lines carried (PUBLISHING "Proportionate updates"): lines of several styles each, whose
- * numbering a carried line keeps by one difference, merged with the line before only at its first;
- * and, where rules are drawn, the same lines built because the rules read them. A paragraph
- * inserted, a paragraph broken in two and both taken back, each publication equal to cold, to
- * verify's (which builds every carried line and compares) and to one without plan reuse. */
-static bool carried_lines_equal_built(void)
+/* Moved lines (PUBLISHING "Proportionate updates"): lines of several styles each, with and
+ * without rules drawn over them, moved by a paragraph inserted, a paragraph broken in two and both
+ * taken back; without rules most moved lines are matched to the lines they were. Each publication
+ * equal to cold, to verify's and to one without plan reuse. */
+static bool moved_lines_equal_built(void)
 {
     for (unsigned ruled = 0; ruled < 2; ++ruled)
     {
@@ -8245,19 +8244,18 @@ static bool carried_lines_equal_built(void)
 
         for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
         {
-            CHECK(edit_all(t, 3, edits[e].from, edits[e].to, ruled ? "carried, ruled" : "carried"));
-            size_t pages[6] = {0};
-            CHECK(reuse_tuple(t[0].s, "pageReuse", pages, 6) == 6);
-            /* Lines moved after an insertion are carried unless rules read them. */
-            if (e == 0 && (ruled ? pages[5] != 0 : pages[5] * 2 < pages[3]))
-                fprintf(stderr, "carried%s: %zu of %zu moved lines carried\n",
-                        ruled ? ", ruled" : "", pages[5], pages[3]);
-            CHECK(e || (ruled ? pages[5] == 0 : pages[3] > 20 && pages[5] * 2 >= pages[3]));
+            CHECK(edit_all(t, 3, edits[e].from, edits[e].to, ruled ? "moved, ruled" : "moved"));
+            size_t pages[4] = {0};
+            CHECK(reuse_tuple(t[0].s, "pageReuse", pages, 4) == 4);
+            /* Unruled lines moved after an insertion are matched to the lines they were. */
+            if (e == 0 && !ruled && pages[3] <= 20)
+                fprintf(stderr, "moved: %zu moved lines matched\n", pages[3]);
+            CHECK(e || ruled || pages[3] > 20);
         }
         CHECK(close_three(t));
     }
-    puts("PASS carried lines: styles numbered by one difference and ruled lines built, equal to "
-         "cold, verify and no plan reuse");
+    puts("PASS moved lines: styled and ruled lines moved by an edit matched, equal to cold, verify "
+         "and no plan reuse");
     return true;
 }
 
@@ -9853,6 +9851,7 @@ static bool stops_refused_by_cause(void)
 }
 
 #include "counted_work_checks.h"
+#include "glyph_run_session_checks.h"
 
 int main(int argc, char **argv)
 {
@@ -9871,12 +9870,14 @@ int main(int argc, char **argv)
     else if (argc == 2 && !strcmp(argv[1], "--splice-allocation"))
     {
         /* The splices' allocation sweeps, a test of their own (each attempt opens cold). */
-        result = splice_allocation_failures("", 6, NULL, "z") &&
-                         splice_allocation_failures("\n\n", 0, NULL, "z") &&
-                         splice_allocation_failures("", 4, "\\footnote{A note on it.}", "z") &&
-                         splice_allocation_failures("", 6, "\\footnote{A note on it.}", "z.\n\nOne")
-                     ? 0
-                     : 1;
+        result =
+            splice_allocation_failures("", 6, NULL, "z") &&
+                    splice_allocation_failures("\n\n", 0, NULL, "z") &&
+                    splice_allocation_failures("", 4, "\\footnote{A note on it.}", "z") &&
+                    splice_allocation_failures("", 6, "\\footnote{A note on it.}", "z.\n\nOne") &&
+                    splice_allocation_failures(contents_opening(), 4, "", "z")
+                ? 0
+                : 1;
     }
     else if (argc == 2 &&
              (!strcmp(argv[1], "--counted-work") || !strcmp(argv[1], "--counted-work-table")))
@@ -9904,7 +9905,9 @@ int main(int argc, char **argv)
                     unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
                     moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
                     letters_by_notes_take_the_realization() &&
-                    letters_by_maths_take_the_realization() && edits_between_publications_agree() &&
+                    letters_by_maths_take_the_realization() &&
+                    letters_by_contents_take_the_realization() &&
+                    edits_between_publications_agree() &&
                     joins_near_the_start_are_taken_at_any_length() &&
                     declared_inputs_equal_cold() && splits_shape_alone() &&
                     margin_on_mixed_paper() && a_letter_takes_its_other_pages() &&
@@ -9927,6 +9930,7 @@ int main(int argc, char **argv)
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && graph_text_chunks_follow_edits() &&
+                    twins_keep_their_runs() && long_paragraph_takes_its_runs() &&
                     elsewhere_pages() && first_and_last_paragraphs_take_their_edits() &&
                     layout_inputs_follow_neighbouring_edits() && text_typed_at_paragraph_starts() &&
                     pending_pages_keep_the_placement_proof() && several_stories_pages() &&
@@ -9949,7 +9953,7 @@ int main(int argc, char **argv)
                     repeated_rows_follow_edits() && repeated_rows_never_fit() &&
                     footnotes_follow_edits() && footnoted_pages_follow_edits() &&
                     drop_caps_follow_direction() && anchored_wraps() &&
-                    indent_after_recomposes_next() && carried_lines_equal_built()
+                    indent_after_recomposes_next() && moved_lines_equal_built()
                 ? 0
                 : 1;
     litryn_font_opentype_destroy(session_native.fonts);

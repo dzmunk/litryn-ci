@@ -3,6 +3,8 @@
 #include "blocks.h"
 #include "litryn/types.h"
 #include "litryn/vector.h"
+#include "record_ids.h"
+#include "stage_work.h"
 #include <stdbool.h>
 
 /* The one incremental driver. A stage's output is a sequence of
@@ -20,15 +22,22 @@
  * and name to the chunks made from or reading it finds what a change names, so its work follows
  * the chunks it makes, not the sequence's length. A committed sequence is immutable and reference
  * counted: every publication holding it shares it, and sequences walked from one another share
- * their unchanged chunks. */
+ * their unchanged chunks.
+ *
+ * A stage may hand the driver a record with each chunk (what the stage made for it, a run of
+ * glyphs) and lend it the session's record ids. A chunk made anew then takes a new id, a taken
+ * chunk keeps its record and id by reference, and a made chunk whose record is exactly one the
+ * chunks it replaced held stands for that one: it keeps that record and id, and a later stage
+ * whose chunks are made from these sees no change there. */
 
 #define LITRYN_DRIVER_SPACES 6u
 
-/* A value a chunk read by name (a node's generated number, a label's page): the stage's key, and
- * the bytes it read, [value, value + length) of its chunk's values. */
+/* A value a chunk read by name (a node's generated number, a label's page): the stage's key, the
+ * identity of the node in the chunk that read it (zero for the chunk's own), and the bytes it
+ * read, [value, value + length) of its chunk's values. */
 typedef struct litryn_driver_read
 {
-    litryn_u64 name;
+    litryn_u64 name, reader;
     size_t value, length;
 } litryn_driver_read;
 
@@ -48,7 +57,21 @@ typedef struct litryn_driver_chunk
     size_t read_count;
     const unsigned char *values;
     const void *prefix;
+    litryn_u64 id;      /* The chunk's record id, from the session's counter; zero for none. */
+    const void *record; /* What the stage made with it; NULL for none. */
 } litryn_driver_chunk;
+
+/* How a stage's records are held: every holder of a chunk holds its record once, and the last to
+ * let it go drops it. A record outlives the publication that made it, held by each sequence
+ * keeping its chunk, so it is made with an allocator that outlives every such sequence (the
+ * session's store, never one publication's), and `user`, `hold` and `drop` outlive them too;
+ * neither may fail. */
+typedef struct litryn_driver_records
+{
+    void *user;
+    void (*hold)(void *user, const void *record);
+    void (*drop)(void *user, const void *record);
+} litryn_driver_records;
 
 typedef struct litryn_driver_sequence litryn_driver_sequence;
 
@@ -62,12 +85,20 @@ typedef struct litryn_driver_build
     litryn_vector chunks, identities, reads, values, prefixes, first;
     litryn_blocks placed;
     size_t extra_bytes; /* What the placed chunks' further identities, reads and prefixes hold. */
+    const litryn_driver_records *records; /* NULL: its chunks hold none. */
+    litryn_record_ids *ids;               /* NULL: its chunks take none. */
 } litryn_driver_build;
 
 /* `prefix` (prefix_size bytes, NULL for zero) is the value handed into the first chunk. The
  * allocator makes the committed sequence too, and must outlive every holder of it. */
 litryn_result litryn_driver_build_init(litryn_driver_build *b, litryn_allocator allocator,
                                        size_t prefix_size, const void *prefix);
+/* As litryn_driver_build_init, its chunks holding records as `records` states and each taking an
+ * id from `ids` as it is placed (either NULL for none). */
+litryn_result litryn_driver_build_init_records(litryn_driver_build *b, litryn_allocator allocator,
+                                               size_t prefix_size, const void *prefix,
+                                               const litryn_driver_records *records,
+                                               litryn_record_ids *ids);
 /* One more chunk, made from node `identity`, handing on `prefix` (the build's prefix_size
  * bytes). */
 litryn_result litryn_driver_build_chunk(litryn_driver_build *b, litryn_u64 identity,
@@ -76,9 +107,16 @@ litryn_result litryn_driver_build_chunk(litryn_driver_build *b, litryn_u64 ident
 /* Another node the chunk added last is made from (a separator item before its paragraph): a
  * change naming it makes the chunk again too. */
 litryn_result litryn_driver_build_identity(litryn_driver_build *b, litryn_u64 identity);
-/* A read of the chunk added last. */
-litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, const void *value,
-                                       size_t length);
+/* A read of the chunk added last, by node `reader` in it (zero: the chunk's own). */
+litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, litryn_u64 reader,
+                                       const void *value, size_t length);
+/* The record of the chunk added last, held by the build (the caller keeps its own hold); a build
+ * initialized with records only. */
+litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *record);
+/* The id of the chunk added last (not zero), in place of one drawn from the build's ids: a stage
+ * naming its records by its own numbering (a glyph run by its lines' origin). A chunk standing
+ * for one it replaced (litryn_driver_stage.equal) takes that one's id still. */
+litryn_result litryn_driver_build_id(litryn_driver_build *b, litryn_u64 id);
 /* The reads of the chunk added last: chunk `chunk` of `last`'s, as they were, and its further
  * identities. */
 litryn_result litryn_driver_build_reads(litryn_driver_build *b, const litryn_driver_sequence *last,
@@ -103,6 +141,14 @@ litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size
  * found in time logarithmic in the chunks, so a stage reads just the chunks that count something
  * in a space. The count of chunks when `unit` is the space's total. */
 size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space, size_t unit);
+/* The first chunk made from node `identity` (its own or a further one), found in the sequence's
+ * index in time logarithmic in its chunks; SIZE_MAX for none. */
+size_t litryn_driver_sequence_named(const litryn_driver_sequence *s, litryn_u64 identity);
+/* The chunks reading a name in [low, high), ascending, each once, appended to `chunks` (a vector
+ * of size_t): found in the sequence's index, in time logarithmic in its reads and linear in those
+ * found, no chunk walked. */
+litryn_result litryn_driver_sequence_readers(const litryn_driver_sequence *s, litryn_u64 low,
+                                             litryn_u64 high, litryn_vector *chunks);
 /* What holding a sequence takes: its chunks' records and its index, those it shares with the
  * sequence it was walked from included. */
 size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s);
@@ -142,9 +188,15 @@ typedef struct litryn_driver_stage
      * before the next chunk are the last sequence's there too. Other spaces' bases may move. */
     unsigned absolute;
     /* The value `name` reads now; *known false when it reads none. Asked once a walk for each
-     * name some chunk read. */
+     * name some chunk read, or with `changed` stated, for each such name in one of its ranges. */
     litryn_result (*read)(void *user, litryn_u64 name, const unsigned char **value, size_t *length,
                           bool *known);
+    /* When `changed` is not NULL: every name whose value may differ from what the last sequence's
+     * chunks read lies in one of its `changed_count` ranges [low, high) (pairs, ascending and
+     * apart), and no other name is asked; the chunks reading one are found in the sequence's
+     * index, in time logarithmic in its reads for each range and linear in those found. */
+    const litryn_u64 *changed;
+    size_t changed_count;
     /* Chunks [at, end) of the last sequence made again, `why` (LITRYN_DRIVER_NAMED, _READ,
      * _HANDED) they are made, from the prefix value handed into chunk `at` (NULL for none) and the
      * bases before it (LITRYN_DRIVER_SPACES sums), appended to the build as the chunks that stand
@@ -156,6 +208,21 @@ typedef struct litryn_driver_stage
      * stage cannot make them alone: then it computes whole. */
     litryn_result (*make)(void *user, litryn_driver_build *build, size_t at, size_t *end,
                           unsigned why, const void *prefix, const size_t *bases, bool *made);
+    /* Optional, both or neither: a made chunk that equals one of the last sequence's chunks it
+     * replaced (those the change named and those made again past them, never another) stands for
+     * it, backdated: it keeps that chunk's record and id, its own record dropped. `shape` is a
+     * cheap number of a chunk that equal chunks share, by which candidates are found; `equal`
+     * tells exactly whether made chunk `made`'s record is `candidate`'s. */
+    void (*shape)(void *user, const litryn_driver_chunk *chunk, litryn_u64 *shape);
+    litryn_result (*equal)(void *user, const litryn_driver_chunk *made,
+                           const litryn_driver_chunk *candidate, bool *equal);
+    /* Where the chunks made anew take their ids; NULL for none. A walk that fails may have
+     * advanced it, its ids never given to a chunk anyone holds. */
+    litryn_record_ids *ids;
+    /* The oracle: every taken chunk is made again too, one at a time (`why` LITRYN_DRIVER_VERIFY,
+     * *end not raised), and compared with the one taken, its record by `equal`; a difference
+     * refuses the walk (LITRYN_ERROR_INVALID_ARGUMENT). */
+    bool verify;
 } litryn_driver_stage;
 
 /* Why the walk makes a chunk again: the change names its node, a value it read changed, or what is
@@ -163,6 +230,8 @@ typedef struct litryn_driver_stage
 #define LITRYN_DRIVER_NAMED 1u
 #define LITRYN_DRIVER_READ 2u
 #define LITRYN_DRIVER_HANDED 4u
+/* Made only to check a taken chunk (litryn_driver_stage.verify). */
+#define LITRYN_DRIVER_VERIFY 8u
 
 typedef enum litryn_driver_outcome
 {
@@ -177,6 +246,16 @@ typedef struct litryn_driver_report
      * the change named and those a changed read made dirty; the reads checked; and the runs of
      * taken chunks, each taken by reference. */
     size_t made, taken, replaced, read_dirty, reads, runs;
+    /* Made chunks that stand for a chunk they replaced (litryn_driver_stage.equal), counted in
+     * `made`; the equal calls that found them or not; the taken chunks verify made again. */
+    size_t backdated, equal_calls, verified;
+    /* Whether the last sequence is the new one, held again: every made chunk equals the one it
+     * replaced and holds its record. */
+    bool held;
+    /* The ids of the last sequence's chunks the new one holds no more, each once: the change a
+     * later stage whose chunks are made from these walks with (its chunks known by these ids).
+     * In the new sequence, valid while it is held; none when the last one is held again. */
+    litryn_driver_change gone;
     /* Whether the new sequence shares the last one's index (every chunk made from and reading
      * what the one it replaced was), or its index is the last one's with the made chunks' keys in
      * place of the replaced ones' and every later chunk's number moved: work in the keys, not in
@@ -196,4 +275,9 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
                                  const litryn_driver_change *change,
                                  const litryn_driver_stage *stage, litryn_driver_report *report,
                                  litryn_driver_sequence **out);
+
+/* A walk's work in its stage's count: chunks made anew; the reads checked and records compared;
+ * each run of taken chunks walked once, whatever its length, since it is taken by reference. A
+ * backdated chunk is compared, its record held, not made. */
+void litryn_driver_report_count(const litryn_driver_report *report, litryn_stage_count *count);
 #endif

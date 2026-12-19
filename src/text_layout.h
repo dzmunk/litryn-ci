@@ -372,6 +372,9 @@ typedef struct litryn_text_layout_request
     /* With exact_pages and a plan store: when the display stops before the last page, the report
      * holds the layout's continuation (litryn_text_layout_continue). */
     bool keep_continuation;
+    /* Optional, borrowed for the call: the session's record ids (litryn_record_ids), which the
+     * records the layout makes take their ids from. NULL: every id is zero. */
+    litryn_record_ids *ids;
 } litryn_text_layout_request;
 
 /* A stopped layout's composition, placement and glyph geometry, with what its display capture

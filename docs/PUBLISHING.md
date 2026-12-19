@@ -1484,18 +1484,12 @@ paragraph takes the paragraph-local edit again.
   are the last page's moved takes that chunk by reference when its paragraph kinds and gaps sign the
   same (with a records allocator; else a copy), and only a page whose lines leave a gap between their
   extents reads where every other line starts.
-- **Lines.** Each line has a position-free signature. On a page that matches nothing, a line equal to
-  a last line, or built with exactly the records taking one would give, takes that line's display
-  records moved. Where the composition's patch from the last display's composition keeps both lines
-  in one region, the line is carried: its page references the range of the last display's chunk
-  holding its records, moved by one difference per number and position, and they are not built
-  (`pageReuse`'s sixth count), unless a pass reads them (rules) or its page is better built flat. Its
-  styles keep their numbering by one difference, merged with the line before at its first only.
-  Its page's bases take its least numbers from those the last display kept for the line it was,
-  moved by the same differences, so a carried line's records are not read for them; the display
-  keeps each packed line's least numbers in turn. Nothing reads a carried line's slots of the
-  capture's flat records before they are built, so they are not cleared.
-  Under verify its records are built as well and a piece or base differing from theirs refuses. Its
+- **Lines.** Each line has a position-free signature. On a page that matches nothing, the display
+  reads each line from its glyph run's display chunk ([display runs](#display-runs)). A line that is
+  the same chunk's line as the last line geometry took its glyph run from
+  (`litryn_glyph_geometry_view.taken_lines`), or whose records are exactly those taking that line
+  would give, that line its one candidate, is matched to it (`line_matches`, `pageReuse`'s fourth
+  count). A matched line's
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
   block start, baseline and end moved by one amount. So are the lines of a page that matched the last
@@ -1520,7 +1514,10 @@ paragraph takes the paragraph-local edit again.
   through `litryn_text_display_reader`. A page whose lines the signer took from the last display, or
   whose lines it matched, with the same paper offsets, holds that display's chunk by reference;
   only the pages built again write lines, and under verify a shared chunk is also built and must be
-  equal. A line chunk also holds its lines' paragraph range about its first line's, so a reader
+  equal. Each line chunk built takes a record id from the session's counter; a page taking another
+  display's chunk (or, under verify, building one proved equal to it) keeps that id, so a reader
+  holding results per page keys them on the id, which stays exact after the chunk is freed, where
+  a chunk's address does not. A line chunk also holds its lines' paragraph range about its first line's, so a reader
   asking which pages reach a paragraph range reads pages, not lines
   (`litryn_text_display_page_paragraphs`). A page's records chunk built against its line chunk is
   proved against it then, when each record names the line whose clusters or glyphs hold it, and
@@ -1732,10 +1729,33 @@ after the last paragraph. Each chunk declares what it is made from:
 - *What it reads by name*: a generated number its text shows (a note's mark, a numbered item's or
   heading's number), read from the semantic index by the node that has it, and what a `\ref` shows
   of its target (its label, number, title, or label and title), read from the target's entry by the
-  target's node: the text the typography gives it (`litryn_typography_reference_shown`). A chunk
-  any of whose values changed is not made alone: the whole story is realized again. Generated text
-  whose value is no such entry's (a `\contents`, a page a reference reads, a missing target, a
+  target's node: the text the typography gives it (`litryn_typography_reference_shown`). A
+  `\contents` makes each entry a paragraph and a chunk of its own, which reads its heading's (or
+  table's or figure's) entry by that node (its level, number and title), with page numbers the page
+  the table of the settle pass sets for it, and, on the first entry's chunk, which entries of the
+  kind it lists the index holds; each read names the contents' node as its reader. A chunk a value
+  of which changed is made again alone where it is an entry whose level and listing are as they
+  were: its paragraph made from the entry now, in the context and for the occurrence it had
+  (`litryn_text_flow_generated_alone`); any other is not, and the whole story is realized again.
+  Generated text whose value is no such entry's (a page a reference reads, a missing target, a
   running head, a call's result) declares nothing, and its story is realized whole.
+- *Which names it reads again*: those whose values may have changed. The session keeps what readers
+  read of the last publication's semantic index (`litryn_semantic_index_reading`: each entry by
+  node, all but where it is written, and each kind's listing), and a realization driven from that
+  revision states against it which nodes' entries changed and which kinds' listings
+  (`litryn_semantic_changes`, one pass over both readings). The session keeps too the table of
+  the pages its targets settled on, and each settle pass with a table states against it which
+  entries' pages it sets elsewhere (one merge of the two tables, both ordered by label). The walk
+  then reads only those nodes' names, their pages and the pages stated changed, and the listings
+  when one changed (`litryn_driver_stage` `changed`): a letter in the text asks nothing, a letter
+  in a heading its own entry and page, an Enter the pages of the headings it pushed onto later
+  pages. The first pass, reading the assumed page, reads every page; with an evaluated index
+  (calls) or no reading kept, every name is read.
+- *Its page reads*, recorded for the settle passes (LANGUAGE §12) as a full realization records
+  them, in its order and each by its reader's origin: a driven realization records them from its
+  sequence's index, the chunks reading a page found by name, none walked, so a taken chunk's reads
+  are recorded once a pass with no walk of the taken chunks. Under verify they are compared with
+  those the full realization records.
 - *Its counts* in each numbering it adds to: bytes, items, mappings, suppliers, boundaries and
   paragraphs. A chunk's bases, the numbers of its first records, are the sums of the counts before
   it, derived by the driver and stored in no record.
@@ -1790,6 +1810,24 @@ marks before the next kept body whose mark follows theirs, and pauses after them
 is taken with the text's chunks. A note that waits past every body made again (the last note
 added, its number moving none), a generated note, an endnote and a text a `\block` wraps realize
 the story whole.
+
+A stage's chunks may hold records (`litryn_driver_records`): what the stage made for a chunk,
+reference counted and held by every sequence keeping the chunk. A record outlives the publication
+that made it, so it is made in the session's store, never in one publication's allocator. A
+replaced record is let go with the block of the persistent sequence that holds its entry, which a
+later sequence may share, so at most a block's entries wait. With the session's record ids lent
+(`litryn_driver_stage.ids`), a chunk made anew takes a new id as it is placed, and a taken chunk
+keeps its record and id by reference. A stage with an exact equality and a shape
+(`litryn_driver_stage.equal`, `shape`) has each chunk it made compared with the chunks the made
+ones replaced, those the change named and those made again past them, found among them alone by
+shape and never in the whole last sequence. A made chunk equal to one stands for it, backdated:
+it keeps that chunk's record and id, its own record is dropped and no id is drawn. The ids the new
+sequence holds no more (`litryn_driver_report.gone`) are the change a later stage, whose chunks
+are known by these ids, walks with. A failed walk may have drawn ids that no chunk holds. Under
+`verify` every taken chunk is made again, one at a time, and compared with the one taken, its
+record by the stage's equality; a difference refuses the walk. A walk counts its work in its
+stage's count (`litryn_driver_report_count`): the chunks made anew, the reads checked and records
+compared, and each run of taken chunks once, whatever its length. No stage holds records yet.
 
 A chunk made again is made from its paragraph's fragments read anew: each Text as it is now (one
 that ended an empty paragraph before the chunk's own, a space between a table's rows, ending it
@@ -1931,6 +1969,151 @@ Open: the pages the graph expands from the occurrence counts, each page's record
 again every build; a reading of a text with many notes, headings or lists reads every item holding
 one, where its index entries could be the chunks' own; the graphs a publication builds besides the
 one faces are selected on make their chunks whole.
+
+#### The settle loop's bound
+
+A compile composes at most `LITRYN_SEMANTIC_PAGE_PASSES` (four) times; the first pass's pages held
+start it at the second. Each pass with page reads builds the table of where every target was set
+once (a pass over the placed labels, entries and fields, then one sort by label), so each read is
+found in it in time logarithmic in its rows: the references compared with it, the stories whose
+reads still hold retained, and the pages a driven realization's contents read. A driven story reads
+again only the pages the pass states changed against the last publication's settled table (*Which
+names it reads again*), so a pass's work in it follows the entries whose pages moved; the table's
+own build still follows the targets (ROADMAP step 6).
+
+#### Run records and page views
+
+Layout's line records are held in runs. A run is a paragraph's lines, consecutive in line order,
+at most 64 of them (`LITRYN_GLYPH_RUN_LINES`). A run holds one record per fact, made once, immutable
+and reference counted. Each run has a record id: a `litryn_u64` from the session's one counter
+(`src/record_ids.h`), which each publication lends through its request to the stages that make
+records. Ids start at 1; 0 names none, which a stage lent no counter gives, and the cold
+computation under verify is such a stage. A counter that has given `UINT64_MAX` refuses rather than
+give a number twice. A run kept by a later publication keeps its id; one made again takes a new
+id. The run's glyph geometry, its display records and its line boxes are one record under one id.
+A capture of the inspection or editing records per run takes its own chunk ids from the same
+counter and names the run's id, which a page's views and the run's accessors give.
+
+A run's records are relative. A line's block positions are measured from the top of the run's
+first line, its glyphs from the line itself (inline positions from the line's inline origin, block
+positions from its baseline, cluster and glyph numbers from the line's first ones), and its
+logical offsets and source cluster and glyph numbers from the run's bases. Line boxes are measured
+from the origin of the run's first line, and they name no page, frame or reading order: a line's
+order is its place in the run. A value a run reads from where it lands is a named input of the
+run, not a number inside it: alignment by page side, and a page number or reference shown in it.
+A paragraph set differently on left and right pages has two runs with two ids.
+
+A run's records are packed losslessly. Every exact quantity and the separate spacing, expansion,
+tracking and maths glue terms come back exactly. A value too wide for its packed field keeps its
+record whole beside the packed ones and is never truncated. Glyph geometry keeps its clusters,
+glyphs and turns only in runs (`src/glyph_run.h`). A geometry view reads them through
+`litryn_glyph_geometry_cluster_at`, `_glyph_at` and `_turn_at`, which give them whole.
+
+A page holds views of runs, not records. A view names a run by its id, gives the first of its
+lines on the page and how many, and gives the model frame index and column it stands in. It also
+gives the page coordinates of the first line's origin (64-bit), a block delta added to each later
+line, and the bases that number its records in the story (order, cluster, glyph, logical, input
+line and composition line). The page index is the page's own. The display, the editing index, the
+inspection packet and the paint read a page's lines through one accessor, which walks the page's
+views in paint order.
+
+#### Line origins
+
+Each composed line has an origin (`litryn_line_origin`, `src/record_ids.h`): the composition of a
+paragraph that made it, named by a number from the session's counter, its place among that
+composition's lines and how many lines it made. A paragraph composed again keeps the origin of each
+line its resumed search takes from its last selection, before the edit and past the point where the
+search converges, the same line moved ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#kept-lines)).
+Its other lines take one new origin. A composition's lines are cut into runs: n lines into
+ceil(n/64) runs as near equal as can be, so none holds fewer than min(n, 32) lines. The
+composition takes a number from the counter for each of its runs, consecutive, so a run is named
+by its composition's first number plus its place among the runs. Lines are kept only in whole runs:
+where a stretch of kept lines begins or ends inside a run of its composition, that run's kept lines
+are made again with the new ones, each known as the line it was (its kept origin). A letter in a
+long paragraph therefore makes again the lines it changed and at most one old run on either side of
+them, at most about 128 lines however long the paragraph (`kept_line_origins` in
+`tests/test_paragraph_optimizer.c`); through a thousand random edits every paragraph's lines stay in
+at most ceil(lines/32) whole runs (`origin_churn`).
+
+A paragraph's plan holds its lines' origins as segments, one per stretch of consecutive lines of one
+run, each a first line's origin and a count: a line's origin is its segment's plus its place in
+it. A plan holds its segments by reference, and so does every later plan that keeps the paragraph,
+restored, moved, replayed or spliced: no keystroke copies them. Origins belong to a plan, not to the
+key its body is found by, so identical paragraphs keep their own. A build gives one plan's segments
+to one paragraph at most: the paragraph the shaping kept from it, or, where no paragraph was kept
+from it, the first to find it; another paragraph with an equal key (a twin) takes a new composition
+number, its lines known as the twin's. A plan found in the store's partner takes new numbers too.
+So no two lines of a composition share an origin; verify proves it for every glyph run.
+
+The composition's lines carry their origins (`litryn_line_compose_line.origin`), the continuation
+line that ends a paragraph after a forced break included. A paragraph taken from an earlier
+composition keeps that composition's lines: it is taken only from a paragraph of its plan's identity
+whose first line has its first line's origin, so their origins are its plan's (compared under
+verify). Balancing columns, top and bottom anchors and footnote areas move lines and never break
+them again, so a line keeps its origin wherever they place it.
+
+Glyph geometry's runs are chunks of the chunk driver (`src/chunk_driver.h`). A whole run of origins,
+its lines consecutive in the composition and placed upright, is one chunk named by its run id; other
+lines (no origin, a turned line, a run continued apart over a break) form chunks of at most 64 lines
+of one paragraph, named by zero. The layout holds the last sequence of runs in its plan store. The
+next walk makes again the chunks of zero, the runs of the lines just before and just after the
+composition's patch where the patch's lines continue them (a run whole outside the patch is taken),
+and inside the patch the run before each run the last sequence does not hold (for the first, the
+last sequence's named run that stood at its first line, if one did), then every run after each until it meets one
+the last sequence holds: the walk ends there, so a letter in a paragraph of one run makes that run
+alone, and an
+Enter near the start of a long document makes no run past its paragraph. A run inside the patch that
+the last sequence holds is taken, its lines' origins proving them the lines it was made of, so a
+letter near the start of a paragraph of 900 lines makes one run, as in one of 300 lines
+(`long_paragraph_takes_its_runs`); the patch is read a run, not a line, at a time. Every other run
+is taken by reference, unmade; a run made again equal to the one it replaces keeps it (backdated). A
+line made again but known as a line it had (its kept origin) is given that line's place in the last
+result, from which the display takes its records when they are equal. When the walk does not stand
+for the lines (a line placed differently far from the edit: text overset past the last frame, a
+table moved to another frame, a note area an Enter moved), the change is found over every line
+instead, counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
+stands for neither would be made whole (`runs_redone`), a defect verify refuses. A layout that sets
+no glyphs keeps the last runs, and the next one finds the composition's patch from them through the
+composition the display read. The counted-work table holds glyph geometry's counts equal at 17, 103
+and 264 pages but where the change is found over every line: the overset and table fixtures and an
+Enter in the text with notes.
+
+Open: a paragraph's first letter after Open is searched from the paragraph's start (the Open's
+build keeps no search), and a tolerance pass the last build did not select keeps nothing, so their
+lines take new origins and every run of that paragraph is made again. A kept paragraph's plan is
+restored into the composer's result line by line, not taken by reference on the driver. Pages
+hold pieces of run chunks, not views, and line boxes are page chunks.
+
+#### Display runs
+
+The display holds its clusters, draws and draw styles in run chunks (`litryn_text_display_chunk`,
+`src/text_display.h`): one per glyph run, holding the records of every line of the run, numbered
+from the chunk (each record's line, first glyph and cluster the chunk's own, its source cluster and
+glyph, mapping, text and logical start less the chunk's least ones, its styles the chunk's), each
+position less the origin of the run's first line, and per line where its records stand, where its
+origin stood and its least numbers. A chunk is keyed by its run's record id and by what its styles
+read besides the run: the colours and text-strokes over the run's bytes, clipped to them and
+relative to their start. A run geometry took whole (`litryn_glyph_geometry_view.runs_taken`) whose
+key holds over its bytes takes the last display's chunk of that run by reference, unread: its
+numbers here come from the run's bases and from the composition's record of the chunk's first
+cluster. Other runs are made again; a turned run's chunk and one with gradient text are not keyed
+and never taken. A page taken from the last display without sharing its records is copied once into
+a chunk of its own, keyed by nothing.
+
+A page's records are pieces: each a range of one chunk's consecutive lines, its numbers moved by one
+difference per kind to be the page's and its positions by where its first line stands on the paper,
+consecutive lines of one chunk standing alike one piece. Placement is applied as records are read,
+so a run moved to another place or page takes no copy. A page's styles are its pieces' in turn, a
+piece's first merged into the last before it when equal, as numbering draw by draw would, and the
+display's style numbers run across its pages the same way. A page whose pieces each hold a whole
+listed chunk lists its glyphs once each in first-use order, its chunks' lists merged, so a reader
+of the whole display's first uses walks each page's list once. A page's pieces follow its lines, so its
+records are proved against its line chunk (`litryn_text_display_page_proved`). Under verify every
+page's records are read back through its pieces and compared with the records its lines' glyph runs
+and the composition give, built there line by line. The display counts the lines of the runs it
+makes (`litryn_stage_count.made`): a letter makes the runs geometry made, at any length.
+
+Open: a page's chunk is made again whenever its lines move; pages are not yet views of runs.
 
 #### The first pass's pages
 

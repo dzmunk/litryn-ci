@@ -115,12 +115,18 @@ typedef struct litryn_publication_compile_request
     size_t stop_passes;            /* See litryn_native_publication_request.stop_passes. */
     bool paragraph_edits_full;     /* See litryn_live_native_policy.paragraph_edits_full. */
     litryn_stage_work *work;       /* See litryn_live_native_policy.work. */
+    litryn_record_ids *ids;        /* See litryn_live_native_policy.ids. */
     litryn_u64 authored_lineage;   /* See litryn_live_native_policy.authored_lineage. */
     litryn_document_change change; /* See litryn_native_publication_request.change. */
     /* Optional: the first pass's pages at `change.since`, every other input of the publication
      * since then the same. When `change` is an edit that moves no line of that pass, they are this
      * revision's too and the compile begins with the second; else it composes both. */
     const litryn_publication_first_pages *first_pages;
+    /* Optional: the pages every target was set on when the references of the publication at
+     * `change.since` settled (its report's settled_pages). Each pass with a table states against
+     * them which entries' pages changed, so a realization driven from that publication reads only
+     * those pages again (litryn_content_document_context.pages_changed). */
+    const litryn_publication_first_pages *settled_pages;
     bool faces_kept;        /* See litryn_native_publication_request.faces_kept. */
     bool queries_elsewhere; /* See litryn_live_native_policy.queries_elsewhere. */
     /* Control: litryn_inspection_limits.part_regions of every story's capture; zero the default. */
@@ -237,6 +243,10 @@ typedef struct litryn_publication_compile_report
      * stood, so that the pass was not composed. */
     litryn_publication_first_pages first_pages;
     bool first_pages_held;
+    /* The pages every target was set on when the references settled, the host's to take for the
+     * next compile (litryn_publication_compile_request.settled_pages); none when no text read a
+     * page. Its measures are none. */
+    litryn_publication_first_pages settled_pages;
     /* Each page number read in text of a page whose numbering gives it none, found once the
      * references settle (LITRYN_SEMANTIC_UNLABELLED_PAGE): the first eight, and how many. */
     litryn_semantic_issue unlabelled[8];

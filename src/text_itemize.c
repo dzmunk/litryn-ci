@@ -2389,6 +2389,15 @@ litryn_result litryn_text_flow_boundary(builder *b, litryn_text_boundary boundar
     return scope_boundary(b, boundary, true);
 }
 
+/* The builder in `context`'s paragraph scope. */
+static void in_scope(builder *b, const litryn_typography_context *context)
+{
+    b->paragraph_scope = context->paragraph_scope;
+    hold_scope(b, context->paragraph_defaults);
+    b->paragraph_composition = context->paragraph_composition;
+    b->lone_placement = context->lone_placement;
+}
+
 litryn_result litryn_text_flow_context(builder *b, size_t index)
 {
     const litryn_typography_context *context =
@@ -2404,10 +2413,7 @@ litryn_result litryn_text_flow_context(builder *b, size_t index)
             return refuse(b, LITRYN_TEXT_ITEMIZE_INVALID_STRUCTURE);
         }
         TRY(scope_boundary(b, (litryn_text_boundary){.owner = b->identity}, false));
-        b->paragraph_scope = context->paragraph_scope;
-        hold_scope(b, context->paragraph_defaults);
-        b->paragraph_composition = context->paragraph_composition;
-        b->lone_placement = context->lone_placement;
+        in_scope(b, context);
     }
     else if (!context->paragraph_scope)
     {
@@ -3103,6 +3109,31 @@ static litryn_result paragraph_alone(builder *b, const litryn_typography_fragmen
     return end_paragraph(b);
 }
 
+/* A builder's one paragraph, made alone (paragraph_alone, generated_alone), as *out: NULL when it
+ * made none or was refused. */
+static litryn_result alone_made(builder *b, litryn_result status,
+                                const litryn_typography_result *typography,
+                                litryn_text_itemization **out)
+{
+    litryn_vector_destroy(&b->log);
+    litryn_vector_destroy(&b->ends);
+    litryn_vector_destroy(&b->generated);
+    if (b->paragraph_defaults)
+    {
+        litryn_typography_paragraph_release(typography, b->paragraph_defaults);
+    }
+    const bool made = status == LITRYN_OK && b->report.outcome == LITRYN_TEXT_ITEMIZED &&
+                      b->result->paragraphs.length == 1 && b->result->chunks.length == 1;
+    if (!made)
+    {
+        litryn_text_itemization_destroy(b->result);
+        *out = NULL;
+        return status;
+    }
+    *out = b->result;
+    return LITRYN_OK;
+}
+
 litryn_result
 litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_result *typography,
                            const litryn_source *source, const litryn_typography_fragment *fragments,
@@ -3120,23 +3151,41 @@ litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_r
     {
         status = paragraph_alone(&b, fragments, ends, count, generated);
     }
-    litryn_vector_destroy(&b.log);
-    litryn_vector_destroy(&b.ends);
-    litryn_vector_destroy(&b.generated);
-    if (b.paragraph_defaults)
+    return alone_made(&b, status, typography, out);
+}
+
+litryn_result litryn_text_flow_generated_alone(
+    litryn_allocator allocator, const litryn_typography_result *typography,
+    const litryn_source *source, size_t context, const litryn_typography_fragment *fragment,
+    const unsigned char *line, size_t length, size_t title, const unsigned char *after,
+    size_t after_length, litryn_allocator chunks, litryn_flow_budget *budget,
+    litryn_text_itemization **out)
+{
+    builder b = {.source = source, .budget = budget};
+    litryn_result status = litryn_text_flow_init(&b, allocator, typography);
+    if (status == LITRYN_OK)
     {
-        litryn_typography_paragraph_release(typography, b.paragraph_defaults);
+        b.result->chunk_allocator = chunks;
+        /* Begun in its context's scope, as after the paragraph before it in that scope. */
+        const litryn_typography_context *in =
+            litryn_typography_context_at(typography, fragment->context);
+        if (!in)
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            in_scope(&b, in);
+            b.flow_context = context;
+        }
     }
-    const bool made = status == LITRYN_OK && b.report.outcome == LITRYN_TEXT_ITEMIZED &&
-                      b.result->paragraphs.length == 1 && b.result->chunks.length == 1;
-    if (!made)
+    if (status == LITRYN_OK)
     {
-        litryn_text_itemization_destroy(b.result);
-        *out = NULL;
-        return status;
+        status = after ? litryn_text_flow_generated_tabbed(&b, fragment, line, length, title, after,
+                                                           after_length)
+                       : litryn_text_flow_generated_paragraph(&b, fragment, line, length, title);
     }
-    *out = b.result;
-    return LITRYN_OK;
+    return alone_made(&b, status, typography, out);
 }
 
 static bool same_rational(litryn_quantity_rational a, litryn_quantity_rational b)

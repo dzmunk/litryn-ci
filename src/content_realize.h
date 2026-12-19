@@ -25,12 +25,25 @@ typedef struct litryn_content_document_context
     /* Optional evaluated index replacing the graph's source-derived one: what reached calls
      * produced, with its numbers. Borrowed during operation; never edit authority. */
     const litryn_semantic_index *semantics;
+    /* Optional, with no evaluated index: what readers read of the graph's index at revision
+     * `semantic_revision` (litryn_semantic_index_reading), the `semantic_reading_length` bytes
+     * `semantic_reading`, against which a realization driven from that revision states what
+     * changed (litryn_semantic_changes_state). */
+    const unsigned char *semantic_reading;
+    size_t semantic_reading_length;
+    litryn_u64 semantic_revision;
     /* Optional, entries of that index (else the graph's): where its headings were set, for the
      * running heads of repeated text. NULL where layout has not placed the text owners. */
     const litryn_semantic_placements *placements;
     /* Optional: the pages page references read, where the last settle pass set their targets,
      * and where what they read is recorded (LANGUAGE §12). NULL: every one is assumed. */
     const litryn_semantic_pages *pages;
+    /* With `pages_stated`: the entries (`#e<entry>`, ascending, each once) whose page in `pages`
+     * differs from where the publication the edit is stated since (litryn_document_change.since)
+     * set them; every other entry's page is as it was. */
+    const size_t *pages_changed;
+    size_t pages_changed_count;
+    bool pages_stated;
     /* Optional: what Lua in text made, which every graph composing this document draws
      * (litryn_document_semantics_pictures). Borrowed during operation. */
     const litryn_publishing_pictures *pictures;
@@ -216,6 +229,14 @@ typedef struct litryn_content_drive_request
     /* The numbers the story's generated texts read now: its document's evaluated index, or its
      * graph's. */
     const litryn_semantic_index *semantics;
+    /* Optional: what changed in it since the last realization's revision (litryn_semantic_changes,
+     * stated since that revision): only the numbers it names are read again; NULL, every one. */
+    const litryn_semantic_changes *changes;
+    /* With `pages_stated` (and `changes`): the entries whose pages changed since then
+     * (litryn_content_document_context.pages_changed); else every page a chunk reads is read. */
+    const size_t *pages_changed;
+    size_t pages_changed_count;
+    bool pages_stated;
     /* The story's text, the node of the last realization's first occurrence, which `splices`
      * changed (in order and apart, `splice_count` of them, at most LITRYN_CONTENT_SPLICES): the
      * replaced items held the nodes `replaced` names (1 + each handle, in the last realization's

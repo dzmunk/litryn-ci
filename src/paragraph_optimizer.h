@@ -2,6 +2,7 @@
 #define LITRYN_PARAGRAPH_OPTIMIZER_H
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
+#include "record_ids.h"
 #include "shaped_fragment.h"
 #include "stage_work.h"
 #include "tracking.h"
@@ -713,6 +714,10 @@ typedef struct litryn_paragraph_optimizer_request
     const litryn_typesetting_report *shaped;
     const unsigned char *reuse_identity;
     size_t reuse_identity_length;
+    /* Optional, borrowed for the call: the session's record ids, from which each paragraph
+     * composed takes the making its new lines' origins name (litryn_paragraph_optimizer_line
+     * .origin). NULL: no line has an origin. */
+    litryn_record_ids *ids;
     /* Synchronous observation only: 0 collect, 1 key, 2 search, 3 replay,
      * 4 finished. Never mutate/reenter a borrowed owner. No core clock. */
     void (*observe_work)(void *, unsigned, size_t);
@@ -875,6 +880,11 @@ typedef struct litryn_paragraph_optimizer_line
     litryn_layout_unit fitting_target, optical_left, optical_right;
     bool optically_fitted, optical_justify;
     litryn_paragraph_flow_line flow; /* All zero when request.flow is NULL. */
+    /* Where the line came from (litryn_line_origin; zero making without request.ids): a line the
+     * composition keeps as a composition with request.ids made it, its text and breaks unchanged
+     * and only moved, keeps its origin; every other line of a paragraph composed takes the
+     * paragraph's new making (PARAGRAPH_OPTIMIZATION "Kept lines"). */
+    litryn_line_origin origin;
 } litryn_paragraph_optimizer_line;
 
 /* Selected fixed-line expansion facts; prior line.residual remains the

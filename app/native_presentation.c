@@ -3367,6 +3367,7 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     cold.capture_limits = NULL;
     cold.serialization = NULL;
     cold.work = NULL;
+    cold.ids = NULL;
     cold.hold_lines = false;
     cold.on_layout = NULL;
     cold.on_layout_user = NULL;
@@ -4709,6 +4710,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                             ? litryn_render_frame_display(policy->previous->frame)
                             : NULL,
             .records = policy->records_allocator,
+            .ids = policy->ids,
             .placements =
                 policy->publishing && frame_placements.element_size ? &frame_placements : NULL,
             .limits = limits.display};
@@ -4777,6 +4779,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             cold.previous = NULL;
             cold.reuse = NULL;
             cold.keep_continuation = false;
+            cold.ids = NULL;
             cold.local_edit = false;
             cold.hold = false;
             cold.records = (litryn_allocator){0};

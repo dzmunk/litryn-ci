@@ -3,6 +3,7 @@
 #include "native_policy.h"
 #include "platform.h"
 #include "preview_policy.h"
+#include <stdlib.h>
 #include <string.h>
 
 litryn_evaluated_limits litryn_publication_projection_limits(void)
@@ -239,6 +240,7 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
         .exact_source_count = q->exact_source_count,
         .paragraph_edits_full = q->paragraph_edits_full,
         .work = q->work,
+        .ids = q->ids,
         .authored_lineage = q->authored_lineage,
         .change = q->change,
         .faces_kept = q->faces_kept};
@@ -386,6 +388,7 @@ produce_with(litryn_allocator allocator, const litryn_publication_compile_reques
         .stop_passes = q->stop_passes,
         .paragraph_edits_full = q->paragraph_edits_full,
         .work = q->work,
+        .ids = q->ids,
         .effects = {.cache = q->stores.reuse ? q->effects : NULL,
                     .verify = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY},
         .authored_lineage = q->authored_lineage,
@@ -1132,12 +1135,7 @@ static void unlabelled(const litryn_semantic_page *reads, size_t count,
 {
     for (size_t k = 0; k < count; ++k)
     {
-        bool set = false;
-        for (size_t i = 0; i < table->count && !set; ++i)
-        {
-            set = !strcmp(table->items[i].label, reads[k].label);
-        }
-        if (reads[k].page[0] || !set)
+        if (reads[k].page[0] || !litryn_semantic_page_find(table, reads[k].label))
         {
             continue;
         }
@@ -1263,6 +1261,114 @@ static litryn_result first_pages_check(litryn_allocator allocator,
     return r;
 }
 
+/* Keeps a table as `out`, its own copies; none when there is no room. */
+static void settled_keep(litryn_allocator allocator, const litryn_semantic_pages *pages,
+                         litryn_publication_first_pages *out)
+{
+    litryn_publication_first_pages_release(out);
+    litryn_held_text_init(&out->names, allocator);
+    litryn_result r = litryn_vector_init(&out->pages, allocator, sizeof(litryn_semantic_page),
+                                         _Alignof(litryn_semantic_page));
+    r = r == LITRYN_OK ? litryn_vector_init(&out->measures, allocator, sizeof(litryn_layout_unit),
+                                            _Alignof(litryn_layout_unit))
+                       : r;
+    r = r == LITRYN_OK ? litryn_vector_reserve_exact(&out->pages, pages->count) : r;
+    for (size_t i = 0; r == LITRYN_OK && i < pages->count; ++i)
+    {
+        litryn_semantic_page page = {0};
+        r = litryn_held_text_copy(&out->names, pages->items[i].label, &page.label);
+        r = r == LITRYN_OK ? litryn_held_text_copy(&out->names, pages->items[i].page, &page.page)
+                           : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&out->pages, &page, 1) : r;
+    }
+    out->known = r == LITRYN_OK;
+    if (!out->known)
+    {
+        litryn_publication_first_pages_release(out);
+    }
+}
+
+/* The entry a table's key names (`#e<entry>`), else SIZE_MAX. */
+static size_t entry_key(const char *label)
+{
+    if (label[0] != '#' || label[1] != 'e' || label[2] < '0' || label[2] > '9')
+    {
+        return SIZE_MAX;
+    }
+    size_t e = 0;
+    for (const char *c = label + 2; *c; ++c)
+    {
+        if (*c < '0' || *c > '9' || e > (SIZE_MAX - 9) / 10)
+        {
+            return SIZE_MAX;
+        }
+        e = e * 10 + (size_t)(*c - '0');
+    }
+    return e;
+}
+
+static int by_size(const void *a, const void *b)
+{
+    const size_t x = *(const size_t *)a;
+    const size_t y = *(const size_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* States in `document` which entries' pages `pages` sets elsewhere than the settled table of the
+ * publication the edit is stated since: one merge of the two tables, both by label. Nothing is
+ * stated without a placed table or a settled one, or with no room. */
+static void pages_state(const litryn_publication_compile_request *q,
+                        const litryn_semantic_pages *pages, litryn_vector *changed,
+                        litryn_document_request *document)
+{
+    document->document.pages_stated = false;
+    document->document.pages_changed = NULL;
+    document->document.pages_changed_count = 0;
+    const litryn_publication_first_pages *was = q->settled_pages;
+    if (!was || !was->known || !q->change.stated || !pages->placed)
+    {
+        return;
+    }
+    litryn_vector_clear(changed);
+    const litryn_semantic_page *a = pages->items;
+    const litryn_semantic_page *b = was->pages.data;
+    const size_t n = pages->count;
+    const size_t m = was->pages.length;
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0, j = 0; r == LITRYN_OK && (i < n || j < m);)
+    {
+        const int order = i == n ? 1 : j == m ? -1 : strcmp(a[i].label, b[j].label);
+        const char *label = order <= 0 ? a[i].label : b[j].label;
+        const bool differs = order || strcmp(a[i].page, b[j].page);
+        const size_t e = differs ? entry_key(label) : SIZE_MAX;
+        r = e != SIZE_MAX ? litryn_vector_append(changed, &e, 1) : r;
+        i += order <= 0;
+        j += order >= 0;
+    }
+    if (r != LITRYN_OK)
+    {
+        return;
+    }
+    /* By entry, each once: the tables order their keys as text. */
+    size_t *e = changed->data;
+    if (changed->length > 1)
+    {
+        qsort(e, changed->length, sizeof(*e), by_size);
+    }
+    size_t kept = 0;
+    for (size_t k = 0; k < changed->length; ++k)
+    {
+        if (!kept || e[kept - 1] != e[k])
+        {
+            e[kept++] = e[k];
+        }
+    }
+    changed->length = kept;
+    document->document.pages_stated = true;
+    document->document.pages_changed = changed->data;
+    document->document.pages_changed_count = kept;
+}
+
 /* Page references settle (LANGUAGE §12): the first composition reads the fixed assumption,
  * never an earlier publication's values, so the result is a function of the source alone; each
  * next one reads where the last set every target, until all read what they were set with. Text
@@ -1305,6 +1411,10 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
      * first pass sets. */
     const litryn_publication_first_pages *holding = NULL;
     litryn_publication_first_pages first_pages = {0};
+    litryn_publication_first_pages settled = {0};
+    /* The entries whose pages each pass states changed (pages_state). */
+    litryn_vector changed;
+    litryn_vector_init(&changed, allocator, sizeof(size_t), _Alignof(size_t));
     litryn_story_store_mark *mark = NULL;
     stopped.first_pages = NULL;
     if (q->first_pages && q->first_pages->known && q->change.stated && q->change.splice_count &&
@@ -1317,6 +1427,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     }
     for (unsigned pass = holding ? 2 : 1;; ++pass)
     {
+        pages_state(q, &pages, &changed, &stopped.document);
         r = compile_once(allocator, &stopped, &pages, out, report);
         /* A story stopped at fewer pages than another's sources asked for (PUBLISHING "Pending
          * pages") composes again with that stop, the stories that hold it kept; past a few such
@@ -1401,6 +1512,8 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         if (first == SIZE_MAX)
         {
             unlabelled(reads, count, &set, report);
+            /* Not keeping them only loses the next compile's statement of pages. */
+            settled_keep(allocator, &set, &settled);
             break;
         }
         if (pass == LITRYN_SEMANTIC_PAGE_PASSES)
@@ -1430,6 +1543,12 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     }
     report->first_pages = first_pages;
     report->first_pages_held = r == LITRYN_OK && holding;
+    report->settled_pages = settled;
+    if (r != LITRYN_OK)
+    {
+        litryn_publication_first_pages_release(&report->settled_pages);
+    }
+    litryn_vector_destroy(&changed);
     litryn_vector_destroy(&tables[0]);
     litryn_vector_destroy(&tables[1]);
     litryn_held_text_destroy(&keys[0]);
@@ -1561,6 +1680,7 @@ void litryn_publication_compile_report_release(litryn_publication_compile_report
         litryn_native_publication_report_release(&report->produced);
         litryn_publication_pictures_release(&report->pictures);
         litryn_publication_first_pages_release(&report->first_pages);
+        litryn_publication_first_pages_release(&report->settled_pages);
         litryn_held_text_destroy(&report->text);
         report->dependency = (litryn_publishing_dependency){0};
     }

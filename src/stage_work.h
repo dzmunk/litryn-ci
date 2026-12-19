@@ -43,6 +43,11 @@ typedef enum litryn_stage
 typedef struct litryn_stage_work
 {
     litryn_stage_count stage[LITRYN_STAGES];
+    /* Glyph geometry's runs made (litryn_glyph_geometry_work.runs_made), its walks of its runs
+     * whose change was found over every line because the one found near the edit did not stand
+     * (runs_rederived), and those made whole because neither stood, a defect (runs_redone):
+     * always zero. */
+    size_t runs_made, runs_rederived, runs_redone;
 } litryn_stage_work;
 
 static inline size_t litryn_stage_sum(size_t a, size_t b)
@@ -66,5 +71,8 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     {
         litryn_stage_count_add(&to->stage[i], &from->stage[i]);
     }
+    to->runs_made = litryn_stage_sum(to->runs_made, from->runs_made);
+    to->runs_rederived = litryn_stage_sum(to->runs_rederived, from->runs_rederived);
+    to->runs_redone = litryn_stage_sum(to->runs_redone, from->runs_redone);
 }
 #endif

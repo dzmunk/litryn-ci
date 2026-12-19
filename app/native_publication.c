@@ -580,20 +580,44 @@ litryn_result litryn_native_publication_verify_kept(litryn_allocator a,
     cold.text.previous = NULL;
     cold.change = (litryn_document_change){0};
     cold.last = NULL;
-    /* The same table, but what it reads is the story's evaluation's to record, once. */
+    /* The same table, what it reads recorded apart: a driven realization records its chunks'
+     * page reads as the full one does, in its order. */
     litryn_semantic_pages quiet = {0};
+    const litryn_vector *recorded = cold.document.pages ? cold.document.pages->reads : NULL;
+    litryn_vector reads;
+    litryn_held_text names;
+    litryn_held_text_init(&names, a);
+    litryn_result r =
+        litryn_vector_init(&reads, a, sizeof(litryn_semantic_page), _Alignof(litryn_semantic_page));
     if (cold.document.pages)
     {
         quiet = *cold.document.pages;
-        quiet.reads = NULL;
+        quiet.reads = recorded ? &reads : NULL;
+        quiet.names = recorded ? &names : NULL;
         cold.document.pages = &quiet;
     }
     litryn_document_report fresh = {0};
-    litryn_result r = litryn_document_evaluate(a, &cold, &fresh);
+    r = r == LITRYN_OK ? litryn_document_evaluate(a, &cold, &fresh) : r;
     if (r == LITRYN_OK)
     {
         r = litryn_native_document_refusal(&fresh);
     }
+    if (r == LITRYN_OK && recorded && driven)
+    {
+        const litryn_semantic_page *x = recorded->data;
+        const litryn_semantic_page *y = reads.data;
+        bool same = recorded->length == reads.length;
+        for (size_t k = 0; same && k < reads.length; ++k)
+        {
+            same = !strcmp(x[k].label, y[k].label) && !strcmp(x[k].page, y[k].page) &&
+                   x[k].origin.source_entry == y[k].origin.source_entry &&
+                   x[k].origin.start == y[k].origin.start &&
+                   x[k].origin.length == y[k].origin.length;
+        }
+        r = same ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector_destroy(&reads);
+    litryn_held_text_destroy(&names);
     if (r == LITRYN_OK &&
         !litryn_text_itemization_equal(
             litryn_content_realization_items(litryn_document_realization(document->result)),
@@ -1648,6 +1672,7 @@ static litryn_result produce(litryn_native_publication *p,
                 .capture_limits = &report->capture_remaining,
                 .reference_search = q->reference_search,
                 .work = q->work,
+                .ids = q->ids,
                 .previous = previous,
                 .records_allocator = made ? store->allocator : p->allocator,
                 .authored_lineage = q->authored_lineage,
@@ -2022,27 +2047,23 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
                 continue; /* Overset: set on no page. */
             }
             const size_t page = graph->frames[litryn_text_display_line_frame(&display, line)].page;
-            const litryn_semantic_page *seen = out->data;
-            bool known = page >= graph->page_count;
-            for (size_t j = 0; j < out->length && !known; ++j)
+            if (page < graph->page_count)
             {
-                known = !strcmp(seen[j].label, labels[k].label);
+                /* A label set twice reads its first row (litryn_semantic_pages_order). */
+                TRY(table_set(out, names, labels[k].label, graph->pages[page].label));
             }
-            if (known)
-            {
-                continue;
-            }
-            TRY(table_set(out, names, labels[k].label, graph->pages[page].label));
         }
     }
     /* Every placed heading's, table's and figure's page, by its entry in the index its text read
      * (`#e<entry>`): what contents page numbers read. */
     const litryn_semantic_entry *entries = index ? index->entries.data : NULL;
+    size_t cursor[3] = {0}; /* Where each kind's search of a story's placed ones goes on. */
     for (size_t e = 0, first = 0; entries && e < index->entries.length; ++e)
     {
         if (!e || entries[e - 1].story != entries[e].story)
         {
             first = e;
+            cursor[0] = cursor[1] = cursor[2] = 0;
         }
         const size_t story = entries[e].story;
         const bool table = entries[e].kind == LITRYN_SEMANTIC_TABLE;
@@ -2057,15 +2078,24 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
                                       : figure ? &owner->placed_figures
                                                : &owner->headings;
         const litryn_native_heading *headings = placed->data;
-        size_t at = 0;
-        while (at < placed->length && headings[at].rank != e - first)
+        /* Placed in their entries' order, each found where the last one's search stopped: one
+         * pass over them for the story, from the start again only past the end. */
+        size_t *from = &cursor[table ? 1 : figure ? 2 : 0];
+        size_t at = placed->length;
+        for (size_t n = 0; n < placed->length; ++n)
         {
-            ++at;
+            const size_t i = (*from + n) % placed->length;
+            if (headings[i].rank == e - first)
+            {
+                at = i;
+                break;
+            }
         }
         if (at == placed->length || headings[at].line == SIZE_MAX)
         {
             continue;
         }
+        *from = at + 1;
         litryn_text_display_view display;
         TRY(litryn_text_display_get(litryn_render_frame_display(owner->frame), &display));
         const size_t line = headings[at].line;
@@ -2088,12 +2118,8 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
     for (size_t k = 0; publishing && k < p->page_reads.length; ++k)
     {
         const char *id = reads[k].label;
-        const litryn_semantic_page *seen = out->data;
-        bool known = id[0] == '#' || id[0] == '@';
-        for (size_t j = 0; j < out->length && !known; ++j)
-        {
-            known = !strcmp(seen[j].label, id);
-        }
+        /* A field's key is set below; an id set above reads that row first. */
+        const bool known = id[0] == '#' || id[0] == '@';
         size_t row = 0;
         const litryn_publishing_element kind =
             known ? LITRYN_PUBLISHING_ELEMENT_NONE
@@ -2153,6 +2179,10 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         TRY(table_set(out, names, LITRYN_SEMANTIC_PAGE_COUNT,
                       graph->pages[graph->page_count - 1].label));
     }
+    /* By label, each once, its first row kept: every reader finds a row in logarithmic time. */
+    size_t kept = 0;
+    litryn_semantic_pages_order(out->data, out->length, &kept);
+    out->length = kept;
     return LITRYN_OK;
 }
 
@@ -2209,7 +2239,8 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
             .direct_story = true,
             .reuse = reuse,
             .capture_limits = &q->capture,
-            .work = q->work};
+            .work = q->work,
+            .ids = q->ids};
         r = litryn_native_presentation_capture(
             p->allocator, document.result, request.document.source, q->syntax,
             request.document.authored, q->publication, &policy, q->projection, &child, &native);

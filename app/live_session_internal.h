@@ -213,6 +213,16 @@ struct litryn_live_session
      * (litryn_publication_compile_request.first_pages). */
     litryn_publication_first_pages first_pages;
     litryn_u64 first_pages_revision;
+    /* What readers read of the semantic index of the last publication made, at revision
+     * semantic_revision (zero: none), against which the next compile states what changed
+     * (litryn_semantic_index_reading). */
+    litryn_vector semantic_reading;
+    litryn_u64 semantic_revision;
+    /* The pages every target was set on when the last publication made settled, at revision
+     * settled_pages_revision (zero: none), against which the next compile states which entries'
+     * pages changed (litryn_publication_compile_request.settled_pages). */
+    litryn_publication_first_pages settled_pages;
+    litryn_u64 settled_pages_revision;
     litryn_effect_cache *effects; /* Kept shadows and glows; created with plan reuse. */
 #endif
 #if LITRYN_NATIVE_RASTER
@@ -246,6 +256,10 @@ struct litryn_live_session
     faces_held faces;
     questions_held questions;
     bool faces_kept; /* The last selection took the fallback's marks without the scan. */
+    /* Where the records its publications make take their ids (record_ids.h): one counter for the
+     * session, so a record kept by a later publication keeps its id and one made again never
+     * takes an id given before. */
+    litryn_record_ids record_ids;
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
     litryn_u64 font_identities;

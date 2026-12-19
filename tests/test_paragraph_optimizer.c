@@ -6425,6 +6425,274 @@ static bool resumed_search(void)
     return true;
 }
 
+/* Whether every stretch of one making's consecutive lines in v is whole runs of it. */
+static bool whole_runs(const litryn_paragraph_optimizer_view *v)
+{
+    for (size_t i = 0; i < v->line_count;)
+    {
+        const litryn_line_origin o = v->lines[i].origin;
+        size_t end = i + 1;
+        while (end < v->line_count && v->lines[end].origin.making == o.making &&
+               v->lines[end].origin.index == o.index + (end - i))
+            ++end;
+        litryn_u32 first = 0, run_end = 0;
+        CHECK(o.making && o.index < o.lines);
+        litryn_line_origin_run(o.lines, o.index, &first, &run_end);
+        CHECK(first == o.index);
+        litryn_line_origin_run(o.lines, o.index + (litryn_u32)(end - i - 1), &first, &run_end);
+        CHECK(run_end == o.index + (litryn_u32)(end - i));
+        i = end;
+    }
+    return true;
+}
+
+/* A paragraph composed again after an edit keeps the origins of the lines its resumed search takes
+ * from its last selection before the edit and after it converges (PARAGRAPH_OPTIMIZATION "Kept
+ * lines"): each such line is the one of that origin, moved; the rest take one new making, widened
+ * to whole runs of the old makings, so a letter makes at most the edited lines and two runs of
+ * LITRYN_RUN_LINES again; with reuse_verify each kept line is compared with the one it keeps. */
+static bool kept_line_origins(void)
+{
+    static const char *const words[] = {"harbour",        "nets",  "at", "quiet",
+                                        "responsibility", "gulls", "a",  "interpretation",
+                                        "boats",          "early"};
+
+    enum
+    {
+        WORDS = 900,
+        ROOM = 10000
+    };
+
+    char *text = malloc(ROOM);
+    char *next = malloc(ROOM);
+    CHECK(text && next);
+    size_t n = 0;
+    for (size_t i = 0; i < WORDS; ++i)
+        n +=
+            (size_t)snprintf(text + n, ROOM - n, "%s%s", i ? " " : "", words[(i * 7 + i / 3) % 10]);
+    litryn_paragraph_reuse *reuse;
+    CHECK(litryn_paragraph_reuse_create_bounded(litryn_allocator_system(), SIZE_MAX, SIZE_MAX,
+                                                &reuse) == LITRYN_OK);
+    const unsigned char identity[] = {7};
+    litryn_record_ids ids = {0};
+
+    static const struct
+    {
+        size_t at_percent, deleted;
+        const char *inserted;
+    } edits[] = {{0, 0, ""},  {50, 0, "x"}, {50, 0, "y"},    {20, 0, "z"},
+                 {80, 6, ""}, {35, 0, "q"}, {60, 0, " new"}, {5, 0, "s"}};
+
+    litryn_paragraph_optimizer_line *was = NULL;
+    size_t was_count = 0;
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        const size_t length = strlen(text);
+        const size_t at = length * edits[e].at_percent / 100;
+        memcpy(next, text, at);
+        strcpy(next + at, edits[e].inserted);
+        strcat(next, text + at + edits[e].deleted);
+        memcpy(text, next, strlen(next) + 1);
+        setup s = {0};
+        backend b = {0};
+        language l = {0};
+        spacing p = {.stretch = 15, .shrink = 10};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&s, &l, &h));
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 60);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        litryn_paragraph_optimizer_report cold;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &cold) == LITRYN_OK &&
+              cold.result);
+        litryn_paragraph_optimizer_view expected;
+        CHECK(litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK &&
+              expected.line_count > 4 * LITRYN_RUN_LINES);
+        /* Without ids no line has an origin. */
+        for (size_t i = 0; i < expected.line_count; ++i)
+            CHECK(!expected.lines[i].origin.making);
+        q.reuse = reuse;
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        q.reuse_verify = true;
+        q.ids = &ids;
+        const litryn_u64 before = ids.next;
+        litryn_paragraph_optimizer_report r;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
+                  LITRYN_OK &&
+              r.result);
+        litryn_paragraph_optimizer_view v;
+        CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+        CHECK(value_fingerprint(&v) == value_fingerprint(&expected));
+        CHECK(whole_runs(&v));
+        size_t made = 0;
+        for (size_t i = 0; i < v.line_count; ++i)
+        {
+            const litryn_line_origin *x = &v.lines[i].origin;
+            if (x->making > before)
+            {
+                CHECK(x->making == before + 1 && x->index == made++);
+                continue;
+            }
+            /* A kept line is the one of its origin, moved. */
+            size_t j = 0;
+            while (j < was_count &&
+                   (was[j].origin.making != x->making || was[j].origin.index != x->index))
+                ++j;
+            CHECK(j < was_count && was[j].origin.lines == x->lines);
+            const litryn_line_plan_line *a = &v.lines[i].selected;
+            const litryn_line_plan_line *z = &was[j].selected;
+            CHECK(a->consumed_boundary - a->logical_start ==
+                      z->consumed_boundary - z->logical_start &&
+                  v.lines[i].natural_advance == was[j].natural_advance &&
+                  v.lines[i].badness == was[j].badness);
+        }
+        /* A number for each run of the new lines. */
+        CHECK(ids.next - before == (made + LITRYN_RUN_LINES - 1) / LITRYN_RUN_LINES);
+        /* Each composed line names its selected line's origin. */
+        litryn_line_compose_view composed;
+        CHECK(litryn_line_compose_get(v.composition, &composed) == LITRYN_OK &&
+              composed.line_count == v.line_count);
+        for (size_t i = 0; i < v.line_count; ++i)
+            CHECK(litryn_line_origin_equal(litryn_line_compose_line_at(&composed, i).origin,
+                                           v.lines[i].origin));
+        /* A line made again only because its run was partly kept is known as the line it was. */
+        for (size_t i = 0; i < v.line_count; ++i)
+        {
+            const litryn_line_origin *x = &v.lines[i].origin;
+            if (!x->kept_making)
+                continue;
+            size_t j = 0;
+            while (j < was_count &&
+                   (was[j].origin.making != x->kept_making || was[j].origin.index != x->kept_index))
+                ++j;
+            CHECK(j < was_count && was[j].origin.lines == x->kept_lines &&
+                  v.lines[i].natural_advance == was[j].natural_advance);
+        }
+        if (e == 0)
+            CHECK(made == v.line_count);
+        else
+        {
+            /* The edited lines and at most a run on either side of them. */
+            CHECK(made > 0 && made <= 2 * LITRYN_RUN_LINES + 8);
+            /* Lines before the edit's run and after its convergence's are kept. */
+            CHECK((edits[e].at_percent < 10 || v.lines[0].origin.making <= before) &&
+                  v.lines[v.line_count - 1].origin.making <= before);
+        }
+        free(was);
+        was = malloc(v.line_count * sizeof(*was));
+        CHECK(was);
+        memcpy(was, v.lines, v.line_count * sizeof(*was));
+        was_count = v.line_count;
+        litryn_paragraph_optimizer_destroy(r.result);
+        litryn_paragraph_optimizer_destroy(cold.result);
+        litryn_hyphenation_destroy(h);
+        cleanup(&s);
+    }
+    free(was);
+    free(text);
+    free(next);
+    litryn_paragraph_reuse_destroy(reuse);
+    puts("PASS kept line origins after edits");
+    return true;
+}
+
+/* Runs stay large through churn: a thousand letters typed and deleted at random places in a long
+ * paragraph, each composed with reuse_verify, keep every stretch of one making's lines whole runs
+ * of it (each at least min(n, 32) of its n lines), the paragraph's lines in no more than
+ * ceil(lines / 32) runs, and each build making at most the edited lines and a run on either side.
+ */
+static bool origin_churn(void)
+{
+    static const char *const words[] = {"harbour", "nets", "at",    "quiet", "responsibility",
+                                        "gulls",   "a",    "boats", "early", "interpretation"};
+
+    enum
+    {
+        WORDS = 900,
+        ROOM = 12000,
+        EDITS = 1000
+    };
+
+    char *text = malloc(ROOM);
+    char *next = malloc(ROOM);
+    CHECK(text && next);
+    size_t n = 0;
+    for (size_t i = 0; i < WORDS; ++i)
+        n +=
+            (size_t)snprintf(text + n, ROOM - n, "%s%s", i ? " " : "", words[(i * 7 + i / 3) % 10]);
+    litryn_paragraph_reuse *reuse;
+    CHECK(litryn_paragraph_reuse_create_bounded(litryn_allocator_system(), SIZE_MAX, SIZE_MAX,
+                                                &reuse) == LITRYN_OK);
+    const unsigned char identity[] = {9};
+    litryn_record_ids ids = {0};
+    uint64_t seed = 0x9e3779b97f4a7c15u;
+    for (size_t e = 0; e <= EDITS; ++e)
+    {
+        const size_t length = strlen(text);
+        seed = seed * 6364136223846793005u + 1442695040888963407u;
+        const size_t at = e ? 1 + (size_t)(seed >> 33) % (length - 2) : 0;
+        /* Alternately a letter typed and one deleted, so the paragraph keeps its length. */
+        const bool typing = e % 2;
+        memcpy(next, text, at);
+        if (e && typing)
+        {
+            next[at] = 'q';
+            strcpy(next + at + 1, text + at);
+        }
+        else
+            strcpy(next + at, text + at + (e && text[at] != ' ' ? 1 : 0));
+        memcpy(text, next, strlen(next) + 1);
+        setup st = {0};
+        backend b = {0};
+        language l = {0};
+        spacing p = {.stretch = 15, .shrink = 10};
+        CHECK(prepare(&st, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&st, &l, &h));
+        litryn_paragraph_optimizer_request q = request(&st, h, &b, &p, 60);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        q.reuse = reuse;
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        q.reuse_verify = true;
+        q.ids = &ids;
+        const litryn_u64 before = ids.next;
+        litryn_paragraph_optimizer_report r;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
+                  LITRYN_OK &&
+              r.result);
+        litryn_paragraph_optimizer_view v;
+        CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK && v.line_count > 128);
+        CHECK(whole_runs(&v));
+        size_t runs = 0;
+        size_t made = 0;
+        for (size_t i = 0; i < v.line_count; ++i)
+        {
+            const litryn_u64 id = litryn_line_origin_run_id(v.lines[i].origin);
+            runs += !i || id != litryn_line_origin_run_id(v.lines[i - 1].origin);
+            made += v.lines[i].origin.making > before;
+        }
+        CHECK(runs <= (v.line_count + 31) / 32);
+        CHECK(!e || made <= 2 * LITRYN_RUN_LINES + 8);
+        litryn_paragraph_optimizer_destroy(r.result);
+        litryn_hyphenation_destroy(h);
+        cleanup(&st);
+    }
+    free(text);
+    free(next);
+    litryn_paragraph_reuse_destroy(reuse);
+    puts("PASS origin runs stay whole and large through a thousand edits");
+    return true;
+}
+
 /* A long word's hyphenation points: before each of its letters a, d, g and so on (as a pattern
  * reads the letters about a point), two letters in from each end. */
 typedef struct long_word
@@ -6693,11 +6961,12 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && resumed_long_word() && measured_reuse_scope() &&
-           measured_refinement() && region_top_spacing() && first_line_indents() &&
-           explicit_region_transitions() && continuing_region_transitions() && region_search() &&
-           line_oriented_search() && paragraph_composers() && kept_regions() && column_balance() &&
-           split_lanes() && span_bands() && grid_lines() && footnote_areas() && footnote_balance();
+    return resumed_search() && kept_line_origins() && origin_churn() && resumed_long_word() &&
+           measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
+           first_line_indents() && explicit_region_transitions() &&
+           continuing_region_transitions() && region_search() && line_oriented_search() &&
+           paragraph_composers() && kept_regions() && column_balance() && split_lanes() &&
+           span_bands() && grid_lines() && footnote_areas() && footnote_balance();
 }
 
 #ifdef LITRYN_TEST_HARFBUZZ
@@ -7347,6 +7616,8 @@ static bool optimizer_suite(shard_selection *selection)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--kept-line-origins"))
+        return kept_line_origins() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--capacity-exchange"))
         return capacity_exchange() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--capacity-desired"))

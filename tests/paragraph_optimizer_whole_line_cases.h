@@ -1006,7 +1006,14 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
     CHECK(litryn_glyph_geometry_get(glyphr.result, &gv) == LITRYN_OK);
     CHECK(gv.glyph_count <= sizeof out->glyphs / sizeof *out->glyphs);
     out->glyph_count = gv.glyph_count;
-    memcpy(out->glyphs, gv.glyphs, gv.glyph_count * sizeof *gv.glyphs);
+    for (size_t li = 0, k = 0; li < gv.line_count; ++li)
+    {
+        for (size_t g = 0; g < gv.lines[li].glyph_count; ++g)
+        {
+            out->glyphs[k++] =
+                litryn_glyph_geometry_glyph_at(&gv, li, gv.lines[li].first_glyph + g);
+        }
+    }
     litryn_glyph_geometry_destroy(glyphr.result);
     litryn_pagination_destroy(pager.result);
     litryn_block_layout_destroy(br.result);

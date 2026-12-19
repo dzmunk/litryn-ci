@@ -224,4 +224,14 @@ litryn_text_flow_paragraph(litryn_allocator allocator, const litryn_typography_r
                            const bool *ends, size_t count, const unsigned char *generated,
                            litryn_text_locate_fn locate, void *locate_user, litryn_allocator chunks,
                            litryn_flow_budget *budget, litryn_text_itemization **out);
+/* A generated paragraph made alone, as a flow in context `context` makes it after another
+ * paragraph in the paragraph scope of `fragment`'s context (litryn_text_flow_generated_paragraph,
+ * or with `after` litryn_text_flow_generated_tabbed): an itemization of that one paragraph and its
+ * chunk, as litryn_text_flow_paragraph gives one. NULL when refused. */
+litryn_result litryn_text_flow_generated_alone(
+    litryn_allocator allocator, const litryn_typography_result *typography,
+    const litryn_source *source, size_t context, const litryn_typography_fragment *fragment,
+    const unsigned char *line, size_t length, size_t title, const unsigned char *after,
+    size_t after_length, litryn_allocator chunks, litryn_flow_budget *budget,
+    litryn_text_itemization **out);
 #endif

@@ -1968,6 +1968,53 @@ hyphenation against 6.8 s without (+27%; instructions +41%), at the same peak of
 million allocations against 0.23 million; 70 paragraphs in 0.53 s against 0.37 s, in 71,800
 allocations against 13,200.
 
+## Kept lines
+
+A line a paragraph's search sets again unchanged keeps where it came from, so the records later
+stages made from it may be kept with it ([PUBLISHING](PUBLISHING.md#line-origins)). Each line of
+a result names its origin (`litryn_paragraph_optimizer_line.origin`): the paragraph's composition
+that made it, a number from the request's `ids`, and its place among that composition's lines. A
+kept search remembers which of its states it selected. After a resumed search selects, a line it
+selected keeps the origin of the line of the last generation's plan for the paragraph that the
+kept search selected there (`litryn_optimizer_resume_found`) when:
+
+- it runs between two candidates both before the one the search resumed from, or both from the
+  one past which every candidate and all its edges read is the kept one's moved
+  (`tail_candidate`), and the kept selection holds a line between those two (from the
+  paragraph's start where this one starts there). The line then has the same breaks and the text
+  between them is the same, moved, whether the search took its states or composed them again
+  after a replay parted; a line from before the edit to past it is never kept, though the state it
+  ends at may be taken;
+- the kept selection set the last generation's plan for the paragraph (the kept search is named
+  by that plan's identity, `litryn_optimizer_resume_name`: a search kept by an earlier build, of a
+  tolerance pass the last one did not need, finds nothing), its line is held in the plan at the
+  same place, and either both are the
+  paragraph's first line or neither, both its last line or neither (a last line is set unjustified),
+  with per-line measures at the same line;
+- it was set with every value the held line was set with: its breaks' lengths, measure,
+  fitness, badness, advances, stretch and shrink, fitting, expansion and tracking (not its
+  demerits, which read the line before it and set nothing).
+
+A replayed plan whose lines are the plan's it replayed (it keeps that plan's identity: equal inputs, breaks and measures) keeps their origins, compared line by line under `reuse_verify`. Its other lines, and the
+lines of the runs a kept stretch only partly covers, take one new origin for the paragraph
+(`litryn_optimizer_reuse_origins`). Under `reuse_verify` a line found kept but set otherwise
+refuses the build. Every other search, and a search of a paragraph whose kept search is
+another's (the store keeps one per tolerance pass), keeps no line's origin.
+
+An origin is all a kept line takes from the line it keeps. Every value of the line, its demerits
+included, is the one this composition set, so the result, the plan the store saves, the
+paragraph report and inspection read this composition's values, and the verify control compares
+them with a search from the paragraph's start as for any line. A line's demerits are the search's
+own: they read the line before it, and no record a later stage keeps by a line's origin reads them
+(line composition, justification, geometry and the display read none).
+
+Measured (19 December 2026, laptop, editor worker, one 3000-word justified, hyphenated Tinos
+paragraph of 213 lines between markers, one letter at each of 50 places through it in turn): a
+resumed search finds a median 212 lines kept, and the lines made again are a median 54 (one run);
+in 43 of the 49 letters one run, in two of them two or three. In four the paragraph took another
+family of breaks from its fourth line to its end, so no line past the fourth stands as it stood
+and none is found. Under the verify control every build compared equal.
+
 ## History-independent active frontier
 
 The uniform fast search can fold the active states at one finalized break when

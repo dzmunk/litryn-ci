@@ -7,6 +7,7 @@
 #include "page_box.h"
 #include "page_line_boxes.h"
 #include "page_view.h"
+#include "record_ids.h"
 #include "stage_work.h"
 #include "stop_table.h"
 
@@ -295,6 +296,9 @@ typedef struct litryn_text_display_request
     /* The paragraphs from this one on are the notes' bodies (LITRYN_PAGE_FLOW_NOTES), composed
      * after the text; zero when the text has none. */
     size_t note_paragraph;
+    /* Optional, borrowed: the session's record ids, which each line chunk built takes its id from
+     * (litryn_text_display_line_chunk). NULL: built chunks' ids are zero. */
+    litryn_record_ids *ids;
 } litryn_text_display_request;
 
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
@@ -357,21 +361,18 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
  * undecided is signed by sign_deferred as it is built). Before a capture with the signer. */
 litryn_result litryn_text_display_sign_built(litryn_text_display_signer *,
                                              const litryn_glyph_geometry_result *geometry);
-/* The geometry request's reuse_line, with the same signer: signing a page also signs each of its
- * lines; on a page that matched nothing, a line whose signature equals a line of the previous
- * display names it, and the display takes its clusters and glyphs, translated. */
-litryn_result litryn_text_display_sign_line(void *user, size_t line,
-                                            const litryn_glyph_geometry_line *,
-                                            size_t *previous_line,
-                                            const litryn_glyph_geometry_line **previous);
 
-/* One page's clusters, draws and their styles, kept in a page chunk (PUBLISHING
- * "Proportionate updates"): immutable once built, freed with its last reference. The records keep
- * their types, but in a chunk their numbers are relative to the page: a cluster's source_cluster,
- * line, first_glyph, first_mapping, text_start and logical_start, and a draw's source_glyph,
- * source_cluster, line, cluster and style; page is zero. The page's entry here holds the bases
- * that make them global (litryn_text_display_page_cluster and _draw). The page's styles are the
- * range of the display's style numbers its draws use, from first_style. */
+/* Records in chunks (PUBLISHING "Display runs"): immutable once built, freed with their last
+ * reference. A run chunk holds the clusters, draws and styles of the lines of one glyph run (or of
+ * a page taken from another display), its numbers relative to the chunk: a cluster's line,
+ * first_glyph and a draw's line and cluster the chunk's own (its lines' records in order), the
+ * source cluster and glyph, mapping, text and logical starts less the chunk's least ones, styles
+ * the chunk's, positions less its first line's origin; page is zero. A page's chunk is pieces of
+ * run chunks: each piece a range of one run chunk's lines, every number moved by its differences
+ * to be relative to the page, its positions by its placement (litryn_text_display_piece). The
+ * page's entry here holds the bases that make them global (litryn_text_display_page_cluster and
+ * _draw). The page's styles are the range of the display's style numbers its draws use, from
+ * first_style. */
 typedef struct litryn_text_display_chunk litryn_text_display_chunk;
 
 /* A cluster as a page chunk keeps it (litryn_text_display_unpack_cluster): its numbers relative to
@@ -426,23 +427,12 @@ static inline litryn_layout_unit litryn_text_display_wide40(signed char high, li
     return (litryn_layout_unit)high * INT64_C(4294967296) + (litryn_layout_unit)low;
 }
 
-/* A range of another page's chunk standing for records [first_cluster, + cluster_count) and
- * [first_draw, + draw_count) of a page whose lines moved (PUBLISHING
- * "Proportionate updates"): its records, each page-relative number moved by these differences
- * (modular) and its positions by x and y, are exactly what a chunk of this page's own would hold.
- */
-/* The least numbers of a run of records (litryn_text_display_page_records' bases): source cluster,
- * source glyph, mapping, text and logical start, and the first and last style of its draws when
- * drawn. known: read (litryn_text_display_view.line_least). */
-typedef struct litryn_text_display_line_least
-{
-    size_t source_cluster, source_glyph, mapping, text, logical, first_style, last_style;
-    bool drawn, known;
-} litryn_text_display_line_least;
-
+/* A range of a run chunk's lines standing for records [first_cluster, + cluster_count) and
+ * [first_draw, + draw_count) of a page: its records, each number moved by these differences
+ * (modular) and its positions by x and y, the page's records relative to its bases. */
 typedef struct litryn_text_display_piece
 {
-    const litryn_text_display_chunk *source; /* Whose records these are; NULL: the page's own. */
+    const litryn_text_display_chunk *source; /* The run chunk whose records these are. */
     const litryn_text_display_packed_cluster *clusters;
     const litryn_text_display_packed_draw *draws;
     size_t first_cluster, cluster_count, first_draw, draw_count;
@@ -450,6 +440,18 @@ typedef struct litryn_text_display_piece
     size_t text, logical;
     litryn_layout_unit x, y;
 } litryn_text_display_piece;
+
+/* A line of a run chunk: where its records stand among the chunk's, where its origin stood less the
+ * chunk's first line's (x along the line, y its baseline), the least source cluster and glyph,
+ * mapping, text and logical start of its records less the chunk's, and the chunk's styles its
+ * draws use, [first_style, last_style] (both zero without draws). */
+typedef struct litryn_text_display_run_line
+{
+    litryn_u32 first_cluster, cluster_count, first_draw, draw_count;
+    litryn_u32 source_cluster, source_glyph, mapping, first_style, last_style;
+    size_t text, logical;
+    litryn_layout_unit x, y;
+} litryn_text_display_run_line;
 
 typedef struct litryn_text_display_page_records
 {
@@ -461,7 +463,7 @@ typedef struct litryn_text_display_page_records
     const litryn_text_display_cluster *wide_clusters;
     const litryn_text_draw *wide_draws;
     const litryn_text_draw_style *styles;
-    /* A chunk of moved lines' ranges of other pages' chunks, read through these pieces. */
+    /* Its records as ranges of run chunks, read through these pieces. */
     const litryn_text_display_piece *pieces;
     size_t piece_count;
     size_t cluster_count, draw_count, style_count;
@@ -497,6 +499,11 @@ typedef struct litryn_text_display_line_chunk
 {
     litryn_allocator allocator;
     size_t references, bytes, count;
+    /* Its record id (record_ids.h), from the request's counter; zero (none, equal to nothing)
+     * without one: a page whose lines another display took keeps its chunk's id, so an equal id
+     * names the same lines, relative to their page, in any display of the session, even after the
+     * chunk is freed. */
+    litryn_u64 id;
     /* Its lines' glyph counts are set, as on a built page: a pending page's lines have none, and an
      * exact page shares only a counted chunk. */
     bool counted;
@@ -610,22 +617,18 @@ typedef struct litryn_text_display_view
     litryn_u64 plan_generation; /* The request's. */
     /* Each line's signature, bytes [line_signature_ends[i-1], line_signature_ends[i]): what its
      * records follow from apart from its position, so a line moved to another place or page
-     * matches. Lines taken, translated, from the previous display on pages that matched none of
-     * its pages, and lines built whose records equal taking one: matched_lines. */
+     * signs the same. Lines built, on pages that matched none of the previous display's pages,
+     * whose records equal taking the line glyph geometry took their glyph run from:
+     * matched_lines. */
     const unsigned char *line_signatures;
     const size_t *line_signature_ends;
     size_t matched_lines;
     /* Some flow's lines are not placed in its composition order from page to page: a search by
      * composition line reads every page (litryn_text_display_composition_page). */
     bool flows_unordered;
-    /* With matched lines: for each line, the previous display's line it was taken from (on a page
-     * that matched none), or whose records it was built with exactly as taking that line would
-     * give them (a line of a paragraph composed again, whose signature names its new plan), or
-     * SIZE_MAX. NULL when none was. */
+    /* With matched lines: for each line, the previous display's line whose records it was built
+     * with exactly as taking that line would give them, or SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
-    /* Of the matched lines, those carried: moved lines referenced as ranges of the previous
-     * display's chunks without their records being built (PUBLISHING "Proportionate updates"). */
-    size_t carried_lines;
     /* Of the records this capture packed into chunks, those kept whole because a value would not
      * fit (litryn_text_display_packed_cluster, _draw): none for ordinary text. */
     size_t wide_records;
@@ -633,14 +636,9 @@ typedef struct litryn_text_display_view
      * nor taken from an earlier display. */
     size_t unbuilt_lines;
     /* What its capture did with records (stage_work.h): lines built and signed (made), pages'
-     * entries and signatures and lines taken (copied), lines whose signatures were looked up
-     * (compared), the page directory and line blocks written (walked). */
+     * entries and page and line signatures copied (copied), the page directory and line blocks
+     * written (walked). */
     litryn_stage_count counted;
-    /* Per exact line, the least numbers of its records as this display numbers them, kept where
-     * its page's records were packed (a page shared whole keeps none): a later display carrying
-     * the line moves them by the carry's differences rather than reading its records. NULL: none.
-     */
-    const litryn_text_display_line_least *line_least;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
      * draws [0, exact_draws) have records, but those of a page `pending` marks (NULL: none); a
      * later or marked page is pending: placed (its page, line and line boxes are exact) but
@@ -1024,8 +1022,9 @@ static inline bool litryn_text_display_line_exact(const litryn_text_display_view
     return l < d->exact_lines && (!d->pending || !d->pending[litryn_text_display_line_page(d, l)]);
 }
 
-/* One allocation: this header, then its pieces, styles, glyph uses, spacing records, wide records,
- * faces and scales, then its packed clusters and draws. Immutable once built. */
+/* One allocation: this header, then its pieces, styles and glyph uses, or its lines, styles, glyph
+ * uses, style key, spacing records, wide records, faces and scales, then its packed clusters and
+ * draws. Immutable once built. */
 struct litryn_text_display_chunk
 {
     litryn_allocator allocator;
@@ -1037,14 +1036,34 @@ struct litryn_text_display_chunk
     const litryn_text_display_line_chunk *proved;
     /* Each face and glyph its draws use, once, in the order of first use: face << 32 | glyph; none
      * (unlisted) when a draw's face value names a variable face's instance, which that packing
-     * cannot hold (font_resources.h), and readers walk its draws instead. */
+     * cannot hold (font_resources.h), and readers walk its draws instead. A page's chunk lists
+     * them when each of its pieces is a listed run chunk's draws whole. */
     const litryn_u64 *uses;
     size_t use_count;
-    size_t flat_draw_count; /* Draws of a flat chunk, zero for a chunk of pieces. */
-    /* A chunk of pieces: its records are ranges of other flat chunks, each held once per piece
-     * that names it, and its own records for lines built afresh. */
+    size_t flat_draw_count; /* Draws of a run chunk, zero for a page's chunk of pieces. */
+    /* A page's chunk: its records are ranges of run chunks, each held once per piece naming it. */
     const litryn_text_display_piece *pieces;
     size_t piece_count;
+    /* A run chunk: its lines, its packed records and its styles (a page's chunk holds its styles
+     * in its page entry). */
+    const litryn_text_display_run_line *lines;
+    size_t line_count;
+    const litryn_text_display_packed_cluster *clusters;
+    const litryn_text_display_packed_draw *draws;
+    const litryn_text_draw_style *styles;
+    size_t style_count;
+    /* The glyph run whose lines it holds (its record id), zero for one no later display takes: a
+     * turned run's, one with gradient text, a page's taken from another display. Its least source
+     * cluster and glyph less the run's (litryn_glyph_run_use). */
+    litryn_u64 run;
+    litryn_u32 run_source_cluster, run_source_glyph;
+    /* What its styles follow from besides the run: the colours and text-strokes over its bytes
+     * (from the byte before them when they do not start the text, `after`), clipped to them and
+     * relative to their start, `key_length` bytes. */
+    const litryn_text_display_color *colors;
+    const litryn_text_display_line *strokes;
+    size_t color_count, stroke_count, key_length;
+    bool after;
     /* What its packed records name (litryn_text_display_packed_cluster, _draw): face values, and
      * horizontal scales as numerator and denominator. */
     const litryn_text_display_spacing *spacing;
@@ -1130,39 +1149,32 @@ litryn_text_display_piece_chunk(const litryn_text_display_page_records *r,
     return p->source ? p->source : r->chunk;
 }
 
-/* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces: the last one
- * starting at or before it, found by halving (pieces are in record order). */
+/* The piece holding cluster k (draws: draw k, below the page's count) of a page whose chunk is
+ * pieces: the last one starting at or before it (pieces are in record order), looked for first
+ * where k's share of the page's records puts it, as a page's pieces are lines of like length. */
 static inline const litryn_text_display_piece *
 litryn_text_display_piece_of(const litryn_text_display_page_records *r, size_t k, bool draws)
 {
-    size_t lo = 0;
-    size_t hi = r->piece_count;
-    while (hi - lo > 1)
+    const size_t total = draws ? r->draw_count : r->cluster_count;
+    size_t i = k < total ? (size_t)((litryn_u64)k * r->piece_count / total) : r->piece_count - 1;
+    while (i && (draws ? r->pieces[i].first_draw : r->pieces[i].first_cluster) > k)
     {
-        const size_t mid = lo + (hi - lo) / 2;
-        if ((draws ? r->pieces[mid].first_draw : r->pieces[mid].first_cluster) <= k)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
+        --i;
     }
-    return &r->pieces[lo];
+    while (i + 1 < r->piece_count &&
+           (draws ? r->pieces[i + 1].first_draw : r->pieces[i + 1].first_cluster) <= k)
+    {
+        ++i;
+    }
+    return &r->pieces[i];
 }
 
-/* Cluster k and draw k of a page as its chunk holds them: every number relative to the page's
- * bases, page zero. */
+/* Cluster k and draw k of a page, held by its piece p (litryn_text_display_piece_of), as the
+ * page's chunk holds them: every number relative to the page's bases, page zero. */
 static inline litryn_text_display_cluster
-litryn_text_display_raw_cluster(const litryn_text_display_page_records *r, size_t k)
+litryn_text_display_piece_cluster(const litryn_text_display_page_records *r,
+                                  const litryn_text_display_piece *p, size_t k)
 {
-    if (!r->piece_count)
-    {
-        return r->wide_clusters ? r->wide_clusters[k]
-                                : litryn_text_display_unpack_cluster(r->chunk, r->clusters + k);
-    }
-    const litryn_text_display_piece *p = litryn_text_display_piece_of(r, k, false);
     litryn_text_display_cluster c = litryn_text_display_unpack_cluster(
         litryn_text_display_piece_chunk(r, p), p->clusters + (k - p->first_cluster));
     c.geometry.source_cluster += p->source_cluster;
@@ -1177,14 +1189,9 @@ litryn_text_display_raw_cluster(const litryn_text_display_page_records *r, size_
 }
 
 static inline litryn_text_draw
-litryn_text_display_raw_draw(const litryn_text_display_page_records *r, size_t k)
+litryn_text_display_piece_draw(const litryn_text_display_page_records *r,
+                               const litryn_text_display_piece *p, size_t k)
 {
-    if (!r->piece_count)
-    {
-        return r->wide_draws ? r->wide_draws[k]
-                             : litryn_text_display_unpack_draw(r->chunk, r->draws + k);
-    }
-    const litryn_text_display_piece *p = litryn_text_display_piece_of(r, k, true);
     litryn_text_draw d = litryn_text_display_unpack_draw(litryn_text_display_piece_chunk(r, p),
                                                          p->draws + (k - p->first_draw));
     d.geometry.source_glyph += p->source_glyph;
@@ -1195,6 +1202,30 @@ litryn_text_display_raw_draw(const litryn_text_display_page_records *r, size_t k
     d.geometry.block_origin += p->y;
     d.style += p->style;
     return d;
+}
+
+/* Cluster k and draw k of a page as its chunk holds them: every number relative to the page's
+ * bases, page zero. */
+static inline litryn_text_display_cluster
+litryn_text_display_raw_cluster(const litryn_text_display_page_records *r, size_t k)
+{
+    if (!r->piece_count)
+    {
+        return r->wide_clusters ? r->wide_clusters[k]
+                                : litryn_text_display_unpack_cluster(r->chunk, r->clusters + k);
+    }
+    return litryn_text_display_piece_cluster(r, litryn_text_display_piece_of(r, k, false), k);
+}
+
+static inline litryn_text_draw
+litryn_text_display_raw_draw(const litryn_text_display_page_records *r, size_t k)
+{
+    if (!r->piece_count)
+    {
+        return r->wide_draws ? r->wide_draws[k]
+                             : litryn_text_display_unpack_draw(r->chunk, r->draws + k);
+    }
+    return litryn_text_display_piece_draw(r, litryn_text_display_piece_of(r, k, true), k);
 }
 
 /* Cluster k and draw k of a page with every number made global. */

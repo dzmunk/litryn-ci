@@ -75,6 +75,9 @@ typedef struct litryn_live_native_policy
     /* Borrowed, opt-in request observation: each stage's counted work (stage_work.h) is added to
      * it, a capture's layout and its own, whatever the outcome. NULL counts nothing. */
     litryn_stage_work *work;
+    /* Borrowed: the session's record ids (litryn_record_ids), which the records a capture makes
+     * take their ids from. NULL: every id is zero, as for a cold computation. */
+    litryn_record_ids *ids;
     /* Optional, borrowed for the call: this story's last presentation, stopped or whole, whose
      * composition is the one the reuse store holds. Its display's pages are matched to the new
      * ones by signature (a pending page offers nothing); with verify_pages, a matched page whose

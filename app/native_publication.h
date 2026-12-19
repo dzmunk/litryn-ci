@@ -118,6 +118,9 @@ typedef struct litryn_native_publication_request
     /* Optional, borrowed: every capture's counted work is added to it
      * (litryn_live_native_policy.work). */
     litryn_stage_work *work;
+    /* Optional, borrowed: the session's record ids, lent to every capture
+     * (litryn_live_native_policy.ids). */
+    litryn_record_ids *ids;
     /* Optional, seeded by the caller: one place per page written in a paginate's text, in page
      * order. A story captured here writes the places its layout gives its own written pages
      * (LANGUAGE §4 rule 3); a retained story's stay as seeded. */

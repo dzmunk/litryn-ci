@@ -63,25 +63,18 @@ struct litryn_text_display_signer
     size_t *table; /* Over the previous display's signatures: page + 1, zero empty. */
     size_t slots;
     size_t empty; /* First indexed page without lines, plus one. */
-    /* Each line's signature, in line order as pages are signed, and over the previous display's
-     * line signatures a table of line + 1 (zero empty). */
+    /* Each line's signature, in line order as pages are signed. */
     litryn_vector line_bytes, line_ends;
-    size_t *line_table;
-    size_t line_slots, matched_lines;
     size_t taken; /* Pages taken unsigned by the request's `local`. */
     /* Per page, whether it was left unsigned (litryn_text_display_defer_page): its lines are
      * signed, and it is signed when it is decided (litryn_text_display_sign_deferred). */
     bool *deferred;
-    /* How many lines the last line matched through the line table moved, to a later index or an
-     * earlier one. */
-    size_t line_moved;
-    bool line_moved_later;
     /* The previous display is comparable: its signatures say what this one's would. Indexed: the
      * request's `local` holds for it, and a page or line is compared with the one at its index
      * alone, no table made. */
     bool comparable, indexed;
     page_box_cache trims;
-    litryn_stage_count counted; /* Signatures made, taken and looked up (view.counted). */
+    litryn_stage_count counted; /* Signatures made and taken (view.counted). */
 };
 
 /* A display's view, read in place. */

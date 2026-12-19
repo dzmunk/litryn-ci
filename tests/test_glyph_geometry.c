@@ -62,14 +62,14 @@ static uint64_t built_fingerprint(const litryn_glyph_geometry_view *v)
             h = mix(mix(h, l->first_glyph), l->glyph_count);
             for (size_t k = 0; k < l->cluster_count; ++k)
             {
-                const litryn_glyph_geometry_cluster *c =
-                    &v->clusters[litryn_glyph_geometry_cluster_index(v, li, l->first_cluster + k)];
+                const litryn_glyph_geometry_cluster *c = &(litryn_glyph_geometry_cluster[1]){
+                    litryn_glyph_geometry_cluster_at(v, li, l->first_cluster + k)}[0];
                 h = mix(mix(mix(h, c->source_cluster), (uint64_t)c->inline_start), c->first_glyph);
             }
             for (size_t k = 0; k < l->glyph_count; ++k)
             {
-                const litryn_glyph_geometry_glyph *g =
-                    &v->glyphs[litryn_glyph_geometry_glyph_index(v, li, l->first_glyph + k)];
+                const litryn_glyph_geometry_glyph *g = &(litryn_glyph_geometry_glyph[1]){
+                    litryn_glyph_geometry_glyph_at(v, li, l->first_glyph + k)}[0];
                 h = mix(mix(mix(h, g->source_glyph), (uint64_t)g->inline_origin),
                         (uint64_t)g->block_origin);
             }
@@ -100,22 +100,20 @@ static bool built_as_whole(const litryn_glyph_geometry_view *v,
             CHECK(l->cluster_count == w->cluster_count && l->glyph_count == w->glyph_count);
             for (size_t k = 0; k < l->cluster_count; ++k)
             {
-                const litryn_glyph_geometry_cluster *a =
-                    &v->clusters[litryn_glyph_geometry_cluster_index(v, li, l->first_cluster + k)];
-                const litryn_glyph_geometry_cluster *b =
-                    &whole->clusters[litryn_glyph_geometry_cluster_index(whole, li,
-                                                                         w->first_cluster + k)];
+                const litryn_glyph_geometry_cluster *a = &(litryn_glyph_geometry_cluster[1]){
+                    litryn_glyph_geometry_cluster_at(v, li, l->first_cluster + k)}[0];
+                const litryn_glyph_geometry_cluster *b = &(litryn_glyph_geometry_cluster[1]){
+                    litryn_glyph_geometry_cluster_at(whole, li, w->first_cluster + k)}[0];
                 CHECK(a->source_cluster == b->source_cluster &&
                       a->inline_start == b->inline_start && a->inline_end == b->inline_end &&
                       a->first_glyph - l->first_glyph == b->first_glyph - w->first_glyph);
             }
             for (size_t k = 0; k < l->glyph_count; ++k)
             {
-                const litryn_glyph_geometry_glyph *a =
-                    &v->glyphs[litryn_glyph_geometry_glyph_index(v, li, l->first_glyph + k)];
-                const litryn_glyph_geometry_glyph *b =
-                    &whole
-                         ->glyphs[litryn_glyph_geometry_glyph_index(whole, li, w->first_glyph + k)];
+                const litryn_glyph_geometry_glyph *a = &(litryn_glyph_geometry_glyph[1]){
+                    litryn_glyph_geometry_glyph_at(v, li, l->first_glyph + k)}[0];
+                const litryn_glyph_geometry_glyph *b = &(litryn_glyph_geometry_glyph[1]){
+                    litryn_glyph_geometry_glyph_at(whole, li, w->first_glyph + k)}[0];
                 CHECK(a->source_glyph == b->source_glyph && a->glyph == b->glyph &&
                       a->inline_origin == b->inline_origin && a->block_origin == b->block_origin);
             }
@@ -234,13 +232,14 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
         CHECK(stopped_equals_whole(&q, &v));
         for (size_t k = 0; k < v.cluster_count; ++k)
         {
-            if (v.clusters[k].fixed_tracking)
+            if (geometry_cluster(&v, k).fixed_tracking)
             {
                 ++fixed_seen;
-                fixed_rtl_seen +=
-                    (cv->runs[litryn_line_compose_cluster_at(cv, v.clusters[k].source_cluster).run]
-                         .level &
-                     1u) != 0;
+                fixed_rtl_seen += (cv->runs[litryn_line_compose_cluster_at(
+                                                cv, geometry_cluster(&v, k).source_cluster)
+                                                .run]
+                                       .level &
+                                   1u) != 0;
             }
         }
 #ifdef LITRYN_TEST_TEXT_DISPLAY
@@ -264,8 +263,8 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
             CHECK(litryn_glyph_geometry_get(alternative.result, &av) == LITRYN_OK);
             CHECK(geometry_oracle(&av, cv, &c->jv, &c->ev, &c->tv));
             for (size_t g = 0; g < v.glyph_count; ++g)
-                CHECK(v.glyphs[g].inline_origin == av.glyphs[g].inline_origin &&
-                      v.glyphs[g].block_origin == av.glyphs[g].block_origin);
+                CHECK(geometry_glyph(&v, g).inline_origin == geometry_glyph(&av, g).inline_origin &&
+                      geometry_glyph(&v, g).block_origin == geometry_glyph(&av, g).block_origin);
             litryn_glyph_geometry_destroy(alternative.result);
             ml[0] = saved_m;
             gl[0] = saved_g;
@@ -277,13 +276,17 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
                   v.glyph_count == previous_view.glyph_count);
             for (size_t i = 0; i < v.cluster_count; ++i)
             {
-                CHECK(v.clusters[i].inline_start == previous_view.clusters[i].inline_start &&
-                      v.clusters[i].inline_end == previous_view.clusters[i].inline_end);
+                CHECK(geometry_cluster(&v, i).inline_start ==
+                          geometry_cluster(&previous_view, i).inline_start &&
+                      geometry_cluster(&v, i).inline_end ==
+                          geometry_cluster(&previous_view, i).inline_end);
             }
             for (size_t i = 0; i < v.glyph_count; ++i)
             {
-                const litryn_glyph_geometry_glyph *g = &v.glyphs[i];
-                const litryn_glyph_geometry_glyph *old = &previous_view.glyphs[i];
+                const litryn_glyph_geometry_glyph *g =
+                    &(litryn_glyph_geometry_glyph[1]){geometry_glyph(&v, i)}[0];
+                const litryn_glyph_geometry_glyph *old =
+                    &(litryn_glyph_geometry_glyph[1]){geometry_glyph(&previous_view, i)}[0];
                 CHECK(g->inline_origin == old->inline_origin &&
                       g->inline_advance == old->inline_advance);
                 CHECK(g->block_origin - v.lines[g->line].baseline ==
@@ -655,7 +658,7 @@ static bool optical_origins(void)
         for (size_t i = 0; i < v.line_count; ++i)
         {
             if (v.lines[i].cluster_count)
-                CHECK(v.clusters[v.lines[i].first_cluster].inline_start ==
+                CHECK(geometry_cluster(&v, v.lines[i].first_cluster).inline_start ==
                       v.lines[i].inline_origin);
             else
                 CHECK(v.lines[i].inline_origin == 0);
@@ -721,16 +724,21 @@ static bool logical_start(void)
                 for (size_t j = a.lines[line].first_cluster;
                      j < a.lines[line].first_cluster + a.lines[line].cluster_count; ++j)
                 {
-                    CHECK(b.clusters[j].inline_start == a.clusters[j].inline_start + offset);
-                    CHECK(b.clusters[j].inline_end == a.clusters[j].inline_end + offset);
-                    CHECK(b.clusters[j].shape_advance == a.clusters[j].shape_advance);
+                    CHECK(geometry_cluster(&b, j).inline_start ==
+                          geometry_cluster(&a, j).inline_start + offset);
+                    CHECK(geometry_cluster(&b, j).inline_end ==
+                          geometry_cluster(&a, j).inline_end + offset);
+                    CHECK(geometry_cluster(&b, j).shape_advance ==
+                          geometry_cluster(&a, j).shape_advance);
                 }
                 for (size_t j = a.lines[line].first_glyph;
                      j < a.lines[line].first_glyph + a.lines[line].glyph_count; ++j)
                 {
-                    CHECK(b.glyphs[j].inline_origin == a.glyphs[j].inline_origin + offset);
-                    CHECK(b.glyphs[j].inline_advance == a.glyphs[j].inline_advance);
-                    CHECK(b.glyphs[j].block_origin == a.glyphs[j].block_origin);
+                    CHECK(geometry_glyph(&b, j).inline_origin ==
+                          geometry_glyph(&a, j).inline_origin + offset);
+                    CHECK(geometry_glyph(&b, j).inline_advance ==
+                          geometry_glyph(&a, j).inline_advance);
+                    CHECK(geometry_glyph(&b, j).block_origin == geometry_glyph(&a, j).block_origin);
                 }
             }
             litryn_glyph_geometry_destroy(aligned.result);
@@ -859,6 +867,211 @@ static bool fragment_adjustments(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
+    return true;
+}
+
+/* A glyph run gives back every record exactly as it was made from, packed or kept whole: values
+ * past a packed field's width, spacing terms, more faces and scales than its tables hold, turns;
+ * a relative value past 64 bits, a failed allocation and a spent id source refuse, leaving the
+ * id source as it was. */
+/* Whether a run made of `count` lines holds what `run` holds. */
+static bool equal_made(const litryn_glyph_run *run, const litryn_glyph_run_input *in, size_t count)
+{
+    test_allocator_state plain = {0};
+    litryn_glyph_run_scratch scratch = {.allocator = test_allocator_make(&plain)};
+    litryn_glyph_run *other = NULL;
+    const bool equal = litryn_glyph_run_make(test_allocator_make(&plain), NULL, in, count, true,
+                                             &scratch, &other) == LITRYN_OK &&
+                       litryn_glyph_run_equal(run, other);
+    litryn_glyph_run_release(other);
+    litryn_glyph_run_scratch_release(&scratch);
+    return equal;
+}
+
+static bool glyph_runs_round_trip(void)
+{
+    enum
+    {
+        CLUSTERS = 6,
+        GLYPHS = 300
+    };
+
+    static litryn_glyph_geometry_cluster clusters[2][CLUSTERS];
+    static litryn_glyph_geometry_glyph glyphs[2][GLYPHS];
+    static litryn_glyph_turn turns[2][GLYPHS];
+    const litryn_glyph_run_place place[2] = {{.page = 3,
+                                              .line = 40,
+                                              .first_cluster = 500,
+                                              .first_glyph = 7000,
+                                              .inline_origin = INT64_C(5) << 32,
+                                              .baseline = INT64_C(9) << 32,
+                                              .source_cluster = 20000,
+                                              .source_glyph = 90000},
+                                             {.page = 4,
+                                              .line = 41,
+                                              .first_cluster = 506,
+                                              .first_glyph = 7000 + GLYPHS,
+                                              .inline_origin = -(INT64_C(3) << 32),
+                                              .baseline = INT64_C(2) << 32,
+                                              .source_cluster = 20000,
+                                              .source_glyph = 90000}};
+    for (size_t l = 0; l < 2; ++l)
+    {
+        for (size_t c = 0; c < CLUSTERS; ++c)
+        {
+            clusters[l][c] = (litryn_glyph_geometry_cluster){
+                .inline_start = place[l].inline_origin + (int64_t)c * 1000,
+                .inline_end = place[l].inline_origin + (int64_t)c * 1000 + 900,
+                .shape_advance = 880,
+                .source_cluster = (litryn_u32)(20000 + 10 * l + c),
+                .page = (litryn_u32)place[l].page,
+                .line = (litryn_u32)place[l].line,
+                .visual_ordinal = (litryn_u32)c,
+                .first_glyph = (litryn_u32)(place[l].first_glyph + c),
+                .glyph_count = 1,
+                .suppressed = c == 1,
+                .display_empty = c == 2};
+        }
+        /* Spacing terms, each its own. */
+        clusters[l][3].word_space_delta = 11;
+        clusters[l][3].tracking_delta = -12;
+        clusters[l][3].fixed_tracking = 13;
+        clusters[l][3].desired_word_space = 14;
+        clusters[l][3].desired_letter_spacing = 15;
+        clusters[l][3].math_glue_delta = -16;
+        /* Past 40 bits from the line's origin, a width past 32 bits, an ordinal past 16. */
+        clusters[l][4].inline_start = place[l].inline_origin + (INT64_C(1) << 45);
+        clusters[l][4].inline_end = clusters[l][4].inline_start + (INT64_C(1) << 33);
+        clusters[l][5].visual_ordinal = 70000;
+        clusters[l][5].tracking_delta = 3;
+        for (size_t g = 0; g < GLYPHS; ++g)
+        {
+            glyphs[l][g] = (litryn_glyph_geometry_glyph){
+                /* More faces than a run's table holds: the later ones kept whole. */
+                .face = {UINT64_C(0x100000000) + g},
+                .inline_origin = place[l].inline_origin + (int64_t)g * 77 - 5,
+                .block_origin = place[l].baseline - (int64_t)g,
+                .inline_advance = 600 + (int64_t)g,
+                .block_advance = -(int64_t)g,
+                .horizontal_scale_numerator = 1 + g % 3,
+                .horizontal_scale_denominator = 1,
+                .source_glyph = (litryn_u32)(90000 + GLYPHS * l + g),
+                .source_cluster = (litryn_u32)(20000 + 10 * l + g % CLUSTERS),
+                .page = (litryn_u32)place[l].page,
+                .line = (litryn_u32)place[l].line,
+                .cluster = (litryn_u32)(place[l].first_cluster + g % CLUSTERS),
+                .glyph = (litryn_u32)(g * 3)};
+            turns[l][g] = (litryn_glyph_turn){.axes = {1, (int64_t)g, -(int64_t)g, 1},
+                                              .place = {(int64_t)g, -7},
+                                              .anchor = {INT64_MIN + (int64_t)g, INT64_MAX}};
+        }
+        glyphs[l][1].block_origin = place[l].baseline - (INT64_C(1) << 41);
+        glyphs[l][2].inline_advance = INT64_C(1) << 40;
+        glyphs[l][3].horizontal_scale_denominator = UINT64_MAX;
+    }
+    litryn_glyph_run_input in[2];
+    for (size_t l = 0; l < 2; ++l)
+    {
+        in[l] = (litryn_glyph_run_input){.place = place[l],
+                                         .clusters = clusters[l],
+                                         .cluster_count = CLUSTERS,
+                                         .glyphs = glyphs[l],
+                                         .glyph_count = GLYPHS,
+                                         .turns = turns[l]};
+    }
+    litryn_record_ids ids = {.next = 41};
+    litryn_glyph_run *run = NULL;
+    /* The scratch's room, then the run's: either failing makes nothing and takes no id. */
+    for (size_t fail = 1; fail <= 3; ++fail)
+    {
+        test_allocator_state failing = {.fail_on_attempt = fail};
+        litryn_glyph_run_scratch scratch = {.allocator = test_allocator_make(&failing)};
+        const litryn_result made =
+            litryn_glyph_run_make(test_allocator_make(&failing), &ids, in, 2, true, &scratch, &run);
+        CHECK(fail < 3 ? made == LITRYN_ERROR_OUT_OF_MEMORY && ids.next == 41 : made == LITRYN_OK);
+        if (made == LITRYN_OK)
+        {
+            CHECK(run->id == 42 && ids.next == 42 && run->line_count == 2 &&
+                  run->wide_clusters_count == 4 && run->spacing_count == 2 &&
+                  run->face_count == LITRYN_GLYPH_RUN_TABLE && run->wide_glyphs_count > 0 &&
+                  run->shape == litryn_glyph_run_shape(in, 2) && equal_made(run, in, 2) &&
+                  !equal_made(run, in, 1));
+            /* Any record differing is not held: a run is taken only for exactly its records. */
+            glyphs[1][3].inline_advance += 1;
+            CHECK(!equal_made(run, in, 2));
+            glyphs[1][3].inline_advance -= 1;
+            turns[0][1].place[0] += 1;
+            CHECK(!equal_made(run, in, 2));
+            turns[0][1].place[0] -= 1;
+            for (size_t l = 0; l < 2; ++l)
+            {
+                for (size_t c = 0; c < CLUSTERS; ++c)
+                {
+                    const litryn_glyph_geometry_cluster x =
+                        litryn_glyph_run_cluster_at(run, l, c, place[l]);
+                    CHECK((x.inline_start == clusters[l][c].inline_start &&
+                           x.inline_end == clusters[l][c].inline_end &&
+                           x.shape_advance == clusters[l][c].shape_advance &&
+                           x.word_space_delta == clusters[l][c].word_space_delta &&
+                           x.tracking_delta == clusters[l][c].tracking_delta &&
+                           x.fixed_tracking == clusters[l][c].fixed_tracking &&
+                           x.desired_word_space == clusters[l][c].desired_word_space &&
+                           x.desired_letter_spacing == clusters[l][c].desired_letter_spacing &&
+                           x.math_glue_delta == clusters[l][c].math_glue_delta &&
+                           x.source_cluster == clusters[l][c].source_cluster &&
+                           x.page == clusters[l][c].page && x.line == clusters[l][c].line &&
+                           x.visual_ordinal == clusters[l][c].visual_ordinal &&
+                           x.first_glyph == clusters[l][c].first_glyph &&
+                           x.glyph_count == clusters[l][c].glyph_count &&
+                           x.suppressed == clusters[l][c].suppressed &&
+                           x.display_empty == clusters[l][c].display_empty));
+                }
+                for (size_t g = 0; g < GLYPHS; ++g)
+                {
+                    const litryn_glyph_geometry_glyph x =
+                        litryn_glyph_run_glyph_at(run, l, g, place[l]);
+                    const litryn_glyph_geometry_glyph *y = &glyphs[l][g];
+                    const litryn_glyph_turn t = litryn_glyph_run_turn_at(run, l, g);
+                    CHECK(x.face.value == y->face.value && x.inline_origin == y->inline_origin &&
+                          x.block_origin == y->block_origin &&
+                          x.inline_advance == y->inline_advance &&
+                          x.block_advance == y->block_advance &&
+                          x.horizontal_scale_numerator == y->horizontal_scale_numerator &&
+                          x.horizontal_scale_denominator == y->horizontal_scale_denominator &&
+                          x.source_glyph == y->source_glyph &&
+                          x.source_cluster == y->source_cluster && x.page == y->page &&
+                          x.line == y->line && x.cluster == y->cluster && x.glyph == y->glyph &&
+                          !memcmp(&t, &turns[l][g], sizeof(t)));
+                }
+            }
+            CHECK(failing.live_count == 2);
+            litryn_glyph_run_release(run);
+        }
+        litryn_glyph_run_scratch_release(&scratch);
+        CHECK(!failing.live_count && !failing.metadata_error);
+    }
+    /* A relative position past 64 bits refuses; so does a spent id source, which stays spent. */
+    litryn_glyph_run_scratch system = {.allocator = litryn_allocator_system()};
+    clusters[0][0].inline_start = INT64_MIN;
+    CHECK(litryn_glyph_run_make(litryn_allocator_system(), &ids, in, 2, true, &system, &run) ==
+              LITRYN_ERROR_LIMIT &&
+          ids.next == 42);
+    clusters[0][0].inline_start = place[0].inline_origin;
+    ids.next = UINT64_MAX - 1;
+    test_allocator_state memory = {0};
+    CHECK(litryn_glyph_run_make(test_allocator_make(&memory), &ids, in, 1, false, &system, &run) ==
+              LITRYN_OK &&
+          run->id == UINT64_MAX && !run->turns);
+    litryn_glyph_run_release(run);
+    CHECK(litryn_glyph_run_make(test_allocator_make(&memory), &ids, in, 1, false, &system, &run) ==
+              LITRYN_ERROR_LIMIT &&
+          ids.next == UINT64_MAX && !memory.live_count && !memory.metadata_error);
+    CHECK(litryn_glyph_run_make(litryn_allocator_system(), NULL, in, 2, false, &system, &run) ==
+              LITRYN_OK &&
+          run->id == 0);
+    litryn_glyph_run_release(run);
+    litryn_glyph_run_scratch_release(&system);
+    puts("PASS glyph runs give back every record exactly and refuse what they cannot keep");
     return true;
 }
 
@@ -1319,8 +1532,10 @@ static bool frame_paint(void)
               line->page == (i < 4 ? 0 : 1) && line->inline_origin == left[i] &&
               line->block_start == top[i] && line->baseline == top[i] + 12 &&
               line->block_end == top[i] + 20 && line->cluster_count == 1 && line->glyph_count == 1);
-        const litryn_glyph_geometry_cluster *cluster = &v.clusters[line->first_cluster];
-        const litryn_glyph_geometry_glyph *glyph = &v.glyphs[line->first_glyph];
+        const litryn_glyph_geometry_cluster *cluster =
+            &(litryn_glyph_geometry_cluster[1]){geometry_cluster(&v, line->first_cluster)}[0];
+        const litryn_glyph_geometry_glyph *glyph =
+            &(litryn_glyph_geometry_glyph[1]){geometry_glyph(&v, line->first_glyph)}[0];
         CHECK(cluster->source_cluster == source_lines[i] && cluster->line == i &&
               cluster->page == line->page && cluster->inline_start == left[i]);
         CHECK(glyph->source_cluster == source_lines[i] && glyph->source_glyph == source_lines[i] &&
@@ -1419,7 +1634,7 @@ int main(void)
     }
     if (!persistent_empty_layout() || !signed_ratio() || !fixtures() || !signed_fixtures() ||
         !long_and_locality() || !generated_geometry() || !fragment_adjustments() ||
-        !coordinate_overflow())
+        !coordinate_overflow() || !glyph_runs_round_trip())
         return 1;
 #ifdef LITRYN_TEST_HARFBUZZ
     if (!harfbuzz_geometry())

@@ -2104,8 +2104,24 @@ static litryn_result take_last(coordinator *c, bool *taken)
     {
         return s;
     }
+    /* The numbers read again: those that changed since the last view's revision, when the
+     * reading of its index is known. */
+    litryn_semantic_changes changes;
+    s = litryn_semantic_changes_init(&changes, c->allocator);
+    if (s == LITRYN_OK && !r->document.semantics && r->document.semantic_reading_length &&
+        r->document.semantic_revision == e->since)
+    {
+        s = litryn_semantic_changes_state(&changes, q.semantics, r->document.semantic_reading,
+                                          r->document.semantic_reading_length, e->since);
+        q.changes = s == LITRYN_OK && changes.stated ? &changes : NULL;
+        q.pages_stated = r->document.pages_stated;
+        q.pages_changed = r->document.pages_changed;
+        q.pages_changed_count = r->document.pages_changed_count;
+    }
     litryn_content_realization *made = NULL;
-    s = litryn_content_realize_driven(c->allocator, &q, &c->report.local, &made);
+    s = s == LITRYN_OK ? litryn_content_realize_driven(c->allocator, &q, &c->report.local, &made)
+                       : s;
+    litryn_semantic_changes_destroy(&changes);
     if (s == LITRYN_OK && made)
     {
         c->result->realized = made;

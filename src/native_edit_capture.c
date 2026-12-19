@@ -4933,7 +4933,10 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
     }
     else
     {
+        /* Verify counts what the page takes: one it would take whole takes no piece. */
+        const size_t pieces = v->taken_pieces;
         TRY(sign_pieces(g, w, page, from, made));
+        v->taken_pieces = was ? pieces : v->taken_pieces;
         sem_flush(w);
         TRY(w->status);
         set = writer_set(w);

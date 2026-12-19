@@ -1,5 +1,7 @@
 #ifndef LITRYN_GLYPH_GEOMETRY_H
 #define LITRYN_GLYPH_GEOMETRY_H
+#include "chunk_driver.h"
+#include "glyph_run.h"
 #include "pagination.h"
 #include "stage_work.h"
 
@@ -29,14 +31,6 @@ typedef struct litryn_glyph_geometry_view litryn_glyph_geometry_view;
 typedef litryn_result (*litryn_glyph_geometry_reuse_fn)(
     void *user, size_t page, const litryn_glyph_geometry_page *, const litryn_glyph_geometry_line *,
     size_t *previous_page, const litryn_glyph_geometry_line **previous_lines);
-/* Called, after the page's, for each line of a page that named no earlier page: naming a line of
- * an earlier result whose records equal this one's once translated (by the difference of their
- * baselines and of their inline origins) leaves the line's clusters and glyphs unwritten; it takes
- * its glyph count from that line, and the caller writes the records
- * (litryn_glyph_geometry_view.reused_lines). SIZE_MAX builds the line. */
-typedef litryn_result (*litryn_glyph_geometry_line_reuse_fn)(
-    void *user, size_t line, const litryn_glyph_geometry_line *, size_t *previous_line,
-    const litryn_glyph_geometry_line **previous);
 
 /* Called for each page before its lines are placed, with what it holds: the input lines of each of
  * its columns in paint order, ranges [first, first + count) (one range on a uniform page), and
@@ -130,8 +124,7 @@ typedef struct litryn_glyph_geometry_request
     const litryn_layout_unit *nudges;
     /* Optional per input paragraph, applied at placement before any authored nudge. */
     const litryn_glyph_side_offset *side_offsets;
-    litryn_glyph_geometry_reuse_fn reuse;           /* Optional. */
-    litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
+    litryn_glyph_geometry_reuse_fn reuse; /* Optional. */
     /* Optional, with reuse, and asked only of a flow with no path or turned cell. */
     litryn_glyph_geometry_take_fn take;
     /* Optional, with take: told in page order, where reuse would be asked, of each page take named
@@ -139,8 +132,8 @@ typedef struct litryn_glyph_geometry_request
     litryn_glyph_geometry_page_fn took;
     /* Optional, with reuse: told in page order, where reuse would be asked, of each page left
      * pending that take named no lines for. Its reuse is not asked then: litryn_glyph_geometry_
-     * complete asks `late` (as reuse) when it builds it, then reuse_line for each line of a page
-     * late names none for. Without defer every page's reuse is asked in order. */
+     * complete asks `late` (as reuse) when it builds it. Without defer every page's reuse is asked
+     * in order. */
     litryn_glyph_geometry_page_fn defer;
     litryn_glyph_geometry_reuse_fn late;
     void *reuse_user;
@@ -150,6 +143,29 @@ typedef struct litryn_glyph_geometry_request
     /* Optional: where pages stop being built. */
     litryn_glyph_geometry_stop_fn stop;
     void *stop_user;
+    /* Optional, borrowed: the session's record ids, which a glyph run made of lines without an
+     * origin takes its id from (litryn_record_ids), as does a run made again in place of one held
+     * with records. NULL: those runs' ids are zero. */
+    litryn_record_ids *ids;
+    /* The glyph runs (PUBLISHING "Run records and page views"): a sequence of the chunk driver's
+     * (chunk_driver.h), one chunk for each run of the composition's origins (litryn_line_origin)
+     * whose lines stand whole and in order, upright, known by the run's id, and one for each
+     * further stretch of lines of one paragraph, up to LITRYN_GLYPH_RUN_LINES of them, known by
+     * zero; its counts are lines. A chunk holds its run when a line of it stands on a page built
+     * and taken from no earlier page, and none else. `runs` (optional, borrowed) is the sequence
+     * of an earlier result of this story whose composition the request's composition was made
+     * from: each chunk of it the composition still holds whole and nothing names again is taken
+     * with its run, by reference, wherever its lines stand now. The composition lines
+     * [changed_lines[0], changed_lines[1]) are those composed again since (its patch); what
+     * changed is found near them, and over every line only when that does not stand. NULL: every
+     * chunk is made. */
+    const litryn_driver_sequence *runs;
+    size_t changed_lines[2];
+    /* Where runs and their sequence are made: allocators that outlive every result holding them.
+     * Invalid: the build's. */
+    litryn_allocator run_allocator;
+    /* The oracle: every run taken is made again and compared with it; a difference refuses. */
+    bool verify_runs;
 } litryn_glyph_geometry_request;
 
 struct litryn_glyph_geometry_page
@@ -206,40 +222,25 @@ static inline bool litryn_glyph_geometry_line_equal(const litryn_glyph_geometry_
            x->nudge[0] == y->nudge[0] && x->nudge[1] == y->nudge[1];
 }
 
-/* Cluster, glyph, page and line indexes are 32-bit, a representation width like the
- * composition's (LITRYN_LINE_COMPOSE_NONE): geometry refuses with LITRYN_ERROR_LIMIT past it.
- * Positions stay full width. */
-typedef struct litryn_glyph_geometry_cluster
-{
-    /* tracking_delta is justification's residual letter spacing; fixed_tracking the authored
-     * `tracking` (LANGUAGE §6), after the glyphs of a left-to-right cluster and before those of
-     * a right-to-left one, zero for its line's last tracked cluster. desired_word_space is a word
-     * space's desired word spacing, after its glyphs, and desired_letter_spacing the desired letter
-     * spacing it takes with the next cluster, placed as fixed_tracking is (litryn_desired_cluster).
-     * Each is its own term. math_glue_delta is what inline maths' spaces in the cluster take in a
-     * justified line (LANGUAGE "Maths"), its glyphs moved by litryn_math_glue_shift. */
-    litryn_layout_unit inline_start, shape_advance, word_space_delta, tracking_delta,
-        fixed_tracking, desired_word_space, desired_letter_spacing, inline_end;
-    litryn_u32 source_cluster, page, line, visual_ordinal, first_glyph, glyph_count;
-    bool suppressed, display_empty;
-    litryn_layout_unit math_glue_delta;
-} litryn_glyph_geometry_cluster;
-
-typedef struct litryn_glyph_geometry_glyph
-{
-    litryn_typesetting_face face;
-    litryn_layout_unit inline_origin, block_origin, inline_advance, block_advance;
-    litryn_u64 horizontal_scale_numerator, horizontal_scale_denominator;
-    litryn_u32 source_glyph, source_cluster, page, line, cluster, glyph;
-} litryn_glyph_geometry_glyph;
-
 typedef struct litryn_glyph_geometry_work
 {
     size_t pages, lines, visual_clusters, effective_clusters, suppressed_clusters,
         empty_display_clusters;
     size_t measurement_fragments, expanded_fragments, glyphs, suppressed_glyphs;
     size_t spacing_adjustments, expansion_adjustments, tracking_adjustments, backtracking_clusters;
-    size_t reused_pages, reused_lines;
+    size_t reused_pages;
+    /* The driver's walks of the runs: runs made (with records or without), taken by reference,
+     * and backdated (made equal to one held); runs made again with records once their lines
+     * stand on a page built (a second walk); the walks whose change was found over every line
+     * because the one found near the composition's patch did not stand for the lines (a line
+     * placed far from the edit: overset, a table moved to another frame); and the walks made
+     * whole because neither change gave a sequence standing for the lines (which never happens
+     * but on a defect). */
+    size_t runs_made, runs_taken, runs_backdated, runs_named, runs_rederived, runs_redone;
+    /* Lines built in a run made again that the composition kept as a line it had
+     * (litryn_line_origin.kept_making) but whose line the last result cannot name, its run
+     * having been continued over a break: given no line of the last result. */
+    size_t kept_lines_unnamed;
     size_t taken_pages; /* Taken by the request's take, their lines not placed. */
     size_t peak_clusters_per_line, peak_glyphs_per_line;
     /* Lines placed (made) and pages taken or reused (copied). */
@@ -253,20 +254,6 @@ typedef struct litryn_glyph_geometry_report
     litryn_glyph_geometry_work work;
 } litryn_glyph_geometry_report;
 
-/* How a turned glyph stands: `axes` are the images (a, b) of its inline
- * axis and (c, d) of its block axis, Q31.32: a rotation (t, n) on a path's rainbow and in a turned
- * table cell, another frame for a path's other effects (litryn_publishing_path_effect); `anchor`
- * is a point of its line unturned, its cluster's advance midpoint (its start plus half its
- * advance, truncated toward zero) on the line's anchor line, and `place` where that point stands.
- * Every point (x, y) of its cluster, unturned, stands at place + litryn_turn_apply(axes,
- * x - anchor x, y - anchor y): its glyphs' origins exactly, and its caret edges and cell
- * (OUTPUT, turned cells). All zero for an upright glyph; a stair's axes are the
- * identity. */
-typedef struct litryn_glyph_turn
-{
-    litryn_layout_unit axes[4], place[2], anchor[2];
-} litryn_glyph_turn;
-
 /* How a turned line holding no cluster stands (an empty paragraph or an empty hard line, on a path
  * or in a turned table cell): its turn there, anchored at its inline origin. */
 typedef struct litryn_glyph_line_turn
@@ -274,6 +261,20 @@ typedef struct litryn_glyph_line_turn
     size_t line;
     litryn_glyph_turn turn;
 } litryn_glyph_line_turn;
+
+/* A glyph run as a geometry holds it: the run and the source cluster and glyph its records count
+ * from here (litryn_glyph_run_place), which a run taken from an earlier result holds anew. */
+typedef struct litryn_glyph_run_use
+{
+    litryn_glyph_run *run;
+    size_t source_cluster, source_glyph;
+} litryn_glyph_run_use;
+
+/* Where a built line's records are held (litryn_glyph_geometry_view.line_runs). */
+typedef struct litryn_glyph_line_run
+{
+    litryn_u32 run, line;
+} litryn_glyph_line_run;
 
 struct litryn_glyph_geometry_view
 {
@@ -290,25 +291,29 @@ struct litryn_glyph_geometry_view
     const size_t *composed_lines;
     size_t composed_line_count;
     /* Clusters and glyphs are numbered through the whole story (cluster_count and glyph_count,
-     * and every record's ordinals), but held only for the lines built: a built line's records
-     * stand from line_clusters[line] and line_glyphs[line] in clusters and glyphs, in its order
-     * (litryn_glyph_geometry_cluster_index, litryn_glyph_geometry_glyph_index). A line taken from
-     * an earlier result (reused, reused_lines) holds none. */
-    const litryn_glyph_geometry_cluster *clusters;
+     * and every record's ordinals), but held only for the lines built, in glyph runs
+     * (glyph_run.h): a built line's records are line line_runs[line].line of run
+     * runs[line_runs[line].run] (litryn_glyph_geometry_cluster_at, _glyph_at, _turn_at). A line
+     * on a page taken from an earlier result (reused) or pending holds none: its run is
+     * UINT32_MAX. Each run is the lines of one paragraph, consecutive in line order. */
     size_t cluster_count;
-    const litryn_glyph_geometry_glyph *glyphs;
     size_t glyph_count;
-    const litryn_u32 *line_clusters, *line_glyphs;
+    const litryn_glyph_run_use *runs;
+    size_t run_count;
+    const litryn_glyph_line_run *line_runs;
     /* With a reuse callback, per page: the earlier page it named, or SIZE_MAX. Such a page's
      * clusters and glyphs are unwritten. NULL without one. */
     const size_t *reused;
-    /* With a line reuse callback, per line: the earlier line it named, or SIZE_MAX (always on a
-     * page that named an earlier page). Such a line's clusters and glyphs are unwritten. */
-    const size_t *reused_lines;
-    /* With a turned line (litryn_glyph_geometry_line.turned), one per glyph held
-     * (litryn_glyph_turn, beside glyphs), zero for an upright glyph; NULL when no line is turned. A
-     * turned glyph's origin is already where it stands. */
-    const litryn_glyph_turn *turns;
+    /* With the request's runs, per line: the line of the result those runs were made with that
+     * held the same records, where its run was taken, else SIZE_MAX; NULL without. */
+    const size_t *taken_lines;
+    /* Beside taken_lines, per line: whether the run it took was the last result's run itself,
+     * taken whole by reference (its origin, and so its line's records, unchanged). */
+    const bool *runs_taken;
+    /* A line may be turned (litryn_glyph_geometry_line.turned): its glyphs' runs hold their
+     * turns (litryn_glyph_geometry_turn_at). A turned glyph's origin is already where it
+     * stands. */
+    bool turned;
     /* Each turned line holding no cluster, in line order. */
     const litryn_glyph_line_turn *empty_turns;
     size_t empty_turn_count;
@@ -327,25 +332,71 @@ static inline bool litryn_glyph_geometry_built(const litryn_glyph_geometry_view 
     return p < v->built_pages && (!v->pending || !v->pending[p]);
 }
 
-/* Where a built line's cluster numbered `cluster` (of the line) is held in clusters: at its number
- * in a view with no line_clusters, which holds every line's. */
-static inline size_t litryn_glyph_geometry_cluster_index(const litryn_glyph_geometry_view *v,
-                                                         size_t line, size_t cluster)
+/* Where built line `line`'s records stand: in its run, at its line there. */
+static inline litryn_glyph_run_place
+litryn_glyph_geometry_place(const litryn_glyph_geometry_view *v, size_t line)
 {
-    return v->line_clusters ? v->line_clusters[line] + (cluster - v->lines[line].first_cluster)
-                            : cluster;
+    const litryn_glyph_geometry_line *l = &v->lines[line];
+    const litryn_glyph_line_run at = v->line_runs[line];
+    const litryn_glyph_run_use *use = at.run != UINT32_MAX ? &v->runs[at.run] : NULL;
+    return (litryn_glyph_run_place){.page = l->page,
+                                    .line = line,
+                                    .first_cluster = l->first_cluster,
+                                    .first_glyph = l->first_glyph,
+                                    .inline_origin = l->inline_origin,
+                                    .baseline = l->baseline,
+                                    .source_cluster = use ? use->source_cluster : 0,
+                                    .source_glyph = use ? use->source_glyph : 0};
 }
 
-/* Where a built line's glyph numbered `glyph` (of the line) is held in glyphs and turns. */
-static inline size_t litryn_glyph_geometry_glyph_index(const litryn_glyph_geometry_view *v,
-                                                       size_t line, size_t glyph)
+/* A built line's records, to read in turn: its run, its line there and where it stands. */
+typedef struct litryn_glyph_geometry_records
 {
-    return v->line_glyphs ? v->line_glyphs[line] + (glyph - v->lines[line].first_glyph) : glyph;
+    const litryn_glyph_run *run;
+    size_t line;
+    litryn_glyph_run_place place;
+} litryn_glyph_geometry_records;
+
+static inline litryn_glyph_geometry_records
+litryn_glyph_geometry_records_of(const litryn_glyph_geometry_view *v, size_t line)
+{
+    const litryn_glyph_line_run at = v->line_runs[line];
+    return (litryn_glyph_geometry_records){
+        .run = v->runs[at.run].run, .line = at.line, .place = litryn_glyph_geometry_place(v, line)};
 }
 
-/* Borrows the complete pagination chain. Owns pre-sized geometry only; temporary
- * cluster indexes are released before publication. All failures preserve report.
- * Suppressed clusters retain provenance but emit no glyphs. Exact cumulative
+/* A built line's cluster numbered `cluster` (of the line), whole. */
+static inline litryn_glyph_geometry_cluster
+litryn_glyph_geometry_cluster_at(const litryn_glyph_geometry_view *v, size_t line, size_t cluster)
+{
+    const litryn_glyph_line_run at = v->line_runs[line];
+    return litryn_glyph_run_cluster_at(v->runs[at.run].run, at.line,
+                                       cluster - v->lines[line].first_cluster,
+                                       litryn_glyph_geometry_place(v, line));
+}
+
+/* A built line's glyph numbered `glyph` (of the line), whole. */
+static inline litryn_glyph_geometry_glyph
+litryn_glyph_geometry_glyph_at(const litryn_glyph_geometry_view *v, size_t line, size_t glyph)
+{
+    const litryn_glyph_line_run at = v->line_runs[line];
+    return litryn_glyph_run_glyph_at(v->runs[at.run].run, at.line,
+                                     glyph - v->lines[line].first_glyph,
+                                     litryn_glyph_geometry_place(v, line));
+}
+
+/* A built line's glyph numbered `glyph`'s turn: zero for an upright glyph. */
+static inline litryn_glyph_turn litryn_glyph_geometry_turn_at(const litryn_glyph_geometry_view *v,
+                                                              size_t line, size_t glyph)
+{
+    const litryn_glyph_line_run at = v->line_runs[line];
+    return litryn_glyph_run_turn_at(v->runs[at.run].run, at.line,
+                                    glyph - v->lines[line].first_glyph);
+}
+
+/* Borrows the complete pagination chain. Owns its geometry and a reference to each of its glyph
+ * runs; the records it builds are packed into runs once their pages are filled. All failures
+ * preserve report. Suppressed clusters retain provenance but emit no glyphs. Exact cumulative
  * fragment transforms preserve rounding; additive deltas are never scaled.
  * Exactly one of pagination/flow is required. Flow emits its placed prefix in
  * authored page order, then frame z/ID and column order; composition identities
@@ -363,6 +414,9 @@ litryn_result litryn_glyph_geometry_complete(const litryn_glyph_geometry_request
                                              litryn_glyph_geometry_result *, size_t pages,
                                              const bool *kept);
 void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *);
+/* The result's runs (litryn_glyph_geometry_request.runs), held by the result: a later build of the
+ * story takes from them; hold them to keep them past the result. */
+const litryn_driver_sequence *litryn_glyph_geometry_runs(const litryn_glyph_geometry_result *);
 litryn_result litryn_glyph_geometry_get(const litryn_glyph_geometry_result *,
                                         litryn_glyph_geometry_view *);
 /* A path frame's line's paragraph box: an outline `in` (MOVE,

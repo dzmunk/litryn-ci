@@ -1102,6 +1102,15 @@ if(LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_chunk_driver_tests)
     add_test(NAME litryn.chunk_driver COMMAND litryn_chunk_driver_tests)
     set_tests_properties(litryn.chunk_driver PROPERTIES LABELS "authored;runtime;witness")
+    add_executable(litryn_chunk_driver_records_tests tests/test_chunk_driver_records.c
+        tests/test_allocator.c)
+    target_include_directories(litryn_chunk_driver_records_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_chunk_driver_records_tests PRIVATE litryn::core)
+    litryn_configure_target(litryn_chunk_driver_records_tests)
+    add_test(NAME litryn.chunk_driver_records COMMAND litryn_chunk_driver_records_tests)
+    set_tests_properties(litryn.chunk_driver_records PROPERTIES
+        LABELS "authored;runtime;witness")
     add_executable(litryn_lowering_tests tests/test_lowering.c tests/test_allocator.c)
     target_include_directories(litryn_lowering_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(litryn_lowering_tests PRIVATE LITRYN_LOWERING_STANDALONE=1)
