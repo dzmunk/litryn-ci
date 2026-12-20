@@ -5,7 +5,8 @@ itemization, shaping, break and hyphenation opportunities, lines, justification 
 line and glyph geometry. Styles, local scopes and the editor share one native composition settings
 record, and editing and output compose with the document's selected policy (no Writing/Optimize
 split, quality upgrade, optimize-on-idle or typing-time downgrade). Line selection, its scoring and
-reuse are [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md); whitespace, forced breaks and empty
+reuse, with the kept search an edited paragraph's search resumes from, are
+[PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#resumed-search); whitespace, forced breaks and empty
 paragraphs [EDITING](EDITING.md#whitespace-and-line-breaks); block flow, pagination and paper
 [PUBLISHING](PUBLISHING.md#placement-and-pagination); paint [OUTPUT](OUTPUT.md).
 
@@ -828,6 +829,15 @@ On paper the body's edge is added to the origin once. With W = 100, P_l = 2 and 
 | Ragged, left to right | 102 | −2 | start aligned only |
 | Ragged, right to left, L = 30 | 103 | 73 (W − L + P_r) | start aligned only |
 | No allowance (P_l = P_r = 0) | 100 | 0 | |
+
+A paragraph with protrusion selects its lines by width retirement, as one without does: no
+allowance passes its edge cluster's advance, so splitting an overfull line still lowers a path's
+overflow ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#width-retirement)), and the reference
+build and complete traversal search it in full; a flow's search keeps its starts within a window
+of lines. Open: a
+letter typed near the start of a long one can still search the paragraph to its end, 0.3 s a
+letter at 300 lines and 1.8 s at 3,000, 5.9 s in 1,300 repeated sentences (measured on a laptop;
+see [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#resumed-search)).
 
 ## Glyph geometry
 

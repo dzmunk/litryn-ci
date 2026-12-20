@@ -542,10 +542,117 @@ static bool desired_amounts(void)
     return true;
 }
 
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* A cluster's certified allowances at a line's edges: as its left edge (*left), as its right
+ * (*right), and both as a line's only cluster (*alone). */
+static bool edge_allowances(const litryn_prose_margins *m,
+                            const litryn_tracking_intrinsic_cluster *x, litryn_layout_unit *left,
+                            litryn_layout_unit *right, litryn_optical_fitting_allowance *alone)
+{
+    static const unsigned char letter[] = "m";
+    litryn_tracking_intrinsic_cluster other = *x;
+    other.display_utf8 = letter;
+    other.display_length = 1;
+    other.logical_start = x->logical_start + 64;
+    other.logical_length = 1;
+    litryn_fitting_intrinsic_request q = {.left = other, .right = *x};
+    litryn_fitting_intrinsic_certificate c;
+    CHECK(litryn_prose_fitting_intrinsic((void *)m, &q, &c) == LITRYN_OK && c.certified);
+    *right = c.allowance.right;
+    q = (litryn_fitting_intrinsic_request){.left = *x, .right = other};
+    CHECK(litryn_prose_fitting_intrinsic((void *)m, &q, &c) == LITRYN_OK && c.certified);
+    *left = c.allowance.left;
+    q = (litryn_fitting_intrinsic_request){.left = *x, .right = *x};
+    CHECK(litryn_prose_fitting_intrinsic((void *)m, &q, &c) == LITRYN_OK && c.certified);
+    *alone = c.allowance;
+    return true;
+}
+#endif
+
+/* No allowance passes its edge cluster's natural advance, and a line's only cluster takes on its
+ * two edges together at least what it takes ending a longer line, its left as at any line's
+ * start: width retirement's exchange under protrusion rests on all three (PARAGRAPH_OPTIMIZATION
+ * "Width retirement"). Every scalar to U+2FFF at several advances, by microtype's amounts, a
+ * face's margin data (a hang past the cluster among them) and a `protrusion-amounts` table. */
+static bool allowances_within_advance(void)
+{
+#ifdef LITRYN_TEXT_OPTIMIZER
+    static const litryn_typesetting_margin_glyph glyphs[] = {
+        {.glyph = 5, .left = 0, .listed = LITRYN_TYPESETTING_MARGIN_LEFT},
+        {.glyph = 7,
+         .left = 800,
+         .right = 900,
+         .listed = LITRYN_TYPESETTING_MARGIN_LEFT | LITRYN_TYPESETTING_MARGIN_RIGHT},
+        {.glyph = 9,
+         .left = 5000,
+         .right = 5000,
+         .listed = LITRYN_TYPESETTING_MARGIN_LEFT | LITRYN_TYPESETTING_MARGIN_RIGHT}};
+    const litryn_prose_face_margins faces[] = {{.face = {2}, .glyphs = glyphs, .count = 3}};
+    static const litryn_protrusion_amount amounts[] = {
+        {0x22, 1000, 1000}, {0x2e, 700, 1000}, {0x41, 100, LITRYN_PROTRUSION_UNSET}};
+    const litryn_composition_spec spec = {.justify = true};
+    const litryn_prose_margins margins[] = {{.spec = &spec},
+                                            {.spec = &spec, .faces = faces, .face_count = 1},
+                                            {.spec = &spec, .amounts = amounts, .amount_count = 3}};
+    static const litryn_layout_unit advances[] = {1, 13, 1000, 2000};
+    static const litryn_u32 glyph_ids[] = {5, 7, 9};
+    size_t hung = 0, kept = 0;
+    for (size_t mi = 0; mi < sizeof(margins) / sizeof(*margins); ++mi)
+        for (litryn_u32 scalar = 0x20; scalar < 0x3000; ++scalar)
+        {
+            if (scalar >= 0xd800 && scalar < 0xe000)
+                continue;
+            unsigned char utf8[4];
+            size_t length = 0;
+            if (scalar < 0x80)
+                utf8[length++] = (unsigned char)scalar;
+            else if (scalar < 0x800)
+            {
+                utf8[length++] = (unsigned char)(0xc0 | scalar >> 6);
+                utf8[length++] = (unsigned char)(0x80 | (scalar & 0x3f));
+            }
+            else
+            {
+                utf8[length++] = (unsigned char)(0xe0 | scalar >> 12);
+                utf8[length++] = (unsigned char)(0x80 | (scalar >> 6 & 0x3f));
+                utf8[length++] = (unsigned char)(0x80 | (scalar & 0x3f));
+            }
+            for (size_t ai = 0; ai < sizeof(advances) / sizeof(*advances); ++ai)
+                for (size_t gi = 0; gi < sizeof(glyph_ids) / sizeof(*glyph_ids); ++gi)
+                {
+                    const litryn_tracking_intrinsic_cluster x = {.display_utf8 = utf8,
+                                                                 .display_length = length,
+                                                                 .logical_length = length,
+                                                                 .face = {2},
+                                                                 .script = {{'L', 'a', 't', 'n'}},
+                                                                 .design_advance = 1000,
+                                                                 .natural_advance = advances[ai],
+                                                                 .left_glyph = glyph_ids[gi],
+                                                                 .right_glyph = glyph_ids[gi]};
+                    litryn_layout_unit left = 0, right = 0;
+                    litryn_optical_fitting_allowance alone;
+                    CHECK(edge_allowances(&margins[mi], &x, &left, &right, &alone));
+                    const litryn_layout_unit advance = advances[ai];
+                    CHECK(left >= 0 && left <= advance && right >= 0 && right <= advance &&
+                          alone.left == left && alone.right >= 0 && alone.right <= right &&
+                          alone.left + alone.right >= right);
+                    hung += left || right;
+                    kept += alone.right < right;
+                }
+        }
+    /* Some edges hang, and some only cluster keeps its right edge to what its left leaves. */
+    CHECK(hung && kept);
+    printf("PASS every allowance within its cluster's advance (%zu edges hang, %zu only clusters "
+           "kept)\n",
+           hung, kept);
+#endif
+    return true;
+}
+
 int main(void)
 {
     return capacities() && latin_profiles() && optical_table() && font_amounts() &&
-                   table_amounts() && desired_amounts()
+                   table_amounts() && desired_amounts() && allowances_within_advance()
                ? 0
                : 1;
 }

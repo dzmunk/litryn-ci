@@ -86,6 +86,10 @@ typedef struct litryn_hyphenation_chunk
     const litryn_hyphenation_candidate_record *candidates;
 } litryn_hyphenation_chunk;
 
+/* Another holder of a chunk (NULL: none), and one gone: the last frees it. */
+void litryn_hyphenation_chunk_hold(const litryn_hyphenation_chunk *);
+void litryn_hyphenation_chunk_let_go(const litryn_hyphenation_chunk *);
+
 /* A paragraph of the discovery: its chunk (NULL when it has no span), its key, and the bases that
  * make its records the discovery's: its index, logical start, first scalar and grapheme, and the
  * numbers of its first span and candidate (the counts of those before it). Its scalar and

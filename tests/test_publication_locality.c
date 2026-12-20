@@ -9624,6 +9624,7 @@ static bool stops_refused_by_cause(void)
 
 #include "counted_work_checks.h"
 #include "glyph_run_session_checks.h"
+#include "resumed_search_session_checks.h"
 
 int main(int argc, char **argv)
 {
@@ -9695,6 +9696,7 @@ int main(int argc, char **argv)
                     margin_moves_body() && snapshot_chunks_keep_their_bytes() &&
                     section_transport_allocation_failures() &&
                     inserted_paragraph_keeps_other_context_units() &&
+                    paths_moved_apart_converge_by_cost_to_go() &&
                     a_letter_changes_one_page_and_the_next_bindings() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&

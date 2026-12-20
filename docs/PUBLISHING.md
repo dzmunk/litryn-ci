@@ -1421,7 +1421,10 @@ paragraph takes the paragraph-local edit again.
   origin.
   The plan store holds each paragraph's plan as a reference-counted record, and the paragraph-local
   edit's generation holds every other paragraph's plan of the last one, making only the edited
-  paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). The optimizer's result is still
+  paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). A plan also holds its
+  paragraph's kept record by reference, the searches of its making in reference-counted chunks, so
+  the record goes wherever the plan goes and a paragraph's next search resumes from it
+  (PARAGRAPH_OPTIMIZATION "Resumed search"). The optimizer's result is still
   written line by line, numbered across the story: a letter writes every line's plan, placement and
   scaling records again from the held plans, and checks only the edited paragraphs' lines against
   them, every other line being the last build's, which its build checked (all of them under verify).
@@ -1650,7 +1653,10 @@ generation its splice made, which no display read; the store keeps how that spli
 (`litryn_paragraph_reuse_last_splice`), and the next layout of the same edit against the last
 display splices that generation's paragraphs it placed again, its display's proof the two splices'
 together. With footnotes, a range of the text whose notes' bodies
-set the lines they did, with the same gap and measure, the notes' places made again from the lines.
+set the lines they did, with the same gap and measure, the notes' places made again from the lines;
+placing that reaches the text's end ends there, the bodies standing as they stood (each is placed
+from the top of the notes' own area, whatever the cursor), so the paragraphs placed are the text's
+alone.
 Only the lines the build composed rather than restored are checked against their composition,
 spacing, scaling and advances (all under verify). The frame flow takes the last placement of the
 paragraphs before and after the placed ones (`litryn_publishing_flow_request.changed_count`), and

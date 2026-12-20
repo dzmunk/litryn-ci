@@ -52,6 +52,10 @@ typedef struct litryn_linebreak_chunk
     litryn_linebreak_record records[];
 } litryn_linebreak_chunk;
 
+/* Another holder of a chunk (NULL: none), and one gone: the last frees it. */
+void litryn_linebreak_chunk_hold(const litryn_linebreak_chunk *);
+void litryn_linebreak_chunk_let_go(const litryn_linebreak_chunk *);
+
 /* A paragraph of the analysis: its chunk, and the bases that make its records the analysis's
  * (its logical start, and the number of its first opportunity: the count of those before it). */
 typedef struct litryn_linebreak_paragraph

@@ -7,19 +7,21 @@
  * every third paragraph, and of prose with a heading every twentieth and a contents listing them
  * with their pages before it (where a letter in a heading is counted too), of prose through a fixed
  * frame per page with the last page's worth left overset, and of prose with a long table after its
- * eleventh paragraph whose rows each edit moves across frames, at 17, 103 and 264 pages, with two
- * pages in view and with every page exact, for a Replace All of 200 matches spread through the
- * text, and for a reveal of the last paragraph set. Glyph geometry's walks find their change over
- * every line only with notes, overset or a table, and never make a walk whole. Every stage's counts
- * must be equal at every length but pagination's, which may grow by a few records per page added,
- * and a reveal's, which halves over the text, its lines, its pages and a page's cells and so may
- * grow by a few records each time the document doubles. tests/counted_work.txt lists today's
- * exceptions, each a stage's counts at the three lengths, which a run may not exceed; a row whose
- * stage now passes, or one a run no longer needs, fails until it is taken out. */
+ * eleventh paragraph whose rows each edit moves across frames, at 17, 103 and 264 pages, and of one
+ * paragraph of 24, 154 and 395 sentences (where an Enter and a Backspace near its start split it
+ * and join it again, its long tail taking its kept search), with two pages in view and with every
+ * page exact, for a Replace All of 200 matches spread through the text, and for a reveal of the
+ * last paragraph set. Glyph geometry's walks find their change over every line only with notes,
+ * overset or a table, and never make a walk whole. Every stage's counts must be equal at every
+ * length but pagination's, which may grow by a few records per page added, and a reveal's, which
+ * halves over the text, its lines, its pages and a page's cells and so may grow by a few records
+ * each time the document doubles. tests/counted_work.txt lists today's exceptions, each a stage's
+ * counts at the three lengths, which a run may not exceed; a row whose stage now passes, or one a
+ * run no longer needs, fails until it is taken out. */
 enum
 {
     WORK_LENGTHS = 3,
-    WORK_DOCUMENTS = 5,
+    WORK_DOCUMENTS = 6,
     WORK_EDITS = 6,
     WORK_MATCHES = 200, /* A Replace All's, at every length. */
     WORK_MODES = 2,
@@ -33,28 +35,28 @@ static const char *const work_stages[LITRYN_STAGES] = {
     "shaping",        "line-breaks",   "composer",  "line-geometry", "pagination",
     "glyph-geometry", "display",       "semantics", "targets",       "page-semantics",
     "inspection",     "serialization", "html",      "reveal"};
-static const char *const work_documents[WORK_DOCUMENTS] = {"prose", "notes", "contents", "overset",
-                                                           "table"};
+static const char *const work_documents[WORK_DOCUMENTS] = {"prose",   "notes", "contents",
+                                                           "overset", "table", "paragraph"};
 static const char *const work_edits[WORK_EDITS] = {"letter",  "enter",       "backspace",
                                                    "heading", "replace-all", "reveal"};
 static const char *const work_modes[WORK_MODES] = {"view", "whole"};
-/* Paragraphs giving 17, 103 and 264 pages of prose (a contents' pages come before them). */
-static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {{247, 1545, 3955},
-                                                                     {221, 1337, 3423},
-                                                                     {247, 1545, 3955},
-                                                                     {247, 1545, 3955},
-                                                                     {247, 1545, 3955}};
+/* Paragraphs giving 17, 103 and 264 pages of prose (a contents' pages come before them); for the
+ * one long paragraph, its sentences. */
+static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {
+    {247, 1545, 3955}, {221, 1337, 3423}, {247, 1545, 3955},
+    {247, 1545, 3955}, {247, 1545, 3955}, {24, 154, 395}};
 
 /* Plain prose of `paragraphs` paragraphs in one paginate: with `document` 1 a note on every third
  * one, with 2 a heading before every twentieth and a contents with page numbers before them; with 3
  * the prose through one frame per page, a page fewer than it fills; with 4 a table of sixty rows,
- * over pages, after the eleventh paragraph. */
+ * over pages, after the eleventh paragraph; with 5 one paragraph of that many sentences. */
 static size_t work_source(size_t document, size_t paragraphs)
 {
     const bool notes = document == 1;
     const bool headings = document == 2;
     const bool overset = document == 3;
     const bool table = document == 4;
+    const bool sentences = document == 5;
     /* About 15 paragraphs fill a page. */
     const size_t frames = paragraphs * 16 / 247;
     size_t n = (size_t)snprintf(
@@ -92,11 +94,12 @@ static size_t work_source(size_t document, size_t paragraphs)
             snprintf(note, sizeof(note), "\\footnote{A note on paragraph %zu.}", p);
         }
         n += (size_t)snprintf(source + n, CAP - n,
-                              "\nParagraph %zu.%s Typography begins with words and spaces. A "
+                              "%s%s %zu.%s Typography begins with words and spaces. A "
                               "paragraph can choose its lines together so that a short word on "
                               "one line leaves more room for the next sentence. The native "
-                              "engine measures every glyph from the supplied font.\n",
-                              p, note);
+                              "engine measures every glyph from the supplied font.%s",
+                              sentences && p ? " " : "\n", sentences ? "Sentence" : "Paragraph", p,
+                              note, sentences && p + 1 < paragraphs ? "" : "\n");
     }
     n += (size_t)snprintf(source + n, CAP > n ? CAP - n : 0, "\n}\n");
     for (size_t f = 0; overset && f < frames && n < CAP; ++f)
@@ -169,12 +172,13 @@ static bool work_replace_all(litryn_editor_session *s, litryn_u64 *revision, lit
     return true;
 }
 
-/* A reveal of paragraph `paragraph`, far past the edits: found on its page when that page is
- * exact, else refused naming it (EDITOR_APP "Protocol"). */
-static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, size_t paragraph)
+/* A reveal of the paragraph or sentence `word` `paragraph`, far past the edits: found on its page
+ * when that page is exact, else refused naming it (EDITOR_APP "Protocol"). */
+static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, const char *word,
+                        size_t paragraph)
 {
     char needle[48];
-    snprintf(needle, sizeof(needle), "Paragraph %zu. ", paragraph);
+    snprintf(needle, sizeof(needle), "%s %zu. ", word, paragraph);
     const size_t at = position_of(s, needle);
     CHECK(at != SIZE_MAX);
     const litryn_editor_command command = {.revision = revision, .from = at + 4, .to = at + 4};
@@ -186,8 +190,9 @@ static bool work_reveal(litryn_editor_session *s, litryn_u64 revision, size_t pa
 
 /* Each edit's counts in one session of a document at one length: a letter typed twice into one
  * paragraph, two Enters and two Backspaces, each second one counted, in the contents' text two
- * letters in a heading, the second counted, two Replace Alls, the second counted, then two reveals
- * of the last paragraph (with text overset, of one on a page), the second counted. */
+ * letters in a heading, the second counted, outside the one paragraph two Replace Alls, the second
+ * counted, then two reveals of the last paragraph (with text overset, of one on a page), the second
+ * counted. */
 static bool work_measure(size_t document, size_t length, size_t mode,
                          litryn_stage_work counts[WORK_EDITS], size_t *pages)
 {
@@ -248,13 +253,17 @@ static bool work_measure(size_t document, size_t length, size_t mode,
             {
                 break; /* Only the contents' text has headings. */
             }
+            if (e == 4 && document == 5)
+            {
+                break; /* A Replace All's matches lie in many paragraphs. */
+            }
             if (e == WORK_EDITS - 1)
             {
                 /* The story's last paragraph; with text overset, one three quarters in, on a
                  * page. */
                 const size_t paragraphs = work_paragraphs[document][length];
-                CHECK(
-                    work_reveal(s, revision, document == 3 ? paragraphs * 3 / 4 : paragraphs - 1));
+                CHECK(work_reveal(s, revision, document == 5 ? "Sentence" : "Paragraph",
+                                  document == 3 ? paragraphs * 3 / 4 : paragraphs - 1));
                 continue;
             }
             if (e == 4)
@@ -263,7 +272,10 @@ static bool work_measure(size_t document, size_t length, size_t mode,
             }
             else
             {
-                CHECK(work_edit(s, &revision, ++sequence, steps[e][k].needle, steps[e][k].deleted,
+                /* In the one paragraph, the Backspaces join again what the Enters split. */
+                const bool join = document == 5 && e == 2;
+                CHECK(work_edit(s, &revision, ++sequence,
+                                join ? steps[1][k].needle : steps[e][k].needle, steps[e][k].deleted,
                                 steps[e][k].insert));
             }
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&

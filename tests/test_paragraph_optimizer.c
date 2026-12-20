@@ -6725,8 +6725,8 @@ static litryn_result provide_long(void *user, const litryn_hyphenation_provider_
  * the paragraph's start. */
 static bool resumed_long_word(void)
 {
-    char text[512];
-    long_word w = {.text = text, .start = 8, .length = 160};
+    char text[2048];
+    long_word w = {.text = text, .start = 8, .length = 640};
     memcpy(text, "lead in ", 8);
     for (size_t i = 0; i < w.length; ++i)
         text[w.start + i] = (char)('a' + i % 26);
@@ -6742,9 +6742,9 @@ static bool resumed_long_word(void)
     {
         size_t at;
         bool resumes, few;
-    } edits[] = {{SIZE_MAX, false, false}, {160, true, true}, {161, true, true},
-                 {162, true, true},        {163, true, true}, {80, true, false},
-                 {0, false, false},        {165, true, true}, {40, true, false}};
+    } edits[] = {{SIZE_MAX, false, false}, {640, true, true}, {641, true, true},
+                 {642, true, true},        {643, true, true}, {320, true, false},
+                 {0, false, false},        {645, true, true}, {400, true, false}};
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
     {
@@ -6798,6 +6798,118 @@ static bool resumed_long_word(void)
     }
     litryn_paragraph_reuse_destroy(reuse);
     puts("PASS a word typed over many lines resumes the search at its last lines");
+    return true;
+}
+
+/* An edit before a long paragraph's first line that makes that line overfull adds one large
+ * offset to every total after it while every later frontier is the last search's: the search
+ * converges on the last one with that offset, and with reuse_verify every state equals a search
+ * from the paragraph's start, so no decision past the edit read a total but relative to another
+ * of the same frontier (PARAGRAPH_OPTIMIZATION "Resumed search"). */
+static bool resumed_large_offset(void)
+{
+    static const char *const words[] = {"harbour",        "nets",  "at", "quiet",
+                                        "responsibility", "gulls", "a",  "interpretation",
+                                        "boats",          "early"};
+    char text[4096];
+    size_t n = 0;
+    for (size_t i = 0; i < 300; ++i)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%s", i ? " " : "",
+                              words[(i * 7 + i / 3) % 10]);
+    }
+    CHECK(n < 3000);
+    /* The store and the builds share one allocator, which each failure below fails once. */
+    static test_allocator_state memory;
+    memory = (test_allocator_state){0};
+    litryn_paragraph_reuse *reuse;
+    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&memory), &reuse) == LITRYN_OK);
+    const unsigned char identity[] = {11};
+    litryn_u64 overflow = 0;
+    for (size_t e = 0; e < 3; ++e)
+    {
+        if (e)
+        {
+            /* A word no line holds, then longer. */
+            const char *word =
+                e == 1 ? "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz " : "abcdefghijklm";
+            const size_t length = strlen(word);
+            memmove(text + length, text, strlen(text) + 1);
+            memcpy(text, word, length);
+        }
+        setup s = {0};
+        backend b = {0};
+        language l = {0};
+        spacing p = {.stretch = 15, .shrink = 10};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&s, &l, &h));
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 60);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        litryn_paragraph_optimizer_report cold;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &cold) == LITRYN_OK &&
+              cold.result);
+        litryn_paragraph_optimizer_view expected;
+        CHECK(litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK &&
+              expected.line_count > 48);
+        q.reuse = reuse;
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        q.reuse_verify = true;
+        litryn_paragraph_optimizer_report r;
+        if (e == 2)
+        {
+            /* Every allocation of a converging resumed search fails cleanly: nothing held, the
+             * store as it was. */
+            const size_t retained = memory.live_count;
+            const size_t before = memory.attempts;
+            litryn_paragraph_reuse_begin(reuse);
+            CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, &o,
+                                                               &r) == LITRYN_OK &&
+                  r.result);
+            const size_t sites = memory.attempts - before;
+            litryn_paragraph_optimizer_destroy(r.result);
+            litryn_paragraph_reuse_restore(reuse);
+            CHECK(memory.live_count == retained && sites > 8);
+            for (size_t site = 1; site <= sites; site += 1 + site / 64)
+            {
+                memory.fail_on_attempt = memory.attempts + site;
+                litryn_paragraph_reuse_begin(reuse);
+                const litryn_result failed = litryn_paragraph_optimizer_build_interactive(
+                    test_allocator_make(&memory), &q, &o, &r);
+                memory.fail_on_attempt = 0;
+                if (failed == LITRYN_OK)
+                {
+                    litryn_paragraph_optimizer_destroy(r.result);
+                }
+                litryn_paragraph_reuse_restore(reuse);
+                CHECK(memory.live_count == retained && !memory.metadata_error);
+            }
+        }
+        CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, &o,
+                                                           &r) == LITRYN_OK &&
+              r.result);
+        litryn_paragraph_optimizer_view v;
+        CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+        CHECK(value_fingerprint(&v) == value_fingerprint(&expected));
+        /* Edited at its start, the search loads nothing: whatever it takes of the last search is
+         * past where it converged, with the first line's overflow grown by the offset. */
+        CHECK((r.interactive.resumed_states != 0) == (e != 0));
+        CHECK(v.paragraphs[0].overflow > overflow || e == 0);
+        overflow = v.paragraphs[0].overflow;
+        litryn_paragraph_optimizer_destroy(r.result);
+        litryn_paragraph_optimizer_destroy(cold.result);
+        litryn_hyphenation_destroy(h);
+        cleanup(&s);
+    }
+    CHECK(overflow > 0);
+    litryn_paragraph_reuse_destroy(reuse);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    puts("PASS a large offset from an edit at a paragraph's start converges, verified");
     return true;
 }
 
@@ -6962,8 +7074,8 @@ static bool measured_search(void)
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
     return resumed_search() && kept_line_origins() && origin_churn() && resumed_long_word() &&
-           measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
-           first_line_indents() && explicit_region_transitions() &&
+           resumed_large_offset() && measured_reuse_scope() && measured_refinement() &&
+           region_top_spacing() && first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&
            paragraph_composers() && kept_regions() && column_balance() && split_lanes() &&
            span_bands() && grid_lines() && footnote_areas() && footnote_balance();
@@ -7713,8 +7825,9 @@ int main(int argc, char **argv)
                    ? 0
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--fitting"))
-        return fitting_backtracking() && start_fitting() && fitting_window() && scaled_window() ? 0
-                                                                                                : 1;
+        return fitting_backtracking() && start_fitting() && fitting_retirement() && scaled_window()
+                   ? 0
+                   : 1;
     if (argc == 2 && !strcmp(argv[1], "--quality"))
         return quality_matrix() && quality_arithmetic() && candidate_policy_failures() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--bench-prose"))

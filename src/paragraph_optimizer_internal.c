@@ -167,9 +167,9 @@ void litryn_optimizer_line_window_cap(builder *b, candidate *c)
 
 /* Later tie breaks compare predecessor state indices, so where a route may leave
  * some edges uninspected (width retirement, merged stable-measure states) a
- * destination's slots must not depend on which edge first reached them. Equal keys
- * keep admission order; those differ only in a RIGHT patch value, which only complete
- * traversal reaches. Optical environments retain admission order in every route. */
+ * destination's slots must not depend on which edge first reached them: every route puts them
+ * in this order. Equal keys keep admission order; those differ only in a RIGHT patch value,
+ * which only complete traversal reaches. */
 /* A destination's state order: by fitness, discretionary last, hyphen run, line count, then
  * cursor; negative where a comes first. */
 static int state_order(const state *p, const state *value)
@@ -191,11 +191,6 @@ static int state_order(const state *p, const state *value)
 
 void litryn_optimizer_order_states(builder *b, candidate *c)
 {
-    const litryn_paragraph_optimizer_request *q = b->request;
-    if (!q->flow && q->fitting)
-    {
-        return;
-    }
     state *states = b->states.data;
     state *group = states + c->first_state;
     for (size_t i = 1; i < c->state_count; ++i)
@@ -209,20 +204,6 @@ void litryn_optimizer_order_states(builder *b, candidate *c)
         }
         group[at] = value;
     }
-}
-
-bool litryn_optimizer_states_ordered(const builder *b, const candidate *c)
-{
-    const litryn_paragraph_optimizer_request *q = b->request;
-    const state *group = (const state *)b->states.data + c->first_state;
-    for (size_t i = 1; i < c->state_count && (q->flow || !q->fitting); ++i)
-    {
-        if (state_order(&group[i - 1], &group[i]) > 0)
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 /* The penalty of a break after the run holding logical byte `at`: its formula's (math_parse.h)
@@ -1308,7 +1289,8 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         bool reused = false;
         bool replayed = false;
         litryn_vector_clear(&b->found);
-        b->selected_resume = NULL;
+        litryn_optimizer_resume_let_go(b->paragraph_resume);
+        b->paragraph_resume = NULL;
         observe(b, 1, pi);
         const litryn_optimizer_group current = {group, group_line, group_automatic, group_selected,
                                                 group_cursor};
@@ -1407,7 +1389,8 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             b->across_count = 0;
         recompose:;
             litryn_vector_clear(&b->found);
-            b->selected_resume = NULL;
+            litryn_optimizer_resume_let_go(b->paragraph_resume);
+            b->paragraph_resume = NULL;
             litryn_optimizer_segment_fn flow_compose = compose;
             /* A drop cap's lines have their own measures, a span's and a lane's are not the
              * index's, and a first line's break is forced: placed by the exact search. A split
@@ -1605,15 +1588,16 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
         }
         TRY(litryn_optimizer_reuse_origins(b, pi, &p, replayed));
         p.identity = litryn_optimizer_reuse_identity(b, pi);
-        litryn_optimizer_resume_name(b->selected_resume, p.identity);
-        b->selected_resume = NULL;
         TRY(litryn_vector_append(&b->result->paragraphs, &p, 1));
         ++b->report.work.paragraphs;
         observe(b, 1, pi);
         if (reusing)
         {
+            /* Its plan's body takes its kept search. */
             TRY(litryn_optimizer_reuse_save(b, pi, &p));
         }
+        litryn_optimizer_resume_let_go(b->paragraph_resume);
+        b->paragraph_resume = NULL;
     paragraph_complete:
         TRY(litryn_optimizer_table_close(b, pi, &current));
         if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
@@ -1765,6 +1749,11 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     /* Paragraphs composed, and the map over every paragraph the composition took them by. */
     b->report.counted.made += composed.work.paragraphs - composed.work.copied_paragraphs;
     b->report.counted.walked += map ? b->breaks.paragraph_count : 0;
+    /* The searches: edges composed, states taken from kept searches and kept records compared
+     * with this composition's inputs. */
+    b->report.counted.made += b->report.work.edges;
+    b->report.counted.copied += b->report.interactive.resumed_states;
+    b->report.counted.compared += b->report.interactive.resume_compared;
     if (composed.outcome != LITRYN_LINE_COMPOSE_READY)
     {
         b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_REPLAY_REFUSED;
@@ -2760,7 +2749,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                             sizeof(size_t),
                             sizeof(size_t),
                             sizeof(litryn_line_plan_line),
-                            sizeof(size_t),
+                            sizeof(litryn_optimizer_found),
                             sizeof(size_t),
                             sizeof(litryn_optimizer_span)};
     const size_t aligns[] = {_Alignof(litryn_paragraph_optimizer_paragraph),
@@ -2771,7 +2760,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                              _Alignof(size_t),
                              _Alignof(size_t),
                              _Alignof(litryn_line_plan_line),
-                             _Alignof(size_t),
+                             _Alignof(litryn_optimizer_found),
                              _Alignof(size_t),
                              _Alignof(litryn_optimizer_span)};
     litryn_result status = LITRYN_OK;
@@ -2952,6 +2941,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     litryn_vector_destroy(&b.forced);
     litryn_vector_destroy(&b.forced_plan);
     litryn_vector_destroy(&b.found);
+    litryn_optimizer_resume_let_go(b.paragraph_resume);
     litryn_vector_destroy(&b.starts);
     litryn_vector_destroy(&b.spanning);
     litryn_vector_destroy(&b.floors);

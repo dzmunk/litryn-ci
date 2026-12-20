@@ -4504,6 +4504,10 @@ static void count_composer(litryn_text_layout_report *r, const litryn_hyphenatio
     c[LITRYN_STAGE_COMPOSER].made += optimized->reuse_misses;
     c[LITRYN_STAGE_COMPOSER].copied +=
         optimized->kept_spacing_lines + optimized->kept_expansion_lines;
+    r->work.converged_by_offset = litryn_stage_sum(r->work.converged_by_offset,
+                                                   optimized->interactive.resume_offset_converged);
+    r->work.converged_by_cost =
+        litryn_stage_sum(r->work.converged_by_cost, optimized->interactive.resume_ahead_converged);
 }
 #endif
 

@@ -30,7 +30,15 @@ typedef struct builder
     size_t cluster, start;
 } builder;
 
-static void chunk_drop(const litryn_linebreak_chunk *held)
+void litryn_linebreak_chunk_hold(const litryn_linebreak_chunk *held)
+{
+    if (held)
+    {
+        ++((litryn_linebreak_chunk *)(void *)held)->references;
+    }
+}
+
+void litryn_linebreak_chunk_let_go(const litryn_linebreak_chunk *held)
 {
     litryn_linebreak_chunk *c = (litryn_linebreak_chunk *)(void *)held;
     if (c && !--c->references)
@@ -467,7 +475,7 @@ static litryn_result keep_paragraph(builder *b, const litryn_linebreak_result *o
                                                .chunk = was->chunk};
     /* Reserved: cannot fail. */
     (void)litryn_vector_append(&b->result->paragraphs, &record, 1);
-    ++((litryn_linebreak_chunk *)(void *)was->chunk)->references;
+    litryn_linebreak_chunk_hold(was->chunk);
     b->result->opportunity_count += record.opportunity_count;
     ++b->work.kept_paragraphs;
     return LITRYN_OK;
@@ -594,7 +602,7 @@ void litryn_linebreak_destroy(litryn_linebreak_result *result)
     const litryn_linebreak_paragraph *paragraphs = result->paragraphs.data;
     for (size_t i = 0; i < result->paragraphs.length; ++i)
     {
-        chunk_drop(paragraphs[i].chunk);
+        litryn_linebreak_chunk_let_go(paragraphs[i].chunk);
     }
     litryn_vector_destroy(&result->paragraphs);
     litryn_vector_destroy(&result->undivided);

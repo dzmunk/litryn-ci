@@ -274,7 +274,15 @@ static litryn_u64 key_of(const builder *b, size_t pi)
                : 0;
 }
 
-static void chunk_drop(const litryn_hyphenation_chunk *held)
+void litryn_hyphenation_chunk_hold(const litryn_hyphenation_chunk *held)
+{
+    if (held)
+    {
+        ++((litryn_hyphenation_chunk *)(void *)held)->references;
+    }
+}
+
+void litryn_hyphenation_chunk_let_go(const litryn_hyphenation_chunk *held)
 {
     litryn_hyphenation_chunk *c = (litryn_hyphenation_chunk *)(void *)held;
     if (c && !--c->references)
@@ -473,10 +481,7 @@ static litryn_result build(builder *b)
                 mark.chunk = m->chunk;
                 mark.span_count = m->span_count;
                 mark.candidate_count = m->candidate_count;
-                if (mark.chunk)
-                {
-                    ++((litryn_hyphenation_chunk *)(void *)mark.chunk)->references;
-                }
+                litryn_hyphenation_chunk_hold(mark.chunk);
                 append_paragraph(b, &mark);
                 b->report.work.spans += mark.span_count;
                 b->report.work.candidates += mark.candidate_count;
@@ -604,7 +609,7 @@ void litryn_hyphenation_destroy(litryn_hyphenation_result *result)
     const litryn_hyphenation_paragraph *paragraphs = result->paragraphs.data;
     for (size_t i = 0; i < result->paragraphs.length; ++i)
     {
-        chunk_drop(paragraphs[i].chunk);
+        litryn_hyphenation_chunk_let_go(paragraphs[i].chunk);
     }
     litryn_vector_destroy(&result->paragraphs);
     litryn_vector_destroy(&result->changes);

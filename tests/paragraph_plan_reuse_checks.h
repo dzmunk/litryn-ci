@@ -1130,7 +1130,8 @@ static bool plan_reuse_splice(void)
  * clause that adds lines moves every later paragraph: the composition places them from their plans,
  * and the flow places them too, taking those before. Each layout's flow equals one placed whole
  * (the layout's oracle) and its display a cold layout's; every allocation of a taken flow fails in
- * turn, and the next layout takes it again. */
+ * turn, and the next layout takes it again. With a footnote the composition's splice is taken at
+ * the text's end, where every body stands as it stood, so the flow takes those paragraphs too. */
 static bool plan_reuse_flow(void)
 {
 #define FLOW_HEAD \
@@ -1146,6 +1147,7 @@ static bool plan_reuse_flow(void)
 #define FLOW_FIRST "A first paragraph that stays as it is while another is typed into.\n\n"
 #define FLOW_SECOND "A second paragraph that stays as it is too.\n\n"
 #define FLOW_LAST "A last paragraph, words enough for two lines."
+#define FLOW_NOTED "A second paragraph with a note\\footnote{Its body.} that stays as it is.\n\n"
 
     static const struct
     {
@@ -1176,8 +1178,16 @@ static bool plan_reuse_flow(void)
                                           "whole clause more for lines of its owns.\n\n" FLOW_LAST
                                           "s}",
          true, 3, 3},
+        /* With a footnote: the bodies stand as they stood once the text's end is placed. */
+        {FLOW_HEAD FLOW_FIRST FLOW_NOTED "A middle paragraph that is typed into.\n\n" FLOW_LAST "}",
+         false, 2, 0},
+        {FLOW_HEAD FLOW_FIRST FLOW_NOTED "A middle paragraph that is typed into, and then a "
+                                         "whole clause more for lines of its own.\n\n" FLOW_LAST
+                                         "}",
+         true, 2, 3},
     };
 
+#undef FLOW_NOTED
 #undef FLOW_LAST
 #undef FLOW_SECOND
 #undef FLOW_FIRST

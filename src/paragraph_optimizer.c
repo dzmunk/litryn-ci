@@ -2316,11 +2316,14 @@ litryn_result litryn_optimizer_exact_segment(builder *b, size_t first, size_t la
         }
         else if (status == LITRYN_OK && !escaped && (!retire || unreached))
         {
-            /* Protrusion, which retirement does not cover, glyph scaling or letter spacing
-             * across unequal measures and a paragraph whose overflow retirement found
-             * unavoidable are searched in the window of lines. */
+            /* Protrusion in a flow, which flow retirement does not cover, glyph scaling or
+             * letter spacing across unequal measures and a paragraph whose overflow retirement
+             * found unavoidable are searched in the window of lines. Without a flow this is the
+             * reference build, which searches a protruded paragraph in full: it defines what the
+             * uniform route's width retirement must select. */
             status = exact_search(b, first, last, start, summary, paragraph, false,
-                                  retire || b->request->fitting || scaled_unequal(b->request),
+                                  retire || (b->request->fitting && b->request->flow) ||
+                                      scaled_unequal(b->request),
                                   &unreached, &escaped);
         }
         if (status != LITRYN_OK || !escaped)

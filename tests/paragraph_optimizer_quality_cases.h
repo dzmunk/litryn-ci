@@ -193,11 +193,12 @@ static bool start_fitting(void)
     return true;
 }
 
-/* Protruded justified paragraphs, which width retirement does not cover, keep each start open only
- * while the window of lines holds it (PARAGRAPH_OPTIMIZATION "Window of lines"): the reference, the
- * interactive search and the complete traversal select the same lines, warm or cold, starts are
- * closed, and doubling the text no more than doubles the edges, give or take a window. */
-static bool fitting_window(void)
+/* Protruded justified paragraphs retire an overfull line's start by width (PARAGRAPH_OPTIMIZATION
+ * "Width retirement"), every exchange holding as the oracle composes it, with no restart: the
+ * reference, the interactive search and the complete traversal (which search it in full, closing
+ * no start) select the same lines, warm or cold, and doubling the text no more than doubles the
+ * edges. */
+static bool fitting_retirement(void)
 {
     static const char *const words[] = {"(ab", "c.", "def", "gh", "ijk.", "l", "mno", "pq."};
     size_t edges[2] = {0}, candidates[2] = {0};
@@ -235,8 +236,20 @@ static bool fitting_window(void)
               complete.result && litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
         CHECK(value_fingerprint(&fv) == value_fingerprint(&v) &&
               value_fingerprint(&cv) == value_fingerprint(&v) && fv.line_count == v.line_count);
-        CHECK(fast.interactive.line_window_closed_starts &&
-              complete.interactive.line_window_closed_starts);
+        CHECK(fast.interactive.width_retired_groups && !fast.interactive.width_restarts &&
+              !complete.interactive.line_window_closed_starts);
+        litryn_paragraph_interactive_options checked = options;
+        checked.retirement_oracle = true;
+        litryn_paragraph_optimizer_report oracle;
+        litryn_paragraph_optimizer_view ov;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &checked,
+                                                           &oracle) == LITRYN_OK &&
+              oracle.result && litryn_paragraph_optimizer_get(oracle.result, &ov) == LITRYN_OK);
+        const litryn_paragraph_interactive_work *ow = &oracle.interactive;
+        CHECK(value_fingerprint(&ov) == value_fingerprint(&v) && ow->retirement_oracle_checks &&
+              ow->retirement_oracle_fast_lines && !ow->retirement_oracle_failures &&
+              !ow->retirement_oracle_overstated && !ow->retirement_oracle_mismatches);
+        litryn_paragraph_optimizer_destroy(oracle.result);
         CHECK(quality_reuse(&q, &options, &v)); /* Warm equals cold. */
         edges[doubled] = fast.work.edges;
         candidates[doubled] = fast.work.candidates;
@@ -249,8 +262,8 @@ static bool fitting_window(void)
     /* Each start's lines stay within the window: the edges grow with the candidates. */
     CHECK(edges[0] && candidates[1] >= 2 * candidates[0] - 2 &&
           edges[1] * candidates[0] <= edges[0] * candidates[1] * 11 / 10);
-    printf("PASS protruded paragraphs keep each start within the window of lines (%zu then %zu "
-           "edges over %zu then %zu candidates)\n",
+    printf("PASS protruded paragraphs retire overfull starts by width (%zu then %zu edges over "
+           "%zu then %zu candidates)\n",
            edges[0], edges[1], candidates[0], candidates[1]);
     return true;
 }

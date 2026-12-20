@@ -972,9 +972,18 @@ typedef struct litryn_paragraph_interactive_work
      * pairs those retirements left uninspected, segments restarted in full, and midpoints
      * whose retirements were withdrawn because no state reached them (a tolerance pass). */
     size_t width_retired_groups, width_skipped_edges, width_restarts, width_unreached_midpoints;
-    /* States a search took from the paragraph's last search instead of searching again
-     * (PARAGRAPH_OPTIMIZATION "Resumed search"). */
-    size_t resumed_states;
+    /* States a search took from the paragraph's kept search instead of searching again
+     * (PARAGRAPH_OPTIMIZATION "Resumed search"): a checkpoint's frontier it resumed at and the
+     * selected states before it, and those of the selection past where it converged. Records of
+     * the paragraph's inputs compared with the kept search's to find where they differ (shared
+     * chunks are not compared). Grafts: the lines before a loaded frontier searched again from an
+     * earlier checkpoint because the selection left that frontier by a state whose line the kept
+     * search does not hold. Searches resumed again from further back where a graft could not be
+     * made. */
+    size_t resumed_states, resume_compared, resume_grafts, resume_restarts;
+    /* Searches that converged by one offset and by cost to go, and the most bytes a kept search's
+     * transient edge log and costs held (PARAGRAPH_OPTIMIZATION "Cost to go"). */
+    size_t resume_offset_converged, resume_ahead_converged, resume_log_bytes;
     /* With retirement_oracle: exchanges composed exactly, those whose joined line is narrower
      * than its parts (failures), decisions whose estimate exceeds the exact gain (overstated),
      * and discharges checked by a line starting in a LEFT patch (patches); fast lines composed

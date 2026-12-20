@@ -4123,6 +4123,21 @@ static litryn_result collect_inputs(const inputs_context *c, const layout_inputs
     return s == LITRYN_OK && !same ? LITRYN_ERROR_INVALID_ARGUMENT : s;
 }
 
+/* Whether two runs of `count` stand-ins are the same, field by field: a stand-in's padding is
+ * never written, so its bytes may differ where every field is equal. */
+static bool same_stand_ins(const litryn_text_layout_stand_in *a,
+                           const litryn_text_layout_stand_in *z, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (a[i].refusal != z[i].refusal || a[i].logical_start != z[i].logical_start)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A paragraph's break moved to another (its anchored object's or list marker's) takes whether it
  * opens a `first` page along, where that is kept. */
 static void move_first(litryn_vector *firsts, size_t from, size_t to)
@@ -4844,10 +4859,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                         : LITRYN_ERROR_INVALID_ARGUMENT;
             }
             const size_t laid = stood.length - presented;
-            equal = equal && cold_stood.length == laid &&
-                    (!laid || !memcmp(cold_stood.data,
-                                      (const litryn_text_layout_stand_in *)stood.data + presented,
-                                      laid * sizeof(litryn_text_layout_stand_in)));
+            equal =
+                equal && cold_stood.length == laid &&
+                same_stand_ins(cold_stood.data,
+                               (const litryn_text_layout_stand_in *)stood.data + presented, laid);
             litryn_vector_destroy(&cold_stood);
             if (fresh)
             {

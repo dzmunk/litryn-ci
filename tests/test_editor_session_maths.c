@@ -1188,10 +1188,11 @@ static bool boxes_resume_search(bool verify)
              "edits, every kept state verified, equal to cold");
         return true;
     }
-    /* The first edit after the opening searches the paragraph whole (the opening's last search
-     * replayed its sizing's plans); typing at the end and at the start then resumes, and a word
-     * before the maths and the tab resumes the window search each failing tolerance pass ends
-     * in, its attempt with retirement searching to the tab's line again. */
+    /* Typing at the end and at the start resumes: checkpoints stand every 16 lines unless a
+     * frontier would cost more than 1,024 bytes a line, and this paragraph's does not, so a letter
+     * at its end searches its last lines again. A word before the maths and the tab resumes the
+     * window search each failing tolerance pass ends in, its attempt with retirement searching to
+     * the tab's line again. */
     CHECK(5 * edges[2] < 3 * edges[0] && 5 * edges[3] < 3 * edges[0] && edges[4] < edges[0]);
     printf("PASS a paragraph with an inline object, maths and a tab resumes its search after "
            "edits, equal to cold: %zu, %zu and %zu edges of %zu\n",

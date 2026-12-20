@@ -966,12 +966,11 @@ physical lines, the earlier flow cursor, then the earlier predecessor state. Can
 traversal is logical and deterministic. Replacing a dominated destination state happens
 before that destination is used as a predecessor.
 
-Where a route may leave edges uninspected (fit-first without optical fitting, and all flow
-search) a finished destination's states are put in value
+Since a route may leave edges uninspected (width retirement, and all flow search), every
+route puts a finished destination's states in value
 order: fitness, discretionary bit, line count, cursor, then admission. "Earlier
 predecessor" therefore means earlier candidate, then this order, in every route, so
-selection does not depend on which edge first reached a state. Other environments never
-skip edges and keep admission order.
+selection does not depend on which edge first reached a state.
 
 Safe candidate assembly invokes no font, shaping or discretionary callbacks.
 Spacing callbacks remain necessary for exact capacities. Equivalent incoming prefix
@@ -979,7 +978,7 @@ states at one source/destination pair reuse candidate facts.
 
 ## Width retirement
 
-Interactive fit-first search with one measure and no optical fitting retires a predecessor
+Interactive fit-first search with one measure retires a predecessor
 group once an edge from it to a shape-safe soft base break overflows. Overflow ranks first, adds
 across lines and is independent of adjustment history: a nonempty soft line's (or `full-justify` last line's)
 is what its width exceeds the measure by after word spacing's, glyph scaling's and letter
@@ -1044,6 +1043,38 @@ line to another measure, so the inequality holds unchanged. Each edge's facts, i
 discharge target its own group's measure; a paragraph whose first indent leaves either measure
 at the margin or below keeps complete traversal. The paragraph's breaks still depend on its
 measure alone, so its plan stays position-free in a uniform story.
+
+Protrusion ([optical margin alignment](TEXT_COMPOSITION.md#optical-margin-alignment)) keeps this
+route. A line's target is its measure plus the allowances it counts (both edges' on an optically
+justified line, otherwise its placement's), and an allowance is at least 0 and at most its edge
+cluster's natural advance: the search refuses a certificate that gives more as an invalid policy,
+and `allowances_within_advance` (`tests/test_composition_policy.c`) checks every amount. Let e(X)
+be what line X's target adds to its measure, W the retired line from i to d, A its head from i
+to m and B the line from m to d. A and W start at one place with one left edge, and a paragraph
+sets placement and justification (a page side's placement follows a line's start), so every
+allowance W counts at its start A counts too, A being soft: e(W) - e(A) is at most W's allowance
+at its end cluster R, which ends B too. Where R is not B's only cluster, W's allowance there is
+B's; where it is, B's right allowance is W's or, where its left leaves less, the rest of R's
+advance, so B's two allowances h together are at least W's. With c(W) ≥ c(A) + c(B) - 1, the
+split's overflows sum to less than W's where c(B) - h ≥ 2 (B fits) and h ≤ T - 2 (B overflows).
+So:
+
+- A midpoint's line holds more than one cluster: a line's only cluster may hang less at its
+  start than a longer line from there (at the right, its start in right-to-left text), so a head
+  of one cluster could count less than W.
+- A discharge's estimate is less h, and h is at most the measure less the margin. A line from
+  the midpoint whose allowances are not known (no fitting ran) discharges nothing.
+- A line beside a drop cap, which hangs nothing at the cap's side, is in a paragraph this route
+  does not run.
+
+The oracle composes each such exchange with its allowances: the parts' overflows must not exceed
+the retired line's by more than a unit, an estimate must not exceed the width less what the
+retired line hangs beyond its head, and a fast line's allowances and target must equal the exact
+ones (`fitting_retirement`, `tests/paragraph_optimizer_quality_cases.h`). Over the bundled
+examples and long corpora it composed 201,813 exchanges and 3.3 million fast lines and found no
+failure (19 December 2026). Over 120 documents it selects the lines the window of lines selects,
+byte for byte; a 3000-line paragraph set with protrusion composes cold in 5.0 s, against 24.5 s in
+the window.
 
 A first-line style (LANGUAGE §4) forces its paragraph's first break instead
 (`litryn_paragraph_flow.first_line_ends`): the edge from the paragraph's start goes to that
@@ -1801,9 +1832,11 @@ keeps each start within a window of lines instead (`LITRYN_OPTIMIZER_LINE_WINDOW
 - **Starts.** Each break's states are ranked as the selection ranks them, and its best state's
   line count (`best_lines`) is kept. A start stays open while its best line count is at most 8
   below that of the latest break reached; past that it is closed and takes no later line
-  (`line_window_closed_starts`). This applies to protrusion, which moves a line's edges by its
-  first and last glyphs and so has no width retirement, in both routes and in the reference
-  build and complete traversal alike, so they select the same lines; to glyph scaling or letter
+  (`line_window_closed_starts`). This applies to protrusion in a flow's search, its reference
+  included, and in a uniform paragraph that width retirement does not cover (a measure at the
+  margin or below, glyph scaling not certified); the reference build and the complete traversal of
+  a uniform paragraph search it in full, the definition width retirement must equal; to glyph
+  scaling or letter
   spacing with lines of unequal measures (per-line measures, or a story's frames of other
   measures, wraps or shaped frames), which flow retirement does not bound, decided from the
   request alone so every route keeps the same states (`scaled_unequal`); and to a search
@@ -1853,65 +1886,89 @@ line's text and shaping, the patches at its two ends and its break's admission. 
 word it reads where the line breaks and, for `hyphenate-zone`, where the word starts within the
 line, never how far the word runs: a discretionary transform is decided by its boundary, trigger
 and runs alone, and a state's line takes its word from the search it is taken into. A paragraph
-searched again after an edit therefore takes the states of its last search for every candidate
-whose edges read nothing the edit changed, and searches from the first one that did
-(`paragraph_resume.c`, `resume_states` in `paragraph_optimizer_fast.c`):
+searched again after an edit therefore takes its last search's frontier at a checkpoint before the
+edit, searches from there, and takes the last search's selection past the point where its
+frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_segment` in
+`paragraph_optimizer_fast.c`):
 
-- **Kept.** After each successful search of a whole paragraph in the interactive index (the
-  uniform route, the paragraph one mandatory segment) the plan store's staged generation keeps,
-  by value, its states (without their prefixes or prepared boundaries, flagged), each candidate's
-  range of them and the frontier before it (open starts, latest line count reached, retirement),
-  and every input the search read: the paragraph's key before its inputs (environment, measure,
-  scoring), the search's own settings (pass, retirement, window, incoming totals, measures,
-  indents, policies present), the paragraph's fields and its items and styled ranges without
-  their places (`litryn_paragraph_resume_key`), and its scalars, graphemes, runs, clusters and
-  glyphs, break opportunities, hyphenation points and candidate lines, with how far into the
-  paragraph each candidate's edges read (its line, patch and the prefixes its states hold,
-  `litryn_optimizer_fast_reach`), and every edge it scored, in order: its start state, its outcome
-  (the slot among its candidate's states it was admitted to, a refusal by the tolerance pass, or a
-  prune by the bound at the segment's end) and what its lines add to the start's totals. The
-  store takes it when the build succeeds; one search is kept for each tolerance pass, the last
-  one searched in it, since a paragraph that needs the last pass is searched in all of them. Where
-  retirement's exchange does not hold, the last is the search in the window of lines; the one
-  with retirement before it restarts, so it is not kept and is searched from the paragraph's
-  start up to its restart each time.
-- **Compared.** A later search of the same settings compares its inputs with the kept ones
-  record by record: any difference in the context resumes nothing; otherwise the first place
-  where a record differs (a range or run that only changed length, at its shorter end), moved
-  back by 8 scalars, the context a patch's shaping is given, is the first changed input. The
-  search resumes at the first candidate that differs or whose edges read that far. The same
-  comparison from the paragraph's end, every kept place and index moved by the difference of the
-  two paragraphs' lengths and counts, finds where the edit's inputs end (moved on by 8 scalars),
-  and the first candidate from which every candidate, and all its edges read, is the kept one's
-  moved.
-- **Resumed.** Every state before that candidate is taken as it was, with its candidates' ranges
-  and the frontier there; the open starts' states take their prefixes again by composing the edge
-  each ends once more, and a taken state's patch is prepared again only if it is selected
-  (`prepare_selected`). The search goes on from there exactly as from the paragraph's start.
-- **Converged.** From that later candidate the search checks, before each candidate, whether it
-  has met the kept search (`converge`): every open start, and every prefix with the edges it was
-  composed through, lies after the edit, and the open starts are the kept ones moved, state for
-  state alike in all an edge reads of them (fitness, hyphen run, retirement, prefix and, with
-  per-line measures, line count) whatever their totals; where the window of lines closes starts,
-  their best states' line counts differ from the kept ones by one difference. Every later edge is
-  then the kept one's, so the search replays the kept edges instead of composing them: each from
-  its start state here (from an open start whose states share one future, its best), its totals
-  summed as the scoring sums them (a sum out of range ends the replay), and pruned, refused or
-  admitted to its slot in order, as the search would. Where every slot's winner is the kept
-  state's edge, the kept states stay in order and (with the window) their best line counts move
-  by the difference, they are taken with this search's totals and moved places, and so are the
-  kept frontier, open starts and edges for the next search. The totals may differ by another
-  amount on each path (two families of breaks can run side by side to the end of a 2000-word
-  paragraph, one through a hyphen in the edited line and one not), so the replay decides each
-  slot on this search's own totals: every decision is made on the values the search would make
-  it on, which is what makes it exact. Where a slot's winner differs, the states replayed before
-  that candidate are taken all the same (they are this search's), with the kept frontier there,
-  moved, its open starts' states taking their prefixes again; the search composes that candidate
-  and tries again only after it (`parted`), since a replay from any earlier candidate parts there
-  too. A tolerance pass whose paragraph start stays open (it places no line from it, or the
-  retirements at a midpoint no line reaches are withdrawn, "Tolerance passes") never meets the
-  kept search, so it searches on to the end: in `justify-2000-three` the earlier passes fail
-  and search from the edit to the paragraph's end on every keystroke.
+- **Kept.** Each search of a whole paragraph in the interactive index (the uniform route, the
+  paragraph one mandatory segment) is kept: the setting pass, every tolerance pass and hyphen-free
+  pass that failed before it, and a search with retirement that restarted (kept up to its
+  restart, with no selection). The searches of one making of a paragraph form its kept record, a
+  list held by reference with its plan in the plan store; it goes wherever the plan goes. What a
+  kept search holds:
+  - Its text, shared by the searches of one making (`kept_text`): the shaping's pieces of the
+    paragraph and its line breaks' and hyphenation's chunks held by reference, its runs as an
+    edge reads them, and its items and styled ranges (`litryn_paragraph_resume_key`) as spans of
+    4 bytes each (its end above its block of 64's, and which distinct value of their key bytes
+    it is, each value stored once).
+  - Its context: the paragraph's key before its inputs (environment, measure, scoring) and the
+    search's settings (pass, retirement, window, incoming totals, measures, indents, policies
+    present).
+  - Its search in chunks, one at each checkpoint: checkpoints stand at least 16 lines apart
+    (`KEPT_LINES`), and further where the frontier kept at one would cost more than 1,024 bytes
+    a line (`KEPT_LINE_BYTES`; a window of lines keeps some 400 states, so it still keeps one
+    every 16 lines: typing latency comes before the kept bytes). At each, the frontier
+    before it (the open starts with their states, the latest line count reached and retirement's
+    start), the selected states from there to the next checkpoint, the least and furthest bytes
+    their edges read and the greatest totals they scored. A chunk is immutable and reference
+    counted, so a search that takes the kept selection past its convergence holds the kept
+    chunks past it, each with the offset that moves it. A chunk holds every candidate and byte in
+    32 bits and each state's totals and counts above the chunk's least (a state in 32 bytes, an
+    open start in 8, a selected state in 36); a search with a value that does not fit keeps
+    nothing.
+  No edge, no candidate's states and no copy of the shaping is kept; candidates are derived again
+  from the held break opportunities.
+
+  A paragraph that reaches fewer than two checkpoints keeps no search. A plan replayed from
+  another (equal inputs, breaks and measures) searches nothing and carries that plan's kept record,
+  so the first letter after Open resumes too.
+- **Compared.** A later search of the same context finds the paragraph's kept record through the
+  plan the store matched it to: by its own paragraph, or, for a paragraph the edit made again, by
+  the paragraphs the change run's first and last were matched to from the ends (the head and
+  tail records, so Enter and Backspace at a paragraph's start resume on both sides). Where the
+  shaping states no runs, as where it shaped again a document whose only paragraph the edit split
+  or joined, they are the last generation's paragraph at its place from the start and the one at
+  its place from the end, as one edit leaves them. It compares
+  the text with the head record's from the start, record by record (each kind of shaping record,
+  the break opportunities, hyphenation points and spans), and with the tail record's from the
+  end, every place and index moved by the difference of the two texts' lengths and counts. The
+  first difference moved back by 8 scalars, the context a patch's shaping is given, is the first
+  changed input; the last moved on by 8 is where the edit's inputs end. The text is compared once
+  for all the searches of one making.
+- **Resumed.** The search loads the head's frontier at the last checkpoint whose edges read only
+  bytes before the first changed input. A loaded state whose prefix composition reads the patch
+  before it takes that state's prior from the kept selection; the others take their prefixes by
+  composing the edge that ends them once more. The search goes on from there exactly as from the
+  paragraph's start, keeping its own checkpoints. Where the selection leaves the loaded frontier
+  by a state whose line no kept chunk holds, the lines before it are searched again from the
+  checkpoint before (a graft): the graft's search runs up to the loaded frontier and, where its
+  states there equal the loaded ones, gives them their predecessors. Only where a graft finds
+  them unequal does the search resume again from further back.
+- **Converged.** At each of the tail record's checkpoints after the edit's inputs end, the search
+  compares its frontier with the kept one moved (`litryn_optimizer_resume_converges`). The open
+  starts must be the kept ones, state for state, in all an edge reads of them (fitness, hyphen
+  run, flags, prior, retirement and, with per-line measures, line count). Their totals must
+  differ by one offset: overflow, score with its parts as one fixed-point value, automatic
+  hyphens, discretionaries and lines. Every open start and every edge from it must read only
+  bytes past the edit's inputs. And no total the kept search scored from there on may overflow by
+  the offset (the headroom). Every later decision is then the kept one's, since the search
+  compares only states that descend from one frontier and no decision reads an absolute total
+  or a bound from outside that set (the invariant written at `better` in `paragraph_score.h` and
+  at the end-bound pruning). The search stops there and takes the tail's selection past the
+  checkpoint, its totals moved by the offset, sharing its chunks. A kept search that reached no
+  end (a tolerance pass that failed) concludes so again where it converges, and one that
+  restarted restarts.
+
+  Offsets that differ by state leave the search to the cost-to-go rule below. An edit near a
+  paragraph's start can move families of paths apart (those that set one more line before the
+  checkpoint, say, by tens of thousands of demerits), and a decision between two of them past the
+  checkpoint can then go the other way, as far as the paragraph's end. A letter typed in the third
+  of 130 repeated sentences set justified with glyph scaling and protrusion leaves the frontier at
+  every checkpoint from the fourth on (some 64 lines in) the kept one's state for state, 29 to 35
+  states holding 5 to 10 offsets among them, to the paragraph's end. A rule accepting offsets
+  that differ by less than each later decision's margin was measured too, and converged no
+  earlier than equal offsets in any paragraph tried.
 - **Not kept.** A paragraph with a drop cap, lanes, a span, a forced first line or a turned cell,
   the exact flow search, the reference and complete traversals and the retirement oracle keep and
   resume nothing. An inline object's box, maths' notation and face and a tab's stops are in the
@@ -1919,40 +1976,115 @@ whose edges read nothing the edit changed, and searches from the first one that 
   alone (`boxes_resume_search`, `tests/test_editor_session_maths.c`).
 
 With `reuse_verify` (the publication's verify control) a resumed search is also run from the
-paragraph's start and every state must be equal, or the build is refused; plan reuse off
-(`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store and so resumes nothing. `resumed_search`
-(`tests/test_paragraph_optimizer.c`) edits a paragraph in its middle, near its end, at its start
-and by a deletion under that control, each converging a few candidates after the edit.
-`resumed_long_word` types into a word hyphenated over ten lines: at its end the search takes
-every state of its earlier lines and composes less than a third of a search from the start; in its
-middle it takes those before the edit (and, in that word of one repeated alphabet, searches on to
-its end).
+paragraph's start: its checkpoints, selected states and lines must all equal the resumed
+search's, or the build is refused. Plan reuse off (`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store
+and so resumes nothing. The tests in `tests/test_paragraph_optimizer.c` exercise this under that
+control:
+- `resumed_search` edits a paragraph in its middle, near its end, at its start and by a deletion,
+  each converging a few candidates after the edit.
+- `resumed_long_word` types into a word hyphenated over ten lines.
+- `resumed_large_offset` prepends a long word to a paragraph of more than 48 lines, so that the
+  frontier converges with an offset larger than any total the first lines score, with every
+  allocation failure along the way unobservable.
+- `paths_moved_apart_converge_by_cost_to_go` (`tests/resumed_search_session_checks.h`) types a
+  letter near the start of three 40-line paragraphs set with protrusion: in one the letter moves
+  the paths apart for good and the search goes on to the end, in one it moves them alike and the
+  search converges by one offset, and in one it moves them apart and the search converges by cost
+  to go; there a second letter near the paragraph's end resumes from no checkpoint past the first
+  one's convergence. Each lays the paragraph out as a cold build does.
 
-Measured (15 December 2026, laptop, editor worker replay, instructions of each keystroke's
-publication, 16 A4 pages of Tinos, one letter a keystroke): typing a word with no spaces at the
-end of the last paragraph costs 25.1, 25.6, 29.2, 36.0 and 37.1 M at 10, 30, 100, 200 and 300
-letters, as typing words with spaces does (25.2, 25.6 and 28.0 M at 10, 30 and 100 letters);
-before the word's extent left the edges, 25.1, 26.2, 31.5, 53.7 and 56.9 M, since every line of
-the word was searched again on each keystroke. A word over about four lines (370 letters at that
-measure) is searched in a later tolerance pass of many more states: 75 M a letter at 400 letters
-(267 M before).
+The counted rows of `paragraph` in `tests/counted_work.txt` count, for one letter, Enter and
+Backspace near the start of one paragraph of 24, 154 and 395 sentences, the edges composed
+(made), the states loaded (copied) and the kept records compared.
 
-Two known limits remain. A word over about four lines needs the last tolerance pass (about 700
-states where the first pass holds 50), 209 M on the keystroke that first needs it and 60–75 M a
-letter after. A letter typed in the middle of a long word gains little, since the search resumes
-at the edit but searches the word's later lines again: 50.5 to 43.4 M three quarters into a
-258-letter word, 47.5 to 46.2 M halfway.
+Two parts of this work still grow with the paragraph:
+- The comparison walks each kind of record from the start up to the edit and from the end back to
+  it, since the break opportunities and hyphenation points are one chunk per paragraph and the
+  spans are compared one by one.
+- A kept search's list of chunk entries is written again with each search.
+Both are counted in that row. A failed preparation can leave a kept record holding the earlier
+line-break chunks of a long paragraph until its plan is replaced.
 
-Measured (4 December 2026, second machine, editor worker, `justify-2000-three`: a 2000-word
-justified, hyphenated Tinos paragraph between two short ones; median edit-and-publish wall time of
-16 keystrokes, three runs): typing near its start 150–158 ms before resuming converged, 74–100 ms
-after; in its middle 116 ms (73 in one run) before, 73–81 ms after; near its end 83–84 ms before,
-57–59 ms after; in the short paragraph beside it 8–9 ms either way. Every paint compared equal to a
-cold worker's, and the verify control found every resumed search's states equal. Of the worker's
-time typing in the middle (laptop profile), the search is now about a quarter, mostly composing
-the candidates between the edit and convergence and where a replay parts; copying states into
-the kept search and taking them about a sixth; shaping, inspection capture and serialization
-the rest.
+### Cost to go
+
+Where the frontier at a tail checkpoint holds the kept one's states key for key, the structural
+checks above hold and the offsets differ by state, the search may still converge there by cost to
+go (`ahead_least` and `litryn_optimizer_resume_converges` in `paragraph_resume.c`):
+
+- **Route.** The search must decide past the checkpoint from its states' keys alone: width
+  retirement, protrusion included, and no window of lines (`key_local`, part of the resume key, so
+  the kept search was the same route). Width retirement closes a start by line widths; a folded
+  group's members share the future of the state it expands (`frontier_folds` admits no adjacent
+  fitness demerits, expansion, tracking or fitting). So the edges past the checkpoint each state's
+  slot (candidate and key) expands, and what each adds to the totals, are the kept search's,
+  whatever the totals.
+- **Cost to go.** A kept search logs every edge it admits (the state it leaves, the slot it
+  reaches, and the overflow, score with its parts, automatic hyphens, discretionaries and lines
+  it adds), and each folded member's group (`litryn_optimizer_resume_log`, `_alias`, `_slots`,
+  `_ordered`). Before it keeps its chunks it finds, by one pass back over that log
+  (`ahead_find`), each frontier state's cost to go: the least it adds on the way to the
+  paragraph's end, by the order `better` compares totals in. The log is transient: it is
+  released before the kept record is published (`release_log`); its peak is
+  `resume_log_bytes`. Each chunk holds its frontier's costs to go, 32 bytes a state. A kept
+  search runs without the end bound (`bounded`, which prunes a predecessor by another family's
+  total), so every edge into the paragraph's end is logged; those edges are counted in the
+  counted rows. A frontier with a state the search took from the head (its selection before the
+  head's checkpoint or its frontier there) keeps no costs to go, since the edges among those
+  states are not searched again.
+- **Rule.** Let r be the state the tail's selection crosses the checkpoint from. Every total is
+  a tuple compared in a fixed order, and adding one tuple to two keeps their order, so the best
+  path through state i ends at its live total plus its cost to go, and the search's best path
+  goes through the state least by that sum. Where that state is r, strictly, the search's
+  selection past the checkpoint is the tail's from r, moved by r's offset (its live total less
+  its kept one): the tail's selection from r is its least completion from r, since the tail's
+  selection went through r. A tie with another state is refused, since the later tie-breaks
+  compare cursors and predecessors. The kept selection's own tie-breaks past r stay as they
+  were: states are appended at each candidate in value order (`litryn_optimizer_order_states`:
+  fitness, discretionary, hyphens, lines, cursor), so `better`'s last tie-break, the predecessor
+  index, orders paths by predecessor candidate and key, which no total moves. The headroom check
+  then reads r's offset.
+- **What is kept after it.** The search's own checkpoints before the convergence are exact; the
+  tail's past it are the tail search's, moved by r's offset, which for every state but the
+  selection's is not this search's total. Such a record still describes a real search, the
+  tail's moved by one offset over the same text ahead, so a later search converges against it
+  soundly by either rule: by one offset, each later decision compares two totals that moved
+  alike, which that search made alike; by cost to go, it reads only the selection state's total
+  and the costs to go, which the text ahead fixes. But its totals are not live predecessors. Each
+  kept checkpoint is marked exact or not (`ENTRY_EXACT`) and holding costs to go or not
+  (`ENTRY_AHEAD`; a head's checkpoints copied lose it, since the text ahead of them changed). Only
+  an exact checkpoint is loaded as a head (`litryn_optimizer_resume_back`), and verification
+  compares the totals of a frontier's states but the selection's only where both records are
+  exact. A letter typed past a convergence by cost to go therefore resumes from the last exact
+  checkpoint, before the earlier edit, once.
+- **Rejected.** Converging where every state's offset is at least r's, component by component,
+  is sound too, and was measured with the log above: it held at none of 54 checkpoints in 130
+  repeated sentences and none of 27 in a 300-line paragraph, where the cost-to-go rule held at
+  the first checkpoint checked.
+
+A phase shift is not converged by either rule: a letter after which the paragraph is better set
+otherwise to its end leaves another state least at every checkpoint, by one gap (4,077 demerits
+at every one of 37 checkpoints in 130 repeated sentences), and the search goes on to the end, its
+layout differing there.
+
+Measured (19 December 2026, laptop, release build, three letters typed before the 21st word of a
+justified, hyphenated Tinos paragraph with glyph scaling and protrusion; edges composed a letter
+across every pass, the rule each kept search converged by, mean time a letter):
+
+| Paragraph | Letter 1 | Letter 2 | Letter 3 | Mean |
+| --- | --- | --- | --- | --- |
+| 130 repeated sentences | 26,000, cost to go | 238,000, phase shift | 217,000, phase shift | 0.23 s |
+| 390 repeated sentences | 73,000, cost to go | 304,000, cost to go | 681,000, phase shift | 0.54 s |
+| 1300 repeated sentences | 475,000, cost to go | 937,000, cost to go | 4.56 million, phase shift | 3.1 s |
+| 300 lines | 116,000, cost to go | 597,000, phase shift | 37,000, one offset | 0.23 s |
+| 3000 lines | 1.16 million, cost to go | 908,000, cost to go | 908,000, cost to go | 1.5 s |
+
+Before the rule the same letters took 0.30 s, 0.89 s, 5.9 s, 0.30 s and 1.8 s. At 3000 lines the
+setting pass converges by cost to go at its second checkpoint (some 23,000 edges); the rest is the
+first tolerance pass and its hyphen-free pass, which fail and keep no search there, so each letter
+searches them again (254,000 and 627,000 edges). A phase shift's letter searches on to the end,
+since the layout changes to the end. The edge log's peak is 1.2 MB in 130 repeated sentences,
+12.6 MB in 1300, 2.4 MB at 300 lines and 0.25 MB at 3000, where the setting pass converges early
+(edges a search admits, not every edge it composes: 145,000 of 2.3 million in 1300 sentences).
 
 Hyphenation is on by default and `hyphenate-limit` is 3 when absent (LANGUAGE §6). Measured
 (4 December 2026, laptop, `litryn compile` cold, median of three, A4 pages): 100, 400 and 1000
@@ -1973,33 +2105,38 @@ allocations against 13,200.
 A line a paragraph's search sets again unchanged keeps where it came from, so the records later
 stages made from it may be kept with it ([PUBLISHING](PUBLISHING.md#line-origins)). Each line of
 a result names its origin (`litryn_paragraph_optimizer_line.origin`): the paragraph's composition
-that made it, a number from the request's `ids`, and its place among that composition's lines. A
-kept search remembers which of its states it selected. After a resumed search selects, a line it
-selected keeps the origin of the line of the last generation's plan for the paragraph that the
-kept search selected there (`litryn_optimizer_resume_found`) when:
+that made it, a number from the request's `ids`, and its place among that composition's lines.
+After a resumed search selects, it finds for each line it selected the plan and line it keeps
+(`litryn_optimizer_resume_found`). The plan is the one whose kept record it resumed from: the
+head's before the edit, the tail's past it. A line is found in these cases:
 
-- it runs between two candidates both before the one the search resumed from, or both from the
-  one past which every candidate and all its edges read is the kept one's moved
-  (`tail_candidate`), and the kept selection holds a line between those two (from the
-  paragraph's start where this one starts there). The line then has the same breaks and the text
-  between them is the same, moved, whether the search took its states or composed them again
-  after a replay parted; a line from before the edit to past it is never kept, though the state it
-  ends at may be taken;
-- the kept selection set the last generation's plan for the paragraph (the kept search is named
-  by that plan's identity, `litryn_optimizer_resume_name`: a search kept by an earlier build, of a
-  tolerance pass the last one did not need, finds nothing), its line is held in the plan at the
-  same place, and either both are the
-  paragraph's first line or neither, both its last line or neither (a last line is set unjustified),
-  with per-line measures at the same line;
-- it was set with every value the held line was set with: its breaks' lengths, measure,
-  fitness, badness, advances, stretch and shrink, fitting, expansion and tracking (not its
-  demerits, which read the line before it and set nothing).
+- **Loaded.** The line ends at a state the search loaded from the head's frontier, or at one
+  whose prior it took from the head's selection.
+- **Taken.** The line ends at a state of the tail's selection that the search took past its
+  convergence. The line is moved by the offset's lines and the edit's bytes.
+- **Composed again.** The search composed the line again between two candidates. Both lie before
+  the first candidate whose edges read the change, or the line starts where every edge reads only
+  bytes past the edit's inputs. The kept selection must also hold a line between the same two
+  candidates (moved, past the edit).
 
-A replayed plan whose lines are the plan's it replayed (it keeps that plan's identity: equal inputs, breaks and measures) keeps their origins, compared line by line under `reuse_verify`. Its other lines, and the
-lines of the runs a kept stretch only partly covers, take one new origin for the paragraph
-(`litryn_optimizer_reuse_origins`). Under `reuse_verify` a line found kept but set otherwise
-refuses the build. Every other search, and a search of a paragraph whose kept search is
-another's (the store keeps one per tolerance pass), keeps no line's origin.
+In each case the line must also stand where the held one stood:
+- it is the paragraph's first line exactly when the held one is, and its last line exactly when
+  the held one is (a last line is set unjustified);
+- with per-line measures, it is at the same line;
+- its breaks are the held line's, moved.
+
+A line that spans from before the edit to past it is never kept, though the state it ends at may
+be taken. The store then keeps a found line's origin where the line was set with every value the
+held line was set with (`same_line`): measure, fitness, badness, advances, stretch and shrink,
+fitting, expansion and tracking. Its demerits are not compared, since they read the line before
+it and set nothing.
+
+A replayed plan whose lines are the plan's it replayed (it keeps that plan's identity: equal
+inputs, breaks and measures) keeps their origins, compared line by line under `reuse_verify`. Its
+other lines, and the lines of the runs a kept stretch only partly covers, take one new origin for
+the paragraph (`litryn_optimizer_reuse_origins`). Under `reuse_verify` a line found kept but set
+otherwise refuses the build. A search from the paragraph's start that resumed nothing keeps no
+line's origin.
 
 An origin is all a kept line takes from the line it keeps. Every value of the line, its demerits
 included, is the one this composition set, so the result, the plan the store saves, the
