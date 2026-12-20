@@ -2,6 +2,7 @@
 #define LITRYN_PARAGRAPH_OPTIMIZER_H
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
+#include "paragraph_record.h"
 #include "record_ids.h"
 #include "shaped_fragment.h"
 #include "stage_work.h"
@@ -211,33 +212,6 @@ typedef litryn_result (*litryn_paragraph_vertical_intrinsic_fn)(
     void *, const litryn_paragraph_vertical_intrinsic_request *,
     litryn_paragraph_vertical_certificate *);
 
-typedef struct litryn_paragraph_block_space
-{
-    litryn_layout_unit before, after;
-} litryn_paragraph_block_space;
-
-/* Finite region flow for exact candidate selection. All dimensions are positive;
- * optional paragraph spacing is nonnegative and matches the paragraph inventory.
- * The deterministic callback measures the supplied real line, not a source or
- * previous-layout estimate. It must be invariant to physical array ordinals and
- * mutable history. After regions are exhausted, a virtual overset suffix uses the
- * final region's width (or request default for an empty thread). No source is lost.
- * Borrowed only during build. Incompatible with width prefixes. */
-typedef struct litryn_paragraph_keep
-{
-    /* 0/1 impose no minimum. Larger values (at most 8) require that many
-     * physical lines before/after each finite-region split in a paragraph.
-     * A paragraph entirely inside one region is exempt. */
-    unsigned char minimum_before, minimum_after;
-    /* Zero: none. Else the paragraph keeps with the next (one keep group), its last line in
-     * the finite region of the next one's first with_next lines (all of them when it has
-     * fewer). Any count: a keep longer than its region breaks as a paragraph does. */
-    unsigned with_next;
-    /* Its lines in one finite region (`keep-together`), unless its keep group opens at the top
-     * of its region, where moving on gains nothing: it then breaks as any paragraph. */
-    bool together;
-} litryn_paragraph_keep;
-
 /* A paragraph's place in a table (LANGUAGE §8), litryn_paragraph_flow.cells: it opens its cell,
  * which starts at its row's top; it opens its row (and its first cell), whose top is where the
  * cursor stands, past a full region and at the paragraph's floor; it closes its cell; it closes
@@ -290,6 +264,16 @@ typedef litryn_result (*litryn_paragraph_room_fn)(
     void *user, size_t region, litryn_layout_unit top, litryn_layout_unit height,
     litryn_layout_unit out[2 * LITRYN_PARAGRAPH_STRETCHES], size_t *count);
 
+/* The paragraph's setup record, valid while the call it was given to runs. */
+typedef const litryn_paragraph_setup *(*litryn_paragraph_setup_fn)(void *user, size_t paragraph);
+
+/* Finite region flow for exact candidate selection. All dimensions are positive;
+ * optional paragraph spacing is nonnegative and matches the paragraph inventory.
+ * The deterministic callback measures the supplied real line, not a source or
+ * previous-layout estimate. It must be invariant to physical array ordinals and
+ * mutable history. After regions are exhausted, a virtual overset suffix uses the
+ * final region's width (or request default for an empty thread). No source is lost.
+ * Borrowed only during build. Incompatible with width prefixes. */
 typedef struct litryn_paragraph_flow
 {
     const litryn_paragraph_region *regions;
@@ -363,20 +347,21 @@ typedef struct litryn_paragraph_flow
     /* Optional per-paragraph drop caps (LANGUAGE §4), all four or none, count the input
      * paragraphs. A cap cap_lines[i] lines deep (zero: none) stands at the start of the
      * paragraph's first line, which holds it; its next lines up to that count are narrowed by
-     * cap_widths[i] (positive). No line breaks inside the cap, which ends at byte cap_ends[i], nor
-     * at a discretionary break in its word. Its lines never split across regions, and a paragraph
-     * of fewer lines ends cap_pitches[i] (positive) lower per line it lacks. Keeps report a
-     * violation as orphans. Immutable; enters reuse only through paragraph_identity. */
+     * cap_widths[i] (positive). No line breaks inside the cap, which ends cap_ends[i] bytes from
+     * the paragraph's start, nor at a discretionary break in its word. Its lines never split across
+     * regions, and a paragraph of fewer lines ends cap_pitches[i] (positive) lower per line it
+     * lacks. Keeps report a violation as orphans. Immutable; enters reuse only through
+     * paragraph_identity. */
     const unsigned char *cap_lines;
     const litryn_layout_unit *cap_widths, *cap_pitches;
     const size_t *cap_ends;
     size_t cap_count;
     /* Optional per-paragraph first lines (LANGUAGE §4), first_line_count entries, the input
      * paragraphs: a paragraph's first line ends at the candidate whose consumed boundary is
-     * first_line_ends[i] (SIZE_MAX: none), a break shaping chose and styled
-     * (litryn_paragraph_optimizer_first_lines). The edge from the paragraph's start goes there
-     * alone, overfull or not, and the rest is searched as usual, through the index. Immutable;
-     * enters reuse through the shaping's paragraph record. */
+     * first_line_ends[i] bytes from the paragraph's start (SIZE_MAX: none), a break shaping chose
+     * and styled (litryn_paragraph_optimizer_first_lines). The edge from the paragraph's start goes
+     * there alone, overfull or not, and the rest is searched as usual, through the index.
+     * Immutable; enters reuse through the shaping's paragraph record. */
     const size_t *first_line_ends;
     size_t first_line_count;
     /* Optional, region_count bytes: the frames whose columns balance (`column-balance`, LANGUAGE
@@ -568,7 +553,257 @@ typedef struct litryn_paragraph_flow
      * line placed in it and no other: that line takes the region whole, so the next goes to the
      * next region; no spacing is set there. NULL: none. */
     const bool *along;
+    /* Optional: each paragraph's setup record, read in place of spacing, kept_before, keeps,
+     * cap_lines (and the rest of a cap), first_line_ends, paragraph_identity (at most
+     * LITRYN_PARAGRAPH_SETUP_WORDS words), first_metrics, first_floors and cell_measures, which
+     * are then NULL, their counts and identity_words stating as ever which the flow has. The
+     * records are checked where they are made, never here. */
+    litryn_paragraph_setup_fn setup_at;
+    void *setup_user;
+    /* With setup_at, what the composer would find by reading every record: whether a paragraph
+     * has a drop cap or a forced first line (setup_indexed) and whether one composes line by line
+     * (setup_line_oriented, of composer_count's paragraphs). */
+    bool setup_indexed, setup_line_oriented;
+    /* With setup_at, which optional arrays the records stand for (LITRYN_FLOW_HAS_*): those whose
+     * presence the composer reads, not only their values. */
+    unsigned setup_has;
 } litryn_paragraph_flow;
+
+/* Whether a setup record holds valid values (what the composer otherwise checks in a flow's
+ * arrays): non-negative spacing, kept_before within the before-space, a cap of at most ten lines
+ * with a positive width and pitch (and no cap all zero), first metrics in [0, 2^52], a first floor
+ * at most 2^52; a break of at most 5, an anchor at most
+ * LITRYN_FLOW_ANCHOR_BOTTOM; an end indent within the indent and a first one reaching no further
+ * back than it, none with a cap; lanes not one, with a positive measure, no cap and no turned
+ * cell; a cell's place, row height, spaces and role as cells states; columns spanned not one, and
+ * more with a positive measure and no lanes. */
+bool litryn_paragraph_setup_check(const litryn_paragraph_setup *setup);
+
+/* A paragraph's flow inputs, read by its ordinal: the composer reads them only through these. */
+static inline litryn_paragraph_block_space
+litryn_paragraph_flow_spacing(const litryn_paragraph_flow *f, size_t paragraph)
+{
+    return paragraph >= f->spacing_count ? (litryn_paragraph_block_space){0}
+           : f->setup_at                 ? f->setup_at(f->setup_user, paragraph)->space
+                                         : f->spacing[paragraph];
+}
+
+/* The part of the paragraph's before-space a region's top keeps (kept_before). */
+static inline litryn_layout_unit litryn_paragraph_flow_kept_before(const litryn_paragraph_flow *f,
+                                                                   size_t paragraph)
+{
+    return paragraph >= f->spacing_count ? 0
+           : f->setup_at                 ? f->setup_at(f->setup_user, paragraph)->kept_before
+           : f->kept_before              ? f->kept_before[paragraph]
+                                         : 0;
+}
+
+static inline litryn_paragraph_keep litryn_paragraph_flow_keep(const litryn_paragraph_flow *f,
+                                                               size_t paragraph)
+{
+    return paragraph >= f->keep_count ? (litryn_paragraph_keep){0}
+           : f->setup_at              ? f->setup_at(f->setup_user, paragraph)->keep
+                                      : f->keeps[paragraph];
+}
+
+static inline litryn_paragraph_flow_cap litryn_paragraph_flow_cap_at(const litryn_paragraph_flow *f,
+                                                                     size_t paragraph)
+{
+    if (paragraph < f->cap_count && f->setup_at)
+    {
+        return f->setup_at(f->setup_user, paragraph)->cap;
+    }
+    if (paragraph >= f->cap_count || !f->cap_lines[paragraph])
+    {
+        return (litryn_paragraph_flow_cap){0};
+    }
+    return (litryn_paragraph_flow_cap){.lines = f->cap_lines[paragraph],
+                                       .width = f->cap_widths[paragraph],
+                                       .pitch = f->cap_pitches[paragraph],
+                                       .end = f->cap_ends[paragraph]};
+}
+
+/* Where the paragraph's first line ends (first_line_ends): SIZE_MAX for none. */
+static inline size_t litryn_paragraph_flow_first_line_end(const litryn_paragraph_flow *f,
+                                                          size_t paragraph)
+{
+    return paragraph >= f->first_line_count ? SIZE_MAX
+           : f->setup_at                    ? f->setup_at(f->setup_user, paragraph)->first_line_end
+                                            : f->first_line_ends[paragraph];
+}
+
+/* The paragraph's identity_words words of paragraph_identity; NULL without them. */
+static inline const litryn_u64 *litryn_paragraph_flow_identity(const litryn_paragraph_flow *f,
+                                                               size_t paragraph)
+{
+    return !f->identity_words || paragraph >= f->identity_count ? NULL
+           : f->setup_at           ? f->setup_at(f->setup_user, paragraph)->identity
+           : f->paragraph_identity ? f->paragraph_identity + paragraph * f->identity_words
+                                   : NULL;
+}
+
+/* The paragraph's first-baseline metric `kind` - 1 (first_metrics, kind 1 to 3): zero for none. */
+static inline litryn_layout_unit litryn_paragraph_flow_first_metric(const litryn_paragraph_flow *f,
+                                                                    size_t paragraph, size_t kind)
+{
+    return paragraph >= f->first_count ? 0
+           : f->setup_at      ? f->setup_at(f->setup_user, paragraph)->first_metrics[kind - 1]
+           : f->first_metrics ? f->first_metrics[3 * paragraph + kind - 1]
+                              : 0;
+}
+
+/* The paragraph's first floor (first_floors): negative for none. */
+static inline litryn_layout_unit litryn_paragraph_flow_first_floor(const litryn_paragraph_flow *f,
+                                                                   size_t paragraph)
+{
+    return paragraph >= f->floor_count ? -1
+           : f->setup_at               ? f->setup_at(f->setup_user, paragraph)->first_floor
+           : f->first_floors           ? f->first_floors[paragraph]
+                                       : -1;
+}
+
+/* A quarter-turned cell's measure (cell_measures): zero for none. */
+static inline litryn_layout_unit litryn_paragraph_flow_cell_measure(const litryn_paragraph_flow *f,
+                                                                    size_t paragraph)
+{
+    return paragraph >= f->cell_count ? 0
+           : f->setup_at              ? f->setup_at(f->setup_user, paragraph)->cell_measure
+           : f->cell_measures         ? f->cell_measures[paragraph]
+                                      : 0;
+}
+
+enum
+{
+    LITRYN_FLOW_HAS_TABLE_SPACES = 1,
+    LITRYN_FLOW_HAS_ROW_ROLES = 2,
+    LITRYN_FLOW_HAS_ROW_SPANS = 4
+};
+
+/* Whether the flow has optional array `array`, or with setup_at records standing for it. */
+#define LITRYN_FLOW_HAS(f, array, bit) \
+    ((f)->array != NULL || ((f)->setup_at && ((f)->setup_has & (bit))))
+
+/* A record's field when the flow gives setup_at, else the flow's array's entry: paragraph pi of
+ * `count` (none past it: `none`). */
+#define LITRYN_FLOW_ENTRY(f, pi, count, field, array, none) \
+    ((pi) >= (count) ? (none) \
+     : (f)->setup_at ? (f)->setup_at((f)->setup_user, (pi))->field \
+     : (f)->array    ? (f)->array[pi] \
+                     : (none))
+
+/* Its break before (break_before): zero for none. */
+static inline unsigned litryn_paragraph_flow_break(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->break_count, break_before, break_before, 0);
+}
+
+/* Whether it composes line by line (line_oriented); `otherwise` without composer_count. */
+static inline bool litryn_paragraph_flow_line_oriented(const litryn_paragraph_flow *f, size_t pi,
+                                                       bool otherwise)
+{
+    return f->composer_count
+               ? LITRYN_FLOW_ENTRY(f, pi, f->composer_count, line_oriented, line_oriented, false)
+               : otherwise;
+}
+
+static inline litryn_layout_unit litryn_paragraph_flow_indent(const litryn_paragraph_flow *f,
+                                                              size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->indent_count, indent, indents, 0);
+}
+
+/* Its first (k 0) or end (k 1) indent (line_indents): zero for none. */
+static inline litryn_layout_unit litryn_paragraph_flow_line_indent(const litryn_paragraph_flow *f,
+                                                                   size_t pi, size_t k)
+{
+    return pi >= f->indent_count ? 0
+           : f->setup_at         ? f->setup_at(f->setup_user, pi)->line_indents[k]
+           : f->line_indents     ? f->line_indents[2 * pi + k]
+                                 : 0;
+}
+
+/* The least region it starts in (start_regions): zero for none. Never a setup record's: the keep
+ * policy raises the floors as it places, in the composer's own copy of the flow. */
+static inline size_t litryn_paragraph_flow_start_region(const litryn_paragraph_flow *f, size_t pi)
+{
+    return pi < f->start_region_count && f->start_regions ? f->start_regions[pi] : 0;
+}
+
+/* Its lanes (split_lanes), zero for none, and their measure (split_measures). */
+static inline unsigned litryn_paragraph_flow_lanes(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->split_count, split_lanes, split_lanes, 0);
+}
+
+static inline litryn_layout_unit litryn_paragraph_flow_lane_measure(const litryn_paragraph_flow *f,
+                                                                    size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->split_count, split_measure, split_measures, 0);
+}
+
+/* Its place in a table (cells), zero for none, its row's least height (row_heights), the space
+ * above (k 0) or below (k 1) its table (table_spaces), its row's role (row_roles) and the rows
+ * its cell spans (row_spans). */
+static inline unsigned char litryn_paragraph_flow_cell(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->cell_count, cell, cells, 0);
+}
+
+static inline litryn_layout_unit litryn_paragraph_flow_row_height(const litryn_paragraph_flow *f,
+                                                                  size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->cell_count, row_height, row_heights, 0);
+}
+
+static inline litryn_layout_unit litryn_paragraph_flow_table_space(const litryn_paragraph_flow *f,
+                                                                   size_t pi, size_t k)
+{
+    return pi >= f->cell_count ? 0
+           : f->setup_at       ? f->setup_at(f->setup_user, pi)->table_spaces[k]
+           : f->table_spaces   ? f->table_spaces[2 * pi + k]
+                               : 0;
+}
+
+static inline unsigned char litryn_paragraph_flow_row_role(const litryn_paragraph_flow *f,
+                                                           size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->cell_count, row_role, row_roles, LITRYN_FLOW_ROW_BODY);
+}
+
+static inline unsigned litryn_paragraph_flow_row_span(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->cell_count, row_span, row_spans, 0);
+}
+
+/* The columns it spans (span_columns), zero for none, whether from the right (span_right) and
+ * its measure (span_measures). */
+static inline unsigned litryn_paragraph_flow_span(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->span_count, span_columns, span_columns, 0);
+}
+
+static inline bool litryn_paragraph_flow_span_right(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->span_count, span_right, span_right, false);
+}
+
+static inline litryn_layout_unit litryn_paragraph_flow_span_measure(const litryn_paragraph_flow *f,
+                                                                    size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->span_count, span_measure, span_measures, 0);
+}
+
+/* Whether it stands on the baseline grid (grid_align). */
+static inline bool litryn_paragraph_flow_grid(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->grid_count, grid_align, grid_align, false);
+}
+
+/* Its column edge (anchors): zero for none. */
+static inline unsigned char litryn_paragraph_flow_anchor(const litryn_paragraph_flow *f, size_t pi)
+{
+    return LITRYN_FLOW_ENTRY(f, pi, f->anchor_count, anchor, anchors, 0);
+}
 
 /* litryn_paragraph_flow.first_kinds, in `first-baseline`'s order (litryn_publishing_frame). */
 enum
@@ -972,6 +1207,10 @@ typedef struct litryn_paragraph_interactive_work
      * pairs those retirements left uninspected, segments restarted in full, and midpoints
      * whose retirements were withdrawn because no state reached them (a tolerance pass). */
     size_t width_retired_groups, width_skipped_edges, width_restarts, width_unreached_midpoints;
+    /* Groups a pass refusing an overfull line parked where every line from them to a later base end
+     * overflows, the edges it did not compose from them, and passes that ended with no open start
+     * and no state (PARAGRAPH_OPTIMIZATION "Dead starts"). */
+    size_t dead_starts, dead_skipped_edges, dead_passes;
     /* States a search took from the paragraph's kept search instead of searching again
      * (PARAGRAPH_OPTIMIZATION "Resumed search"): a checkpoint's frontier it resumed at and the
      * selected states before it, and those of the selection past where it converged. Records of
@@ -981,9 +1220,15 @@ typedef struct litryn_paragraph_interactive_work
      * search does not hold. Searches resumed again from further back where a graft could not be
      * made. */
     size_t resumed_states, resume_compared, resume_grafts, resume_restarts;
-    /* Searches that converged by one offset and by cost to go, and the most bytes a kept search's
-     * transient edge log and costs held (PARAGRAPH_OPTIMIZATION "Cost to go"). */
-    size_t resume_offset_converged, resume_ahead_converged, resume_log_bytes;
+    /* Lines of a selection taken past a convergence set from the tail's plan, before the last
+     * state taken (counted copied with the states). */
+    size_t taken_lines;
+    /* Searches that converged by one offset, by cost to go and by another state's least
+     * completion; checkpoints where a tie refused convergence by cost to go; and the most bytes a
+     * kept search's transient edge log and costs held (PARAGRAPH_OPTIMIZATION "Cost to go",
+     * "Least completions"). */
+    size_t resume_offset_converged, resume_ahead_converged, resume_completion_converged,
+        resume_ties, resume_log_bytes;
     /* With retirement_oracle: exchanges composed exactly, those whose joined line is narrower
      * than its parts (failures), decisions whose estimate exceeds the exact gain (overstated),
      * and discharges checked by a line starting in a LEFT patch (patches); fast lines composed
@@ -1055,8 +1300,10 @@ typedef struct litryn_paragraph_optimizer_work
     size_t replay_lines;
     /* Paragraphs composed again without a hyphen `hyphenate-across` bars, or back with it. */
     size_t across_recompositions;
-    /* Keep groups set again with a widow cut (litryn_optimizer_cut). */
-    size_t widow_cuts;
+    /* Keep groups set again with a widow cut (litryn_optimizer_cut); and the uniform break
+     * searches a group set again took from its first placement (PARAGRAPH_OPTIMIZATION "Uniform
+     * breaks kept"). */
+    size_t widow_cuts, uniform_breaks_kept;
 } litryn_paragraph_optimizer_work;
 
 typedef enum litryn_paragraph_optimizer_outcome

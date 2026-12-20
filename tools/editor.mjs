@@ -1,5 +1,5 @@
 import { createEditorHost } from '../apps/editor/host/session.mjs';
-import { fullPublication } from '../apps/editor/host/sections.mjs';
+import { frameShell, fullPublication } from '../apps/editor/host/sections.mjs';
 import { createTransfers } from '../apps/editor/host/transfers.mjs';
 import { createSourceDeltas } from '../apps/editor/host/source_delta.mjs';
 import fs from 'node:fs/promises';
@@ -14,6 +14,19 @@ import { EXCHANGE_TYPE, answerExchange, renderAsked } from '../apps/editor/host/
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+/** A page for the editor's frame, its inline scripts the only ones its policy runs beside the
+ * app's own. */
+function framePage(res, html) {
+    const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`)
+        .join(' ');
+    res.setHeader(
+        'Content-Security-Policy',
+        `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes}; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
+    );
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(html);
+}
 const json = (res, value) => {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(value));
@@ -206,6 +219,12 @@ export async function launchEditor(options) {
                     res.end();
                     return;
                 }
+                // The frame every publication is installed in: no document's bytes, so it is
+                // served at any publication's address.
+                if (/^artifact\/[0-9]{1,20}\/[0-9]{1,20}\/shell\.html$/.test(route)) {
+                    framePage(res, frameShell(template));
+                    return;
+                }
                 if (
                     artifact &&
                     route === `artifact/${artifact.document}/${artifact.generation}/index.html`
@@ -219,23 +238,13 @@ export async function launchEditor(options) {
                     const html = (
                         artifact.html || fullPublication(artifact.sections, template)
                     ).replace('<html lang="en">', '<html lang="en" data-litryn-editor="true">');
-                    const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
-                        .map(
-                            (m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`,
-                        )
-                        .join(' ');
-                    res.setHeader(
-                        'Content-Security-Policy',
-                        `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes}; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`,
-                    );
                     res.setHeader('X-Litryn-Document', artifact.document);
                     res.setHeader('X-Litryn-Revision', artifact.revision);
                     res.setHeader('X-Litryn-Publication', artifact.publication);
                     res.setHeader('X-Litryn-Generation', artifact.generation);
                     res.setHeader('X-Litryn-Artifact-Length', String(Buffer.byteLength(html)));
                     res.setHeader('X-Litryn-Artifact-Sha256', digest(html));
-                    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-                    res.end(html);
+                    framePage(res, html);
                     return;
                 }
                 return reject(404, 'Unknown editor resource');

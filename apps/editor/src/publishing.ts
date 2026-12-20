@@ -1074,6 +1074,7 @@ export function createPublishing(
             ) {
                 const preview = ports.frame.contentWindow?.litrynPreview;
                 if (preview?.focusStory(preview.publication, added[0].id)) {
+                    ports.activePane = 'document';
                     choice.value = added[0].id;
                     if (graph?.outcome === 0) sync();
                 }
@@ -1158,7 +1159,7 @@ export function createPublishing(
         if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
             if (refused) textRefused(frame);
             else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
-        }
+        } else ports.activePane = 'document';
         sync();
     }
     /** Waits, on the session's own transitions, until the graph is this source's: a change asked

@@ -43,10 +43,10 @@ interface LoadCaretDeps {
         document: string,
         revision: string,
     ): Promise<string[] | number | null>;
-    /** Every page of the shown publication exact, the session idle. */
-    completePages(): Promise<void>;
     /** That page of the shown publication exact, the session idle. */
     askPage(page: number): Promise<void>;
+    /** The page is the pane the keyboard is in: a caret placed with the keyboard. */
+    takePage(): void;
     /** The page's window, while one is shown. */
     page(): Window | null;
     onRest(listener: () => void): void;
@@ -182,7 +182,7 @@ function placeFirst(deps: LoadCaretDeps, s: State, p: NativePreview, current: Sn
     const take = mayTake(deps, s);
     const length = deps.length();
     const kept = read(deps.storage).filter((e) => e.length === length);
-    if (!kept.length) placing(s, () => p.focusOwner(p.publication, take));
+    if (!kept.length) placing(deps, s, take, () => p.focusOwner(p.publication, take));
     else void restore(deps, s, current, kept, take);
 }
 
@@ -191,7 +191,8 @@ function placeFirst(deps: LoadCaretDeps, s: State, p: NativePreview, current: Sn
 function atStart(deps: LoadCaretDeps, s: State, take: boolean) {
     const page = deps.page()?.litrynPreview;
     if (!page?.isActive() || s.moved) return;
-    placing(s, () => page.focusOwner(page.publication, take && mayTake(deps, s)));
+    const taking = take && mayTake(deps, s);
+    placing(deps, s, taking, () => page.focusOwner(page.publication, taking));
 }
 
 async function restore(
@@ -213,13 +214,9 @@ async function restore(
         const first = await reveal(deps, s, current, at, take);
         if (first === true) return;
         // Its place may stand on a page still pending: no caret stands, so no key is taken, until
-        // the page the reply names is exact (else every page).
-        if (
-            !s.moved &&
-            (typeof first === 'number' || deps.page()?.litrynPreview?.pendingPages?.())
-        ) {
-            if (typeof first === 'number') await deps.askPage(first).catch(() => {});
-            else await deps.completePages().catch(() => {});
+        // the page the reply names is exact.
+        if (!s.moved && typeof first === 'number') {
+            await deps.askPage(first).catch(() => {});
             if ((await reveal(deps, s, current, at, take)) === true) return;
         }
         atStart(deps, s, take);
@@ -242,16 +239,20 @@ async function reveal(deps: LoadCaretDeps, s: State, loaded: Snapshot, at: Reste
     const page = deps.page()?.litrynPreview;
     if (!place || !page?.isActive() || page.identity.publication !== place[4]) return false;
     const [story, anchor, focus] = place.slice(7) as [string, string, string];
-    return placing(s, () =>
-        page.revealSelection(page.publication, story, anchor, focus, take && mayTake(deps, s)),
+    const taking = take && mayTake(deps, s);
+    return placing(deps, s, taking, () =>
+        page.revealSelection(page.publication, story, anchor, focus, taking),
     );
 }
 
-/** Runs `set`, which sets the page's caret: the move is the placement's, not the person's. */
-function placing<T>(s: State, set: () => T): T {
+/** Runs `set`, which sets the page's caret: the move is the placement's, not the person's. A
+ * caret it placed with the keyboard (`take`) makes the page the pane the keyboard is in. */
+function placing<T>(deps: LoadCaretDeps, s: State, take: boolean, set: () => T): T {
     s.placing = true;
     try {
-        return set();
+        const placed = set();
+        if (take && placed === true) deps.takePage();
+        return placed;
     } finally {
         s.placing = false;
     }

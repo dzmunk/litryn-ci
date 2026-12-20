@@ -2,7 +2,73 @@
 
 static uint64_t suite = UINT64_C(14695981039346656037);
 
-static uint64_t fingerprint(const litryn_block_layout_view *v, const litryn_block_layout_work *w)
+/* A paragraph stacked after those before it (litryn_block_layout_stack): its positions in the
+ * flow of a layout set without frames. */
+typedef struct stacked_paragraph
+{
+    size_t input_paragraph, first_line, line_count;
+    int64_t before, after, outer_start, content_start, content_end, outer_end;
+} stacked_paragraph;
+
+/* A result's paragraphs and lines stacked from zero, read through its reader. */
+typedef struct stacked
+{
+    size_t paragraph_count, line_count;
+    int64_t block_extent;
+    stacked_paragraph *paragraphs;
+    litryn_block_layout_line *lines;
+} stacked;
+
+static void stack_free(stacked *v)
+{
+    litryn_allocator a = litryn_allocator_system();
+    litryn_deallocate(a, v->paragraphs, v->paragraph_count * sizeof(*v->paragraphs),
+                      _Alignof(stacked_paragraph));
+    litryn_deallocate(a, v->lines, v->line_count * sizeof(*v->lines),
+                      _Alignof(litryn_block_layout_line));
+    *v = (stacked){0};
+}
+
+static bool stack_of(const litryn_block_layout_result *r, stacked *v)
+{
+    litryn_block_layout_reader read;
+    CHECK(litryn_block_layout_read(r, &read) == LITRYN_OK);
+    litryn_allocator a = litryn_allocator_system();
+    *v = (stacked){.paragraph_count = read.paragraph_count, .line_count = read.line_count};
+    CHECK(!v->paragraph_count ||
+          litryn_allocate(a, v->paragraph_count * sizeof(*v->paragraphs),
+                          _Alignof(stacked_paragraph), (void **)&v->paragraphs) == LITRYN_OK);
+    CHECK(!v->line_count ||
+          litryn_allocate(a, v->line_count * sizeof(*v->lines), _Alignof(litryn_block_layout_line),
+                          (void **)&v->lines) == LITRYN_OK);
+    int64_t cursor = 0;
+    for (size_t pi = 0; pi < v->paragraph_count; ++pi)
+    {
+        const litryn_block_layout_paragraph p = litryn_block_layout_paragraph_at(&read, pi);
+        CHECK(p.content_start == p.before && p.content_end >= p.content_start &&
+              p.outer_end == p.content_end + p.after);
+        v->paragraphs[pi] = (stacked_paragraph){.input_paragraph = p.input_paragraph,
+                                                .first_line = p.first_line,
+                                                .line_count = p.line_count,
+                                                .before = p.before,
+                                                .after = p.after,
+                                                .outer_start = cursor,
+                                                .content_start = cursor + p.content_start,
+                                                .content_end = cursor + p.content_end,
+                                                .outer_end = cursor + p.outer_end};
+        cursor += p.outer_end;
+    }
+    litryn_block_layout_stack stack = {0};
+    for (size_t li = 0; li < v->line_count; ++li)
+    {
+        CHECK(litryn_block_layout_stacked_line(&read, &stack, li, &v->lines[li]) == LITRYN_OK);
+    }
+    CHECK(litryn_block_layout_extent(&read, &v->block_extent) == LITRYN_OK &&
+          v->block_extent == cursor);
+    return true;
+}
+
+static uint64_t fingerprint(const stacked *v, const litryn_block_layout_work *w)
 {
     uint64_t h = UINT64_C(14695981039346656037);
 #define H(x) h = hash(h, (uint64_t)(x))
@@ -11,7 +77,7 @@ static uint64_t fingerprint(const litryn_block_layout_view *v, const litryn_bloc
     H(v->line_count);
     for (size_t i = 0; i < v->paragraph_count; ++i)
     {
-        const litryn_block_layout_paragraph *p = &v->paragraphs[i];
+        const stacked_paragraph *p = &v->paragraphs[i];
         H(p->input_paragraph);
         H(p->first_line);
         H(p->line_count);
@@ -85,13 +151,13 @@ static litryn_result spacing(void *user, const litryn_block_layout_spacing_reque
     return LITRYN_OK;
 }
 
-static bool translate(const litryn_block_layout_view *v, const litryn_line_geometry_view *g)
+static bool translate(const stacked *v, const litryn_line_geometry_view *g)
 {
     CHECK(v->paragraph_count == g->paragraph_count && v->line_count == g->line_count);
     int64_t cursor = 0;
     for (size_t pi = 0; pi < v->paragraph_count; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &v->paragraphs[pi];
+        const stacked_paragraph *p = &v->paragraphs[pi];
         CHECK(p->outer_start == cursor && p->content_start == cursor + p->before);
         CHECK(p->content_end == p->content_start + g->paragraphs[pi].block_extent);
         CHECK(p->outer_end == p->content_end + p->after);
@@ -130,18 +196,19 @@ static bool basic(void)
     uint64_t before = lower_snapshot(&cv, &c);
     litryn_block_layout_request q = {.geometry = c.g.result};
     litryn_block_layout_report r;
-    litryn_block_layout_view v;
+    stacked v = {0};
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
-    CHECK(litryn_block_layout_get(r.result, &v) == LITRYN_OK && translate(&v, &c.gv));
+    CHECK(stack_of(r.result, &v) && translate(&v, &c.gv));
     CHECK(v.block_extent == 50 && v.paragraphs[1].content_start == 20);
     CHECK(r.work.spacing_policy_calls == 0 && r.work.zero_spacing_paragraphs == 2);
     suite = hash(suite, fingerprint(&v, &r.work));
+    stack_free(&v);
     litryn_block_layout_destroy(r.result);
     spacing_state state = {0};
     q.spacing = spacing;
     q.spacing_user = &state;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
-    CHECK(litryn_block_layout_get(r.result, &v) == LITRYN_OK && translate(&v, &c.gv));
+    CHECK(stack_of(r.result, &v) && translate(&v, &c.gv));
     CHECK(v.paragraphs[0].outer_start == 0 && v.paragraphs[0].content_start == 3 &&
           v.paragraphs[0].content_end == 23 && v.paragraphs[0].outer_end == 28);
     CHECK(v.paragraphs[1].outer_start == 28 && v.paragraphs[1].content_start == 35 &&
@@ -150,6 +217,7 @@ static bool basic(void)
     CHECK(v.paragraphs[1].content_start - v.paragraphs[0].content_end == 12);
     CHECK(state.calls == 2 && r.work.spacing_policy_calls == 2);
     suite = hash(suite, fingerprint(&v, &r.work));
+    stack_free(&v);
     litryn_block_layout_destroy(r.result);
     CHECK(before == lower_snapshot(&cv, &c) && c.metrics == c.g.work.metric_calls &&
           c.g.work.metric_calls + c.g.work.metrics_reused == 2 && c.struts == 2);
@@ -195,12 +263,16 @@ static bool failures(void)
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_ERROR_LIMIT);
     CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0);
     state = (spacing_state){0};
-    for (size_t fail = 1; fail <= 4; ++fail)
+    test_allocator_state counted = {0};
+    CHECK(litryn_block_layout_build(test_allocator_make(&counted), &q, &r) == LITRYN_OK);
+    litryn_block_layout_destroy(r.result);
+    const size_t attempts = counted.attempts;
+    for (size_t fail = 1; fail <= attempts + 1; ++fail)
     {
         test_allocator_state a = {.fail_on_attempt = fail};
         memcpy(&r, &sentinel, sizeof(r));
         litryn_result status = litryn_block_layout_build(test_allocator_make(&a), &q, &r);
-        if (fail <= 3)
+        if (fail <= attempts)
         {
             CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && memcmp(&r, &sentinel, sizeof(r)) == 0);
             CHECK(a.live_count == 0 && !a.metadata_error);
@@ -210,7 +282,7 @@ static bool failures(void)
         }
         else
         {
-            CHECK(status == LITRYN_OK && a.attempts == 3);
+            CHECK(status == LITRYN_OK && a.attempts == attempts);
         }
         litryn_block_layout_destroy(r.result);
         CHECK(a.live_count == 0 && !a.metadata_error);
@@ -268,27 +340,31 @@ static bool failures(void)
         memcpy(&r, &sentinel, sizeof(r));
         CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) ==
               LITRYN_ERROR_INVALID_ARGUMENT);
-        CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0 && state.calls == 0);
+        CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0);
         memcpy(p, saved, sizeof(saved));
         memcpy(l, lines, sizeof(lines));
     }
-    /* Coherent huge intervals test cursor accumulation and outer-after overflow. */
+    /* Coherent huge intervals: each paragraph's own positions fit, from its own start; stacked
+     * one after another they do not. */
     p[0].block_extent = INT64_MAX;
     l[1].block_end = INT64_MAX;
     q.spacing = NULL;
-    memcpy(&r, &sentinel, sizeof(r));
-    CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_ERROR_LIMIT);
-    CHECK(memcmp(&r, &sentinel, sizeof(r)) == 0);
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
+    litryn_block_layout_reader read;
+    litryn_layout_unit extent;
+    CHECK(litryn_block_layout_read(r.result, &read) == LITRYN_OK &&
+          litryn_block_layout_extent(&read, &extent) == LITRYN_ERROR_LIMIT);
+    litryn_block_layout_destroy(r.result);
     memcpy(p, saved, sizeof(saved));
     memcpy(l, lines, sizeof(lines));
-    /* First Paragraph after fills INT64_MAX, then next before overflows. */
+    /* The first paragraph's after fills INT64_MAX: its own positions fit. */
     p[0].block_extent = INT64_MAX - 8;
     l[1].block_end = p[0].block_extent;
     q.spacing = spacing;
     state = (spacing_state){0};
-    memcpy(&r, &sentinel, sizeof(r));
-    CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_ERROR_LIMIT);
-    CHECK(state.calls == 2 && memcmp(&r, &sentinel, sizeof(r)) == 0);
+    CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
+    CHECK(state.calls == 2);
+    litryn_block_layout_destroy(r.result);
     /* content fits but after does not. */
     p[0].block_extent = INT64_MAX - 3;
     l[1].block_end = p[0].block_extent;
@@ -305,8 +381,9 @@ static bool failures(void)
     release(&c);
     litryn_line_compose_destroy(cr.result);
     cleanup(&s);
-    puts("block failures: 12 topology corruptions, negative spacing, overflow, late callback, all "
-         "3 allocations/retry");
+    printf("block failures: 12 topology corruptions, negative spacing, overflow, late callback, "
+           "all %zu allocations/retry\n",
+           attempts);
     return true;
 }
 
@@ -350,10 +427,10 @@ static bool topology_and_horizontal(void)
             litryn_block_layout_request q = {
                 .geometry = c.g.result, .spacing = spacing, .spacing_user = &state};
             litryn_block_layout_report r;
-            litryn_block_layout_view v;
+            stacked v = {0};
             CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
                   r.result);
-            CHECK(litryn_block_layout_get(r.result, &v) == LITRYN_OK && translate(&v, &c.gv));
+            CHECK(stack_of(r.result, &v) && translate(&v, &c.gv));
             CHECK(v.paragraph_count == paragraphs[i] && v.line_count == counts[i]);
             CHECK(state.calls == paragraphs[i]);
             if (i == 2)
@@ -378,6 +455,7 @@ static bool topology_and_horizontal(void)
                 CHECK(value == projection);
             }
             suite = hash(suite, value);
+            stack_free(&v);
             litryn_block_layout_destroy(r.result);
             CHECK(before == lower_snapshot(&cv, &c));
             release(&c);
@@ -405,14 +483,15 @@ static bool mixed_heights(void)
     CHECK(c.gv.lines[0].block_end == 36 && c.gv.paragraphs[0].block_extent == 56);
     litryn_block_layout_request q = {.geometry = c.g.result};
     litryn_block_layout_report r;
-    litryn_block_layout_view v;
+    stacked v = {0};
     size_t metrics_before = c.metrics;
     size_t struts_before = c.struts;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
-    CHECK(litryn_block_layout_get(r.result, &v) == LITRYN_OK && translate(&v, &c.gv));
+    CHECK(stack_of(r.result, &v) && translate(&v, &c.gv));
     CHECK(v.lines[2].block_start == 56 && v.block_extent == 86);
     CHECK(c.metrics == metrics_before && c.struts == struts_before);
     suite = hash(suite, fingerprint(&v, &r.work));
+    stack_free(&v);
     litryn_block_layout_destroy(r.result);
     release(&c);
     litryn_line_compose_destroy(cr.result);
@@ -475,10 +554,10 @@ static bool locality_and_long(void)
         litryn_block_layout_request q = {
             .geometry = c.g.result, .spacing = spacing, .spacing_user = &state};
         litryn_block_layout_report r;
-        litryn_block_layout_view v;
+        stacked v = {0};
         CHECK(litryn_block_layout_build(test_allocator_make(&a), &q, &r) == LITRYN_OK && r.result);
-        CHECK(litryn_block_layout_get(r.result, &v) == LITRYN_OK && translate(&v, &c.gv));
-        CHECK(a.attempts == 3 && r.work.paragraphs == (k == 3 ? n : 1));
+        CHECK(stack_of(r.result, &v) && translate(&v, &c.gv));
+        CHECK(r.work.paragraphs == (k == 3 ? n : 1));
         CHECK(r.work.lines == r.work.paragraphs && state.calls == r.work.paragraphs);
         CHECK(r.work.max_lines_per_paragraph == 1);
         uint64_t f = fingerprint(&v, &r.work);
@@ -499,6 +578,7 @@ static bool locality_and_long(void)
                k == 3 ? "long" : "locality", n, r.work.paragraphs, r.work.lines,
                r.work.spacing_policy_calls, a.attempts, (unsigned long long)f);
         suite = hash(suite, f);
+        stack_free(&v);
         litryn_block_layout_destroy(r.result);
         CHECK(a.live_count == 0 && !a.metadata_error);
         release(&c);

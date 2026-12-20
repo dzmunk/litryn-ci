@@ -56,109 +56,89 @@ typedef struct litryn_text_layout_frames
 {
     const litryn_publishing *publishing;
     size_t story;
-    const litryn_block_layout_spacing *spacing;
-    size_t spacing_count;
-    /* Optional with spacing, one per paragraph: the part of its before-space a region's top keeps
-     * (litryn_paragraph_flow.kept_before), its paragraph box's top inset. NULL: none. */
-    const litryn_layout_unit *kept_before;
+    /* Optional, with the request's reuse: what this frames' per-paragraph inputs changed by.
+     * `inputs` names them (nonzero, once in the session), `inputs_from` the inputs they were made
+     * from, and `remade` holds remade_count ascending, disjoint [first, end) pairs of input
+     * paragraphs, numbered as now, a pair empty where paragraphs were only removed: every other
+     * paragraph's inputs are its own in `inputs_from`, moved past the pairs. The layout the reuse
+     * holds states its changes by them when it was laid out from `inputs_from` (its struts and
+     * spacing); otherwise, or inputs_from zero, any paragraph's may differ. */
+    litryn_u64 inputs, inputs_from;
+    const size_t *remade;
+    size_t remade_count;
+    /* Optional: each input paragraph's layout inputs, input_count of them (the materialized
+     * paragraph inventory), or NULL with none, every value then zero. inputs_has states which of
+     * them the set has (LITRYN_PARAGRAPH_HAS_*); a row's value the set lacks is not read:
+     * - spacing: its before- and after-space, always read with rows;
+     * - kept_before (KEPT_BEFORE): the part of its before-space a region's top keeps
+     *   (litryn_paragraph_flow.kept_before), its paragraph box's top inset;
+     * - line_oriented (COMPOSERS): its resolved composer; without the set's the story default;
+     * - break_before (BREAKS): its transition, 0 continue, 1 next column, 2 next frame, 3 next
+     *   page, 4 next left page, 5 next right page in thread order (LANGUAGE §7). A transition
+     *   precedes before-spacing and always leaves a finite column; it cannot restart an already
+     *   overset suffix;
+     * - keep (KEEPS): its keep policy;
+     * - indent and hanging_end (INDENTS): its start indent, narrowing its measure (an indented
+     *   paragraph must select the line composer: the paragraph-wide uniform search assumes one
+     *   measure), and for a list marker, which takes no block extent and ends at that inline
+     *   position on the baseline of the following paragraph's first line, its end;
+     * - insets (INSETS, only with INDENTS): its paragraph box's left and right insets (LANGUAGE
+     *   §6), which its indent already holds with the start indent. The left one moves its lines'
+     *   start, whatever their direction; the right one only narrows;
+     * - line_indents (LINE_INDENTS, only with INDENTS, LANGUAGE §4): its first line's indent,
+     *   signed, narrowing (or widening) that line alone and moving its start, never before the
+     *   start edge (indent plus it at least zero), and its end indent, which its indent already
+     *   holds and which moves a right-to-left paragraph's lines. A marker and a drop cap's
+     *   paragraph take no first indent;
+     * - split_lanes and split_gutter (SPLITS): its lanes (`split`, LANGUAGE §4; zero: none, else
+     *   2 or more) and their gutter, resolved. A split paragraph's thread has columns of one
+     *   width, wide enough for its lanes (in a table's cell, its content, cell_edges), and it has
+     *   no drop cap and is no list's marker or item and no turned cell's paragraph: otherwise it
+     *   is set without lanes (litryn_text_layout_request.stand_ins);
+     * - cell, row_height and cell_edges (CELLS, only with KEEPS): its place in a table (LANGUAGE
+     *   §8), the LITRYN_FLOW_* bits of litryn_paragraph_flow.cells, on a row's closing paragraph
+     *   its least height, and the start and end of the cell's content from its column's left
+     *   (inside the cell's insets), which an upright cell's split paragraph takes as its lanes'
+     *   area. A cell's measure and start are its paragraphs' indents and insets;
+     * - table_spaces (TABLE_SPACES, only with CELLS): the space above the table it opens and
+     *   below the one it closes (litryn_paragraph_flow.table_spaces);
+     * - row_role (ROW_ROLES, only with CELLS): its row's part of its table, header or footer rows
+     *   repeated after every break (litryn_paragraph_flow.row_roles);
+     * - row_span (ROW_SPANS, only with CELLS): the rows its cell spans when more than one
+     *   (`row-span`; zero: one), its own row first (litryn_paragraph_flow.row_spans);
+     * - cell_turn (TURNED_CELL, only with CELLS): its cell's turn (`rotation`, LANGUAGE §8),
+     *   quarter turns counter-clockwise, zero for none. A turned cell's lines are composed and
+     *   placed unturned; their glyphs then stand turned about the cell's lines' own block, which
+     *   keeps its place (litryn_paragraph_record.cell_turn). A quarter-turned cell's measure is
+     *   learnt from its own text: the widest of its lines set unbroken
+     *   (litryn_paragraph_flow.cell_measures);
+     * - span_columns (SPANS): the columns it spans (`span`, LANGUAGE §4; zero: none, else 2 or
+     *   more, LITRYN_PUBLISHING_SPAN_ALL every column of its frame). A spanning paragraph's
+     *   thread has frames of as many columns of one width, a gutter apart, and it is not split
+     *   and is no list's marker or item: otherwise it is set without the span
+     *   (litryn_text_layout_request.stand_ins). In one-column frames a span is its column;
+     * - grid_align (GRID): whether it stands on the document's baseline grid
+     *   (`baseline-grid-align`, LANGUAGE §4; the grid is the publishing model's). Without a grid,
+     *   or without frames, nothing is aligned;
+     * - anchor (ANCHORS): 1 for a paragraph of an object at its column's top, 2 at its bottom
+     *   (`anchor: top`, `bottom`, LANGUAGE §5), zero otherwise (litryn_paragraph_flow.anchors).
+     *   Such an object in text with footnotes, a table with header or footer rows, split or
+     *   spanning paragraphs or the baseline grid, or in frames whose columns balance, is refused
+     *   there (LITRYN_TEXT_LAYOUT_REFUSAL_ANCHOR_FLOW);
+     * - first_floor (FIRST_FLOORS, litryn_paragraph_flow.first_floors; LANGUAGE "Frame
+     *   alignment"): the height above its baseline a line at a column's top stands by at the
+     *   least, the body text's leading above the baseline, where its frame's `first-baseline` is
+     *   ascent; negative for one standing by its own height. Without the set's every line stands
+     *   by its own height;
+     * - nudges (NUDGES): how far right and down its lines stand from where the flow places them,
+     *   which they do not change (a figure's caption moved with its picture by the figure's `x`
+     *   and `y`, litryn_paragraph_record.nudges);
+     * - side (SIDES): litryn_paragraph_record.side. */
+    const litryn_paragraph_inputs *paragraph_inputs;
+    size_t input_count;
+    unsigned inputs_has; /* LITRYN_PARAGRAPH_HAS_* bits: which columns the set has. */
     /* The story opens a page of its own, a paginate's text (litryn_paragraph_flow.opens_page). */
     bool opens_page;
-    /* Optional resolved paragraph policies; NULL/count zero uses the story
-     * default. Supplied count must match the materialized paragraph inventory. */
-    const bool *line_oriented;
-    size_t composer_count;
-    /* Optional per-input-paragraph transition: 0 continue, 1 next column,
-     * 2 next frame, 3 next page, 4 next left page, 5 next right page in thread
-     * order (LANGUAGE §7). NULL/count zero continues.
-     * A transition precedes before-spacing and always leaves a finite column;
-     * it cannot restart an already overset suffix. */
-    const unsigned char *break_before;
-    size_t break_count;
-    const litryn_publishing_flow_keep *keeps;
-    size_t keep_count;
-    /* Optional per-input-paragraph start indent, narrowing that paragraph's measure.
-     * An indented paragraph must select the line composer: the paragraph-wide
-     * uniform search assumes one measure. hanging_ends is nonzero for a list marker,
-     * which takes no block extent and ends at that inline position on the baseline
-     * of the following paragraph's first line. Both NULL/count zero mean none. */
-    const litryn_layout_unit *indents, *hanging_ends;
-    size_t indent_count;
-    /* Optional with indents, two per input paragraph: its paragraph box's left and right insets
-     * (LANGUAGE §6), which its indent already holds with the start indent. The left one moves
-     * its lines' start, whatever their direction; the right one only narrows. NULL: none. */
-    const litryn_layout_unit *insets;
-    /* Optional with indents, two per input paragraph (LANGUAGE §4): its first line's indent,
-     * signed, narrowing (or widening) that line alone and moving its start, never before the
-     * start edge (indent plus it at least zero), and its end indent, which its indent already
-     * holds and which moves a right-to-left paragraph's lines. A marker and a drop cap's
-     * paragraph take no first indent. NULL: none. */
-    const litryn_layout_unit *line_indents;
-    /* Optional, split_count the input paragraphs: each one's lanes (`split`, LANGUAGE §4;
-     * zero: none, else 2 or more) and their gutter, resolved. A split paragraph's thread has
-     * columns of one width, wide enough for its lanes (in a table's cell, its content, cell_edges),
-     * and it has no drop cap and is no list's marker or item and no turned cell's paragraph:
-     * otherwise it is set without lanes (litryn_text_layout_request.stand_ins). */
-    const unsigned *split_lanes;
-    const litryn_layout_unit *split_gutters;
-    size_t split_count;
-    /* Optional with keeps, one per input paragraph: its place in a table (LANGUAGE §8), the
-     * LITRYN_FLOW_* bits of litryn_paragraph_flow.cells, and on a row's closing paragraph its
-     * least height. A cell's measure and start are its paragraphs' indents and insets. NULL:
-     * none. */
-    const unsigned char *cells;
-    const litryn_layout_unit *row_heights;
-    /* Optional with cells, two per input paragraph: the space above the table it opens and below
-     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
-    const litryn_layout_unit *table_spaces;
-    /* Optional with cells, one per input paragraph: its row's part of its table, header or
-     * footer rows repeated after every break (litryn_paragraph_flow.row_roles). NULL: none. */
-    const unsigned char *row_roles;
-    /* Optional with cells, one per input paragraph: the rows its cell spans when more than one
-     * (`row-span`; zero: one), its own row first (litryn_paragraph_flow.row_spans). NULL: none. */
-    const unsigned *row_spans;
-    /* Optional with cells, one and two per input paragraph, cell_turns only with cell_edges: its
-     * cell's turn (`rotation`, LANGUAGE §8), quarter turns counter-clockwise, zero for none, and
-     * the start and end of the cell's content from its column's left (inside the cell's insets),
-     * which an upright cell's split paragraph takes as its lanes' area (split_lanes). A turned
-     * cell's lines are composed and placed unturned; their glyphs then stand turned about the
-     * cell's lines' own block, which keeps its place (litryn_glyph_geometry_request.cell_turns).
-     * A quarter-turned cell's measure is learnt from its own text: the widest of its lines set
-     * unbroken (litryn_paragraph_flow.cell_measures). NULL: none. */
-    const unsigned char *cell_turns;
-    const litryn_layout_unit *cell_edges;
-    /* Optional, span_count the input paragraphs: the columns each one spans (`span`, LANGUAGE
-     * §4; zero: none, else 2 or more, LITRYN_PUBLISHING_SPAN_ALL every column of its frame). A
-     * spanning paragraph's thread has frames of as many columns of one width, a gutter apart, and
-     * it is not split and is no list's marker or item: otherwise it is set without the span
-     * (litryn_text_layout_request.stand_ins). In one-column frames a span is its column. */
-    const unsigned *span_columns;
-    size_t span_count;
-    /* Optional, grid_count the input paragraphs: whether each one stands on the document's
-     * baseline grid (`baseline-grid-align`, LANGUAGE §4; the grid is the publishing model's).
-     * Without a grid, or without frames, nothing is aligned. */
-    const bool *grid_align;
-    size_t grid_count;
-    /* Optional, anchor_count the input paragraphs: 1 for a paragraph of an object at its column's
-     * top, 2 at its bottom (`anchor: top`, `bottom`, LANGUAGE §5), zero otherwise
-     * (litryn_paragraph_flow.anchors). Such an object in text with footnotes, a table with header
-     * or footer rows, split or spanning paragraphs or the baseline grid, or in frames whose
-     * columns balance, is refused there (LITRYN_TEXT_LAYOUT_REFUSAL_ANCHOR_FLOW). NULL: none. */
-    const unsigned char *anchors;
-    size_t anchor_count;
-    /* Optional, one per input paragraph (litryn_paragraph_flow.first_floors; LANGUAGE "Frame
-     * alignment"): the height above its baseline a line at a column's top stands by at the least,
-     * the body text's leading above the baseline, where its frame's `first-baseline` is ascent;
-     * negative for one standing by its own height. NULL: every line by its own height. */
-    const litryn_layout_unit *first_floors;
-    /* Optional, nudge_count the input paragraphs, two each: how far right and down its lines
-     * stand from where the flow places them, which they do not change (a figure's caption moved
-     * with its picture by the figure's `x` and `y`, litryn_glyph_geometry_request.nudges). NULL:
-     * none. */
-    const litryn_layout_unit *nudges;
-    size_t nudge_count;
-    /* Optional, side_count the input paragraphs: litryn_glyph_geometry_request.side_offsets. */
-    const litryn_glyph_side_offset *side_offsets;
-    size_t side_count;
     /* Set as if no text wrap reached it, its wraps' objects drawn all the same (LANGUAGE
      * "Problems and their stand-ins"): text a wrap cannot be set beside stands in so
      * (litryn_text_layout_request.stand_ins). */
@@ -189,7 +169,7 @@ typedef enum litryn_text_layout_refusal
     /* A footnote in text set in no thread of frames, a body with a break, lanes or a span, or
      * marks and bodies that do not pair. */
     LITRYN_TEXT_LAYOUT_REFUSAL_FOOTNOTE_FLOW,
-    /* An object at its column's top or bottom (litryn_text_layout_frames.anchors) in text with
+    /* An object at its column's top or bottom (litryn_paragraph_inputs.anchor) in text with
      * footnotes, a table with header or footer rows, split or spanning paragraphs or the baseline
      * grid, or in frames whose columns balance, at its first paragraph. */
     LITRYN_TEXT_LAYOUT_REFUSAL_ANCHOR_FLOW,
@@ -198,7 +178,7 @@ typedef enum litryn_text_layout_refusal
      * with a list, balanced columns, a drop cap or a first line's style, or footnotes, at the
      * first mark. */
     LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_FLOW,
-    /* A turned table cell (`rotation`, litryn_text_layout_frames.cell_turns) holding a list, whose
+    /* A turned table cell (`rotation`, litryn_paragraph_inputs.cell_turn) holding a list, whose
      * hanging marker its lines do not place, at the item; a quarter-turned one (cell_measures) with
      * a footnote's mark, in a spanning table or beside an object at a column's top or bottom, at
      * its paragraph; and, from presentation, one whose lines do not fit across it, at its text. */

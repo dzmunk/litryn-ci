@@ -1372,6 +1372,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 : litryn_editor_session_value_given(session, revision, payload, payload_length,
                                                     SIZE_MAX, &facts);
     }
+    else if (op == LITRYN_APP_OP_FIND)
+    {
+        /* Each match's UTF-16 from and to, sixteen bytes each: their places, as JSON. */
+        r = payload_length == 0 || payload_length % 16 || count || sequence
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_editor_session_find(session, revision, payload, payload_length, SIZE_MAX,
+                                             &facts);
+    }
     else if (op == LITRYN_APP_OP_STYLE_SETTINGS || op == LITRYN_APP_OP_STORY_SETTINGS)
     {
         const char *style = NULL;
@@ -2720,7 +2728,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     (op == LITRYN_APP_OP_LAYOUT_FACTS || op == LITRYN_APP_OP_COMMAND_SCHEMA ||
                      op == LITRYN_APP_OP_OUTLINE || op == LITRYN_APP_OP_EXPLAIN ||
                      op == LITRYN_APP_OP_LIBRARY_STATE || op == LITRYN_APP_OP_PARAGRAPH_SETTINGS ||
-                     op == LITRYN_APP_OP_VALUE_GIVEN || op == LITRYN_APP_OP_TEXT_OBJECTS)
+                     op == LITRYN_APP_OP_VALUE_GIVEN || op == LITRYN_APP_OP_TEXT_OBJECTS ||
+                     op == LITRYN_APP_OP_FIND)
                 ? &facts
                 : NULL,
             r == LITRYN_OK && op == LITRYN_APP_OP_PREFLIGHT ? &preflight : NULL,

@@ -2,6 +2,8 @@
 #include "test.h"
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* A model of a stage whose chunks hold records: a list of items, each a chunk of one item made
  * from the item's node, holding a record of its content. Records are reference counted and made
@@ -208,6 +210,86 @@ static void runs_check(const runs_model *m, const litryn_driver_sequence *now)
         CHECK(c.identity == m->items[i].identity && c.record &&
               ((const record *)c.record)->content == m->items[i].content);
     }
+}
+
+static void a_cursor_reads_records_alone_in_order(void)
+{
+    test_allocator_state store_state = {0};
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, test_allocator_make(&store_state));
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *s = NULL;
+    CHECK(runs_full(&m, a, &ids, &s) == LITRYN_OK);
+    litryn_driver_cursor c;
+    CHECK(litryn_driver_cursor_begin(s, 3, &c) == LITRYN_OK);
+    for (size_t i = 3; i < ITEMS; ++i)
+    {
+        litryn_u64 id = 0;
+        CHECK(c.index == i && litryn_driver_cursor_record(&c) == record_at(s, i, &id));
+        litryn_driver_cursor_next(&c);
+    }
+    CHECK(c.index == ITEMS && !litryn_driver_cursor_record(&c));
+    litryn_driver_cursor_next(&c); /* Past the last it stays. */
+    CHECK(c.index == ITEMS && !litryn_driver_cursor_record(NULL));
+    litryn_driver_sequence_drop(s);
+    CHECK(state.live_count == 0 && store_state.live_count == 0);
+}
+
+/* Records read in batches, across the views a walk leaves (taken ranges shared, the made chunk
+ * apart), are the chunks' records in order, as many as asked until the last. */
+static void a_cursor_reads_records_in_batches_across_views(void)
+{
+    test_allocator_state store_state = {0};
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, test_allocator_make(&store_state));
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *last = NULL;
+    CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+    const item letter = {.identity = 1007, .content = 7777};
+    runs_replace(&m, 7, 1, &letter, 1);
+    const litryn_u64 named = 8;
+    const litryn_driver_change change = {.identities = &named, .count = 1};
+    const litryn_driver_stage stage = runs_stage(&m, &ids, false);
+    litryn_driver_report report;
+    litryn_driver_sequence *now = NULL;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+    const size_t sizes[] = {1, 3, 5, ITEMS};
+    for (size_t z = 0; z < sizeof(sizes) / sizeof(sizes[0]); ++z)
+    {
+        litryn_driver_cursor c;
+        CHECK(litryn_driver_cursor_begin(now, 2, &c) == LITRYN_OK);
+        const void *got[ITEMS];
+        size_t i = 2;
+        while (i < ITEMS)
+        {
+            const size_t want = sizes[z];
+            const size_t n = litryn_driver_cursor_records(&c, got, want);
+            CHECK(n == (want < ITEMS - i ? want : ITEMS - i) && c.index == i + n);
+            for (size_t k = 0; k < n; ++k)
+            {
+                litryn_u64 id = 0;
+                CHECK(got[k] == record_at(now, i + k, &id) && got[k]);
+            }
+            i += n;
+            /* The cursor keeps its chunk's bases, as stepping one at a time would. */
+            litryn_driver_chunk at;
+            litryn_driver_chunk want_chunk;
+            if (i < ITEMS)
+            {
+                CHECK(litryn_driver_cursor_chunk(&c, &at) &&
+                      litryn_driver_sequence_chunk(now, i, &want_chunk) == LITRYN_OK &&
+                      !memcmp(at.base, want_chunk.base, sizeof(at.base)));
+            }
+        }
+        CHECK(litryn_driver_cursor_records(&c, got, 1) == 0 && c.index == ITEMS);
+    }
+    litryn_driver_sequence_drop(now);
+    litryn_driver_sequence_drop(last);
+    CHECK(state.live_count == 0 && store_state.live_count == 0);
 }
 
 static void new_chunks_take_new_ids_and_taken_ones_keep_theirs(void)
@@ -525,14 +607,509 @@ static void a_chunk_given_its_id_keeps_it(void)
     CHECK(state.live_count == 0);
 }
 
+/* A model of a stage whose chunks are made from nodes and read names, for the driver's index: an
+ * item per chunk with up to two further identities and up to three names read, most from a few
+ * names many items read, so one name has long runs of readers. A walk replaces runs of items,
+ * named by their identities, with new ones; a changed name's readers are made again with the
+ * value read. */
+#define KEYED_MAX 8192u
+#define SHARED_NAMES 5u
+
+typedef struct keyed_item
+{
+    litryn_u64 identity, further[2], names[3];
+    unsigned further_count, name_count;
+} keyed_item;
+
+/* A run of the last items, [at, at + was), replaced by the items [made_at, made_at + now). */
+typedef struct keyed_run
+{
+    size_t at, was, made_at, now;
+} keyed_run;
+
+typedef struct keyed_model
+{
+    keyed_item *items;
+    size_t count;
+    keyed_run runs[4];
+    size_t run_count;
+    litryn_u64 next, random;
+    litryn_u64 values[SHARED_NAMES + 1]; /* What names 1..SHARED_NAMES hold now. */
+    litryn_u64 changed[2];
+    size_t changed_count;
+} keyed_model;
+
+static litryn_u64 keyed_random(keyed_model *m, litryn_u64 below)
+{
+    m->random = m->random * 6364136223846793005u + 1442695040888963407u;
+    return (m->random >> 33) % below;
+}
+
+static keyed_item keyed_new(keyed_model *m)
+{
+    keyed_item it = {.identity = m->next++};
+    it.further_count = (unsigned)keyed_random(m, 3);
+    for (unsigned f = 0; f < it.further_count; ++f)
+    {
+        it.further[f] = m->next++;
+    }
+    it.name_count = (unsigned)keyed_random(m, 4);
+    for (unsigned r = 0; r < it.name_count; ++r)
+    {
+        /* Mostly a shared name, at times one of its own; a name read twice is held once. */
+        it.names[r] =
+            keyed_random(m, 4) ? 1 + keyed_random(m, SHARED_NAMES) : (1u << 20) + m->next++;
+    }
+    return it;
+}
+
+static litryn_result keyed_add(const keyed_model *m, litryn_driver_build *b, size_t i)
+{
+    const keyed_item *it = &m->items[i];
+    const size_t count[LITRYN_DRIVER_SPACES] = {1};
+    litryn_result s = litryn_driver_build_chunk(b, it->identity, count, NULL);
+    for (unsigned f = 0; s == LITRYN_OK && f < it->further_count; ++f)
+    {
+        s = litryn_driver_build_identity(b, it->further[f]);
+    }
+    for (unsigned r = 0; s == LITRYN_OK && r < it->name_count; ++r)
+    {
+        const litryn_u64 name = it->names[r];
+        const bool shared = name <= SHARED_NAMES;
+        s = litryn_driver_build_read(b, name, 0, shared ? &m->values[name] : NULL,
+                                     shared ? sizeof(litryn_u64) : 0);
+    }
+    return s;
+}
+
+static litryn_result keyed_full(const keyed_model *m, litryn_allocator a,
+                                litryn_driver_sequence **out)
+{
+    litryn_driver_build b;
+    litryn_result s = litryn_driver_build_init(&b, a, 0, NULL);
+    for (size_t i = 0; s == LITRYN_OK && i < m->count; ++i)
+    {
+        s = keyed_add(m, &b, i);
+    }
+    if (s != LITRYN_OK)
+    {
+        litryn_driver_build_destroy(&b);
+        return s;
+    }
+    return litryn_driver_build_commit(&b, out);
+}
+
+static void keyed_init(keyed_model *m, size_t count, litryn_u64 seed)
+{
+    *m = (keyed_model){.next = 1, .random = seed};
+    m->items = malloc(KEYED_MAX * sizeof(keyed_item));
+    CHECK(m->items != NULL);
+    for (size_t i = 0; i < count; ++i)
+    {
+        m->items[m->count++] = keyed_new(m);
+    }
+}
+
+static litryn_result keyed_read(void *user, litryn_u64 name, const unsigned char **value,
+                                size_t *length, bool *known)
+{
+    const keyed_model *m = user;
+    const bool shared = name >= 1 && name <= SHARED_NAMES;
+    *value = shared ? (const unsigned char *)&m->values[name] : NULL;
+    *length = shared ? sizeof(litryn_u64) : 0;
+    *known = true;
+    return LITRYN_OK;
+}
+
+/* A named run made as the items now in its place; a reader of a changed name as its item. */
+static litryn_result keyed_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
+                                unsigned why, const void *prefix, const size_t *bases, bool *made)
+{
+    const keyed_model *m = user;
+    (void)prefix;
+    (void)bases;
+    *made = true;
+    size_t shift = 0;
+    for (size_t r = 0; r < m->run_count; ++r)
+    {
+        const keyed_run *k = &m->runs[r];
+        if (k->at == at && why == LITRYN_DRIVER_NAMED)
+        {
+            *to = k->at + k->was;
+            litryn_result s = LITRYN_OK;
+            for (size_t i = k->made_at; s == LITRYN_OK && i < k->made_at + k->now; ++i)
+            {
+                s = keyed_add(m, build, i);
+            }
+            return s;
+        }
+        if (k->at < at)
+        {
+            shift += k->now - k->was; /* Modular: exact either way. */
+        }
+    }
+    if (why != LITRYN_DRIVER_READ || *to != at + 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return keyed_add(m, build, at + shift);
+}
+
+static litryn_driver_stage keyed_stage(keyed_model *m)
+{
+    return (litryn_driver_stage){.user = m,
+                                 .read = keyed_read,
+                                 .make = keyed_make,
+                                 .changed = m->changed,
+                                 .changed_count = m->changed_count};
+}
+
+/* Runs replaced, ascending and apart: each item of a run named by its identity. The items made
+ * stand in their place. */
+static void keyed_replace(keyed_model *m, const keyed_run *runs, size_t count, litryn_u64 *named,
+                          size_t *named_count)
+{
+    keyed_item *now = NULL;
+    now = malloc(KEYED_MAX * sizeof(keyed_item));
+    CHECK(now != NULL);
+    size_t n = 0;
+    size_t from = 0;
+    *named_count = 0;
+    m->run_count = count;
+    for (size_t r = 0; r < count; ++r)
+    {
+        keyed_run k = runs[r];
+        CHECK(k.at >= from && k.at + k.was <= m->count && k.was);
+        memcpy(now + n, m->items + from, (k.at - from) * sizeof(keyed_item));
+        n += k.at - from;
+        for (size_t i = k.at; i < k.at + k.was; ++i)
+        {
+            named[(*named_count)++] = m->items[i].identity;
+        }
+        k.made_at = n;
+        for (size_t i = 0; i < k.now; ++i)
+        {
+            CHECK(n < KEYED_MAX);
+            now[n++] = keyed_new(m);
+        }
+        m->runs[r] = k;
+        from = k.at + k.was;
+    }
+    memcpy(now + n, m->items + from, (m->count - from) * sizeof(keyed_item));
+    n += m->count - from;
+    free(m->items);
+    m->items = now;
+    m->count = n;
+}
+
+/* The sequence agrees with the items: the flat index oracle, its chunks the items, and its index
+ * finds each identity's chunk and each name's readers. */
+static void keyed_check(keyed_model *m, const keyed_item *items, size_t count,
+                        const litryn_driver_sequence *s)
+{
+    CHECK(litryn_driver_sequence_check(s) == LITRYN_OK);
+    CHECK(litryn_driver_sequence_count(s) == count);
+    for (size_t probe = 0; probe < 16 && count; ++probe)
+    {
+        const size_t i = (size_t)keyed_random(m, count);
+        litryn_driver_chunk c;
+        CHECK(litryn_driver_sequence_chunk(s, i, &c) == LITRYN_OK &&
+              c.identity == items[i].identity);
+        CHECK(litryn_driver_sequence_named(s, items[i].identity) == i);
+        if (items[i].further_count)
+        {
+            CHECK(litryn_driver_sequence_named(s, items[i].further[1 % items[i].further_count]) ==
+                  i);
+        }
+    }
+    CHECK(litryn_driver_sequence_named(s, m->next) == SIZE_MAX);
+    test_allocator_state state = {0};
+    litryn_vector found;
+    CHECK(litryn_vector_init(&found, test_allocator_make(&state), sizeof(size_t),
+                             _Alignof(size_t)) == LITRYN_OK);
+    const litryn_u64 name = 1 + keyed_random(m, SHARED_NAMES);
+    CHECK(litryn_driver_sequence_readers(s, name, name + 1, &found) == LITRYN_OK);
+    size_t k = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        bool reads = false;
+        for (unsigned r = 0; r < items[i].name_count; ++r)
+        {
+            reads = reads || items[i].names[r] == name;
+        }
+        if (reads)
+        {
+            CHECK(k < found.length && ((const size_t *)found.data)[k] == i);
+            ++k;
+        }
+    }
+    CHECK(k == found.length);
+    litryn_vector_destroy(&found);
+}
+
+/* Older sequences kept while later ones are walked from them, with the items they hold. */
+#define KEPT 6u
+
+typedef struct keyed_kept
+{
+    litryn_driver_sequence *sequence;
+    keyed_item *items;
+    size_t count;
+} keyed_kept;
+
+static void keep(keyed_kept *kept, size_t step, const keyed_model *m, litryn_driver_sequence *s)
+{
+    keyed_kept *k = &kept[step % KEPT];
+    litryn_driver_sequence_drop(k->sequence);
+    free(k->items);
+    litryn_driver_sequence_hold(s);
+    k->sequence = s;
+    k->count = m->count;
+    k->items = malloc(m->count * sizeof(keyed_item) + 1);
+    CHECK(k->items != NULL);
+    memcpy(k->items, m->items, m->count * sizeof(keyed_item));
+}
+
+/* Seeded splices of mixed sizes at mixed places, at times several in one walk, a run made at the
+ * start again and again, a long run made at once, and a shared name changed: every sequence,
+ * the older ones still held among them, agrees with its items after every walk. */
+static void splices_keep_every_sequence_and_its_index_exact(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    keyed_model m;
+    keyed_init(&m, 1500, 7);
+    keyed_kept kept[KEPT] = {0};
+    litryn_driver_sequence *last = NULL;
+    CHECK(keyed_full(&m, a, &last) == LITRYN_OK);
+    keyed_check(&m, m.items, m.count, last);
+    size_t relabelled = 0;
+    size_t walks = 0;
+    for (size_t step = 0; step < 600; ++step)
+    {
+        keyed_run runs[3];
+        size_t count = 0;
+        const litryn_u64 kind = keyed_random(&m, 10);
+        if (kind < 3)
+        {
+            /* Enter held at the start: the first item becomes two. */
+            runs[count++] = (keyed_run){.at = 0, .was = 1, .now = 2};
+        }
+        else if (kind == 3)
+        {
+            runs[count++] =
+                (keyed_run){.at = (size_t)keyed_random(&m, m.count), .was = 1, .now = 60};
+        }
+        else
+        {
+            const size_t n = 1 + (size_t)keyed_random(&m, 3);
+            size_t from = 0;
+            for (size_t r = 0; r < n && from + 8 < m.count; ++r)
+            {
+                const size_t at = from + (size_t)keyed_random(&m, (m.count - from) / (n - r) - 4);
+                const size_t was = 1 + (size_t)keyed_random(&m, 4);
+                if (at + was > m.count)
+                {
+                    break;
+                }
+                runs[count++] =
+                    (keyed_run){.at = at, .was = was, .now = (size_t)keyed_random(&m, 7)};
+                from = at + was + 1;
+            }
+        }
+        if (m.count > KEYED_MAX - 200)
+        {
+            runs[0] = (keyed_run){.at = 0, .was = 100, .now = 0};
+            count = 1;
+        }
+        /* At times a shared name's value changes too: its readers are made again. */
+        m.changed_count = 0;
+        if (keyed_random(&m, 8) == 0)
+        {
+            const litryn_u64 name = 1 + keyed_random(&m, SHARED_NAMES);
+            ++m.values[name];
+            m.changed[0] = name;
+            m.changed[1] = name + 1;
+            m.changed_count = 1;
+        }
+        litryn_u64 named[16];
+        size_t named_count = 0;
+        keyed_replace(&m, runs, count, named, &named_count);
+        const litryn_driver_change change = {.identities = named, .count = named_count};
+        const litryn_driver_stage stage = keyed_stage(&m);
+        litryn_driver_report report;
+        litryn_driver_sequence *now = NULL;
+        CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+        relabelled += report.relabelled;
+        ++walks;
+        keyed_check(&m, m.items, m.count, now);
+        keep(kept, step, &m, now);
+        for (size_t k = 0; step % 5 == 0 && k < KEPT; ++k)
+        {
+            if (kept[k].sequence)
+            {
+                keyed_check(&m, kept[k].items, kept[k].count, kept[k].sequence);
+            }
+        }
+        litryn_driver_sequence_drop(last);
+        last = now;
+    }
+    CHECK(walks == 600 && relabelled > 0);
+    for (size_t k = 0; k < KEPT; ++k)
+    {
+        litryn_driver_sequence_drop(kept[k].sequence);
+        free(kept[k].items);
+    }
+    litryn_driver_sequence_drop(last);
+    free(m.items);
+    CHECK(state.live_count == 0);
+}
+
+/* One walk from `last`: the runs replaced (keyed_replace), their items named. */
+static litryn_result keyed_walk(keyed_model *m, litryn_allocator a,
+                                const litryn_driver_sequence *last, const litryn_u64 *named,
+                                size_t named_count, litryn_driver_report *report,
+                                litryn_driver_sequence **now)
+{
+    const litryn_driver_change change = {.identities = named, .count = named_count};
+    const litryn_driver_stage stage = keyed_stage(m);
+    return litryn_driver_walk(a, last, &change, &stage, report, now);
+}
+
+/* Enter held at the start of a long text, in its middle and at its end: each walk makes one item
+ * into two. Relabelling keeps within its stated amortized bound, by far, and most walks relabel
+ * nothing. */
+static void enter_held_at_one_place_relabels_rarely(void)
+{
+    for (unsigned place = 0; place < 3; ++place)
+    {
+        test_allocator_state state = {0};
+        const litryn_allocator a = test_allocator_make(&state);
+        keyed_model m;
+        keyed_init(&m, 3000, 11 + place);
+        litryn_driver_sequence *last = NULL;
+        CHECK(keyed_full(&m, a, &last) == LITRYN_OK);
+        const size_t steps = 4000;
+        size_t relabelled = 0;
+        size_t relabelling = 0;
+        for (size_t step = 0; step < steps; ++step)
+        {
+            const size_t at = place == 0 ? 0 : place == 1 ? 1500 : m.count - 1;
+            const keyed_run run = {.at = at, .was = 1, .now = 2};
+            litryn_u64 named[4];
+            size_t named_count = 0;
+            m.changed_count = 0;
+            keyed_replace(&m, &run, 1, named, &named_count);
+            litryn_driver_report report;
+            litryn_driver_sequence *now = NULL;
+            CHECK(keyed_walk(&m, a, last, named, named_count, &report, &now) == LITRYN_OK && now);
+            CHECK(report.made == 2 && report.taken == m.count - 2);
+            relabelled += report.relabelled;
+            relabelling += report.relabelled > 0;
+            if (step % 500 == 0)
+            {
+                keyed_check(&m, m.items, m.count, now);
+            }
+            litryn_driver_sequence_drop(last);
+            last = now;
+        }
+        keyed_check(&m, m.items, m.count, last);
+        /* The stated bound is 248 per chunk made; held Enter relabels about 7 per chunk made, on
+         * one walk in 10 to 16. */
+        CHECK(relabelled <= 248 * steps && relabelled <= 8 * steps);
+        CHECK(relabelling <= steps / 8);
+        litryn_driver_sequence_drop(last);
+        free(m.items);
+        CHECK(state.live_count == 0);
+    }
+}
+
+/* A walk failing at any of its allocations, one that relabels among them, leaves nothing: the
+ * last sequence and its index as they were. A build made whole likewise. */
+static void a_failed_walk_leaves_the_last_index(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    keyed_model m;
+    keyed_init(&m, 400, 5);
+    litryn_driver_sequence *last = NULL;
+    for (size_t attempt = 1;; ++attempt)
+    {
+        state.fail_on_attempt = state.attempts + attempt;
+        const litryn_result s = keyed_full(&m, a, &last);
+        const bool reached = state.attempts >= state.fail_on_attempt;
+        state.fail_on_attempt = 0;
+        CHECK(s == LITRYN_OK ||
+              (s == LITRYN_ERROR_OUT_OF_MEMORY && !last && state.live_count == 0));
+        if (!reached)
+        {
+            CHECK(s == LITRYN_OK);
+            break;
+        }
+        litryn_driver_sequence_drop(last);
+        last = NULL;
+    }
+    CHECK(last);
+    size_t relabelling = 0;
+    size_t failed = 0;
+    for (size_t step = 0; step < 90; ++step)
+    {
+        /* Enter at the start, which relabels in time; every tenth walk several runs instead. */
+        keyed_run runs[3] = {{.at = 0, .was = 1, .now = 2}};
+        size_t count = 1;
+        if (step % 10 == 9)
+        {
+            runs[0] = (keyed_run){.at = 3, .was = 2, .now = 40};
+            runs[1] = (keyed_run){.at = 100, .was = 3, .now = 0};
+            runs[2] = (keyed_run){.at = 200, .was = 1, .now = 5};
+            count = 3;
+        }
+        litryn_u64 named[8];
+        size_t named_count = 0;
+        m.changed_count = 0;
+        keyed_replace(&m, runs, count, named, &named_count);
+        litryn_driver_sequence *now = NULL;
+        litryn_driver_report report;
+        for (size_t attempt = 1;; ++attempt)
+        {
+            const size_t before = state.live_count;
+            state.fail_on_attempt = state.attempts + attempt;
+            const litryn_result s = keyed_walk(&m, a, last, named, named_count, &report, &now);
+            const bool reached = state.attempts >= state.fail_on_attempt;
+            state.fail_on_attempt = 0;
+            if (s == LITRYN_OK)
+            {
+                CHECK(now && !reached);
+                break;
+            }
+            CHECK(s == LITRYN_ERROR_OUT_OF_MEMORY && !now && state.live_count == before);
+            CHECK(litryn_driver_sequence_check(last) == LITRYN_OK);
+            ++failed;
+        }
+        relabelling += report.relabelled > 0;
+        keyed_check(&m, m.items, m.count, now);
+        litryn_driver_sequence_drop(last);
+        last = now;
+    }
+    CHECK(relabelling > 0 && failed > 0);
+    litryn_driver_sequence_drop(last);
+    free(m.items);
+    CHECK(state.live_count == 0);
+}
+
 int main(void)
 {
     a_chunk_given_its_id_keeps_it();
+    a_cursor_reads_records_alone_in_order();
+    a_cursor_reads_records_in_batches_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();
     records_live_in_their_store_and_go_with_their_last_holder();
     a_failed_walk_leaves_its_records_and_gives_no_id();
+    splices_keep_every_sequence_and_its_index_exact();
+    enter_held_at_one_place_relabels_rarely();
+    a_failed_walk_leaves_the_last_index();
     puts("chunk driver record tests passed");
     return 0;
 }

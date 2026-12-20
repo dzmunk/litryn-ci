@@ -143,23 +143,26 @@ function freshTarget(v: VisualInput) {
 }
 
 /** Holds `intention`, which reaches a page still pending, before everything typed after it until
- * every page is exact (PUBLISHING "Pending pages"), then goes on: its caret or deletion is found
- * on exact pages only. What ends the continuation meanwhile (a press, a move) drops it. */
+ * the page it names is exact (PUBLISHING "Pending pages"), then goes on: its caret or deletion is
+ * found on exact pages only. What ends the continuation meanwhile (a press, a move) drops it. */
 export async function afterCompletion(v: VisualInput, intention: Intention) {
     const { state, deps } = v;
     const { continuation } = state;
     if (!continuation.hold(intention)) return;
     state.completing = true;
-    // A move naming the page it reaches asks for that page alone, once: still waiting after it,
-    // the move waits for every page.
-    const ask = intention.move?.ask;
+    // The page it reaches is asked for alone, once: one still waiting after that page came is
+    // not made, the input after it kept as an interruption keeps it.
+    const ask = intention.move?.ask ?? intention.ask;
     const current = deps.session.current;
     const asked = ask === undefined ? null : `${current?.document}:${current?.revision}:${ask}`;
-    const once = asked !== null && state.askedPage !== asked;
+    if (asked === null || state.askedPage === asked) {
+        state.completing = false;
+        interrupt(v, 'pages-pending');
+        return;
+    }
     state.askedPage = asked;
     try {
-        if (once) await deps.session.askPage(ask!);
-        else await deps.session.completePages();
+        await deps.session.askPage(ask!);
     } catch (error) {
         interrupt(v, 'pages-pending');
         deps.message(shown(error));
@@ -333,8 +336,8 @@ async function carryEdit(v: VisualInput, intention: Intention, target: string[])
     continuation.moved = false;
     if (range && (action === 2 || action === 3)) action = 0;
     else if (!v.state.block && (action === 2 || action === 3)) {
-        if (p?.deletionWaits?.(p.publication, action === 3, word))
-            return void afterCompletion(v, intention);
+        const waits = p?.deletionWaits?.(p.publication, action === 3, word) ?? null;
+        if (waits !== null) return void afterCompletion(v, { ...intention, ask: waits });
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,

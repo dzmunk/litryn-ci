@@ -1,9 +1,11 @@
-// A publication loaded into a new frame (the first publication, or one the frame cannot install
-// in place): the candidate loads hidden beside the shown frame and replaces it only when it is
-// still the session's current publication, so retired paint stays visible until its
-// replacement has geometry and the viewport's scale.
+// A publication shown in a new frame (the first publication, or one the frame cannot install in
+// place): the candidate loads the frame's shell hidden beside the shown frame, its installer
+// paints the publication there as it paints one in place (one way to paint a page, one
+// transfer), and it replaces the shown frame only when it is still the session's current
+// publication, so retired paint stays visible until its replacement has geometry and the
+// viewport's scale.
 import { fault, say } from '../messages/say';
-import { prepareInstallation } from './publication_install';
+import { paintFrame, prepareInstallation } from './publication_install';
 import {
     discardFrame,
     documentFocused,
@@ -34,22 +36,25 @@ export function prepareFrame(p: Publication, url: string) {
     candidate.style.height = `${state.frame.clientHeight}px`;
     state.preparedFrame = candidate;
     candidate.addEventListener('load', () => void loaded(p, candidate, url, started));
-    candidate.src = url;
+    // The publication it is for: its shell's address is any publication's.
+    candidate.dataset.publication = url;
+    candidate.src = url.replace(/index\.html$/, 'shell.html');
     state.frame.parentElement!.append(candidate);
 }
 
-/** Whether the loaded candidate's reader is the one this app installs. */
-async function readerReady(p: Publication, candidate: HTMLIFrameElement, win: Window) {
+/** Whether the publication is painted in the loaded candidate by its installer, the one this app
+ * installs; its base for the next update (null for a page read whole) when it is. */
+async function painted(p: Publication, candidate: HTMLIFrameElement, win: Window, url: string) {
     try {
         await win.litrynPreviewReady;
-        if (
-            win.litrynPreviewInstallation?.version !== 1 ||
-            win.litrynPreviewInstallation?.visualMetadata !== 1 ||
-            win.litrynPreviewInstallation?.sections !== 1 ||
-            typeof win.litrynPreview?.planReuse !== 'function'
-        )
+        const installer = win.litrynPreviewInstallation;
+        if (installer?.version !== 1 || installer.visualMetadata !== 1 || installer.sections !== 1)
             throw Error('The page reader is not the one this editor installs');
-        return true;
+        const base = await paintFrame(p, win, url);
+        if (base === undefined) return undefined;
+        if (typeof win.litrynPreview?.planReuse !== 'function')
+            throw Error('The page reader is not the one this editor installs');
+        return base;
     } catch (error) {
         // Discarding an obsolete candidate may abort its module fetch. A failure of the
         // current candidate is visible and never enables its interaction.
@@ -62,30 +67,35 @@ async function readerReady(p: Publication, candidate: HTMLIFrameElement, win: Wi
             revealShell();
             p.deps.status();
         }
-        return false;
+        return undefined;
     }
 }
 
-/** Whether the candidate still shows the session's current publication. */
-function stillCurrent(p: Publication, candidate: HTMLIFrameElement, win: Window) {
+/** Whether the candidate is still for the session's current publication, and once it is painted
+ * (`shown`) shows it. */
+function stillCurrent(p: Publication, url: string, win: Window, shown = true) {
     const current = p.deps.session.current();
     return (
         !!current &&
         !p.deps.session.hasPending() &&
         current.preview === 'current' &&
         !!current.artifact &&
-        candidate.src === new URL(current.artifact.url, location.href).href &&
-        win.litrynPreview?.identity.revision === current.revision &&
-        win.litrynPreview?.identity.publication === current.artifact.publication
+        url === new URL(current.artifact.url, location.href).href &&
+        (!shown ||
+            (win.litrynPreview?.identity.revision === current.revision &&
+                win.litrynPreview?.identity.publication === current.artifact.publication))
     );
 }
 
 async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string, started: number) {
     const { state, deps } = p;
     const win = candidate.contentWindow;
-    if (!win || !(await readerReady(p, candidate, win))) return;
+    if (!win || candidate !== state.preparedFrame) return;
+    const base = stillCurrent(p, url, win, false)
+        ? await painted(p, candidate, win, url)
+        : undefined;
     if (candidate !== state.preparedFrame) return;
-    if (!stillCurrent(p, candidate, win)) {
+    if (base === undefined || !stillCurrent(p, url, win)) {
         discardFrame(candidate);
         state.preparedFrame = null;
         installationEnded(p);
@@ -95,6 +105,7 @@ async function loaded(p: Publication, candidate: HTMLIFrameElement, url: string,
     deps.applyZoom(candidate);
     const focused = documentFocused(p);
     replaceFrame(p, candidate, win, url, focused);
+    state.installedBase = base;
     markEditable();
     const current = deps.session.current()!;
     deps.stageTiming.frame = frameTiming(

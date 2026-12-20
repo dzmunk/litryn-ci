@@ -546,4 +546,54 @@ static bool a_paragraph_over_two_pages_leaves_none_pending(void)
     puts("PASS words a paragraph over two pages takes in leave no page pending");
     return true;
 }
+
+/* A page a request asks for in a publication of several stories set in frames is exact (PUBLISHING
+ * "Pending pages"): such a publication holds no set, so each story stops past the asked page and
+ * every page before it is exact too; with none asked, the pages past the viewport stay pending. */
+static bool an_asked_page_of_several_stories_is_exact(void)
+{
+    static const char stories[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\document(style:basic)\n"
+        "\\story(a,through:[a-box]){First story's words.}\n"
+        "\\story(b,through:[b-box]){Second story's words.}\n"
+        "\\story(c,through:[c-box]){Third story's words.}\n"
+        "\\story(d,through:[d-box]){Fourth story's words.}\n"
+        "\\page(one,width:6in,height:3in){\\frame(a-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(two,width:6in,height:3in){\\frame(b-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(three,width:6in,height:3in){\\frame(c-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(four,width:6in,height:3in){\\frame(d-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n";
+    session t = {0};
+    t.native = session_native;
+    t.native.update_sections = true;
+    t.native.queries_elsewhere = t.native.glyph_runs = true;
+    t.native.exact_set = true;
+    t.native.exact_pages = 1;
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  stories, sizeof(stories) - 1, NULL, 0, NULL,
+                                                  &t.s) == LITRYN_OK);
+    unsigned char states[4];
+    for (size_t asked = 0; asked < 2; ++asked)
+    {
+        t.native.asked_from = asked ? 3 : 0;
+        t.native.asked_end = asked ? 4 : 0;
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        litryn_vector whole = {0};
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole));
+        CHECK(sections_pages(&whole) == 4 && page_states(&whole, 4, states));
+        litryn_vector_destroy(&whole);
+        for (size_t p = 0; p < 4; ++p)
+        {
+            CHECK(!(states[p] & 1) == (!asked && p > 0));
+        }
+    }
+    session_close(&t);
+    puts("PASS a page asked for in a publication of several stories is exact");
+    return true;
+}
 #endif

@@ -242,9 +242,9 @@ bool litryn_native_page_marks_equal(const litryn_publishing_page_mark *a, size_t
  * not make; one holding no line just before the page a side break opened, of either kind, is the
  * blank page that break inserted. They replace the flow's marks in `into`. */
 static litryn_result flow_marks(const litryn_publishing_view *view, size_t sequence,
-                                const litryn_text_display *display, const unsigned char *breaks,
-                                const bool *firsts, size_t break_count,
-                                litryn_native_page_marks *into)
+                                const litryn_text_display *display,
+                                const litryn_paragraph_inputs *inputs, const bool *firsts,
+                                size_t input_count, litryn_native_page_marks *into)
 {
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
@@ -252,7 +252,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     const unsigned occurrences = view->sequences[sequence].occurrences;
     /* Per occurrence: bit 0 a line, bit 1 opened, bit 2 blank. Per paragraph: its first line
      * seen. Sized to them (DEVELOPMENT "No artificial limits"). */
-    const size_t bytes = (size_t)occurrences + 1 + break_count;
+    const size_t bytes = (size_t)occurrences + 1 + input_count;
     unsigned char *flags = NULL;
     const litryn_allocator a = into->allocator;
     TRY(litryn_allocate(a, bytes, 1, (void **)&flags));
@@ -271,12 +271,13 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
         }
         flags[at] |= 1u;
         const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
-        if (paragraph < break_count && !seen[paragraph])
+        if (paragraph < input_count && !seen[paragraph])
         {
+            const unsigned char broken = inputs[paragraph].break_before;
             seen[paragraph] = 1;
-            flags[at] |= breaks[paragraph] >= 3 && firsts[paragraph] ? 2u : 0u;
+            flags[at] |= broken >= 3 && firsts[paragraph] ? 2u : 0u;
             /* The side break left the page before empty: that page is its blank. */
-            if (breaks[paragraph] >= 4 && at > 1)
+            if (broken >= 4 && at > 1)
             {
                 seen[paragraph] = 2;
             }
@@ -286,7 +287,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     {
         const size_t paint = litryn_text_display_source_line(&d, i);
         const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
-        if (paragraph >= break_count || seen[paragraph] != 2)
+        if (paragraph >= input_count || seen[paragraph] != 2)
         {
             continue;
         }
@@ -348,8 +349,8 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
  * continues, and what breaks made of their occurrences. */
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
-                                                      const unsigned char *breaks,
-                                                      const bool *firsts, size_t break_count)
+                                                      const litryn_paragraph_inputs *inputs,
+                                                      const bool *firsts, size_t input_count)
 {
     const anchoring *k = user;
     litryn_publishing_view view;
@@ -366,7 +367,7 @@ litryn_result litryn_native_publication_anchor_layout(void *user,
         }
         if (k->marks)
         {
-            TRY(flow_marks(&view, t, display, breaks, firsts, break_count, k->marks));
+            TRY(flow_marks(&view, t, display, inputs, firsts, input_count, k->marks));
         }
     }
     return LITRYN_OK;

@@ -1306,14 +1306,16 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             targetEdge,
             places,
             // The place in the text under a press on this publication's paint, retired or not,
-            // beside the caret it showed. Null where no text takes a caret.
+            // beside the caret it showed: false where that paint is exact and no text there takes
+            // a caret, null where it cannot say (a page still pending, no reader).
             pressed: (event, stops) => {
                 if (!engine || !data.native.edits) return null;
                 const was = active;
                 active = true;
                 try {
-                    const caret = point(event)?.caret;
-                    return caret ? places.place(caret.id, stops) : null;
+                    const hit = point(event);
+                    if (!hit || hit.pending !== undefined) return null;
+                    return hit.caret ? places.place(hit.caret.id, stops) : false;
                 } catch {
                     return null;
                 } finally {

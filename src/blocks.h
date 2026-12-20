@@ -9,6 +9,11 @@
 #define LITRYN_BLOCK_METRICS 6u
 #define LITRYN_BLOCK_VIEW_LEAF_CAPACITY 16u
 #define LITRYN_BLOCK_CURSOR_DEPTH 128u
+/* A prefix inside a block measures fewer than this many entries on each side of its view's start
+ * when the block's marks (blocks.c) cost at most an eighth of its payload at this stride, that is
+ * for entries of at least 8 * LITRYN_BLOCK_METRICS * sizeof(size_t) / LITRYN_BLOCK_MARK_STRIDE
+ * bytes; smaller entries take a longer stride. */
+#define LITRYN_BLOCK_MARK_STRIDE 8u
 
 /* An entry's measure, summed over a range: up to six counts the sequence chooses (the syntax
  * records': byte widths, syntax nodes or tokens, diagnostics), the least of one more, and flags
@@ -16,7 +21,7 @@
 typedef struct litryn_block_metric
 {
     size_t sum[LITRYN_BLOCK_METRICS];
-    size_t minimum;
+    uint64_t minimum;
     uint64_t flags;
 } litryn_block_metric;
 
@@ -107,13 +112,19 @@ size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric, si
                                   litryn_blocks_work *work);
 /* Greatest entry below before whose measured minimum is less than ceiling. */
 size_t litryn_blocks_find_previous_minimum(const litryn_blocks *blocks, size_t before,
-                                           size_t ceiling);
+                                           uint64_t ceiling);
 size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, size_t before,
-                                                   size_t ceiling, litryn_blocks_work *work);
+                                                   uint64_t ceiling, litryn_blocks_work *work);
 litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
                                          litryn_blocks_cursor *cursor);
 const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor);
 bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor);
+/* The cursor's entry and those after it that lie together in its block, entry_size bytes apart:
+ * the first, and in *count their number (NULL and zero at the end). */
+const void *litryn_blocks_cursor_span(const litryn_blocks_cursor *cursor, size_t *count);
+/* Moves the cursor n entries on, n at most the count of its span: false past the last entry, and
+ * false and unmoved when n exceeds the span. */
+bool litryn_blocks_cursor_skip(litryn_blocks_cursor *cursor, size_t n);
 litryn_result litryn_blocks_index_info_get(const litryn_blocks *blocks,
                                            litryn_blocks_index_info *out);
 /* Oracle: every node's counts, sums and height recomputed from its children and compared. */

@@ -101,8 +101,11 @@ selection to an exact native location; 14 `reveal_component` maps an inspected c
 generating invocation, never a union of glyph origins or an editing grant. Each end is found in the
 native source-stop capture without allocating, evaluating or rebuilding, by halving: the text's
 held source index names its logical position, its flow's lines the page and line, and that line's
-cells alone its stop (a place no written mapping holds, such as an empty paragraph's, reads every
-stop). It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
+cells alone its stop (a line of no text holds none); a place no written mapping holds (an empty
+paragraph's, a blank line's, a gap's) is found among the cells of the pages from that of the nearest
+placed position before it to that of the one after it (the last page when that one is overset), or
+a story's first page when it has no text. Every stop is read only by the
+control without plan stores and, beside the route, under verify. It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
 and missing geometry refuse, with no nearest caret. A place on a page left
 [pending](PUBLISHING.md#pending-pages) refuses with `reveal_page` one more than that page, which the
 page then asks for alone (JSON `ask`) before it reveals again. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
@@ -234,6 +237,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).                                                            |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run).                                                                                                                                                                                                                                                                                                                            |
 | 13, 14; 24 `publishing_state`; 100                                     | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements).                                                                                                                                                                                                                                                                                                                                                |
+| 125 `find`                                                             | [Find](#find): each match's UTF-16 from and to (16 bytes, in order, at most 10,000); JSON of each counted match's index, pending page and stops.                                                                                                                                                                                                                                                                                                     |
 | 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
 | 60 `command_schema`; 70 `outline`                                      | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. A figure without a visual carries `pictureless: true` and shows **No picture** in Outline. Only figures with pictures count toward the painted figure index. Neither needs trust or evaluates.                                                                                                                                                                                                                                                                             |
 | 71 `label_rename`; 72 `figure_set`; 73 `explain`                       | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations).                                                                                                                                                                                                                                                                                      |
@@ -499,7 +503,9 @@ handle, a drawing tool's press, and a press in a story's text.
   graph is still being read, one arrow can wait for that exact publication. Only its new focused
   handle can send the nudge, with the same document, source revision, object key, owner structure
   and selection. Escape or a new press cancels it. A read alone never ends a press.
-- **Identity.** A press in text is a place in the text, followed through each edit; an object's is
+- **Identity.** A press in text is a place in the text, followed through each edit; one where the
+  page the person pressed showed no text taking a caret stays a press on no text, as it would have
+  been taken then, whatever a later publication puts there; an object's is
   its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
   takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
   committed once, there.
@@ -544,7 +550,12 @@ Home and End (to the story's edge with Ctrl), PageUp and PageDown, each extendin
 with Shift, move the caret each edit's page places as
 the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
-page that shows no caret asks for one.
+page that shows no caret asks for one. Only the person's own press or key on the page makes the page
+the pane the editor's keyboard is in: a selection the page moves by itself (one it restores when a
+publication is installed or adopted, a reveal, a caret the editor asked it to place) leaves the pane
+where it is, so Source keeps its caret and the format states shown are its own; a command that puts
+the caret on the page for the person (Show on Page, Insert › Header or Footer, a frame's text, a
+document's first caret with the keyboard) makes the page the pane itself.
 
 What is typed belongs in the document wherever the person presses next. Escape, a hidden tab, a lost
 connection or text gone from under it end the continuation, its input kept for recovery; leaving the
@@ -682,8 +693,10 @@ typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show
 page's own window the least that shows the caret, or a selection's moving end, with about two lines
 round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
 the view going with it. The caret is placed only on an exact page, so a key that reaches a page
-still pending (PUBLISHING "Pending pages") is handed to the editor, which completes every page and
-then makes the move or deletion. These are Ctrl+Home, Ctrl+End and Ctrl+A when the story's edge may
+still pending (PUBLISHING "Pending pages") is handed to the editor, which asks for the page it
+reaches alone (Ctrl+A, whose story's start may stand on any page left pending before it and its
+end on any after it, the first such page, then, the key made again, the next) and then makes the
+move or deletion; one still waiting once that page came is not made. These are Ctrl+Home, Ctrl+End and Ctrl+A when the story's edge may
 stand on such a page, PageUp and PageDown when their view's worth of lines goes on to one, an arrow
 or a deletion that passes one, and Right onto the end of a line whose next line stands on one. What
 is typed after such a key lands after it. A pointer press with nothing typed between drops the key.
@@ -726,11 +739,21 @@ scaled page ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse);
 
 Source Find uses CodeMirror's search (case, whole word, Replace), counting at most 10,000 matches
 (`+` when capped); replacements are ordinary ChangeSets in the shared queue and history. **Find on
-the page** (Ctrl+F, Ctrl+H with Replace) maps each literal source match by `reveal` to its stops in
-the page's text, once per publication and query; a match the text does not hold (a name, an option,
-a comment, text spanning a command) is neither counted nor highlighted (`findHighlights`). Enter and
-Shift+Enter move between matches; Replace and Replace All are each one ChangeSet and Undo step,
-refused when the text changed since; Escape returns the keyboard to the page.
+the page** (Ctrl+F, Ctrl+H with Replace) sends every literal source match, once per publication and
+query, in one request (125 `find`). The count is every match whose two ends the text holds, in one
+story: a byte of text written as it reads, an escape's or an atom's edges, never inside a command's
+name, an option or a comment; it is read from the source index and the composition's lines, not
+from pages, so it is the same whichever pages are exact and does not change as matches are visited.
+A match on exact pages is highlighted (`findHighlights`) from the stop nearest its start at or
+before it to the one nearest its end at or after it, on the lines its ends stand on: a match ending
+inside a ligature highlights the whole cluster. For a match one of whose ends stands on a page left
+pending the reply names that page, and Enter and Shift+Enter, reaching it, ask for that page alone
+and find again; a match in overset text, which no page shows, is selected in Source and the count
+reads "in overset text". The control without plan stores, and verify beside the route, read every
+stop instead: an end is held where a text cell's source span holds it (all of a cell whose source is
+as long as its text, else its edges), its stops the nearest such outside it. Replace writes the
+current match and Replace All every counted one, each one ChangeSet and Undo step, refused when
+the text changed since; Escape returns the keyboard to the page.
 
 ### Structure on the page
 
@@ -1047,7 +1070,8 @@ dropped. Dispatch is one at a time; a request made meanwhile is served after.
 ### The host's state
 
 `preview` is `current` when the served publication was composed at the current revision with the
-current trust, else `outdated`, or `untrusted` awaiting trust. An untrusted document composes with
+current trust, else `outdated`, or `untrusted` awaiting trust; a render of the story shown (a
+completion, a page asked for) keeps it `current` while it is made. An untrusted document composes with
 each Lua call a stand-in until Trust's render makes the trusted publication current. A document with
 problems composes and is current, each problem standing in and boxed on the page with its quick
 fixes ([LANGUAGE](LANGUAGE.md#problems-and-their-stand-ins)), as is one with an option, declaration

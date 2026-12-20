@@ -381,7 +381,9 @@ console.log(
         _free() {},
         _litryn_inspection_load: () => 0,
         _litryn_inspection_identity_field: () => 1n,
-        _litryn_inspection_count_field: (generation, field) => (field === 0 ? 2 : 0),
+        // Two pages and one edit target.
+        _litryn_inspection_count_field: (generation, field) =>
+            field === 0 ? 2 : field === 5 ? 1 : 0,
         _litryn_inspection_page_box_field: (generation, page, field) => (field ? 200n : 100n),
         _litryn_inspection_page_field: () => 0n,
         _litryn_edit_stop_count: () => 3,
@@ -400,6 +402,10 @@ console.log(
         _litryn_edit_stop: () => calls.focus,
         _litryn_inspection_visits: () => 0,
         _litryn_inspection_retire() {},
+        // A press on the exact page meets no text taking a caret.
+        _litryn_inspection_count: () => 0,
+        _litryn_inspection_hit_field: () => 0,
+        _litryn_edit_outcome: () => 0,
     };
     const element = () => ({
         attributes: new Map(),
@@ -422,6 +428,24 @@ console.log(
         },
     });
     const svgs = [element(), element()];
+    // The page's paint, untransformed: its screen matrix and its points are the identity's.
+    svgs[0].getScreenCTM = () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+    class DOMMatrix {
+        constructor(m = [1, 0, 0, 1, 0, 0]) {
+            [this.a, this.b, this.c, this.d, this.e, this.f] = m;
+        }
+        inverse() {
+            return this;
+        }
+    }
+    class DOMPoint {
+        constructor(x, y) {
+            [this.x, this.y] = [x, y];
+        }
+        matrixTransform() {
+            return this;
+        }
+    }
     const sections = svgs.map((svg, i) => {
         const section = element();
         for (const [name, value] of [
@@ -446,6 +470,10 @@ console.log(
         performance: { mark() {} },
         atob,
         Uint8Array,
+        getComputedStyle: () => ({ perspective: 'none', transform: 'none' }),
+        DOMMatrix,
+        DOMMatrixReadOnly: DOMMatrix,
+        DOMPoint,
     });
     const owner = await ownerWindow.litrynNativeGeometry(
         {
@@ -455,7 +483,7 @@ console.log(
             revision: '1',
             sourceLength: '1',
             components: [],
-            native: { ...valid, resources: '1' },
+            native: { ...valid, resources: '1', edits: [[]] },
         },
         { querySelectorAll: () => sections },
         () => {},
@@ -468,6 +496,13 @@ console.log(
         pending: 1,
     });
     assert.equal(calls.point, 0, 'A pending page asks the reader nothing');
+    // A press says what text it was on in the paint pressed: none can be said on a pending page
+    // (null), and the exact page's no text taking a caret is a press on no text (false), which no
+    // later publication resolves again.
+    assert.equal(owner.pressed({ target: svgs[1], clientX: 5, clientY: 5 }, null), null);
+    assert.equal(calls.point, 0);
+    assert.equal(owner.pressed({ target: svgs[0], clientX: 5, clientY: 5 }, null), false);
+    assert.equal(calls.point, 1);
     for (const [anchor, focus] of [
         [2, 2],
         [0, 2],
@@ -482,7 +517,9 @@ console.log(
     assert.equal(owner.firstInPageOrder(), 1);
     owner.retire();
 }
-console.log('PASS a pending page answers no point, range or stop, its exact neighbour as before');
+console.log(
+    'PASS a pending page answers no point, range, stop or press, its exact neighbour as before',
+);
 const directory = temporaryDirectory('litryn-packet-');
 try {
     const [raw, answers, html] = ['raw', 'answers', 'html'].map((n) => path.join(directory, n));

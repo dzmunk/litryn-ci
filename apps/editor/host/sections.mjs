@@ -161,6 +161,17 @@ export function shell(html) {
         suffix: Buffer.from(html.slice(end)),
     };
 }
+/** The editor's frame before a publication is installed in it (OUTPUT "Browser and live
+ * lifecycle"): the publication shell's scripts and styles with no page, which every editor frame
+ * loads and its installer then paints, marked for the reader. */
+export function frameShell(template) {
+    return Buffer.concat([template.prefix, template.between, Buffer.from('{}'), template.suffix])
+        .toString('utf8')
+        .replace(
+            '<html lang="en">',
+            '<html lang="en" data-litryn-editor="true" data-litryn-shell="true">',
+        );
+}
 export function verifySections(bytes, template) {
     const part = sectionHead(SectionView.of(bytes));
     const restoredPacket = Math.ceil(part.packet / 3) * 4 - 2;

@@ -1,10 +1,11 @@
 // A loaded document's caret is in it, as Word's is (EDITOR_APP "The caret"): a document opened
 // with no click takes a typed key at the start of its first text; reopened in the same tab it
 // goes back to where its caret last rested (Ctrl+End, far down its pages, in view), as it does
-// after a reload; a press elsewhere while a document loads keeps the keyboard there, the page
-// showing its caret without it; a document with no editable text has no caret; and a starter
-// from New takes a typed key with no click, on both routes, in a `\paginate` document. With
-// nothing to undo or redo, Ctrl+Z and Ctrl+Y do nothing and say nothing.
+// after a reload, whose new frame's first publication is painted and answers for its paint as
+// any installed one does; a press elsewhere while a document loads keeps the keyboard there, the page showing
+// its caret without it; a document with no editable text has no caret; and a starter from New
+// takes a typed key with no click, on both routes, in a `\paginate` document. With nothing to
+// undo or redo, Ctrl+Z and Ctrl+Y do nothing and say nothing.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -130,6 +131,16 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'a reload';
+        // What the page's paint answers (page 0's thumbnail lines and its frames' runs and
+        // paints, and whether its glyphs are drawn and listed): a new frame's first publication
+        // answers as an installed one does. Which later pages are exact differs, as the caret's
+        // place asks.
+        const paintAnswers = () =>
+            b.evaluate(
+                `(()=>{const w=${frame}.contentWindow,i=w.litrynPreviewInstallation,p=w.litrynPreview.publication;const g=i.glyphs(p);return {glyphs:g===null?null:g.length>0,lines:w.litrynPageLines(p,0),runs:i.frameRuns(p,0),paints:i.framePaints(p,0),drawn:w.document.querySelectorAll('canvas').length>0}})()`,
+            );
+        const installed = await paintAnswers();
+        assert(installed.glyphs && installed.drawn, `${stage}: the installed page is drawn`);
         await new Promise((resolve) => setTimeout(resolve, 1500));
         await b.navigate(app.url, { acceptBeforeUnload: true });
         // Chrome's reload prompt took the window's focus; the window has it again, as a
@@ -152,6 +163,14 @@ try {
                     `(()=>{const f=${frame},p=f.contentWindow.litrynPreview;f.focus();return p.focusInput(p.publication)})()`,
                 );
         }
+        const loaded = await paintAnswers();
+        // The browser route's starter, a new document, has no text yet: it answers, with none.
+        if (route === 'wasm')
+            assert(
+                loaded.glyphs !== null && loaded.lines !== null && loaded.runs !== null,
+                `${stage}: the new frame's page answers for its paint: ${JSON.stringify(loaded)}`,
+            );
+        else assert.deepEqual(loaded, installed, `${stage}: the new frame's page is drawn alike`);
         if (route === 'wasm') {
             // The browser route starts again from its starter, a new document: its text's start.
             const starter = await bytes();

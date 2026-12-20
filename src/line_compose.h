@@ -21,18 +21,29 @@ typedef enum litryn_line_compose_affinity
 
 typedef struct litryn_line_compose_result litryn_line_compose_result;
 
+/* A run of input paragraphs taken from an earlier composition: this build's paragraphs
+ * [paragraph, paragraph + count) are its [earlier, earlier + count). */
+typedef struct litryn_line_compose_take
+{
+    size_t paragraph, earlier, count;
+} litryn_line_compose_take;
+
 /* Taking paragraphs from an earlier composition of the same story built from a plan
- * (litryn_line_compose_build_plan): for each input paragraph, the earlier composition's paragraph
- * whose plan is this one's (equal plan identities), or SIZE_MAX to compose it. A taken paragraph's
- * records are that paragraph's, every index moved and its logical and display offsets shifted;
- * its plan lines must be as many as the earlier lines, and under `verify` match them in extent and
- * end, or the build refuses. The
- * earlier composition is read only through its records: it may outlive the inputs it borrowed. */
+ * (litryn_line_compose_build_plan): runs of input paragraphs whose plans are the earlier
+ * composition's paragraphs' (equal plan identities), every other paragraph composed. A taken
+ * paragraph's records are that paragraph's, every index moved and its logical and display offsets
+ * shifted. The plan holds the lines of paragraphs [plan_from, plan_to) (with `plan_to` zero:
+ * of every paragraph); each paragraph outside that range must be taken and reads no plan line. A
+ * taken paragraph inside it must have as many plan lines as its earlier lines, and under `verify`
+ * match them in extent and end, or the build refuses. The earlier composition is read only through
+ * its records: it may outlive the inputs it borrowed. */
 typedef struct litryn_line_compose_reuse
 {
     const litryn_line_compose_result *previous;
-    const size_t *paragraphs;
-    size_t paragraph_count;
+    /* Ascending and apart, each within both compositions' paragraphs. */
+    const litryn_line_compose_take *takes;
+    size_t take_count;
+    size_t plan_from, plan_to;
     /* `previous` was made with this build's allocator, and the result may hold it: the taken
      * paragraphs' records of the piece kinds are then its pieces, taken by reference, not copied
      * (litryn_line_compose_piece). `previous` is never changed. */

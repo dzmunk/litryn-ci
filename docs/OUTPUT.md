@@ -244,7 +244,13 @@ adoption retires it; staging and adoption are
 [EDITOR_APP](EDITOR_APP.md#adoption-and-presentation)'s and
 [TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse)'s. A failed candidate is discarded
 and reported (**The pages could not be shown**) until the next publication, Retry or a reload, never
-a partly usable frame. Retirement clears handles, highlights and every entry point, initialization
+a partly usable frame. Every editor frame loads the frame shell (`artifact/<document>/<generation>/shell.html`,
+served at any publication's address: the publication shell's scripts and styles with no page), and
+its installer paints every publication, a new frame's first one included, from its sections against
+the base the page holds: one way to paint a page and one transfer of it, so after a reload its glyph
+runs are drawn and its glyphs, page lines (the Pages thumbnails) and frame runs and paints (Layers)
+answer as after any installation. A publication page read whole (`index.html`) builds its own
+preview. Retirement clears handles, highlights and every entry point, initialization
 in flight included; a stale frame stays as paint that inspects nothing. GETs, clicks, the navigator,
 repaint and resize never evaluate, shape, extract outlines or write files.
 

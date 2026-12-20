@@ -676,6 +676,26 @@ litryn_result litryn_live_reveal(litryn_live_session *, litryn_live_format_selec
 litryn_result litryn_live_reveal_at(litryn_live_session *, litryn_live_format_selection,
                                     litryn_authored_edit_selection *, litryn_live_edit_target *,
                                     size_t *pending_page);
+
+/* A Find match's place (EDITOR_APP "Find"): counted when the text holds both of its ends, in one
+ * story; its ends' stops (global) rounded outward to the nearest (a match ending inside a
+ * ligature takes the whole cluster) and the target of its start's cell, where both of its pages
+ * are exact; else `page`, the story page left pending that one of them stands on. A counted match
+ * with neither is overset. SIZE_MAX for none. */
+typedef struct litryn_live_found
+{
+    bool counted;
+    size_t page, anchor, focus, target;
+} litryn_live_found;
+
+/* The places of `count` matches, each [ranges[2k], ranges[2k + 1]) of source bytes, non-empty, in
+ * order and not overlapping, from the shown publication's source index and the cells of the lines
+ * its ends stand on; where no display holds a source index (the control without plan stores),
+ * and beside it under verify, from every stop (a cell's source span holding an end places it).
+ * *publication is the shown publication's identity; its reveal row's work counts the records read
+ * and the pages whose cells were searched. */
+litryn_result litryn_live_find(litryn_live_session *, const size_t *ranges, size_t count,
+                               litryn_live_found *found, litryn_u64 *publication);
 /* Inspect a current component's exact generating invocation, not its output
  * text union and not an editable range. target is explicitly a component here. */
 litryn_result litryn_live_reveal_component(litryn_live_session *, litryn_live_edit_target,

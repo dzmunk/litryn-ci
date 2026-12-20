@@ -369,7 +369,8 @@
     "margin_typed": 121,
     "text_object_delete": 122,
     "style_duplicate": 123,
-    "style_delete": 124
+    "style_delete": 124,
+    "find": 125
   },
   "limits": {
     "problems": 4294967295,
@@ -463,7 +464,8 @@
         "library_state",
         "paragraph_settings",
         "value_given",
-        "text_objects"
+        "text_objects",
+        "find"
       ],
       "when": "answered",
       "required": true

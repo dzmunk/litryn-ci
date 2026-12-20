@@ -1,11 +1,13 @@
 // The page's find bar (Ctrl+F, its Replace row Ctrl+H, while the page holds the keyboard): the
 // source pane's find bar's controls over the page. It stands over the top of the pages, never
-// moving them; the matches the page shows are highlighted, Enter and Shift+Enter select the next
-// and previous there, Replace writes the selected one and Replace All every one, each one Undo
-// step. Typing goes on in the field; the page keeps its matches current as the document changes.
+// moving them; the matches on the pages shown are highlighted, Enter and Shift+Enter select the
+// next and previous (one in overset text in Source), Replace writes the selected one and Replace
+// All every one, each one Undo step. Typing goes on in the field; the page keeps its matches
+// current as the document changes.
 import './page_find.css';
 import type { PageFindResult } from '../../commands/page_find';
 import type { FindQuery } from '../../edits/find_matches';
+import { say } from '../../messages/say';
 import { type UiContext, runCommand } from '../shell/context';
 import {
     bindFind,
@@ -18,6 +20,12 @@ import {
 
 function countText(query: FindQuery, result: PageFindResult | null) {
     if (query.search && !result) return '';
+    // A match in overset text is selected in Source, which the count says.
+    if (result?.overset && result.current)
+        return say('find.at-overset', {
+            current: String(result.current),
+            count: `${result.count}${result.limited ? '+' : ''}`,
+        });
     return findCount(query.search, result?.count ?? 0, !!result?.limited, result?.current ?? 0);
 }
 

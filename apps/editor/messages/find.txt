@@ -4,5 +4,6 @@ find.none No matches
 find.one 1 match
 find.many {count} matches
 find.at {current} of {count}
+find.at-overset {current} of {count}, in overset text
 # Replace found the matched text no longer there: the document changed meanwhile.
 find.changed The text found has changed. Find it again.

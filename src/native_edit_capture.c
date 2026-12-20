@@ -3401,11 +3401,15 @@ static void page_chunk_release(const page_chunk *c)
 }
 
 /* Per page of litryn_page_semantics.pages: its chunk (NULL: a pending page, whose signature is
- * empty), its first display line and its first run in litryn_page_semantics.runs. */
+ * empty), its first display line and its first run in litryn_page_semantics.runs; its display line
+ * chunk's id (zero: none) and its first line's logical start, and whether gaps stand on it. */
 typedef struct page_entry
 {
     const page_chunk *chunk;
     size_t first_line, run_first;
+    litryn_u64 lines;
+    size_t logical;
+    bool gaps;
 } page_entry;
 
 /* A run of a page's items: [lo, hi). */
@@ -4806,6 +4810,61 @@ static litryn_result chunk_make(litryn_allocator a, const unsigned char *head, s
     return LITRYN_OK;
 }
 
+/* The last capture's page a page takes whole, unread (*was, NULL for none, its bases moved in *base
+ * and its runs' items by *items): the page the display matched at the same index, its lines the
+ * same line chunk's (the same lines relative to the page), with no gap then or now, and every
+ * paragraph of it at least one paragraph before a paragraph-local edit's or, when every later
+ * paragraph moved with it, one after them, so its items, its paragraphs' kinds and their targets
+ * are that page's moved by the edit's growth. The gaps standing on the page are passed. */
+static void whole_page(page_signer *g, size_t p, const page_entry **was,
+                       litryn_page_semantic_base *base, size_t *items)
+{
+    const litryn_text_display_view *d = g->d;
+    const litryn_page_semantics_previous *previous = g->previous;
+    const litryn_page_semantics_local *local = previous ? previous->local : NULL;
+    *was = NULL;
+    const litryn_native_gap_placement *placed = g->gaps ? g->gaps->placements.data : NULL;
+    const size_t gap_count = g->gaps ? g->gaps->placements.length : 0;
+    bool gaps = false;
+    for (size_t k = g->gap; k < gap_count && placed[k].page <= p; ++k)
+    {
+        gaps = gaps || placed[k].page == p;
+    }
+    const litryn_text_display_page_lines *at = d->page_lines ? &d->page_lines[p] : NULL;
+    if (!local || gaps || !at || !at->chunk || !at->chunk->id || !previous->matches ||
+        p >= previous->match_count || previous->matches[p] != p ||
+        p >= previous->semantics->pages.length || !litryn_allocator_is_valid(g->share))
+    {
+        return;
+    }
+    const page_entry *pe = (const page_entry *)previous->semantics->pages.data + p;
+    if (!pe->chunk || pe->gaps || pe->lines != at->chunk->id ||
+        !same_allocator(pe->chunk->allocator, g->share) ||
+        pe->chunk->lines != d->page_store[p].line_count)
+    {
+        return;
+    }
+    const size_t low = at->paragraph - at->chunk->paragraph_below;
+    const size_t high = at->paragraph + at->chunk->paragraph_above;
+    const bool before = high + 1 < local->paragraph;
+    const bool after = local->later && low > local->paragraph + local->count;
+    if (!before && !after)
+    {
+        return;
+    }
+    const litryn_page_semantic_base *pb =
+        (const litryn_page_semantic_base *)previous->semantics->bases.data + p;
+    const unsigned set = pe->chunk->set;
+    *base = (litryn_page_semantic_base){
+        .logical = pb->logical - pe->logical + at->logical,
+        .component = (set & SET_COMPONENT) ? pb->component : 0,
+        .target = (set & SET_TARGET) ? pb->target + (after ? local->targets : 0) : 0,
+        .authority = (set & SET_AUTHORITY) ? pb->authority : 0,
+        .source = (set & SET_SOURCE) ? pb->source + (after ? local->source : 0) : 0};
+    *items = after ? g->s->records.item_count - previous->view->records.item_count : 0;
+    *was = pe;
+}
+
 /* Page p's signature into w (its bytes, emptied), then its chunk (*out): taken by reference from
  * the last capture's page when its items are that page's moved and the rest signs the same. */
 static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p,
@@ -5116,11 +5175,67 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
     {
         bytes.length = 0;
         semantic_writer w = {.bytes = &bytes};
-        page_entry e = {.first_line = d.page_store[p].first_line, .run_first = v.runs.length};
+        const litryn_text_display_page_lines *at = d.page_lines ? &d.page_lines[p] : NULL;
+        page_entry e = {.first_line = d.page_store[p].first_line,
+                        .run_first = v.runs.length,
+                        .lines = at && at->chunk ? at->chunk->id : 0,
+                        .logical = at ? at->logical : 0};
+        const page_entry *whole = NULL;
+        litryn_page_semantic_base moved = {0};
+        size_t items = 0;
         /* A pending page holds no items (PUBLISHING "Pending pages"). */
         if (litryn_text_display_page_exact(&d, p))
         {
-            r = sign_semantics(&g, &w, p, &e.chunk);
+            const size_t gap = g.gap;
+            whole_page(&g, p, &whole, &moved, &items);
+            if (whole && !previous->verify)
+            {
+                /* Its chunk by reference, its runs moved: no line read. */
+                const page_run *was_runs =
+                    (const page_run *)previous->semantics->runs.data + whole->run_first;
+                for (size_t k = 0; r == LITRYN_OK && k < whole->chunk->runs; ++k)
+                {
+                    const page_run run = {was_runs[k].lo + items, was_runs[k].hi + items};
+                    r = litryn_vector_append(&v.runs, &run, 1);
+                }
+                ++((page_chunk *)(void *)whole->chunk)->references;
+                e.chunk = whole->chunk;
+                w.base = moved;
+                ++v.copied;
+                ++v.taken;
+                ++v.shared;
+                ++v.work.copied;
+                const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
+                while (placed && g.gap < gaps->placements.length && placed[g.gap].page <= p)
+                {
+                    ++g.gap;
+                }
+            }
+            else
+            {
+                g.gap = gap;
+                r = sign_semantics(&g, &w, p, &e.chunk);
+                e.gaps = g.gap != gap;
+            }
+            /* Verify: the page taken whole would have been the one signed. */
+            if (r == LITRYN_OK && whole && previous->verify)
+            {
+                const page_run *was_runs =
+                    (const page_run *)previous->semantics->runs.data + whole->run_first;
+                const page_run *runs = (const page_run *)v.runs.data + e.run_first;
+                bool same =
+                    e.chunk && e.chunk->length == whole->chunk->length &&
+                    e.chunk->runs == whole->chunk->runs &&
+                    v.runs.length - e.run_first == whole->chunk->runs &&
+                    !memcmp(chunk_bytes(e.chunk), chunk_bytes(whole->chunk), e.chunk->length) &&
+                    !memcmp(&w.base, &moved, sizeof(moved));
+                for (size_t k = 0; same && k < whole->chunk->runs; ++k)
+                {
+                    same = runs[k].lo == was_runs[k].lo + items &&
+                           runs[k].hi == was_runs[k].hi + items;
+                }
+                r = same ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+            }
         }
         if (r == LITRYN_OK)
         {

@@ -40,8 +40,6 @@ async function showMapped(context: CommandContext, visual: boolean, result: Snap
         services.showSource();
         const [story, from, to] = result.reveal.slice(7) as [string, string, string];
         if (p.revealSelection(p.publication, story, from, to)) return true;
-        // Its place is on a page still pending (PUBLISHING "Pending pages"): shown once complete.
-        if (p.pendingPages?.()) return false;
         throw refusal('editor.changed-meanwhile');
     } else if (result.reveal) throw refusal('editor.changed-meanwhile');
     return true;
@@ -86,10 +84,8 @@ async function ask(context: CommandContext, visual: boolean) {
         return true;
     if (result.status || !result.postSelection) {
         // A place on a page still pending has no stop yet: the page the reply names is asked for,
-        // else every page is completed, then the place asked again.
-        const p = services.publication.frame.contentWindow?.litrynPreview;
+        // then the place asked again.
         if (!visual && typeof result.revealPage === 'number') return result.revealPage;
-        if (!visual && p?.pendingPages?.()) return false;
         context.notify(say(visual ? 'reveal.no-source' : 'reveal.no-page'));
         return true;
     }
@@ -98,7 +94,7 @@ async function ask(context: CommandContext, visual: boolean) {
 
 /** Show in Source (`visual`) or Show on Page. Show in Source shows a selected object's
  * declaration first, when an object is selected. Show on Page to a page still pending asks for
- * the page the reply names (else completes every page) first, then asks again. */
+ * the page the reply names first, then asks again. */
 export async function reveal(context: CommandContext, visual: boolean) {
     const { services } = context;
     if (visual && (revealInText(context) || services.revealSubject())) return;
@@ -107,11 +103,8 @@ export async function reveal(context: CommandContext, visual: boolean) {
     try {
         const first = await ask(context, visual);
         if (first === true) return;
-        if (typeof first === 'number') await services.session.askPage(first);
-        else {
-            const whole = await settle(services, 'whole');
-            if (whole) return context.notify(whole);
-        }
+        if (typeof first !== 'number') throw refusal('editor.changed-meanwhile');
+        await services.session.askPage(first);
         if ((await ask(context, visual)) !== true) throw refusal('editor.changed-meanwhile');
     } catch (error) {
         context.notify(shown(error));

@@ -303,11 +303,13 @@ static litryn_result order_spans(litryn_text_itemization *r)
 }
 
 /* Reads the chunk at `place` for byte `at`: the written mapping starting last at or before it (of
- * two alike, the one giving the greater position) if after *start, and whether one ends at or
- * after it (*reaches). */
+ * two alike, the one giving the greater position) if after *start, whether it holds `at` (*held:
+ * `at` at its start or end, or inside it where its bytes are as many as its text's), and whether
+ * one ends at or after it (*reaches). */
 static void chunk_position(const litryn_text_itemization_view *v,
                            const litryn_text_chunk_place *place, size_t at, bool *found,
-                           size_t *start, size_t *position, bool *reaches, size_t *visited)
+                           size_t *start, size_t *position, bool *held, bool *reaches,
+                           size_t *visited)
 {
     for (size_t m = 0; m < place->chunk->mapping_count; ++m)
     {
@@ -334,37 +336,17 @@ static void chunk_position(const litryn_text_itemization_view *v,
             *found = true;
             *start = from;
             *position = here;
+            /* A mapping of text written as it reads holds every byte of it; one written
+             * otherwise (an atom's name, an escape) its edges alone. */
+            *held = into == 0 || into == r.origin_length ||
+                    (into < r.origin_length && r.origin_length == r.logical_length);
         }
     }
 }
 
-/* The source position read from every chunk. */
-static bool position_by_every(const litryn_text_itemization_view *v, size_t at, size_t *position,
-                              size_t *visited)
+/* The first span starting past `at`, found by halving. */
+static size_t span_past(const litryn_text_itemization_view *v, size_t at, size_t *visited)
 {
-    bool found = false;
-    bool reaches = false;
-    size_t start = 0;
-    for (size_t i = 0; i < v->chunk_count; ++i)
-    {
-        chunk_position(v, &v->chunks[i], at, &found, &start, position, &reaches, visited);
-    }
-    return found && reaches;
-}
-
-bool litryn_text_source_position(const litryn_text_itemization_view *v, size_t at, size_t *position,
-                                 size_t *visited)
-{
-    if (!v->spans)
-    {
-        return position_by_every(v, at, position, visited);
-    }
-    bool found = false;
-    bool reaches = false;
-    size_t start = 0;
-    /* The span starting last at or before `at`, then while one ends before it the span holding
-     * it: every span between them ends before the one found starts, and every span after it
-     * starts after `at`. */
     size_t lo = 0;
     size_t hi = v->span_count;
     while (lo < hi)
@@ -383,23 +365,132 @@ bool litryn_text_source_position(const litryn_text_itemization_view *v, size_t a
             hi = mid;
         }
     }
-    reaches = lo < v->span_count;
+    return lo;
+}
+
+/* The written mapping starting last at or before `at` (*found, *position its place for `at`) and
+ * whether one ends at or after it (*reaches), by the spans, `lo` the first starting past `at`, or,
+ * without them, from every chunk. */
+static void source_place(const litryn_text_itemization_view *v, size_t at, size_t lo,
+                         size_t *position, size_t *visited, bool *found, bool *held, bool *reaches)
+{
+    *found = false;
+    *held = false;
+    *reaches = false;
+    size_t start = 0;
+    if (!v->spans)
+    {
+        for (size_t i = 0; i < v->chunk_count; ++i)
+        {
+            chunk_position(v, &v->chunks[i], at, found, &start, position, held, reaches, visited);
+        }
+        return;
+    }
+    /* The span starting last at or before `at`, then while one ends before it the span holding
+     * it: every span between them ends before the one found starts, and every span after it
+     * starts after `at`. */
+    *reaches = lo < v->span_count;
     for (size_t k = lo ? lo - 1 : SIZE_MAX; k != SIZE_MAX; k = v->spans[k].parent)
     {
-        chunk_position(v, &v->chunks[v->spans[k].chunk], at, &found, &start, position, &reaches,
+        chunk_position(v, &v->chunks[v->spans[k].chunk], at, found, &start, position, held, reaches,
                        visited);
         if (v->spans[k].end >= at)
         {
             break;
         }
     }
+}
+
+bool litryn_text_source_position(const litryn_text_itemization_view *v, size_t at, size_t *position,
+                                 size_t *visited)
+{
+    bool found;
+    bool held;
+    bool reaches;
+    source_place(v, at, v->spans ? span_past(v, at, visited) : 0, position, visited, &found, &held,
+                 &reaches);
     return found && reaches;
 }
 
 bool litryn_text_source_position_read_all(const litryn_text_itemization_view *v, size_t at,
                                           size_t *position)
 {
-    return position_by_every(v, at, position, NULL);
+    litryn_text_itemization_view every = *v;
+    every.spans = NULL;
+    every.span_count = 0;
+    return litryn_text_source_position(&every, at, position, NULL);
+}
+
+bool litryn_text_source_before(const litryn_text_itemization_view *v, size_t at, size_t *position,
+                               bool *held, size_t *visited)
+{
+    bool found;
+    bool reaches;
+    source_place(v, at, v->spans ? span_past(v, at, visited) : 0, position, visited, &found, held,
+                 &reaches);
+    return found;
+}
+
+/* Reads the chunk at `place` for the written mapping starting first at or after `at` (of two
+ * alike, the one starting earlier in the text). */
+static void chunk_after(const litryn_text_itemization_view *v, const litryn_text_chunk_place *place,
+                        size_t at, bool *found, size_t *start, size_t *position, size_t *visited)
+{
+    for (size_t m = 0; m < place->chunk->mapping_count; ++m)
+    {
+        const litryn_text_mapping_record r = litryn_text_chunk_mapping(place->chunk, m);
+        if (visited)
+        {
+            ++*visited;
+        }
+        if (r.source_entry || !r.origin_length)
+        {
+            continue;
+        }
+        const size_t from = v->suppliers[place->supplier + r.supplier].origin_base + r.origin_start;
+        const size_t here = place->logical + r.logical_start;
+        if (from >= at && (!*found || from < *start || (from == *start && here < *position)))
+        {
+            *found = true;
+            *start = from;
+            *position = here;
+        }
+    }
+}
+
+bool litryn_text_source_around(const litryn_text_itemization_view *v, size_t at, size_t *before,
+                               bool *held, size_t *after, bool *later, size_t *visited)
+{
+    bool found = false;
+    bool reaches;
+    size_t start = 0;
+    *later = false;
+    const size_t lo = v->spans ? span_past(v, at, visited) : 0;
+    source_place(v, at, lo, before, visited, &found, held, &reaches);
+    if (found && *held)
+    {
+        return true;
+    }
+    if (!v->spans)
+    {
+        for (size_t i = 0; i < v->chunk_count; ++i)
+        {
+            chunk_after(v, &v->chunks[i], at, later, &start, after, visited);
+        }
+        return found;
+    }
+    /* After: the spans holding the one starting last at or before `at`, and the first starting
+     * past it: a span among neither ended before that one began, so its mappings start before
+     * `at`, and a later one starts after the first past it. */
+    for (size_t k = lo ? lo - 1 : SIZE_MAX; k != SIZE_MAX; k = v->spans[k].parent)
+    {
+        chunk_after(v, &v->chunks[v->spans[k].chunk], at, later, &start, after, visited);
+    }
+    if (lo < v->span_count)
+    {
+        chunk_after(v, &v->chunks[v->spans[lo].chunk], at, later, &start, after, visited);
+    }
+    return found;
 }
 
 /* Scratch mapping m as its chunk's record, its supplier already made. */

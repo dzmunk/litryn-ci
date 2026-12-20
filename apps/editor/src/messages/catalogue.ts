@@ -193,6 +193,7 @@ export const MESSAGES = Object.freeze({
     "files.written-for-previous": "The file was written for the document open before this one.",
     "files.written-unmarked": "The file was written, but the document could not be marked saved: save again.",
     "find.at": "{current} of {count}",
+    "find.at-overset": "{current} of {count}, in overset text",
     "find.changed": "The text found has changed. Find it again.",
     "find.enter": "Enter text to find",
     "find.many": "{count} matches",
@@ -705,6 +706,7 @@ export interface MessageValues {
     "files.written-for-previous": {};
     "files.written-unmarked": {};
     "find.at": { "count": string | number; "current": string | number };
+    "find.at-overset": { "count": string | number; "current": string | number };
     "find.changed": {};
     "find.enter": {};
     "find.many": { "count": string | number };

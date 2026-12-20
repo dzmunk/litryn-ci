@@ -100,7 +100,8 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
     *fits = false;
     for (size_t pi = t->group; pi < count; ++pi)
     {
-        t->floors[pi - t->group] = b->caller_floors ? b->caller_floors[pi] : 0;
+        t->floors[pi - t->group] =
+            b->caller_floors ? litryn_paragraph_flow_start_region(b->request->flow, pi) : 0;
         t->reasons[pi - t->group] = LITRYN_PARAGRAPH_KEEP_NONE;
         t->causes[pi - t->group] = f->keep_count ? pi : 0;
     }
@@ -116,7 +117,7 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
             group_cursor = b->cursor;
             group_cut = b->limit_cut;
         }
-        const unsigned kind = f->break_count ? f->break_before[pi] : 0;
+        const unsigned kind = litryn_paragraph_flow_break(f, pi);
         if (kind && b->cursor.region < f->region_count &&
             !(b->cursor.used == 0 &&
               (kind == 1 ||
@@ -142,7 +143,7 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
             TRY(litryn_optimizer_flow_before(b, pi));
         }
         const litryn_paragraph_optimizer_paragraph *p = &ps[pi];
-        const unsigned lanes = pi < f->split_count ? f->split_lanes[pi] : 0;
+        const unsigned lanes = litryn_paragraph_flow_lanes(f, pi);
         if (lanes)
         {
             TRY(litryn_optimizer_place_lanes(b, lanes, p->first_line,
@@ -152,21 +153,21 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
         {
             TRY(place_line(b, pi, i - p->first_line, &ls[i]));
         }
-        const size_t cap = pi < f->cap_count ? f->cap_lines[pi] : 0;
-        if (cap > p->line_count)
+        const litryn_paragraph_flow_cap cap = litryn_paragraph_flow_cap_at(f, pi);
+        if (cap.lines > p->line_count)
         {
-            const litryn_layout_unit missing = (litryn_layout_unit)(cap - p->line_count);
-            if (f->cap_pitches[pi] > INT64_MAX / missing)
+            const litryn_layout_unit missing = (litryn_layout_unit)(cap.lines - p->line_count);
+            if (cap.pitch > INT64_MAX / missing)
             {
                 return LITRYN_ERROR_LIMIT;
             }
-            TRY(litryn_optimizer_flow_spacing(b, missing * f->cap_pitches[pi]));
+            TRY(litryn_optimizer_flow_spacing(b, missing * cap.pitch));
         }
         if (f->spacing_count)
         {
-            TRY(litryn_optimizer_flow_spacing(b, f->spacing[pi].after));
+            TRY(litryn_optimizer_flow_spacing(b, litryn_paragraph_flow_spacing(f, pi).after));
         }
-        if (!f->keep_count || !f->keeps[pi].with_next || pi + 1 == count ||
+        if (!f->keep_count || !litryn_paragraph_flow_keep(f, pi).with_next || pi + 1 == count ||
             !litryn_optimizer_same_band(b, pi))
         {
             size_t cause = pi;
@@ -185,7 +186,7 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
                     return LITRYN_OK;
                 }
                 size_t raised = ls[at].flow.region + 1;
-                const unsigned transition = f->break_count ? f->break_before[group] : 0;
+                const unsigned transition = litryn_paragraph_flow_break(f, group);
                 while (
                     transition > 1 && raised < f->region_count &&
                     (!f->region_starts || !(f->region_starts[raised] & (1u << (transition - 2)))))
@@ -385,7 +386,7 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     t.group = holder - 1;
-    while (t.group > 0 && f->keep_count && f->keeps[t.group - 1].with_next)
+    while (t.group > 0 && litryn_paragraph_flow_keep(f, t.group - 1).with_next)
     {
         --t.group;
     }
@@ -393,7 +394,7 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
     /* The band's paragraphs, those composed so far (with spans a band closes mid-flow). */
     for (size_t pi = t.group; pi < f->cell_count && pi < count; ++pi)
     {
-        if (f->cells[pi])
+        if (litryn_paragraph_flow_cell(f, pi))
         {
             return LITRYN_OK; /* A table's cells stand side by side, which a trial does not. */
         }
@@ -411,12 +412,11 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
     {
         const litryn_layout_unit height = ls[i].flow.above + ls[i].flow.below;
         const size_t paragraph = ls[i].selected.paragraph;
-        const unsigned lanes = paragraph < f->split_count ? f->split_lanes[paragraph] : 0;
+        const unsigned lanes = litryn_paragraph_flow_lanes(f, paragraph);
         total += lanes ? height / (litryn_layout_unit)lanes : height; /* Each fits: no overflow. */
         tallest = height > tallest ? height : tallest;
         /* A column's first line stands no higher than its body floor puts it (first_floors). */
-        const litryn_layout_unit floor =
-            paragraph < f->floor_count ? f->first_floors[paragraph] : -1;
+        const litryn_layout_unit floor = litryn_paragraph_flow_first_floor(f, paragraph);
         if (floor >= 0 && floor < ls[i].flow.above && ls[i].flow.above - floor > rise)
         {
             rise = ls[i].flow.above - floor;

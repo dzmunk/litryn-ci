@@ -43,9 +43,15 @@ typedef struct active_group
     litryn_u32 parts; /* With score, a componentwise ceiling: at least every state's. */
     size_t automatic, discretionaries, lines;
     bool folded, guard;
-    bool shared;       /* Its states have one future, and `best` is set (frontier). */
-    bool midpoint;     /* An older group retired against this boundary. */
-    bool retiring;     /* Retired at the destination being searched (search_segment). */
+    bool shared;   /* Its states have one future, and `best` is set (frontier). */
+    bool midpoint; /* An older group retired against this boundary. */
+    bool retiring; /* Retired at the destination being searched (search_segment). */
+    /* Retiring: the least overflow its states' lines to the destination have (dead_start). */
+    litryn_u64 retiring_overflow;
+    /* Parked (dead_start): no line from it to a base end (dead_end) is admitted, as each
+     * overflows by at least parked_bound. */
+    bool parked;
+    litryn_layout_unit parked_bound;
     size_t best_lines; /* Its candidate's (the root's line count for the root group). */
 } active_group;
 
@@ -134,6 +140,14 @@ typedef struct litryn_optimizer_fast_index
     size_t segment_start;
     litryn_optimizer_resumption resumption;
     litryn_vector cold, layout;
+    /* The dead-start bound (dead_bound) of paragraph dead_paragraph (SIZE_MAX none), from its
+     * first cluster dead_first: the bound's value at each cluster (dead_value) and its least at
+     * that cluster or after (dead_least), and the widest cluster (dead_widest); dead_usable false
+     * where no bound applies. */
+    litryn_vector dead_value, dead_least;
+    size_t dead_paragraph, dead_first;
+    litryn_layout_unit dead_widest;
+    bool dead_usable;
 } litryn_optimizer_fast_index;
 
 typedef struct cluster_block
@@ -1672,6 +1686,11 @@ litryn_result litryn_optimizer_fast_create(builder *b)
     TRY(litryn_vector_init(&b->fast->cold, b->result->allocator, sizeof(state), _Alignof(state)));
     TRY(litryn_vector_init(&b->fast->layout, b->result->allocator, sizeof(size_t),
                            _Alignof(size_t)));
+    TRY(litryn_vector_init(&b->fast->dead_value, b->result->allocator, sizeof(litryn_layout_unit),
+                           _Alignof(litryn_layout_unit)));
+    TRY(litryn_vector_init(&b->fast->dead_least, b->result->allocator, sizeof(litryn_layout_unit),
+                           _Alignof(litryn_layout_unit)));
+    b->fast->dead_paragraph = SIZE_MAX;
     /* The evaluator already measured this input at this measure: one engine serves both. */
     b->fast->flow = litryn_compose_evaluator_flow(b->evaluator, b->request->max_inline_advance);
     b->fast->flow_borrowed = b->fast->flow != NULL;
@@ -2111,6 +2130,8 @@ void litryn_optimizer_fast_destroy(builder *b)
     litryn_optimizer_resumption_destroy(&b->fast->resumption);
     litryn_vector_destroy(&b->fast->cold);
     litryn_vector_destroy(&b->fast->layout);
+    litryn_vector_destroy(&b->fast->dead_value);
+    litryn_vector_destroy(&b->fast->dead_least);
     litryn_deallocate(b->result->allocator, b->fast, sizeof(*b->fast),
                       _Alignof(litryn_optimizer_fast_index));
     b->fast = NULL;
@@ -3495,6 +3516,182 @@ static litryn_result retirement_discharged(builder *b, const candidate *c, size_
     return LITRYN_OK;
 }
 
+/* What a cluster's or a run's rounding can take from the dead-start bound: one unit for a range's
+ * width against the difference of two prefixes' (each a magnitude of its run's signed sum), one for
+ * glyph scaling's capacity against its share of the prefixes' (PARAGRAPH_OPTIMIZATION "Dead
+ * starts"). */
+#define DEAD_ROUNDING ((litryn_layout_unit)2)
+
+/* W less its glyph scaling's capacity at `ppm`, rounded up. */
+static litryn_layout_unit dead_scaled(litryn_layout_unit width, litryn_u32 ppm)
+{
+    const litryn_layout_unit million = 1000000;
+    const litryn_layout_unit taken =
+        width / million * (litryn_layout_unit)ppm +
+        ((width % million) * (litryn_layout_unit)ppm + million - 1) / million;
+    return width - taken;
+}
+
+/* The dead-start bound of the paragraph being searched (dead_start). At each cluster boundary k
+ * from its first cluster: H(k) = the width of the clusters before k, less glyph scaling's largest
+ * certified capacity on it, less the word spacing shrink before k, less DEAD_ROUNDING and
+ * EXPANSION_JOIN_MARGIN for each run begun before k; and its least from k on. With protrusion, the
+ * largest natural advance of a cluster (dead_widest), what an end may hang. None where a line's
+ * compressed width reads what H does not: letter spacing, fixed or tracked, desired spacing, or a
+ * space or a glyph scaling run whose capacity is not certified. */
+static litryn_result dead_bound(builder *b, size_t paragraph)
+{
+    litryn_optimizer_fast_index *f = b->fast;
+    if (f->dead_paragraph == paragraph)
+    {
+        return LITRYN_OK;
+    }
+    f->dead_paragraph = paragraph;
+    f->dead_usable = false;
+    litryn_vector_clear(&f->dead_value);
+    litryn_vector_clear(&f->dead_least);
+    litryn_flow_engine *flow = f->flow;
+    const litryn_paragraph_optimizer_request *q = b->request;
+    if (paragraph >= b->text.paragraph_count || q->tracking_policy ||
+        litryn_flow_desired_any(flow) || litryn_flow_tracking_floor(flow) != 0 ||
+        litryn_flow_tracking_negative(flow))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typesetting_paragraph *p = &b->text.paragraphs[paragraph];
+    if (!p->run_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typesetting_run *runs = b->text.runs;
+    const size_t first = runs[p->first_run].first_cluster;
+    const litryn_typesetting_run *final = &runs[p->first_run + p->run_count - 1];
+    const size_t end = final->first_cluster + final->cluster_count;
+    litryn_u32 ppm = 0;
+    for (size_t r = p->first_run; q->expansion_policy && r < p->first_run + p->run_count; ++r)
+    {
+        const litryn_font_expansion_intrinsic_certificate *certificates = f->expansion.data;
+        if (r >= f->expansion.length || !certificates[r].certified)
+        {
+            return LITRYN_OK;
+        }
+        ppm = certificates[r].limit.shrink_ppm > ppm ? certificates[r].limit.shrink_ppm : ppm;
+    }
+    const space_point *at_first = end > first ? SPACE_AT(b, first) : NULL;
+    const space_point *at_end = end > first ? SPACE_AT(b, end - 1) : NULL;
+    if (!at_first || !at_end || at_end->bad_after != at_first->bad_before || ppm >= 1000000)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_vector_reserve(&f->dead_value, end - first + 1));
+    TRY(litryn_vector_reserve(&f->dead_least, end - first + 1));
+    f->dead_value.length = f->dead_least.length = end - first + 1;
+    litryn_layout_unit *value = f->dead_value.data;
+    const size_t start_byte = litryn_typesetting_cluster_at(&b->text, first).logical_start;
+    litryn_layout_unit widest = 0;
+    for (size_t k = first; k <= end; ++k)
+    {
+        const litryn_typesetting_cluster at =
+            litryn_typesetting_cluster_at(&b->text, k < end ? k : end - 1);
+        const size_t byte =
+            k < end ? at.logical_start : (size_t)at.logical_start + at.logical_length;
+        litryn_layout_unit width = 0;
+        TRY(litryn_flow_measure_found(flow, start_byte, first, byte, k, &width));
+        if (q->fitting && k < end)
+        {
+            const tracking_point *t = TRACKING_AT(b, k);
+            if (!t)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT; /* Its paragraph searched, so it is kept. */
+            }
+            widest = t->cluster.natural_advance > widest ? t->cluster.natural_advance : widest;
+        }
+        const litryn_layout_unit shrink =
+            (k < end ? SPACE_AT(b, k)->shrink_before : at_end->shrink_after) -
+            at_first->shrink_before;
+        const litryn_layout_unit runs_begun =
+            (litryn_layout_unit)((k < end ? at.run : p->first_run + p->run_count - 1) + 1 -
+                                 p->first_run);
+        value[k - first] =
+            dead_scaled(width, ppm) - shrink - runs_begun * (DEAD_ROUNDING + EXPANSION_JOIN_MARGIN);
+    }
+    litryn_layout_unit *least = f->dead_least.data;
+    least[end - first] = value[end - first];
+    for (size_t k = end - first; k > 0; --k)
+    {
+        least[k - 1] = value[k - 1] < least[k] ? value[k - 1] : least[k];
+    }
+    f->dead_first = first;
+    f->dead_widest = widest;
+    f->dead_usable = true;
+    return LITRYN_OK;
+}
+
+/* A base end: a shape-safe soft base break or the paragraph's end, whose line ends with an original
+ * cluster and holds no patch, so the dead-start bound covers it (dead_start). */
+static bool dead_end(const builder *b, const candidate *c)
+{
+    if (c->authored || c->line.source != LITRYN_LINE_PLAN_BASE_OPPORTUNITY)
+    {
+        return false;
+    }
+    if (c->line.end == LITRYN_LINEFLOW_PARAGRAPH_END)
+    {
+        return true;
+    }
+    return !c->mandatory && c->line.end == LITRYN_LINEFLOW_SOFT_WRAP &&
+           litryn_optimizer_opportunity(b, c).safety == LITRYN_LINEBREAK_SHAPE_SAFE;
+}
+
+/* An end the pass admits no line to: an automatic hyphenation break in a pass without hyphenation
+ * (litryn_optimizer_hyphen_barred). */
+static bool dead_closed(const builder *b, const candidate *c)
+{
+    return b->hyphen_free && !c->mandatory &&
+           c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
+}
+
+/* Whether a group retiring at candidate c (active_group.retiring), whose midpoint m = c no line
+ * reached, has a line to no later base end (dead_end) in a pass that refuses an overfull line
+ * (PARAGRAPH_OPTIMIZATION "Dead starts"); *bound, by how much each overflows at least. Let W be
+ * the line from a state i of the group to a later base end d, A its head from i to m. A overflowed:
+ * o(A) = c(A) - t(A) >= retiring_overflow > 0, c a compressed width and t a target, the measure
+ * plus e(X), the allowances line X counts. W holds A, then the clusters from x, the first after
+ * m's visible end (its suppressed suffix among them, now set inside W), up to d's visible end
+ * e: c(W) >= c(A) + C(x, e), where C(x, e), the clusters' width less their word spacing shrink and
+ * glyph scaling, is at least H(e) - H(x) - DEAD_ROUNDING - EXPANSION_JOIN_MARGIN (dead_bound):
+ * their width is the prefixes' difference within one unit, scaling takes at most its largest
+ * certified share, rounded up, and each run begun, and the join at x, costs at most one join
+ * margin and its rounding. A and W share their start and their measure (width retirement's
+ * route), so e(W) - e(A) is at most W's allowance at its end cluster ("Width retirement"), which
+ * is at most that cluster's natural advance, at most dead_widest. e is at least x, so H(e) is at
+ * least the least of H from x on, and
+ *   o(W) >= retiring_overflow + least(x) - H(x) - DEAD_ROUNDING - EXPANSION_JOIN_MARGIN - widest,
+ * whatever d: H need not grow with e. Where that is at least RETIREMENT_MARGIN, the pass refuses
+ * every such W. A last line is no shorter: it takes no shrink, and its target holds what A's does
+ * at its start. A line to any other end (a patch, a reshaped or a forced end) is composed. */
+static litryn_result dead_start(builder *b, const candidate *c, const active_group *g, bool *out,
+                                litryn_layout_unit *bound)
+{
+    *out = false;
+    TRY(dead_bound(b, c->line.paragraph));
+    const litryn_optimizer_fast_index *f = b->fast;
+    const size_t x = litryn_flow_cluster_lower(f->flow, c->line.visible_end);
+    if (!f->dead_usable || x < f->dead_first || x - f->dead_first >= f->dead_least.length)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_layout_unit *value = f->dead_value.data;
+    const litryn_layout_unit *least = f->dead_least.data;
+    const litryn_layout_unit most = INT64_MAX / 4;
+    const litryn_layout_unit over =
+        g->retiring_overflow < (litryn_u64)most ? (litryn_layout_unit)g->retiring_overflow : most;
+    *bound = over + least[x - f->dead_first] - value[x - f->dead_first] - DEAD_ROUNDING -
+             EXPANSION_JOIN_MARGIN - f->dead_widest;
+    *out = *bound >= RETIREMENT_MARGIN;
+    return LITRYN_OK;
+}
+
 /* Retirement oracle (litryn_paragraph_interactive_options.retirement_oracle). A line's compressed
  * width as fit-first overflow sees it: less every capacity on a nonempty justified soft line (and
  * last line, under `full-justify`), its width alone on any other (paragraph_score.c). */
@@ -3547,6 +3744,35 @@ static litryn_layout_unit oracle_overflow(const builder *b, const evaluated *e)
 {
     const litryn_layout_unit over = oracle_compressed(b, e) - e->facts[0].target_advance;
     return over > 0 ? over : 0;
+}
+
+/* With the retirement oracle, a parked group's lines to base end ci, which the search does not
+ * compose (dead_start), composed exactly: each must overflow by at least parked_bound. */
+static litryn_result dead_oracle(builder *b, size_t ci, const active_group *g)
+{
+    if (!b->options.retirement_oracle)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_layout_unit search = b->search_measure;
+    const litryn_layout_unit following = b->following_measure;
+    for (size_t j = g->first; j < g->first + g->count; ++j)
+    {
+        const state *s = &((const state *)b->states.data)[j];
+        evaluated e;
+        bool ok = false;
+        TRY(oracle_line(b, ci, g->byte, s->prefix, s->lines, &e, &ok));
+        if (ok)
+        {
+            ++b->report.interactive.retirement_oracle_checks;
+            b->report.interactive.retirement_oracle_failures +=
+                oracle_overflow(b, &e) < g->parked_bound;
+            litryn_compose_prefix_destroy(e.composed.prefix);
+        }
+    }
+    b->search_measure = search;
+    b->following_measure = following;
+    return LITRYN_OK;
 }
 
 /* The exchange through midpoint candidate mi from a state at start (its prefix and lines) to
@@ -4103,8 +4329,9 @@ static litryn_result mark_frontier(builder *b, litryn_optimizer_resumption *x, s
 
 /* Converged at the tail's checkpoint x->converged: the tail's selection from there, moved by
  * x->offset, its first state following the live state the tail's selection crosses the
- * checkpoint from; the last, at candidate `last`, is the search's only end. Where the tail's
- * search reached no end, neither does this one. */
+ * checkpoint from; its last, at candidate `last`, is the search's only end, taken
+ * (litryn_optimizer_state.taken) for all of them. Where the tail's search reached no end, neither
+ * does this one. */
 static litryn_result take_suffix(builder *b, litryn_optimizer_resumption *x, size_t last)
 {
     const litryn_optimizer_resume *t = x->tail;
@@ -4113,7 +4340,6 @@ static litryn_result take_suffix(builder *b, litryn_optimizer_resumption *x, siz
     {
         /* The tail's search reached no end, and from a frontier this one's but for one offset
          * neither does this one. */
-        x->suffix = b->states.length;
         c->first_state = b->states.length;
         c->state_count = 0;
         return LITRYN_OK;
@@ -4122,25 +4348,197 @@ static litryn_result take_suffix(builder *b, litryn_optimizer_resumption *x, siz
     litryn_optimizer_resume_checkpoint(t, x->converged, &f);
     const litryn_optimizer_kept_mark *m =
         &((const litryn_optimizer_kept_mark *)x->marks.data)[x->marks.length - 1];
-    size_t previous = ((const size_t *)x->live.data)[m->state_at + f.crossing];
-    size_t entry = x->converged;
-    size_t index = 0;
+    const size_t previous = ((const size_t *)x->live.data)[m->state_at + f.crossing];
     litryn_optimizer_kept_step step;
-    x->suffix = b->states.length;
-    while (litryn_optimizer_resume_next_step(t, &entry, &index, &step))
-    {
-        state s;
-        TRY(kept_state_of(b, x, x->tail_plan, &step, &x->offset, previous, &s));
-        TRY(litryn_vector_append(&b->states, &s, 1));
-        previous = b->states.length - 1;
-    }
-    if (previous < x->suffix || ((const state *)b->states.data)[previous].candidate != last)
+    state s;
+    if (!litryn_optimizer_resume_last_step(t, x->converged, &step) ||
+        step.candidate + x->offset.candidates != last)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    c->first_state = previous;
+    TRY(kept_state_of(b, x, x->tail_plan, &step, &x->offset, previous, &s));
+    if (s.lines <= ((const state *)b->states.data)[previous].lines)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    s.taken = true;
+    TRY(litryn_vector_append(&b->states, &s, 1));
+    c->first_state = b->states.length - 1;
     c->state_count = 1;
-    b->report.interactive.resumed_states += b->states.length - x->suffix;
+    ++b->report.interactive.resumed_states;
+    return LITRYN_OK;
+}
+
+/* The states of the tail's selection taken state s stands for before it, in order: set
+ * (`into` NULL) or appended to `into`. */
+static litryn_result taken_states(builder *b, const state *s, litryn_vector *into)
+{
+    const litryn_optimizer_resumption *x = &b->fast->resumption;
+    if (!x->tail || x->converged == SIZE_MAX)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t entry = x->converged;
+    size_t index = 0;
+    litryn_optimizer_kept_step step;
+    while (litryn_optimizer_resume_next_step(x->tail, &entry, &index, &step) &&
+           step.candidate + x->offset.candidates < s->candidate)
+    {
+        state k;
+        TRY(kept_state_of(b, x, x->tail_plan, &step, &x->offset, SIZE_MAX, &k));
+        if (into)
+        {
+            TRY(litryn_vector_append(into, &k, 1));
+            continue;
+        }
+        TRY(litryn_optimizer_set_state(b, &k));
+        b->report.interactive.taken_lines += k.record_count;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_optimizer_fast_take(builder *b, const state *s)
+{
+    return taken_states(b, s, NULL);
+}
+
+/* The line of a kept completion from state j to candidate ci (PARAGRAPH_OPTIMIZATION
+ * "Least completions"), composed and admitted as the search admits it; the kept search admitted it
+ * from the same state's slot over the same text, so its refusal is an error. */
+static litryn_result completion_line(builder *b, size_t j, size_t ci, size_t start,
+                                     size_t segment_end)
+{
+    candidate *candidates = b->candidates.data;
+    candidate *c = &candidates[ci];
+    const state *previous = &((const state *)b->states.data)[j];
+    const size_t byte = previous->candidate == SIZE_MAX
+                            ? start
+                            : candidates[previous->candidate].line.consumed_boundary;
+    ++b->report.work.edges;
+    b->report.line_start = byte;
+    b->report.boundary = c->line.consumed_boundary;
+    const bool automatic = c->line.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
+    if (litryn_optimizer_hyphen_barred(b, c, previous) ||
+        (previous->prefix && litryn_compose_prefix_end(previous->prefix) > c->line.visible_end) ||
+        (automatic && (c->line.word_start < start || c->line.word_start > segment_end ||
+                       c->line.word_length > segment_end - c->line.word_start)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (b->request->scoring.hyphenate_zone > 0)
+    {
+        bool zoned = false;
+        TRY(zone_barred(b, ci, byte, start, previous, &zoned));
+        if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+        {
+            return LITRYN_OK;
+        }
+        if (zoned)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    evaluated edge = {0};
+    b->search_measure = previous->lines ? b->body_measure : b->first_measure;
+    b->following_measure = b->body_measure;
+    litryn_result status = litryn_optimizer_fast_edge(b, c, byte, start, previous->prefix, &edge);
+    if (status == LITRYN_OK && b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+    {
+        return LITRYN_OK;
+    }
+    if (status == LITRYN_OK && !edge.fast)
+    {
+        status = litryn_optimizer_evaluate(b, c, byte, previous->prefix, previous->lines, &edge);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (edge.fast && !edge.prepared && !edge.compact_prefix)
+    {
+        ++b->report.interactive.safe_edges;
+    }
+    else if (!edge.fast)
+    {
+        ++b->report.interactive.exact_edges;
+    }
+    state next = {.predecessor = j,
+                  .candidate = ci,
+                  .score = previous->score,
+                  .parts = previous->parts,
+                  .overflow = previous->overflow,
+                  .automatic = previous->automatic,
+                  .discretionaries = previous->discretionaries,
+                  .lines = previous->lines,
+                  .fitness = previous->fitness,
+                  .discretionary = previous->discretionary,
+                  .hyphens = previous->hyphens,
+                  .prefix = edge.composed.prefix,
+                  .record_count = edge.count,
+                  .fast_records = edge.fast,
+                  .expansion_range = edge.expansion_range,
+                  .prepared = edge.prepared,
+                  .prepared_use = edge.prepared_use};
+    status = edge.usable ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+    for (size_t k = 0; k < edge.count && k < 2 && status == LITRYN_OK; ++k)
+    {
+        status = litryn_optimizer_score_line(b, c, &edge.facts[k], &edge.lines[k],
+                                             &edge.expansion[k], &edge.tracking[k], &next, k);
+    }
+    if (status == LITRYN_OK && !litryn_optimizer_tolerated(b, &next))
+    {
+        status = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_optimizer_admit(b, c, &next);
+    }
+    litryn_compose_prefix_destroy(edge.composed.prefix);
+    return status;
+}
+
+/* Converged at the tail's checkpoint x->converged by the kept completion of another state than
+ * the one the tail's selection crosses from (PARAGRAPH_OPTIMIZATION "Least completions"): its lines
+ * composed, one edge each, from that state to candidate `last`. */
+static litryn_result take_completion(builder *b, litryn_optimizer_resumption *x, size_t last,
+                                     size_t start, size_t segment_end)
+{
+    bool whole = false;
+    TRY(litryn_optimizer_resume_completion(x, &whole));
+    const litryn_optimizer_kept_mark *m =
+        &((const litryn_optimizer_kept_mark *)x->marks.data)[x->marks.length - 1];
+    if (!whole || x->completion >= m->state_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t previous = ((const size_t *)x->live.data)[m->state_at + x->completion];
+    const size_t *chain = x->chain.data;
+    for (size_t k = 0; k < x->chain.length; ++k)
+    {
+        const size_t ci = chain[k];
+        candidate *c = &((candidate *)b->candidates.data)[ci];
+        const size_t from = ((const state *)b->states.data)[previous].candidate;
+        if (ci > last || (from != SIZE_MAX && ci <= from))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        c->first_state = b->states.length;
+        c->state_count = 0;
+        TRY(completion_line(b, previous, ci, start, segment_end));
+        if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+        {
+            return LITRYN_OK;
+        }
+        if (c->state_count != 1)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        previous = c->first_state;
+    }
+    if (((const state *)b->states.data)[previous].candidate != last)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     return LITRYN_OK;
 }
 
@@ -4294,6 +4692,8 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
     } oracle_retired[64];
 
     size_t oracle_count = 0;
+    size_t checked = last; /* The last end a parked group composes (dead_end), once known. */
+    bool checked_known = false;
     for (size_t ci = from; ci <= last; ++ci)
     {
         size_t tail = SIZE_MAX;
@@ -4317,8 +4717,9 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
             TRY(mark_frontier(b, x, ci, reached, retired_any ? retired_start - start : SIZE_MAX));
             if (tail != SIZE_MAX && litryn_optimizer_resume_converges(b, x, ci, tail))
             {
-                ++*(x->ahead_converged ? &b->report.interactive.resume_ahead_converged
-                                       : &b->report.interactive.resume_offset_converged);
+                ++*(x->completion != SIZE_MAX ? &b->report.interactive.resume_completion_converged
+                    : x->ahead_converged      ? &b->report.interactive.resume_ahead_converged
+                                              : &b->report.interactive.resume_offset_converged);
                 /* The tail's search restarted past here, and so does this one. */
                 if (!litryn_optimizer_resume_selected(x->tail) &&
                     litryn_optimizer_resume_restarted(x->tail))
@@ -4326,7 +4727,12 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
                     *restart = true;
                     return LITRYN_OK;
                 }
-                return take_suffix(b, x, last);
+                return x->completion != SIZE_MAX ? take_completion(b, x, last, start, segment_end)
+                                                 : take_suffix(b, x, last);
+            }
+            if (tail != SIZE_MAX && x->tied)
+            {
+                ++b->report.interactive.resume_ties;
             }
         }
         candidate *c = &candidates[ci];
@@ -4341,11 +4747,31 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
         const bool retired_any_before = retired_any;
         const size_t oracle_before = oracle_count;
         b->report.interactive.width_skipped_edges += retired;
-        for (size_t gi = 0; gi < active; ++gi)
+        const bool base_end = dead_end(b, c);
+        /* Parked groups after the others (dead_start): where no other line reaches a base end,
+         * their lines there overflow and would retire them into the groups restored below, so
+         * they compose none; where one does, they retire as any group. */
+        for (size_t at = 0; at < 2 * active; ++at)
         {
+            const size_t gi = at % active;
+            if (groups[gi].parked != (at >= active))
+            {
+                continue;
+            }
             group = groups[gi];
+            if (group.parked && dead_closed(b, c))
+            {
+                continue; /* Every line here is refused. */
+            }
+            if (group.parked && base_end && !c->state_count)
+            {
+                TRY(dead_oracle(b, ci, &group));
+                b->report.interactive.dead_skipped_edges += group.folded ? 1 : group.count;
+                continue;
+            }
             bool overfull = retire && ci != last;
-            litryn_layout_unit oracle_joined = 0; /* The recorded state's midpoint estimate. */
+            litryn_u64 group_overflow = UINT64_MAX; /* The least its overfull lines have. */
+            litryn_layout_unit oracle_joined = 0;   /* The recorded state's midpoint estimate. */
             evaluated edge = {0};
             const litryn_compose_prefix *cached = NULL;
             bool have = false;
@@ -4539,6 +4965,10 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
                                                          &next, k);
                 }
                 overfull = overfull && status == LITRYN_OK && next.records[0].overflow != 0;
+                if (overfull && next.records[0].overflow < group_overflow)
+                {
+                    group_overflow = next.records[0].overflow;
+                }
                 if (overfull)
                 {
                     litryn_layout_unit estimate = 0;
@@ -4605,6 +5035,7 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
                     oracle_retired[oracle_count++].midpoint = ci;
                 }
                 groups[gi].retiring = true;
+                groups[gi].retiring_overflow = group_overflow;
             }
         }
         /* A tolerance pass refuses the overfull line that retires a group, so a midpoint no
@@ -4638,6 +5069,15 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
                 ++b->report.interactive.line_window_closed_starts;
                 continue;
             }
+            /* In a pass refusing an overfull line, a group whose midpoint no line reached stays,
+             * parked where every line from it to a later base end overflows (PARAGRAPH_OPTIMIZATION
+             * "Dead starts"). */
+            if (restored && groups[gi].retiring && !groups[gi].parked &&
+                b->pass != LITRYN_OPTIMIZER_PASS_ANY)
+            {
+                TRY(dead_start(b, c, &groups[gi], &groups[gi].parked, &groups[gi].parked_bound));
+                b->report.interactive.dead_starts += groups[gi].parked;
+            }
             if (restored || !groups[gi].retiring)
             {
                 groups[kept] = groups[gi];
@@ -4645,6 +5085,38 @@ static litryn_result search_segment(builder *b, size_t first, size_t last, size_
             }
         }
         b->fast->active.length = kept;
+        bool open = c->state_count != 0;
+        for (size_t gi = 0; !open && gi < kept; ++gi)
+        {
+            open = !groups[gi].parked;
+        }
+        if (!open && ci != last && !checked_known)
+        {
+            /* The last end the dead-start bound does not cover, that the pass admits lines to. */
+            checked_known = true;
+            for (checked = last; checked > ci && (dead_end(b, &candidates[checked]) ||
+                                                  dead_closed(b, &candidates[checked]));
+                 --checked)
+            {
+            }
+        }
+        if (!open && ci != last && checked <= ci)
+        {
+            /* No open start, no state, and every later end a base end no parked group reaches, or
+             * one the pass admits no line to:
+             * the pass ends failed here (PARAGRAPH_OPTIMIZATION "Dead starts"). */
+            for (size_t j = ci + 1; j <= last; ++j)
+            {
+                candidates[j].first_state = b->states.length;
+                candidates[j].state_count = 0;
+                for (size_t gi = 0; gi < kept; ++gi)
+                {
+                    TRY(dead_oracle(b, j, &groups[gi]));
+                }
+            }
+            ++b->report.interactive.dead_passes;
+            return LITRYN_OK;
+        }
         group = (active_group){.byte = c->line.consumed_boundary,
                                .first = c->first_state,
                                .count = c->state_count,
@@ -4860,8 +5332,12 @@ static litryn_result resumed_search(builder *b, size_t first, size_t last, size_
     litryn_vector_clear(layout);
     for (size_t i = b->reverse.length; i > 0; --i)
     {
-        const size_t n = ((const size_t *)b->reverse.data)[i - 1];
-        TRY(litryn_vector_append(cold, &((const state *)b->states.data)[n], 1));
+        const state s = ((const state *)b->states.data)[((const size_t *)b->reverse.data)[i - 1]];
+        if (s.taken)
+        {
+            TRY(taken_states(b, &s, cold));
+        }
+        TRY(litryn_vector_append(cold, &s, 1));
     }
     const litryn_optimizer_resume *resumed = x->kept;
     for (size_t i = 0; i < litryn_optimizer_resume_checkpoints(resumed); ++i)

@@ -1,8 +1,8 @@
 // Find and Replace on the page (EDITOR_APP "Find"): with the page holding the keyboard,
-// Ctrl+F opens the page's find bar; the matches the page's text holds are counted and highlighted
-// there (not the one in a style's name), Enter and Shift+Enter select them on the page, Replace
-// writes the selected one and Replace All every one the page shows, each one Undo step, and
-// Escape closes the bar, its highlights leaving the page. Add Paginate from the Page menu writes a
+// Ctrl+F opens the page's find bar; the matches the text holds are counted and highlighted there
+// (not the one in a style's name), Enter and Shift+Enter select them on the page, one in overset
+// text in Source, the count saying so, Replace writes the selected one and Replace All every one
+// counted, each one Undo step, and Escape closes the bar, its highlights leaving the page. Add Paginate from the Page menu writes a
 // paginate of the page's size after the file's last declaration, one Undo step, leaving out what
 // the document's own page size gives it.
 // argv: worker, browser, route (native or wasm).
@@ -32,7 +32,8 @@ const app =
               ),
           });
 // "harbour" five times in the source: once a style's name, once the document naming it, and three
-// times in the text, the page's three matches.
+// times in the text, the page's three matches. "tide" once, at the end of a story its small frame
+// leaves overset.
 const source = String.raw`\style(harbour,font-family:"Tinos",font-size:12pt,language:"en-us")
 \document(style:harbour,width:5in,height:8in)
 \paginate(text,width:5in,height:7in,margin:(top:0.5in,bottom:0.5in)){
@@ -40,6 +41,8 @@ The harbour wall stands.
 
 A harbour light. Old Harbour.
 }
+\page(small,width:3in,height:3in){\frame(f,x:0.5in,y:0.5in,width:2in,height:0.5in)}
+\story(s,through:[f]){${'word '.repeat(200)}tide.}
 `;
 let stage = 'start';
 try {
@@ -155,7 +158,7 @@ try {
         await until((s) => s.projection === original && s.preview === 'current');
         console.log(`PASS ${stage}`);
 
-        stage = 'Replace All writes every match the page shows, one Undo step';
+        stage = 'Replace All writes every match counted, one Undo step';
         await counted('3 matches');
         await click(`${hook('page-find.panel')} ${hook('search.replace-all')}`);
         await until(
@@ -168,6 +171,24 @@ try {
         await counted('No matches');
         await click(hook('edit.undo'));
         await until((s) => s.projection === original && s.preview === 'current');
+        await counted('3 matches');
+        console.log(`PASS ${stage}`);
+
+        stage = 'a match in overset text is counted and selected in Source, the count saying so';
+        const field = `${bar}.querySelector(${jsHook('search.text')})`;
+        await b.evaluate(`${field}.focus(),${field}.select()`);
+        await b.type('tide');
+        await counted('1 match');
+        await b.key('Enter');
+        await counted('1 of 1, in overset text');
+        await b.wait(() =>
+            b.evaluate(
+                `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,s=v.state.selection.main;return v.state.sliceDoc(s.from,s.to)==='tide'})()`,
+            ),
+        );
+        check(await b.evaluate(`document.activeElement===${field}`), 'the field keeps the keys');
+        await b.evaluate(`${field}.select()`);
+        await b.type('harbour');
         await counted('3 matches');
         console.log(`PASS ${stage}`);
 

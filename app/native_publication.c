@@ -2323,9 +2323,14 @@ litryn_result litryn_native_publication_create(litryn_allocator a,
     {
         return LITRYN_ERROR_LIMIT;
     }
-    /* A publication of more stories than one holds no set: each stops past the prefix too. */
-    const bool prefixed = q->exact_set && graph.story_count != 1 && q->exact_pages &&
-                          q->exact_prefix > q->exact_pages;
+    /* A publication of more stories than one holds no set: each stops past the prefix too, and
+     * past the pages a request asks for, so an asked page is exact (with every page before it). */
+    const bool several = q->exact_set && graph.story_count != 1 && q->exact_pages;
+    size_t stop = several && q->exact_prefix > q->exact_pages ? q->exact_prefix : q->exact_pages;
+    if (several && q->asked_from < q->asked_end && q->asked_end > stop)
+    {
+        stop = q->asked_end;
+    }
     litryn_native_publication *p = NULL;
     TRY(litryn_allocate(a, sizeof(*p), _Alignof(litryn_native_publication), (void **)&p));
     *p = (litryn_native_publication){.caller = a,
@@ -2337,7 +2342,7 @@ litryn_result litryn_native_publication_create(litryn_allocator a,
                                      .peak = sizeof(*p),
                                      .cap = q->storage_bytes,
                                      .semantics = litryn_document_semantics_retain(q->semantics),
-                                     .stop = prefixed ? q->exact_prefix : q->exact_pages};
+                                     .stop = stop};
     litryn_held_text_init(&p->names, p->allocator);
     litryn_result r = produce(p, q, &graph, report);
     continuations_settle(q->reference_search ? NULL : q->stories);

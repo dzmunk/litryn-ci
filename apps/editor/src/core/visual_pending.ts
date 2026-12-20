@@ -58,13 +58,19 @@ function dispatch(v: VisualInput) {
 }
 
 /** Takes a caret key or a deletion whose place may stand on a page still pending (`kind` 'move',
- * 'action' or 'word'): it is made once every page is exact, what is typed after it following. */
-export function awaitPages(v: VisualInput, kind: PendingKind, value: unknown) {
+ * 'action' or 'word', `ask` the page a deletion reaches): it is made once that page is exact,
+ * what is typed after it following. */
+export function awaitPages(v: VisualInput, kind: PendingKind, value: unknown, ask?: number) {
     const { state, deps } = v;
     const intention =
         kind === 'move'
             ? { text: '', action: 0, move: value as CaretMove }
-            : { text: '', action: value as number, ...(kind === 'word' ? { word: true } : {}) };
+            : {
+                  text: '',
+                  action: value as number,
+                  ...(kind === 'word' ? { word: true } : {}),
+                  ...(Number.isSafeInteger(ask) ? { ask } : {}),
+              };
     if (!state.continuation.open && !beginHere(v)) return deps.message(say('input.move-again'));
     void afterCompletion(v, intention);
 }

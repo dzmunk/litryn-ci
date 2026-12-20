@@ -118,6 +118,47 @@ async function transferAndStage(p: Publication, attempt: Attempt, stagedNow: (s:
     return staged;
 }
 
+/** The session's current publication painted in a new frame's shell by its installer, as one is
+ * installed in place (OUTPUT "Browser and live lifecycle"), from its sections where it has them,
+ * against the base the page holds. The base it leaves for the next update; undefined when there
+ * was nothing to paint. */
+export async function paintFrame(p: Publication, win: Window, url: string) {
+    const { state, deps } = p;
+    const current = deps.session.current();
+    const installer = win.litrynPreviewInstallation;
+    const expected = current?.artifact;
+    if (!current || !expected || !installer) return undefined;
+    const association = {
+        document: current.document,
+        revision: current.revision,
+        publication: expected.publication,
+        generation: expected.generation,
+    };
+    const sectioned = expected.sections === true;
+    const base =
+        state.installedBase?.document === association.document ? state.installedBase : undefined;
+    const html = await loadPublication(
+        sectioned ? url.replace(/index\.html$/, 'update.bin') : url,
+        association,
+        new AbortController().signal,
+        reach,
+        undefined,
+        sectioned,
+        base,
+    );
+    const staged = await installer.stage(html, url, association);
+    if (!staged) return undefined;
+    staged.commit();
+    return typeof html === 'string'
+        ? null
+        : {
+              document: association.document,
+              publication: association.publication,
+              sections: html.sections,
+              units: html.units,
+          };
+}
+
 /** `fetch`, its failure to get any answer a lost connection rather than the editor's fault. */
 async function reach(...args: Parameters<typeof fetch>) {
     try {

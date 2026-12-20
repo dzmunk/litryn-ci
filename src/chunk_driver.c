@@ -1,4 +1,5 @@
 #include "chunk_driver.h"
+#include "chunk_key_index.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -14,6 +15,10 @@ _Static_assert(LITRYN_DRIVER_SPACES == LITRYN_BLOCK_METRICS,
         if (status_ != LITRYN_OK) \
             return status_; \
     } while (0)
+
+/* Order labels lie in (0, LABEL_END); a build made whole spaces its chunks' LABEL_SPACING apart. */
+#define LABEL_END ((litryn_u64)1 << 62)
+#define LABEL_SPACING ((litryn_u64)1 << 32)
 
 /* Every record the driver lays out starts at an address aligned for any type. */
 #define ALIGN _Alignof(max_align_t)
@@ -50,30 +55,17 @@ typedef struct entry
 {
     size_t count[LITRYN_DRIVER_SPACES];
     litryn_u64 identity;
+    litryn_u64 label; /* Its order label: labels increase with the chunks' positions. */
     const extra *extra;
 } entry;
-
-/* A node or a name, and a chunk made from or reading it. */
-typedef struct key
-{
-    litryn_u64 key;
-    size_t chunk;
-} key;
-
-/* A sequence's index: its identities' keys, then its reads', each sorted. Shared by the sequences
- * walked from one another while every chunk is made from and reads what it was. */
-typedef struct keys
-{
-    litryn_allocator allocator;
-    size_t references, bytes, identities, reads;
-} keys;
 
 struct litryn_driver_sequence
 {
     litryn_allocator allocator;
     size_t references, allocation, prefix_size, extra_bytes;
     litryn_blocks chunks;
-    const keys *index;
+    /* The index: identities' keys, reads' names (chunk_key_index.h); NULL for none. */
+    const litryn_key_node *ids, *names;
     const unsigned char *prefix; /* Handed into the first chunk; NULL for zero prefix_size. */
     const litryn_driver_records *records;
     const litryn_u64 *gone; /* The last sequence's ids it holds no more (the report's `gone`). */
@@ -89,7 +81,7 @@ typedef struct pending
     litryn_u64 identity;
     size_t first_identity, identity_count, first_read, read_count;
     const void *record;
-    litryn_u64 id;
+    litryn_u64 id, label;
     bool backdated;
 } pending;
 
@@ -113,16 +105,10 @@ static const unsigned char *extra_values(const extra *x)
     return (const unsigned char *)(const void *)(extra_reads(x) + x->read_count);
 }
 
-static const key *keys_data(const keys *k)
-{
-    return (const key *)(const void *)((const unsigned char *)(const void *)k +
-                                       rounded(sizeof(keys)));
-}
-
 static litryn_block_metric measure(const void *at)
 {
     const entry *e = at;
-    litryn_block_metric m = {.minimum = SIZE_MAX};
+    litryn_block_metric m = {.minimum = e->label};
     memcpy(m.sum, e->count, sizeof(m.sum));
     return m;
 }
@@ -155,15 +141,6 @@ static void let_go_entry(void *at)
         {
             litryn_deallocate(b->allocator, b, b->bytes, ALIGN);
         }
-    }
-}
-
-static void keys_drop(const keys *k)
-{
-    keys *q = (keys *)(void *)k;
-    if (q && --q->references == 0)
-    {
-        litryn_deallocate(q->allocator, q, q->bytes, ALIGN);
     }
 }
 
@@ -266,9 +243,16 @@ litryn_result litryn_driver_build_chunk(litryn_driver_build *b, litryn_u64 ident
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    /* Labelled in order; a walk labels its made chunks again between their neighbours'. */
+    const litryn_u64 at = (litryn_u64)build_count(b) + 1;
+    if (at >= LABEL_END / LABEL_SPACING)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
     pending c = {.identity = identity,
                  .first_identity = b->identities.length,
-                 .first_read = b->reads.length};
+                 .first_read = b->reads.length,
+                 .label = at * LABEL_SPACING};
     memcpy(c.count, count, sizeof(c.count));
     TRY(litryn_vector_reserve(&b->prefixes, b->prefixes.length + b->prefix_size));
     TRY(litryn_vector_append(&b->chunks, &c, 1));
@@ -407,7 +391,7 @@ static litryn_result flush(litryn_driver_build *b)
     litryn_result s = LITRYN_OK;
     for (size_t i = 0; s == LITRYN_OK && i < n; ++i)
     {
-        entry e = {.identity = p[i].identity};
+        entry e = {.identity = p[i].identity, .label = p[i].label};
         memcpy(e.count, p[i].count, sizeof(e.count));
         const size_t size = extra_size(b, &p[i]);
         if (size)
@@ -469,67 +453,150 @@ static litryn_result flush(litryn_driver_build *b)
     return s;
 }
 
-static int by_key(const void *a, const void *b)
+/* A chunk's keys, each with `label`, as ops on the index: its identities on `ids`, its reads'
+ * names on `names`. */
+static litryn_result chunk_ops(const entry *e, litryn_u64 label, bool insert, litryn_vector *ids,
+                               litryn_vector *names)
 {
-    const key *x = a;
-    const key *y = b;
-    return x->key != y->key ? (x->key > y->key) - (x->key < y->key)
-                            : (x->chunk > y->chunk) - (x->chunk < y->chunk);
+    const litryn_key_op own = {.pair = {.key = e->identity, .label = label}, .insert = insert};
+    TRY(litryn_vector_append(ids, &own, 1));
+    const extra *x = e->extra;
+    for (size_t f = 0; x && f < x->identity_count; ++f)
+    {
+        const litryn_key_op o = {.pair = {.key = extra_identities(x)[f], .label = label},
+                                 .insert = insert};
+        TRY(litryn_vector_append(ids, &o, 1));
+    }
+    for (size_t f = 0; x && f < x->read_count; ++f)
+    {
+        const litryn_key_op o = {.pair = {.key = extra_reads(x)[f].name, .label = label},
+                                 .insert = insert};
+        TRY(litryn_vector_append(names, &o, 1));
+    }
+    return LITRYN_OK;
 }
 
-/* The index of a sequence's chunks: every identity and every read's name with its chunk. */
-static litryn_result make_keys(litryn_allocator allocator, const litryn_blocks *chunks,
-                               const keys **out)
+/* Ops in the index's order, each once: a chunk naming a key twice holds it once. */
+static void sort_ops(litryn_vector *ops)
 {
-    size_t identities = 0;
-    size_t reads = 0;
-    litryn_blocks_cursor c;
-    TRY(litryn_blocks_cursor_begin(chunks, 0, &c));
-    for (const entry *e = litryn_blocks_cursor_get(&c); e;
-         e = litryn_blocks_cursor_next(&c) ? litryn_blocks_cursor_get(&c) : NULL)
+    litryn_key_op *o = ops->data;
+    if (ops->length > 1)
     {
-        identities += 1 + (e->extra ? e->extra->identity_count : 0);
-        reads += e->extra ? e->extra->read_count : 0;
+        qsort(o, ops->length, sizeof(*o), litryn_key_op_order);
     }
-    if (identities > SIZE_MAX / 2 / sizeof(key) || reads > SIZE_MAX / 2 / sizeof(key) - identities)
+    size_t kept = 0;
+    for (size_t i = 0; i < ops->length; ++i)
     {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const size_t bytes = rounded(sizeof(keys)) + (identities + reads) * sizeof(key);
-    keys *k = NULL;
-    TRY(litryn_allocate(allocator, bytes, ALIGN, (void **)&k));
-    *k = (keys){.allocator = allocator,
-                .references = 1,
-                .bytes = bytes,
-                .identities = identities,
-                .reads = reads};
-    key *data = (key *)(void *)keys_data(k);
-    size_t i = 0;
-    size_t r = identities;
-    TRY(litryn_blocks_cursor_begin(chunks, 0, &c)); /* Cannot fail: it did above. */
-    for (const entry *e = litryn_blocks_cursor_get(&c); e;
-         e = litryn_blocks_cursor_next(&c) ? litryn_blocks_cursor_get(&c) : NULL)
-    {
-        const size_t chunk = c.index;
-        data[i++] = (key){.key = e->identity, .chunk = chunk};
-        if (e->extra)
+        if (!kept || litryn_key_op_order(&o[kept - 1], &o[i]))
         {
-            const litryn_u64 *further = extra_identities(e->extra);
-            for (size_t f = 0; f < e->extra->identity_count; ++f)
-            {
-                data[i++] = (key){.key = further[f], .chunk = chunk};
-            }
-            const litryn_driver_read *x = extra_reads(e->extra);
-            for (size_t f = 0; f < e->extra->read_count; ++f)
-            {
-                data[r++] = (key){.key = x[f].name, .chunk = chunk};
-            }
+            o[kept++] = o[i];
         }
     }
-    qsort(data, identities, sizeof(key), by_key);
-    qsort(data + identities, reads, sizeof(key), by_key);
-    *out = k;
+    ops->length = kept;
+}
+
+/* The flat index of the chunks, as insertions in order: every key of each with its label. Refused
+ * unless the labels increase with the chunks, each in (0, LABEL_END). */
+static litryn_result flat_keys(const litryn_blocks *chunks, litryn_vector *ids,
+                               litryn_vector *names)
+{
+    litryn_blocks_cursor c;
+    TRY(litryn_blocks_cursor_begin(chunks, 0, &c));
+    litryn_u64 last = 0;
+    for (const entry *e = litryn_blocks_cursor_get(&c); e;
+         e = litryn_blocks_cursor_next(&c) ? litryn_blocks_cursor_get(&c) : NULL)
+    {
+        if (e->label <= last || e->label >= LABEL_END)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        last = e->label;
+        TRY(chunk_ops(e, e->label, true, ids, names));
+    }
+    sort_ops(ids);
+    sort_ops(names);
     return LITRYN_OK;
+}
+
+static litryn_u64 label_of(const litryn_blocks *chunks, size_t chunk)
+{
+    return ((const entry *)litryn_blocks_get(chunks, chunk))->label;
+}
+
+/* The first chunk whose label is `label` or more; the count of chunks for none. */
+static size_t label_at_least(const litryn_blocks *chunks, litryn_u64 label)
+{
+    const size_t before =
+        label ? litryn_blocks_find_previous_minimum(chunks, chunks->count, label) : SIZE_MAX;
+    return before == SIZE_MAX ? 0 : before + 1;
+}
+
+/* The chunk of the sequence labelled `label`, which its index names: found by the labels' fold in
+ * time logarithmic in the chunks. */
+static size_t labelled(const litryn_driver_sequence *s, litryn_u64 label)
+{
+    return litryn_blocks_find_previous_minimum(&s->chunks, s->chunks.count, label + 1);
+}
+
+/* Order maintenance (Bender, Cole, Demaine, Farach-Colton and Zito, "Two simplified algorithms
+ * for maintaining order in a list", 2002). Made chunks that found no label free between their
+ * neighbours' hold their left neighbour's label (0 when first): chunk `at` is the first. The
+ * smallest aligned range of 2^i labels about that label holding at most (4/3)^i chunks, they
+ * included (density at most T^-i with T = 3/2), is labelled again evenly; the whole universe
+ * when none does. Each chunk made is so charged at most 2 / (T - 1) = 4 relabellings at each of
+ * the 62 levels, at most 248 amortized, while the chunks number at most (4/3)^62 (about 5.5e7).
+ * Chunks made at one place again and again (Enter held) relabel on about one walk in ten, about
+ * seven chunks for each made: a gap shrinks by a third at most per walk. *out: `chunks` with the
+ * range's chunks as new entries, every other shared; the old entries stay as they are for the
+ * sequences holding them. The range in [*first, *end). */
+static litryn_result relabel(const litryn_blocks *chunks, size_t at, litryn_blocks *out,
+                             size_t *first, size_t *end)
+{
+    const litryn_u64 x = label_of(chunks, at);
+    litryn_u64 base = 0;
+    litryn_u64 width = LABEL_END;
+    *first = 0;
+    *end = chunks->count;
+    litryn_u64 limit = (litryn_u64)1 << 16; /* (4/3)^i, with 16 bits of fraction. */
+    for (unsigned i = 1; i < 62; ++i)
+    {
+        limit = limit * 4 / 3;
+        const litryn_u64 w = (litryn_u64)1 << i;
+        const litryn_u64 low = x & ~(w - 1);
+        const size_t f = label_at_least(chunks, low);
+        const size_t t = label_at_least(chunks, low + w);
+        if ((litryn_u64)(t - f) <= limit >> 16 && (litryn_u64)(t - f) < w)
+        {
+            base = low;
+            width = w;
+            *first = f;
+            *end = t;
+            break;
+        }
+    }
+    const size_t n = *end - *first;
+    const litryn_u64 step = width / ((litryn_u64)n + 1);
+    TRY(litryn_blocks_init_held(out, chunks->allocator, sizeof(entry), measure, hold_entry,
+                                let_go_entry));
+    litryn_result s = *first ? litryn_blocks_share(out, chunks, 0, *first) : LITRYN_OK;
+    litryn_blocks_cursor c;
+    s = s == LITRYN_OK && n ? litryn_blocks_cursor_begin(chunks, *first, &c) : s;
+    for (size_t j = 0; s == LITRYN_OK && j < n; ++j)
+    {
+        entry e = *(const entry *)litryn_blocks_cursor_get(&c);
+        e.label = base + (j + 1) * step;
+        s = litryn_blocks_append(out, &e);
+        (void)litryn_blocks_cursor_next(&c);
+    }
+    s = s == LITRYN_OK && *end < chunks->count
+            ? litryn_blocks_share(out, chunks, *end, chunks->count - *end)
+            : s;
+    s = s == LITRYN_OK ? litryn_blocks_finish(out) : s;
+    if (s != LITRYN_OK)
+    {
+        litryn_blocks_destroy(out);
+    }
+    return s;
 }
 
 /* Last chunks [at, end) replaced by the new sequence's [made_at, made_at + made), made from or
@@ -539,204 +606,188 @@ typedef struct splice
     size_t at, end, made_at, made;
 } splice;
 
-/* How a walk's index is made: the last one's held again (`shared`); or moved from `last` through
- * the splices, ascending; or, with neither, made from the chunks. `scratch` holds the made keys
- * while they are merged. `gone`: the last sequence's ids the new one holds no more. */
+/* How a walk's index is made: the last one's held again (`shared`); or the last one's with the
+ * splices' keys and the relabelled chunks' moved; or, with no `last`, made from the chunks.
+ * `crowded`: the first chunks of made runs given no free label (relabel), ascending. `gone`: the
+ * last sequence's ids the new one holds no more. `relabelled`: the chunks labelled again. */
 typedef struct index_from
 {
-    const keys *shared, *last;
+    const litryn_driver_sequence *last;
+    bool shared;
     const splice *splices;
     size_t count;
+    const size_t *crowded;
+    size_t crowded_count;
     litryn_allocator scratch;
     const litryn_u64 *gone;
     size_t gone_count;
+    size_t relabelled;
 } index_from;
 
-/* Where last chunk `chunk` stands now: SIZE_MAX inside a splice, else moved by those before it. */
-static size_t moved_chunk(const splice *sp, size_t count, size_t chunk)
+static int by_first(const void *a, const void *b)
 {
-    size_t lo = 0;
-    size_t hi = count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (sp[mid].end <= chunk)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    /* Splices [0, lo) end at or before it; splice lo, if any, ends after it. */
-    if (lo < count && sp[lo].at <= chunk)
-    {
-        return SIZE_MAX;
-    }
-    if (!lo)
-    {
-        return chunk;
-    }
-    /* Modular: exact either way. */
-    return chunk - sp[lo - 1].end + sp[lo - 1].made_at + sp[lo - 1].made;
+    const size_t *x = a;
+    const size_t *y = b;
+    return (x[0] > y[0]) - (x[0] < y[0]);
 }
 
-/* The made chunks' keys, identities in [0, *identities), reads after them, each part sorted. */
-static litryn_result made_keys(const index_from *from, const litryn_blocks *chunks,
-                               litryn_vector *out, size_t *identities)
+/* The relabelled chunks [first, end) of `chunks`, but for the splices' made ones, moved in the
+ * index: their keys with the labels `was` gave them out, with their new ones in. */
+static litryn_result moved_chunks(const index_from *from, const litryn_blocks *was,
+                                  const litryn_blocks *chunks, size_t first, size_t end,
+                                  litryn_vector *ids, litryn_vector *names)
 {
-    for (int part = 0; part < 2; ++part)
+    size_t p = 0;
+    for (size_t j = first; j < end; ++j)
     {
-        const size_t first = out->length;
-        for (size_t p = 0; p < from->count; ++p)
+        while (p < from->count && from->splices[p].made_at + from->splices[p].made <= j)
         {
-            for (size_t c = 0; c < from->splices[p].made; ++c)
-            {
-                const size_t chunk = from->splices[p].made_at + c;
-                const entry *e = litryn_blocks_get(chunks, chunk);
-                const extra *x = e->extra;
-                if (!part)
-                {
-                    const key own = {.key = e->identity, .chunk = chunk};
-                    TRY(litryn_vector_append(out, &own, 1));
-                }
-                const size_t n = !x ? 0 : !part ? x->identity_count : x->read_count;
-                for (size_t f = 0; f < n; ++f)
-                {
-                    const key k = {.key = !part ? extra_identities(x)[f] : extra_reads(x)[f].name,
-                                   .chunk = chunk};
-                    TRY(litryn_vector_append(out, &k, 1));
-                }
-            }
+            ++p;
         }
-        if (out->length - first > 1)
+        if (p < from->count && from->splices[p].made_at <= j)
         {
-            qsort((key *)out->data + first, out->length - first, sizeof(key), by_key);
+            continue; /* Made: its keys go in with the splice's. */
         }
-        if (!part)
-        {
-            *identities = out->length;
-        }
+        const entry *old = litryn_blocks_get(was, j);
+        const entry *now = litryn_blocks_get(chunks, j);
+        TRY(chunk_ops(old, old->label, false, ids, names));
+        TRY(chunk_ops(now, now->label, true, ids, names));
     }
     return LITRYN_OK;
 }
 
-/* One part of the moved index: the last keys not of a splice, their chunks moved, merged in order
- * with the made ones. */
-static size_t merge_keys(const index_from *from, const key *last, size_t last_count,
-                         const key *made, size_t made_count, key *out)
+/* The ops moving the last index to the build's chunks: the crowded runs given labels first. */
+static litryn_result moved_ops(litryn_driver_build *b, index_from *from, litryn_vector *ids,
+                               litryn_vector *names)
 {
-    size_t i = 0;
-    size_t j = 0;
-    size_t n = 0;
-    while (i < last_count || j < made_count)
+    litryn_vector ranges;
+    TRY(litryn_vector_init(&ranges, from->scratch, 2 * sizeof(size_t), _Alignof(size_t)));
+    litryn_blocks was = b->placed;
+    bool moved = false;
+    litryn_result s = LITRYN_OK;
+    for (size_t k = 0; s == LITRYN_OK && k < from->crowded_count; ++k)
     {
-        key k = {0};
-        if (i < last_count)
+        const size_t at = from->crowded[k];
+        if (label_of(&b->placed, at) > (at ? label_of(&b->placed, at - 1) : 0))
         {
-            k = (key){.key = last[i].key,
-                      .chunk = moved_chunk(from->splices, from->count, last[i].chunk)};
-            if (k.chunk == SIZE_MAX)
+            continue; /* Given room by a range relabelled before. */
+        }
+        litryn_blocks now;
+        size_t range[2];
+        s = relabel(&b->placed, at, &now, &range[0], &range[1]);
+        if (s == LITRYN_OK)
+        {
+            if (moved)
             {
-                ++i;
-                continue;
+                litryn_blocks_destroy(&b->placed);
             }
+            b->placed = now;
+            moved = true;
+            s = litryn_vector_append(&ranges, range, 1);
         }
-        if (i < last_count && (j == made_count || by_key(&k, &made[j]) <= 0))
-        {
-            ++i;
-        }
-        else
-        {
-            k = made[j++];
-        }
-        out[n++] = k;
     }
-    return n;
+    for (size_t p = 0; s == LITRYN_OK && p < from->count; ++p)
+    {
+        const splice *sp = &from->splices[p];
+        for (size_t j = sp->at; s == LITRYN_OK && j < sp->end; ++j)
+        {
+            const entry *e = litryn_blocks_get(&from->last->chunks, j);
+            s = chunk_ops(e, e->label, false, ids, names);
+        }
+        for (size_t j = sp->made_at; s == LITRYN_OK && j < sp->made_at + sp->made; ++j)
+        {
+            const entry *e = litryn_blocks_get(&b->placed, j);
+            s = chunk_ops(e, e->label, true, ids, names);
+        }
+    }
+    /* The ranges relabelled, each chunk once. */
+    size_t *r = ranges.data;
+    if (s == LITRYN_OK && ranges.length > 1)
+    {
+        qsort(r, ranges.length, 2 * sizeof(size_t), by_first);
+    }
+    size_t done = 0;
+    for (size_t k = 0; s == LITRYN_OK && k < ranges.length; ++k)
+    {
+        const size_t first = r[2 * k] > done ? r[2 * k] : done;
+        if (first < r[2 * k + 1])
+        {
+            s = moved_chunks(from, &was, &b->placed, first, r[2 * k + 1], ids, names);
+            from->relabelled += r[2 * k + 1] - first;
+            done = r[2 * k + 1];
+        }
+    }
+    if (moved)
+    {
+        litryn_blocks_destroy(&was);
+    }
+    litryn_vector_destroy(&ranges);
+    if (s == LITRYN_OK)
+    {
+        sort_ops(ids);
+        sort_ops(names);
+    }
+    return s;
 }
 
-/* The last index moved through the splices: the work follows its keys, not the chunks. */
-static litryn_result moved_keys(litryn_allocator allocator, const index_from *from,
-                                const litryn_blocks *chunks, const keys **out)
+/* The build's index, as `from` says (NULL: made from its chunks). */
+static litryn_result make_index(litryn_driver_build *b, index_from *from,
+                                const litryn_key_node **ids, const litryn_key_node **names)
 {
-    litryn_vector made;
-    TRY(litryn_vector_init(&made, from->scratch, sizeof(key), _Alignof(key)));
-    size_t made_identities = 0;
-    litryn_result s = made_keys(from, chunks, &made, &made_identities);
-    const keys *l = from->last;
-    const key *old = keys_data(l);
-    /* At most the last keys and the made ones: the replaced chunks' leave. */
-    size_t room = l->identities + l->reads;
-    keys *k = NULL;
-    if (s == LITRYN_OK && (room > SIZE_MAX / 2 / sizeof(key) - made.length))
+    *ids = NULL;
+    *names = NULL;
+    if (from && from->shared)
     {
-        s = LITRYN_ERROR_OVERFLOW;
+        litryn_key_tree_hold(*ids = from->last->ids);
+        litryn_key_tree_hold(*names = from->last->names);
+        return LITRYN_OK;
     }
-    room += made.length;
-    const size_t bytes = rounded(sizeof(keys)) + room * sizeof(key);
-    if (s == LITRYN_OK)
+    const litryn_allocator scratch = from ? from->scratch : b->allocator;
+    litryn_vector id_ops;
+    litryn_vector name_ops;
+    TRY(litryn_vector_init(&id_ops, scratch, sizeof(litryn_key_op), _Alignof(litryn_key_op)));
+    TRY(litryn_vector_init(&name_ops, scratch, sizeof(litryn_key_op), _Alignof(litryn_key_op)));
+    litryn_result s =
+        from ? moved_ops(b, from, &id_ops, &name_ops) : flat_keys(&b->placed, &id_ops, &name_ops);
+    const litryn_key_node *last_ids = from ? from->last->ids : NULL;
+    const litryn_key_node *last_names = from ? from->last->names : NULL;
+    s = s == LITRYN_OK ? litryn_key_tree_apply(b->allocator, scratch, last_ids, id_ops.data,
+                                               id_ops.length, ids)
+                       : s;
+    s = s == LITRYN_OK ? litryn_key_tree_apply(b->allocator, scratch, last_names, name_ops.data,
+                                               name_ops.length, names)
+                       : s;
+    if (s != LITRYN_OK)
     {
-        s = litryn_allocate(allocator, bytes, ALIGN, (void **)&k);
+        litryn_key_tree_drop(b->allocator, *ids);
+        *ids = NULL;
     }
-    if (s == LITRYN_OK)
-    {
-        key *data = (key *)(void *)keys_data(k);
-        /* Splices that made no chunk leave `made` without an array. */
-        const key *m = made.data;
-        const size_t identities = merge_keys(from, old, l->identities, m, made_identities, data);
-        const size_t reads =
-            merge_keys(from, old + l->identities, l->reads, m ? m + made_identities : NULL,
-                       made.length - made_identities, data + identities);
-        *k = (keys){.allocator = allocator,
-                    .references = 1,
-                    .bytes = bytes,
-                    .identities = identities,
-                    .reads = reads};
-        *out = k;
-    }
-    litryn_vector_destroy(&made);
+    litryn_vector_destroy(&id_ops);
+    litryn_vector_destroy(&name_ops);
     return s;
 }
 
 /* The build committed, its index as `from` says. */
-static litryn_result commit(litryn_driver_build *b, const index_from *from,
-                            litryn_driver_sequence **out)
+static litryn_result commit(litryn_driver_build *b, index_from *from, litryn_driver_sequence **out)
 {
     litryn_result s = flush(b);
     s = s == LITRYN_OK ? litryn_blocks_finish(&b->placed) : s;
-    const keys *k = from ? from->shared : NULL;
-    if (s == LITRYN_OK && k)
-    {
-        ++((keys *)(void *)k)->references;
-    }
-    else if (s == LITRYN_OK && from && from->last)
-    {
-        s = moved_keys(b->allocator, from, &b->placed, &k);
-    }
-    else if (s == LITRYN_OK)
-    {
-        s = make_keys(b->allocator, &b->placed, &k);
-    }
+    const litryn_key_node *id_tree = NULL;
+    const litryn_key_node *name_tree = NULL;
+    s = s == LITRYN_OK ? make_index(b, from, &id_tree, &name_tree) : s;
     const size_t gone = from ? from->gone_count : 0;
     if (s == LITRYN_OK && gone > (SIZE_MAX / 4 - b->prefix_size) / sizeof(litryn_u64))
     {
-        keys_drop(k);
         s = LITRYN_ERROR_OVERFLOW;
     }
     const size_t allocation = rounded(rounded(sizeof(litryn_driver_sequence)) + b->prefix_size) +
                               gone * sizeof(litryn_u64);
     litryn_driver_sequence *q = NULL;
-    if (s == LITRYN_OK)
-    {
-        s = litryn_allocate(b->allocator, allocation, ALIGN, (void **)&q);
-        if (s != LITRYN_OK)
-        {
-            keys_drop(k);
-        }
-    }
+    s = s == LITRYN_OK ? litryn_allocate(b->allocator, allocation, ALIGN, (void **)&q) : s;
     if (s != LITRYN_OK)
     {
+        litryn_key_tree_drop(b->allocator, id_tree);
+        litryn_key_tree_drop(b->allocator, name_tree);
         litryn_driver_build_destroy(b);
         return s;
     }
@@ -758,7 +809,8 @@ static litryn_result commit(litryn_driver_build *b, const index_from *from,
                                   .prefix_size = b->prefix_size,
                                   .extra_bytes = b->extra_bytes,
                                   .chunks = b->placed,
-                                  .index = k,
+                                  .ids = id_tree,
+                                  .names = name_tree,
                                   .prefix = b->prefix_size ? prefix : NULL,
                                   .records = b->records,
                                   .gone = gone ? ids : NULL,
@@ -793,7 +845,8 @@ void litryn_driver_sequence_drop(const litryn_driver_sequence *s)
     if (q && --q->references == 0)
     {
         litryn_blocks_destroy(&q->chunks);
-        keys_drop(q->index);
+        litryn_key_tree_drop(q->allocator, q->ids);
+        litryn_key_tree_drop(q->allocator, q->names);
         litryn_deallocate(q->allocator, q, q->allocation, ALIGN);
     }
 }
@@ -865,8 +918,8 @@ size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s)
     }
     /* Each chunk's entry, with its share of a block's room, and its extra. */
     const size_t entries = s->chunks.count * sizeof(entry);
-    return s->allocation + entries + entries / 8 + s->extra_bytes +
-           (s->index ? s->index->bytes : 0);
+    return s->allocation + entries + entries / 8 + s->extra_bytes + litryn_key_tree_bytes(s->ids) +
+           litryn_key_tree_bytes(s->names);
 }
 
 litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t index,
@@ -907,6 +960,41 @@ void litryn_driver_cursor_next(litryn_driver_cursor *c)
     }
     ++c->index;
     (void)litryn_blocks_cursor_next(&c->at);
+}
+
+const void *litryn_driver_cursor_record(const litryn_driver_cursor *c)
+{
+    const entry *e = c ? litryn_blocks_cursor_get(&c->at) : NULL;
+    return e && e->extra ? e->extra->record : NULL;
+}
+
+size_t litryn_driver_cursor_records(litryn_driver_cursor *c, const void **out, size_t n)
+{
+    size_t done = 0;
+    while (c && done < n)
+    {
+        size_t k = 0;
+        const unsigned char *at = litryn_blocks_cursor_span(&c->at, &k);
+        if (!at)
+        {
+            break;
+        }
+        k = k < n - done ? k : n - done;
+        const size_t stride = c->sequence->chunks.entry_size;
+        for (size_t i = 0; i < k; ++i)
+        {
+            const entry *e = (const entry *)(const void *)(at + i * stride);
+            out[done + i] = e->extra ? e->extra->record : NULL;
+            for (size_t s = 0; s < LITRYN_DRIVER_SPACES; ++s)
+            {
+                c->base[s] += e->count[s];
+            }
+        }
+        done += k;
+        c->index += k;
+        (void)litryn_blocks_cursor_skip(&c->at, k);
+    }
+    return done;
 }
 
 /* Whether two chunks are of the same identities, counts and reads, and hand on the same prefix
@@ -967,6 +1055,47 @@ bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_
     return !litryn_driver_cursor_chunk(&y, &q);
 }
 
+/* Whether a tree holds just the pairs of the insertions `ops`, in their order. */
+static litryn_result same_pairs(const litryn_key_node *tree, const litryn_vector *ops)
+{
+    size_t count = 0;
+    TRY(litryn_key_tree_check(tree, &count));
+    if (count != ops->length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_key_op *o = ops->data;
+    litryn_key_cursor c;
+    litryn_key_cursor_seek(tree, (litryn_key_pair){0}, &c);
+    for (size_t i = 0; i < count; ++i, litryn_key_cursor_next(&c))
+    {
+        const litryn_key_pair *p = litryn_key_cursor_get(&c);
+        if (!p || p->key != o[i].pair.key || p->label != o[i].pair.label)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_driver_sequence_check(const litryn_driver_sequence *s)
+{
+    if (!s)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector ids;
+    litryn_vector names;
+    TRY(litryn_vector_init(&ids, s->allocator, sizeof(litryn_key_op), _Alignof(litryn_key_op)));
+    TRY(litryn_vector_init(&names, s->allocator, sizeof(litryn_key_op), _Alignof(litryn_key_op)));
+    litryn_result r = flat_keys(&s->chunks, &ids, &names);
+    r = r == LITRYN_OK ? same_pairs(s->ids, &ids) : r;
+    r = r == LITRYN_OK ? same_pairs(s->names, &names) : r;
+    litryn_vector_destroy(&ids);
+    litryn_vector_destroy(&names);
+    return r;
+}
+
 litryn_result litryn_driver_build_reads(litryn_driver_build *b, const litryn_driver_sequence *last,
                                         size_t chunk)
 {
@@ -1021,6 +1150,8 @@ typedef struct walk
     size_t replaced_bytes;
     size_t region, region_end;
     litryn_vector gone, candidates;
+    litryn_u64 label;      /* The label of the build's last chunk, placed or waiting; 0 for none. */
+    litryn_vector crowded; /* The first chunks of made runs given no free label (relabel). */
     litryn_driver_report *report;
     bool cold; /* Verify met a taken chunk the stage could not make alone (cold_compare). */
 } walk;
@@ -1255,6 +1386,7 @@ static litryn_result take(walk *w, size_t first, size_t end)
     {
         memcpy(w->handed, handed_into(w->last, end), w->last->prefix_size);
     }
+    w->label = end > first ? label_of(&w->last->chunks, end - 1) : w->label;
     w->report->taken += end - first;
     ++w->report->runs;
     return LITRYN_OK;
@@ -1351,6 +1483,32 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
         const entry *replaced = litryn_blocks_get(&w->last->chunks, j);
         w->replaced_bytes += replaced->extra ? replaced->extra->bytes : 0;
     }
+    /* Labels: a run made from and reading what it replaced keeps its labels, so the index holds;
+     * other made chunks are labelled evenly between their neighbours', or all with the left one's
+     * when there is no room, for the commit to relabel. */
+    pending *placed = (pending *)w->build.chunks.data + waiting;
+    if (keyed)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            placed[i].label = label_of(&w->last->chunks, at + i);
+        }
+    }
+    else if (count)
+    {
+        const litryn_u64 next =
+            end < w->last->chunks.count ? label_of(&w->last->chunks, end) : LABEL_END;
+        const litryn_u64 step = (next - w->label) / ((litryn_u64)count + 1);
+        if (!step)
+        {
+            TRY(litryn_vector_append(&w->crowded, &before, 1));
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            placed[i].label = w->label + (i + 1) * step;
+        }
+    }
+    w->label = count ? placed[count - 1].label : w->label;
     w->same = w->same && same;
     if (w->region == SIZE_MAX)
     {
@@ -1367,41 +1525,17 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
     return LITRYN_OK;
 }
 
-/* The first of a sorted run of keys equal to `k`. */
-static size_t lower(const key *data, size_t count, litryn_u64 k)
-{
-    size_t lo = 0;
-    size_t hi = count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (data[mid].key < k)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return lo;
-}
-
 size_t litryn_driver_sequence_named(const litryn_driver_sequence *s, litryn_u64 identity)
 {
-    const keys *index = s ? s->index : NULL;
-    if (!index)
+    if (!s)
     {
         return SIZE_MAX;
     }
-    const key *ids = keys_data(index);
-    size_t found = SIZE_MAX;
-    for (size_t i = lower(ids, index->identities, identity);
-         i < index->identities && ids[i].key == identity; ++i)
-    {
-        found = ids[i].chunk < found ? ids[i].chunk : found;
-    }
-    return found;
+    litryn_key_cursor c;
+    litryn_key_cursor_seek(s->ids, (litryn_key_pair){.key = identity}, &c);
+    const litryn_key_pair *p = litryn_key_cursor_get(&c);
+    /* The least label of the identity's is its first chunk. */
+    return p && p->key == identity ? labelled(s, p->label) : SIZE_MAX;
 }
 
 static int by_index(const void *a, const void *b)
@@ -1418,16 +1552,18 @@ litryn_result litryn_driver_sequence_readers(const litryn_driver_sequence *s, li
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const keys *index = s->index;
-    if (!index || low >= high)
+    if (low >= high)
     {
         return LITRYN_OK;
     }
-    const key *names = keys_data(index) + index->identities;
     const size_t first = chunks->length;
-    for (size_t i = lower(names, index->reads, low); i < index->reads && names[i].key < high; ++i)
+    litryn_key_cursor c;
+    litryn_key_cursor_seek(s->names, (litryn_key_pair){.key = low}, &c);
+    for (const litryn_key_pair *p = litryn_key_cursor_get(&c); p && p->key < high;
+         litryn_key_cursor_next(&c), p = litryn_key_cursor_get(&c))
     {
-        TRY(litryn_vector_append(chunks, &names[i].chunk, 1));
+        const size_t chunk = labelled(s, p->label);
+        TRY(litryn_vector_append(chunks, &chunk, 1));
     }
     size_t *found = (size_t *)chunks->data + first;
     const size_t n = chunks->length - first;
@@ -1459,60 +1595,59 @@ static int by_chunk(const void *a, const void *b)
  * before read. */
 static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, litryn_vector *out)
 {
-    const keys *index = w->last->index;
-    const key *ids = keys_data(index);
-    for (size_t c = 0; c < change->count; ++c)
+    const litryn_driver_sequence *last = w->last;
+    litryn_key_cursor c;
+    for (size_t k = 0; k < change->count; ++k)
     {
-        for (size_t i = lower(ids, index->identities, change->identities[c]);
-             i < index->identities && ids[i].key == change->identities[c]; ++i)
+        const litryn_u64 id = change->identities[k];
+        litryn_key_cursor_seek(last->ids, (litryn_key_pair){.key = id}, &c);
+        for (const litryn_key_pair *p = litryn_key_cursor_get(&c); p && p->key == id;
+             litryn_key_cursor_next(&c), p = litryn_key_cursor_get(&c))
         {
-            const dirty d = {.chunk = ids[i].chunk, .why = LITRYN_DRIVER_NAMED};
+            const dirty d = {.chunk = labelled(last, p->label), .why = LITRYN_DRIVER_NAMED};
             TRY(litryn_vector_append(out, &d, 1));
         }
     }
-    const key *names = ids + index->identities;
+    /* The names read in the changed ranges (every name with none stated), each once, ascending:
+     * a range below the names met already is read from past them. */
     const litryn_u64 *ranges = w->stage->changed;
-    size_t range = 0;
-    for (size_t i = ranges && w->stage->changed_count ? lower(names, index->reads, ranges[0])
-                    : ranges                          ? index->reads
-                                                      : 0;
-         i < index->reads;)
+    const size_t range_count = ranges ? w->stage->changed_count : 1;
+    litryn_u64 floor = 0;
+    bool done = false;
+    for (size_t r = 0; !done && r < range_count; ++r)
     {
-        if (ranges && names[i].key >= ranges[2 * range + 1])
+        const litryn_u64 low = ranges && ranges[2 * r] > floor ? ranges[2 * r] : floor;
+        litryn_key_cursor_seek(last->names, (litryn_key_pair){.key = low}, &c);
+        const litryn_key_pair *p = litryn_key_cursor_get(&c);
+        while (p && (!ranges || p->key < ranges[2 * r + 1]))
         {
-            /* Past this range: on at the next, if any. */
-            if (++range == w->stage->changed_count)
+            const litryn_u64 name = p->key;
+            const unsigned char *value = NULL;
+            size_t length = 0;
+            bool known = false;
+            TRY(w->stage->read(w->stage->user, name, &value, &length, &known));
+            for (; p && p->key == name; litryn_key_cursor_next(&c), p = litryn_key_cursor_get(&c))
             {
-                break;
+                const size_t chunk = labelled(last, p->label);
+                const entry *e = litryn_blocks_get(&last->chunks, chunk);
+                const litryn_driver_read *x = extra_reads(e->extra);
+                const unsigned char *values = extra_values(e->extra);
+                bool changed = !known;
+                for (size_t k = 0; !changed && k < e->extra->read_count; ++k)
+                {
+                    changed = x[k].name == name &&
+                              (x[k].length != length ||
+                               (length && memcmp(values + x[k].value, value, length)));
+                }
+                ++w->report->reads;
+                if (changed)
+                {
+                    const dirty d = {.chunk = chunk, .why = LITRYN_DRIVER_READ};
+                    TRY(litryn_vector_append(out, &d, 1));
+                }
             }
-            const size_t next = lower(names, index->reads, ranges[2 * range]);
-            i = next > i ? next : i;
-            continue;
-        }
-        const litryn_u64 name = names[i].key;
-        const unsigned char *value = NULL;
-        size_t length = 0;
-        bool known = false;
-        TRY(w->stage->read(w->stage->user, name, &value, &length, &known));
-        for (; i < index->reads && names[i].key == name; ++i)
-        {
-            /* Each of the chunk's reads of the name; a chunk reading it twice is met twice. */
-            const entry *e = litryn_blocks_get(&w->last->chunks, names[i].chunk);
-            const litryn_driver_read *r = extra_reads(e->extra);
-            const unsigned char *values = extra_values(e->extra);
-            bool changed = !known;
-            for (size_t k = 0; !changed && k < e->extra->read_count; ++k)
-            {
-                changed =
-                    r[k].name == name && (r[k].length != length ||
-                                          (length && memcmp(values + r[k].value, value, length)));
-            }
-            ++w->report->reads;
-            if (changed)
-            {
-                const dirty d = {.chunk = names[i].chunk, .why = LITRYN_DRIVER_READ};
-                TRY(litryn_vector_append(out, &d, 1));
-            }
+            done = name == UINT64_MAX;
+            floor = done ? name : name + 1;
         }
     }
     dirty *d = out->data;
@@ -1653,6 +1788,8 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
     s = s == LITRYN_OK
             ? litryn_vector_init(&w.candidates, allocator, sizeof(candidate), _Alignof(candidate))
             : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&w.crowded, allocator, sizeof(size_t), _Alignof(size_t))
+                       : s;
     if (s != LITRYN_OK)
     {
         return s;
@@ -1703,18 +1840,30 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
         report->index_shared = w.index_same;
         /* The extras it holds: the last one's, but the replaced ones', and its made ones'. */
         w.build.extra_bytes += last->extra_bytes - w.replaced_bytes;
-        const index_from from = {.shared = w.index_same ? last->index : NULL,
-                                 .last = last->index,
-                                 .splices = w.splices.data,
-                                 .count = w.splices.length,
-                                 .scratch = allocator,
-                                 .gone = w.gone.data,
-                                 .gone_count = w.gone.length};
+        index_from from = {.last = last,
+                           .shared = w.index_same,
+                           .splices = w.splices.data,
+                           .count = w.splices.length,
+                           .crowded = w.crowded.data,
+                           .crowded_count = w.crowded.length,
+                           .scratch = allocator,
+                           .gone = w.gone.data,
+                           .gone_count = w.gone.length};
         s = commit(&w.build, &from, out);
         if (s == LITRYN_OK)
         {
+            report->relabelled = from.relabelled;
             report->gone =
                 (litryn_driver_change){.identities = (*out)->gone, .count = (*out)->gone_count};
+        }
+    }
+    if (s == LITRYN_OK && *out && stage->verify)
+    {
+        s = litryn_driver_sequence_check(*out);
+        if (s != LITRYN_OK)
+        {
+            litryn_driver_sequence_drop(*out);
+            *out = NULL;
         }
     }
     if (s == LITRYN_OK && *out && w.cold)
@@ -1729,6 +1878,7 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
     litryn_vector_destroy(&w.splices);
     litryn_vector_destroy(&w.gone);
     litryn_vector_destroy(&w.candidates);
+    litryn_vector_destroy(&w.crowded);
     return s;
 }
 

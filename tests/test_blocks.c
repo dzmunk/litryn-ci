@@ -130,8 +130,12 @@ static bool metric_queries(void)
     for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
     {
         for (size_t unit = 0; unit <= blocks.total[metric]; ++unit)
-            CHECK(litryn_blocks_find(&blocks, metric, unit) ==
+        {
+            litryn_blocks_work work = {0};
+            CHECK(litryn_blocks_find_counted(&blocks, metric, unit, &work) ==
                   expected_find(records, COUNT, metric, unit));
+            CHECK(work.query_records_measured <= 2 * LITRYN_BLOCK_MARK_STRIDE);
+        }
     }
     for (size_t before = 0; before <= COUNT; before += 37)
     {
@@ -154,6 +158,16 @@ static bool metric_queries(void)
               work.query_records_measured != 0 && work.validation_index_nodes != 0 &&
               work.validation_descriptors == litryn_blocks_view_count(&blocks) &&
               work.validation_records == COUNT);
+    }
+    _Static_assert(sizeof(test_record) * LITRYN_BLOCK_MARK_STRIDE >=
+                       8u * LITRYN_BLOCK_METRICS * sizeof(size_t),
+                   "test records take the least mark stride");
+    for (size_t index = 0; index <= COUNT; ++index)
+    {
+        litryn_blocks_work work = {0};
+        size_t prefix[LITRYN_BLOCK_METRICS];
+        litryn_blocks_prefix_counted(&blocks, index, prefix, &work);
+        CHECK(work.query_records_measured < LITRYN_BLOCK_MARK_STRIDE);
     }
     CHECK(litryn_blocks_test_adjust_root_sum(&blocks, 0, 1) == LITRYN_OK);
     CHECK(litryn_blocks_check(&blocks) == LITRYN_ERROR_INVALID_ARGUMENT);
@@ -215,6 +229,23 @@ static bool slices_and_ownership(void)
     for (size_t index = 128; index < PART; ++index)
         expected[index] = make_record(1000 + index - 128);
     CHECK(verify_sequence(&slice, expected, PART));
+    for (size_t index = 0; index <= PART; ++index)
+    {
+        litryn_blocks_work work = {0};
+        size_t prefix[LITRYN_BLOCK_METRICS];
+        litryn_blocks_prefix_counted(&slice, index, prefix, &work);
+        CHECK(work.query_records_measured < 2 * LITRYN_BLOCK_MARK_STRIDE);
+    }
+    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        for (size_t unit = 0; unit <= slice.total[metric]; ++unit)
+        {
+            litryn_blocks_work work = {0};
+            CHECK(litryn_blocks_find_counted(&slice, metric, unit, &work) ==
+                  expected_find(expected, PART, metric, unit));
+            CHECK(work.query_records_measured <= 2 * LITRYN_BLOCK_MARK_STRIDE);
+        }
+    }
     CHECK(litryn_blocks_share(&copied, &old, 0, 0) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_blocks_init(&copied, other, sizeof(test_record), measure_record) == LITRYN_OK);
     CHECK(litryn_blocks_share(&copied, &old, 0, 100) == LITRYN_ERROR_INVALID_ARGUMENT);

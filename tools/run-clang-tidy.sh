@@ -55,7 +55,7 @@ cd "$repository"
 "$tidy" --verify-config >/dev/null
 
 if [ "$#" -eq 0 ]; then
-    set -- src/*.c
+    set -- src/*.c app/*.c
 fi
 
 exec "$tidy" -p "$build_directory" "$@"

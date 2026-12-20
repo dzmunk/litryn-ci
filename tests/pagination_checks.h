@@ -55,10 +55,64 @@ static uint64_t page_fingerprint(const litryn_pagination_view *v, const litryn_p
     return h;
 }
 
+/* Block layout's lines stacked from zero, each paragraph's outer start the outer end before it,
+ * and the stack's extent: summed here, apart from the production stack. */
+typedef struct page_stack
+{
+    size_t line_count;
+    int64_t block_extent;
+    litryn_block_layout_line *lines;
+} page_stack;
+
+static bool page_stack_of(litryn_block_layout_reader *r, page_stack *out)
+{
+    *out = (page_stack){.line_count = r->line_count};
+    CHECK(!out->line_count ||
+          litryn_allocate(litryn_allocator_system(), out->line_count * sizeof(*out->lines),
+                          _Alignof(litryn_block_layout_line), (void **)&out->lines) == LITRYN_OK);
+    int64_t cursor = 0;
+    for (size_t pi = 0; pi < r->paragraph_count; ++pi)
+    {
+        const litryn_block_layout_paragraph p = litryn_block_layout_paragraph_at(r, pi);
+        for (size_t i = 0; i < p.line_count; ++i)
+        {
+            CHECK(p.first_line + i < out->line_count);
+            litryn_block_layout_line l = litryn_block_layout_line_at(r, p.first_line + i);
+            l.block_start += cursor;
+            l.baseline += cursor;
+            l.block_end += cursor;
+            out->lines[p.first_line + i] = l;
+        }
+        cursor += p.outer_end;
+    }
+    out->block_extent = cursor;
+    return true;
+}
+
+static void page_stack_free(page_stack *s)
+{
+    litryn_deallocate(litryn_allocator_system(), s->lines, s->line_count * sizeof(*s->lines),
+                      _Alignof(litryn_block_layout_line));
+    *s = (page_stack){0};
+}
+
 /* Independent test oracle: inspect all line intervals for each nominal boundary,
  * rather than using the production monotone cursor. No production helper calls. */
-static bool page_verify(const litryn_block_layout_view *b, const litryn_pagination_view *v,
+static bool page_verify_stack(const page_stack *b, const litryn_pagination_view *v,
+                              const litryn_pagination_work *w);
+
+static bool page_verify(litryn_block_layout_reader *r, const litryn_pagination_view *v,
                         const litryn_pagination_work *w)
+{
+    page_stack b;
+    CHECK(page_stack_of(r, &b));
+    const bool ok = page_verify_stack(&b, v, w);
+    page_stack_free(&b);
+    return ok;
+}
+
+static bool page_verify_stack(const page_stack *b, const litryn_pagination_view *v,
+                              const litryn_pagination_work *w)
 {
     size_t next = 0;
     size_t blanks = 0;

@@ -1897,6 +1897,7 @@ typedef struct paragraph_source
     paragraph_base delta;
     size_t input_paragraphs; /* litryn_line_compose_piece.input_paragraphs */
     size_t record;           /* Its record's place among the chunk's. */
+    size_t end;              /* Past the last of o's paragraphs the chunk holds there. */
     paragraph_base from, to; /* Its bases and the next, as the chunk numbers them. */
 } paragraph_source;
 
@@ -1922,7 +1923,7 @@ static paragraph_source locate(const litryn_line_compose_result *o, size_t q)
     size_t hi = o->pieces.length;
     if (!hi)
     {
-        return (paragraph_source){.chunk = o, .record = q};
+        return (paragraph_source){.chunk = o, .record = q, .end = o->paragraphs.length};
     }
     while (hi - lo > 1)
     {
@@ -1939,7 +1940,8 @@ static paragraph_source locate(const litryn_line_compose_result *o, size_t q)
     return (paragraph_source){.chunk = ps[lo].chunk,
                               .delta = piece_delta(&ps[lo]),
                               .input_paragraphs = ps[lo].input_paragraphs,
-                              .record = q - ps[lo].delta[LITRYN_LINE_COMPOSE_PARAGRAPHS]};
+                              .record = q - ps[lo].delta[LITRYN_LINE_COMPOSE_PARAGRAPHS],
+                              .end = ps[lo].end[LITRYN_LINE_COMPOSE_PARAGRAPHS]};
 }
 
 /* o's paragraphs. */
@@ -1972,22 +1974,24 @@ static bool base_equal(paragraph_base x, paragraph_base y)
            x.logical == y.logical;
 }
 
-/* Earlier paragraph q of o: the chunk holding its records, its bases there ordered and its records
- * of each piece kind within the chunk. */
-static bool paragraph_in(const litryn_line_compose_result *o, size_t q, paragraph_source *src)
+/* Earlier paragraphs [q, q + n) of o, which one chunk holds (n at most src->end - q): that chunk,
+ * the bases there of q and of the paragraph past them, ordered, and their records of each piece
+ * kind within the chunk. */
+static bool paragraphs_in(const litryn_line_compose_result *o, size_t q, size_t n,
+                          paragraph_source *src)
 {
-    if (q >= paragraphs_of(o))
+    if (q >= paragraphs_of(o) || n == 0)
     {
         return false;
     }
     *src = locate(o, q);
     const litryn_line_compose_result *c = src->chunk;
-    if (src->record + 1 >= c->bases.length)
+    if (src->end <= q || n > src->end - q || src->record + n >= c->bases.length)
     {
         return false;
     }
     const paragraph_base f = ((const paragraph_base *)c->bases.data)[src->record];
-    const paragraph_base t = ((const paragraph_base *)c->bases.data)[src->record + 1];
+    const paragraph_base t = ((const paragraph_base *)c->bases.data)[src->record + n];
     src->from = f;
     src->to = t;
     const litryn_line_compose_piece whole = chunk_piece(c);
@@ -1998,6 +2002,12 @@ static bool paragraph_in(const litryn_line_compose_result *o, size_t q, paragrap
            t.clusters <= whole.end[LITRYN_LINE_COMPOSE_CLUSTERS] && f.visual <= t.visual &&
            t.visual <= c->visual.length && f.lines <= t.lines && t.lines <= c->lines.length &&
            f.bidi <= t.bidi && t.bidi <= c->bidi.length;
+}
+
+/* Earlier paragraph q of o (paragraphs_in, one paragraph). */
+static bool paragraph_in(const litryn_line_compose_result *o, size_t q, paragraph_source *src)
+{
+    return paragraphs_in(o, q, 1, src);
 }
 
 /* The base of o's paragraph q, as o numbers its records: past its last paragraph, its totals. */
@@ -2058,6 +2068,50 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
         }
     }
     *count_out = count;
+    return LITRYN_OK;
+}
+
+/* A run of paragraphs taken by reference: *lines is their earlier lines' number. Inside the plan's
+ * paragraphs (`at` given) they are the plan's from *at on, which they pass: under the reuse's
+ * `verify` each paragraph's lines as lines_match checks them, else as many lines of the run's
+ * paragraphs and the next line past them. */
+static litryn_result run_lines(const builder *b, const litryn_line_compose_result *o,
+                               const litryn_line_plan *plan, size_t *at,
+                               const litryn_line_compose_take *run, size_t *lines)
+{
+    *lines = 0;
+    if (at && b->request->reuse->verify)
+    {
+        for (size_t k = 0; k < run->count; ++k)
+        {
+            size_t count = 0;
+            TRY(lines_match(b, o, plan, *at, run->paragraph + k, run->earlier + k, &count));
+            *at += count;
+            *lines += count;
+        }
+        return LITRYN_OK;
+    }
+    paragraph_base from;
+    paragraph_base to;
+    if (!base_of(o, run->earlier, &from) || !base_of(o, run->earlier + run->count, &to) ||
+        to.lines < from.lines)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t count = to.lines - from.lines;
+    if (at)
+    {
+        const size_t end = run->paragraph + run->count;
+        if (count > plan->line_count - *at ||
+            (count && (plan->lines[*at].paragraph < run->paragraph ||
+                       plan->lines[*at + count - 1].paragraph >= end)) ||
+            (*at + count < plan->line_count && plan->lines[*at + count].paragraph < end))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        *at += count;
+    }
+    *lines = count;
     return LITRYN_OK;
 }
 
@@ -2292,7 +2346,8 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
 {
     litryn_line_compose_result *t = b->result;
     const size_t now = b->breaks.paragraph_count;
-    const size_t *map = b->request->reuse->paragraphs;
+    const litryn_line_compose_take *takes = b->request->reuse->takes;
+    const size_t take_count = b->request->reuse->take_count;
     const size_t was = paragraphs_of(o);
     litryn_allocator a = t->allocator;
     litryn_vector pieces = {0};
@@ -2307,43 +2362,78 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
     bool front_logical = true;
     bool tail_logical = true;
     size_t tail_shift = 0;
+    /* The paragraphs taken from the same places from the front, and from the back. */
     size_t front = 0;
-    while (front < now && front < was && map[front] == front)
+    for (size_t k = 0; k < take_count && takes[k].paragraph == front && takes[k].earlier == front;
+         ++k)
     {
-        ++front;
+        front += takes[k].count;
     }
     size_t back = 0;
-    while (back < now - front && back < was - front && map[now - 1 - back] == was - 1 - back)
+    for (size_t k = take_count; k-- > 0;)
     {
-        ++back;
+        if (takes[k].paragraph + takes[k].count != now - back ||
+            takes[k].earlier + takes[k].count != was - back)
+        {
+            break;
+        }
+        back += takes[k].count;
     }
+    back = back < now - front ? back : now - front;
+    back = back < was - front ? back : was - front;
     paragraph_base at = {0};
     paragraph_base tail_now = {0}; /* This composition's base of its first paragraph in back. */
     size_t record = 0;             /* Of its own records, the next. */
     size_t taken = 0;
-    for (size_t pi = 0; s == LITRYN_OK && pi < now; ++pi)
+    size_t k = 0;    /* The next take, */
+    size_t into = 0; /* and how many of its paragraphs are passed. */
+    for (size_t pi = 0, n = 1; s == LITRYN_OK && pi < now; pi += n)
     {
-        const size_t q = map[pi];
         at.logical = b->breaks.paragraphs[pi].logical_start;
         if (pi == now - back)
         {
             tail_now = at;
         }
+        /* The paragraphs from pi that one chunk holds in order, apart from the front and back. */
+        const size_t stop = pi < front ? front : pi < now - back ? now - back : now;
         paragraph_source src = {.chunk = t, .record = record};
-        if (q == SIZE_MAX)
+        const bool take = k < take_count && takes[k].paragraph + into == pi;
+        const size_t q = take ? takes[k].earlier + into : SIZE_MAX;
+        if (!take)
         {
+            n = (k < take_count ? takes[k].paragraph : now) - pi;
+            n = n < stop - pi ? n : stop - pi;
             src.from = own[record];
-            src.to = own[record + 1];
-            ++record;
-        }
-        else if (!paragraph_in(o, q, &src))
-        {
-            s = LITRYN_ERROR_INVALID_ARGUMENT;
-            break;
+            src.to = own[record + n];
+            record += n;
         }
         else
         {
-            /* Of the paragraph's logical offsets, from its source's. */
+            const paragraph_source first = locate(o, q);
+            n = takes[k].count - into;
+            n = n < stop - pi ? n : stop - pi;
+            n = first.end > q && n > first.end - q ? first.end - q : n;
+            /* As many as their logical offsets keep apart as they were, else one. */
+            if (!paragraphs_in(o, q, n, &src) ||
+                (n > 1 && src.to.logical - src.from.logical !=
+                              (pi + n < now ? b->breaks.paragraphs[pi + n].logical_start
+                                            : b->input.utf8_length) -
+                                  at.logical))
+            {
+                n = 1;
+                if (!paragraph_in(o, q, &src))
+                {
+                    s = LITRYN_ERROR_INVALID_ARGUMENT;
+                    break;
+                }
+            }
+            into += n;
+            if (into == takes[k].count)
+            {
+                ++k;
+                into = 0;
+            }
+            /* Of the paragraphs' logical offsets, from their source's. */
             const size_t shift = at.logical - (src.from.logical + src.delta.logical);
             if (pi < front)
             {
@@ -2354,7 +2444,7 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                 tail_logical = tail_logical && (pi == now - back || shift == tail_shift);
                 tail_shift = shift;
             }
-            ++taken;
+            taken += n;
         }
         /* The chunk's numbers to this composition's (a composed paragraph's logical offsets are
          * at its place), and what its records' input paragraphs add. */
@@ -2376,7 +2466,7 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
             last->end[LITRYN_LINE_COMPOSE_VISUAL] = next.visual;
             last->end[LITRYN_LINE_COMPOSE_LINES] = next.lines;
             last->end[LITRYN_LINE_COMPOSE_BIDI] = next.bidi;
-            last->end[LITRYN_LINE_COMPOSE_PARAGRAPHS] = pi + 1;
+            last->end[LITRYN_LINE_COMPOSE_PARAGRAPHS] = pi + n;
         }
         else
         {
@@ -2396,7 +2486,7 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                 .first = {at.bytes, at.mappings, at.runs, at.glyphs, at.clusters, at.visual,
                           at.lines, at.bidi, pi},
                 .end = {next.bytes, next.mappings, next.runs, next.glyphs, next.clusters,
-                        next.visual, next.lines, next.bidi, pi + 1},
+                        next.visual, next.lines, next.bidi, pi + n},
                 .delta = {chunk_delta.bytes, chunk_delta.mappings, chunk_delta.runs,
                           chunk_delta.glyphs, chunk_delta.clusters, chunk_delta.visual,
                           chunk_delta.lines, chunk_delta.bidi, record_delta},
@@ -2486,10 +2576,28 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
     }
     b->planned = true;
     const litryn_line_compose_reuse *reuse = b->request->reuse;
-    if (reuse && (mixed || !reuse->previous ||
-                  reuse->paragraph_count != b->breaks.paragraph_count || !reuse->paragraphs))
+    const size_t now = b->breaks.paragraph_count;
+    const litryn_line_compose_take *takes = reuse ? reuse->takes : NULL;
+    const size_t take_count = reuse ? reuse->take_count : 0;
+    const size_t plan_from = reuse && reuse->plan_to ? reuse->plan_from : 0;
+    const size_t plan_to = reuse && reuse->plan_to ? reuse->plan_to : now;
+    if (reuse && (mixed || !reuse->previous || (take_count && !takes) || plan_from > plan_to ||
+                  plan_to > now))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t t = 0; t < take_count; ++t)
+    {
+        const litryn_line_compose_take *x = &takes[t];
+        const size_t was = paragraphs_of(reuse->previous);
+        if (!x->count || x->paragraph > now || x->count > now - x->paragraph || x->earlier > was ||
+            x->count > was - x->earlier ||
+            (t && x->paragraph < takes[t - 1].paragraph + takes[t - 1].count) ||
+            (x->paragraph < plan_to && x->paragraph + x->count > plan_to) ||
+            (x->paragraph < plan_from && x->paragraph + x->count > plan_from))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
     /* The earlier composition's paragraphs taken by reference (its pieces), not copied. */
     const litryn_line_compose_result *shared =
@@ -2517,23 +2625,41 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
         TRY(litryn_vector_reserve_exact(&b->result->lines, lines));
         TRY(litryn_vector_reserve_exact(&b->result->paragraphs, b->breaks.paragraph_count));
     }
-    TRY(litryn_vector_reserve_exact(&b->result->bases, b->breaks.paragraph_count + 1));
     size_t at = 0;
-    const size_t now = b->breaks.paragraph_count;
+    size_t t = 0;
     for (size_t pi = 0; pi < now; ++pi)
     {
-        if (shared && reuse->paragraphs[pi] != SIZE_MAX)
+        const bool planned = pi >= plan_from && pi < plan_to;
+        if (t < take_count && takes[t].paragraph == pi)
         {
-            /* Taken by reference: it adds no record of its own. */
-            if (patch_present(&b->active) || patch_present(&b->pending))
+            const litryn_line_compose_take *run = &takes[t++];
+            if (shared)
             {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
+                /* Taken by reference: they add no record of their own. */
+                if (patch_present(&b->active) || patch_present(&b->pending))
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                size_t count = 0;
+                TRY(run_lines(b, shared, plan, planned ? &at : NULL, run, &count));
+                b->report.work.lines += count;
             }
-            size_t count = 0;
-            TRY(lines_match(b, shared, plan, at, pi, reuse->paragraphs[pi], &count));
-            at += count;
-            b->report.work.lines += count;
+            else if (!planned)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT; /* A copy reads its plan lines. */
+            }
+            for (size_t k = 0; !shared && k < run->count; ++k)
+            {
+                const paragraph_base base = base_now(b, b->breaks.paragraphs[pi + k].logical_start);
+                TRY(litryn_vector_append(&b->result->bases, &base, 1));
+                TRY(copy_paragraph(b, plan, &at, pi + k, run->earlier + k));
+            }
+            pi += run->count - 1;
             continue;
+        }
+        if (!planned)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const paragraph_base base = base_now(b, b->breaks.paragraphs[pi].logical_start);
         TRY(litryn_vector_append(&b->result->bases, &base, 1));
@@ -2542,11 +2668,6 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
             b->planned = false;
             TRY(build_paragraph(b, pi));
             b->planned = true;
-            continue;
-        }
-        if (reuse && reuse->paragraphs[pi] != SIZE_MAX)
-        {
-            TRY(copy_paragraph(b, plan, &at, pi, reuse->paragraphs[pi]));
             continue;
         }
         const litryn_linebreak_paragraph *p = &b->breaks.paragraphs[pi];
@@ -2637,12 +2758,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
     b->result->runs = b->final_runs;
     b->final_runs = (litryn_vector){0};
     b->report.paragraph = b->report.line_start = b->report.boundary = SIZE_MAX;
-    bool takes = false;
-    for (size_t pi = 0; shared && pi < now && !takes; ++pi)
-    {
-        takes = reuse->paragraphs[pi] != SIZE_MAX;
-    }
-    if (takes)
+    if (shared && take_count)
     {
         TRY(assemble(b, shared, b->result->bases.data));
     }

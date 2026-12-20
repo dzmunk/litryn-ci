@@ -14,6 +14,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -685,6 +686,74 @@ FORMAT_GENERATED = {
     "cli/starter_catalogue.h",
     "src/date_names.c",
 }
+
+
+def clang_tidy() -> str | None:
+    """LITRYN_CLANG_TIDY, else the newest clang-tidy of major 22 or later on PATH, as
+    tools/run-clang-tidy.sh finds it; None without one."""
+    named = os.environ.get("LITRYN_CLANG_TIDY")
+    names = [named] if named else [f"clang-tidy-{m}" for m in range(30, 21, -1)] + ["clang-tidy"]
+    for name in names:
+        path = shutil.which(name)
+        if path is None:
+            continue
+        version = subprocess.run(
+            [path, "--version"], check=False, text=True, stdout=subprocess.PIPE
+        ).stdout
+        major = re.search(r"LLVM version (\d+)\.", version)
+        if major and int(major.group(1)) >= 22:
+            return path
+    return None
+
+
+def memory_compare_check(build_root: Path, jobs: int) -> None:
+    """No record compared as bytes where padding or a floating-point field lets equal values
+    differ: clang-tidy's bugprone-suspicious-memory-comparison over every production translation
+    unit of src and app the build compiles. A missing clang-tidy is UNRUN, never a pass."""
+    tidy = clang_tidy()
+    if tidy is None:
+        print("UNRUN memory-compare check: install clang-tidy 22 or later", flush=True)
+        return
+    tree = every_unit_tree(build_root, jobs)
+    compiled = {
+        Path(entry["file"]).resolve()
+        for entry in json.loads((tree / "compile_commands.json").read_text())
+    }
+    units = [
+        path
+        for path in sorted([*ROOT.glob("src/*.c"), *ROOT.glob("app/*.c")])
+        if path.resolve() in compiled
+    ]
+    command = [
+        tidy,
+        "--quiet",
+        "-p",
+        str(tree),
+        "-checks=-*,bugprone-suspicious-memory-comparison",
+        "-warnings-as-errors=*",
+        # A GCC database names warnings clang does not know.
+        "-extra-arg=-Wno-unknown-warning-option",
+        "-extra-arg=-Wno-error",
+    ]
+
+    def check(path: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [*command, str(path)],
+            check=False,
+            cwd=ROOT,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+
+    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        results = list(pool.map(check, units))
+    failed = [(path, r) for path, r in zip(units, results) if r.returncode != 0]
+    for path, r in failed:
+        print(r.stdout, end="", flush=True)
+    if failed:
+        raise SystemExit(f"memory-compare: {len(failed)} of {len(units)} translation units fail")
+    print(f"PASS: no suspicious memory comparison in {len(units)} src and app translation units")
 
 
 def format_check() -> None:
@@ -1616,6 +1685,7 @@ def module_check() -> None:
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_record.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -2725,7 +2795,13 @@ def module_check() -> None:
             "pdf.h",
         },
         # A geometry's records are held in glyph runs (glyph_run.h), its ids the session's.
-        "glyph_geometry.h": {"chunk_driver.h", "glyph_run.h", "pagination.h", "stage_work.h"},
+        "glyph_geometry.h": {
+            "chunk_driver.h",
+            "glyph_run.h",
+            "pagination.h",
+            "paragraph_record.h",
+            "stage_work.h",
+        },
         "glyph_run.h": {"layout_unit.h", "record_ids.h", "typesetting.h", "litryn/allocator.h"},
         "glyph_run.c": {"glyph_run.h"},
         "record_ids.h": {"litryn/result.h", "litryn/types.h"},
@@ -2733,12 +2809,19 @@ def module_check() -> None:
         "stage_work.h": set(),
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
-        "pagination.h": {"block_layout.h", "page_geometry.h"},
+        "pagination.h": {"block_layout.h", "page_geometry.h", "paragraph_record.h"},
         "pagination.c": {"pagination.h", "litryn/vector.h"},
-        "block_layout.h": {"line_geometry.h"},
+        # A block layout's paragraphs are a driver sequence keyed by line geometry's paragraphs.
+        "block_layout.h": {"chunk_driver.h", "line_geometry.h", "record_ids.h", "stage_work.h"},
         "block_layout.c": {"block_layout.h", "litryn/vector.h"},
-        "line_geometry.h": {"margin_protrusion.h"},
-        "line_geometry.c": {"line_geometry.h", "litryn/vector.h"},
+        # A geometry's paragraphs are a driver sequence (chunk_driver.h), its ids the session's.
+        "line_geometry.h": {
+            "chunk_driver.h",
+            "margin_protrusion.h",
+            "record_ids.h",
+            "stage_work.h",
+        },
+        "line_geometry.c": {"line_geometry.h", "chunk_driver.h", "litryn/vector.h"},
         "fragment_measure.h": {"line_compose.h"},
         "fragment_measure.c": {"fragment_measure.h"},
         "tracking.h": {"font_expansion.h"},
@@ -2799,12 +2882,14 @@ def module_check() -> None:
             "stage_work.h",
             "tracking.h",
             "discretionary_certificate.h",
+            "paragraph_record.h",
         },
         "paragraph_optimizer.c": {"paragraph_optimizer_internal.h", "paragraph_score.h"},
         "paragraph_optimizer_internal.h": {
             "paragraph_optimizer.h",
             "line_compose_internal.h",
             "justification_internal.h",
+            "chunk_driver.h",
             "litryn/vector.h",
         },
         "paragraph_optimizer_internal.c": {
@@ -2826,7 +2911,12 @@ def module_check() -> None:
             "paragraph_score.h",
             "integer_ratio.h",
         },
-        "paragraph_reuse.c": {"paragraph_optimizer_internal.h", "paragraph_key.h", "hash_slot.h"},
+        "paragraph_reuse.c": {
+            "paragraph_optimizer_internal.h",
+            "paragraph_key.h",
+            "hash_slot.h",
+            "chunk_driver.h",
+        },
         "paragraph_balance.c": {"paragraph_optimizer_internal.h"},
         "paragraph_bands.c": {"paragraph_optimizer_internal.h"},
         "paragraph_notes.c": {"paragraph_optimizer_internal.h"},
@@ -3045,8 +3135,8 @@ def file_size_check() -> None:
     print(f"PASS: {measured} C, JavaScript and TypeScript files within their line ceilings")
 
 
-def dead_check(build_root: Path, jobs: int) -> None:
-    """Nothing unused: the source checks plus every C link unit of a tree that builds them all."""
+def every_unit_tree(build_root: Path, jobs: int) -> Path:
+    """A GCC Release tree that builds every C link unit, with its compilation database."""
     tree = build_root / "dead"
     configure(
         tree,
@@ -3062,6 +3152,12 @@ def dead_check(build_root: Path, jobs: int) -> None:
         ],
     )
     build(tree, jobs)
+    return tree
+
+
+def dead_check(build_root: Path, jobs: int) -> None:
+    """Nothing unused: the source checks plus every C link unit of a tree that builds them all."""
+    tree = every_unit_tree(build_root, jobs)
     run([sys.executable, "tools/dead_code.py", "--build", str(tree)])
     # The only gated tree that builds the token and syntax dumps runs their tests.
     run_tests(
@@ -3494,6 +3590,10 @@ def parse_args() -> argparse.Namespace:
     p_changed.add_argument("--base")
     sub.add_parser("modules", help="check module dependency boundaries")
     sub.add_parser("dead", help="build every C link unit and find code nothing uses")
+    sub.add_parser(
+        "memory-compare",
+        help="find byte comparisons of records whose padding lets equal values differ",
+    )
     sub.add_parser("current-state", help="check that nothing cites development history")
     sub.add_parser("format", help="check C, JavaScript/TypeScript and Python formatting")
     p_headers = sub.add_parser("headers", help="compile every public header standalone")
@@ -3583,6 +3683,8 @@ def execute(args: argparse.Namespace) -> None:
         module_check()
     elif args.command == "dead":
         dead_check(build_root, args.jobs)
+    elif args.command == "memory-compare":
+        memory_compare_check(build_root, args.jobs)
     elif args.command == "current-state":
         current_state_check()
     elif args.command == "format":

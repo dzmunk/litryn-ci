@@ -1437,6 +1437,77 @@ static bool same_bytes(const litryn_vector *a, const litryn_vector *b)
            (a->length == 0 || memcmp(a->data, b->data, a->length * a->element_size) == 0);
 }
 
+/* Paragraphs, boundaries and suppliers compare field by field: their padding is never written, so
+ * their bytes may differ where every field is equal. */
+static bool same_paragraph(const litryn_text_paragraph *a, const litryn_text_paragraph *b)
+{
+    return litryn_flow_owner_same(a->identity, b->identity) &&
+           litryn_authored_handle_equal(a->owner, b->owner) && a->context == b->context &&
+           a->logical_start == b->logical_start && a->logical_length == b->logical_length &&
+           a->first_item == b->first_item && a->item_count == b->item_count &&
+           a->first_mapping == b->first_mapping && a->mapping_count == b->mapping_count &&
+           a->kind == b->kind && a->paragraph_defaults == b->paragraph_defaults &&
+           a->written_break == b->written_break &&
+           litryn_composition_spec_same(&a->paragraph_composition, &b->paragraph_composition) &&
+           a->lone_placement == b->lone_placement && a->heading_level == b->heading_level &&
+           litryn_authored_origin_same(a->marker_origin, b->marker_origin) &&
+           a->list_marker == b->list_marker && a->object == b->object &&
+           a->malformed == b->malformed && a->continues == b->continues &&
+           a->continues_lead == b->continues_lead && a->separated_before == b->separated_before &&
+           a->unindented == b->unindented && a->transient == b->transient &&
+           litryn_quantity_length_same(a->object_width, b->object_width) &&
+           litryn_quantity_length_same(a->object_height, b->object_height) &&
+           a->object_resource == b->object_resource &&
+           !memcmp(a->object_digest, b->object_digest, sizeof(a->object_digest)) &&
+           a->object_artwork == b->object_artwork && a->object_sized == b->object_sized &&
+           a->object_fit == b->object_fit && a->object_align == b->object_align &&
+           a->object_clip == b->object_clip && a->object_place == b->object_place &&
+           a->edge == b->edge && a->object_span == b->object_span &&
+           a->object_nudged == b->object_nudged &&
+           litryn_quantity_length_same(a->object_nudge[0], b->object_nudge[0]) &&
+           litryn_quantity_length_same(a->object_nudge[1], b->object_nudge[1]) &&
+           litryn_publishing_wrap_same(&a->object_wrap, &b->object_wrap);
+}
+
+static bool same_boundary(const litryn_text_boundary *a, const litryn_text_boundary *b)
+{
+    return litryn_flow_owner_same(a->owner, b->owner) &&
+           litryn_authored_origin_same(a->origin, b->origin) &&
+           a->generated_start == b->generated_start && a->generated_length == b->generated_length &&
+           a->logical_offset == b->logical_offset;
+}
+
+static bool same_supplier(const litryn_text_supplier *a, const litryn_text_supplier *b)
+{
+    return litryn_flow_owner_same(a->owner, b->owner) &&
+           litryn_authored_handle_equal(a->text, b->text) && a->context == b->context &&
+           a->origin_base == b->origin_base;
+}
+
+/* Whether two views' paragraphs, boundaries and suppliers are the same. */
+static bool same_text_records(const litryn_evaluated_view *a, const litryn_evaluated_view *b)
+{
+    const litryn_text_paragraph *pa = a->paragraphs.data, *pb = b->paragraphs.data;
+    const litryn_text_boundary *ba = a->boundaries.data, *bb = b->boundaries.data;
+    const litryn_text_supplier *sa = a->suppliers.data, *sb = b->suppliers.data;
+    bool equal = a->paragraphs.length == b->paragraphs.length &&
+                 a->boundaries.length == b->boundaries.length &&
+                 a->suppliers.length == b->suppliers.length;
+    for (size_t i = 0; equal && i < a->paragraphs.length; ++i)
+    {
+        equal = same_paragraph(&pa[i], &pb[i]);
+    }
+    for (size_t i = 0; equal && i < a->boundaries.length; ++i)
+    {
+        equal = same_boundary(&ba[i], &bb[i]);
+    }
+    for (size_t i = 0; equal && i < a->suppliers.length; ++i)
+    {
+        equal = same_supplier(&sa[i], &sb[i]);
+    }
+    return equal;
+}
+
 static bool same_occurrence(const litryn_evaluated_occurrence *a,
                             const litryn_evaluated_occurrence *b)
 {
@@ -1463,9 +1534,8 @@ bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluat
         a->occurrence_count != b->occurrence_count || a->item_count != b->item_count ||
         a->mapping_count != b->mapping_count || a->work.bytes != b->work.bytes ||
         a->work.records != b->work.records || a->work.visits != b->work.visits ||
-        !same_bytes(&a->text, &b->text) || !same_bytes(&a->paragraphs, &b->paragraphs) ||
-        !same_bytes(&a->boundaries, &b->boundaries) || !same_bytes(&a->places, &b->places) ||
-        !same_bytes(&a->suppliers, &b->suppliers) || !same_bytes(&a->bytes, &b->bytes) ||
+        !same_bytes(&a->text, &b->text) || !same_text_records(a, b) ||
+        !same_bytes(&a->places, &b->places) || !same_bytes(&a->bytes, &b->bytes) ||
         a->calls.length != b->calls.length || a->components.length != b->components.length ||
         a->forwards.length != b->forwards.length || a->bases.length != b->bases.length)
     {

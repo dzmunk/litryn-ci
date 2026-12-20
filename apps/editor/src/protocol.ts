@@ -998,6 +998,9 @@ export type Snapshot = {
     /** value-given: the value each field named gives, as a fixed value writes it, with the
      * expression's UTF-16 range in the source; null where none. */
     given?: readonly (readonly [value: string, from: number, to: number] | null)[];
+    /** find: the publication read and each counted match's [index, page left pending or -1,
+     * target, anchor, focus] (-1 stops where its page is pending or it is overset). */
+    found?: { publication: string; found: readonly (readonly number[])[] };
     outline?: string | null;
     /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
     objects?: string | null;

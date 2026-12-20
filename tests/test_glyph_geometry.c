@@ -80,6 +80,34 @@ static uint64_t built_fingerprint(const litryn_glyph_geometry_view *v)
 
 /* A stopped build's built lines hold the whole build's records, its glyphs numbered after the
  * built pages' before them alone. */
+/* Every paragraph and line of a block layout read, folded into *h. */
+static bool blocks_hash(const litryn_block_layout_result *r, uint64_t *h)
+{
+    litryn_block_layout_reader read;
+    CHECK(litryn_block_layout_read(r, &read) == LITRYN_OK);
+    for (size_t i = 0; i < read.paragraph_count; ++i)
+    {
+        const litryn_block_layout_paragraph p = litryn_block_layout_paragraph_at(&read, i);
+        const int64_t fields[] = {(int64_t)p.input_paragraph,
+                                  (int64_t)p.first_line,
+                                  (int64_t)p.line_count,
+                                  p.before,
+                                  p.after,
+                                  p.content_start,
+                                  p.content_end,
+                                  p.outer_end};
+        *h = bytes(*h, fields, sizeof(fields));
+    }
+    for (size_t i = 0; i < read.line_count; ++i)
+    {
+        const litryn_block_layout_line l = litryn_block_layout_line_at(&read, i);
+        const int64_t fields[] = {(int64_t)l.input_line, (int64_t)l.paragraph, l.block_start,
+                                  l.baseline, l.block_end};
+        *h = bytes(*h, fields, sizeof(fields));
+    }
+    return true;
+}
+
 static bool built_as_whole(const litryn_glyph_geometry_view *v,
                            const litryn_glyph_geometry_view *whole)
 {
@@ -158,6 +186,17 @@ static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
                       (p < stop && (p < rule.hole || p >= rule.hole_end)));
             }
             CHECK(built_as_whole(&v, whole));
+            /* Finding missing records and assigning runs each seek once per uninterrupted
+             * range of built lines, even for a run spanning several pages. */
+            size_t ranges = 0;
+            bool previous = false;
+            for (size_t li = 0; li < v.line_count; ++li)
+            {
+                const bool built = litryn_glyph_geometry_built(&v, v.lines[li].page);
+                ranges += built && !previous;
+                previous = built;
+            }
+            CHECK(r.work.run_seeks == 2 * ranges);
             bool kept[64] = {0};
             CHECK(v.page_count <= 64);
             for (size_t p = rule.hole; p < rule.hole_end; ++p)
@@ -218,13 +257,10 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
         size_t metrics_before = c->metrics;
         size_t struts_before = c->struts;
         litryn_pagination_view pv;
-        litryn_block_layout_view bv;
         CHECK(litryn_pagination_get(pr.result, &pv) == LITRYN_OK);
-        CHECK(litryn_block_layout_get(br.result, &bv) == LITRYN_OK);
         uint64_t placed = bytes(0, pv.pages, pv.page_count * sizeof(*pv.pages));
         placed = bytes(placed, pv.lines, pv.line_count * sizeof(*pv.lines));
-        placed = bytes(placed, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
-        placed = bytes(placed, bv.lines, bv.line_count * sizeof(*bv.lines));
+        CHECK(blocks_hash(br.result, &placed));
         CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r) == LITRYN_OK);
         litryn_glyph_geometry_view v;
         CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
@@ -301,9 +337,7 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
         CHECK(metrics_before == c->metrics && struts_before == c->struts);
         uint64_t placed_after = bytes(0, pv.pages, pv.page_count * sizeof(*pv.pages));
         placed_after = bytes(placed_after, pv.lines, pv.line_count * sizeof(*pv.lines));
-        placed_after =
-            bytes(placed_after, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
-        placed_after = bytes(placed_after, bv.lines, bv.line_count * sizeof(*bv.lines));
+        CHECK(blocks_hash(br.result, &placed_after));
         CHECK(placed == placed_after);
         /* Keep an independently allocated value for capacity differentials. */
         CHECK(litryn_glyph_geometry_build(litryn_allocator_system(), &q, &previous) == LITRYN_OK);
@@ -1338,6 +1372,7 @@ static bool long_and_locality(void)
             CHECK(h == same && a.attempts == attempts);
         else
         {
+            CHECK(v.page_count > 2 && r.work.run_seeks == 2);
             CHECK(r.work.lines == 4096 && r.work.visual_clusters == 12288 &&
                   r.work.glyphs == 24576 && r.work.measurement_fragments == 4096);
             CHECK(r.work.peak_clusters_per_line == 3 && r.work.peak_glyphs_per_line == 6);

@@ -5,25 +5,25 @@ import { settle } from './settle';
 import { reveal } from './reveal_command';
 import type { CommandContext } from './registry';
 
-function preview(asked: string[], shown: string, complete: () => boolean, onPending: boolean) {
+function preview(asked: string[], shown: string, complete: () => boolean) {
     return {
         focusInput: () => asked.push('focus'),
         publication: 'token',
         identity: { publication: shown },
         pendingPages: () => (complete() ? null : { exact: 2, pages: 9 }),
-        revealSelection: () => complete() || !onPending,
+        revealSelection: () => true,
     };
 }
 
 /** A Show on Page context over a page with `pending` pages left pending (PUBLISHING "Pending
- * pages"), whose place for the source caret is on a pending page when `onPending`. */
+ * pages"), whose place for the source caret is on pending page 3 when `onPending` (the worker
+ * names it), and has no stop at all when `stopless`. */
 function setup(pending: boolean, onPending: boolean, shown = '7', stopless = false) {
     const said: string[] = [];
     const asked: string[] = [];
-    let completions = 0;
     let complete = !pending;
     const renderSchedule = { pending: false };
-    const page = preview(asked, shown, () => complete, onPending);
+    const page = preview(asked, shown, () => complete);
     const context = {
         services: {
             session: {
@@ -35,8 +35,9 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
                 disconnected: false,
                 waitSlot: async () => {},
                 ask: async <T>(run: () => Promise<T>) => run(),
-                completePages: async () => {
-                    completions++;
+                completePages: async () => asked.push('every page'),
+                askPage: async (at: number) => {
+                    asked.push(`ask ${at}`);
                     complete = true;
                 },
                 // The publication the session adopted reaches the page.
@@ -61,8 +62,9 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
             usePane: (pane: string) => asked.push(`pane ${pane}`),
             post: async (route: string) => {
                 asked.push(route);
-                // The worker finds no stop for a place on a page still pending.
-                if (stopless && !complete) return { status: 3 };
+                if (stopless) return { status: 3 };
+                // The worker names the pending page its place is on.
+                if (onPending && !complete) return { status: 3, revealPage: 3 };
                 return {
                     postSelection: { from: 5, to: 5 },
                     reveal: [, , , , '7', , , '1', '5', '5'],
@@ -71,22 +73,20 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
         },
         notify: (text: string) => said.push(text),
     } as unknown as CommandContext;
-    return { context, said, asked, renderSchedule, completions: () => completions };
+    return { context, said, asked, renderSchedule };
 }
 
 test('Show on Page to an exact page completes no pending page', async () => {
-    const { context, said, asked, completions } = setup(true, false);
+    const { context, said, asked } = setup(true, false);
     await reveal(context, false);
-    assert.equal(completions(), 0, 'its place is on an exact page');
     assert.deepEqual(asked, ['reveal', 'pane document']);
     assert.deepEqual(said, []);
 });
 
-test('Show on Page to a pending page completes every page, then asks again', async () => {
-    const { context, said, asked, completions } = setup(true, true);
+test('Show on Page to a pending page asks for that page alone, then asks again', async () => {
+    const { context, said, asked } = setup(true, true);
     await reveal(context, false);
-    assert.equal(completions(), 1);
-    assert.deepEqual(asked, ['reveal', 'pane document', 'reveal', 'pane document']);
+    assert.deepEqual(asked, ['reveal', 'ask 3', 'reveal', 'pane document']);
     assert.deepEqual(said, []);
 });
 
@@ -99,12 +99,11 @@ test('Show on Page found in a publication still on its way to the page shows it 
     assert.deepEqual(said, []);
 });
 
-test('Show on Page to a place the worker finds no stop for on a pending page completes every page', async () => {
-    const { context, said, asked, completions } = setup(true, true, '7', true);
+test('Show on Page to a place the worker finds no stop for says so and completes no page', async () => {
+    const { context, said, asked } = setup(true, false, '7', true);
     await reveal(context, false);
-    assert.equal(completions(), 1, 'never "no place on the page" for a page still pending');
-    assert.deepEqual(asked, ['reveal', 'reveal', 'pane document']);
-    assert.deepEqual(said, []);
+    assert.deepEqual(asked, ['reveal']);
+    assert.equal(said.length, 1);
 });
 
 test('Returning the caret after an edit waits for its scheduled page, even before rendering starts', async () => {

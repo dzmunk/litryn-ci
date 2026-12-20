@@ -2,7 +2,7 @@
 #ifndef LITRYN_EDITOR_PROTOCOL_H
 #define LITRYN_EDITOR_PROTOCOL_H
 
-#define LITRYN_APP_VERSION 0x72ad9ae5u
+#define LITRYN_APP_VERSION 0x2f651ae2u
 #define LITRYN_APP_RESPONSE_WORDS 255u
 #define LITRYN_APP_RESPONSE_HEADER 2040u
 #define LITRYN_APP_REQUEST_HEADER 96u
@@ -366,6 +366,7 @@
 #define LITRYN_APP_OP_TEXT_OBJECT_DELETE 122u
 #define LITRYN_APP_OP_STYLE_DUPLICATE 123u
 #define LITRYN_APP_OP_STYLE_DELETE 124u
+#define LITRYN_APP_OP_FIND 125u
 #define LITRYN_APP_LIMIT_PROBLEMS 4294967295u
 #define LITRYN_APP_LIMIT_LINES 16u
 #define LITRYN_APP_RECORD_PROBLEM 80u
@@ -511,6 +512,7 @@ static inline int litryn_app_op_known(unsigned operation)
         case 122u:
         case 123u:
         case 124u:
+        case 125u:
             return 1;
         default:
             return 0;
@@ -564,6 +566,7 @@ static inline int litryn_app_field_carried(unsigned field, unsigned operation, i
             case 75u:
             case 112u:
             case 117u:
+            case 125u:
                 return answered;
             default:
                 return 0;
@@ -671,6 +674,7 @@ static inline int litryn_app_field_required(unsigned field, unsigned operation)
             case 75u:
             case 112u:
             case 117u:
+            case 125u:
                 return 1;
             default:
                 return 0;

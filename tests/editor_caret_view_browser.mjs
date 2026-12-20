@@ -473,6 +473,20 @@ try {
         await pause(500);
         assert.equal((await view()).scroll, put, `${stage}: drawing the caret moves nothing`);
         console.log(`PASS ${stage}`);
+
+        // A scroll is heard at the next frame; one made since the person last acted has left the
+        // caret already, so a caret drawn in the same frame does not bring the view back.
+        stage = 'a scroll leaves the caret from when it moves the view';
+        await b.evaluate(`${frame}.contentWindow.litrynView.act()`);
+        await pause(200);
+        assert.deepEqual(
+            await b.evaluate(
+                `(()=>{const w=${frame}.contentWindow,before=w.litrynView.left();w.scrollBy(0,w.scrollY>40?-40:40);return [before,w.litrynView.left()]})()`,
+            ),
+            [false, true],
+            stage,
+        );
+        console.log(`PASS ${stage}`);
         console.log(
             `PASS the view follows the caret moved by arrows, Ctrl+End and Ctrl+Home, PageDown and PageUp, typing and Enter, Undo and Redo, and stays after a wheel scroll (${route}, ${browser})`,
         );

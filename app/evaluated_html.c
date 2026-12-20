@@ -1146,6 +1146,33 @@ static bool context_suppliers_equal(const litryn_evaluated_snapshot *x, size_t i
     return true;
 }
 
+/* Whether two contexts' properties have the same provenance, field by field: a provenance's
+ * padding is never written, so its bytes may differ where every field is equal. */
+static bool same_provenance(const litryn_typography_provenance *a,
+                            const litryn_typography_provenance *b)
+{
+    return litryn_flow_owner_same(a->owner, b->owner) && a->property_index == b->property_index &&
+           a->route == b->route && a->rank == b->rank && a->contribution == b->contribution &&
+           a->parent_basis == b->parent_basis && a->baseline_origin == b->baseline_origin &&
+           litryn_authored_handle_equal(a->supplier, b->supplier) &&
+           litryn_authored_handle_equal(a->value, b->value) &&
+           litryn_authored_handle_equal(a->configuration, b->configuration) &&
+           litryn_authored_handle_equal(a->style_binding, b->style_binding) &&
+           litryn_authored_handle_equal(a->style_value, b->style_value) &&
+           a->has_origin == b->has_origin && litryn_authored_origin_same(a->origin, b->origin);
+}
+
+static bool same_properties(const litryn_typography_provenance *a,
+                            const litryn_typography_provenance *b)
+{
+    bool same = true;
+    for (size_t k = 0; same && k < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++k)
+    {
+        same = same_provenance(&a[k], &b[k]);
+    }
+    return same;
+}
+
 /* Whether contexts_data writes the same bytes for both views: every value it writes compared.
  * A context whose properties record and parent equal the other's, below a prefix of such
  * contexts, writes the same suppliers: its basis walks read only its ancestors, which stand
@@ -1168,11 +1195,9 @@ static bool contexts_equal(const litryn_evaluated_snapshot *x, const litryn_eval
         {
             return false;
         }
-        same_prefix =
-            same_prefix && x->contexts[i].parent == y->contexts[i].parent &&
-            (x->contexts[i].properties == y->contexts[i].properties ||
-             !memcmp(x->contexts[i].properties, y->contexts[i].properties,
-                     LITRYN_TYPOGRAPHY_PROPERTY_COUNT * sizeof(*x->contexts[i].properties)));
+        same_prefix = same_prefix && x->contexts[i].parent == y->contexts[i].parent &&
+                      (x->contexts[i].properties == y->contexts[i].properties ||
+                       same_properties(x->contexts[i].properties, y->contexts[i].properties));
         if (!same_prefix && !context_suppliers_equal(x, i, y, i, same))
         {
             return false;
@@ -1296,11 +1321,9 @@ litryn_result litryn_snapshot_range_match(const litryn_evaluated_view *last,
         {
             return LITRYN_OK;
         }
-        same_prefix =
-            same_prefix && parent == y.contexts[j].parent &&
-            (x.contexts[i].properties == y.contexts[j].properties ||
-             !memcmp(x.contexts[i].properties, y.contexts[j].properties,
-                     LITRYN_TYPOGRAPHY_PROPERTY_COUNT * sizeof(*x.contexts[i].properties)));
+        same_prefix = same_prefix && parent == y.contexts[j].parent &&
+                      (x.contexts[i].properties == y.contexts[j].properties ||
+                       same_properties(x.contexts[i].properties, y.contexts[j].properties));
         if (parent != y.contexts[j].parent ||
             (!same_prefix && !context_suppliers_equal(&x, i, &y, j, c)))
         {
@@ -2316,9 +2339,8 @@ static bool context_unit_equal(const litryn_evaluated_snapshot *x, size_t x_firs
         }
         const litryn_typography_context *a = &x->contexts[i];
         const litryn_typography_context *b = &y->contexts[j];
-        const bool record = a->properties == b->properties ||
-                            !memcmp(a->properties, b->properties,
-                                    LITRYN_TYPOGRAPHY_PROPERTY_COUNT * sizeof(*a->properties));
+        const bool record =
+            a->properties == b->properties || same_properties(a->properties, b->properties);
         if (record && a->parent < i && b->parent < j)
         {
             const bool in_x = a->parent >= x_first;

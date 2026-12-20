@@ -871,6 +871,43 @@ typedef struct litryn_publishing_wrap
     litryn_authored_origin value, binding, gap_value, gap_binding, side_value, side_binding;
 } litryn_publishing_wrap;
 
+/* Whether two owners, origins, edges or wraps are the same, field by field: a record's padding is
+ * never written, so its bytes may differ where every field is equal. */
+static inline bool litryn_flow_owner_same(litryn_flow_owner a, litryn_flow_owner b)
+{
+    return a.domain == b.domain && a.occurrence == b.occurrence && a.construction == b.construction;
+}
+
+static inline bool litryn_authored_origin_same(litryn_authored_origin a, litryn_authored_origin b)
+{
+    return a.source_entry == b.source_entry && a.start == b.start && a.length == b.length &&
+           a.role == b.role && a.occurrence == b.occurrence;
+}
+
+static inline bool litryn_publishing_edges_same(const litryn_publishing_edges *a,
+                                                const litryn_publishing_edges *b)
+{
+    bool same = a->set == b->set;
+    for (size_t i = 0; same && i < sizeof(a->v) / sizeof(*a->v); ++i)
+    {
+        same = litryn_quantity_length_same(a->v[i], b->v[i]);
+    }
+    return same;
+}
+
+static inline bool litryn_publishing_wrap_same(const litryn_publishing_wrap *a,
+                                               const litryn_publishing_wrap *b)
+{
+    return a->kind == b->kind && a->side == b->side &&
+           litryn_publishing_edges_same(&a->gap, &b->gap) &&
+           litryn_authored_origin_same(a->value, b->value) &&
+           litryn_authored_origin_same(a->binding, b->binding) &&
+           litryn_authored_origin_same(a->gap_value, b->gap_value) &&
+           litryn_authored_origin_same(a->gap_binding, b->gap_binding) &&
+           litryn_authored_origin_same(a->side_value, b->side_value) &&
+           litryn_authored_origin_same(a->side_binding, b->side_binding);
+}
+
 /* Page numbering (LANGUAGE §7, the counter options of §8): a style, or a format with text
  * only before the number, which is exactly a PDF page label. */
 /* In the order of litryn_counter_style, whose text a page's number takes. */

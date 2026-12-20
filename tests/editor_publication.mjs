@@ -193,3 +193,65 @@ console.log(
     assert.equal(next.view.left(), true, 'and the person scrolling it ends the asking');
     console.log('PASS the page view asks once; only a scroll the person made after that ends it');
 }
+
+// A press that waited its turn (app/evaluated_preview.js `takePress`) is taken as the paint the
+// person pressed had it: one on no text there (`place` false) places no caret and takes no keyboard,
+// though the newer publication it is taken on has text at the same point.
+{
+    const page = fs.readFileSync('app/evaluated_preview.js', 'utf8');
+    const slice = (open, close) => {
+        const start = page.indexOf(open);
+        assert(start >= 0 && page.indexOf(open, start + 1) < 0, `one ${open}`);
+        const end = page.indexOf(close, start);
+        assert(end > start, close);
+        return page.slice(start, end);
+    };
+    const pressNow = slice('const pressNow = ', '        // The caret at the stop a press is on');
+    const takePress = slice('takePress = (move) => {', '        const touch = ');
+    const take = (place) => {
+        const done = [];
+        const svg = { isConnected: true, getScreenCTM: () => ({}) };
+        const run = new Function(
+            'stubs',
+            `const { geometry, inspectPointer, line, pendingPress, pagePoint, pageMargins, dropCaret,
+                marginShade, takeKeyboard, textRefused, pressStop, awaitPages, litrynCurrentPaint,
+                DOMPoint, dragStop } = stubs;
+            let nativeSelection = null, marginPlace = null, takePress;
+            ${pressNow}
+            ${takePress}
+            return takePress;`,
+        )({
+            geometry: { pagePending: () => false, places: { stopAt: () => 4 }, point: () => null },
+            // The newer publication has text at the press's point.
+            inspectPointer: () => ({ caret: { id: 7 } }),
+            line: (...args) => done.push(['line', ...args]),
+            pendingPress: () => done.push(['pending']),
+            pagePoint: () => null,
+            pageMargins: () => null,
+            dropCaret: () => done.push(['drop']),
+            marginShade() {},
+            takeKeyboard: () => done.push(['keyboard']),
+            textRefused: null,
+            pressStop: (id) => done.push(['caret', id]),
+            awaitPages: () => done.push(['await']),
+            litrynCurrentPaint: { pages: [{ svg }] },
+            DOMPoint: class {
+                constructor(x, y) {
+                    [this.x, this.y] = [x, y];
+                }
+                matrixTransform() {
+                    return this;
+                }
+            },
+            dragStop() {},
+        });
+        const keys = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+        assert.equal(run({ press: { place, page: 0, x: 1, y: 2, count: 1, keys } }), true);
+        return done;
+    };
+    assert.deepEqual(take(false), [['drop']], 'a press on no text places no caret');
+    assert.deepEqual(take(null), [['caret', 7]], 'one its paint could not read finds the text now');
+    console.log(
+        'PASS a press on no text in the paint pressed places no caret, whatever is there now',
+    );
+}

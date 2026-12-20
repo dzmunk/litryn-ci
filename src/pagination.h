@@ -2,6 +2,7 @@
 #define LITRYN_PAGINATION_H
 #include "block_layout.h"
 #include "page_geometry.h"
+#include "paragraph_record.h"
 
 /* Private logical content pages. Signed Q31.32 inches, positive downward;
  * page-local origin zero. No width, margins, paper/device or reflow semantics. */
@@ -121,16 +122,6 @@ static inline litryn_layout_unit litryn_publishing_lane_width(litryn_layout_unit
     return (measure - gaps * split.gutter) / (litryn_layout_unit)split.lanes;
 }
 
-typedef struct litryn_publishing_flow_keep
-{
-    unsigned char minimum_before, minimum_after; /* 0/1 unrestricted, maximum 8. */
-    /* Zero: none; else its last line stands in the column of the next paragraph's first
-     * with_next lines (all of them when it has fewer), any count. */
-    unsigned with_next;
-    /* Its lines in one column, unless it opens its keep group at a column's top. */
-    bool together;
-} litryn_publishing_flow_keep;
-
 /* A balanced frame (`column-balance`, LANGUAGE §5; litryn_paragraph_optimizer_view.balance):
  * columns [first_column, + column_count), two or more and every column of one frame, each holding
  * `extent`, less than its box holds. column_count zero: none. */
@@ -140,7 +131,7 @@ typedef struct litryn_publishing_flow_balance
     litryn_layout_unit extent;
 } litryn_publishing_flow_balance;
 
-/* A paragraph's place in a table (LANGUAGE §8), litryn_publishing_flow_plan.cells: the same bits
+/* A paragraph's place in a table (LANGUAGE §8), litryn_paragraph_setup.cell: the same bits
  * as litryn_paragraph_flow.cells (text layout checks they agree), so every paragraph of a cell is
  * nonzero, one that neither opens nor closes anything too. */
 enum
@@ -155,7 +146,7 @@ enum
     LITRYN_PUBLISHING_CELL_TOP = 1 << LITRYN_PUBLISHING_CELL_ALIGN_SHIFT
 };
 
-/* A row's part of its table (litryn_publishing_flow_plan.row_roles; litryn_paragraph_flow's). */
+/* A row's part of its table (litryn_paragraph_setup.row_role; litryn_paragraph_flow's). */
 enum
 {
     LITRYN_PUBLISHING_ROW_BODY = 0,
@@ -175,32 +166,79 @@ typedef struct litryn_publishing_flow_plan
 {
     const litryn_publishing_flow_position *positions;
     size_t line_count;
-    /* Resolved input-paragraph transitions, with the same meaning as the
-     * frame producer: 0 continue, 1 column, 2 frame, 3 page, 4 left page, 5 right
-     * page (the column box's side); one the position
-     * already satisfies does nothing. The complete paragraph inventory
-     * (including empty records) must match. */
-    const unsigned char *break_before;
-    size_t break_count;
+    /* Optional: each input paragraph's record (litryn_paragraph_record), of every paragraph of
+     * the layout, its values checked where it is made; record_has states which inputs the records
+     * have where placement reads that (LITRYN_PARAGRAPH_HAS_*), and each one's values are zero
+     * (none) without them. NULL: no paragraph has any. Placement reads, of a paragraph's record:
+     * - its break (setup.break_before), resolved as the frame producer resolves it: 0 continue,
+     *   1 column, 2 frame, 3 page, 4 left page, 5 right page (the column box's side); one the
+     *   position already satisfies does nothing;
+     * - its keeps as the frames state them (frame_keep), checked on placed lines apart from the
+     *   composer's;
+     * - its indent and hanging marker end, as text layout reads them, and its first line's indent
+     *   (setup.line_indents[0]), signed, which narrows its first line;
+     * - its drop cap (setup.cap): a cap's lines after its first are narrowed by its width, and a
+     *   footnote's paragraph shorter than its cap ends its pitch per missing line below its last
+     *   line;
+     * - its kept before-space (setup.kept_before): the part of its before-space, at most all of
+     *   it, a column's top keeps, a paragraph box's top inset;
+     * - its lanes (litryn_publishing_flow_split, plan_split);
+     * - with keeps, its place in a table (LANGUAGE §8, setup.cell) and its row's least height
+     *   (setup.row_height). A row's cells stand side by side from its top in one column; once its
+     *   height is known, a cell aligned to the center or the bottom moves its placed lines down by
+     *   the half or the whole of what it leaves, a half rounded down;
+     * - with cells, the space above the table it opens and below the one it closes
+     *   (setup.table_spaces);
+     * - with cells, its row's part of its table (setup.row_role, LITRYN_PUBLISHING_ROW_*; without
+     *   ROW_ROLES every row a body row). Checked apart from the optimizer: the header rows' extent
+     *   is measured where they stand, in one column, from the first's top to the last's foot; a
+     *   body row after a body row in another column opens a part at that column's top, its rows
+     *   below that extent (left for the header rows repeated there); the footer rows' extent,
+     *   measured as theirs, must fit below the last row of every part before a break (where they
+     *   are repeated);
+     * - with cells, the rows its cell spans when more than one (setup.row_span; zero: one).
+     *   Checked as the optimizer places it: a spanning cell stands from its row's top and ends no
+     *   lower than the last row it spans, whose cells it then aligns within;
+     * - with cells, a quarter-turned cell's measure (setup.cell_measure), zero for every other.
+     *   Its lines stand from its row's top down, one after another with its paragraphs' whole
+     *   spacing, unbounded by the column, their measure it less their indents; they leave the
+     *   column where the row's top is, and the cell ends its top inset, measure and bottom inset
+     *   below the row's top, as an upright cell ends below its last line: a cell aligned to the
+     *   center or bottom moves them by the half or the whole of what the row leaves below that
+     *   end;
+     * - with SPANS and regions, the columns it spans (setup.span_columns; zero or one: none),
+     *   which its lines' regions hold, a frame of fewer columns all of them;
+     * - with GRID, whether it stands on the document's baseline grid (setup.grid_align; the
+     *   publishing model's, LANGUAGE §4). An aligned paragraph's lines stand where
+     *   litryn_layout_grid_place puts them from their column's grid origin (its top within its
+     *   frame: a span band's top, else zero), except a table's, those beside a drop cap after its
+     *   first, a marker's and the virtual suffix's; a split paragraph's band top likewise, each
+     *   with grid_tolerance (text layout's LITRYN_LAYOUT_GRID_TOLERANCE);
+     * - with ANCHORS, 1 for a paragraph of an object at its column's top, 2 at its bottom, zero
+     *   otherwise (setup.anchor, LANGUAGE §5). Its lines are placed as written, then, a column at
+     *   a time, each maximal run of consecutive lines of one edge (no list marker among them)
+     *   moves to the column's top or foot, stacked in order, apart from what follows it by its
+     *   last paragraph's after-space, cut to what the column left below it, when its last line
+     *   ends that paragraph; the column's other lines move past the blocks, a marker with the
+     *   line after it. The positions are checked after the move; each block keeps with its
+     *   anchor, the line after it (keeps). A table's lines move as any other's. Not with
+     *   footnotes, header or footer rows, lanes, spans, the grid or balance;
+     * - with FIRST_METRICS, its cap height, x-height and leading (setup.first_metrics). A line at
+     *   the top of a column of a frame with a `first-baseline`
+     *   (litryn_publishing_frame.first_baseline), in no band below its frame's top, of no split
+     *   paragraph, table or object at a column's edge and no drop cap's line after its first,
+     *   stands with its baseline that offset below the column's top, its own top above it by its
+     *   height above its baseline (above the column's top when that is more); then on the grid
+     *   when aligned. Without them every line by its own height;
+     * - with FIRST_FLOORS, its first floor (setup.first_floor): where the frame's
+     *   `first-baseline` is ascent, such a line stands with its baseline the larger of its
+     *   paragraph's floor and its content's ascent (litryn_line_geometry_line.content_ascent)
+     *   below the column's top; a negative floor, or none, by its own height. */
+    litryn_paragraph_record_fn record_at;
+    void *record_user;
+    unsigned record_has;
     const size_t *start_regions; /* Resolved floors, applied before before-spacing. */
     size_t start_region_count;
-    const litryn_publishing_flow_keep *keeps; /* Independently checked on placed lines. */
-    size_t keep_count;
-    /* Same per-input-paragraph indents and hanging marker ends as text layout. */
-    const litryn_layout_unit *indents, *hanging_ends;
-    size_t indent_count;
-    /* Optional per-input-paragraph drop caps (litryn_paragraph_flow.cap_lines): a cap's lines
-     * after its first are narrowed by its width, and a footnote's paragraph shorter than its cap
-     * ends its pitch per missing line below its last line. */
-    const unsigned char *cap_lines;
-    const litryn_layout_unit *cap_widths, *cap_pitches;
-    size_t cap_count;
-    /* Optional with indents, two per input paragraph (litryn_paragraph_flow.line_indents): a
-     * paragraph's first line is narrowed by the first, signed. */
-    const litryn_layout_unit *line_indents;
-    /* Optional, one per input paragraph (litryn_paragraph_flow.kept_before): the part of its
-     * before-space, at most all of it, a column's top keeps, a paragraph box's top inset. */
-    const litryn_layout_unit *kept_before;
     /* The story opens a page of its own (a paginate's text, litryn_paragraph_flow.opens_page):
      * the first column's top keeps the before-space as after an explicit page break. */
     bool opens_page;
@@ -208,59 +246,15 @@ typedef struct litryn_publishing_flow_plan
      * overset. Its columns hold its extent wherever a column's box would: fit, spacing cuts and
      * tops. */
     litryn_publishing_flow_balance balance;
-    /* Optional, one per input paragraph: its lanes (litryn_publishing_flow_split). */
-    const litryn_publishing_flow_split *splits;
-    size_t split_count;
-    /* Optional with keeps, one per input paragraph: its place in a table (LANGUAGE §8,
-     * litryn_paragraph_flow.cells) and a row's least height. A row's cells stand side by side
-     * from its top in one column; once its height is known, a cell aligned to the center or the
-     * bottom moves its placed lines down by the half or the whole of what it leaves, a half
-     * rounded down. NULL: none. */
-    const unsigned char *cells;
-    const litryn_layout_unit *row_heights;
-    /* Optional with cells, two per input paragraph: the space above the table it opens and below
-     * the one it closes (litryn_paragraph_flow.table_spaces). NULL: none. */
-    const litryn_layout_unit *table_spaces;
-    /* Optional with cells, one per input paragraph: its row's part of its table,
-     * LITRYN_PUBLISHING_ROW_*; NULL: every row a body row. Checked apart from the optimizer: the
-     * header rows' extent is measured where they stand, in one column, from the first's top to
-     * the last's foot; a body row after a body row in another column opens a part at that
-     * column's top, its rows below that extent (left for the header rows repeated there); the
-     * footer rows' extent, measured as theirs, must fit below the last row of every part before a
-     * break (where they are repeated). */
-    const unsigned char *row_roles;
-    /* Optional with cells, one per input paragraph: the rows its cell spans when more than one
-     * (zero: one). Checked as the optimizer places it: a spanning cell stands from its row's top
-     * and ends no lower than the last row it spans, whose cells it then aligns within. */
-    const unsigned *row_spans;
-    /* Optional with cells, one per input paragraph: a quarter-turned cell's measure
-     * (litryn_paragraph_flow.cell_measures), zero for every other. Its lines stand from its row's
-     * top down, one after another with its paragraphs' whole spacing, unbounded by the column,
-     * their measure it less their indents; they leave the column where the row's top is, and the
-     * cell ends its top inset, measure and bottom inset below the row's top, as an upright cell
-     * ends below its last line: a cell aligned to the center or bottom moves them by the half or
-     * the whole of what the row leaves below that end. */
-    const litryn_layout_unit *cell_measures;
-    /* Optional with spans (`span`): the regions the positions name, as composition made them, in
-     * thread order, each frame's bands from its top down, a band of columns a region per column
-     * and a span band one; and per input paragraph the columns it spans (zero or one: none), which
-     * its lines' regions hold, a frame of fewer columns all of them. A paragraph of another
+    /* Optional with spans (`span`, LITRYN_PARAGRAPH_HAS_SPANS): the regions the positions name, as
+     * composition made them, in thread order, each frame's bands from its top down, a band of
+     * columns a region per column and a span band one. A paragraph of another
      * class than the region holding the cursor closes that band and starts in the next; a band
      * change ends a keep-with-next chain, and a span region below another band keeps its
      * before-space. */
     const litryn_publishing_flow_region *regions;
     size_t region_count;
-    const unsigned *span_columns;
-    size_t span_count;
-    /* Optional, grid_count the input paragraphs: whether each one stands on the document's
-     * baseline grid (the publishing model's, LANGUAGE §4). An aligned paragraph's lines stand
-     * where litryn_layout_grid_place puts them from their column's grid origin (its top within its
-     * frame: a span band's top, else zero), except a table's, those beside a drop cap after its
-     * first, a marker's and the virtual suffix's; a split paragraph's band top likewise, each
-     * with grid_tolerance (text layout's LITRYN_LAYOUT_GRID_TOLERANCE). */
-    const bool *grid_align;
-    size_t grid_count;
-    litryn_layout_unit grid_tolerance;
+    litryn_layout_unit grid_tolerance; /* With GRID, the records' grid_align. */
     /* Optional footnotes (LANGUAGE §8): the areas, one per column at most, columns ascending,
      * each appended after the thread's columns as a column of its own at its column's foot, as
      * wide as the thread's narrowest column from its left, note_gap and then `height` of note
@@ -276,30 +270,6 @@ typedef struct litryn_publishing_flow_plan
     const size_t *note_mark_lines, *note_starts;
     size_t note_count;
     size_t note_paragraph; /* The bodies' first paragraph, the text's paragraphs before it. */
-    /* Optional, anchor_count the input paragraphs: 1 for a paragraph of an object at its column's
-     * top, 2 at its bottom, zero otherwise (litryn_paragraph_flow.anchors, LANGUAGE §5). Its
-     * lines are placed as written, then, a column at a time, each maximal run of consecutive lines
-     * of one edge (no list marker among them) moves to the column's top or foot, stacked in
-     * order, apart from what follows it by its last paragraph's after-space, cut to what the
-     * column left below it, when its last line ends that paragraph; the column's other lines move
-     * past the blocks, a marker with the line after it. The positions are checked after the move;
-     * each block keeps with its anchor, the line after it (keeps). A table's lines move as any
-     * other's. Not with footnotes, header or footer rows, lanes, spans, the grid or balance. */
-    const unsigned char *anchors;
-    size_t anchor_count;
-    /* Optional, three per input paragraph (litryn_paragraph_flow.first_metrics): its cap height,
-     * x-height and leading. A line at the top of a column of a frame with a `first-baseline`
-     * (litryn_publishing_frame.first_baseline), in no band below its frame's top, of no split
-     * paragraph, table or object at a column's edge and no drop cap's line after its first,
-     * stands with its baseline that offset below the column's top, its own top above it by its
-     * height above its baseline (above the column's top when that is more); then on the grid when
-     * aligned. NULL: every line by its own height. */
-    const litryn_layout_unit *first_metrics;
-    /* Optional, one per input paragraph (litryn_paragraph_flow.first_floors): where the frame's
-     * `first-baseline` is ascent, such a line stands with its baseline the larger of its
-     * paragraph's floor and its content's ascent (litryn_line_geometry_line.content_ascent) below
-     * the column's top; a negative floor, by its own height. NULL: by its own height. */
-    const litryn_layout_unit *first_floors;
 } litryn_publishing_flow_plan;
 
 typedef struct litryn_publishing_flow_result litryn_publishing_flow_result;

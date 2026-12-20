@@ -431,9 +431,12 @@ Open **Technical article**.
    rectangle instead: each **Insert** entry is disabled, its tooltip saying why.
 3. With the caret on the page, press Ctrl+F and type `bullet`: both bullets are highlighted and
    counted; Enter selects the next. `verb` finds nothing on the page, since each one in Source is
-   a command's or a style's name.
-4. Press Ctrl+H: **Replace** writes the selected match, **Replace all** every match the page
-   shows, each one Undo step. Escape closes the bar.
+   a command's or a style's name. A match that ends inside a ligature (`f` in "fi") highlights the
+   whole ligature, as Word and InDesign do. The count covers the whole document and stays the same
+   as Enter moves through it: a match on a page not laid out yet is laid out when Enter reaches it,
+   and one in overset text is selected in Source, the count reading "in overset text".
+4. Press Ctrl+H: **Replace** writes the selected match, **Replace all** every match counted, each
+   one Undo step. Escape closes the bar.
 
 Rules: [Find](EDITOR_APP.md#find), [Commands at the caret](EDITOR_APP.md#commands-at-the-caret).
 

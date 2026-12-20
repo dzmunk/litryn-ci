@@ -70,6 +70,8 @@ const compositionPairs = (pairs) => {
     });
     return bytes;
 };
+// The most matches one Find asks the places of: the most the find bar looks at.
+const FIND_MATCHES = 10000;
 // A `protrusion-amounts` list's entries (LANGUAGE §6), each its characters and a left and a
 // right Ratio from 0% to 100% to 0.1% ('50%', '50.5%'), one or both: a u64 left and a u64 right in
 // thousandths, 65535 for a side not set, then the characters as a wire name. None refuses.
@@ -2651,6 +2653,31 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'find') {
+            // Find's matches (EDITOR_APP "Find"): each one's UTF-16 from and to, in order.
+            const ranges = body.ranges;
+            if (
+                !Array.isArray(ranges) ||
+                !ranges.length ||
+                ranges.length > FIND_MATCHES ||
+                ranges.some(
+                    (r, i) =>
+                        !Array.isArray(r) ||
+                        r.length !== 2 ||
+                        !r.every((n) => Number.isSafeInteger(n) && n >= 0) ||
+                        r[0] >= r[1] ||
+                        (i && r[0] < ranges[i - 1][1]),
+                )
+            )
+                throw Error('Invalid find ranges');
+            const payload = Buffer.alloc(16 * ranges.length);
+            ranges.forEach(([from, to], i) => {
+                payload.writeBigUInt64BE(BigInt(from), 16 * i);
+                payload.writeBigUInt64BE(BigInt(to), 16 * i + 8);
+            });
+            const reply = await worker.request(OP.find, document, 0, id(body.revision), payload);
+            const found = reply.status ? null : JSON.parse(reply.commandSchema);
+            return { ...snapshot(), status: reply.status, ...(found ? { found } : {}) };
         } else if (route === 'text-objects') {
             const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
@@ -2702,9 +2729,12 @@ export async function createEditorHost({
                     ['none', 'auto', 'true', 'false'].includes(body.story))
             )
                 throw Error('Invalid story identity');
+            // The artifact shown stays current while a render of its own selection is made (a
+            // completion's, a page asked for): it shows the revision still. Another story's is
+            // not current until it comes.
+            if (body.story !== undefined && body.story !== selectedStory) previewCurrent = false;
             if (body.story !== undefined) selectedStory = body.story;
             const sections = body.sections === true && updateMode === 'sections';
-            previewCurrent = false;
             const stop = Buffer.alloc(8);
             if (body.complete !== undefined) stop.writeBigUInt64BE(BigInt(body.complete));
             adopt(

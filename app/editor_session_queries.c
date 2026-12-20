@@ -684,6 +684,82 @@ litryn_result litryn_editor_session_value_given(litryn_editor_session *s, litryn
     return r;
 }
 
+static litryn_u64 word_at(const unsigned char *bytes)
+{
+    litryn_u64 v = 0;
+    for (size_t i = 0; i < 8; ++i)
+    {
+        v = v << 8 | bytes[i];
+    }
+    return v;
+}
+
+litryn_result litryn_editor_session_find(litryn_editor_session *s, litryn_u64 revision,
+                                         const unsigned char *ranges, size_t length, size_t cap,
+                                         litryn_vector *out)
+{
+    if (!s || !out || !cap || !ranges || !length || length % 16 ||
+        length / 16 > SIZE_MAX / (2 * sizeof(size_t) + sizeof(litryn_live_found)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (revision != litryn_live_get(s->live).revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const size_t count = length / 16;
+    size_t *bytes = NULL;
+    litryn_live_found *found = NULL;
+    litryn_result r = litryn_allocate(s->allocator, count * 2 * sizeof(size_t), _Alignof(size_t),
+                                      (void **)&bytes);
+    r = r == LITRYN_OK ? litryn_allocate(s->allocator, count * sizeof(litryn_live_found),
+                                         _Alignof(litryn_live_found), (void **)&found)
+                       : r;
+    for (size_t i = 0; r == LITRYN_OK && i < count * 2; ++i)
+    {
+        const litryn_u64 at = word_at(ranges + i * 8);
+        r = at > SIZE_MAX
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_source_projection_to_byte(s->projection, revision, (size_t)at, &bytes[i]);
+    }
+    litryn_u64 publication = 0;
+    r = r == LITRYN_OK ? litryn_live_find(s->live, bytes, count, found, &publication) : r;
+    r = r == LITRYN_OK ? litryn_vector_init(out, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? json_put(out, cap, "{\"publication\":\"%llu\",\"found\":[",
+                                  (unsigned long long)publication)
+                       : r;
+    const char *comma = "";
+    for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
+    {
+        const litryn_live_found *f = &found[k];
+        if (!f->counted)
+        {
+            continue;
+        }
+        const bool stops = f->anchor != SIZE_MAX;
+        r = json_put(out, cap, "%s[%zu,%lld,%lld,%lld,%lld]", comma, k,
+                     f->page == SIZE_MAX ? -1LL : (long long)f->page,
+                     stops ? (long long)f->target : -1LL, stops ? (long long)f->anchor : -1LL,
+                     stops ? (long long)f->focus : -1LL);
+        comma = ",";
+    }
+    r = r == LITRYN_OK ? json_put(out, cap, "]}") : r;
+    if (bytes)
+    {
+        litryn_deallocate(s->allocator, bytes, count * 2 * sizeof(size_t), _Alignof(size_t));
+    }
+    if (found)
+    {
+        litryn_deallocate(s->allocator, found, count * sizeof(litryn_live_found),
+                          _Alignof(litryn_live_found));
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(out);
+    }
+    return r;
+}
+
 /* A figure's own anchor, align and span and its picture's option values, as authored; absent
  * options are absent here. */
 static litryn_result outline_figure(const litryn_editor_session *s,

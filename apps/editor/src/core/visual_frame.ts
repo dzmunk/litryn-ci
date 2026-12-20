@@ -199,8 +199,11 @@ function defer(v: VisualInput, win: Window, action: number, word = false) {
 }
 
 /** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
- * person is in an editing control of the shell, and the format states follow. */
-function selection(v: VisualInput, win: Window) {
+ * person is in an editing control of the shell, and the format states follow. Only the person's
+ * own press or key (`person`) takes the editor's pane: a selection the page moves by itself (a
+ * restore on install or adoption, a reveal, a placement the editor asked for) leaves it where it
+ * is, the Source pane's caret and format states with it. */
+function selection(v: VisualInput, win: Window, person: boolean) {
     const { deps } = v;
     if (!shown(v, win)) return true;
     // A move the continuation carries, or the press it waits for, ends the typing run, as the
@@ -215,7 +218,7 @@ function selection(v: VisualInput, win: Window) {
     }
     if (!deps.publication.adoptingFrame && !v.state.moving && !v.state.continuation.pressNext)
         interrupt(v, 'selection-changed');
-    deps.takePage();
+    if (person) deps.takePage();
     const p = preview(v);
     if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
     // A selection the page moves by itself (its caret settling after a click, a publication
@@ -306,7 +309,7 @@ export function installFrameBridge(v: VisualInput) {
         history: (win, redo) => {
             if (shown(v, win)) deps.history(redo);
         },
-        selection: (win) => selection(v, win),
+        selection: (win, person) => selection(v, win, person),
         keydown: (win, event) => shown(v, win) && pageKey(v, event),
         problem: (win, invocation, x, y) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);
@@ -318,8 +321,8 @@ export function installFrameBridge(v: VisualInput) {
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value, win);
         },
-        complete: (win, kind, value) => {
-            if (shown(v, win)) awaitPages(v, kind as PendingKind, value);
+        complete: (win, kind, value, ask) => {
+            if (shown(v, win)) awaitPages(v, kind as PendingKind, value, ask);
         },
         viewed: (win, pending) => shown(v, win) && deps.session.pendingInView(pending),
         // The current page can take keys needing its stops now: pending input that waited for it

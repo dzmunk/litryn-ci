@@ -24,6 +24,8 @@ export type Intention = {
     word?: boolean;
     paste?: boolean;
     move?: CaretMove;
+    /** The page still pending a deletion reaches, asked for before it is made. */
+    ask?: number;
 };
 const CARET_KEYS = [
     'ArrowLeft',

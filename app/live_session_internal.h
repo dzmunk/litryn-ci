@@ -455,16 +455,19 @@ litryn_result litryn_live_written_scope(litryn_live_session *s,
  * page (PUBLISHING "Pending pages"): the source index its display holds gives its logical
  * position, the display's composition the lines holding it, each line's flow its page and display
  * line, and that line's cells alone its stop, so a reveal reads the logarithms of the text, its
- * lines and its pages, and the cells of one line.
- * *matches counts the stops matched (the last in *stop, global); *pending the story page of a line
- * holding it that is left pending, SIZE_MAX for none; *walked adds the records read. *known is
- * false where a display holds no source index (the control without plan stores, whose
- * itemization dies with its realization) or no written mapping holds the position (an empty
- * paragraph's, an object's end, a gap): every stop is read instead. */
+ * lines and its pages, and the cells of one line. A place no written mapping holds (an empty
+ * paragraph's, a blank line's, a gap's) is found among the cells of the pages from that of the
+ * nearest placed position before it to that of the one after it (in a story with no text, its
+ * first page). *matches counts the stops matched (the last in *stop, global); *pending the story
+ * page of a line holding it that is left pending, else, when no stop matched, the first pending
+ * page searched for a place no mapping holds, SIZE_MAX for none; *walked adds the records read
+ * and *searched the pages whose cells were searched.
+ * *known is false where a display holds no source index (the control without plan stores, whose
+ * itemization dies with its realization): every stop is read instead. */
 litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position,
                                          litryn_authored_edit_affinity affinity, size_t *stop,
                                          size_t *pending, size_t *matches, bool *known,
-                                         size_t *walked);
+                                         size_t *walked, size_t *searched);
 /* Every stop of the publication's edit index read for the positions' (the reveal's control):
  * how many stops each matches, and the last one matched. */
 litryn_result litryn_live_stops_by_walk(litryn_live_session *s, const litryn_native_scene *scene,

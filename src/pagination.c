@@ -31,79 +31,81 @@ static litryn_result add(litryn_layout_unit a, litryn_layout_unit b, litryn_layo
     return LITRYN_OK;
 }
 
-static litryn_result validate(const litryn_block_layout_view *v, litryn_layout_unit *whitespace)
+/* The paragraphs one after another, each line within its paragraph's content after the one before
+ * it, and the whitespace between and around them: the stack's extent less the lines' extents. */
+static litryn_result validate(litryn_block_layout_reader *v, litryn_layout_unit *extent,
+                              litryn_layout_unit *whitespace)
 {
-    if (v->block_extent < 0 || (v->paragraph_count && !v->paragraphs) ||
-        (v->line_count && !v->lines))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *whitespace = v->block_extent;
-    size_t next = 0;
     litryn_layout_unit cursor = 0;
-    litryn_layout_unit previous_end = 0;
+    litryn_layout_unit lines = 0;
+    size_t next = 0;
     for (size_t pi = 0; pi < v->paragraph_count; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &v->paragraphs[pi];
-        if (p->first_line != next || p->line_count > v->line_count - next ||
-            p->outer_start != cursor || p->before < 0 || p->after < 0 || p->content_start < 0 ||
-            p->content_end < p->content_start || p->outer_end < p->content_end ||
-            p->outer_end > v->block_extent)
+        const litryn_block_layout_paragraph p = litryn_block_layout_paragraph_at(v, pi);
+        if (p.first_line != next || p.line_count > v->line_count - next || p.before < 0 ||
+            p.after < 0 || p.content_start != p.before || p.content_end < p.content_start ||
+            (!p.line_count && p.content_start != p.content_end))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        litryn_layout_unit start;
         litryn_layout_unit end;
-        TRY(add(cursor, p->before, &start));
-        TRY(add(p->content_end, p->after, &end));
-        if (start != p->content_start || end != p->outer_end ||
-            (!p->line_count && p->content_start != p->content_end))
+        TRY(add(p.content_end, p.after, &end));
+        if (end != p.outer_end)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; i < p->line_count; ++i)
+        litryn_layout_unit previous_end = p.content_start;
+        for (size_t i = 0; i < p.line_count; ++i)
         {
-            const litryn_block_layout_line *l = &v->lines[next + i];
-            if (l->paragraph != pi || l->block_start < p->content_start ||
-                l->block_start < previous_end || l->block_end <= l->block_start ||
-                l->block_end > p->content_end || l->baseline < l->block_start ||
-                l->baseline > l->block_end || (!i && l->block_start != p->content_start))
+            const litryn_block_layout_line l = litryn_block_layout_line_at(v, next + i);
+            if (l.paragraph != pi || l.input_line != next + i || l.block_start < previous_end ||
+                l.block_end <= l.block_start || l.block_end > p.content_end ||
+                l.baseline < l.block_start || l.baseline > l.block_end ||
+                (!i && l.block_start != p.content_start))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            *whitespace -= l->block_end - l->block_start;
-            previous_end = l->block_end;
+            TRY(add(lines, l.block_end - l.block_start, &lines));
+            previous_end = l.block_end;
         }
-        if (p->line_count && previous_end != p->content_end)
+        if (p.line_count && previous_end != p.content_end)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        next += p->line_count;
-        cursor = p->outer_end;
+        TRY(add(cursor, p.outer_end, &cursor));
+        next += p.line_count;
     }
-    return next == v->line_count && cursor == v->block_extent ? LITRYN_OK
-                                                              : LITRYN_ERROR_INVALID_ARGUMENT;
+    if (next != v->line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *extent = cursor;
+    *whitespace = cursor - lines;
+    return LITRYN_OK;
 }
 
 typedef struct scanner
 {
-    const litryn_block_layout_view *input;
+    litryn_block_layout_reader *input;
+    litryn_block_layout_stack stack;
+    litryn_layout_unit extent;
     litryn_pagination_result *result;
     litryn_pagination_work work;
     size_t next;
     litryn_block_layout_line current;
 } scanner;
 
-static void load(scanner *s)
+static litryn_result load(scanner *s)
 {
     if (s->next < s->input->line_count)
     {
-        s->current = s->input->lines[s->next];
+        TRY(litryn_block_layout_stacked_line(s->input, &s->stack, s->next, &s->current));
         ++s->work.lines_examined;
     }
+    return LITRYN_OK;
 }
 
-static void emit_line(scanner *s, litryn_layout_unit start)
+static litryn_result emit_line(scanner *s, litryn_layout_unit start)
 {
     litryn_pagination_line l = {.input_line = s->next,
                                 .page = s->result->pages.length,
@@ -114,21 +116,21 @@ static void emit_line(scanner *s, litryn_layout_unit start)
     s->result->lines[s->next] = l;
     ++s->next;
     ++s->work.lines;
-    load(s);
+    return load(s);
 }
 
 static litryn_result paginate(scanner *s)
 {
     litryn_layout_unit start = 0;
-    load(s);
-    while (start < s->input->block_extent)
+    TRY(load(s));
+    while (start < s->extent)
     {
         /* Output counts/bytes cannot wrap, even for enormous whitespace flow. */
         if (s->result->pages.length >= SIZE_MAX / sizeof(litryn_pagination_page))
         {
             return LITRYN_ERROR_LIMIT;
         }
-        litryn_layout_unit remaining = s->input->block_extent - start;
+        litryn_layout_unit remaining = s->extent - start;
         litryn_layout_unit amount =
             remaining < s->result->page_block_extent ? remaining : s->result->page_block_extent;
         litryn_layout_unit nominal = start + amount; /* <= validated root extent. */
@@ -138,7 +140,7 @@ static litryn_result paginate(scanner *s)
         while (s->next < s->input->line_count && s->current.block_end <= nominal)
         {
             s->work.exact_line_end_boundaries += s->current.block_end == nominal;
-            emit_line(s, start);
+            TRY(emit_line(s, start));
         }
         if (s->next < s->input->line_count)
         {
@@ -156,7 +158,7 @@ static litryn_result paginate(scanner *s)
                 {
                     p.flow_end = s->current.block_end;
                     p.overfull = true;
-                    emit_line(s, start);
+                    TRY(emit_line(s, start));
                 }
             }
         }
@@ -185,10 +187,11 @@ litryn_result litryn_pagination_build(litryn_allocator allocator,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_block_layout_view v;
-    TRY(litryn_block_layout_get(q->layout, &v));
+    litryn_block_layout_reader v;
+    TRY(litryn_block_layout_read(q->layout, &v));
+    litryn_layout_unit extent;
     litryn_layout_unit whitespace;
-    TRY(validate(&v, &whitespace));
+    TRY(validate(&v, &extent, &whitespace));
     /* Each page contains at most nominal capacity of whitespace; overfull pages
      * contain only one atomic line. Reject an impossible minimum output size
      * without iterating through a gigantic spacing interval. */
@@ -214,7 +217,7 @@ litryn_result litryn_pagination_build(litryn_allocator allocator,
         status = litryn_allocate(allocator, v.line_count * sizeof(*r->lines),
                                  _Alignof(litryn_pagination_line), (void **)&r->lines);
     }
-    scanner s = {.input = &v, .result = r};
+    scanner s = {.input = &v, .result = r, .extent = extent};
     if (status == LITRYN_OK)
     {
         status = paginate(&s);
@@ -329,8 +332,7 @@ typedef struct column_wraps
     bool read;
 } column_wraps;
 
-static litryn_result composition(const litryn_block_layout_view *blocks,
-                                 litryn_line_compose_view *out)
+static litryn_result composition(litryn_block_layout_reader *blocks, litryn_line_compose_view *out)
 {
     litryn_line_geometry_view geometry;
     litryn_margin_protrusion_view protrusion;
@@ -345,34 +347,11 @@ static litryn_result composition(const litryn_block_layout_view *blocks,
     TRY(litryn_line_compose_get(spacing.composition, out));
     const size_t n = blocks->line_count;
     if (geometry.line_count != n || protrusion.line_count != n || tracking.line_count != n ||
-        expansion.line_count != n || spacing.line_count != n || out->line_count != n ||
-        (n && !geometry.segments))
+        expansion.line_count != n || spacing.line_count != n || out->line_count != n)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(out);
-    for (size_t i = 0; i < n; ++i)
-    {
-        if (blocks->lines[i].input_line != i ||
-            litryn_line_compose_read_line(&lines, i).max_inline_advance <= 0)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    size_t next = 0;
-    for (size_t pi = 0; pi < geometry.paragraph_count; ++pi)
-    {
-        const litryn_line_geometry_segment *g = &geometry.segments[pi];
-        for (size_t k = 0; k < g->line_count; ++k)
-        {
-            if (g->lines[k].input_line + g->line_delta != next + k)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        next += g->line_count;
-    }
-    return next == n ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+    return LITRYN_OK;
 }
 
 static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publishing_view *model)
@@ -426,6 +405,44 @@ static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publ
         frame = model->frames[frame].next;
     }
     return LITRYN_OK;
+}
+
+/* A paragraph's record (litryn_publishing_flow_plan.record_at), none without records. */
+static const litryn_paragraph_record *plan_record(const litryn_publishing_flow_plan *plan,
+                                                  size_t paragraph)
+{
+    static const litryn_paragraph_record none = {
+        .setup = {.first_line_end = SIZE_MAX, .first_floor = -1}};
+    return plan->record_at ? plan->record_at(plan->record_user, paragraph) : &none;
+}
+
+/* Whether the plan's records have an input (LITRYN_PARAGRAPH_HAS_*). */
+static bool plan_has(const litryn_publishing_flow_plan *plan, unsigned input)
+{
+    return plan->record_at && (plan->record_has & input);
+}
+
+/* A paragraph's lanes (its record's), zero lanes for none. */
+static litryn_publishing_flow_split plan_split(const litryn_publishing_flow_plan *plan,
+                                               size_t paragraph)
+{
+    if (!plan_has(plan, LITRYN_PARAGRAPH_HAS_SPLITS))
+    {
+        return (litryn_publishing_flow_split){0};
+    }
+    const litryn_paragraph_record *r = plan_record(plan, paragraph);
+    return (litryn_publishing_flow_split){.lanes = r->setup.split_lanes,
+                                          .from_right = r->split_from_right,
+                                          .gutter = r->split_gutter,
+                                          .left = r->split_left,
+                                          .width = r->split_width};
+}
+
+/* A paragraph's hanging marker end, zero for none. */
+static litryn_layout_unit plan_hanging(const litryn_publishing_flow_plan *plan, size_t paragraph)
+{
+    return plan_has(plan, LITRYN_PARAGRAPH_HAS_INDENTS) ? plan_record(plan, paragraph)->hanging_end
+                                                        : 0;
 }
 
 /* With spans, the plan's regions (litryn_publishing_flow_plan.regions): in thread order, each
@@ -584,18 +601,18 @@ static litryn_result note_cap(const litryn_publishing_flow_plan *plan,
                               litryn_layout_unit *missing)
 {
     const size_t pi = p->input_paragraph;
-    const size_t cap = pi < plan->cap_count ? plan->cap_lines[pi] : 0;
+    const litryn_paragraph_flow_cap c = plan_record(plan, pi)->setup.cap;
+    const size_t cap = c.lines;
     *joined = cap < p->line_count ? cap : p->line_count;
     *missing = 0;
     if (cap > p->line_count)
     {
         const litryn_layout_unit lacking = (litryn_layout_unit)(cap - p->line_count);
-        if (!plan->cap_pitches || plan->cap_pitches[pi] <= 0 ||
-            plan->cap_pitches[pi] > INT64_MAX / lacking)
+        if (c.pitch <= 0 || c.pitch > INT64_MAX / lacking)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        *missing = lacking * plan->cap_pitches[pi];
+        *missing = lacking * c.pitch;
     }
     return LITRYN_OK;
 }
@@ -603,12 +620,12 @@ static litryn_result note_cap(const litryn_publishing_flow_plan *plan,
 /* A footnote's split paragraph (LANGUAGE §4): the least band whose lanes, each taking its lines
  * while they fit, hold them all, the height its lines take as one in an area; zero lanes for a
  * paragraph not split. */
-static litryn_result note_lanes(const litryn_block_layout_view *blocks,
+static litryn_result note_lanes(litryn_block_layout_reader *blocks,
                                 const litryn_publishing_flow_plan *plan,
                                 const litryn_block_layout_paragraph *p, unsigned *lanes,
                                 litryn_layout_unit *band)
 {
-    *lanes = plan->split_count ? plan->splits[p->input_paragraph].lanes : 0;
+    *lanes = plan_split(plan, p->input_paragraph).lanes;
     *band = 0;
     if (!*lanes || !p->line_count)
     {
@@ -618,7 +635,9 @@ static litryn_result note_lanes(const litryn_block_layout_view *blocks,
     litryn_layout_unit total = 0, low = 0;
     for (size_t n = 0; n < p->line_count; ++n)
     {
-        const litryn_block_layout_line *line = &blocks->lines[p->first_line + n];
+        const litryn_block_layout_line line_at =
+            litryn_block_layout_line_at(blocks, p->first_line + n);
+        const litryn_block_layout_line *line = &line_at;
         const litryn_layout_unit height = line->block_end - line->block_start;
         TRY(add(total, height, &total));
         low = height > low ? height : low;
@@ -631,7 +650,9 @@ static litryn_result note_lanes(const litryn_block_layout_view *blocks,
         litryn_layout_unit lane = 0;
         for (size_t n = 0; n < p->line_count; ++n)
         {
-            const litryn_block_layout_line *line = &blocks->lines[p->first_line + n];
+            const litryn_block_layout_line line_at =
+                litryn_block_layout_line_at(blocks, p->first_line + n);
+            const litryn_block_layout_line *line = &line_at;
             const litryn_layout_unit height = line->block_end - line->block_start;
             if (height > middle - lane)
             {
@@ -658,7 +679,7 @@ static litryn_result note_lanes(const litryn_block_layout_view *blocks,
  * placed; else an area holds exactly its lines, and no line owed to a column (its note's mark in
  * it or before) that its area leaves out would have fitted there below the text's last line. */
 static litryn_result check_notes(const litryn_publishing_flow_result *r,
-                                 const litryn_block_layout_view *blocks,
+                                 litryn_block_layout_reader *blocks,
                                  const litryn_publishing_flow_plan *plan)
 {
     const litryn_publishing_flow_line *ls = r->lines.data;
@@ -691,11 +712,12 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
     /* A drop cap's lines stand in one area, and a split paragraph's. */
     for (size_t pi = plan->note_paragraph; pi < blocks->paragraph_count; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
+        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
+        const litryn_block_layout_paragraph *p = &p_at;
         size_t joined;
         litryn_layout_unit missing;
         TRY(note_cap(plan, p, &joined, &missing));
-        if (plan->split_count && plan->splits[p->input_paragraph].lanes)
+        if (plan_split(plan, p->input_paragraph).lanes)
         {
             joined = p->line_count;
         }
@@ -778,13 +800,16 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
         /* A hanging marker takes no extent: it goes with the line after it, a drop cap's lines
          * go together, with the extent of those it lacks, and a split paragraph's in its band. */
         size_t line = next;
-        while (
-            line + 1 < r->lines.length && plan->indent_count &&
-            plan->hanging_ends[blocks->paragraphs[blocks->lines[line].paragraph].input_paragraph])
+        while (line + 1 < r->lines.length &&
+               plan_hanging(plan, litryn_block_layout_paragraph_at(
+                                      blocks, litryn_block_layout_line_at(blocks, line).paragraph)
+                                      .input_paragraph))
         {
             ++line;
         }
-        const litryn_block_layout_paragraph *p = &blocks->paragraphs[blocks->lines[line].paragraph];
+        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(
+            blocks, litryn_block_layout_line_at(blocks, line).paragraph);
+        const litryn_block_layout_paragraph *p = &p_at;
         size_t joined;
         litryn_layout_unit missing;
         TRY(note_cap(plan, p, &joined, &missing));
@@ -803,7 +828,10 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
         }
         for (size_t k = line; k < unit && !lanes; ++k)
         {
-            TRY(add(need, blocks->lines[k].block_end - blocks->lines[k].block_start, &need));
+            TRY(add(need,
+                    litryn_block_layout_line_at(blocks, k).block_end -
+                        litryn_block_layout_line_at(blocks, k).block_start,
+                    &need));
         }
         if (unit == p->first_line + p->line_count)
         {
@@ -931,13 +959,14 @@ static litryn_result close_part(litryn_publishing_flow_result *r, lane_part *par
 }
 
 static litryn_result place_thread(litryn_publishing_flow_result *r,
-                                  const litryn_block_layout_view *blocks,
+                                  litryn_block_layout_reader *blocks,
                                   const litryn_line_compose_view *composed)
 {
     size_t column = 0;
     for (size_t pi = 0; pi < blocks->paragraph_count; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
+        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
+        const litryn_block_layout_paragraph *p = &p_at;
         /* Without a plan there are no breaks and nothing a column's top keeps. */
         const bool top = column_top(r, &column, p->first_line);
         TRY(cut_spacing(r, column, top ? 0 : p->before, NULL));
@@ -945,7 +974,8 @@ static litryn_result place_thread(litryn_publishing_flow_result *r,
         for (size_t n = 0; n < p->line_count; ++n)
         {
             const size_t i = p->first_line + n;
-            const litryn_block_layout_line *input = &blocks->lines[i];
+            const litryn_block_layout_line input_at = litryn_block_layout_line_at(blocks, i);
+            const litryn_block_layout_line *input = &input_at;
             litryn_publishing_flow_line line = {.input_line = i, .column = SIZE_MAX};
             consume_spacing(r, &column, input->block_start - previous, i);
             const litryn_layout_unit height = input->block_end - input->block_start;
@@ -997,25 +1027,28 @@ static litryn_result place_thread(litryn_publishing_flow_result *r,
     return LITRYN_OK;
 }
 
-/* Whether a line is a list's marker (litryn_publishing_flow_plan.hanging_ends). */
-static bool marker_line(const litryn_block_layout_view *blocks,
-                        const litryn_publishing_flow_plan *plan, size_t line)
+/* Whether a line is a list's marker (its record's hanging_end). */
+static bool marker_line(litryn_block_layout_reader *blocks, const litryn_publishing_flow_plan *plan,
+                        size_t line)
 {
-    const size_t pi = blocks->paragraphs[blocks->lines[line].paragraph].input_paragraph;
-    return plan->indent_count && plan->hanging_ends[pi];
+    const size_t pi = litryn_block_layout_paragraph_at(
+                          blocks, litryn_block_layout_line_at(blocks, line).paragraph)
+                          .input_paragraph;
+    return plan_hanging(plan, pi) != 0;
 }
 
-/* A line's edge: an object's at its column's top or bottom (litryn_publishing_flow_plan.anchors).
- */
-static unsigned char line_edge(const litryn_block_layout_view *blocks,
+/* A line's edge: an object's at its column's top or bottom (its record's setup.anchor). */
+static unsigned char line_edge(litryn_block_layout_reader *blocks,
                                const litryn_publishing_flow_plan *plan, size_t line)
 {
-    const size_t pi = blocks->paragraphs[blocks->lines[line].paragraph].input_paragraph;
-    return pi < plan->anchor_count ? plan->anchors[pi] : 0;
+    const size_t pi = litryn_block_layout_paragraph_at(
+                          blocks, litryn_block_layout_line_at(blocks, line).paragraph)
+                          .input_paragraph;
+    return plan_has(plan, LITRYN_PARAGRAPH_HAS_ANCHORS) ? plan_record(plan, pi)->setup.anchor : 0;
 }
 
 static litryn_result place_marker(litryn_publishing_flow_result *r,
-                                  const litryn_block_layout_view *blocks,
+                                  litryn_block_layout_reader *blocks,
                                   const litryn_publishing_flow_plan *plan,
                                   const litryn_block_layout_paragraph *p, size_t *column)
 {
@@ -1042,7 +1075,8 @@ static litryn_result place_marker(litryn_publishing_flow_result *r,
         advance_column(r, column, p->first_line);
     }
     const size_t i = p->first_line;
-    const litryn_block_layout_line *input = &blocks->lines[i];
+    const litryn_block_layout_line input_at = litryn_block_layout_line_at(blocks, i);
+    const litryn_block_layout_line *input = &input_at;
     litryn_publishing_flow_line line = {.input_line = i, .column = SIZE_MAX};
     if (*column < r->columns.length)
     {
@@ -1061,7 +1095,7 @@ static litryn_result place_marker(litryn_publishing_flow_result *r,
 }
 
 /* A cell of the table row being placed: its first placed line, its end, the rows it spans, whether
- * it is quarter-turned (litryn_publishing_flow_plan.cell_measures) and its alignment. */
+ * it is quarter-turned (litryn_paragraph_setup.cell_measure) and its alignment. */
 typedef struct table_cell
 {
     size_t first_line;
@@ -1081,7 +1115,7 @@ typedef struct table_span
     unsigned char align;
 } table_span;
 
-/* The table row being placed (litryn_publishing_flow_plan.cells): its column (the column count in
+/* The table row being placed (litryn_paragraph_setup.cell): its column (the column count in
  * the virtual suffix), its top and the furthest its cells reach there, and its cells (table_cell,
  * `cells` of them), at most one a column. Where the quarter-turned cell being placed has stacked
  * its lines down to, from the row's top; its top inset (its first paragraph's space before) and,
@@ -1125,20 +1159,21 @@ static litryn_layout_unit *table_used(litryn_publishing_flow_result *r, size_t c
                : virtual_used;
 }
 
-/* A paragraph's row's part of its table (litryn_publishing_flow_plan.row_roles). */
+/* A paragraph's row's part of its table (its record's setup.row_role). */
 static unsigned char plan_role(const litryn_publishing_flow_plan *plan, size_t paragraph,
                                size_t count)
 {
-    return plan->row_roles && paragraph < count ? plan->row_roles[paragraph]
-                                                : LITRYN_PUBLISHING_ROW_BODY;
+    return plan_has(plan, LITRYN_PARAGRAPH_HAS_ROW_ROLES) && paragraph < count
+               ? plan_record(plan, paragraph)->setup.row_role
+               : LITRYN_PUBLISHING_ROW_BODY;
 }
 
-/* The space above the table paragraph opens, or below the one it closes
- * (litryn_publishing_flow_plan.table_spaces). */
+/* The space above the table paragraph opens, or below the one it closes (its record's
+ * setup.table_spaces). */
 static litryn_layout_unit plan_space(const litryn_publishing_flow_plan *plan, size_t paragraph,
                                      bool below)
 {
-    return plan->table_spaces ? plan->table_spaces[2 * paragraph + below] : 0;
+    return plan_record(plan, paragraph)->setup.table_spaces[below];
 }
 
 /* A row opens where the column stands (past a full one); a later cell starts at its top again. A
@@ -1220,29 +1255,29 @@ static litryn_result table_open(litryn_publishing_flow_result *r, unsigned char 
     return LITRYN_OK;
 }
 
-/* A quarter-turned cell's paragraph (litryn_publishing_flow_plan.cell_measures): from where its
+/* A quarter-turned cell's paragraph (litryn_paragraph_setup.cell_measure): from where its
  * cell has stacked to, its whole before-space, then its lines one after another, each measured at
  * the cell's measure less its indents, then its whole after-space, none cut by the column's end.
  * Its lines stand in its row's column (overset with the row in the virtual suffix) and leave the
  * column's used extent as it was: the cell ends its top inset, measure and bottom inset below the
  * row's top (table_row.turn_end). */
 static litryn_result place_turned(litryn_publishing_flow_result *r,
-                                  const litryn_block_layout_view *blocks,
+                                  litryn_block_layout_reader *blocks,
                                   const litryn_line_compose_view *composed,
                                   const litryn_publishing_flow_plan *plan,
                                   const litryn_block_layout_paragraph *p,
                                   litryn_layout_unit measure, size_t column, table_row *row)
 {
     const size_t pi = p->input_paragraph;
+    const litryn_paragraph_record *record = plan_record(plan, pi);
     if (column != row->column || !row->cells ||
         !((const table_cell *)row->cell_list.data)[row->cells - 1].turned ||
-        (plan->indent_count && plan->hanging_ends[pi]) ||
-        (plan->split_count && plan->splits[pi].lanes) ||
-        (pi < plan->cap_count && plan->cap_lines[pi]))
+        plan_hanging(plan, pi) || plan_split(plan, pi).lanes || record->setup.cap.lines)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_layout_unit indent = plan->indent_count ? plan->indents[pi] : 0;
+    const litryn_layout_unit indent =
+        plan_has(plan, LITRYN_PARAGRAPH_HAS_INDENTS) ? record->setup.indent : 0;
     litryn_layout_unit width;
     TRY(add(measure, indent, &width));
     TRY(add(row->turn_used, p->before, &row->turn_used));
@@ -1250,16 +1285,18 @@ static litryn_result place_turned(litryn_publishing_flow_result *r,
     for (size_t n = 0; n < p->line_count; ++n)
     {
         const size_t i = p->first_line + n;
-        const litryn_block_layout_line *input = &blocks->lines[i];
+        const litryn_block_layout_line input_at = litryn_block_layout_line_at(blocks, i);
+        const litryn_block_layout_line *input = &input_at;
         const litryn_layout_unit height = input->block_end - input->block_start;
         const litryn_publishing_flow_position selected = plan->positions[i];
         TRY(add(row->turn_used, input->block_start - previous, &row->turn_used));
         litryn_layout_unit narrowed = indent;
-        if (!n && plan->line_indents)
+        if (!n && plan_has(plan, LITRYN_PARAGRAPH_HAS_LINE_INDENTS))
         {
             /* Its first indent (LANGUAGE §4), signed, never before the start edge. */
-            const litryn_layout_unit first = plan->line_indents[2 * pi];
-            if (!plan->indent_count || first > INT64_MAX - narrowed || narrowed + first < 0)
+            const litryn_layout_unit first = record->setup.line_indents[0];
+            if (!plan_has(plan, LITRYN_PARAGRAPH_HAS_INDENTS) || first > INT64_MAX - narrowed ||
+                narrowed + first < 0)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1487,38 +1524,43 @@ static size_t span_class(const litryn_publishing_flow_result *r,
 {
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    const unsigned span = plan->span_count ? plan->span_columns[paragraph] : 0;
+    const unsigned span = plan_has(plan, LITRYN_PARAGRAPH_HAS_SPANS)
+                              ? plan_record(plan, paragraph)->setup.span_columns
+                              : 0;
     const size_t frame_columns = model_columns(r, c->box.frame);
     return span > 1 && frame_columns > 1 ? (span < frame_columns ? span : frame_columns) : 1;
 }
 
-/* The baseline grid (litryn_publishing_flow_plan.grid_align): where input line `i`, line `n` of
+/* The baseline grid (litryn_paragraph_setup.grid_align): where input line `i`, line `n` of
  * paragraph `pi`, stands from `used` in column `column`; `used` unless the line is aligned. */
 static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
-                              const litryn_block_layout_view *blocks,
+                              litryn_block_layout_reader *blocks,
                               const litryn_publishing_flow_plan *plan, size_t pi, size_t n,
                               size_t i, size_t column, litryn_layout_unit used,
                               litryn_layout_unit *out)
 {
-    const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
-    const litryn_layout_unit above = blocks->lines[i].baseline - blocks->lines[i].block_start;
+    const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
+    const litryn_block_layout_paragraph *p = &p_at;
+    const litryn_layout_unit above = litryn_block_layout_line_at(blocks, i).baseline -
+                                     litryn_block_layout_line_at(blocks, i).block_start;
     *out = used;
-    if (column >= r->columns.length || above <= 0 || (plan->cells && plan->cells[pi]) ||
-        (p->input_paragraph < plan->cap_count && n && n < plan->cap_lines[p->input_paragraph]))
+    const litryn_paragraph_record *record = plan_record(plan, p->input_paragraph);
+    if (column >= r->columns.length || above <= 0 || plan_record(plan, pi)->setup.cell ||
+        (n && n < record->setup.cap.lines))
     {
         return LITRYN_OK;
     }
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    /* A column's first line by its frame's first baseline (litryn_publishing_flow_plan.
-     * first_metrics), as the optimizer stands it (litryn_paragraph_flow.first_kinds). */
+    /* A column's first line by its frame's first baseline (its record's setup.first_metrics), as
+     * the optimizer stands it (litryn_paragraph_flow.first_kinds). */
     litryn_layout_unit stand = above;
     const litryn_publishing_frame *frame =
         c->box.frame < r->frame_count ? &r->frames[c->box.frame] : NULL;
-    const bool top = frame && !used && !c->region.top && !c->area_of &&
-                     !(pi < plan->split_count && plan->splits[pi].lanes) &&
-                     !(pi < plan->anchor_count && plan->anchors[pi]);
-    if (top && frame->first_baseline && plan->first_metrics)
+    const bool top =
+        frame && !used && !c->region.top && !c->area_of && !plan_split(plan, pi).lanes &&
+        !(plan_has(plan, LITRYN_PARAGRAPH_HAS_ANCHORS) && plan_record(plan, pi)->setup.anchor);
+    if (top && frame->first_baseline && plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_METRICS))
     {
         if (frame->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH)
         {
@@ -1530,24 +1572,26 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
         }
         else
         {
-            stand = plan->first_metrics[3 * p->input_paragraph + frame->first_baseline - 1];
+            stand = record->setup.first_metrics[frame->first_baseline - 1];
         }
     }
-    else if (top && !frame->first_baseline && !frame->along && plan->first_floors &&
-             plan->first_floors[p->input_paragraph] >= 0)
+    else if (top && !frame->first_baseline && !frame->along &&
+             plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_FLOORS) && record->setup.first_floor >= 0)
     {
-        /* Ascent: its own extra leading dropped (litryn_paragraph_flow.first_floors), never
-         * standing lower. */
+        /* Ascent: its own extra leading dropped (its record's setup.first_floor), never standing
+         * lower. */
         litryn_line_geometry_view geometry;
         TRY(litryn_line_geometry_get(blocks->geometry, &geometry));
         litryn_line_geometry_reader reader = {.view = &geometry};
-        const litryn_layout_unit floor = plan->first_floors[p->input_paragraph];
+        const litryn_layout_unit floor = record->setup.first_floor;
         const litryn_layout_unit ascent =
-            litryn_line_geometry_line_at(&reader, blocks->lines[i].input_line).content_ascent;
+            litryn_line_geometry_line_at(&reader, litryn_block_layout_line_at(blocks, i).input_line)
+                .content_ascent;
         const litryn_layout_unit least = ascent > floor ? ascent : floor;
         stand = least < above ? least : above;
     }
-    if (g.increment && pi < plan->grid_count && plan->grid_align[pi])
+    if (g.increment && plan_has(plan, LITRYN_PARAGRAPH_HAS_GRID) &&
+        plan_record(plan, pi)->setup.grid_align)
     {
         TRY(litryn_layout_grid_place(g.increment, g.start, g.tolerance, c->region.top, used, stand,
                                      out));
@@ -1567,8 +1611,9 @@ static bool first_risen(const litryn_publishing_flow_result *r,
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
     return c->box.frame < r->frame_count &&
-           (r->frames[c->box.frame].first_baseline || plan->first_floors) && !c->used &&
-           !c->area_of;
+           (r->frames[c->box.frame].first_baseline ||
+            plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_FLOORS)) &&
+           !c->used && !c->area_of;
 }
 
 /* Text wrap, placed apart from the optimizer: the blocks of column `column`,
@@ -2004,14 +2049,14 @@ static litryn_result take_suffix(litryn_publishing_flow_result *r, const flow_ta
 }
 
 static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
-                                      const litryn_block_layout_view *blocks,
+                                      litryn_block_layout_reader *blocks,
                                       const litryn_line_compose_view *composed,
                                       const litryn_publishing_flow_plan *plan, table_row *row,
                                       litryn_layout_unit *walked, const flow_take *take)
 {
     /* The grid is the publishing model's, not the plan's. */
     grid g = {.tolerance = plan->grid_tolerance};
-    if (plan->grid_count)
+    if (plan_has(plan, LITRYN_PARAGRAPH_HAS_GRID))
     {
         litryn_publishing_view model;
         TRY(litryn_publishing_get(r->view.publishing, &model));
@@ -2023,8 +2068,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 TRY(litryn_layout_from_length(model.baseline_grid_start, &g.start));
             }
         }
-        if (plan->grid_count != blocks->paragraph_count || !plan->grid_align || g.increment <= 0 ||
-            g.tolerance < 0)
+        if (g.increment <= 0 || g.tolerance < 0)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2044,7 +2088,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
     r->text_columns = plan->area_count ? thread : SIZE_MAX;
     r->inputs = (placement_inputs){.g = g,
                                    .opens_page = plan->opens_page,
-                                   .grid = plan->grid_count != 0,
+                                   .grid = plan_has(plan, LITRYN_PARAGRAPH_HAS_GRID),
                                    .wraps_ignored = r->wraps_ignored,
                                    .note_gap = plan->note_gap,
                                    .area_count = plan->area_count,
@@ -2069,7 +2113,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
     r->view.placed_end = blocks->paragraph_count;
     for (size_t pi = front; pi < blocks->paragraph_count; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
+        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
+        const litryn_block_layout_paragraph *p = &p_at;
         const bool note = pi >= notes_from;
         {
             /* The state carried into it, which a later flow compares (flow_cursor). */
@@ -2077,17 +2122,18 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 column < r->columns.length
                     ? &((const litryn_publishing_flow_column *)r->columns.data)[column]
                     : NULL;
-            const flow_cursor here = {.column = column,
-                                      .line = r->lines.length,
-                                      .placed = r->view.placed_lines,
-                                      .column_first = at ? at->first_line : 0,
-                                      .column_lines = at ? at->line_count : 0,
-                                      .text_columns = r->text_columns,
-                                      .used = at ? at->used : 0,
-                                      .virtual_used = virtual_used,
-                                      .open = marker_column != SIZE_MAX ||
-                                              (plan->cells && plan->cells[pi] &&
-                                               !(plan->cells[pi] & LITRYN_PUBLISHING_TABLE_OPENS))};
+            const flow_cursor here = {
+                .column = column,
+                .line = r->lines.length,
+                .placed = r->view.placed_lines,
+                .column_first = at ? at->first_line : 0,
+                .column_lines = at ? at->line_count : 0,
+                .text_columns = r->text_columns,
+                .used = at ? at->used : 0,
+                .virtual_used = virtual_used,
+                .open = marker_column != SIZE_MAX ||
+                        (plan_record(plan, pi)->setup.cell &&
+                         !(plan_record(plan, pi)->setup.cell & LITRYN_PUBLISHING_TABLE_OPENS))};
             TRY(litryn_vector_append(&r->cursors, &here, 1));
             if (take && pi >= take->changed + take->count && converged(r, take, pi, &here))
             {
@@ -2122,11 +2168,12 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         {
             TRY(note_cap(plan, p, &cap_joined, &cap_missing));
         }
-        if (note &&
-            (p->before || p->outer_end - p->content_end != cap_missing ||
-             (plan->break_count && plan->break_before[pi]) ||
-             (plan->start_region_count && plan->start_regions[pi]) ||
-             (plan->cells && plan->cells[pi]) || (plan->span_count && plan->span_columns[pi] > 1)))
+        if (note && (p->before || p->outer_end - p->content_end != cap_missing ||
+                     plan_record(plan, pi)->setup.break_before ||
+                     (plan->start_region_count && plan->start_regions[pi]) ||
+                     plan_record(plan, pi)->setup.cell ||
+                     (plan_has(plan, LITRYN_PARAGRAPH_HAS_SPANS) &&
+                      plan_record(plan, pi)->setup.span_columns > 1)))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2144,7 +2191,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 advance_column(r, &column, p->first_line);
             } while (column < r->columns.length && same_band(&cs[column], &cs[from]));
         }
-        const unsigned transition = plan->break_count ? plan->break_before[pi] : 0;
+        const litryn_paragraph_record *record = plan_record(plan, pi);
+        const unsigned transition = record->setup.break_before;
         if (transition && column < r->columns.length && !break_satisfied(r, column, transition))
         {
             const litryn_publishing_flow_column *columns_ = r->columns.data;
@@ -2178,9 +2226,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         {
             advance_column(r, &column, p->first_line);
         }
-        const unsigned char cell = plan->cells ? plan->cells[pi] : 0;
-        const litryn_layout_unit turn_measure =
-            cell && plan->cell_measures ? plan->cell_measures[pi] : 0;
+        const unsigned char cell = record->setup.cell;
+        const litryn_layout_unit turn_measure = cell ? record->setup.cell_measure : 0;
         if (turn_measure < 0 || (turn_measure && !cell))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2188,8 +2235,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         if (cell)
         {
             TRY(table_open(r, cell, plan_role(plan, pi, blocks->paragraph_count),
-                           !pi || pi > plan->keep_count || !plan->keeps[pi - 1].with_next,
-                           plan->row_spans ? plan->row_spans[pi] : 0, turn_measure != 0,
+                           !pi || !plan_record(plan, pi - 1)->frame_keep.with_next,
+                           record->setup.row_span, turn_measure != 0,
                            (cell & LITRYN_PUBLISHING_TABLE_OPENS) ? plan_space(plan, pi, false) : 0,
                            &column, p->first_line, &virtual_used, row));
         }
@@ -2210,22 +2257,20 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                             (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ||
                                 plan_role(plan, pi + 1, blocks->paragraph_count) !=
                                     plan_role(plan, pi, blocks->paragraph_count),
-                            plan->row_heights[pi], column, &virtual_used, row));
+                            record->setup.row_height, column, &virtual_used, row));
             TRY(cut_spacing(
                 r, column, (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ? plan_space(plan, pi, true) : 0,
                 &virtual_used));
             continue;
         }
-        const bool hanging = plan->indent_count && plan->hanging_ends[p->input_paragraph];
-        const litryn_publishing_flow_split split = plan->split_count
-                                                       ? plan->splits[p->input_paragraph]
-                                                       : (litryn_publishing_flow_split){0};
+        const litryn_paragraph_record *input_record = plan_record(plan, p->input_paragraph);
+        const bool hanging = plan_hanging(plan, p->input_paragraph) != 0;
+        const litryn_publishing_flow_split split = plan_split(plan, p->input_paragraph);
         const litryn_layout_unit lane_width =
             split.lanes ? litryn_publishing_lane_width(r->narrowest, split) : 0;
         /* Lanes have a width, in a table's cell its content's; a list's marker is never split. */
-        if (split.lanes &&
-            (!lane_width || hanging || !cell != !split.width || split.left < 0 ||
-             (p->input_paragraph < plan->cap_count && plan->cap_lines[p->input_paragraph])))
+        if (split.lanes && (!lane_width || hanging || !cell != !split.width || split.left < 0 ||
+                            input_record->setup.cap.lines))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2241,7 +2286,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
             continue;
         }
         const litryn_layout_unit indent =
-            plan->indent_count ? plan->indents[p->input_paragraph] : 0;
+            plan_has(plan, LITRYN_PARAGRAPH_HAS_INDENTS) ? input_record->setup.indent : 0;
         /* A column's top drops the before-space but its kept part, unless an explicit page
          * break precedes it or it is the first column of a story opening its page
          * (LANGUAGE §7). */
@@ -2251,9 +2296,13 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         const size_t spaced = after_marker ? marker_column : column;
         marker_column = SIZE_MAX;
         litryn_layout_unit before = p->before;
+        if (record->setup.kept_before > before)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* A top keeps no more than it has. */
+        }
         if (top && transition < 3 && !(plan->opens_page && spaced == 0))
         {
-            before = plan->kept_before ? plan->kept_before[pi] : 0;
+            before = record->setup.kept_before;
         }
         TRY(cut_spacing(r, spaced, before, &virtual_used));
         litryn_layout_unit previous = p->content_start;
@@ -2261,7 +2310,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         for (size_t n = 0; n < p->line_count; ++n)
         {
             const size_t i = p->first_line + n;
-            const litryn_block_layout_line *input = &blocks->lines[i];
+            const litryn_block_layout_line input_at = litryn_block_layout_line_at(blocks, i);
+            const litryn_block_layout_line *input = &input_at;
             const litryn_layout_unit height = input->block_end - input->block_start;
             const litryn_publishing_flow_position selected = plan->positions[i];
             const litryn_layout_unit remainder =
@@ -2293,18 +2343,18 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
             {
                 TRY(close_part(r, &part));
             }
-            /* A drop cap narrows its lines after the first (litryn_paragraph_flow.cap_lines). */
+            /* A drop cap narrows its lines after the first (setup.cap). */
             litryn_layout_unit narrowed = indent;
-            if (p->input_paragraph < plan->cap_count && n &&
-                n < plan->cap_lines[p->input_paragraph])
+            if (n && n < input_record->setup.cap.lines)
             {
-                TRY(add(narrowed, plan->cap_widths[p->input_paragraph], &narrowed));
+                TRY(add(narrowed, input_record->setup.cap.width, &narrowed));
             }
-            if (!n && plan->line_indents)
+            if (!n && plan_has(plan, LITRYN_PARAGRAPH_HAS_LINE_INDENTS))
             {
                 /* Its first indent (LANGUAGE §4), signed, never before the start edge. */
-                const litryn_layout_unit first = plan->line_indents[2 * p->input_paragraph];
-                if (!plan->indent_count || first > INT64_MAX - narrowed || narrowed + first < 0)
+                const litryn_layout_unit first = input_record->setup.line_indents[0];
+                if (!plan_has(plan, LITRYN_PARAGRAPH_HAS_INDENTS) || first > INT64_MAX - narrowed ||
+                    narrowed + first < 0)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -2513,7 +2563,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
             TRY(table_close(r, cell, role,
                             (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ||
                                 plan_role(plan, pi + 1, blocks->paragraph_count) != role,
-                            plan->row_heights[pi], column, &virtual_used, row));
+                            record->setup.row_height, column, &virtual_used, row));
             TRY(cut_spacing(
                 r, column, (cell & LITRYN_PUBLISHING_TABLE_CLOSES) ? plan_space(plan, pi, true) : 0,
                 &virtual_used));
@@ -2528,7 +2578,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
     return LITRYN_OK;
 }
 
-/* Objects at their column's top or bottom (litryn_publishing_flow_plan.anchors, LANGUAGE §5),
+/* Objects at their column's top or bottom (litryn_paragraph_setup.anchor, LANGUAGE §5),
  * placed apart from the optimizer: from the lines as the plan's walk set them, a column at a time,
  * every block (a maximal run of lines of one edge) moves to the column's top or foot, stacked in
  * order, and every other line past them; a list's marker stands with the line after it. Then each
@@ -2536,8 +2586,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
  * its anchor. */
 
 /* The next line from `i` in the column, past markers: its index, or `end`. */
-static size_t next_set(const litryn_block_layout_view *blocks,
-                       const litryn_publishing_flow_plan *plan, size_t i, size_t end)
+static size_t next_set(litryn_block_layout_reader *blocks, const litryn_publishing_flow_plan *plan,
+                       size_t i, size_t end)
 {
     while (i < end && marker_line(blocks, plan, i))
     {
@@ -2553,7 +2603,7 @@ typedef struct edge_block
 } edge_block;
 
 static litryn_result edge_block_at(const litryn_publishing_flow_result *r,
-                                   const litryn_block_layout_view *blocks,
+                                   litryn_block_layout_reader *blocks,
                                    const litryn_publishing_flow_plan *plan, size_t first,
                                    size_t end, litryn_layout_unit foot, edge_block *out)
 {
@@ -2573,7 +2623,9 @@ static litryn_result edge_block_at(const litryn_publishing_flow_result *r,
     }
     /* Apart from what follows by its last paragraph's after-space, as the walk cut it, when its
      * last line ends that paragraph. */
-    const litryn_block_layout_paragraph *p = &blocks->paragraphs[blocks->lines[last].paragraph];
+    const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(
+        blocks, litryn_block_layout_line_at(blocks, last).paragraph);
+    const litryn_block_layout_paragraph *p = &p_at;
     litryn_layout_unit gap = 0;
     if (last == p->first_line + p->line_count - 1)
     {
@@ -2588,13 +2640,15 @@ static litryn_result edge_block_at(const litryn_publishing_flow_result *r,
 }
 
 static litryn_result place_anchors(litryn_publishing_flow_result *r,
-                                   const litryn_block_layout_view *blocks,
+                                   litryn_block_layout_reader *blocks,
                                    const litryn_publishing_flow_plan *plan,
                                    const litryn_layout_unit *walked, litryn_layout_unit *moved)
 {
-    if (plan->anchor_count != blocks->paragraph_count || r->lines.length != blocks->line_count ||
-        plan->note_count || plan->row_roles || plan->split_count || plan->region_count ||
-        plan->grid_count || plan->balance.column_count)
+    if (!plan_has(plan, LITRYN_PARAGRAPH_HAS_ANCHORS) || r->lines.length != blocks->line_count ||
+        plan->note_count ||
+        plan_has(plan, LITRYN_PARAGRAPH_HAS_ROW_ROLES | LITRYN_PARAGRAPH_HAS_SPLITS |
+                           LITRYN_PARAGRAPH_HAS_GRID) ||
+        plan->region_count || plan->balance.column_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2733,7 +2787,7 @@ static litryn_result place_anchors(litryn_publishing_flow_result *r,
 }
 
 static litryn_result place_plan(litryn_publishing_flow_result *r,
-                                const litryn_block_layout_view *blocks,
+                                litryn_block_layout_reader *blocks,
                                 const litryn_line_compose_view *composed,
                                 const litryn_publishing_flow_plan *plan, const flow_take *take)
 {
@@ -2745,7 +2799,7 @@ static litryn_result place_plan(litryn_publishing_flow_result *r,
     /* With objects at a column's edge: each line's place as the walk set it, and its move. */
     litryn_layout_unit *walked = NULL;
     const size_t lines = blocks->line_count ? blocks->line_count : 1;
-    if (plan->anchor_count)
+    if (plan_has(plan, LITRYN_PARAGRAPH_HAS_ANCHORS))
     {
         if (lines > SIZE_MAX / (2 * sizeof(litryn_layout_unit)))
         {
@@ -2793,14 +2847,20 @@ static bool column_holds(const litryn_publishing_flow_result *r, size_t column, 
     return height <= 0 || (litryn_layout_unit)lines <= extent / height;
 }
 
-/* Whether paragraph `pi`'s keep chain goes on to the next: kept with it, in its band (a band
- * change ends the chain, litryn_publishing_flow_plan.span_columns). */
-static bool chained(const litryn_publishing_flow_plan *plan, size_t pi)
+/* The columns a paragraph spans, zero for none (its record's setup.span_columns). */
+static unsigned plan_span(const litryn_publishing_flow_plan *plan, size_t pi)
 {
-    const bool changes = plan->span_count && pi + 1 < plan->span_count &&
-                         (plan->span_columns[pi] > 1 ? plan->span_columns[pi] : 0) !=
-                             (plan->span_columns[pi + 1] > 1 ? plan->span_columns[pi + 1] : 0);
-    return plan->keeps[pi].with_next && !changes;
+    const unsigned span =
+        plan_has(plan, LITRYN_PARAGRAPH_HAS_SPANS) ? plan_record(plan, pi)->setup.span_columns : 0;
+    return span > 1 ? span : 0;
+}
+
+/* Whether paragraph `pi` of `count`'s keep chain goes on to the next: kept with it, in its band
+ * (a band change ends the chain, its records' setup.span_columns). */
+static bool chained(const litryn_publishing_flow_plan *plan, size_t pi, size_t count)
+{
+    const bool changes = pi + 1 < count && plan_span(plan, pi) != plan_span(plan, pi + 1);
+    return plan_record(plan, pi)->frame_keep.with_next && !changes;
 }
 
 /* Check physical placement, independently of the optimizer's retry decisions.
@@ -2811,7 +2871,7 @@ static bool chained(const litryn_publishing_flow_plan *plan, size_t pi)
  * paragraph that starts where its group opens at a column's top when the next column is no taller:
  * there moving gains nothing, nor, for a widow, does the run before it have lines to give. */
 static litryn_result check_keeps(const litryn_publishing_flow_result *r,
-                                 const litryn_block_layout_view *blocks,
+                                 litryn_block_layout_reader *blocks,
                                  const litryn_publishing_flow_plan *plan)
 {
     const litryn_publishing_flow_line *lines = r->lines.data;
@@ -2822,25 +2882,27 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
     bool top = false;
     size_t top_column = SIZE_MAX;
     /* A footnote's lines keep nothing: they go where their marks take them. */
-    const size_t keeps = plan->note_count && plan->note_paragraph < plan->keep_count
-                             ? plan->note_paragraph
-                             : plan->keep_count;
+    const size_t keep_count =
+        plan_has(plan, LITRYN_PARAGRAPH_HAS_KEEPS) ? blocks->paragraph_count : 0;
+    const size_t keeps =
+        plan->note_count && plan->note_paragraph < keep_count ? plan->note_paragraph : keep_count;
     /* A chain this flow placed none of is a placement taken whole from a flow that checked it
      * (litryn_publishing_flow_request.previous): the chains holding the paragraphs placed. */
     size_t chain_from = r->view.placed_from < keeps ? r->view.placed_from : keeps;
     size_t chain_end = r->view.placed_end < keeps ? r->view.placed_end : keeps;
-    while (chain_from && chained(plan, chain_from - 1))
+    while (chain_from && chained(plan, chain_from - 1, blocks->paragraph_count))
     {
         --chain_from;
     }
-    while (chain_end && chain_end < keeps && chained(plan, chain_end - 1))
+    while (chain_end && chain_end < keeps && chained(plan, chain_end - 1, blocks->paragraph_count))
     {
         ++chain_end;
     }
     for (size_t pi = chain_from; pi < chain_end; ++pi)
     {
-        const litryn_block_layout_paragraph *p = &blocks->paragraphs[pi];
-        const litryn_publishing_flow_keep keep = plan->keeps[pi];
+        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
+        const litryn_block_layout_paragraph *p = &p_at;
+        const litryn_paragraph_keep keep = plan_record(plan, pi)->frame_keep;
         if (p->line_count)
         {
             const size_t first = p->first_line;
@@ -2907,7 +2969,7 @@ static litryn_result check_keeps(const litryn_publishing_flow_result *r,
             previous = lines[end - 1].column;
             kept = keep.with_next;
         }
-        if (!chained(plan, pi))
+        if (!chained(plan, pi, blocks->paragraph_count))
         {
             previous = SIZE_MAX;
         }
@@ -3228,16 +3290,14 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_publishing_view model;
-    litryn_block_layout_view blocks;
+    litryn_block_layout_reader blocks;
     litryn_line_compose_view composed;
     TRY(litryn_publishing_get(q->publishing, &model));
     if (q->story >= model.story_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(litryn_block_layout_get(q->layout, &blocks));
-    litryn_layout_unit whitespace;
-    TRY(validate(&blocks, &whitespace));
+    TRY(litryn_block_layout_read(q->layout, &blocks));
     TRY(composition(&blocks, &composed));
     if (q->plan &&
         (q->plan->line_count != blocks.line_count || (q->plan->line_count && !q->plan->positions)))
@@ -3246,61 +3306,24 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     }
     if (q->plan)
     {
-        if ((q->plan->break_count != 0) != (q->plan->break_before != NULL) ||
-            (q->plan->break_count && q->plan->break_count != blocks.paragraph_count) ||
-            (q->plan->start_region_count != 0) != (q->plan->start_regions != NULL) ||
-            (q->plan->start_region_count &&
-             q->plan->start_region_count != blocks.paragraph_count) ||
-            (q->plan->keep_count != 0) != (q->plan->keeps != NULL) ||
-            (q->plan->keep_count && q->plan->keep_count != blocks.paragraph_count))
+        if ((q->plan->start_region_count != 0) != (q->plan->start_regions != NULL) ||
+            (q->plan->start_region_count && q->plan->start_region_count != blocks.paragraph_count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; i < q->plan->break_count; ++i)
+        /* The plan is of input paragraphs, block layout's one for one, ascending. */
+        if (blocks.paragraph_count &&
+            (litryn_block_layout_paragraph_at(&blocks, 0).input_paragraph ||
+             litryn_block_layout_paragraph_at(&blocks, blocks.paragraph_count - 1)
+                     .input_paragraph != blocks.paragraph_count - 1))
         {
-            if (q->plan->break_before[i] > 5 || blocks.paragraphs[i].input_paragraph != i)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; q->plan->table_spaces && i < 2 * blocks.paragraph_count; ++i)
-        {
-            if (!q->plan->cells || q->plan->table_spaces[i] < 0)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        for (size_t i = 0; q->plan->kept_before && i < blocks.paragraph_count; ++i)
-        {
-            if (blocks.paragraphs[i].input_paragraph != i || q->plan->kept_before[i] < 0 ||
-                q->plan->kept_before[i] > blocks.paragraphs[i].before)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        for (size_t i = 0; i < q->plan->keep_count; ++i)
-        {
-            if (q->plan->keeps[i].minimum_before > 8 || q->plan->keeps[i].minimum_after > 8 ||
-                blocks.paragraphs[i].input_paragraph != i)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
+        /* Each record's values are checked where it is made. */
         if ((q->plan->region_count != 0) != (q->plan->regions != NULL) ||
-            (q->plan->span_count != 0) != (q->plan->span_columns != NULL) ||
-            (q->plan->span_count &&
-             (q->plan->span_count != blocks.paragraph_count || !q->plan->region_count)) ||
-            (q->plan->split_count != 0) != (q->plan->splits != NULL) ||
-            (q->plan->split_count && q->plan->split_count != blocks.paragraph_count))
+            (plan_has(q->plan, LITRYN_PARAGRAPH_HAS_SPANS) && !q->plan->region_count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        for (size_t i = 0; i < q->plan->split_count; ++i)
-        {
-            if (blocks.paragraphs[i].input_paragraph != i)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
         }
     }
     litryn_publishing_flow_result *r = NULL;

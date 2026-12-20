@@ -357,8 +357,8 @@ function loadCaretDeps(root: ServiceRoot, parts: Parts) {
             if (reply.status) return typeof reply.revealPage === 'number' ? reply.revealPage : null;
             return reply.reveal ?? null;
         },
-        completePages: () => parts.session.completePages(),
         askPage: (page: number) => parts.session.askPage(page),
+        takePage: () => void (root.ui().activePane = 'document'),
         page: () => parts.publication.frame.contentWindow,
         onRest: (listener: () => void) => void parts.rest.onRest(listener),
         storage: tabStorage(),

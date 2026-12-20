@@ -29,8 +29,8 @@ typedef struct band_frame
 /* A paragraph's span class: its columns (zero: none) and whether they stand at the right. */
 static unsigned span_of(const litryn_paragraph_flow *f, size_t pi, bool *right)
 {
-    const unsigned columns = pi < f->span_count ? f->span_columns[pi] : 0;
-    *right = columns > 1 && f->span_right[pi];
+    const unsigned columns = litryn_paragraph_flow_span(f, pi);
+    *right = columns > 1 && litryn_paragraph_flow_span_right(f, pi);
     return columns > 1 ? columns : 0;
 }
 
@@ -91,8 +91,8 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
         return LITRYN_OK;
     }
     /* Floors given by the caller name the given regions, which bands replace. */
-    if (!f->span_columns || !f->span_right || !f->span_measures || !f->region_starts ||
-        b->caller_floors)
+    if ((!f->setup_at && (!f->span_columns || !f->span_right || !f->span_measures)) ||
+        !f->region_starts || b->caller_floors)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -126,7 +126,8 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
         }
         ++fr->columns;
     }
-    for (size_t i = 0; i < f->span_count; ++i)
+    /* A flow's setup records are checked where they are made (litryn_paragraph_setup_check). */
+    for (size_t i = 0; !f->setup_at && i < f->span_count; ++i)
     {
         if ((f->span_columns[i] > 1 && f->span_measures[i] <= 0) ||
             (f->span_columns[i] > 1 && i < f->split_count && f->split_lanes[i]))
@@ -218,7 +219,7 @@ litryn_result litryn_optimizer_band_change(builder *b, size_t pi, bool *changed)
         return LITRYN_OK;
     }
     *changed = true;
-    const litryn_layout_unit measure = spans ? f->span_measures[pi] : 0;
+    const litryn_layout_unit measure = spans ? litryn_paragraph_flow_span_measure(f, pi) : 0;
     size_t start = r; /* The band holding the cursor. */
     while (start > 0 && bands[start - 1].frame == now.frame && bands[start - 1].top == now.top)
     {

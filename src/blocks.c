@@ -3,13 +3,57 @@
 #include <limits.h>
 #include <string.h>
 
+/* A block's marks follow its payload: mark k holds the sums of its first k * stride entries, so a
+ * prefix inside the block measures fewer than `stride` entries past a mark. The stride is the least
+ * power of two from LITRYN_BLOCK_MARK_STRIDE that keeps the marks within an eighth of the payload.
+ */
+
 struct litryn_block
 {
-    size_t references, count, allocation_size, entry_size;
+    size_t references, count, allocation_size, entry_size, stride;
+    size_t sum[LITRYN_BLOCK_METRICS]; /* Every entry's, for the next mark. */
+    size_t *marks;
     litryn_block_entry_hook let_go; /* Given each entry when the block is reclaimed. */
     max_align_t alignment;
     unsigned char data[];
 };
+
+static size_t mark_stride(size_t entry_size)
+{
+    size_t stride = LITRYN_BLOCK_MARK_STRIDE;
+    while (stride < LITRYN_BLOCK_CAPACITY &&
+           entry_size * stride < sizeof(size_t) * LITRYN_BLOCK_METRICS * 8u)
+    {
+        stride *= 2;
+    }
+    return stride;
+}
+
+static size_t marks_offset(size_t entry_size)
+{
+    const size_t align = _Alignof(size_t);
+    return (LITRYN_BLOCK_CAPACITY * entry_size + align - 1) / align * align;
+}
+
+static size_t block_allocation_size(size_t entry_size)
+{
+    return sizeof(litryn_block) + marks_offset(entry_size) +
+           LITRYN_BLOCK_CAPACITY / mark_stride(entry_size) * LITRYN_BLOCK_METRICS * sizeof(size_t);
+}
+
+/* Records the next entry's measure: a mark first when the entry starts a stride. */
+static void block_note(litryn_block *block, const litryn_block_metric *metric)
+{
+    if (block->count % block->stride == 0)
+    {
+        memcpy(block->marks + block->count / block->stride * LITRYN_BLOCK_METRICS, block->sum,
+               sizeof(block->sum));
+    }
+    for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+    {
+        block->sum[k] += metric->sum[k];
+    }
+}
 
 typedef enum block_index_kind
 {
@@ -41,7 +85,7 @@ static litryn_block_metric empty_metric(void)
 {
     const litryn_block_metric metric = {
         .sum = {0},
-        .minimum = SIZE_MAX,
+        .minimum = UINT64_MAX,
         .flags = 0,
     };
     return metric;
@@ -700,7 +744,9 @@ litryn_result litryn_blocks_init_held(litryn_blocks *blocks, litryn_allocator al
     blocks->hold = hold;
     blocks->let_go = let_go;
     if (entry_size == 0 || measure == NULL ||
-        entry_size > (SIZE_MAX - sizeof(litryn_block)) / LITRYN_BLOCK_CAPACITY)
+        entry_size > (SIZE_MAX - sizeof(litryn_block) -
+                      sizeof(size_t) * LITRYN_BLOCK_METRICS * (LITRYN_BLOCK_CAPACITY + 1)) /
+                         LITRYN_BLOCK_CAPACITY)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
@@ -788,6 +834,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
         {
             blocks->hold(copy);
         }
+        block_note(block, &metric);
         ++block->count;
         ++last->count;
         ++blocks->count;
@@ -806,8 +853,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
     }
     {
         litryn_block *block = NULL;
-        const size_t allocation_size =
-            sizeof(litryn_block) + LITRYN_BLOCK_CAPACITY * blocks->entry_size;
+        const size_t allocation_size = block_allocation_size(blocks->entry_size);
         litryn_block_view view = {0};
         status = litryn_allocate(blocks->allocator, allocation_size, _Alignof(litryn_block),
                                  (void **)&block);
@@ -819,6 +865,9 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
         block->count = 0; /* Held below, once the view is pending. */
         block->allocation_size = allocation_size;
         block->entry_size = blocks->entry_size;
+        block->stride = mark_stride(blocks->entry_size);
+        memset(block->sum, 0, sizeof(block->sum));
+        block->marks = (size_t *)(void *)(block->data + marks_offset(blocks->entry_size));
         block->let_go = blocks->let_go;
         memcpy(block->data, entry, blocks->entry_size);
         view.block = block;
@@ -830,6 +879,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
             litryn_deallocate(blocks->allocator, block, allocation_size, _Alignof(litryn_block));
             return status;
         }
+        block_note(block, &metric);
         block->count = 1;
         if (blocks->hold)
         {
@@ -951,6 +1001,57 @@ const void *litryn_blocks_get_counted(const litryn_blocks *blocks, size_t index,
     return NULL;
 }
 
+/* Adds the measures of a block's entries from..to-1 into sum. */
+static void add_measured(const litryn_blocks *blocks, const litryn_block *block, size_t from,
+                         size_t to, size_t sum[LITRYN_BLOCK_METRICS], litryn_blocks_work *work)
+{
+    for (size_t entry = from; entry < to; ++entry)
+    {
+        const litryn_block_metric metric =
+            blocks->measure(block->data + entry * blocks->entry_size);
+        count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+        for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+        {
+            sum[k] += metric.sum[k];
+        }
+    }
+}
+
+/* The sums of a block's first `at` entries: the mark at or before it and the entries after it. */
+static void block_prefix(const litryn_blocks *blocks, const litryn_block *block, size_t at,
+                         size_t sum[LITRYN_BLOCK_METRICS], litryn_blocks_work *work)
+{
+    const size_t from = at - at % block->stride;
+    memcpy(sum, block->marks + from / block->stride * LITRYN_BLOCK_METRICS,
+           LITRYN_BLOCK_METRICS * sizeof(sum[0]));
+    add_measured(blocks, block, from, at, sum, work);
+}
+
+/* Adds the sums of a view's first `index` entries into prefix, from the block's marks when that
+ * measures fewer entries than the view's own. */
+static void add_view_prefix(const litryn_blocks *blocks, const litryn_block_view *view,
+                            size_t index, size_t prefix[LITRYN_BLOCK_METRICS],
+                            litryn_blocks_work *work)
+{
+    const litryn_block *block = view->block;
+    const size_t end = view->first + index;
+    if (index <= end % block->stride + view->first % block->stride)
+    {
+        add_measured(blocks, block, view->first, end, prefix, work);
+        return;
+    }
+    {
+        size_t to_end[LITRYN_BLOCK_METRICS];
+        size_t to_first[LITRYN_BLOCK_METRICS];
+        block_prefix(blocks, block, end, to_end, work);
+        block_prefix(blocks, block, view->first, to_first, work);
+        for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+        {
+            prefix[k] += to_end[k] - to_first[k];
+        }
+    }
+}
+
 void litryn_blocks_prefix(const litryn_blocks *blocks, size_t index,
                           size_t prefix[LITRYN_BLOCK_METRICS])
 {
@@ -995,16 +1096,7 @@ void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
             count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
             if (index < view->count)
             {
-                for (size_t entry = 0; entry < index; ++entry)
-                {
-                    const litryn_block_metric metric = blocks->measure(
-                        view->block->data + (view->first + entry) * blocks->entry_size);
-                    count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
-                    for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
-                    {
-                        prefix[k] += metric.sum[k];
-                    }
-                }
+                add_view_prefix(blocks, view, index, prefix, work);
                 return;
             }
             index -= view->count;
@@ -1015,6 +1107,57 @@ void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
         }
     }
     assert(false);
+}
+
+/* The entry of a view holding `unit` of a metric counted from the view's start (less than the
+ * view's total): from the last of the block's marks at or before it when the view spans more than
+ * two strides, so fewer than a stride of entries is measured on each side. */
+static size_t find_in_view(const litryn_blocks *blocks, const litryn_block_view *view,
+                           size_t metric_index, size_t unit, litryn_blocks_work *work)
+{
+    const litryn_block *block = view->block;
+    const size_t stride = block->stride;
+    size_t at = view->first;
+    if (view->count > 2 * stride)
+    {
+        size_t to_first[LITRYN_BLOCK_METRICS];
+        size_t low = view->first / stride + 1;
+        size_t high = (view->first + view->count - 1) / stride + 1;
+        block_prefix(blocks, block, view->first, to_first, work);
+        unit += to_first[metric_index]; /* Now counted from the block's start. */
+        /* The last mark in (first, end) at or before the unit, if one is. */
+        while (low < high)
+        {
+            const size_t middle = low + (high - low) / 2;
+            if (block->marks[middle * LITRYN_BLOCK_METRICS + metric_index] <= unit)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+        if (low > view->first / stride + 1)
+        {
+            at = (low - 1) * stride;
+            unit -= block->marks[(low - 1) * LITRYN_BLOCK_METRICS + metric_index];
+        }
+        else
+        {
+            unit -= to_first[metric_index];
+        }
+    }
+    for (;; ++at)
+    {
+        const litryn_block_metric metric = blocks->measure(block->data + at * blocks->entry_size);
+        count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+        if (unit < metric.sum[metric_index])
+        {
+            return at - view->first;
+        }
+        unit -= metric.sum[metric_index];
+    }
 }
 
 size_t litryn_blocks_find(const litryn_blocks *blocks, size_t metric_index, size_t unit)
@@ -1057,17 +1200,7 @@ size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric_ind
             count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
             if (view->total.sum[metric_index] > unit)
             {
-                for (size_t entry = 0; entry < view->count; ++entry)
-                {
-                    const litryn_block_metric metric = blocks->measure(
-                        view->block->data + (view->first + entry) * blocks->entry_size);
-                    count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
-                    if (unit < metric.sum[metric_index])
-                    {
-                        return record_prefix + entry;
-                    }
-                    unit -= metric.sum[metric_index];
-                }
+                return record_prefix + find_in_view(blocks, view, metric_index, unit, work);
             }
             else
             {
@@ -1081,7 +1214,7 @@ size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric_ind
 }
 
 static bool previous_minimum(const litryn_blocks *blocks, const litryn_block_index *node,
-                             size_t base, size_t before, size_t ceiling, size_t *out,
+                             size_t base, size_t before, uint64_t ceiling, size_t *out,
                              litryn_blocks_work *work)
 {
     count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
@@ -1141,13 +1274,13 @@ static bool previous_minimum(const litryn_blocks *blocks, const litryn_block_ind
 }
 
 size_t litryn_blocks_find_previous_minimum(const litryn_blocks *blocks, size_t before,
-                                           size_t ceiling)
+                                           uint64_t ceiling)
 {
     return litryn_blocks_find_previous_minimum_counted(blocks, before, ceiling, NULL);
 }
 
 size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, size_t before,
-                                                   size_t ceiling, litryn_blocks_work *work)
+                                                   uint64_t ceiling, litryn_blocks_work *work)
 {
     size_t result = SIZE_MAX;
     assert(blocks != NULL && blocks->pending.length == 0 && before <= blocks->count);
@@ -1260,6 +1393,28 @@ const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor)
     leaf = (const block_index_leaf *)cursor->leaf;
     view = &leaf->views[cursor->view];
     return view->block->data + (view->first + cursor->offset) * cursor->blocks->entry_size;
+}
+
+const void *litryn_blocks_cursor_span(const litryn_blocks_cursor *cursor, size_t *count)
+{
+    const void *at = litryn_blocks_cursor_get(cursor);
+    *count =
+        at ? ((const block_index_leaf *)cursor->leaf)->views[cursor->view].count - cursor->offset
+           : 0;
+    return at;
+}
+
+bool litryn_blocks_cursor_skip(litryn_blocks_cursor *cursor, size_t n)
+{
+    size_t left = 0;
+    if (n == 0 || litryn_blocks_cursor_span(cursor, &left) == NULL || n > left)
+    {
+        return n == 0 && litryn_blocks_cursor_get(cursor) != NULL;
+    }
+    /* The last step crosses into the next view, if it does, as one entry's step would. */
+    cursor->index += n - 1;
+    cursor->offset += n - 1;
+    return litryn_blocks_cursor_next(cursor);
 }
 
 bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor)

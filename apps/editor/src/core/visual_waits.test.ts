@@ -35,7 +35,8 @@ function work() {
     return w;
 }
 
-/** The page shown: a caret move waits for pending pages, else is logged. */
+/** The page shown: a caret move waits for its page (page 1, or the one it names) while pages are
+ * pending, else is logged. */
 function pagePreview(
     page: { pending: boolean; revision: number },
     log: string[],
@@ -51,11 +52,11 @@ function pagePreview(
         commandSelection: () => ['target'],
         pendingPages: () => (page.pending ? { exact: 1, pages: 2 } : null),
         moveCaret: (_: string, move: CaretMove) => {
-            if (page.pending) awaitPages(input(), 'move', move);
+            if (page.pending) awaitPages(input(), 'move', { ...move, ask: move.ask ?? 1 });
             else log.push(move.key);
             return true;
         },
-        deletionWaits: () => page.pending,
+        deletionWaits: () => (page.pending ? 1 : null),
         deletionSelection,
         focusInput: () => true,
     };
@@ -89,11 +90,6 @@ function setup(answer?: () => Promise<unknown>) {
             sourceBoundary: 0,
             settled: w.ended,
             waitSlot: async () => {},
-            async completePages() {
-                asked.push('every');
-                await w.ended();
-                page.pending = false;
-            },
             async askPage(at: number) {
                 asked.push(`page ${at}`);
                 await w.ended();
@@ -119,14 +115,14 @@ function setup(answer?: () => Promise<unknown>) {
     return { v, log, messages, end: w.end, drawn: () => draws, page, asked, shown };
 }
 
-test('a move that reaches a pending page is made once every page is exact, before what follows', async () => {
-    const { v, log, messages, end } = setup();
-    awaitPages(v, 'move', { key: 'ArrowDown', shift: false, unit: false });
+test('a move that reaches a pending page is made once its page is exact, before what follows', async () => {
+    const { v, log, messages, end, asked } = setup();
+    awaitPages(v, 'move', { key: 'ArrowDown', shift: false, unit: false, ask: 1 });
     pendingInput(v, 'move', { key: 'ArrowRight', shift: false, unit: false });
     pendingInput(v, 'text', 'x');
     await end();
     assert.deepEqual(log, ['ArrowDown', 'ArrowRight', 'x']);
-    assert.deepEqual(messages, []);
+    assert.deepEqual([asked, messages], [['page 1'], []]);
 });
 
 test('a move naming its page asks for it alone, once per document and revision', async () => {
@@ -134,7 +130,7 @@ test('a move naming its page asks for it alone, once per document and revision',
     awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
     await end();
     page.pending = true;
-    // Still waiting at the same revision: every page.
+    // Still waiting at the same revision once its page came: not made, and no page asked.
     awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
     await end();
     // Another document opened at the same revision asks for its page alone again.
@@ -145,8 +141,8 @@ test('a move naming its page asks for it alone, once per document and revision',
     assert.deepEqual(
         [asked, log],
         [
-            ['page 1', 'every', 'page 1'],
-            ['End', 'End', 'End'],
+            ['page 1', 'page 1'],
+            ['End', 'End'],
         ],
     );
 });
@@ -174,7 +170,7 @@ test('a carried deletion that reaches a pending page waits there, what follows b
 
 test('a deletion by word that reaches a pending page still takes the word there', async () => {
     const { v, log, messages, end } = setup();
-    awaitPages(v, 'word', 3);
+    awaitPages(v, 'word', 3, 1);
     pendingInput(v, 'text', 'y');
     for (let i = 0; i < 4; ++i) await end();
     assert.deepEqual([log, messages], [['delete word', 'y'], []]);
@@ -182,7 +178,7 @@ test('a deletion by word that reaches a pending page still takes the word there'
 
 test('what is typed after a press on a pending page follows the press', async () => {
     const { v, log, messages, end } = setup();
-    awaitPages(v, 'move', { key: 'press', shift: false, unit: false, press: {} });
+    awaitPages(v, 'move', { key: 'press', shift: false, unit: false, press: {}, ask: 1 });
     pendingInput(v, 'text', 'x');
     pendingInput(v, 'text', 'y');
     for (let i = 0; i < 4; ++i) await end();
@@ -191,7 +187,7 @@ test('what is typed after a press on a pending page follows the press', async ()
 
 test('Escape while a move waits for its page drops the move and what follows it is kept', async () => {
     const { v, log, messages, end } = setup();
-    awaitPages(v, 'move', { key: 'End', shift: false, unit: true });
+    awaitPages(v, 'move', { key: 'End', shift: false, unit: true, ask: 1 });
     pendingInput(v, 'text', 'x');
     interrupt(v, 'cancelled');
     await end();

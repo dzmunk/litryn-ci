@@ -1,5 +1,6 @@
 #ifndef LITRYN_SECTION_UNITS_H
 #define LITRYN_SECTION_UNITS_H
+#include "litryn/types.h"
 #include "litryn/vector.h"
 
 #include <stdint.h>

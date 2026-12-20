@@ -44,9 +44,9 @@ test('a caret that goes elsewhere drops them, and they do not come back with it'
     const c = await completing(commandsOver, true);
     await c.commands.run('format.strong');
     c.shown.caret = 4;
-    c.bridge.selection(c.win);
+    c.bridge.selection(c.win, true);
     c.shown.caret = 0;
-    c.bridge.selection(c.win);
+    c.bridge.selection(c.win, true);
     c.type('x');
     await c.end();
     assert.deepEqual(c.landed, ['x']);
@@ -87,7 +87,7 @@ test('Strong between two letters typed while pages complete goes with the second
 test('a standing caret is read once, and not while an object is chosen', async () => {
     const c = await completing(commandsOver, true);
     const stands = async () => {
-        c.bridge.selection(c.win);
+        c.bridge.selection(c.win, true);
         await new Promise((resolve) => setTimeout(resolve, 200));
         return c.reads();
     };
@@ -101,7 +101,7 @@ test('a standing caret is read once, and not while an object is chosen', async (
     assert.equal(c.reads(), read);
     // Chosen while the caret's wait runs.
     c.shown.caret = 4;
-    c.bridge.selection(c.win);
+    c.bridge.selection(c.win, true);
     c.chosen.object = true;
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(c.reads(), read);
@@ -112,7 +112,7 @@ test('a range read before is read again once another one was being read', async 
     const choose = async (range: boolean, caret: number) => {
         c.shown.range = range;
         c.shown.caret = caret;
-        c.bridge.selection(c.win);
+        c.bridge.selection(c.win, true);
         await Promise.resolve();
     };
     // A range read, then a caret, which shows what was read last.

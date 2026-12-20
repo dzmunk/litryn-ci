@@ -69,7 +69,7 @@ litryn_result litryn_publish_wrap_row(litryn_publishing *m, const litryn_publish
                                       size_t *row)
 {
     *row = 0;
-    if (!memcmp(w, &no_wrap, sizeof(*w)))
+    if (litryn_publishing_wrap_same(w, &no_wrap))
     {
         return LITRYN_OK;
     }
@@ -102,12 +102,19 @@ static litryn_result effect_store(litryn_publishing *m, size_t at,
                                   const litryn_publishing_effect *e)
 {
     litryn_publishing_node *n = (litryn_publishing_node *)m->nodes.data + at;
-    /* Compared whole, its names as the unset ones' when it names nothing. */
+    /* Compared whole, its names as the unset ones' when it names nothing. Padding never written
+     * can only make an unset effect differ, and then it keeps a row holding what the neutral
+     * effect does wherever it is read: its map is derived to the identity, and its content-align
+     * and gap are read only where it fits or arranges, which an unset one does not. Output, the
+     * reply, reuse and the counted work read its values, never whether it has a row. */
     litryn_publishing_effect bare = *e;
     bare.clip_id = bare.clip_id[0] ? bare.clip_id : unset_effect.clip_id;
     bare.mask_id = bare.mask_id[0] ? bare.mask_id : unset_effect.mask_id;
-    if (!n->effect && (!memcmp(&bare, &unset_effect, sizeof(bare)) ||
-                       !memcmp(&bare, &unset_group_effect, sizeof(bare))))
+    /* NOLINTBEGIN(bugprone-suspicious-memory-comparison): see above. */
+    const bool unset = !n->effect && (!memcmp(&bare, &unset_effect, sizeof(bare)) ||
+                                      !memcmp(&bare, &unset_group_effect, sizeof(bare)));
+    /* NOLINTEND(bugprone-suspicious-memory-comparison) */
+    if (unset)
     {
         return LITRYN_OK;
     }
@@ -126,7 +133,7 @@ litryn_result litryn_publish_wrap_store(litryn_publishing *m, size_t at,
                                         const litryn_publishing_wrap *w)
 {
     litryn_publishing_node *n = (litryn_publishing_node *)m->nodes.data + at;
-    if (!n->wrap && !memcmp(w, &no_wrap, sizeof(*w)))
+    if (!n->wrap && litryn_publishing_wrap_same(w, &no_wrap))
     {
         return LITRYN_OK;
     }

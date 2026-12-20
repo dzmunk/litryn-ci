@@ -28,7 +28,6 @@ export interface VisualInputDeps {
         | 'turn'
         | 'ask'
         | 'settled'
-        | 'completePages'
         | 'askPage'
         | 'following'
         | 'follow'

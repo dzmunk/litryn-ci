@@ -18,12 +18,20 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
                                               const litryn_native_presentation *was, bool *taken,
                                               litryn_stage_count *counted);
 
+/* One walk over labels in source order. A page may interleave several such walks. */
+typedef struct litryn_native_label_reader
+{
+    litryn_driver_cursor cursor;
+    size_t seeks;
+} litryn_native_label_reader;
+
 /* Paragraph `paragraph`'s two labels (its heading's or figure's, then its list item's or note's;
- * "" for none), as its chunk holds them, read through `at` (zeroed before the first read, then
+ * "" for none), as its chunk holds them, read through `reader` (zeroed before the first read, then
  * moved forward as paragraphs are read in order), or, with no chunks, as the whole lists do: valid
  * while `p` lives. */
 litryn_result litryn_native_semantics_paragraph_labels(const litryn_native_presentation *p,
-                                                       size_t paragraph, litryn_driver_cursor *at,
+                                                       size_t paragraph,
+                                                       litryn_native_label_reader *reader,
                                                        const char *out[2]);
 
 /* The oracle: two presentations' labels and placed entries equal, and their semantic lists'

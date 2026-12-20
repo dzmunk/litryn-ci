@@ -2657,10 +2657,14 @@ static bool output_box(const litryn_publishing_page *p, int64_t box[4])
 /* Whether two pages have the same paper, bleed and slug, as they are written. */
 static bool same_output_box(const litryn_publishing_page *a, const litryn_publishing_page *b)
 {
-    return !memcmp(&a->width, &b->width, sizeof(a->width)) &&
-           !memcmp(&a->height, &b->height, sizeof(a->height)) &&
-           !memcmp(a->bleed, b->bleed, sizeof(a->bleed)) &&
-           !memcmp(a->slug, b->slug, sizeof(a->slug));
+    bool same = litryn_quantity_length_same(a->width, b->width) &&
+                litryn_quantity_length_same(a->height, b->height);
+    for (size_t i = 0; same && i < sizeof(a->bleed) / sizeof(*a->bleed); ++i)
+    {
+        same = litryn_quantity_length_same(a->bleed[i], b->bleed[i]) &&
+               litryn_quantity_length_same(a->slug[i], b->slug[i]);
+    }
+    return same;
 }
 
 /* Whether node `at`, its coordinates' parent mapped to the page by `map`, may stand on the page's

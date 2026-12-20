@@ -64,7 +64,7 @@ function present({ state, deps }: Session, next: Snapshot) {
         const url = new URL(next.artifact.url, location.href).href;
         if (
             (again || (publication.installedUrl !== url && publication.frame.src !== url)) &&
-            publication.preparedFrame?.src !== url &&
+            publication.preparedFrame?.dataset.publication !== url &&
             publication.installationUrl !== url
         )
             publication.prepareFrame(url);

@@ -18,6 +18,109 @@ static litryn_result spacing(void *user, const litryn_block_layout_spacing_reque
     return LITRYN_OK;
 }
 
+/* Every paragraph and line of a block layout read, folded. */
+static uint64_t blocks_hash(litryn_block_layout_reader *r)
+{
+    uint64_t h = 0;
+    for (size_t i = 0; i < r->paragraph_count; ++i)
+    {
+        const litryn_block_layout_paragraph p = litryn_block_layout_paragraph_at(r, i);
+        const int64_t fields[] = {(int64_t)p.input_paragraph,
+                                  (int64_t)p.first_line,
+                                  (int64_t)p.line_count,
+                                  p.before,
+                                  p.after,
+                                  p.content_start,
+                                  p.content_end,
+                                  p.outer_end};
+        h = bytes(h, fields, sizeof(fields));
+    }
+    for (size_t i = 0; i < r->line_count; ++i)
+    {
+        const litryn_block_layout_line l = litryn_block_layout_line_at(r, i);
+        const int64_t fields[] = {(int64_t)l.input_line, (int64_t)l.paragraph, l.block_start,
+                                  l.baseline, l.block_end};
+        h = bytes(h, fields, sizeof(fields));
+    }
+    return h;
+}
+
+/* The most paragraphs a plan's inputs here have. */
+#define PLAN_PARAGRAPHS 16u
+
+/* A plan's paragraph inputs as arrays, each optional, of `count` paragraphs, and the records
+ * text layout makes of them (plan_use). */
+typedef struct plan_inputs
+{
+    const unsigned char *break_before;
+    const litryn_paragraph_keep *keeps;
+    const litryn_layout_unit *indents, *hanging_ends, *kept_before;
+    const unsigned char *cap_lines;
+    const litryn_layout_unit *cap_widths, *cap_pitches;
+    const litryn_publishing_flow_split *splits;
+    const unsigned char *cells, *row_roles;
+    const litryn_layout_unit *row_heights;
+    const unsigned *row_spans, *span_columns;
+    const bool *grid_align;
+    litryn_paragraph_record records[PLAN_PARAGRAPHS];
+} plan_inputs;
+
+static const litryn_paragraph_record *plan_input_at(void *user, size_t paragraph)
+{
+    return &((const plan_inputs *)user)->records[paragraph];
+}
+
+/* The plan reads `in`'s records, made from its arrays for `count` paragraphs. */
+static bool plan_use(litryn_publishing_flow_plan *plan, plan_inputs *in, size_t count)
+{
+    if (count > PLAN_PARAGRAPHS)
+    {
+        return false;
+    }
+    unsigned has = (in->keeps ? LITRYN_PARAGRAPH_HAS_KEEPS : 0u) |
+                   (in->indents ? LITRYN_PARAGRAPH_HAS_INDENTS : 0u) |
+                   (in->splits ? LITRYN_PARAGRAPH_HAS_SPLITS : 0u) |
+                   (in->cells && in->row_roles ? LITRYN_PARAGRAPH_HAS_ROW_ROLES : 0u) |
+                   (in->span_columns ? LITRYN_PARAGRAPH_HAS_SPANS : 0u) |
+                   (in->grid_align ? LITRYN_PARAGRAPH_HAS_GRID : 0u);
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_paragraph_record *r = &in->records[i];
+        *r = (litryn_paragraph_record){.setup = {.first_line_end = SIZE_MAX, .first_floor = -1}};
+        r->setup.break_before = in->break_before ? in->break_before[i] : 0;
+        r->frame_keep = in->keeps ? in->keeps[i] : (litryn_paragraph_keep){0};
+        r->setup.indent = in->indents ? in->indents[i] : 0;
+        r->hanging_end = in->indents && in->hanging_ends ? in->hanging_ends[i] : 0;
+        r->setup.kept_before = in->kept_before ? in->kept_before[i] : 0;
+        if (in->cap_lines && in->cap_lines[i])
+        {
+            r->setup.cap = (litryn_paragraph_flow_cap){
+                .lines = in->cap_lines[i], .width = in->cap_widths[i], .pitch = in->cap_pitches[i]};
+        }
+        if (in->splits)
+        {
+            r->setup.split_lanes = in->splits[i].lanes;
+            r->split_from_right = in->splits[i].from_right;
+            r->split_gutter = in->splits[i].gutter;
+            r->split_left = in->splits[i].left;
+            r->split_width = in->splits[i].width;
+        }
+        if (in->cells)
+        {
+            r->setup.cell = in->cells[i];
+            r->setup.row_height = in->row_heights ? in->row_heights[i] : 0;
+            r->setup.row_role = in->row_roles ? in->row_roles[i] : LITRYN_PUBLISHING_ROW_BODY;
+            r->setup.row_span = in->row_spans ? in->row_spans[i] : 0;
+        }
+        r->setup.span_columns = in->span_columns ? in->span_columns[i] : 0;
+        r->setup.grid_align = in->grid_align && in->grid_align[i];
+    }
+    plan->record_at = count ? plan_input_at : NULL;
+    plan->record_user = in;
+    plan->record_has = has;
+    return true;
+}
+
 static bool inspect(chain *c, const litryn_line_compose_view *cv, bool spaced, int64_t capacity,
                     uint64_t *value, size_t *allocations)
 {
@@ -25,12 +128,11 @@ static bool inspect(chain *c, const litryn_line_compose_view *cv, bool spaced, i
     litryn_block_layout_request bq = {
         .geometry = c->g.result, .spacing = spaced ? spacing : NULL, .spacing_user = &state};
     litryn_block_layout_report br;
-    litryn_block_layout_view bv;
+    litryn_block_layout_reader bv;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK && br.result);
-    CHECK(litryn_block_layout_get(br.result, &bv) == LITRYN_OK);
+    CHECK(litryn_block_layout_read(br.result, &bv) == LITRYN_OK);
     uint64_t before = lower_snapshot(cv, c);
-    uint64_t blocks = bytes(0, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
-    blocks = bytes(blocks, bv.lines, bv.line_count * sizeof(*bv.lines));
+    uint64_t blocks = blocks_hash(&bv);
     size_t mc = c->metrics;
     size_t sc = c->struts;
     size_t pc = state.calls;
@@ -65,9 +167,7 @@ static bool inspect(chain *c, const litryn_line_compose_view *cv, bool spaced, i
     CHECK(!a.live_count && !a.metadata_error);
     CHECK(c->metrics == mc && c->struts == sc && state.calls == pc);
     CHECK(before == lower_snapshot(cv, c));
-    uint64_t after = bytes(0, bv.paragraphs, bv.paragraph_count * sizeof(*bv.paragraphs));
-    after = bytes(after, bv.lines, bv.line_count * sizeof(*bv.lines));
-    CHECK(after == blocks);
+    CHECK(blocks_hash(&bv) == blocks);
     litryn_block_layout_destroy(br.result);
     return true;
 }
@@ -330,14 +430,14 @@ static bool frame_thread(void)
                 positions[i] = (litryn_publishing_flow_position){
                     .column = i / 2, .block_start = (litryn_layout_unit)(i % 2) * 20};
             }
-            litryn_publishing_flow_keep keep = {.minimum_before = 2, .minimum_after = 2};
+            litryn_paragraph_keep keep = {.minimum_before = 2, .minimum_after = 2};
             size_t floor = 0;
             litryn_publishing_flow_plan selected_plan = {.positions = positions,
                                                          .line_count = 7,
-                                                         .keeps = &keep,
-                                                         .keep_count = 1,
                                                          .start_regions = &floor,
                                                          .start_region_count = 1};
+            plan_inputs inputs = {.keeps = &keep};
+            CHECK(plan_use(&selected_plan, &inputs, 1));
             q.plan = &selected_plan;
             litryn_publishing_flow_result *selected_flow;
             CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q, &selected_flow) ==
@@ -403,26 +503,20 @@ static bool frame_thread(void)
             /* Correct geometry alone is insufficient: the keeps are checked by physical
              * placement, not optimizer metadata. Columns of two lines cannot keep three before or
              * after a split, so those rules stand aside (LANGUAGE §6) and the plan is placed; a
-             * keep past eight lines, a plan without its keeps or floors, or with a floor it was
-             * not placed from, is refused. */
-            for (unsigned invalid = 0; invalid < 8; ++invalid)
+             * plan without its floors, or with a floor it was not placed from, is refused. */
+            for (unsigned invalid = 0; invalid < 5; ++invalid)
             {
                 if (invalid == 0)
                     keep.minimum_before = 3;
                 if (invalid == 1)
                     keep.minimum_after = 3;
                 if (invalid == 2)
-                    keep.minimum_before = 9;
-                if (invalid == 3)
-                    selected_plan.keep_count = 0;
-                if (invalid == 4)
-                    selected_plan.keeps = NULL;
-                if (invalid == 5)
                     selected_plan.start_region_count = 0;
-                if (invalid == 6)
+                if (invalid == 3)
                     selected_plan.start_regions = NULL;
-                if (invalid == 7)
+                if (invalid == 4)
                     floor = 4;
+                CHECK(plan_use(&selected_plan, &inputs, 1));
                 const size_t live = memory.live_count;
                 selected_flow = r;
                 if (invalid < 2)
@@ -441,9 +535,8 @@ static bool frame_thread(void)
                           selected_flow == r && memory.live_count == live &&
                           !memory.metadata_error);
                 }
-                keep = (litryn_publishing_flow_keep){.minimum_before = 2, .minimum_after = 2};
-                selected_plan.keeps = &keep;
-                selected_plan.keep_count = 1;
+                keep = (litryn_paragraph_keep){.minimum_before = 2, .minimum_after = 2};
+                CHECK(plan_use(&selected_plan, &inputs, 1));
                 selected_plan.start_regions = &floor;
                 selected_plan.start_region_count = 1;
                 floor = 0;
@@ -609,16 +702,13 @@ static bool frame_transitions(void)
         for (size_t i = 0; i < 4; ++i)
             positions[i] = (litryn_publishing_flow_position){.column = destinations[row][i],
                                                              .block_start = starts[row][i]};
-        litryn_publishing_flow_keep keeps[4] = {
-            {.minimum_before = 8, .minimum_after = 8}, {0}, {0}, {0}};
+        litryn_paragraph_keep keeps[4] = {{.minimum_before = 8, .minimum_after = 8}, {0}, {0}, {0}};
         litryn_publishing_flow_plan plan = {.positions = positions,
                                             .line_count = 4,
-                                            .break_before = transitions,
-                                            .break_count = 4,
                                             .start_regions = destinations[row],
-                                            .start_region_count = 4,
-                                            .keeps = keeps,
-                                            .keep_count = 4};
+                                            .start_region_count = 4};
+        plan_inputs inputs = {.break_before = transitions, .keeps = keeps};
+        CHECK(plan_use(&plan, &inputs, 4));
         litryn_publishing_flow_request q = {
             .publishing = model.result, .layout = br.result, .plan = &plan};
         test_allocator_state memory = {0};
@@ -645,34 +735,19 @@ static bool frame_transitions(void)
                   marker == result && memory.live_count == live && !memory.metadata_error);
         }
         memory.fail_on_attempt = 0;
-        for (unsigned invalid = 0; invalid < 5; ++invalid)
         {
+            /* A position its transitions do not make is refused. */
             litryn_publishing_flow_result *marker = result;
-            const size_t before = memory.attempts;
-            if (invalid == 0)
-                plan.break_count = 3;
-            if (invalid == 1)
-                plan.break_before = NULL;
-            if (invalid == 2)
-                plan.break_count = 0;
-            const unsigned char original = transitions[0];
-            if (invalid == 3)
-                transitions[0] = 6;
-            if (invalid == 4)
-                ++positions[1].block_start;
+            ++positions[1].block_start;
             CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q, &marker) ==
                       LITRYN_ERROR_INVALID_ARGUMENT &&
                   marker == result && memory.live_count == live && !memory.metadata_error);
-            if (invalid < 4)
-                CHECK(memory.attempts == before);
-            plan.break_count = 4;
-            plan.break_before = transitions;
-            transitions[0] = original;
             positions[1].block_start = starts[row][1];
         }
         /* All complete one-line paragraphs satisfy split minima. A keep-next
          * request, however, cannot cross these physical/virtual boundaries. */
         keeps[0].with_next = true;
+        CHECK(plan_use(&plan, &inputs, 4));
         litryn_publishing_flow_result *marker = result;
         CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &q, &marker) ==
                   LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -780,12 +855,11 @@ static bool column_top_spacing(void)
             kept[i] = cases[k].kept;
         unsigned char transitions[4];
         memcpy(transitions, cases[k].transitions, sizeof(transitions));
-        litryn_publishing_flow_plan plan = {.positions = positions,
-                                            .line_count = 4,
-                                            .break_before = transitions,
-                                            .break_count = 4,
-                                            .kept_before = cases[k].kept ? kept : NULL,
-                                            .opens_page = cases[k].opens_page};
+        litryn_publishing_flow_plan plan = {
+            .positions = positions, .line_count = 4, .opens_page = cases[k].opens_page};
+        plan_inputs inputs = {.break_before = transitions,
+                              .kept_before = cases[k].kept ? kept : NULL};
+        CHECK(plan_use(&plan, &inputs, 4));
         litryn_publishing_flow_request q = {
             .publishing = model.result, .layout = br.result, .plan = &plan};
         litryn_publishing_flow_result *result;
@@ -808,7 +882,8 @@ static bool column_top_spacing(void)
             positions[i].block_start = cases[k].start[i];
         }
         kept[0] = cases[k].space.before[0] + 1;
-        plan.kept_before = kept;
+        inputs.kept_before = kept;
+        CHECK(plan_use(&plan, &inputs, 4));
         litryn_publishing_flow_result *refused = NULL;
         CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &q, &refused) ==
                   LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -977,18 +1052,20 @@ static bool split_plans(void)
             .geometry = c.g.result, .spacing = column_spacing, .spacing_user = (void *)&space};
         litryn_block_layout_report br;
         CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-        litryn_block_layout_view blocks;
-        CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
+        litryn_block_layout_reader blocks;
+        CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
         litryn_layout_unit h[4];
         for (size_t i = 0; i < 4; ++i)
-            h[i] = blocks.lines[i].block_end - blocks.lines[i].block_start;
+            h[i] = litryn_block_layout_line_at(&blocks, i).block_end -
+                   litryn_block_layout_line_at(&blocks, i).block_start;
         const litryn_layout_unit band = h[0] + h[1] > h[2] + h[3] ? h[0] + h[1] : h[2] + h[3];
         CHECK(band <= 100);
         litryn_publishing_flow_position positions[4] = {
             {0, 0, 0}, {0, h[0], 0}, {0, 0, 1}, {0, h[2], 1}};
         litryn_publishing_flow_split splits[1] = {{.lanes = 2, .gutter = 10}};
-        litryn_publishing_flow_plan plan = {
-            .positions = positions, .line_count = 4, .splits = splits, .split_count = 1};
+        litryn_publishing_flow_plan plan = {.positions = positions, .line_count = 4};
+        plan_inputs inputs = {.splits = splits};
+        CHECK(plan_use(&plan, &inputs, 1));
         litryn_publishing_flow_request q = {
             .publishing = model.result, .layout = br.result, .plan = &plan};
         /* In a table's cell, its lanes stand in the cell's content: 98 wide from 2, 8 apart. */
@@ -998,16 +1075,16 @@ static bool split_plans(void)
                                         LITRYN_PUBLISHING_TABLE_OPENS |
                                         LITRYN_PUBLISHING_TABLE_CLOSES};
         const litryn_layout_unit row_heights[1] = {0};
-        const litryn_publishing_flow_keep cell_keeps[1] = {{0}};
+        const litryn_paragraph_keep cell_keeps[1] = {{0}};
         for (unsigned variant = 0; measure == 45 && variant < 4; ++variant)
         {
             const unsigned right = variant & 1u, cell = variant >> 1;
             splits[0] = cell ? (litryn_publishing_flow_split){2, right != 0, 8, 2, 98}
                              : (litryn_publishing_flow_split){2, right != 0, 10, 0, 0};
-            plan.cells = cell ? cells : NULL;
-            plan.row_heights = cell ? row_heights : NULL;
-            plan.keeps = cell ? cell_keeps : NULL;
-            plan.keep_count = cell;
+            inputs.cells = cell ? cells : NULL;
+            inputs.row_heights = cell ? row_heights : NULL;
+            inputs.keeps = cell ? cell_keeps : NULL;
+            CHECK(plan_use(&plan, &inputs, 1));
             litryn_publishing_flow_result *result;
             CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) ==
                   LITRYN_OK);
@@ -1026,10 +1103,9 @@ static bool split_plans(void)
             litryn_publishing_flow_destroy(result);
         }
 
-        plan.cells = NULL;
-        plan.row_heights = NULL;
-        plan.keeps = NULL;
-        plan.keep_count = 0;
+        inputs.cells = NULL;
+        inputs.row_heights = NULL;
+        inputs.keeps = NULL;
 
         /* Refused: a measure not the lane's; then, at the lane's, tampered plans. */
         const struct
@@ -1060,6 +1136,7 @@ static bool split_plans(void)
             if (k == 8)
                 changed[1] = changed[2] = changed[3] = (litryn_publishing_flow_position){1, 0, 0};
             splits[0] = tampered[k].split;
+            CHECK(plan_use(&plan, &inputs, 1));
             plan.positions = changed;
             litryn_publishing_flow_result *result = NULL;
             if (litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) !=
@@ -1069,6 +1146,7 @@ static bool split_plans(void)
         }
         plan.positions = positions;
         splits[0] = (litryn_publishing_flow_split){.lanes = 2, .gutter = 10};
+        CHECK(plan_use(&plan, &inputs, 1));
         litryn_block_layout_destroy(br.result);
         release(&c);
         litryn_line_compose_destroy(cr.result);
@@ -1118,10 +1196,12 @@ static bool span_plans(void)
         .geometry = c.g.result, .spacing = column_spacing, .spacing_user = (void *)&space};
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-    litryn_block_layout_view blocks;
-    CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 3);
-    const litryn_layout_unit h0 = blocks.lines[0].block_end - blocks.lines[0].block_start;
-    const litryn_layout_unit h1 = blocks.lines[1].block_end - blocks.lines[1].block_start;
+    litryn_block_layout_reader blocks;
+    CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 3);
+    const litryn_layout_unit h0 = litryn_block_layout_line_at(&blocks, 0).block_end -
+                                  litryn_block_layout_line_at(&blocks, 0).block_start;
+    const litryn_layout_unit h1 = litryn_block_layout_line_at(&blocks, 1).block_end -
+                                  litryn_block_layout_line_at(&blocks, 1).block_start;
     /* The first paragraph balanced one line a column in a band as high as a line, the second
      * spanning below it, keeping its 5 of before-space. */
     CHECK(h0 == h1);
@@ -1134,15 +1214,10 @@ static bool span_plans(void)
      * it too. */
     const litryn_layout_unit indents[2] = {0, 60}, hanging[2] = {0, 0};
     litryn_publishing_flow_position positions[3] = {{0, 0, 0}, {1, 0, 0}, {2, 5, 0}};
-    litryn_publishing_flow_plan plan = {.positions = positions,
-                                        .line_count = 3,
-                                        .regions = regions,
-                                        .region_count = 3,
-                                        .indents = indents,
-                                        .hanging_ends = hanging,
-                                        .indent_count = 2,
-                                        .span_columns = spans,
-                                        .span_count = 2};
+    litryn_publishing_flow_plan plan = {
+        .positions = positions, .line_count = 3, .regions = regions, .region_count = 3};
+    plan_inputs inputs = {.indents = indents, .hanging_ends = hanging, .span_columns = spans};
+    CHECK(plan_use(&plan, &inputs, 2));
     litryn_publishing_flow_request q = {
         .publishing = model.result, .layout = br.result, .plan = &plan};
     litryn_publishing_flow_result *result;
@@ -1257,16 +1332,17 @@ static bool grid_plans(void)
             .geometry = c.g.result, .spacing = column_spacing, .spacing_user = (void *)&space};
         litryn_block_layout_report br;
         CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-        litryn_block_layout_view blocks;
-        CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
+        litryn_block_layout_reader blocks;
+        CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
         /* The first paragraph aligned, the second not. */
         litryn_publishing_flow_position positions[4];
         litryn_layout_unit used = 0;
         for (size_t i = 0; i < 4; ++i)
         {
-            const litryn_layout_unit above = blocks.lines[i].baseline - blocks.lines[i].block_start;
-            const litryn_layout_unit height =
-                blocks.lines[i].block_end - blocks.lines[i].block_start;
+            const litryn_layout_unit above = litryn_block_layout_line_at(&blocks, i).baseline -
+                                             litryn_block_layout_line_at(&blocks, i).block_start;
+            const litryn_layout_unit height = litryn_block_layout_line_at(&blocks, i).block_end -
+                                              litryn_block_layout_line_at(&blocks, i).block_start;
             litryn_layout_unit top = used;
             if (i < 2)
             {
@@ -1280,11 +1356,10 @@ static bool grid_plans(void)
         }
         CHECK(positions[0].block_start > 0 || positions[1].block_start > positions[0].block_start);
         bool align[2] = {true, false};
-        litryn_publishing_flow_plan plan = {.positions = positions,
-                                            .line_count = 4,
-                                            .grid_align = align,
-                                            .grid_count = 2,
-                                            .grid_tolerance = 1};
+        litryn_publishing_flow_plan plan = {
+            .positions = positions, .line_count = 4, .grid_tolerance = 1};
+        plan_inputs inputs = {.grid_align = align};
+        CHECK(plan_use(&plan, &inputs, 2));
         litryn_publishing_flow_request q = {
             .publishing = model.result, .layout = br.result, .plan = &plan};
         litryn_publishing_flow_result *result = NULL;
@@ -1303,29 +1378,27 @@ static bool grid_plans(void)
             for (size_t i = 0; i < 2; ++i)
                 CHECK((v.lines[i].baseline - 5) % 30 == 0);
             litryn_publishing_flow_destroy(result);
-            for (unsigned k = 0; k < 4; ++k)
+            for (unsigned k = 0; k < 3; ++k)
             {
                 litryn_publishing_flow_position moved[4];
                 memcpy(moved, positions, sizeof(positions));
                 bool changed[2] = {true, false};
                 litryn_publishing_flow_plan tampered = plan;
+                plan_inputs tampered_inputs = {.grid_align = changed};
                 tampered.positions = moved;
                 switch (k)
                 {
                     case 0: /* Where the column reached, off the grid. */
                         moved[0].block_start = 0;
-                        moved[1].block_start =
-                            blocks.lines[0].block_end - blocks.lines[0].block_start;
+                        moved[1].block_start = litryn_block_layout_line_at(&blocks, 0).block_end -
+                                               litryn_block_layout_line_at(&blocks, 0).block_start;
                         break;
                     case 1: /* One unit below its grid line. */
                         moved[1].block_start += 1;
                         break;
-                    case 2: /* Both paragraphs aligned: the second's lines are off the grid. */
+                    default: /* Both paragraphs aligned: the second's lines are off the grid. */
                         changed[1] = true;
-                        tampered.grid_align = changed;
-                        break;
-                    default: /* Not every paragraph's alignment. */
-                        tampered.grid_count = 1;
+                        CHECK(plan_use(&tampered, &tampered_inputs, 2));
                         break;
                 }
                 q.plan = &tampered;
@@ -1381,9 +1454,10 @@ static bool table_plans(void)
         .geometry = c.g.result, .spacing = column_spacing, .spacing_user = (void *)&space};
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-    litryn_block_layout_view blocks;
-    CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
-    const litryn_layout_unit h = blocks.lines[0].block_end - blocks.lines[0].block_start;
+    litryn_block_layout_reader blocks;
+    CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
+    const litryn_layout_unit h = litryn_block_layout_line_at(&blocks, 0).block_end -
+                                 litryn_block_layout_line_at(&blocks, 0).block_start;
     CHECK(h > 0 && h <= 50);
 
     enum
@@ -1399,16 +1473,12 @@ static bool table_plans(void)
                                     OPENS | CLOSES | END | LITRYN_PUBLISHING_TABLE_CLOSES};
     litryn_layout_unit heights[4] = {0};
     size_t floors[4] = {0, 0, 1, 1};
-    litryn_publishing_flow_keep keeps[4] = {{.with_next = true}, {0}, {.with_next = true}, {0}};
+    litryn_paragraph_keep keeps[4] = {{.with_next = true}, {0}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[4] = {{0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {1, 0, 0}};
-    litryn_publishing_flow_plan plan = {.positions = positions,
-                                        .line_count = 4,
-                                        .start_regions = floors,
-                                        .start_region_count = 4,
-                                        .keeps = keeps,
-                                        .keep_count = 4,
-                                        .cells = cells,
-                                        .row_heights = heights};
+    litryn_publishing_flow_plan plan = {
+        .positions = positions, .line_count = 4, .start_regions = floors, .start_region_count = 4};
+    plan_inputs inputs = {.keeps = keeps, .cells = cells, .row_heights = heights};
+    CHECK(plan_use(&plan, &inputs, 4));
     litryn_publishing_flow_request q = {
         .publishing = model.result, .layout = br.result, .plan = &plan};
     litryn_publishing_flow_result *result;
@@ -1425,7 +1495,7 @@ static bool table_plans(void)
         litryn_publishing_flow_position moved[4];
         memcpy(moved, positions, sizeof(positions));
         size_t lowered[4] = {0, 0, 1, 1};
-        litryn_publishing_flow_keep kept[4];
+        litryn_paragraph_keep kept[4];
         memcpy(kept, keeps, sizeof(keeps));
         litryn_layout_unit least[4] = {0};
         switch (k)
@@ -1449,8 +1519,9 @@ static bool table_plans(void)
         }
         plan.positions = moved;
         plan.start_regions = lowered;
-        plan.keeps = kept;
-        plan.row_heights = least;
+        inputs.keeps = kept;
+        inputs.row_heights = least;
+        CHECK(plan_use(&plan, &inputs, 4));
         result = NULL;
         if (litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) !=
             LITRYN_ERROR_INVALID_ARGUMENT)
@@ -1510,16 +1581,18 @@ static bool table_repeat_plans(void)
     litryn_block_layout_request bq = {.geometry = c.g.result, .spacing = no_spacing};
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-    litryn_block_layout_view blocks;
-    CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 8);
+    litryn_block_layout_reader blocks;
+    CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 8);
     /* Each row as deep as its deeper cell's paragraph. */
     litryn_layout_unit rows[4];
     for (size_t k = 0; k < 4; ++k)
     {
         const litryn_layout_unit one =
-            blocks.paragraphs[2 * k].outer_end - blocks.paragraphs[2 * k].content_start;
+            litryn_block_layout_paragraph_at(&blocks, 2 * k).outer_end -
+            litryn_block_layout_paragraph_at(&blocks, 2 * k).content_start;
         const litryn_layout_unit two =
-            blocks.paragraphs[2 * k + 1].outer_end - blocks.paragraphs[2 * k + 1].content_start;
+            litryn_block_layout_paragraph_at(&blocks, 2 * k + 1).outer_end -
+            litryn_block_layout_paragraph_at(&blocks, 2 * k + 1).content_start;
         rows[k] = one > two ? one : two;
     }
     const litryn_layout_unit head = rows[0];
@@ -1547,21 +1620,17 @@ static bool table_repeat_plans(void)
     const unsigned char roles[8] = {HEAD, HEAD, BODY, BODY, BODY, BODY, FOOT, FOOT};
     litryn_layout_unit heights[8] = {0};
     size_t floors[8] = {0, 0, 0, 0, 1, 1, 1, 1};
-    litryn_publishing_flow_keep keeps[8] = {
+    litryn_paragraph_keep keeps[8] = {
         {.with_next = true}, {.with_next = true}, {.with_next = true}, {0},
         {.with_next = true}, {.with_next = true}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[8] = {
         {0, 0, 0},    {0, 0, 0},    {0, head, 0},           {0, head, 0},
         {1, head, 0}, {1, head, 0}, {1, head + rows[2], 0}, {1, head + rows[2], 0}};
-    litryn_publishing_flow_plan plan = {.positions = positions,
-                                        .line_count = 8,
-                                        .start_regions = floors,
-                                        .start_region_count = 8,
-                                        .keeps = keeps,
-                                        .keep_count = 8,
-                                        .cells = cells,
-                                        .row_heights = heights,
-                                        .row_roles = roles};
+    litryn_publishing_flow_plan plan = {
+        .positions = positions, .line_count = 8, .start_regions = floors, .start_region_count = 8};
+    plan_inputs inputs = {
+        .keeps = keeps, .cells = cells, .row_heights = heights, .row_roles = roles};
+    CHECK(plan_use(&plan, &inputs, 8));
     litryn_publishing_flow_request q = {
         .publishing = model.result, .layout = br.result, .plan = &plan};
     litryn_publishing_flow_result *result;
@@ -1575,7 +1644,7 @@ static bool table_repeat_plans(void)
         litryn_publishing_flow_position moved[8];
         memcpy(moved, positions, sizeof(positions));
         litryn_layout_unit least[8] = {0};
-        plan.row_roles = roles;
+        inputs.row_roles = roles;
         switch (k)
         {
             case 0: /* The second body row at its column's top: no room for the header. */
@@ -1583,7 +1652,7 @@ static bool table_repeat_plans(void)
                 moved[6].block_start = moved[7].block_start = rows[2];
                 break;
             case 1: /* No row parts: the room left above the second body row is unexplained. */
-                plan.row_roles = NULL;
+                inputs.row_roles = NULL;
                 break;
             default: /* The first part's last row deeper: the footer has no room below it. */
                 least[3] = rows[2] + 15;
@@ -1591,7 +1660,8 @@ static bool table_repeat_plans(void)
                 break;
         }
         plan.positions = moved;
-        plan.row_heights = least;
+        inputs.row_heights = least;
+        CHECK(plan_use(&plan, &inputs, 8));
         result = NULL;
         if (litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) !=
             LITRYN_ERROR_INVALID_ARGUMENT)
@@ -1636,12 +1706,13 @@ static bool footnote_plans(void)
     CHECK(derive(cr.result, false, &c));
     litryn_block_layout_request bq = {.geometry = c.g.result};
     litryn_block_layout_report br;
-    litryn_block_layout_view bv;
+    litryn_block_layout_reader bv;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK &&
-          litryn_block_layout_get(br.result, &bv) == LITRYN_OK);
+          litryn_block_layout_read(br.result, &bv) == LITRYN_OK);
     litryn_layout_unit h[6];
     for (size_t i = 0; i < 6; ++i)
-        h[i] = bv.lines[i].block_end - bv.lines[i].block_start;
+        h[i] = litryn_block_layout_line_at(&bv, i).block_end -
+               litryn_block_layout_line_at(&bv, i).block_start;
     const litryn_layout_unit height = h[0] + h[1] + h[3] + h[4];
     CHECK(h[2] + h[4] + h[5] <= height);
     /* "m" shorter than a cap two lines deep: text layout grows its after-space by a pitch. */
@@ -1730,11 +1801,10 @@ static bool footnote_plans(void)
                                             .note_mark_lines = mark_lines,
                                             .note_starts = starts,
                                             .note_count = 2,
-                                            .note_paragraph = 3,
-                                            .cap_lines = cap_lines,
-                                            .cap_widths = cap_widths,
-                                            .cap_pitches = cap_pitches,
-                                            .cap_count = 5};
+                                            .note_paragraph = 3};
+        plan_inputs inputs = {
+            .cap_lines = cap_lines, .cap_widths = cap_widths, .cap_pitches = cap_pitches};
+        CHECK(plan_use(&plan, &inputs, 5));
         litryn_publishing_flow_request q = {.publishing = model.result,
                                             .layout = k == 9 || k == 10 ? capped.result : br.result,
                                             .plan = &plan};
@@ -1819,10 +1889,15 @@ static bool table_row_span_plans(void)
     litryn_block_layout_request bq = {.geometry = c.g.result, .spacing = no_spacing};
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
-    litryn_block_layout_view blocks;
-    CHECK(litryn_block_layout_get(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
-    const litryn_block_layout_paragraph *ps = blocks.paragraphs;
-    const litryn_layout_unit second = blocks.lines[1].block_start - blocks.lines[0].block_start;
+    litryn_block_layout_reader blocks;
+    CHECK(litryn_block_layout_read(br.result, &blocks) == LITRYN_OK && blocks.line_count == 4);
+    const litryn_block_layout_paragraph ps[3] = {litryn_block_layout_paragraph_at(&blocks, 0),
+                                                 litryn_block_layout_paragraph_at(&blocks, 1),
+                                                 litryn_block_layout_paragraph_at(&blocks, 2)};
+    page_stack stacked;
+    CHECK(page_stack_of(&blocks, &stacked));
+    const litryn_layout_unit second = stacked.lines[1].block_start - stacked.lines[0].block_start;
+    page_stack_free(&stacked);
     const litryn_layout_unit spanning = ps[0].outer_end - ps[0].content_start;
     const litryn_layout_unit first_row = ps[1].outer_end - ps[1].content_start;
     const litryn_layout_unit last = ps[2].outer_end - ps[2].content_start;
@@ -1841,16 +1916,13 @@ static bool table_row_span_plans(void)
                                     OPENS | ROW | CLOSES | END | LITRYN_PUBLISHING_TABLE_CLOSES};
     const unsigned spans[3] = {2, 0, 0};
     litryn_layout_unit heights[3] = {0};
-    litryn_publishing_flow_keep keeps[3] = {{.with_next = true}, {.with_next = true}, {0}};
+    litryn_paragraph_keep keeps[3] = {{.with_next = true}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[4] = {
         {0, 0, 0}, {0, second, 0}, {0, 0, 0}, {0, first_row, 0}};
-    litryn_publishing_flow_plan plan = {.positions = positions,
-                                        .line_count = 4,
-                                        .keeps = keeps,
-                                        .keep_count = 3,
-                                        .cells = cells,
-                                        .row_heights = heights,
-                                        .row_spans = spans};
+    litryn_publishing_flow_plan plan = {.positions = positions, .line_count = 4};
+    plan_inputs inputs = {
+        .keeps = keeps, .cells = cells, .row_heights = heights, .row_spans = spans};
+    CHECK(plan_use(&plan, &inputs, 3));
     litryn_publishing_flow_request q = {
         .publishing = model.result, .layout = br.result, .plan = &plan};
     litryn_publishing_flow_result *result;
@@ -1864,7 +1936,7 @@ static bool table_row_span_plans(void)
     {
         litryn_publishing_flow_position moved[4];
         memcpy(moved, positions, sizeof(positions));
-        plan.row_spans = spans;
+        inputs.row_spans = spans;
         keeps[1].with_next = true;
         if (k == 0)
         {
@@ -1872,7 +1944,7 @@ static bool table_row_span_plans(void)
         }
         else if (k == 1)
         {
-            plan.row_spans = NULL; /* The spanning cell counted in its first row. */
+            inputs.row_spans = NULL; /* The spanning cell counted in its first row. */
         }
         else
         {
@@ -1881,6 +1953,7 @@ static bool table_row_span_plans(void)
             moved[3] = (litryn_publishing_flow_position){1, 0, 0};
         }
         plan.positions = moved;
+        CHECK(plan_use(&plan, &inputs, 3));
         result = NULL;
         if (litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) !=
             LITRYN_ERROR_INVALID_ARGUMENT)

@@ -1385,10 +1385,13 @@ export async function stillScroll(read, accepted = () => true) {
 // the one visible named example; never call its handler or bypass Open/trust.
 export async function clickExample(browser, name) {
     await examplesShown(browser);
-    const point = await browser.evaluate(
-        `(()=>{const matches=[...document.querySelectorAll(${jsHook('examples.list', ' button')})].filter(e=>e.textContent===${JSON.stringify(name)});if(matches.length!==1)throw Error('Expected one named example');const e=matches[0];if(e.matches(':disabled'))throw Error('Example disabled');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<=0||r.height<=0||!e.contains(document.elementFromPoint(x,y)))throw Error('Example not available for input');return{x,y};})()`,
+    const find = `()=>{const matches=[...document.querySelectorAll(${jsHook('examples.list', ' button')})].filter(e=>e.textContent===${JSON.stringify(name)});if(matches.length!==1)throw Error('Expected one named example');if(matches[0].matches(':disabled'))throw Error('Example disabled');return matches[0];}`;
+    await browser.evaluate(`(${find})(),true`);
+    // Clicked once its middle stands still and is its own: the gallery may still be laid out or
+    // scrolled when it is first shown.
+    await browser.clickAt(
+        `(first)=>{const e=(${find})();if(first)e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return r.width>0&&r.height>0?{x:r.x+r.width/2,y:r.y+r.height/2,within:e}:null}`,
     );
-    await browser.click(point.x, point.y);
 }
 
 /** Selects a placed object as a person does: the Select tool, then a click on the canvas (scrolled

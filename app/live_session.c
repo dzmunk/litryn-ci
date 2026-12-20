@@ -6095,12 +6095,14 @@ litryn_result litryn_live_reveal_at(litryn_live_session *s, litryn_live_format_s
         size_t pending[2] = {SIZE_MAX, SIZE_MAX};
         for (size_t side = 0; side < 2 && known; ++side)
         {
-            size_t walked = 0;
+            size_t walked = 0, searched = 0;
             r = litryn_live_stop_by_source(s, positions[side], affinities[side], &stops[side],
-                                           &pending[side], &matches[side], &known, &walked);
+                                           &pending[side], &matches[side], &known, &walked,
+                                           &searched);
             if (s->policy.native->work)
             {
                 s->policy.native->work->stage[LITRYN_STAGE_REVEAL].walked += walked;
+                s->policy.native->work->stage[LITRYN_STAGE_REVEAL].compared += searched;
             }
             if (r != LITRYN_OK)
             {

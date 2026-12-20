@@ -35,8 +35,8 @@ export type NativePreview = {
     placeAt?: (x: number, y: number) => object | null;
     /** A press taken still down drags its selection's end to a point of the window. */
     dragTo?: (token: string, x: number, y: number) => void;
-    /** Whether a deletion from the caret (`forward`: Delete) reaches a page still pending. */
-    deletionWaits?: (token: string, forward: boolean, word?: boolean) => boolean;
+    /** The page still pending a deletion from the caret (`forward`: Delete) reaches, or null. */
+    deletionWaits?: (token: string, forward: boolean, word?: boolean) => number | null;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -154,9 +154,12 @@ declare global {
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
             /** Copy, or Cut, of the selection, in its turn among the keys typed. */
             clipboard: (frame: Window, cut: boolean) => Promise<void>;
-            /** The page's selection moved; false when the page leaves the keyboard where the
-             * person put it (a field of the shell). */
-            selection: (frame: Window) => boolean;
+            /** The page's selection moved: by the person's own press or key on the page
+             * (`person`), which takes the editor's pane, or by the page itself (a restore on
+             * install or adoption, a reveal, a placement the editor asked for), which leaves the
+             * pane where it is; false when the page leaves the keyboard where the person put it (a
+             * field of the shell). */
+            selection: (frame: Window, person: boolean) => boolean;
             history: (frame: Window, redo: boolean) => void;
             keydown: (frame: Window, event: KeyboardEvent) => boolean;
             defer: (frame: Window, action: number, word?: boolean) => void;
@@ -169,8 +172,9 @@ declare global {
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
             /** A caret key (`move`) or a deletion (`action`, 0 for none) that reaches a page
-             * still pending: made once every page is exact, before what is typed after it. */
-            complete: (frame: Window, kind: string, value: unknown) => void;
+             * still pending, `ask` the page a deletion reaches (a move names its own): made once
+             * that page is exact, before what is typed after it. */
+            complete: (frame: Window, kind: string, value: unknown, ask?: number) => void;
             /** Whether the view, still, holds a page left pending: told after each installation
              * and each still view (PUBLISHING "Pending pages"). */
             viewed?: (frame: Window, pending: boolean) => void;

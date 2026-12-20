@@ -543,6 +543,23 @@ bool litryn_text_source_position(const litryn_text_itemization_view *, size_t at
 bool litryn_text_source_position_read_all(const litryn_text_itemization_view *, size_t at,
                                           size_t *position);
 
+/* Before: the written mapping starting last at or before byte `at` of the document, *position its
+ * place for `at`, its end at most, and *held whether it holds `at` (at its start or end, or inside
+ * it where it is written as it reads, its bytes as many as its text's: not inside an atom's name):
+ * litryn_text_source_position without requiring one to end at or after `at`, so that a place no
+ * written mapping holds (an empty paragraph's, a gap's) is near the text before it. False when
+ * there is none. It halves over the spans as litryn_text_source_position does and reads every
+ * mapping without them; *visited (optional) adds the spans halved over and the mappings read. */
+bool litryn_text_source_before(const litryn_text_itemization_view *, size_t at, size_t *position,
+                               bool *held, size_t *visited);
+/* Around: before's mapping (*before, *held, returning whether there is one) and, where none holds
+ * `at`, from the same halving the one starting first at or after it (of two alike, the earlier in
+ * the text), *after its place and *later whether there is one (false where one holds `at`): the
+ * text on each side of a place no written mapping holds. It reads too the first span starting
+ * past `at`. */
+bool litryn_text_source_around(const litryn_text_itemization_view *, size_t at, size_t *before,
+                               bool *held, size_t *after, bool *later, size_t *visited);
+
 /* The first inline object at or after logical byte `at` (object_count for none). */
 static inline size_t litryn_text_object_from(const litryn_text_itemization_view *v, size_t at)
 {

@@ -1006,18 +1006,23 @@ changed-body reflow, with asymmetric margins, blanks and gaps, bidi and clusters
 `litryn::block_layout` (`litryn_block_layout_build(allocator, request, report)`) is a private
 immutable service placing completed paragraph lines (greedy or optimized) on one continuous block axis,
 borrowing `request.geometry`, a `litryn_line_geometry_result`; it copies no metrics, glyphs or
-mappings and owns its object and two dense vectors (paragraph and line placements). An optional
-synchronous `spacing` callback, once per paragraph, returns nonnegative `before` and `after`; NULL is
-zero spacing and no call. From `cursor = 0`, each paragraph's `outer_start = cursor`,
-`content_start = outer_start + before`, `content_end = content_start + extent`,
-`outer_end = content_end + after`; each line's start, baseline and end are its local values plus
-`content_start`. There is no margin collapse or trimming: neighbours' gap is `after + before`. Empty
+mappings. It is a stage of the chunk driver ([Proportionate updates](#proportionate-updates)): one
+reference-counted chunk per paragraph holding its `before` and `after`, a result shareable in constant
+time (`litryn_block_layout_share`). An optional synchronous `spacing` callback, once per paragraph
+made, returns nonnegative `before` and `after`; NULL is zero spacing and no call. Each paragraph's
+positions are its own, from its outer start: `content_start = before`,
+`content_end = content_start + extent`, `outer_end = content_end + after`; each line's start, baseline
+and end are its local values plus `content_start`. Readers (`litryn_block_layout_read`) step through
+the paragraphs in order; positions on one axis from zero are summed by a stack
+(`litryn_block_layout_stacked_line`, `litryn_block_layout_extent`), which only the frameless
+pagination and its geometry use: frames place paragraphs themselves. There is no margin collapse or
+trimming: neighbours' gap is `after + before`. Empty
 text paragraphs keep their strut lines; hard breaks and display-only lines stay inside their
 paragraph. Block flow does no horizontal placement. Topology (contiguous in-order ranges, matching
 ordinals, `block_start ≤ baseline ≤ block_end`, continuous local extents, zero-line records of extent
 zero) is validated first: malformed input is `LITRYN_ERROR_INVALID_ARGUMENT`, negative spacing
 `LITRYN_BLOCK_LAYOUT_INVALID_SPACING` with the paragraph ordinal, overflow `LITRYN_ERROR_LIMIT`; every
-failure leaves the report unchanged. Two linear passes; nonempty flows take three allocations.
+failure leaves the report unchanged.
 `python3 tools/validate.py block_layout` covers placement, spacing, empty and hard-break lines, mixed
 metrics, malformed topology, overflow, callback and allocation failure and locality at 0, 100 and
 1000 unrelated paragraphs.
@@ -1409,7 +1414,13 @@ paragraph takes the paragraph-local edit again.
   the key and placement equal the entry's the plan is restored without hashing. The store's retained
   composition is patched in place when nothing else holds it: front paragraphs stay, back ones move,
   the rest are built and spliced, and a paragraph with the same identity and lines takes its records
-  as a piece of the composition that built them; a mismatch refuses rather than falls back.
+  as a piece of the composition that built them; a mismatch refuses rather than falls back. The
+  composition is asked for runs of taken paragraphs, not a map over every paragraph: after a
+  paragraph-local walk, the paragraphs before the edited range and after those it placed are two
+  runs of the store's composition (whose paragraphs are the plan sequence's), each placed paragraph
+  that kept its plan is compared with the one it stood for, and the plan lines read are those of
+  the placed paragraphs alone, so line composition costs the runs and the placed paragraphs, not
+  the story; a whole build finds each paragraph by its plan's identity.
   A key holds a generated number in a run of its own by its shaped glyphs and the hang of its edge
   digits, not by its digits ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)), so a mark
   renumbered to digits of the same glyphs and hangs finds its paragraph's plan; a plan found so with
@@ -1433,13 +1444,26 @@ paragraph takes the paragraph-local edit again.
   pieces holds at once, after comparing their final advances; the word spaces justification moved
   and the fragments expansion scaled are counted with each paragraph's records, so a layout's
   counts add up its paragraphs'. Line
-  geometry holds each paragraph's records as a segment of a reference-counted chunk, numbered as the
-  build that made them numbered them, with the differences that renumber them; a paragraph the patch
-  kept, in front of the change or moved after it, that protrusion carried and whose strut is the one
-  its records were made with holds the last layout's segment, moved, and only the edited paragraphs'
-  records are made: a line's height follows from its runs, its protrusion, that strut and its fonts'
-  metrics alone. Its readers read lines and fragments through a reader that keeps its place, and
-  block layout and pagination read each paragraph's lines from its segment. The frame flow records its
+  geometry is a stage of the chunk driver: a sequence of one chunk per paragraph counting its lines,
+  its fragments and itself, each chunk's record the paragraph's records in a reference-counted chunk
+  of the build that made them, numbered as that build numbered them. A paragraph's numbers now are
+  its record's moved by the difference between its bases, the sums of the counts before it, and
+  those its build gave it; its input paragraph and its fragments' measurement fragments are read
+  from the composition. A paragraph the patch kept, in front of the change or moved after it, that
+  protrusion carried and whose strut is the one its records were made with is taken by reference
+  unmade, the runs of such paragraphs shared whole; the change names the rest, which are made, a
+  made paragraph equal to the one it replaced standing for it with its record id: a line's height
+  follows from its runs, its protrusion, that strut and its fonts' metrics alone. Where the layout's
+  inputs state the paragraphs they made again since the inputs the kept layout was made from (below),
+  only those paragraphs' struts, with the one after each run and the empty items after a marker it
+  floors, are compared; otherwise every kept paragraph's is. Block layout is a stage of the driver
+  too, one chunk per line-geometry paragraph with that paragraph's identity, holding its before and
+  after spacing: it makes the paragraphs line geometry made and those whose spacing the inputs state
+  changed (every kept paragraph's compared where they state nothing), and takes the rest by
+  reference. Its readers read
+  paragraphs, lines and fragments through a reader that keeps its paragraph and a cursor in the
+  sequence, stepping to the next paragraphs in constant time and finding any other in time
+  logarithmic in the paragraphs; a build that made every paragraph is also read as arrays. The frame flow records its
   cursor at each paragraph's entry (region, line, height used and virtual height, lines placed, the
   region's first line and line count, the note regions). Under that proof, from a last flow kept
   with the store's generation, it takes the placement of the paragraphs before the edited ones and
@@ -1453,9 +1477,11 @@ paragraph takes the paragraph-local edit again.
   input, note checks and frame alignment still walk every line. Glyph geometry checks only partitions story-wide and each line's records when it emits the
   line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
   as it reads the line. Of the thread it checks every column's place, and the boxes and lines only
-  of the columns holding a line the flow placed rather than took (every column's under verify). A
-  page it takes whose earlier records it does not keep, left pending, asks its lines' reuse when
-  it is built, as a page left undecided does.
+  of the columns holding a line the flow placed rather than took (every column's under verify).
+  The flow's two paragraph boundaries give the line interval to check across all columns. Verify
+  also checks the decision against the paragraphs at each column's ends. In page order the text
+  and note columns each advance their own line geometry reader. A pending page whose earlier
+  records were not kept asks about line reuse when built, as a page left undecided does.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
   took from and each kept region's base differences; a consumer skips a content check for a unit only
   when its own previous output was built from that stamp and the unit lies in one kept region. A
@@ -1636,13 +1662,19 @@ keep their count and places. Two exact proofs; when either fails the full build 
    built from the last line at its index, with its signature and place; a line of a pending page,
    which holds no records, has that line's signature and place.
 
-The composer takes the statement before the placement proof, whatever the range's lines: earlier
-paragraphs are restored unkeyed and the range searched from its cursor; after it, placing goes on
-from the paragraphs' own plans (each restored and moved where it stands inside one region, else set
-again from its kept lines) until it carries into a paragraph, at the first of a keep group, the
-cursor the last build carried into the paragraph it was (its region, the extent used, the footnote
-area and the carry owed, an open row), and from there every paragraph is restored as it stood at
-its index moved, its lines numbered on; where no later region absorbs the change, every paragraph to
+The composer takes the statement before the placement proof, whatever the range's lines, as the
+one driver's walk (`src/chunk_driver.h`) over its plan store's last generation, a sequence of one
+chunk per paragraph whose record is the paragraph's plan and whose value handed on is the cursor
+the next paragraph is placed from (its region, the extent used, the footnote area and the carry
+owed, an open row; before a footnote body, the notes' area's top). The change names the range's
+chunks; each is made by placing from the cursor handed into it, the range searched and every later
+paragraph placed from its own plan (restored and moved where it stands inside one region, else set
+again from its kept lines), found by its place alone: the plan of the paragraph it stood for. The
+walk stops making at the first of a keep group that is handed the cursor the last generation's
+paragraph there was, and takes every later chunk as it stood, by reference (under verify each taken
+plan is compared with the plan the same request built whole sets there: the lines, numbers and
+places it set, not the regions its placement was made from); the result's lines
+are still restored from the taken plans, numbered on; where no later region absorbs the change, every paragraph to
 the text's end is placed so (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
 the paragraphs placed from the edit on). A flow with regions added or taken away past those both
 have equal (a page more or fewer, as the page counts a paragraph's lines move are tried) is spliced
@@ -1675,7 +1707,11 @@ realization states the edit once in every numbering, as an edit map (`src/edit_m
 space the range the edit replaced and its new length), and the view and the targets move their
 kept records through it: a number before the range stays, one past it moves, and one inside it
 refuses. Page semantics move pages after the range whole only when every later paragraph's source
-moved; otherwise each such page is proved by its own items. Layout's inputs per paragraph (its
+moved; otherwise each such page is proved by its own items. A page the display matched at its own
+index whose line chunk id is that page's, with no gap then or now, and whose paragraphs stand at
+least one paragraph before the edited ones (or, when they all moved, one after them) takes that
+page's signature chunk by reference unread, its bases and item runs moved by the edit's growth;
+under verify it is signed too and must be the same. Layout's inputs per paragraph (its
 spacing, strut, indents, keeps, breaks and table places) are a function of the story's settings,
 the paragraph's own and its neighbours' (past the list markers and objects standing apart between
 them, and through a table it is in) and the table space the paragraphs before it leave; when the
@@ -1684,7 +1720,10 @@ it, so every byte the edit changed stands in the story's text and its settings a
 (`litryn_document_driven_from`), the inputs of the paragraphs the view made again are made again,
 with those of the paragraphs whose reads reach them and those after them while the space they are
 handed differs, and every other paragraph's are the last capture's, moved past them (under verify
-every paragraph's are made too and must be the same).
+every paragraph's are made too and must be the same). The inputs carry an identity and, when made
+from the last ones so, that identity and the runs of paragraphs made again: the layout the plan
+store keeps was made from inputs it names, and when they are the ones these were made from, one
+comparison, it compares struts and spacing only in those runs.
 
 #### Node handles
 
@@ -1781,9 +1820,15 @@ chunks it makes and the numbers they read, not the story's length. Consecutive c
 were replaced form one run, which the stage makes as any number of chunks: a paragraph split, two
 joined, an item added or removed replace k chunks with m. A chunk made because a value it reads or
 is handed changed is made one for one. A sequence whose every made chunk is made from and reads
-what the one it replaced did shares the last one's index; another has the last index moved through
-the splices, each kept key's chunk renumbered and the made chunks' keys merged in, one linear pass
-with no walk of the chunks and no sort. The realization moves a taken chunk's records by what the
+what the one it replaced did shares the last one's index; another holds the last index with the
+replaced chunks' keys taken out and the made chunks' put in. Each chunk has an order label,
+increasing with its place and folded in the sequence, so a key names its chunk by label wherever
+the chunk moves, found in time logarithmic in the chunks; the index is a persistent B+ tree of
+(key, label) whose nodes never change once made, a commit making new nodes only along its changed
+keys' paths and sharing the rest with the sequences it was made from. Made chunks get labels
+between their neighbours'; when none is free, the smallest surrounding range of labels sparse
+enough is labelled again (order maintenance, at most 248 chunks per chunk made, amortized; Enter
+held at one place relabels on about one walk in ten), its chunks' entries and keys made anew. The realization moves a taken chunk's records by what the
 chunks made before it added, the bases the driver derived. An edit that made one item again node
 for node makes its chunk one for one, a paragraph and its note's body after it. One that made k
 items again as m (a paragraph split or two joined, an item or heading added or removed) resumes
@@ -1863,7 +1908,9 @@ made). It states what it took (`litryn_evaluated_taken_from`: the chunks made, e
 paragraphs made in place of others with how far the occurrences past it moved, and whether anything
 past them was numbered anew), and the stages after it take each run alone: the semantic lists read
 again the runs' paragraphs and those the driver finds handed another value, the layout inputs the
-runs' and the paragraphs reading them, and the editing targets the
+runs' and the paragraphs reading them (each holding the break, `first`, kept before-space and keep
+layout places, a break moved onto a list marker or an object at a column's edge as it is made, so
+no layout copies or moves them), and the editing targets the
 runs' chunks, every paragraph between the runs taken from the last capture, moved; none reads the
 paragraphs between the first run and the last. No capture keeps its paragraphs' placements (the
 composer's floor, keep and break before each, and the authored bytes it holds): an explanation makes
@@ -1924,7 +1971,9 @@ the items they place, each item's line and paragraph relative to the page and it
 when the lists are put together. When the semantic lists took the last capture's chunks, a page
 whose line chunk id the last capture held, seeking the same kinds, with as many lines in each flow,
 the same paragraph span and its first paragraph the last one's moved through the runs the walk made
-again, takes that page's items; every other page reads its lines. The lists are then put together
+again, takes that page's items. Every other page reads its lines. Text and note bodies each
+keep a cursor over the label records, stepping to the next paragraph and seeking across gaps
+left by kept pages or paragraphs without placed lines. The lists are then put together
 in source order from the pages' items, a label where its paragraph's line first stands and each
 heading, table and figure on its first page, and the paragraphs past the last page's lines are read
 each capture. Where a flow's lines do not run page after page in composition order, every line is
@@ -2119,7 +2168,10 @@ result, from which the display takes its records when they are equal. When the w
 for the lines (a line placed differently far from the edit: text overset past the last frame, a
 table moved to another frame, a note area an Enter moved), the change is found over every line
 instead, counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
-stands for neither would be made whole (`runs_redone`), a defect verify refuses. A layout that sets
+stands for neither would be made whole (`runs_redone`), a defect verify refuses. Checking runs,
+finding missing records and assigning runs to lines each seek once per contiguous range of lines
+needing records. A run crossing a page break is visited once in that range. Lines of pending and
+reused pages separate ranges, and blank pages need no seek. A layout that sets
 no glyphs keeps the last runs, and the next one finds the composition's patch from them through the
 composition the display read. The counted-work table holds glyph geometry's counts equal at 17, 103
 and 264 pages but where the change is found over every line: the overset and table fixtures and an
@@ -2481,7 +2533,7 @@ them. No read takes a page control or tool away while its graph is the current s
 control's change asked while the graph of its source is read waits for that read, never refused for
 it. Show on Page waits for the publication its place was found in to reach the page. Show on Page
 and going to a place on the page wait only for the revision; when the place is on a page still
-pending, they complete every page and ask again. Saving reads no page and does not wait.
+pending, they ask for the page the reply names and ask again. Saving reads no page and does not wait.
 
 The exact pages are a set, and a key makes no other page exact. For a publication of one story
 (`exact_set`, which every sections publication the worker asks for has) they are:
@@ -2506,7 +2558,7 @@ matched in order before the stop.
 The pages between them stay pending (`litryn_text_display_view.pending`, the pending pages before
 the last exact one; `litryn_glyph_geometry_view.pending` holds their geometry unbuilt), so a key far
 from the viewport makes exact the viewport and the edit's page, not every page between. A
-publication of several stories and a capture not asked for a set keep the exact pages a prefix: every page through the furthest of those. The edit's and
+publication of several stories and a capture not asked for a set keep the exact pages a prefix: every page through the furthest of those, a page the request asks for included. The edit's and
 the caret's offsets are byte offsets of the session's Source
 (`litryn_native_publication_request.exact_sources`): a story's display finds the furthest line
 holding each one's logical position through its mappings of that Source (an offset in markup takes

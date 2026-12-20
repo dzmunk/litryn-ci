@@ -232,6 +232,27 @@ litryn_composition_line_placement(const litryn_composition_spec *s, bool right_t
 #define LITRYN_RANGE_SHRINK(range) \
     ((unsigned)((long)(range)[LITRYN_RANGE_DESIRED] - (long)(range)[LITRYN_RANGE_MIN]))
 
+/* Whether two specs are the same, field by field: a spec's padding is never written, so its bytes
+ * may differ where every field is equal. */
+static inline bool litryn_composition_spec_same(const litryn_composition_spec *a,
+                                                const litryn_composition_spec *b)
+{
+    bool same =
+        a->present == b->present && a->optimized == b->optimized && a->justify == b->justify &&
+        a->hyphenation == b->hyphenation && a->protrusion == b->protrusion &&
+        a->hyphen_penalty_written == b->hyphen_penalty_written && a->left_page == b->left_page &&
+        a->placement == b->placement && a->direction == b->direction &&
+        a->composer == b->composer && a->scoring[0] == b->scoring[0] &&
+        a->scoring[1] == b->scoring[1] && a->protrusion_amounts == b->protrusion_amounts;
+    for (size_t i = 0; same && i < 3; ++i)
+    {
+        same = a->word_spacing[i] == b->word_spacing[i] &&
+               a->letter_spacing[i] == b->letter_spacing[i] &&
+               a->glyph_scaling[i] == b->glyph_scaling[i];
+    }
+    return same;
+}
+
 /* Whether a paragraph with this spec scales glyphs or spaces letters to justify: justified, with
  * a range. */
 static inline bool litryn_composition_scales_glyphs(const litryn_composition_spec *s)

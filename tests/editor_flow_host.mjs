@@ -454,6 +454,34 @@ try {
         assert.equal(read.revision, at.revision, 'the edit of the page that went was never made');
         assert.equal(host.snapshot().revision, at.revision);
     }
+    // The publication shown stays current while a completion of its own revision is made: the
+    // state read meanwhile says so, never outdated.
+    {
+        const at = current;
+        assert.equal(host.snapshot().preview, 'current');
+        let done = false;
+        const completion = host
+            .post('render', {
+                writer,
+                page,
+                document: at.document,
+                revision: at.revision,
+                sections: true,
+                complete: 0,
+            })
+            .finally(() => (done = true));
+        const seen = new Set();
+        while (!done) {
+            seen.add(host.snapshot().preview);
+            await new Promise((resolve) => setImmediate(resolve));
+        }
+        assert.equal((await completion).preview, 'current');
+        assert.deepEqual(
+            [...seen],
+            ['current'],
+            'a completion keeps the shown publication current',
+        );
+    }
     // The pages a request asks for (EDITOR_APP "Protocol") reach the worker requests serving it
     // alone, never a later one; an ask that names no page refuses.
     {
@@ -482,6 +510,25 @@ try {
         } finally {
             worker.request = request;
         }
+    }
+    // Find (EDITOR_APP "Find"): one request answers every match's place in the publication shown,
+    // on its JSON field; ranges out of order refuse.
+    {
+        const source = storySource('', long(40)),
+            word = 'searching';
+        await open(source, 'Find.litryn');
+        const asked = { writer, page, document: current.document, revision: current.revision };
+        const ranges = [];
+        for (let from = source.indexOf(word); from >= 0; from = source.indexOf(word, from + 1))
+            ranges.push([from, from + word.length]);
+        const reply = await host.post('find', { ...asked, ranges });
+        assert.equal(reply.status, 0);
+        assert.equal(reply.found.found.length, 40);
+        assert(reply.found.found.every(([k], i) => k === i));
+        await assert.rejects(
+            host.post('find', { ...asked, ranges: ranges.slice(0, 2).reverse() }),
+            /Invalid find ranges/,
+        );
     }
 } finally {
     worker.close();

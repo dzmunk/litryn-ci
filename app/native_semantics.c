@@ -526,7 +526,6 @@ typedef struct semantic_walk
     size_t depth;
     litryn_authored_handle figure;
     size_t generated_figure, figure_tag;
-    bool figure_by_caption;
     size_t language, language_length;
     size_t next_note;
     /* The link the context last asked is in. */
@@ -535,7 +534,6 @@ typedef struct semantic_walk
     /* Links and spans before these are another paragraph's: `crossed` when this one lengthens
      * one of them. */
     size_t first_link, first_span;
-    bool crossed;
     litryn_stage_count *counted; /* Paragraphs read and taken, lines walked. */
     /* The window: the records not yet sealed in chunks (semantic_seal), in p's lists, the first
      * of each list the story's `base` in its space. Tags and notes are numbered as the story
@@ -544,13 +542,15 @@ typedef struct semantic_walk
      * whole story: the flat lists, the oracle of the chunks' records. */
     size_t base[LITRYN_DRIVER_SPACES];
     litryn_vector window; /* window_paragraph, one per paragraph it holds. */
-    bool sealing;
     /* The language's bytes, held in p's names, which `language` numbers in the window. */
     const char *language_text;
     /* Read whole: every Note made so far (story_note). Made by the driver: none, the stage finds
      * them, and a body read out of its marks' order cannot be made alone (`refused`). */
     litryn_vector notes;
     struct semantic_stage *stage;
+    bool figure_by_caption;
+    bool crossed;
+    bool sealing;
     bool refused;
 } semantic_walk;
 
@@ -1330,6 +1330,10 @@ static litryn_result handed_decode(semantic_walk *w, semantic_handed *h, bool *k
         {
             story_note note;
             TRY(note_number(w, h->open[k].number, &note, known));
+            if (!*known)
+            {
+                return LITRYN_OK;
+            }
             h->open[k].tag = note.tag;
         }
         else
@@ -2021,8 +2025,12 @@ static litryn_result notes_kept(const semantic_stage *st, size_t then, bool *kep
     TRY(last_records(st, then, &c, &at));
     *kept = c.count[SEMANTIC_NOTES] == p->semantic_notes.length;
     const note_place *now = p->semantic_notes.data;
-    const note_place *was =
-        blob(&c) ? (const note_place *)(const void *)(blob(&c) + at.notes) : NULL;
+    if (!*kept || !p->semantic_notes.length)
+    {
+        return LITRYN_OK;
+    }
+    /* last_records requires a record for any nonempty list of notes. */
+    const note_place *was = (const note_place *)(const void *)(blob(&c) + at.notes);
     for (size_t k = 0; *kept && k < p->semantic_notes.length; ++k)
     {
         *kept = litryn_authored_handle_equal(now[k].owner, was[k].owner) &&
@@ -2449,7 +2457,8 @@ static void semantics_reset(litryn_native_presentation *p)
 }
 
 litryn_result litryn_native_semantics_paragraph_labels(const litryn_native_presentation *p,
-                                                       size_t paragraph, litryn_driver_cursor *at,
+                                                       size_t paragraph,
+                                                       litryn_native_label_reader *reader,
                                                        const char *out[2])
 {
     if (!p->semantic_chunks)
@@ -2462,13 +2471,15 @@ litryn_result litryn_native_semantics_paragraph_labels(const litryn_native_prese
                2 * sizeof(*out));
         return LITRYN_OK;
     }
-    /* Read forward from where the last read stood (`at`), as the callers read paragraphs in
-     * order; begun again only for one before it. */
-    if (!at->sequence || at->index > paragraph)
+    /* A kept page or a paragraph with no placed line can leave a gap. Seek across
+     * it directly, even when the next label lies ahead of the cursor. */
+    litryn_driver_cursor *at = &reader->cursor;
+    if (at->sequence != p->semantic_chunks || paragraph < at->index || paragraph - at->index > 1)
     {
         TRY(litryn_driver_cursor_begin(p->semantic_chunks, paragraph, at));
+        ++reader->seeks;
     }
-    while (at->index < paragraph)
+    else if (at->index < paragraph)
     {
         litryn_driver_cursor_next(at);
     }

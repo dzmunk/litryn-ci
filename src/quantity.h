@@ -21,6 +21,21 @@ typedef struct litryn_quantity_length
     litryn_quantity_rational em;       /* Unresolved font-size coefficient. */
 } litryn_quantity_length;
 
+/* Whether two rationals, or two lengths, are the same value: each is reduced, so the same value
+ * has the same fields. Field by field, as a record holding them is compared: its padding is never
+ * written, so its bytes may differ where every field is equal. */
+static inline bool litryn_quantity_rational_same(litryn_quantity_rational a,
+                                                 litryn_quantity_rational b)
+{
+    return a.numerator == b.numerator && a.denominator == b.denominator && a.negative == b.negative;
+}
+
+static inline bool litryn_quantity_length_same(litryn_quantity_length a, litryn_quantity_length b)
+{
+    return litryn_quantity_rational_same(a.absolute, b.absolute) &&
+           litryn_quantity_rational_same(a.em, b.em);
+}
+
 typedef enum litryn_quantity_kind
 {
     LITRYN_QUANTITY_SCALAR = 0,

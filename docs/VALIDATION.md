@@ -646,7 +646,8 @@ In addition to owning and full native tests, run:
   optimized builds: under Debug and ASan, run the slow tests directly or with a longer limit.
 - GCC `-fanalyzer` and LLVM 22 (or later) clang-tidy on changed production translation units,
   using the actual compilation database. `tools/run-clang-tidy.sh BUILD TU...`
-  verifies the analyzer generation. Project compiler warnings remain errors;
+  verifies the analyzer generation. `tools/validate.py memory-compare` runs its
+  suspicious-memory-comparison check over every src and app unit, before every release. Project compiler warnings remain errors;
   [DEVELOPMENT](DEVELOPMENT.md) owns the target-local warning policy.
 - Root clang-format on changed first-party C/H; standalone public/private headers
   under GCC/Clang when their interfaces change.

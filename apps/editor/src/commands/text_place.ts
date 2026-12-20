@@ -92,9 +92,7 @@ export async function showOnPage(
         }
         return (await placeOnPage(context, from, to, asked)) === true;
     }
-    if (shown !== 'pending') return shown;
-    if (await settle(services, 'whole')) return false;
-    return (await placeOnPage(context, from, to, asked)) === true;
+    return shown;
 }
 
 /** Moves the page's selection to the range, or says the page holding it is still pending: the
@@ -118,8 +116,7 @@ async function placeOnPage(
     if (p.identity.publication !== result.reveal[4]) return false;
     const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
     const moved = movedTo(asked);
-    if (!p.revealSelection(p.publication, story, anchor, focus, moved !== 'source'))
-        return p.pendingPages?.() ? 'pending' : false;
+    if (!p.revealSelection(p.publication, story, anchor, focus, moved !== 'source')) return false;
     if (moved !== 'source') services.usePane('document');
     if (!moved) p.focusInput(p.publication);
     return true;

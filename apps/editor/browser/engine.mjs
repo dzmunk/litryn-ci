@@ -3,7 +3,7 @@
 import { Buffer } from 'buffer';
 import { ProtocolWorker, serverTiming } from '../host/protocol_stream.mjs';
 import { createEditorHost, digest } from '../host/session.mjs';
-import { fullPublication } from '../host/sections.mjs';
+import { frameShell, fullPublication } from '../host/sections.mjs';
 import { createTransfers } from '../host/transfers.mjs';
 import { createSourceDeltas } from '../host/source_delta.mjs';
 import { EXCHANGE_TYPE, answerExchange, renderAsked } from '../host/exchange.mjs';
@@ -310,6 +310,20 @@ async function respondExchange(given, asked, request, reply) {
     }
 }
 
+/** The headers of a page for the editor's frame, its inline scripts the only ones its policy runs
+ * beside the app's own. */
+async function framePolicy(html, headers) {
+    const hashes = await Promise.all(
+        [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+            async (m) =>
+                `'sha256-${Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(m[1]))).toString('base64')}'`,
+        ),
+    );
+    headers['Content-Security-Policy'] =
+        `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.join(' ')}; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`;
+    headers['Content-Type'] = 'text/html; charset=utf-8';
+}
+
 async function respond(request, reply) {
     try {
         const headers = { ...HEADERS };
@@ -338,6 +352,11 @@ async function respond(request, reply) {
             body = host.source;
             headers['Content-Type'] = 'application/octet-stream';
             headers['X-Litryn-Revision'] = host.current.revision;
+        } else if (/^artifact\/[0-9]{1,20}\/[0-9]{1,20}\/shell\.html$/.test(request.route)) {
+            // The frame every publication is installed in: no document's bytes, so it is served
+            // at any publication's address.
+            body = Buffer.from(frameShell(host.template));
+            await framePolicy(body.toString('utf8'), headers);
         } else {
             const artifact = host.artifact;
             if (!artifact) throw Error('No current artifact');
@@ -357,15 +376,7 @@ async function respond(request, reply) {
                     '<html lang="en">',
                     '<html lang="en" data-litryn-editor="true">',
                 );
-                const hashes = await Promise.all(
-                    [...body.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
-                        async (m) =>
-                            `'sha256-${Buffer.from(await crypto.subtle.digest('SHA-256', Buffer.from(m[1]))).toString('base64')}'`,
-                    ),
-                );
-                headers['Content-Security-Policy'] =
-                    `default-src 'none'; script-src 'self' 'wasm-unsafe-eval' ${hashes.join(' ')}; connect-src 'self'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'`;
-                headers['Content-Type'] = 'text/html; charset=utf-8';
+                await framePolicy(body, headers);
             } else throw Error('Obsolete artifact');
             if (typeof body === 'string') body = Buffer.from(body);
             headers['X-Litryn-Artifact-Length'] ??= String(body.length);

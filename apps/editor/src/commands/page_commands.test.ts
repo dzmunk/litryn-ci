@@ -104,6 +104,9 @@ function marginSetup(margins: unknown[], page: { id: string }) {
         observe: () => ({}),
     };
     Object.assign(context.services.publication, { frame: { contentWindow: { litrynPreview } } });
+    // The pane the editor's keyboard is in, each time a command chose one.
+    const panes: string[] = [];
+    Object.assign(context.services, { usePane: (pane: string) => void panes.push(pane) });
     const graph = {
         outcome: 0,
         margins,
@@ -139,7 +142,7 @@ function marginSetup(margins: unknown[], page: { id: string }) {
         notify: (text: string) => notices.push(text),
     });
     const run = (id: string) => pagePropertySpecs.find((s) => s.id === id)!.run!(context);
-    return { run, changes, events, notices, asked };
+    return { run, changes, events, notices, asked, panes };
 }
 const slots = (...kinds: [string, string][]) =>
     kinds.map(([kind, text]) => ({ kind, text, start: 0, length: 0 }));
@@ -174,7 +177,9 @@ test('on a paginate’s page whose footer holds the number, Insert says so; Head
             slots: slots(['text', 'Page \\page-number'], unset, unset, unset, unset),
         },
     ];
-    const { run, changes, events, notices, asked } = marginSetup(margins, { id: 'guide/1' });
+    const { run, changes, events, notices, asked, panes } = marginSetup(margins, {
+        id: 'guide/1',
+    });
     const shown = await run('insert.page-number');
     assert.equal((shown as { kind: string }).kind, 'refused');
     // Insert › Footer and Header put the caret in the current page's, writing nothing yet.
@@ -189,6 +194,7 @@ test('on a paginate’s page whose footer holds the number, Insert says so; Head
         "This page's footer already has a page number. It's written in the paginate guide.",
     ]);
     assert.deepEqual(events, [], 'Document Settings would drop the newly placed caret');
+    assert.deepEqual(panes, ['document', 'document'], 'the page takes the keyboard with its caret');
 });
 
 test('text typed where a page shows no header is one change naming the page', async () => {

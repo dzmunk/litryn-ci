@@ -5567,6 +5567,8 @@ static bool first_top(session *t, size_t page, litryn_i64 *top)
  * step's publication equals a cold one, its proof included. */
 static bool breaks_end_keeps(void)
 {
+#define FIGURE \
+    "\\figure(anchor:top){\\group(width:0.5in,height:0.3in,alt:\"x\"){\\mark}\n\\caption{A.}}\n\n"
     static const char text[] =
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\style(for: \\heading(level: 1),base:base,break-before:page)\n"
@@ -5583,14 +5585,19 @@ static bool breaks_end_keeps(void)
     {
         const char *from, *to;
         size_t first, pages; /* Lines on the first page, and the page count. */
+        bool object; /* An object at a column's edge, which the proof does not take: none. */
     } steps[] = {
-        {NULL, NULL, 1, 2},
-        {"{Three}\n\n", "{Three}\n\n\\heading(level: 2){Two}\n\n", 2, 2},
+        {NULL, NULL, 1, 2, false},
+        {"{Three}\n\n", "{Three}\n\n\\heading(level: 2){Two}\n\n", 2, 2, false},
         {"\\heading(level: 1){One}\n\nText.",
-         "\\list{\\item{a} \\item(style: item-page){b}}\n\n\\heading(level: 1){One}", 4, 3},
-        {"\\item{a} ", "", 2, 3},
-        {"\\list{\\item(style: item-page){b}}\n\n", "", 2, 2},
-        {"break-before:page", "space-before:0pt", 3, 1},
+         "\\list{\\item{a} \\item(style: item-page){b}}\n\n\\heading(level: 1){One}", 4, 3, false},
+        {"{a}", "{ab}", 4, 3, false},
+        {"\\item{ab} ", "", 2, 3, false},
+        {"\\list{\\item(style: item-page){b}}\n\n", "", 2, 2, false},
+        {"\\heading(level: 1){One}", FIGURE "\\heading(level: 1){One}", 5, 2, true},
+        {"{Two}", "{Twos}", 5, 2, true},
+        {FIGURE, "", 2, 2, false},
+        {"break-before:page", "space-before:0pt", 3, 1, false},
     };
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
@@ -5599,7 +5606,8 @@ static bool breaks_end_keeps(void)
         {
             const size_t at = offset_of(t.s, steps[k].from);
             CHECK(at != SIZE_MAX && session_edit(&t, at, at + strlen(steps[k].from), steps[k].to));
-            CHECK(proof_equals_cold(t.s, &t.report));
+            CHECK(steps[k].object ? equals_cold(t.s, &t.report)
+                                  : proof_equals_cold(t.s, &t.report));
         }
         size_t first = 0, later = 0, pages = 0;
         CHECK(page_columns(&t, 0, &first, &later, &pages));
@@ -5607,7 +5615,7 @@ static bool breaks_end_keeps(void)
             fprintf(stderr, "breaks and keeps step %zu: %zu lines on the first of %zu\n", k,
                     first + later, pages);
         CHECK(first + later == steps[k].first && pages == steps[k].pages);
-        if (k == 3)
+        if (k == 4)
         {
             /* The item opening page 2 keeps its 12pt before-space, as the chapter title opening
              * page 3 keeps its none. */
@@ -5616,6 +5624,7 @@ static bool breaks_end_keeps(void)
         }
     }
     session_close(&t);
+#undef FIGURE
     puts("PASS a break ends a keep with next: the heading before a chapter that starts a page "
          "stays, a list item's break is its marker's; equal to cold");
     return true;
@@ -9624,6 +9633,7 @@ static bool stops_refused_by_cause(void)
 
 #include "counted_work_checks.h"
 #include "glyph_run_session_checks.h"
+#include "publication_reveal_checks.h"
 #include "resumed_search_session_checks.h"
 
 int main(int argc, char **argv)
@@ -9636,7 +9646,7 @@ int main(int argc, char **argv)
     {
         result = stopped_object_read() && exact_pages_are_a_set() &&
                          a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
-                         source_pages_by_reach()
+                         source_pages_by_reach() && an_asked_page_of_several_stories_is_exact()
                      ? 0
                      : 1;
     }
@@ -9697,6 +9707,7 @@ int main(int argc, char **argv)
                     section_transport_allocation_failures() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     paths_moved_apart_converge_by_cost_to_go() &&
+                    phase_shifts_converge_by_least_completion() &&
                     a_letter_changes_one_page_and_the_next_bindings() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
@@ -9704,7 +9715,9 @@ int main(int argc, char **argv)
                     completions_continue_the_stopped_layout() && burst_then_completion(100, 6, 1) &&
                     burst_then_completion(30, 5, 3) && exact_pages_follow_the_edit() &&
                     exact_pages_follow_an_edit_after_a_note() &&
-                    a_reveal_at_a_story_end_asks_its_page() && stopped_object_read() &&
+                    a_reveal_at_a_story_end_asks_its_page() &&
+                    a_reveal_of_a_structural_place_finds_its_page() &&
+                    find_counts_matches_and_rounds_them_outward() && stopped_object_read() &&
                     exact_pages_are_a_set() && a_selection_makes_its_ends_exact() &&
                     last_lines_take_the_next_page() && source_pages_by_reach() &&
                     taken_pages_stay_exact() && a_new_last_page_takes_the_splice() &&

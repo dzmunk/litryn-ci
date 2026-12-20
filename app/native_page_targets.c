@@ -294,7 +294,7 @@ litryn_result litryn_native_places_whole(const litryn_native_presentation *p,
 {
     litryn_text_display_reader display_read = litryn_text_display_read(display);
     /* Each label's first placed line, in the story's source order. */
-    litryn_driver_cursor labels_at = {0};
+    litryn_native_label_reader labels_at = {0};
     for (size_t k = 0; k < display->line_count; ++k)
     {
         const size_t line = litryn_text_display_source_line(display, k);
@@ -402,7 +402,8 @@ typedef struct places
     const litryn_semantic_index *ranked;  /* The one headings, figures and tables are ranked in. */
     size_t first;                         /* The story's first entry in `ranked`. */
     unsigned forms;                       /* Bit f: the story has an entry of placed_forms[f]. */
-    litryn_driver_cursor labels_at;
+    /* The notes follow all body text in source order, even on a page holding both. */
+    litryn_native_label_reader labels_at[LITRYN_PAGE_FLOWS];
     litryn_stage_count *counted;
 } places;
 
@@ -702,7 +703,8 @@ static litryn_result page_read(places *pl, size_t page_index, const size_t *befo
                 continue;
             }
             const char *labels[2];
-            TRY(litryn_native_semantics_paragraph_labels(pl->p, paragraph, &pl->labels_at, labels));
+            TRY(litryn_native_semantics_paragraph_labels(pl->p, paragraph, &pl->labels_at[f],
+                                                         labels));
             for (unsigned pass = 0; pass < 2; ++pass)
             {
                 TRY(labels[pass][0]
@@ -1217,6 +1219,14 @@ litryn_result litryn_native_page_places(
         for (unsigned f = 0; f < LITRYN_PAGE_FLOWS; ++f)
         {
             before[f] = page->flows[f].lines ? page->flows[f].last : before[f];
+        }
+    }
+    if (policy->work)
+    {
+        for (unsigned f = 0; f < LITRYN_PAGE_FLOWS; ++f)
+        {
+            policy->work->label_seeks =
+                litryn_stage_sum(policy->work->label_seeks, pl.labels_at[f].seeks);
         }
     }
     if (table)

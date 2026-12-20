@@ -381,6 +381,15 @@ litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *,
 litryn_result litryn_editor_session_value_given(litryn_editor_session *, litryn_u64 revision,
                                                 const unsigned char *starts, size_t length,
                                                 size_t cap, litryn_vector *out);
+/* Find's matches at the shown publication (EDITOR_APP "Find"): `ranges` holds each match's UTF-16
+ * from and to (sixteen big-endian bytes each), non-empty, in order and not overlapping; as JSON of
+ * at most `cap` bytes, {"publication":"id","found":[[k,page,target,anchor,focus],...]} for each
+ * match k the text holds both ends of (litryn_live_find): page -1 and its stops where both of its
+ * pages are exact, the story page left pending one end stands on and -1 stops, or -1 for all
+ * three when it is overset. Reads the shown publication; writes nothing. */
+litryn_result litryn_editor_session_find(litryn_editor_session *, litryn_u64 revision,
+                                         const unsigned char *ranges, size_t length, size_t cap,
+                                         litryn_vector *out);
 litryn_result litryn_editor_session_style_settings(litryn_editor_session *, litryn_u64 revision,
                                                    const char *, litryn_editor_composition_state *);
 /* A declared text owner's starting composition: its wrapping \\block's own fields specified. */

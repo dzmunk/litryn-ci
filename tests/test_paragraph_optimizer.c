@@ -3192,7 +3192,7 @@ static bool column_balance(void)
                                                .minimum_after = cases[k].widows,
                                                .with_next = cases[k].keep_next == i + 1};
             cap_widths[i] = cap_pitches[i] = 20;
-            cap_ends[i] = s.bv.paragraphs[i].logical_start + 1;
+            cap_ends[i] = 1;
         }
         /* Three lines deep, on a one-line paragraph: two missing lines below it. */
         if (cases[k].cap)
@@ -3363,6 +3363,62 @@ static bool column_balance(void)
     }
     puts("PASS column balance: the least extent keeping the last frame's lines, equal to "
          "composing at every fixed extent; keeps, spacing and caps; reuse equals cold");
+    return true;
+}
+
+/* A keep group set again for a widow's cut (LANGUAGE §6) is placed again; in uniform flow its
+ * paragraphs' breaks, which read none of the placement, are its first search's
+ * (PARAGRAPH_OPTIMIZATION "Uniform breaks kept"): the interactive build searches each paragraph
+ * once, and with reuse_verify searches again, finding the same breaks; both place as the exact
+ * build does. */
+static bool keep_groups_keep_their_uniform_breaks(void)
+{
+    setup s = {0};
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+    language l = {0};
+    spacing p = {0};
+    /* Five lines, four in the first column: the last alone below would be a widow. */
+    CHECK(prepare(&s, "a\n\nb\\newline()c\\newline()d\\newline()e", 0, &b, LITRYN_TYPESETTING_LTR));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    CHECK(s.bv.paragraph_count == 2);
+    litryn_paragraph_keep keeps[2] = {{0}, {.minimum_after = 2}};
+    litryn_paragraph_region regions[2] = {{55, 80}, {55, 200}};
+    litryn_paragraph_flow flow = {.regions = regions,
+                                  .region_count = 2,
+                                  .vertical = region_height,
+                                  .keeps = keeps,
+                                  .keep_count = 2};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 55);
+    q.flow = &flow;
+    litryn_paragraph_optimizer_report kept;
+    litryn_paragraph_optimizer_report verified;
+    const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                    .spacing_intrinsic_user = &p};
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &kept) ==
+              LITRYN_OK &&
+          kept.result);
+    q.reuse_verify = true;
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                       &verified) == LITRYN_OK &&
+          verified.result);
+    litryn_paragraph_optimizer_view x;
+    litryn_paragraph_optimizer_view y;
+    CHECK(litryn_paragraph_optimizer_get(kept.result, &x) == LITRYN_OK &&
+          litryn_paragraph_optimizer_get(verified.result, &y) == LITRYN_OK &&
+          same_placement(&x, &y));
+    CHECK(x.line_count == 5 && x.lines[3].flow.region == 1 && x.lines[4].flow.region == 1);
+    q.reuse_verify = false;
+    CHECK(differential(&q, true, false, NULL)); /* As the exact build places them. */
+    CHECK(kept.work.widow_cuts == 1 && kept.work.uniform_breaks_kept == 1 &&
+          verified.work.widow_cuts == 1 && verified.work.uniform_breaks_kept == 0 &&
+          kept.work.edges < verified.work.edges);
+    litryn_paragraph_optimizer_destroy(kept.result);
+    litryn_paragraph_optimizer_destroy(verified.result);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    puts("PASS a keep group set again for a widow takes its paragraphs' uniform breaks from its "
+         "first placement, as a search again finds them");
     return true;
 }
 
@@ -3729,7 +3785,7 @@ static bool split_lanes(void)
             litryn_layout_unit nothing[3] = {0, 0, 0};
             unsigned char cap_lines[3] = {0, 2, 0};
             const litryn_layout_unit cap_widths[3] = {10, 10, 10}, cap_pitches[3] = {20, 20, 20};
-            const size_t cap_ends[3] = {0, s.bv.paragraphs[1].logical_start + 1, 0};
+            const size_t cap_ends[3] = {0, 1, 0};
             for (unsigned c = 0; c < 3; ++c)
             {
                 litryn_paragraph_flow bad = flow;
@@ -4071,7 +4127,7 @@ static bool footnote_areas(void)
         {
             cap_widths[i] = 5;
             cap_pitches[i] = 20;
-            cap_ends[i] = s.bv.paragraphs[i].logical_start + 1;
+            cap_ends[i] = 1;
         }
         if (cases[k].cap)
             cap_lines[cases[k].cap] = (unsigned char)cases[k].depth;
@@ -4190,6 +4246,24 @@ static bool footnote_areas(void)
             /* Warm, every paragraph's plan is found, the bodies' alone and again in order. */
             CHECK(warm == 0 || r.reuse_misses == 0);
             litryn_paragraph_optimizer_destroy(r.result);
+        }
+        /* Even a warm plan must reject duplicate or descending mark offsets before
+         * using binary search for its placement key. */
+        if (flow.note_count == 2)
+        {
+            for (size_t order = 0; order < 2; ++order)
+            {
+                const size_t invalid[2] = {marks[1], marks[order]};
+                litryn_paragraph_flow bad = flow;
+                bad.note_marks = invalid;
+                litryn_paragraph_optimizer_request changed = q;
+                changed.flow = &bad;
+                litryn_paragraph_optimizer_report refused = {0};
+                CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(),
+                                                                   &changed, NULL, &refused) ==
+                          LITRYN_ERROR_INVALID_ARGUMENT &&
+                      !refused.result);
+            }
         }
         if (k == 6)
         {
@@ -5349,7 +5423,7 @@ static bool first_line_breaks(unsigned variant)
                 bool fitted = false;
                 for (size_t k = 0; k < count; ++k)
                 {
-                    ends_forced[pi] = boundaries[k];
+                    ends_forced[pi] = boundaries[k] - bp->logical_start;
                     litryn_paragraph_optimizer_report r;
                     litryn_paragraph_optimizer_view v;
                     CHECK(optimize(&forced, &r, &v));
@@ -5418,7 +5492,7 @@ static bool first_line_breaks(unsigned variant)
                 {
                     if (!automatic[k] && first_word == SIZE_MAX)
                         first_word = boundaries[k];
-                    ends_forced[pi] = boundaries[k];
+                    ends_forced[pi] = boundaries[k] - bp->logical_start;
                     litryn_paragraph_optimizer_report r;
                     litryn_paragraph_optimizer_view v;
                     CHECK(optimize(&forced, &r, &v));
@@ -5443,8 +5517,8 @@ static bool first_line_breaks(unsigned variant)
                 chosen_hyphens += hyphened[pi] != chosen[pi];
             }
             /* Both forced: the rest is searched as usual, every route alike. */
-            ends_forced[0] = chosen[0];
-            ends_forced[1] = chosen[1];
+            ends_forced[0] = chosen[0] - s.bv.paragraphs[0].logical_start;
+            ends_forced[1] = chosen[1] - s.bv.paragraphs[1].logical_start;
             litryn_paragraph_optimizer_report cold;
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &cold, &v));
@@ -6339,7 +6413,8 @@ static bool measured_refinement(void)
  * (PARAGRAPH_OPTIMIZATION "Resumed search"): the same lines as a search without the store, and with
  * reuse_verify every state equal to the same search from the paragraph's start, for keystrokes in
  * the middle, near the end and at the start, a new word, a deletion across words, and hyphen points
- * before and after the edit. */
+ * before and after the edit. Without reuse_verify, a store kept beside it sets the lines of each
+ * selection it takes past a convergence from the kept plan, and they are the same lines. */
 static bool resumed_search(void)
 {
     static const char *const words[] = {"harbour",        "nets",  "at", "quiet",
@@ -6353,8 +6428,10 @@ static bool resumed_search(void)
                               words[(i * 7 + i / 3) % 10]);
     }
     char text[2100];
-    litryn_paragraph_reuse *reuse;
-    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse) == LITRYN_OK);
+    litryn_paragraph_reuse *reuse[2];
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[0]) == LITRYN_OK);
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[1]) == LITRYN_OK);
+    size_t taken = 0;
     const unsigned char identity[] = {7};
 
     /* Each edit of the previous text: where (a fraction of it), what it deletes and inserts, and
@@ -6397,9 +6474,19 @@ static bool resumed_search(void)
         litryn_paragraph_optimizer_view expected;
         CHECK(litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK &&
               expected.line_count > 8);
-        q.reuse = reuse;
         q.reuse_identity = identity;
         q.reuse_identity_length = sizeof(identity);
+        q.reuse = reuse[1];
+        litryn_paragraph_optimizer_report unverified;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &unverified) == LITRYN_OK &&
+              unverified.result);
+        litryn_paragraph_optimizer_view u;
+        CHECK(litryn_paragraph_optimizer_get(unverified.result, &u) == LITRYN_OK);
+        CHECK(value_fingerprint(&u) == value_fingerprint(&expected));
+        taken += unverified.interactive.taken_lines;
+        litryn_paragraph_optimizer_destroy(unverified.result);
+        q.reuse = reuse[0];
         q.reuse_verify = true;
         litryn_paragraph_optimizer_report r;
         CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
@@ -6420,8 +6507,74 @@ static bool resumed_search(void)
         litryn_hyphenation_destroy(h);
         cleanup(&s);
     }
-    litryn_paragraph_reuse_destroy(reuse);
+    litryn_paragraph_reuse_destroy(reuse[0]);
+    litryn_paragraph_reuse_destroy(reuse[1]);
+    CHECK(taken != 0);
     puts("PASS resumed search after edits");
+    return true;
+}
+
+/* A word wider than the measure early in a long paragraph with no hyphenation: the first tolerance
+ * pass reaches no line past it, every line from a start before it to a later base end overflows,
+ * and the pass parks those starts and ends failed there, searching none of the paragraph after it,
+ * before the pass that admits an overfull line sets the paragraph (PARAGRAPH_OPTIMIZATION "Dead
+ * starts"). The retirement oracle composes every line from each parked start to each later
+ * destination and finds each overflowing by at least the bound that parked it; the lines are those
+ * the complete traversal selects. */
+static bool dead_starts_end_a_failed_pass(void)
+{
+    static const char *const words[] = {"harbour", "nets", "at", "quiet", "gulls", "a", "boats"};
+    char text[4096];
+    size_t n = 0;
+    for (size_t i = 0; i < 300; ++i)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%s", i ? " " : "",
+                              i == 12 ? "unbreakablewordwiderthanthemeasure"
+                                      : words[(i * 5 + i / 4) % 7]);
+    }
+    CHECK(n < sizeof(text));
+    setup s = {0};
+    backend b = {0};
+    language l = {0};
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    spacing p = {.stretch = 15, .shrink = 10};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 120);
+    size_t lines = 0;
+    litryn_u64 demerits = 0;
+    for (unsigned route = 0; route < 3; ++route)
+    {
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b,
+                                                        .complete_traversal = route == 1,
+                                                        .retirement_oracle = route == 2};
+        litryn_paragraph_optimizer_report r;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o, &r) ==
+                  LITRYN_OK &&
+              r.result && r.outcome == LITRYN_PARAGRAPH_OPTIMIZER_READY);
+        litryn_paragraph_optimizer_view v;
+        CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK &&
+              v.paragraphs[0].overflow);
+        if (route == 0)
+        {
+            lines = v.line_count;
+            demerits = v.paragraphs[0].demerits;
+        }
+        CHECK(v.line_count == lines && v.paragraphs[0].demerits == demerits);
+        CHECK((r.interactive.dead_starts != 0) == (route != 1) &&
+              (r.interactive.dead_passes != 0) == (route != 1));
+        CHECK(route != 2 || (r.interactive.retirement_oracle_checks &&
+                             !r.interactive.retirement_oracle_failures));
+        litryn_paragraph_optimizer_destroy(r.result);
+    }
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    puts(
+        "PASS a word wider than the measure ends the first tolerance pass where every start before "
+        "it overflows to every later destination");
     return true;
 }
 
@@ -7073,12 +7226,14 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && kept_line_origins() && origin_churn() && resumed_long_word() &&
-           resumed_large_offset() && measured_reuse_scope() && measured_refinement() &&
-           region_top_spacing() && first_line_indents() && explicit_region_transitions() &&
+    return resumed_search() && dead_starts_end_a_failed_pass() && kept_line_origins() &&
+           origin_churn() && resumed_long_word() && resumed_large_offset() &&
+           measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
+           first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&
-           paragraph_composers() && kept_regions() && column_balance() && split_lanes() &&
-           span_bands() && grid_lines() && footnote_areas() && footnote_balance();
+           paragraph_composers() && kept_regions() && column_balance() &&
+           keep_groups_keep_their_uniform_breaks() && split_lanes() && span_bands() &&
+           grid_lines() && footnote_areas() && footnote_balance();
 }
 
 #ifdef LITRYN_TEST_HARFBUZZ
@@ -7218,9 +7373,13 @@ static bool harfbuzz_prefix_chain(bool expanded, bool tracked)
     CHECK(litryn_paragraph_optimizer_get(a.result, &av) == LITRYN_OK &&
           litryn_paragraph_optimizer_get(z.result, &zv) == LITRYN_OK);
     CHECK(tracking_fingerprint(&av) == tracking_fingerprint(&zv) && zv.line_count == 4);
+    /* The word is wider than the measure: the first tolerance pass parks the starts before it
+     * (PARAGRAPH_OPTIMIZATION "Dead starts"), except under a tracking policy, whose letter spacing
+     * the bound does not read; every later end is a patch, which they still compose. */
     CHECK(z.interactive.prepared_boundaries == 3 &&
           z.interactive.compact_prefix_prepared_edges == 3 &&
-          z.interactive.compact_prefix_safe_edges == 6);
+          z.interactive.compact_prefix_safe_edges == 6 &&
+          (z.interactive.dead_starts != 0) == !tracked);
     CHECK(!z.work.materialized_edges && z.interactive.search_shaper_calls == 6 &&
           z.interactive.selected_certificate_verifications == 3);
     CHECK(litryn_test_hb_trace.calls == 12 && exact_calls > 12);

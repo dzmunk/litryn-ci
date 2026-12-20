@@ -36,7 +36,8 @@ typedef enum litryn_stage
     LITRYN_STAGE_HTML,
     /* Not a publication's: a reveal finding a source place's stop or its pending page, walking the
      * source index's chunks and mappings, the composition's lines and the page's cells (the
-     * control without a held source index, every stop). */
+     * control without a held source index, every stop); compared counts the pages whose cells it
+     * searched. */
     LITRYN_STAGE_REVEAL,
     LITRYN_STAGES
 } litryn_stage;
@@ -49,10 +50,14 @@ typedef struct litryn_stage_work
      * (runs_rederived), and those made whole because neither stood, a defect (runs_redone):
      * always zero. */
     size_t runs_made, runs_rederived, runs_redone;
+    /* Searches for paragraph labels in page order, excluding sequential reads. */
+    size_t label_seeks;
     /* The composer's resumed searches that took the kept selection past a checkpoint where every
      * state moved by one offset, and where the state it crosses from was least by its cost to go
-     * (PARAGRAPH_OPTIMIZATION "Resumed search"). */
-    size_t converged_by_offset, converged_by_cost;
+     * (PARAGRAPH_OPTIMIZATION "Resumed search"); those that composed another state's kept least
+     * completion where that state was ("Least completions"); and the checkpoints where a tie
+     * refused either. */
+    size_t converged_by_offset, converged_by_cost, converged_by_completion, convergence_ties;
 } litryn_stage_work;
 
 static inline size_t litryn_stage_sum(size_t a, size_t b)
@@ -76,10 +81,14 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     {
         litryn_stage_count_add(&to->stage[i], &from->stage[i]);
     }
+    to->label_seeks = litryn_stage_sum(to->label_seeks, from->label_seeks);
     to->runs_made = litryn_stage_sum(to->runs_made, from->runs_made);
     to->runs_rederived = litryn_stage_sum(to->runs_rederived, from->runs_rederived);
     to->runs_redone = litryn_stage_sum(to->runs_redone, from->runs_redone);
     to->converged_by_offset = litryn_stage_sum(to->converged_by_offset, from->converged_by_offset);
     to->converged_by_cost = litryn_stage_sum(to->converged_by_cost, from->converged_by_cost);
+    to->converged_by_completion =
+        litryn_stage_sum(to->converged_by_completion, from->converged_by_completion);
+    to->convergence_ties = litryn_stage_sum(to->convergence_ties, from->convergence_ties);
 }
 #endif

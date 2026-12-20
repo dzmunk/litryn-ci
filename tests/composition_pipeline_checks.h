@@ -940,10 +940,9 @@ static bool frame_box_insets(void)
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
     const litryn_layout_unit point = inch / 72; /* Exact: 2^32 is a multiple of 8, not 9. */
-    litryn_block_layout_spacing spacing[3] = {{0}};
-    litryn_layout_unit indents[3] = {0}, hanging[3] = {0}, insets[6] = {0};
+    litryn_paragraph_inputs rows[3] = {0};
     litryn_text_layout_frames frames = {
-        .publishing = graph.result, .spacing = spacing, .spacing_count = 3};
+        .publishing = graph.result, .paragraph_inputs = rows, .input_count = 3};
     q.frames = &frames;
     q.composition = &policy;
     q.page_extent = 0;
@@ -953,14 +952,11 @@ static bool frame_box_insets(void)
     litryn_text_display_view pv;
     CHECK(litryn_text_display_get(plain.display, &pv) == LITRYN_OK && pv.framed);
     /* Half an inch left, a quarter right, six points above and below the middle paragraph. */
-    insets[2] = inch / 2;
-    insets[3] = inch / 4;
-    indents[1] = inch / 2 + inch / 4;
-    spacing[1] = (litryn_block_layout_spacing){6 * point, 6 * point};
-    frames.indents = indents;
-    frames.hanging_ends = hanging;
-    frames.indent_count = 3;
-    frames.insets = insets;
+    rows[1].insets[0] = inch / 2;
+    rows[1].insets[1] = inch / 4;
+    rows[1].indent = inch / 2 + inch / 4;
+    rows[1].spacing = (litryn_paragraph_block_space){6 * point, 6 * point};
+    frames.inputs_has = LITRYN_PARAGRAPH_HAS_INDENTS | LITRYN_PARAGRAPH_HAS_INSETS;
     litryn_text_layout_report boxed;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &boxed) == LITRYN_OK &&
           boxed.display);
@@ -982,7 +978,7 @@ static bool frame_box_insets(void)
         /* The boxed paragraph's lines start half an inch in and end within its narrowed measure;
          * the others keep the column. */
         CHECK(l.inline_origin == (l.paragraph == 1 ? inch + inch / 2 : inch));
-        CHECK(l.paragraph != 1 || l.logical_inline_advance <= 3 * inch - indents[1]);
+        CHECK(l.paragraph != 1 || l.logical_inline_advance <= 3 * inch - rows[1].indent);
         if (!boxed_lines[l.paragraph]++)
             boxed_first[l.paragraph] = l.block_start;
         boxed_last_end[l.paragraph] = l.block_end;
@@ -995,8 +991,8 @@ static bool frame_box_insets(void)
           boxed_first[2] == boxed_last_end[1] + 6 * point);
     /* Right to left, or any direction: only the left inset moves lines (the same total measure,
      * swapped, moves them a quarter inch instead). */
-    insets[2] = inch / 4;
-    insets[3] = inch / 2;
+    rows[1].insets[0] = inch / 4;
+    rows[1].insets[1] = inch / 2;
     litryn_text_layout_report swapped;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &swapped) == LITRYN_OK &&
           swapped.display);
@@ -1018,8 +1014,8 @@ static bool frame_box_insets(void)
     CHECK(litryn_text_layout(test_allocator_make(&memory), &kept, &r) == LITRYN_OK && r.display &&
           r.reuse_misses == 3 && !r.reuse_hits);
     litryn_text_display_destroy(r.display);
-    insets[2] = inch / 2;
-    insets[3] = inch / 4; /* Swapped back: the middle paragraph's key changes. */
+    rows[1].insets[0] = inch / 2;
+    rows[1].insets[1] = inch / 4; /* Swapped back: the middle paragraph's key changes. */
     CHECK(litryn_text_layout(test_allocator_make(&memory), &kept, &r) == LITRYN_OK && r.display &&
           r.reuse_hits == 2 && r.reuse_misses == 1);
     litryn_vector warm_svg, cold_svg;
@@ -1035,7 +1031,7 @@ static bool frame_box_insets(void)
     litryn_vector_destroy(&cold_svg);
     litryn_text_display_destroy(r.display);
     /* The top inset alone (spacing) changes the next paragraphs' place, never a plan. */
-    spacing[1].before = 9 * point;
+    rows[1].spacing.before = 9 * point;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &kept, &r) == LITRYN_OK && r.display);
     litryn_text_display_view rv;
     CHECK(litryn_text_display_get(r.display, &rv) == LITRYN_OK);
@@ -1046,8 +1042,7 @@ static bool frame_box_insets(void)
     litryn_text_display_destroy(r.display);
     litryn_paragraph_reuse_destroy(reuse);
     /* Insets need indents to hold them. */
-    frames.indent_count = 0;
-    frames.indents = frames.hanging_ends = NULL;
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_INDENTS;
     litryn_text_layout_report marker = {.placed_lines = 937};
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &marker) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
@@ -1112,15 +1107,19 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
-    litryn_block_layout_spacing spacing[3] = {{0, after}, {0}, {0}};
-    litryn_layout_unit hanging[3] = {0};
+    litryn_paragraph_inputs rows[3] = {{.spacing = {0, after}}};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        rows[i].indent = indents[i];
+        rows[i].line_indents[0] = lines ? lines[2 * i] : 0;
+        rows[i].line_indents[1] = lines ? lines[2 * i + 1] : 0;
+    }
     litryn_text_layout_frames frames = {.publishing = graph.result,
-                                        .spacing = spacing,
-                                        .spacing_count = 3,
-                                        .indents = indents,
-                                        .hanging_ends = hanging,
-                                        .indent_count = 3,
-                                        .line_indents = lines};
+                                        .paragraph_inputs = rows,
+                                        .input_count = 3,
+                                        .inputs_has =
+                                            LITRYN_PARAGRAPH_HAS_INDENTS |
+                                            (lines ? LITRYN_PARAGRAPH_HAS_LINE_INDENTS : 0u)};
     q.frames = &frames;
     q.composition = &policy;
     q.page_extent = 0;
@@ -2905,18 +2904,19 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.face_metrics = litryn_font_opentype_face_metrics;
     q.face_metrics_user = fonts;
+    litryn_paragraph_inputs rows[16] = {0};
     litryn_text_layout_frames frame_input = {.publishing = graph.result};
     /* Each paragraph's composer is the product's per-paragraph choice (native_presentation): a
      * style naming the line composer sets every paragraph's. */
-    bool line_composer[16] = {false};
     if (strstr(styles, "composer: line"))
     {
         litryn_text_itemization_view iv;
         CHECK(litryn_text_itemization_get(q.items, &iv) == LITRYN_OK && iv.paragraph_count <= 16);
         for (size_t i = 0; i < iv.paragraph_count; ++i)
-            line_composer[i] = true;
-        frame_input.line_oriented = line_composer;
-        frame_input.composer_count = iv.paragraph_count;
+            rows[i].line_oriented = true;
+        frame_input.paragraph_inputs = rows;
+        frame_input.input_count = iv.paragraph_count;
+        frame_input.inputs_has = LITRYN_PARAGRAPH_HAS_COMPOSERS;
     }
     q.frames = &frame_input;
     q.composition = &policy;
@@ -3695,7 +3695,10 @@ static bool frame_composition_pipeline(void)
     litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
-    litryn_text_layout_frames frames = {.publishing = graph.result};
+    /* The story's one paragraph's inputs, which frames.inputs_has states it has. */
+    litryn_paragraph_inputs row = {0};
+    litryn_text_layout_frames frames = {
+        .publishing = graph.result, .paragraph_inputs = &row, .input_count = 1};
     q.frames = &frames;
     q.composition = &policy;
     q.page_extent = 0;
@@ -3732,8 +3735,8 @@ static bool frame_composition_pipeline(void)
     CHECK(frame_reuse_paint(&q, report.display));
     for (unsigned char transition = 1; transition <= 3; ++transition)
     {
-        frames.break_before = &transition;
-        frames.break_count = 1;
+        row.break_before = transition;
+        frames.inputs_has |= LITRYN_PARAGRAPH_HAS_BREAKS;
         litryn_text_layout_report moved;
         /* A break the position already satisfies does nothing (LANGUAGE §7): at the start of
          * the thread, the first frame begins its frame and page, so the layout is the unbroken
@@ -3773,19 +3776,18 @@ static bool frame_composition_pipeline(void)
         }
         litryn_text_display_destroy(moved.display);
     }
-    frames.break_before = NULL;
-    frames.break_count = 0;
+    row.break_before = 0;
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_BREAKS;
     /* Each frame fits one actual native line. Two-line split minima ask more than a frame holds,
      * so they stand aside (LANGUAGE §6): each frame takes its line and the rest is overset, under
      * either composer, never moved off the frames. */
-    litryn_publishing_flow_keep keep = {.minimum_before = 2, .minimum_after = 2};
-    frames.keeps = &keep;
-    frames.keep_count = 1;
+    row.keep = (litryn_paragraph_keep){.minimum_before = 2, .minimum_after = 2};
+    frames.inputs_has |= LITRYN_PARAGRAPH_HAS_KEEPS;
     for (unsigned mode = 0; mode < 2; ++mode)
     {
         const bool single = mode != 0;
-        frames.line_oriented = &single;
-        frames.composer_count = 1;
+        row.line_oriented = single;
+        frames.inputs_has |= LITRYN_PARAGRAPH_HAS_COMPOSERS;
         litryn_text_layout_report kept;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &kept) == LITRYN_OK &&
               kept.display && kept.overset && kept.placed_lines == 2 && kept.selected_lines == 5);
@@ -3796,8 +3798,8 @@ static bool frame_composition_pipeline(void)
               litryn_text_display_line_page(&kv, 1) == 1);
         litryn_text_display_destroy(kept.display);
     }
-    frames.line_oriented = NULL;
-    frames.composer_count = 0;
+    row.line_oriented = false;
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_COMPOSERS;
     const size_t before = memory.attempts;
     litryn_text_layout_report second;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_OK &&
@@ -3818,24 +3820,24 @@ static bool frame_composition_pipeline(void)
     for (unsigned invalid = 0; invalid < 4; ++invalid)
     {
         if (invalid == 0)
-            keep.minimum_before = 9;
+            row.keep.minimum_before = 9;
         if (invalid == 1)
-            keep.minimum_after = 9;
+            row.keep.minimum_after = 9;
         if (invalid == 2)
-            frames.keep_count = 2;
+            frames.input_count = 2;
         if (invalid == 3)
-            frames.keeps = NULL;
+            frames.paragraph_inputs = NULL;
         litryn_text_layout_report marker = {.display = report.display, .placed_lines = 937};
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &marker) ==
                   LITRYN_ERROR_INVALID_ARGUMENT &&
               marker.display == report.display && marker.placed_lines == 937 &&
               memory.live_count == live && !memory.metadata_error);
-        keep = (litryn_publishing_flow_keep){.minimum_before = 2, .minimum_after = 2};
-        frames.keeps = &keep;
-        frames.keep_count = 1;
+        row.keep = (litryn_paragraph_keep){.minimum_before = 2, .minimum_after = 2};
+        frames.paragraph_inputs = &row;
+        frames.input_count = 1;
     }
-    frames.keeps = NULL;
-    frames.keep_count = 0;
+    row.keep = (litryn_paragraph_keep){0};
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_KEEPS;
     policy.optimized = false;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_OK &&
           !second.display && second.unavailable_policy &&
@@ -3848,31 +3850,29 @@ static bool frame_composition_pipeline(void)
     q.limits.pages = 1;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_ERROR_LIMIT);
     q.limits.pages = 10000;
-    litryn_block_layout_spacing spacing = {.before = -1};
-    frames.spacing = &spacing;
-    frames.spacing_count = 1;
+    row.spacing = (litryn_paragraph_block_space){.before = -1};
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
-    frames.spacing = NULL;
-    frames.spacing_count = 0;
-    const bool paragraph_choice = true;
-    frames.line_oriented = &paragraph_choice;
-    frames.composer_count = 1;
+    row.spacing = (litryn_paragraph_block_space){0};
+    row.line_oriented = true;
+    frames.inputs_has |= LITRYN_PARAGRAPH_HAS_COMPOSERS;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_OK &&
           second.display && second.selected_lines == report.selected_lines);
     CHECK(frame_reuse_paint(&q, second.display));
     litryn_text_display_destroy(second.display);
     for (unsigned invalid = 0; invalid < 3; ++invalid)
     {
-        frames.line_oriented = invalid == 0 ? NULL : &paragraph_choice;
-        frames.composer_count = invalid == 1 ? 0 : 2;
+        frames.paragraph_inputs = invalid == 0 ? NULL : &row;
+        frames.input_count = invalid == 1 ? 0 : 2;
         litryn_text_layout_report marker = {.placed_lines = 937};
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &marker) ==
                   LITRYN_ERROR_INVALID_ARGUMENT &&
               marker.placed_lines == 937);
     }
-    frames.line_oriented = NULL;
-    frames.composer_count = 0;
+    frames.paragraph_inputs = &row;
+    frames.input_count = 1;
+    row.line_oriented = false;
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_COMPOSERS;
     CHECK(memory.live_count == live && !memory.metadata_error);
     /* A complete selected story, with mixed native formatting and generated Content,
      * remains fully paintable; its declared before-space is dropped at its frame's top except
@@ -3884,10 +3884,8 @@ static bool frame_composition_pipeline(void)
     const char *expected[] = {"Whole story. C forwarded"};
     CHECK(document_text(complete.result, expected, 1));
     frames.story = 1;
-    spacing.before = LITRYN_LAYOUT_ONE_INCH / 8;
-    spacing.after = LITRYN_LAYOUT_ONE_INCH / 8;
-    frames.spacing = &spacing;
-    frames.spacing_count = 1;
+    row.spacing.before = LITRYN_LAYOUT_ONE_INCH / 8;
+    row.spacing.after = LITRYN_LAYOUT_ONE_INCH / 8;
     q.items = litryn_content_realization_items(litryn_document_realization(complete.result));
     /* Its \\block's composer:line is its paragraphs'; the story's own default is the document's. */
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_OK &&
@@ -3902,21 +3900,67 @@ static bool frame_composition_pipeline(void)
         const litryn_layout_unit kept = LITRYN_LAYOUT_ONE_INCH / 16;
         for (unsigned variant = 0; variant < 2; ++variant)
         {
-            frames.break_before = variant ? NULL : &page_break;
-            frames.break_count = variant ? 0 : 1;
-            frames.kept_before = variant ? &kept : NULL;
+            row.break_before = variant ? 0 : page_break;
+            row.kept_before = variant ? kept : 0;
+            frames.inputs_has =
+                variant ? LITRYN_PARAGRAPH_HAS_KEPT_BEFORE : LITRYN_PARAGRAPH_HAS_BREAKS;
             litryn_text_layout_report spaced;
             litryn_text_display_view at;
             CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &spaced) == LITRYN_OK &&
                   spaced.display && litryn_text_display_get(spaced.display, &at) == LITRYN_OK &&
                   at.line_count == 1 &&
                   litryn_text_display_line_placed(&at, 0)->block_start ==
-                      3 * LITRYN_LAYOUT_ONE_INCH + (variant ? kept : spacing.before));
+                      3 * LITRYN_LAYOUT_ONE_INCH + (variant ? kept : row.spacing.before));
             litryn_text_display_destroy(spaced.display);
         }
-        frames.break_before = NULL;
-        frames.break_count = 0;
-        frames.kept_before = NULL;
+        row.break_before = 0;
+        row.kept_before = 0;
+        frames.inputs_has = 0;
+    }
+    {
+        /* A paragraph's inputs are checked where its record is made: a break past a right page, a
+         * kept before-space below zero or past its before-space, and a table's space below zero
+         * are refused; the same table with no space is set. */
+        const unsigned char far_break = 6;
+        const litryn_layout_unit below = -1, past = row.spacing.before + 1;
+        const unsigned char cell = LITRYN_PUBLISHING_CELL_OPENS | LITRYN_PUBLISHING_CELL_TOP |
+                                   LITRYN_PUBLISHING_CELL_CLOSES | LITRYN_PUBLISHING_ROW_OPENS |
+                                   LITRYN_PUBLISHING_ROW_CLOSES | LITRYN_PUBLISHING_TABLE_OPENS |
+                                   LITRYN_PUBLISHING_TABLE_CLOSES;
+        const litryn_layout_unit height = 0, edges[2] = {0, LITRYN_LAYOUT_ONE_INCH};
+        const litryn_layout_unit spaces[2][2] = {{-1, 0}, {0, 0}};
+        const litryn_paragraph_keep table_keep = {0}; /* A table's paragraphs have keeps. */
+        for (unsigned bad = 0; bad < 5; ++bad)
+        {
+            row.break_before = bad == 0 ? far_break : 0;
+            row.kept_before = bad == 1 ? below : bad == 2 ? past : 0;
+            row.cell = bad >= 3 ? cell : 0;
+            row.row_height = bad >= 3 ? height : 0;
+            row.cell_edges[0] = bad >= 3 ? edges[0] : 0;
+            row.cell_edges[1] = bad >= 3 ? edges[1] : 0;
+            row.table_spaces[0] = bad >= 3 ? spaces[bad - 3][0] : 0;
+            row.table_spaces[1] = bad >= 3 ? spaces[bad - 3][1] : 0;
+            row.keep = bad >= 3 ? table_keep : (litryn_paragraph_keep){0};
+            frames.inputs_has = bad == 0  ? LITRYN_PARAGRAPH_HAS_BREAKS
+                                : bad < 3 ? LITRYN_PARAGRAPH_HAS_KEPT_BEFORE
+                                          : LITRYN_PARAGRAPH_HAS_CELLS |
+                                                LITRYN_PARAGRAPH_HAS_TABLE_SPACES |
+                                                LITRYN_PARAGRAPH_HAS_KEEPS;
+            litryn_text_layout_report marker = {.placed_lines = 937};
+            const litryn_result made =
+                litryn_text_layout(test_allocator_make(&memory), &q, &marker);
+            if (bad < 4)
+            {
+                CHECK(made == LITRYN_ERROR_INVALID_ARGUMENT && marker.placed_lines == 937);
+            }
+            else
+            {
+                CHECK(made == LITRYN_OK && marker.display);
+                litryn_text_display_destroy(marker.display);
+            }
+        }
+        row = (litryn_paragraph_inputs){.spacing = row.spacing};
+        frames.inputs_has = 0;
     }
     bool bold = false;
     bool italic = false;
@@ -3935,8 +3979,7 @@ static bool frame_composition_pipeline(void)
      * original display for its independent lower-owner lifetime assertion. */
     q.items = litryn_content_realization_items(litryn_document_realization(document.result));
     frames.story = 0;
-    frames.spacing = NULL;
-    frames.spacing_count = 0;
+    row.spacing = (litryn_paragraph_block_space){0};
     litryn_text_layout_report threaded;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &threaded) == LITRYN_OK &&
           threaded.display);
@@ -3957,16 +4000,16 @@ static bool frame_composition_pipeline(void)
     for (unsigned composer = 0; composer < 2; ++composer)
     {
         const bool line = composer != 0;
-        frames.line_oriented = &line;
-        frames.composer_count = 1;
+        row.line_oriented = line;
+        frames.inputs_has |= LITRYN_PARAGRAPH_HAS_COMPOSERS;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &threaded) == LITRYN_OK &&
               threaded.display && threaded.optimized && !threaded.justified &&
               !threaded.adjusted_spaces && threaded.overset && threaded.placed_lines == 2);
         CHECK(frame_reuse_paint(&q, threaded.display));
         CHECK(story_frame_inspection(&f, graph.result, reading.result, threaded.display, 2, true));
     }
-    frames.line_oriented = NULL;
-    frames.composer_count = 0;
+    row.line_oriented = false;
+    frames.inputs_has &= ~(unsigned)LITRYN_PARAGRAPH_HAS_COMPOSERS;
     policy.justify = true;
     litryn_composition_settle(&policy);
 

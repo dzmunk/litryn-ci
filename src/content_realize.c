@@ -1760,8 +1760,7 @@ static resume_state resume_here(const builder *b)
         f->log.length || f->heading_level || f->inline_only || f->flow_context != story->context ||
         f->paragraph_scope != text->paragraph_scope ||
         f->paragraph_defaults != text->paragraph_defaults ||
-        memcmp(&f->paragraph_composition, &text->paragraph_composition,
-               sizeof(f->paragraph_composition)) ||
+        !litryn_composition_spec_same(&f->paragraph_composition, &text->paragraph_composition) ||
         f->lone_placement != text->lone_placement || r->items.length || r->mappings.length ||
         r->bytes.length != r->chunk_logical || r->chunks.length != r->paragraphs.length ||
         b->typography.note_key || b->typography.field_calls.length)

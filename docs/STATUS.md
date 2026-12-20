@@ -24,13 +24,13 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 
 ## Next task
 
-1. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
-2. Meet the responsiveness targets: change-only installation for the report and Wasm route, and a letter's cost following the edit by [one incremental design](ROADMAP.md#one-incremental-design) (relative numbers, shared sequences, declared inputs, one driver) in place of each stage's patch; then the [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) targets, notes and spans included.
+1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Next, make paragraph setup records a shared sequence and measure the remaining walks for letters, splits and joins in prose and notes. Check change-only installation for the report and Wasm against the [responsiveness targets](EDITOR_PERFORMANCE.md).
+2. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
 5. Qualify the same explicit project and profile on another operating system ([VALIDATION](VALIDATION.md)).
 6. Block content the paragraph search places: a table in a table, a column-edge object in a cell and a table in a footnote; each needs the search to set rows inside a cell or note, or an edge block outside its row ([LANGUAGE](LANGUAGE.md) "Where blocks stand", [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
-7. A letter near a long paragraph's start converges by one offset or by cost to go, or searches to its end in a phase shift ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Cost to go"). Open: failed tolerance passes, searched again with each letter; a phase shift's cost against the lines it changes.
+7. A letter near a long paragraph's start converges by one offset, by cost to go, or in a phase shift by another state's least completion, composing the lines it changes ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Cost to go", "Least completions", "Dead starts"). Open: a failed pass's lines to hyphenation breaks, remade each letter.
 
 ## Language not implemented
 
@@ -166,6 +166,7 @@ Objects anchored in text, text wrap, shaped, aligned, growing and path frames, t
 ### Open defects
 
 - After a bottom block first in its column, its anchor paragraph keeps its space-before below the column's top.
+- A top-anchored object before a heading breaking before a page stays before the break (`breaks_end_keeps`' figure steps).
 
 ## Styles, typography and document structure
 
@@ -387,7 +388,7 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Small documents, native Chrome | works | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Visual-first endpoint definitions" | Field Notes, the 14-page report and about 25 pages meet caret and preview in the latest native Chrome headless measurements; Firefox lanes not remeasured |
-| Typing in a 100-page story | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | keystroke to caret several times its target; stages outside the paragraph-local edit walk the story; a split or join adding a line places later paragraphs until they converge; not built: the rest of [exact pages](ROADMAP.md#proportionate-publication), mark units; tiling at 800% unmeasured |
+| Typing in a 100-page story | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | keystroke to caret several times its target; the walks left are the open rows of [one incremental design](ROADMAP.md#one-incremental-design); tiling at 800% unmeasured |
 | Pages past the viewport | works (gate pending) | [PUBLISHING](PUBLISHING.md) "Pending pages" | Objects on exact pages can be selected. Every stage of an edit reads the story's latest capture, stopped or whole; its pending pages offer nothing. Repeated footer rows and unpainted pages publish whole. A batch in flight delays input. |
 | Frozen complete schedule | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | misses caret and preview on every Field Notes lane and on the report; not run on the current engine |
 | Browser-owned Wasm caret | broken | [EDITOR_APP](EDITOR_APP.md) "Browser-owned execution" | Field Notes after idle misses the 100 ms caret target; whole-story layout alone takes about a frame in Wasm |
@@ -400,7 +401,7 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 | Typing in a long paragraph | partial | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Resumed search" | a search resumes before the edit and takes the kept chunks once it converges, failing passes too; lines built as before pass their regions and cells; drop caps, lanes, spans or forced first lines resume nothing |
 | Typing at 550 pages | broken (gate pending) | [PUBLISHING](PUBLISHING.md#proportionate-updates) | shared pages reuse whole story runs, but rechecking unchanged text still misses the target |
 | Page-moving edit at 550 pages | broken | [PUBLISHING](PUBLISHING.md#proportionate-updates) | each moved page's paint unit is sent, hashed and staged whole |
-| Footnoted stories | partial | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) | An edit in a note or before a page's notes re-makes that page's inspection and serialization; an added line replays later plans; no capacity claim |
+| Footnoted stories | partial (gate pending) | [PUBLISHING](PUBLISHING.md#proportionate-updates) | Text and notes have separate cursors for placement and label reads. An edit in or before a page's notes still rebuilds its inspection and serialization. An added line replays later plans. Capacity remains unmeasured. |
 | Spanning paragraphs | partial | [PUBLISHING](PUBLISHING.md#paragraph-flow) | A story with a `span` paragraph recomputes its whole layout each edit; unmeasured, no capacity claim |
 | Shared value invalidation | partial | [PUBLISHING](PUBLISHING.md#what-a-shared-value-invalidates) | A value read by a style, shape, artwork, paper size, library bytes or face set recomputes every story |
 | Large documents | partial | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Capacity in the running editor" | whole-document duplication is the limit: open, idle and edit memory and time grow with the whole document |

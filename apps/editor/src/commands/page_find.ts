@@ -1,8 +1,10 @@
-// Find and Replace on the page (EDITOR_APP "Find"): the query's matches in the source
-// text, each mapped by the session to its place in the page's text (a match in a command's name,
-// an option or a comment has none, and the page neither shows nor counts it). The matches are
-// highlighted on the page, Next and Previous select them there, Replace writes the current one and
-// Replace All every one the page shows, each one Undo step, as the person's own input.
+// Find and Replace on the page (EDITOR_APP "Find"): the query's matches in the source text, every
+// one whose ends the text holds counted (a match in a command's name, an option or a comment is
+// not), in one request whatever pages are left pending. The matches on exact pages are
+// highlighted, each end rounded outward to the nearest stop; Next and Previous select them there,
+// asking for a pending match's page alone first, and select an overset one in Source. Replace
+// writes the current one and Replace All every one counted, each one Undo step, as the person's
+// own input.
 import { type FindQuery, findMatches } from '../edits/find_matches';
 import { say } from '../messages/say';
 import type { Outcome } from '../state/slices';
@@ -11,19 +13,20 @@ import type { CommandContext } from './registry';
 import { settle } from './settle';
 import { preview, revealBody, showOnPage, textPlace } from './text_place';
 
-/** A match the page shows: its source range and its stops in the page's story. */
+/** A match counted: its source range, and its stops in the page's story where its pages are
+ * exact, else the page left pending it stands on; neither when it is overset. */
 interface Shown {
     from: number;
     to: number;
-    story: string;
-    anchor: string;
-    focus: string;
+    stops?: [story: string, anchor: string, focus: string];
+    page?: number;
 }
-/** What the find bar shows: how many matches the page shows, which one is selected (1-based, 0
- * for none) and whether the source held more than were looked at. */
+/** What the find bar shows: how many matches are counted, which one is selected (1-based, 0 for
+ * none), whether it is overset text and whether the source held more than were looked at. */
 export interface PageFindResult {
     count: number;
     current: number;
+    overset?: boolean;
     limited: boolean;
 }
 export interface PageFindRequest {
@@ -53,8 +56,24 @@ const latest = new WeakMap<object, number>();
 /** Where Replace left the caret: the next mapping selects the first match from there. */
 const selectAfter = new WeakMap<object, number>();
 
-/** The page's matches for `query`, mapped once per publication and query; null when a newer
- * request or a new revision overtook this one. */
+/** The matches the reply counts: each [k, page, target, anchor, focus] (-1 for none). */
+function counted(found: unknown, matches: readonly { from: number; to: number }[]): Shown[] | null {
+    const valid = (e: unknown): e is number[] =>
+        Array.isArray(e) &&
+        e.length === 5 &&
+        e.every((v) => Number.isSafeInteger(v) && v >= -1) &&
+        e[0] >= 0 &&
+        e[0] < matches.length;
+    if (!Array.isArray(found) || !found.every(valid)) return null;
+    return found.map(([k, page, target, anchor, focus]) => ({
+        ...matches[k!]!,
+        ...(anchor! >= 0 ? { stops: [String(target), String(anchor), String(focus)] } : {}),
+        ...(page! >= 0 ? { page: page! } : {}),
+    })) as Shown[];
+}
+
+/** The matches for `query` the text holds, asked once per publication and query; null when a
+ * newer request or a new revision overtook this one. */
 async function matchesShown(
     context: CommandContext,
     query: FindQuery,
@@ -62,18 +81,22 @@ async function matchesShown(
 ): Promise<Found | null> {
     const { services } = context;
     const p = preview(context);
-    const revision = services.session.current?.revision;
+    const current = services.session.current;
+    const revision = current?.revision;
     if (!p || !revision || latest.get(services) !== ticket) return null;
     const asked = JSON.stringify([query.search, query.caseSensitive, query.wholeWord]);
     const key = JSON.stringify([revision, p.identity.publication, asked]);
     const known = found.get(services);
     if (known?.key === key) return known;
     const { matches, limited } = findMatches(services.source.text(), query, LOOKED);
-    const shown: Shown[] = [];
-    for (const match of matches) {
-        if (latest.get(services) !== ticket) return null;
+    let shown: Shown[] = [];
+    if (matches.length) {
         const result = await services.session.ask(() =>
-            services.post('reveal', revealBody(context, null, match.from, match.to)),
+            services.post('find', {
+                document: current!.document,
+                revision,
+                ranges: matches.map((m) => [m.from, m.to]),
+            }),
         );
         if (
             latest.get(services) !== ticket ||
@@ -81,27 +104,28 @@ async function matchesShown(
             preview(context)?.identity.publication !== p.identity.publication
         )
             return null;
-        if (result.status || !result.reveal || result.reveal[4] !== p.identity.publication)
-            continue;
-        const [story, anchor, focus] = result.reveal.slice(7) as [string, string, string];
-        // A match the page holds only one end of (it spans a command) is not shown.
-        if (anchor === focus) continue;
-        shown.push({ ...match, story, anchor, focus });
+        // Found in the publication the session holds, which the page shows once it is there.
+        const list =
+            !result.status && result.found?.publication === p.identity.publication
+                ? counted(result.found.found, matches)
+                : null;
+        if (!list) return null;
+        shown = list;
     }
     // After Replace, the match that follows is selected; the page drawn again keeps the selected
     // match where the same text still holds it.
     const after = selectAfter.get(services);
     selectAfter.delete(services);
     const was = known?.asked === asked ? known.shown[known.current] : undefined;
-    let current = was ? shown.findIndex((m) => m.from === was.from && m.to === was.to) : -1;
+    let currentIndex = was ? shown.findIndex((m) => m.from === was.from && m.to === was.to) : -1;
     if (after !== undefined && shown.length) {
-        current = Math.max(
+        currentIndex = Math.max(
             0,
             shown.findIndex((m) => m.from >= after),
         );
-        select(context, shown[current]!);
+        select(context, shown[currentIndex]!);
     }
-    const next = { key, asked, shown, limited, current };
+    const next = { key, asked, shown, limited, current: currentIndex };
     found.set(services, next);
     return next;
 }
@@ -120,15 +144,45 @@ async function stepTo(context: CommandContext, f: Found, step: -1 | 1) {
     return before < 0 ? count - 1 : before;
 }
 
-/** Selects the match on the page, scrolled into view. */
+/** Selects the match on the page, scrolled into view, or an overset one in Source. */
 function select(context: CommandContext, match: Shown) {
+    const { services } = context;
+    if (!match.stops && match.page === undefined) {
+        services.showSource();
+        services.source.show(match.from, match.to);
+        return true;
+    }
     const p = preview(context);
-    return !!p && p.revealSelection(p.publication, match.story, match.anchor, match.focus);
+    return !!p && !!match.stops && p.revealSelection(p.publication, ...match.stops);
 }
 
 function paint(context: CommandContext, f: Found | null) {
     const p = preview(context);
-    p?.findHighlights?.(p.publication, f ? f.shown.map((m) => [m.anchor, m.focus]) : []);
+    const ends = (f?.shown ?? []).flatMap((m) => (m.stops ? [[m.stops[1], m.stops[2]]] : []));
+    p?.findHighlights?.(p.publication, ends as [string, string][]);
+}
+
+/** Goes to match `index`: a match on a page left pending asks for that page alone, then the
+ * matches are found again in the publication that brings. */
+async function goTo(context: CommandContext, f: Found, index: number, request: PageFindRequest) {
+    const { services } = context;
+    const target = f.shown[index]!;
+    f.current = index;
+    if (target.page === undefined) {
+        select(context, target);
+        return f;
+    }
+    await services.session.askPage(target.page);
+    await services.session.settled();
+    const ticket = latest.get(services)!;
+    const again = await matchesShown(context, request.query, ticket);
+    if (!again) return null;
+    const at = again.shown.findIndex((m) => m.from === target.from && m.to === target.to);
+    if (at < 0) return again;
+    again.current = at;
+    const landed = again.shown[at]!;
+    if (landed.page === undefined) select(context, landed);
+    return again;
 }
 
 async function replaceShown(context: CommandContext, f: Found, query: FindQuery, all: boolean) {
@@ -149,7 +203,7 @@ export async function pageFind(context: CommandContext, arg: unknown): Promise<O
     const { services } = context;
     const ticket = (latest.get(services) ?? 0) + 1;
     latest.set(services, ticket);
-    const blocked = await settle(services, 'whole');
+    const blocked = await settle(services, 'page');
     if (blocked) return refused(blocked);
     let f = await matchesShown(context, request.query, ticket);
     if (!f || latest.get(services) !== ticket) return { kind: 'ok' };
@@ -158,18 +212,25 @@ export async function pageFind(context: CommandContext, arg: unknown): Promise<O
         const after = await replaceShown(context, f, request.query, all);
         if (after === null) return refused(say('find.changed'));
         if (!all) selectAfter.set(services, after);
-        const landed = await settle(services, 'whole');
+        const landed = await settle(services, 'page');
         if (landed) return refused(landed);
         f = await matchesShown(context, request.query, ticket);
         if (!f || latest.get(services) !== ticket) return { kind: 'ok' };
         if (all) await showOnPage(context, after, after);
     } else if (request.step && f.shown.length) {
-        f.current = await stepTo(context, f, request.step);
+        const index = await stepTo(context, f, request.step);
         if (latest.get(services) !== ticket) return { kind: 'ok' };
-        select(context, f.shown[f.current]!);
+        f = await goTo(context, f, index, request);
+        if (!f || latest.get(services) !== ticket) return { kind: 'ok' };
     }
     paint(context, f);
-    request.report({ count: f.shown.length, current: f.current + 1, limited: f.limited });
+    const chosen = f.shown[f.current];
+    request.report({
+        count: f.shown.length,
+        current: f.current + 1,
+        ...(chosen && !chosen.stops && chosen.page === undefined ? { overset: true } : {}),
+        limited: f.limited,
+    });
     return { kind: 'ok' };
 }
 

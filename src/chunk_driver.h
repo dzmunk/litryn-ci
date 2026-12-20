@@ -145,8 +145,8 @@ size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space
  * index in time logarithmic in its chunks; SIZE_MAX for none. */
 size_t litryn_driver_sequence_named(const litryn_driver_sequence *s, litryn_u64 identity);
 /* The chunks reading a name in [low, high), ascending, each once, appended to `chunks` (a vector
- * of size_t): found in the sequence's index, in time logarithmic in its reads and linear in those
- * found, no chunk walked. */
+ * of size_t): found in the sequence's index, in time logarithmic in its reads and its chunks for
+ * each found, no chunk walked. */
 litryn_result litryn_driver_sequence_readers(const litryn_driver_sequence *s, litryn_u64 low,
                                              litryn_u64 high, litryn_vector *chunks);
 /* What holding a sequence takes: its chunks' records and its index, those it shares with the
@@ -154,6 +154,10 @@ litryn_result litryn_driver_sequence_readers(const litryn_driver_sequence *s, li
 size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s);
 /* The oracle: two sequences of the same chunks, identities, counts, reads and prefix values. */
 bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_driver_sequence *b);
+/* The oracle of a sequence's index: its chunks' order labels increase, and its index holds just
+ * the keys the flat index made from its chunks holds, each with its chunk. Every walk under
+ * litryn_driver_stage.verify is checked so. */
+litryn_result litryn_driver_sequence_check(const litryn_driver_sequence *s);
 
 /* Reads a sequence's chunks in order from one, carrying their bases. */
 typedef struct litryn_driver_cursor
@@ -169,6 +173,12 @@ litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t
 /* The chunk at the cursor; false past the last. */
 bool litryn_driver_cursor_chunk(const litryn_driver_cursor *c, litryn_driver_chunk *out);
 void litryn_driver_cursor_next(litryn_driver_cursor *c);
+/* For a reader of records alone: the record of the chunk at the cursor (NULL past the last, or for
+ * a chunk without one), without the chunk's other fields. */
+const void *litryn_driver_cursor_record(const litryn_driver_cursor *c);
+/* Up to n records of the chunks from the cursor's on, in order (NULL for a chunk without one),
+ * stepping past them as litryn_driver_cursor_next does: their number, fewer only at the end. */
+size_t litryn_driver_cursor_records(litryn_driver_cursor *c, const void **out, size_t n);
 
 /* What the authored update states it replaced: the nodes whose identities it lists, in any order.
  * Every chunk made from one of them is made again, each run of consecutive ones together, so that
@@ -263,10 +273,13 @@ typedef struct litryn_driver_report
      * In the new sequence, valid while it is held; none when the last one is held again. */
     litryn_driver_change gone;
     /* Whether the new sequence shares the last one's index (every chunk made from and reading
-     * what the one it replaced was), or its index is the last one's with the made chunks' keys in
-     * place of the replaced ones' and every later chunk's number moved: work in the keys, not in
-     * the chunks walked. */
+     * what the one it replaced was), or its index is the last one's with the made and relabelled
+     * chunks' keys in place of the replaced ones': each key's work logarithmic in the index, none
+     * for the chunks taken, whose labels hold wherever they move. */
     bool index_shared;
+    /* The chunks given new order labels, so that made chunks fit between their neighbours': their
+     * keys moved in the index (amortized a few per chunk made; none on most walks). */
+    size_t relabelled;
 } litryn_driver_report;
 
 /* The walk: the chunks the change names and those a changed read makes dirty are made again, each

@@ -284,6 +284,7 @@ static bool source_positions(const litryn_text_itemization_view *v)
         size_t latest = 0;
         bool starts = false;
         bool ends = false;
+        bool holds = false;
         for (size_t i = 0; i < v->mapping_count; ++i)
         {
             const litryn_text_mapping m = litryn_text_mapping_get(v, i);
@@ -302,6 +303,8 @@ static bool source_positions(const litryn_text_itemization_view *v)
                 {
                     expected = place;
                     latest = m.origin.start;
+                    holds = into == 0 || into == m.origin.length ||
+                            (into < m.origin.length && m.origin.length == m.logical_length);
                 }
                 starts = true;
             }
@@ -321,6 +324,47 @@ static bool source_positions(const litryn_text_itemization_view *v)
               (!found || read == position));
         CHECK(litryn_text_source_position(&without, at, &read, NULL) == found &&
               (!found || read == position));
+        /* Before: the mapping starting last, whether or not one ends past `at`, and whether it
+         * holds `at`. */
+        visited = 0;
+        bool held = false;
+        CHECK(litryn_text_source_before(v, at, &read, &held, &visited) == starts &&
+              (!starts || (read == expected && held == holds)) &&
+              visited <= v->mapping_count + halvings);
+        CHECK(litryn_text_source_before(&without, at, &read, &held, NULL) == starts &&
+              (!starts || (read == expected && held == holds)));
+        /* After: the mapping starting first at or after `at`. */
+        bool later = false;
+        size_t first = 0;
+        size_t first_place = 0;
+        for (size_t i = 0; i < v->mapping_count; ++i)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_get(v, i);
+            if (m.origin.source_entry || !m.origin.length || m.origin.start < at)
+            {
+                continue;
+            }
+            if (!later || m.origin.start < first ||
+                (m.origin.start == first && m.logical_start < first_place))
+            {
+                later = true;
+                first = m.origin.start;
+                first_place = m.logical_start;
+            }
+        }
+        /* Around: before's, and after's where no mapping holds `at`, from one halving. */
+        later = later && !(starts && holds);
+        for (size_t w = 0; w < 2; ++w)
+        {
+            size_t near = 0;
+            bool next = false;
+            visited = 0;
+            CHECK(litryn_text_source_around(w ? &without : v, at, &read, &held, &near, &next,
+                                            w ? NULL : &visited) == starts &&
+                  (!starts || (read == expected && held == holds)) && next == later &&
+                  (!later || near == first_place) &&
+                  (w || visited <= 2 * v->mapping_count + halvings));
+        }
     }
     return true;
 }

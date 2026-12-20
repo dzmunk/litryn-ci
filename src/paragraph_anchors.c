@@ -23,7 +23,7 @@ static unsigned char edge_of(const builder *b, const litryn_paragraph_optimizer_
 {
     const litryn_paragraph_flow *f = b->request->flow;
     const size_t paragraph = line->selected.paragraph;
-    return paragraph < f->anchor_count ? f->anchors[paragraph] : 0;
+    return litryn_paragraph_flow_anchor(f, paragraph);
 }
 
 static litryn_layout_unit bottom_of(const litryn_paragraph_flow_line *line)
@@ -57,7 +57,7 @@ static litryn_result block_at(const builder *b, size_t first, size_t end, litryn
     if ((last + 1 == lines || ls[last + 1].selected.paragraph != paragraph) &&
         paragraph < f->spacing_count)
     {
-        gap = f->spacing[paragraph].after;
+        gap = litryn_paragraph_flow_spacing(f, paragraph).after;
         gap = gap < limit - bottom ? gap : limit - bottom;
     }
     *past = last + 1;

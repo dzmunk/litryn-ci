@@ -81,17 +81,17 @@ static size_t unit_end(const builder *b, size_t line)
 static litryn_result cap_lines(const litryn_paragraph_flow *f, size_t pi, size_t line_count,
                                size_t *joined, litryn_layout_unit *missing)
 {
-    const size_t cap = pi < f->cap_count ? f->cap_lines[pi] : 0;
-    *joined = cap < line_count ? cap : line_count;
+    const litryn_paragraph_flow_cap cap = litryn_paragraph_flow_cap_at(f, pi);
+    *joined = cap.lines < line_count ? cap.lines : line_count;
     *missing = 0;
-    if (cap > line_count)
+    if (cap.lines > line_count)
     {
-        const litryn_layout_unit lacking = (litryn_layout_unit)(cap - line_count);
-        if (f->cap_pitches[pi] > INT64_MAX / lacking)
+        const litryn_layout_unit lacking = (litryn_layout_unit)(cap.lines - line_count);
+        if (cap.pitch > INT64_MAX / lacking)
         {
             return LITRYN_ERROR_LIMIT;
         }
-        *missing = lacking * f->cap_pitches[pi];
+        *missing = lacking * cap.pitch;
     }
     return LITRYN_OK;
 }
@@ -103,14 +103,14 @@ static litryn_result lanes_band(const builder *b, size_t pi, size_t first, size_
                                 unsigned *lanes, litryn_layout_unit *band)
 {
     const litryn_paragraph_flow *f = flow_of(b);
-    *lanes = pi < f->split_count ? f->split_lanes[pi] : 0;
+    *lanes = litryn_paragraph_flow_lanes(f, pi);
     *band = 0;
     if (!*lanes || !count)
     {
         *lanes = 0;
         return LITRYN_OK;
     }
-    if (pi < f->cap_count && f->cap_lines[pi])
+    if (litryn_paragraph_flow_cap_at(f, pi).lines)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* A split paragraph has no drop cap. */
     }
@@ -165,8 +165,8 @@ litryn_result litryn_optimizer_notes_begin(builder *b)
     for (size_t i = from; i < f->note_body_count; ++i)
     {
         /* A body has no table and breaks to nothing: it is set in its areas. */
-        if ((i < f->break_count && f->break_before[i]) || (i < f->cell_count && f->cells[i]) ||
-            (i < f->span_count && f->span_columns[i] > 1))
+        if (litryn_paragraph_flow_break(f, i) || litryn_paragraph_flow_cell(f, i) ||
+            litryn_paragraph_flow_span(f, i) > 1)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -246,18 +246,14 @@ litryn_result litryn_optimizer_notes_heights(builder *b)
     return LITRYN_OK;
 }
 
-bool litryn_optimizer_note_demand(const builder *b, const cursor *c, size_t start, size_t end,
-                                  size_t *first, size_t *last, litryn_layout_unit *demand)
+size_t litryn_optimizer_note_lower_bound(const litryn_paragraph_flow *f, size_t start)
 {
-    *first = *last = 0;
-    *demand = 0;
-    if (!active(b) || start >= end)
+    if (!f->note_count || f->note_marks[f->note_count - 1] < start)
     {
-        return true;
+        return f->note_count;
     }
-    const litryn_paragraph_flow *f = flow_of(b);
-    /* The marks in [start, end), by bisection over the ascending marks. */
-    size_t lo = 0, hi = f->note_count;
+    size_t lo = 0;
+    size_t hi = f->note_count - 1;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -270,6 +266,20 @@ bool litryn_optimizer_note_demand(const builder *b, const cursor *c, size_t star
             hi = mid;
         }
     }
+    return lo;
+}
+
+bool litryn_optimizer_note_demand(const builder *b, const cursor *c, size_t start, size_t end,
+                                  size_t *first, size_t *last, litryn_layout_unit *demand)
+{
+    *first = *last = 0;
+    *demand = 0;
+    if (!active(b) || start >= end)
+    {
+        return true;
+    }
+    const litryn_paragraph_flow *f = flow_of(b);
+    const size_t lo = litryn_optimizer_note_lower_bound(f, start);
     size_t past = lo;
     while (past < f->note_count && f->note_marks[past] < end)
     {
@@ -359,11 +369,7 @@ litryn_layout_unit litryn_optimizer_note_bound(const builder *b, const cursor *c
         return 0;
     }
     /* The lines owed at c and those of every note marked before `end`, pending first. */
-    size_t past = 0;
-    while (past < f->note_count && f->note_marks[past] < end)
-    {
-        ++past;
-    }
+    const size_t past = litryn_optimizer_note_lower_bound(f, end);
     const size_t to = past && note_first(b, past) > c->due ? note_first(b, past) : c->due;
     litryn_layout_unit bound = f->note_gap;
     for (size_t line = c->pending; line < to; ++line)
@@ -431,7 +437,7 @@ static size_t litryn_optimizer_note_unit(const builder *b, size_t line, size_t l
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
     const size_t paragraph = ls[line].selected.paragraph;
     size_t end = line + 1;
-    if (paragraph < f->cell_count && f->cells[paragraph])
+    if (litryn_paragraph_flow_cell(f, paragraph))
     {
         /* The row's last paragraph, the one closing it; with cells spanning rows
          * (litryn_paragraph_flow.row_spans), that of the last row they span. */
@@ -439,12 +445,12 @@ static size_t litryn_optimizer_note_unit(const builder *b, size_t line, size_t l
         size_t rows = 1;
         for (;;)
         {
-            if (f->row_spans && f->row_spans[closes] > rows)
+            if (litryn_paragraph_flow_row_span(f, closes) > rows)
             {
-                rows = f->row_spans[closes];
+                rows = litryn_paragraph_flow_row_span(f, closes);
             }
             if (closes + 1 >= f->cell_count ||
-                ((f->cells[closes] & LITRYN_FLOW_ROW_CLOSES) && --rows == 0))
+                ((litryn_paragraph_flow_cell(f, closes) & LITRYN_FLOW_ROW_CLOSES) && --rows == 0))
             {
                 break;
             }
@@ -456,7 +462,7 @@ static size_t litryn_optimizer_note_unit(const builder *b, size_t line, size_t l
             ++end;
         }
     }
-    else if (paragraph < f->split_count && f->split_lanes[paragraph])
+    else if (litryn_paragraph_flow_lanes(f, paragraph))
     {
         while (end < lines && ls[end].selected.paragraph == paragraph &&
                ls[end].flow.region == ls[line].flow.region)
@@ -507,7 +513,8 @@ litryn_result litryn_optimizer_notes_band_height(builder *b, size_t first, size_
             c.used = e > c.used ? e : c.used;
         }
         bottom = c.used > bottom ? c.used : bottom;
-        size_t notes_first, notes_last;
+        size_t notes_first;
+        size_t notes_last;
         litryn_layout_unit demand;
         if (litryn_optimizer_note_demand(b, &c, plan[i].logical_start,
                                          plan[unit - 1].consumed_boundary, &notes_first,
@@ -616,7 +623,8 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
             }
             c.used = bottom > c.used ? bottom : c.used;
         }
-        size_t first, last;
+        size_t first;
+        size_t last;
         litryn_layout_unit demand;
         if (status == LITRYN_OK &&
             !litryn_optimizer_note_demand(b, &c, plan[i].logical_start,
@@ -650,9 +658,12 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
             b->text_end.region >= f->region_count ? b->text_end.used : 0;
         /* A split paragraph's lines fill its lanes from its unit's top, where each was recorded;
          * in the virtual suffix they stack in one lane. */
-        unsigned lanes = 0, lane = 0;
-        litryn_layout_unit band = 0, lane_used = 0;
-        size_t paragraph = b->notes_from, paragraph_end = text_lines;
+        unsigned lanes = 0;
+        unsigned lane = 0;
+        litryn_layout_unit band = 0;
+        litryn_layout_unit lane_used = 0;
+        size_t paragraph = b->notes_from;
+        size_t paragraph_end = text_lines;
         for (size_t j = 0; status == LITRYN_OK && j < total; ++j)
         {
             litryn_paragraph_flow_line *line = &ls[text_lines + j].flow;

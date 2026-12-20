@@ -94,11 +94,12 @@ typedef struct litryn_live_native_policy
     /* The session's authored lineage (litryn_visual_admission.lineage); zero keeps no answers. */
     litryn_u64 authored_lineage;
     /* Called once with the laid-out display before a layout-only capture releases it, with each
-     * paragraph's break before it (litryn_text_layout_frames.break_before; none without) and
-     * whether a page that break opens is a `first` page: a `break-before:`'s, not a `\\break`'s
-     * alone (LANGUAGE §7). */
+     * paragraph's inputs, which state its break before it (litryn_paragraph_inputs.break_before;
+     * NULL: none), and whether a page that break opens is a `first` page: a `break-before:`'s,
+     * not a `\\break`'s alone (LANGUAGE §7). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
-                               const unsigned char *breaks, const bool *firsts, size_t break_count);
+                               const litryn_paragraph_inputs *inputs, const bool *firsts,
+                               size_t input_count);
     void *on_layout_user;
     /* Optional, with publishing: the layout's placement check (litryn_text_layout_request.placed).
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
@@ -338,18 +339,18 @@ typedef struct litryn_native_heading
  * litryn_text_svg_role. Lists and items have no line of their own. */
 typedef struct litryn_native_tag
 {
-    unsigned char role, level;
     size_t parent; /* A tag of this story, or SIZE_MAX for its top level. */
     size_t key;
     size_t alt, alt_length;
-    bool has_alt;
     size_t language, language_length;
-    bool boxed;
     size_t line; /* Local display line, for a figure's box. */
     litryn_layout_unit box[4];
     unsigned row_span, column_span; /* A table cell's (litryn_text_svg_tag). */
+    size_t title, title_length;     /* An H's plain text in semantic_bytes, its bookmark's title. */
     bool continues; /* A P going on after a block inside its paragraph (litryn_text_svg_tag). */
-    size_t title, title_length; /* An H's plain text in semantic_bytes, its bookmark's title. */
+    unsigned char role, level;
+    bool has_alt;
+    bool boxed;
     bool logical_key; /* Its key is where its text starts, not an order among its siblings. */
 } litryn_native_tag;
 
@@ -392,7 +393,7 @@ typedef struct litryn_native_table_repeat
 typedef struct litryn_native_placement
 {
     litryn_text_layout_placement composed;
-    litryn_publishing_flow_keep keep;
+    litryn_paragraph_keep keep;
     unsigned char transition;
     bool generated;        /* No authored text mapping: an outline or marker line. */
     size_t source, length; /* First authored bytes this paragraph holds, if any. */
@@ -436,10 +437,10 @@ typedef struct litryn_native_presentation
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */
     litryn_vector stand_ins;
     litryn_vector figures; /* litryn_native_figure in line order. */
-    /* Per input paragraph, as its layout read them: its composer floor
-     * (litryn_text_layout_placement), its keep and its break before (litryn_native_placements_get).
-     */
-    litryn_vector placed_composed, placed_keeps, placed_breaks;
+    /* Per input paragraph, as its layout read it: its composer floor
+     * (litryn_text_layout_placement); its keep and break before are its layout inputs'
+     * (litryn_native_placements_get). */
+    litryn_vector placed_composed;
     /* Its semantic lists' window (native_semantics.c): the records of the paragraphs being read,
      * empty once sealed in semantic_chunks; with no chunks, the
      * story's whole lists. Read them through litryn_native_semantics_lists. */

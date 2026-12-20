@@ -505,11 +505,11 @@ litryn_result litryn_font_catalogue_fallback_of(litryn_allocator allocator,
     {
         for (size_t byte = 0; byte < bytes; ++byte)
         {
-            for (unsigned bit = 0; s.seen[byte] >> bit; ++bit)
+            const unsigned seen = s.seen[byte];
+            for (unsigned bit = 0; seen >> bit; ++bit)
             {
                 const litryn_u32 scalar = (litryn_u32)(byte * 8 + bit);
-                if (!(s.seen[byte] >> bit & 1u) ||
-                    litryn_font_opentype_common(scalar) != (common != 0) ||
+                if (!(seen >> bit & 1u) || litryn_font_opentype_common(scalar) != (common != 0) ||
                     !some_list_lacks(base, lists, scalar))
                 {
                     continue;

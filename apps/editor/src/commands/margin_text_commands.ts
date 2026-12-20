@@ -111,6 +111,8 @@ export function insertMarginText(context: CommandContext, field: MarginField) {
     );
     const p = preview(context);
     if (!p?.marginAt?.(p.publication, page, field)) return refused(say('pages.margin-typed'));
-    // The preview now owns the caret. Document Settings would clear that selection.
+    // The preview now owns the caret, and the page the keyboard. Document Settings would clear
+    // that selection.
+    context.services.usePane('document');
     return { kind: 'ok' } as const;
 }
