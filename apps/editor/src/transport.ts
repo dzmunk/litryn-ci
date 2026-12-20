@@ -64,7 +64,7 @@ type RequestRecord = {
 };
 declare global {
     // eslint-disable-next-line no-var
-    var litrynExchangeObservations: ExchangeObservation[] | undefined;
+    var litrynExchangeObservations: (ExchangeObservation[] & { overflow?: true }) | undefined;
     // eslint-disable-next-line no-var
     var litrynRequestRing: RequestRecord[] | undefined;
 }
@@ -93,7 +93,13 @@ function observe(
     times: { start: number; end: number; serverTiming: string },
 ) {
     const records = globalThis.litrynExchangeObservations;
-    if (!Array.isArray(records) || records.length >= 256) return;
+    if (!Array.isArray(records)) return;
+    // The 80-event typing probe also sees renders and property queries for each edit.
+    // Tell the observer when its last record can no longer identify the final reply.
+    if (records.length >= 1024) {
+        records.overflow = true;
+        return;
+    }
     records.push({
         route,
         ...times,

@@ -20,6 +20,15 @@
             return LITRYN_ERROR_INVALID_ARGUMENT; \
     } while (0)
 
+/* The same page decision for geometry and display capture. With a set, pending holds
+ * page_count cleared flags. sources_exact receives the furthest page the sources need. */
+litryn_result litryn_text_display_exact_pages(const litryn_text_display_request *q,
+                                              const litryn_typesetting_view *shaping,
+                                              const litryn_line_compose_view *c,
+                                              const litryn_glyph_geometry_view *g,
+                                              size_t *exact_pages, size_t *sources_exact,
+                                              bool *pending);
+
 /* The last page box materialized and the trim it was of: a page of the same trim has its box. */
 typedef struct page_box_cache
 {

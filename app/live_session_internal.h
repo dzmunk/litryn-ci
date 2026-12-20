@@ -90,9 +90,9 @@ struct litryn_live_session
     unsigned char trusted_lua[32];
     /* The digest of the Lua reached at lua_revision with the bank at lua_generation. */
     bool lua_known;
+    bool lua_any; /* Any Lua body is reached at all. */
     litryn_u64 lua_revision, lua_generation;
     unsigned char lua[32];
-    bool lua_any; /* Any Lua body is reached at all. */
     /* The same over the whole declarations holding that Lua (signatures, `returns:`, inputs):
      * what the values of Lua-valued calls are a function of, with the libraries a build uses. */
     unsigned char lua_declared[32];
@@ -118,9 +118,12 @@ struct litryn_live_session
      * unstated when an edit splits or joins paragraphs. */
     size_t edit_end;
     litryn_u64 edit_revision;
-    bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
+    bool limited;
+    /* The next visual edit takes what the last one selected (litryn_live_take_selected). */
+    bool taking;
+    bool keep_style, typing_opens;
     size_t refusal_start, refusal_length;
     /* What the last visual key selected instead of taking it (litryn_live_edit_selected): the
      * page's selection over a call standing apart and its source bytes. No length for none.
@@ -128,8 +131,6 @@ struct litryn_live_session
      * [taken_start, taken_end), the call with the spacing between it and the caret's text. */
     litryn_live_edit_target selected;
     size_t selected_start, selected_length, taken_start, taken_end;
-    /* The next visual edit takes what the last one selected (litryn_live_take_selected). */
-    bool taking;
     /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
      * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
      * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
@@ -140,9 +141,8 @@ struct litryn_live_session
     litryn_vector kept_style;
     size_t kept_open, kept_at;
     litryn_u64 kept_revision;
-    bool keep_style, typing_opens;
-    unsigned toggled;
     size_t kept_written[2];
+    unsigned toggled;
     /* The current publication's recorded flow outcome, for explanation queries. */
     unsigned flow_outcome;
     size_t flow_failed;
@@ -164,7 +164,6 @@ struct litryn_live_session
     const char *book_main, *book_own;
     litryn_held_text book_paths;
     litryn_u64 book_revision, book_generation;
-    bool book_valid;
     snapshot good, candidate;
     /* The graph font selection built for this preparation, handed to the compile rather than
      * built again: at the occurrences its speculation tries first when font_counted (its
@@ -176,9 +175,7 @@ struct litryn_live_session
      * the preparing publication's until it is made or fails (stores_end), when staged is set. */
     litryn_vector text_chunks, text_staged;
     litryn_u64 text_chunks_revision, text_staged_revision;
-    bool text_staged_set;
     litryn_live_text_splice text_splice;
-    bool font_counted;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
      * revision it was composed from; 0 when not recorded. */
@@ -236,7 +233,6 @@ struct litryn_live_session
     /* While a transaction that grew the inventory is undecided: the array before it. */
     litryn_raster_image **resources_before;
     size_t capacity_before;
-    bool growing;
 #endif
     litryn_authored_edit_post_selection post;
     /* The page of the repeated text last typed in, whose copy keeps the caret (EDITING "Headers
@@ -258,7 +254,6 @@ struct litryn_live_session
     const litryn_font_opentype *release_base;
     faces_held faces;
     questions_held questions;
-    bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Where the records its publications make take their ids (record_ids.h): one counter for the
      * session, so a record kept by a later publication keeps its id and one made again never
      * takes an id given before. */
@@ -266,6 +261,11 @@ struct litryn_live_session
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
     litryn_u64 font_identities;
+    bool book_valid, text_staged_set, font_counted;
+#if LITRYN_NATIVE_RASTER
+    bool growing;
+#endif
+    bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Resolved flow occurrences of the last sized revision. Every graph query
      * of that revision uses them, so generated rows match the publication. */
     litryn_u64 flow_revision;

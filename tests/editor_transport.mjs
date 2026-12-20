@@ -53,6 +53,34 @@ const snapshot = {
     commandCpuUs: 3,
     flow: { outcome: 'ready', failed: null, passes: 1, unplaced: 0 },
 };
+// A burst includes property queries alongside command and render acknowledgements.
+{
+    const transport = createTransport(
+        { stageTiming: {}, lost: lostConnection },
+        {
+            identity: { writer: 'writer', page: 'page' },
+            now: () => 1,
+            timeout: () => new AbortController().signal,
+            fetch: async () => new Response(JSON.stringify(snapshot)),
+        },
+    );
+    const records = (globalThis.litrynExchangeObservations = []);
+    try {
+        for (let i = 0; i < 80; i++) {
+            for (const route of ['command', 'render', 'publishing-state', 'paragraph-settings'])
+                await transport.post(route, { sequence: String(i + 1) });
+        }
+        assert.equal(records.length, 320);
+        assert.equal(records.at(-4).sequence, '80');
+        assert.equal(records.overflow, undefined);
+        records.length = 1024;
+        await transport.post('render', {});
+        assert.equal(records.overflow, true);
+        assert.equal(records.length, 1024);
+    } finally {
+        delete globalThis.litrynExchangeObservations;
+    }
+}
 for (const state of [snapshot, { ...snapshot, document: '2' }, { ...snapshot, highWater: '0' }]) {
     const calls = [],
         timeouts = [],

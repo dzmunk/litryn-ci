@@ -853,8 +853,10 @@ void litryn_text_source_index_hold(const litryn_text_source_index *);
 void litryn_text_source_index_drop(const litryn_text_source_index *);
 /* Whether the index was made with `allocator`. */
 bool litryn_text_source_index_made_with(const litryn_text_source_index *, litryn_allocator);
-/* A view of the index holding its chunks and suppliers alone, the rest zero: read by
- * litryn_text_source_position and litryn_text_source_position_read_all only. */
+/* The unique paragraph whose main-source marker starts at this byte, or SIZE_MAX.
+ * A page lookup hint only. The publication still has to prove an editable stop. */
+size_t litryn_text_source_marker(const litryn_text_source_index *, size_t at, size_t *visited);
+/* A view of the index for source queries, with only chunks, suppliers and written spans. */
 litryn_text_itemization_view litryn_text_source_index_view(const litryn_text_source_index *);
 /* Whether two itemizations' views hold the same inline objects, their notations and artwork
  * names by value. */

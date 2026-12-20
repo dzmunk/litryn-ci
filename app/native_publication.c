@@ -494,7 +494,8 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
     }
     for (size_t i = 0; i < count; ++i)
     {
-        litryn_content_occurrence a, b;
+        litryn_content_occurrence a;
+        litryn_content_occurrence b;
         if (litryn_content_realization_occurrence(x, i, &a) != LITRYN_OK ||
             litryn_content_realization_occurrence(y, i, &b) != LITRYN_OK ||
             !same_occurrence(&a, &b))
@@ -502,13 +503,15 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
             return false;
         }
     }
-    litryn_text_itemization_view u, v;
+    litryn_text_itemization_view u;
+    litryn_text_itemization_view v;
     if (litryn_text_itemization_get(litryn_content_realization_items(x), &u) != LITRYN_OK ||
         litryn_text_itemization_get(litryn_content_realization_items(y), &v) != LITRYN_OK)
     {
         return false;
     }
-    size_t n = 0, m = 0;
+    size_t n = 0;
+    size_t m = 0;
     const litryn_typography_context *c =
         litryn_typography_store_contexts(litryn_typography_store_of(u.typography), &n);
     const litryn_typography_context *d =
@@ -1019,7 +1022,8 @@ static litryn_result place_fields(const litryn_vector *reads,
         {
             ordinal = ordinal * 10 + (size_t)(*d - '0');
         }
-        size_t logical = SIZE_MAX, at = 0;
+        size_t logical = SIZE_MAX;
+        size_t at = 0;
         for (size_t m = 0; m < items->mapping_count && logical == SIZE_MAX; ++m)
         {
             const litryn_text_mapping mapping = litryn_text_mapping_at(items, &at, m);
@@ -1233,7 +1237,8 @@ static litryn_result place_headings(litryn_native_publication *p,
             continue;
         }
         const litryn_native_heading *headings = owners[story]->headings.data;
-        size_t lo = 0, hi = owners[story]->headings.length;
+        size_t lo = 0;
+        size_t hi = owners[story]->headings.length;
         while (lo < hi)
         {
             const size_t mid = lo + (hi - lo) / 2;
@@ -1356,7 +1361,8 @@ static litryn_result produce(litryn_native_publication *p,
         /* An input every story reads changed: nothing retained can be trusted. Pages or the
          * number of stories alone changed: no story is replayed whole, but each last result stays
          * the one its story's capture takes proven pages and lines from. */
-        litryn_vector shared = {0}, pages = {0};
+        litryn_vector shared = {0};
+        litryn_vector pages = {0};
         TRY(litryn_vector_init(&shared, p->allocator, 1, 1));
         litryn_result r = litryn_vector_init(&pages, p->allocator, 1, 1);
         if (r == LITRYN_OK)
@@ -1406,7 +1412,8 @@ static litryn_result produce(litryn_native_publication *p,
         const size_t declared = graph->stories[i].instance ? graph->stories[i].whole.start
                                                            : graph->stories[i].declaration.start;
         litryn_vector key = {0};
-        size_t entry = SIZE_MAX, alternate = SIZE_MAX;
+        size_t entry = SIZE_MAX;
+        size_t alternate = SIZE_MAX;
         if (eligible)
         {
             TRY(litryn_vector_init(&key, store->allocator, 1, 1));
@@ -1566,6 +1573,9 @@ static litryn_result produce(litryn_native_publication *p,
         if (r == LITRYN_OK)
         {
             r = document_debit(&report->document_remaining, &document, calls);
+        }
+        if (r == LITRYN_OK)
+        {
             report->problems += litryn_document_problem_count(document.result);
             const size_t unknown = litryn_document_unknown_count(document.result);
             r = unknown_add(report, unknown ? litryn_document_unknown(document.result, 0) : NULL,
@@ -1675,6 +1685,9 @@ static litryn_result produce(litryn_native_publication *p,
                 .ids = q->ids,
                 .previous = previous,
                 .records_allocator = made ? store->allocator : p->allocator,
+                /* Chunks belong to the store or the caller even when the story itself cannot
+                 * be retained. Only the whole control needs no index to find pending pages. */
+                .source_records = store || p->stop ? request.text.chunks : (litryn_allocator){0},
                 .authored_lineage = q->authored_lineage,
                 .verify_pages = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY,
                 .exact_pages = p->stop,
@@ -2236,6 +2249,7 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
                 shown.pending || shown.exact_pages < shown.page_count ? shown.exact_pages : 0,
             .exact_set = shown.pending != NULL,
             .exact_pending = shown.pending,
+            .source_records = request.text.chunks,
             .direct_story = true,
             .reuse = reuse,
             .capture_limits = &q->capture,

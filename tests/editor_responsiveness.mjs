@@ -5,8 +5,17 @@ import {
     endpoints,
     queueFields,
     validateSamples,
+    visualSummary,
     nativeReflow,
 } from './editor_responsiveness_observation.mjs';
+// The poll can run later than the usable frame. Only the frame is the caret endpoint.
+const frames = [21, 12, 14].map((usable) => ({
+    start: 5,
+    usableAt: 55,
+    frameEndpoints: { latencyMs: { usable } },
+}));
+assert.deepEqual(visualSummary(frames).caret, { medianMs: 14, p95Ms: 21 });
+assert.throws(() => visualSummary([{ frameEndpoints: { latencyMs: {} } }]), /frame latency/);
 const expected = {
     document: '2',
     revision: '3',

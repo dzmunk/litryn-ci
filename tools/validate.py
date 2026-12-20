@@ -804,6 +804,7 @@ DISPLAY_CONSUMERS = {
     "text_display.c",
     "text_display.h",
     "text_display_internal.h",
+    "text_display_pages.c",
     "text_display_signature.c",
     "text_layout.c",
     "text_frame_setup.c",
@@ -1254,6 +1255,8 @@ def module_check() -> None:
     }
     if dependencies(itemize_header) - {typography_header}:
         raise SystemExit("itemization interface acquired an upward dependency")
+    if dependencies(ROOT / "src/text_source_index.c") != {ROOT / "src/text_flow.h"}:
+        raise SystemExit("source index acquired a dependency outside the text flow")
     if dependencies(ROOT / "src/text_itemize.c") - allowed_itemize:
         raise SystemExit("itemization acquired an editing/host/storage dependency")
     for path in (ROOT / "src").glob("*.c"):
@@ -1291,6 +1294,7 @@ def module_check() -> None:
             "hyphenation_liang.h",
             "hyphenation.c",
             "text_itemize.c",
+            "text_source_index.c",
             "typesetting.c",
             "typesetting_harfbuzz.c",
             "linebreak.c",
@@ -2725,6 +2729,7 @@ def module_check() -> None:
         # one map, read by the arithmetic that placed them.
         "text_display_internal.h": {"text_display.h"},
         "text_display.c": {"text_display_internal.h", "hash_slot.h", "turn_map.h"},
+        "text_display_pages.c": {"text_display_internal.h"},
         "text_display_signature.c": {"text_display_internal.h"},
         "text_decorations.h": {"text_display.h", "text_itemize.h"},
         "text_decorations.c": {"text_decorations.h"},

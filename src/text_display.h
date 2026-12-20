@@ -251,6 +251,9 @@ typedef struct litryn_text_display_request
      * equal the previous display's page references its chunk. It must outlive every display that
      * may reference them. Zero: the capture's allocator, and no chunk is shared. */
     litryn_allocator records;
+    /* Optional additional allocator known to outlive this display. The composition and source
+     * index may be held when made with it, independently of the page chunks. */
+    litryn_allocator source_records;
     /* Check every matched page's records against the composition even when the composition's
      * patch proves them (litryn_line_compose_patch); a difference refuses the capture. */
     bool verify;
@@ -584,8 +587,8 @@ typedef struct litryn_text_display_view
      * litryn_text_display_text). A merged view's holds only its text. */
     const litryn_line_compose_view *composition;
     /* The source index of the itemization that composition was made from, held by the display
-     * (NULL where made with another allocator than the display's chunks): a source position's
-     * logical one is read from it (litryn_text_source_index_view). */
+     * with the composition lines when their allocators outlive the display (records or
+     * source_records). NULL for a copy with only mappings and text. */
     const struct litryn_text_source_index *source_index;
     size_t mapping_count;
     size_t display_length;
@@ -687,6 +690,12 @@ static inline litryn_text_rule litryn_text_display_rule_at(const litryn_text_dis
 
 /* Lines a line block holds (litryn_text_display_view.line_blocks). */
 #define LITRYN_TEXT_DISPLAY_LINE_BLOCK 32u
+
+/* The composition line of a unique empty paragraph marker at the given source byte,
+ * SIZE_MAX when absent. A generated label's stop stands on its last line. */
+size_t litryn_text_display_marker_line(const litryn_text_source_index *index,
+                                       const litryn_line_compose_view *c, size_t at,
+                                       size_t *visited);
 
 /* The page holding line li of a display (li below its line count): the last one starting at or
  * before it that holds it, from the page holding its block's first line, else found by halving. */
@@ -994,12 +1003,16 @@ static inline const unsigned char *litryn_text_display_text(const litryn_text_di
 static inline bool litryn_text_display_text_is(const litryn_text_display_view *d, size_t start,
                                                const unsigned char *bytes, size_t length)
 {
+    if (start > d->display_length || length > d->display_length - start)
+    {
+        return false;
+    }
     while (length)
     {
         size_t n = 0;
         const unsigned char *at = litryn_text_display_text(d, start, &n);
         n = n < length ? n : length;
-        if (memcmp(at, bytes, n))
+        if (!n || !at || !bytes || memcmp(at, bytes, n))
         {
             return false;
         }

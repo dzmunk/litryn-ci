@@ -81,7 +81,8 @@ static litryn_result search_cells(stop_search *q, size_t from, size_t to, size_t
 /* The first composition line whose end reaches logical position `logical`. */
 static size_t line_reaching(const litryn_line_compose_view *c, size_t logical, size_t *walked)
 {
-    size_t lo = 0, hi = c->line_count;
+    size_t lo = 0;
+    size_t hi = c->line_count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -105,7 +106,8 @@ static size_t line_reaching(const litryn_line_compose_view *c, size_t logical, s
 static size_t line_starting(const litryn_line_compose_view *c, size_t logical, size_t from,
                             size_t *walked)
 {
-    size_t lo = 0, hi = c->line_count;
+    size_t lo = 0;
+    size_t hi = c->line_count;
     if (from < c->line_count)
     {
         ++*walked;
@@ -148,10 +150,12 @@ static size_t line_starting(const litryn_line_compose_view *c, size_t logical, s
 static litryn_result line_cells(const litryn_native_edit *index, size_t page, size_t line,
                                 size_t *from, size_t *end, size_t *walked)
 {
-    size_t first = 0, count = 0;
+    size_t first = 0;
+    size_t count = 0;
     litryn_native_edit_page_cells(index, page, &first, &count, walked);
     litryn_native_edit_reader cells = {.index = index};
-    size_t lo = first, hi = first + count;
+    size_t lo = first;
+    size_t hi = first + count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -189,7 +193,8 @@ static bool line_page(const litryn_text_display_view *d, size_t k, size_t *page,
 static litryn_result page_first_source(stop_search *q, size_t page, size_t *at, size_t *walked)
 {
     *at = SIZE_MAX;
-    size_t first = 0, count = 0;
+    size_t first = 0;
+    size_t count = 0;
     litryn_native_edit_page_cells(q->index, page, &first, &count, walked);
     litryn_native_edit_reader cells = {.index = q->index};
     litryn_result r = LITRYN_OK;
@@ -218,7 +223,8 @@ static litryn_result page_first_source(stop_search *q, size_t page, size_t *at, 
 static litryn_result page_holding(stop_search *q, const litryn_text_display_view *d,
                                   size_t position, size_t *from, size_t *to, size_t *walked)
 {
-    size_t lo = *from + 1, hi = *to + 1;
+    size_t lo = *from + 1;
+    size_t hi = *to + 1;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -336,7 +342,8 @@ litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position
         const size_t at = position - (size_t)q.shift;
         /* Its place in the text where a written mapping holds it, else the places before it and
          * after it. */
-        size_t logical = 0, near = 0;
+        size_t logical = 0;
+        size_t near = 0;
         bool held = false, after = false;
         const bool before =
             litryn_text_source_around(&items, at, &logical, &held, &near, &after, walked);
@@ -350,42 +357,49 @@ litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position
         const litryn_line_compose_view *c = d.composition;
         if (!placed)
         {
-            /* A place no written mapping holds (an empty paragraph's, a blank line's, a gap's): its
-             * stop is on the page of the nearest placed position before it or of the one after
-             * it, or, in a story with no text, where the story starts, and is found among that
-             * page's cells. */
+            /* An empty paragraph has its own marker even when every line in the story
+             * shares one logical position. Other structural stops lie between the written
+             * positions on either side. In both cases check the actual cells. */
             size_t pages[2] = {SIZE_MAX, SIZE_MAX};
             size_t lines[2] = {0, 0};
             size_t line = 0;
-            if (before)
+            const size_t marker = litryn_text_display_marker_line(d.source_index, c, at, walked);
+            if (marker != SIZE_MAX && line_page(&d, marker, &pages[0], &line, walked))
             {
-                lines[0] = line_reaching(c, logical, walked);
-                if (!line_page(&d, lines[0], &pages[0], &line, walked))
-                {
-                    pages[0] = SIZE_MAX;
-                }
+                pages[1] = pages[0];
             }
-            if (after)
+            else
             {
-                lines[1] = line_starting(c, near, before ? lines[0] : SIZE_MAX, walked);
-                if (lines[1] == lines[0] && pages[0] != SIZE_MAX)
+                if (before)
                 {
-                    pages[1] = pages[0];
+                    lines[0] = line_reaching(c, logical, walked);
+                    if (!line_page(&d, lines[0], &pages[0], &line, walked))
+                    {
+                        pages[0] = SIZE_MAX;
+                    }
                 }
-                else if (!line_page(&d, lines[1], &pages[1], &line, walked))
+                if (after)
                 {
-                    pages[1] = SIZE_MAX;
+                    lines[1] = line_starting(c, near, before ? lines[0] : SIZE_MAX, walked);
+                    if (lines[1] == lines[0] && pages[0] != SIZE_MAX)
+                    {
+                        pages[1] = pages[0];
+                    }
+                    else if (!line_page(&d, lines[1], &pages[1], &line, walked))
+                    {
+                        pages[1] = SIZE_MAX;
+                    }
                 }
-            }
-            if (!before && pages[1] == SIZE_MAX && d.page_count)
-            {
-                pages[0] = 0;
-            }
-            /* The text after it overset, it stands on a page from the one before it to the last
-             * page, or is overset itself. */
-            if (after && pages[1] == SIZE_MAX && pages[0] != SIZE_MAX)
-            {
-                pages[1] = d.page_count - 1;
+                if (!before && pages[1] == SIZE_MAX && d.page_count)
+                {
+                    pages[0] = 0;
+                }
+                /* The text after it overset, it stands on a page from the one before it to the last
+                 * page, or is overset itself. */
+                if (after && pages[1] == SIZE_MAX && pages[0] != SIZE_MAX)
+                {
+                    pages[1] = d.page_count - 1;
+                }
             }
             /* The pages from the one before it to the one after it, which hold the text's lines in
              * source order: where they are exact, the last whose first stop is at or before it,
@@ -407,7 +421,8 @@ litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position
                     near_pending = near_pending == SIZE_MAX ? page : near_pending;
                     continue;
                 }
-                size_t first = 0, count = 0;
+                size_t first = 0;
+                size_t count = 0;
                 ++*searched;
                 litryn_native_edit_page_cells(q.index, page, &first, &count, walked);
                 r = search_cells(&q, first, first + count, SIZE_MAX, stop, matches, walked);
@@ -424,7 +439,8 @@ litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position
              k < c->line_count && litryn_line_compose_line_at(c, k).logical_start <= logical; ++k)
         {
             ++*walked;
-            size_t page = 0, line = 0;
+            size_t page = 0;
+            size_t line = 0;
             if (!litryn_line_compose_line_at(c, k).logical_length)
             {
                 continue;
@@ -438,7 +454,8 @@ litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position
                 *pending = page;
                 continue;
             }
-            size_t from = 0, end = 0;
+            size_t from = 0;
+            size_t end = 0;
             ++*searched;
             r = line_cells(q.index, page, line, &from, &end, walked);
             r = r == LITRYN_OK ? search_cells(&q, from, end, line, stop, matches, walked) : r;
@@ -541,11 +558,15 @@ static litryn_result round_stop(stop_search *q, size_t page, size_t line, size_t
                                 size_t *out, size_t *walked)
 {
     *out = SIZE_MAX;
-    size_t from = 0, end = 0;
+    size_t from = 0;
+    size_t end = 0;
     litryn_result r = line_cells(q->index, page, line, &from, &end, walked);
     const litryn_authored_edit_affinity preferred =
         up ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
-    size_t best = SIZE_MAX, best_at = 0, first = SIZE_MAX, last = SIZE_MAX;
+    size_t best = SIZE_MAX;
+    size_t best_at = 0;
+    size_t first = SIZE_MAX;
+    size_t last = SIZE_MAX;
     bool best_preferred = false;
     litryn_native_edit_reader cells = {.index = q->index};
     for (size_t i = from * 2; r == LITRYN_OK && i < end * 2; ++i)
@@ -599,7 +620,8 @@ static litryn_result find_in_story(stop_search *q, const litryn_text_display_vie
                                    size_t *searched)
 {
     const litryn_text_itemization_view items = litryn_text_source_index_view(d->source_index);
-    size_t starts = 0, ends = 0;
+    size_t starts = 0;
+    size_t ends = 0;
     bool start_held = false, end_held = false;
     if (!litryn_text_source_before(&items, from - (size_t)q->shift, &starts, &start_held, walked) ||
         !litryn_text_source_before(&items, to - (size_t)q->shift, &ends, &end_held, walked) ||
@@ -610,7 +632,8 @@ static litryn_result find_in_story(stop_search *q, const litryn_text_display_vie
     f->counted = true;
     /* The line its start begins on and the one its end ends on. */
     const litryn_line_compose_view *c = d->composition;
-    size_t pages[2], lines[2];
+    size_t pages[2];
+    size_t lines[2];
     if (!line_page(d, line_starting(c, starts, SIZE_MAX, walked), &pages[0], &lines[0], walked) ||
         !line_page(d, line_reaching(c, ends, walked), &pages[1], &lines[1], walked))
     {
@@ -638,7 +661,8 @@ typedef struct walked_stop
 
 static int walked_order(const void *a, const void *b)
 {
-    const walked_stop *x = a, *y = b;
+    const walked_stop *x = a;
+    const walked_stop *y = b;
     return x->at != y->at ? (x->at > y->at) - (x->at < y->at)
                           : (x->stop > y->stop) - (x->stop < y->stop);
 }
@@ -669,7 +693,8 @@ static litryn_result walk_stops(litryn_live_session *s, const shown_stories *w,
             continue;
         }
         const litryn_native_presentation *owner = &s->good.native;
-        size_t local = i, story = SIZE_MAX;
+        size_t local = i;
+        size_t story = SIZE_MAX;
         if (w->scene)
         {
             litryn_native_scene_ref ref;
@@ -712,7 +737,8 @@ static litryn_result walk_stops(litryn_live_session *s, const shown_stories *w,
  * in a span when it is at most the end of the last span starting at or before it. */
 static int span_order(const void *a, const void *b)
 {
-    const size_t *x = a, *y = b;
+    const size_t *x = a;
+    const size_t *y = b;
     return (x[0] > y[0]) - (x[0] < y[0]);
 }
 
@@ -732,7 +758,8 @@ static void spans_reaching(litryn_vector *spans)
 static bool span_holds(const litryn_vector *spans, size_t at)
 {
     const size_t (*span)[2] = spans->data;
-    size_t lo = 0, hi = spans->length;
+    size_t lo = 0;
+    size_t hi = spans->length;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -755,7 +782,8 @@ static void walked_nearest(const litryn_vector *stops, size_t bound, bool up, si
                            size_t *end, size_t *chosen)
 {
     const walked_stop *x = stops->data;
-    size_t lo = 0, hi = stops->length;
+    size_t lo = 0;
+    size_t hi = stops->length;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -804,10 +832,13 @@ static bool walked_agrees(const litryn_vector *stops, const litryn_vector *spans
         return false;
     }
     const walked_stop *x = stops->data;
-    const size_t ends[2] = {f->anchor, f->focus}, bounds[2] = {from, to};
+    const size_t ends[2] = {f->anchor, f->focus};
+    const size_t bounds[2] = {from, to};
     for (size_t side = 0; side < 2 && f->counted && ends[side] != SIZE_MAX; ++side)
     {
-        size_t first = 0, end = 0, chosen = SIZE_MAX;
+        size_t first = 0;
+        size_t end = 0;
+        size_t chosen = SIZE_MAX;
         walked_nearest(stops, bounds[side], side == 1, &first, &end, &chosen);
         bool found = false;
         for (size_t k = first; chosen != SIZE_MAX && k < end; ++k)
@@ -832,7 +863,9 @@ static void walked_find(const litryn_vector *stops, const litryn_vector *spans, 
                              .anchor = SIZE_MAX,
                              .focus = SIZE_MAX};
     const walked_stop *x = stops->data;
-    size_t first = 0, end = 0, chosen = SIZE_MAX;
+    size_t first = 0;
+    size_t end = 0;
+    size_t chosen = SIZE_MAX;
     walked_nearest(stops, from, false, &first, &end, &chosen);
     f->anchor = f->counted && chosen != SIZE_MAX ? x[chosen].stop : SIZE_MAX;
     walked_nearest(stops, to, true, &first, &end, &chosen);
@@ -854,8 +887,10 @@ litryn_result litryn_live_find(litryn_live_session *s, const size_t *ranges, siz
     }
     *publication = s->good.info.publication;
 #ifdef LITRYN_TEXT_OPTIMIZER
-    size_t walked_records = 0, searched_pages = 0;
-    size_t *walked = &walked_records, *searched = &searched_pages;
+    size_t walked_records = 0;
+    size_t searched_pages = 0;
+    size_t *walked = &walked_records;
+    size_t *searched = &searched_pages;
     shown_stories w;
     litryn_result r = shown_stories_get(s, &w);
     bool indexed = true;
@@ -881,7 +916,8 @@ litryn_result litryn_live_find(litryn_live_session *s, const size_t *ranges, siz
         (!indexed || s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY))
     {
         /* The control, and under verify the oracle: every stop of the publication read. */
-        litryn_vector stops = {0}, spans = {0};
+        litryn_vector stops = {0};
+        litryn_vector spans = {0};
         r = litryn_vector_init(&stops, s->allocator, sizeof(walked_stop), _Alignof(walked_stop));
         r = r == LITRYN_OK
                 ? litryn_vector_init(&spans, s->allocator, 2 * sizeof(size_t), _Alignof(size_t))
@@ -893,7 +929,8 @@ litryn_result litryn_live_find(litryn_live_session *s, const size_t *ranges, siz
         }
         for (size_t k = 0; r == LITRYN_OK && k < count; ++k)
         {
-            const size_t from = ranges[2 * k], to = ranges[2 * k + 1];
+            const size_t from = ranges[2 * k];
+            const size_t to = ranges[2 * k + 1];
             if (!indexed)
             {
                 walked_find(&stops, &spans, from, to, &found[k]);

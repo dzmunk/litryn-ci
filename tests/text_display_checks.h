@@ -104,6 +104,10 @@ static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
           !v.inline_measure && v.line_count == 6 && v.page_count == 3 &&
           v.mapping_count < c->mapping_count && v.display_length == c->display_length &&
           litryn_text_display_text_is(&v, 0, c->display_utf8, v.display_length));
+    CHECK(v.display_length > 0 && litryn_text_display_text_is(&v, v.display_length, NULL, 0) &&
+          !litryn_text_display_text_is(&v, 0, NULL, 1) &&
+          !litryn_text_display_text_is(&v, v.display_length, c->display_utf8, 1) &&
+          !litryn_text_display_text_is(&v, SIZE_MAX, c->display_utf8, 1));
     static const size_t paint_lines[] = {4, 5, 2, 3, 0, 1};
     for (size_t i = 0; i < v.line_count; ++i)
     {
@@ -238,48 +242,13 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
     CHECK(litryn_font_resources_get(resources, 77, 1, &f) == LITRYN_OK && *f.bytes == 7);
     CHECK(litryn_font_resources_get(resources, 78, 1, &f) == LITRYN_ERROR_INVALID_ARGUMENT);
     litryn_text_display_request q = {
-        geometry,
-        resources,
-        77,
-        91,
-        c->line_count ? litryn_line_compose_line_at(c, 0).max_inline_advance : 100,
-        {100000, 100000, 100000, 100000, 100000, 10000000, 100000000},
-        NULL,
-        NULL,
-        0,
-        NULL,
-        NULL,
-        0,
-        0,
-        {NULL, NULL, NULL},
-        {0, 0, 0},
-        NULL,
-        0,
-        NULL,
-        0,
-        NULL,
-        0,
-        NULL,
-        NULL,
-        0,
-        NULL,
-        NULL,
-        {0},
-        false,
-        0,
-        NULL,
-        0,
-        false,
-        0,
-        0,
-        0,
-        0,
-        NULL,
-        NULL,
-        0,
-        false,
-        0,
-        NULL};
+        .geometry = geometry,
+        .resources = resources,
+        .resource_namespace = 77,
+        .publication = 91,
+        .inline_measure =
+            c->line_count ? litryn_line_compose_line_at(c, 0).max_inline_advance : 100,
+        .limits = {100000, 100000, 100000, 100000, 100000, 10000000, 100000000}};
     litryn_text_display *result = NULL;
     CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &result) == LITRYN_OK);
     litryn_text_display_view v;
@@ -608,48 +577,12 @@ static bool detached_display(void)
                                        (litryn_font_resource_limits){1, 1, 10000},
                                        &resources) == LITRYN_OK);
     litryn_text_display *display;
-    litryn_text_display_request q = {glyphs.result,
-                                     resources,
-                                     9,
-                                     10,
-                                     100,
-                                     {100, 100, 100, 100, 100, 10000, 100000},
-                                     NULL,
-                                     NULL,
-                                     0,
-                                     NULL,
-                                     NULL,
-                                     0,
-                                     0,
-                                     {NULL, NULL, NULL},
-                                     {0, 0, 0},
-                                     NULL,
-                                     0,
-                                     NULL,
-                                     0,
-                                     NULL,
-                                     0,
-                                     NULL,
-                                     NULL,
-                                     0,
-                                     NULL,
-                                     NULL,
-                                     {0},
-                                     false,
-                                     0,
-                                     NULL,
-                                     0,
-                                     false,
-                                     0,
-                                     0,
-                                     0,
-                                     0,
-                                     NULL,
-                                     NULL,
-                                     0,
-                                     false,
-                                     0,
-                                     NULL};
+    litryn_text_display_request q = {.geometry = glyphs.result,
+                                     .resources = resources,
+                                     .resource_namespace = 9,
+                                     .publication = 10,
+                                     .inline_measure = 100,
+                                     .limits = {100, 100, 100, 100, 100, 10000, 100000}};
     /* Strike intervals must be sorted, nonempty, nonoverlapping and nonadjacent. */
     const litryn_text_display_strike bad[][2] = {
         {{0, 2}, {1, 2}}, {{0, 2}, {2, 1}}, {{3, 1}, {0, 1}}, {{0, 0}, {4, 1}}};

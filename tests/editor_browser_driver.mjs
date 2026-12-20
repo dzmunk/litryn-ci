@@ -327,7 +327,7 @@ export async function commitChoice(browser, selector) {
 // A key held down `count` presses long, one every `interval` ms, as a keyboard's autorepeat
 // sends it (each press after the first a repeat), then let go: WebDriver BiDi's actions.
 const repeatBidi = (call, context, value, count, interval) => {
-    const code = { Backspace: '\uE003', Delete: '\uE017' }[value] ?? value;
+    const code = { Backspace: '\uE003', Delete: '\uE017', Enter: '\uE007' }[value] ?? value;
     const presses = [];
     for (let i = 0; i < count; i++) {
         if (i) presses.push({ type: 'pause', duration: interval });
@@ -908,7 +908,11 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         // autorepeat does (the presses after the first are repeats), then lets it go.
         const repeat = async (value, count, interval) => {
             if (firefox) return repeatBidi(call, context, value, count, interval);
-            const named = { Backspace: ['\uE003', 8], Delete: ['\uE017', 46] }[value];
+            const named = {
+                Backspace: ['\uE003', 8],
+                Delete: ['\uE017', 46],
+                Enter: ['\uE007', 13],
+            }[value];
             const params = {
                 key: value,
                 code: named ? value : `Key${value.toUpperCase()}`,

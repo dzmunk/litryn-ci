@@ -101,11 +101,14 @@ selection to an exact native location; 14 `reveal_component` maps an inspected c
 generating invocation, never a union of glyph origins or an editing grant. Each end is found in the
 native source-stop capture without allocating, evaluating or rebuilding, by halving: the text's
 held source index names its logical position, its flow's lines the page and line, and that line's
-cells alone its stop (a line of no text holds none); a place no written mapping holds (an empty
-paragraph's, a blank line's, a gap's) is found among the cells of the pages from that of the nearest
-placed position before it to that of the one after it (the last page when that one is overset), or
-a story's first page when it has no text. Every stop is read only by the
-control without plan stores and, beside the route, under verify. It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
+cells alone its stop. For a unique empty paragraph marker the index names the paragraph
+directly, so the lookup checks its page even when every line in the story is blank. Other
+structural positions such as gaps use the pages from the nearest placed position before
+them to the one after them (the last page when that one is overset), or the first page
+when neither is present. A story that ran a script keeps its own index and
+composition lines for this lookup, even when its page records cannot be shared. The whole
+control without plan stores reads every stop, as does verification alongside the lookup.
+A stopped control needs the index too, since pending pages have no stops. It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
 and missing geometry refuse, with no nearest caret. A place on a page left
 [pending](PUBLISHING.md#pending-pages) refuses with `reveal_page` one more than that page, which the
 page then asks for alone (JSON `ask`) before it reveals again. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
@@ -749,7 +752,7 @@ before it to the one nearest its end at or after it, on the lines its ends stand
 inside a ligature highlights the whole cluster. For a match one of whose ends stands on a page left
 pending the reply names that page, and Enter and Shift+Enter, reaching it, ask for that page alone
 and find again; a match in overset text, which no page shows, is selected in Source and the count
-reads "in overset text". The control without plan stores, and verify beside the route, read every
+reads "in overset text". The whole control without plan stores, and verify beside the route, read every
 stop instead: an end is held where a text cell's source span holds it (all of a cell whose source is
 as long as its text, else its edges), its stops the nearest such outside it. Replace writes the
 current match and Replace All every counted one, each one ChangeSet and Undo step, refused when

@@ -482,7 +482,10 @@ try {
                 return s.projection === row.source;
             });
             // A document with nothing to execute composes without an authorization grant.
-            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            if (!(await state()).authorized) {
+                await click(hook('scripts.trust'));
+                await b.wait(async () => (await state()).authorized);
+            }
             await ready();
         }
         const initial = await state();
@@ -506,7 +509,7 @@ try {
         // a command's carried render among them, kept while armed; other POSTs are timed here, and
         // the writer and page identity taken from the first command.
         await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);let requests=[],armed=false;window.measurement={events:[],get requests(){return requests;},set requests(v){requests=v;if(armed)window.litrynExchangeObservations=v;},get armed(){return armed;},set armed(v){armed=v;window.litrynExchangeObservations=v?requests:undefined;}};window.fetch=async(...args)=>{const m=window.measurement,route=String(args[0]),body=args[1]?.body&&['command','render'].includes(route)?JSON.parse(args[1].body):null,start=performance.now();if(body?.writer&&body?.page)m.owner={writer:body.writer,page:body.page};const r=await original(...args);if(!body&&m.armed&&m.secondary&&args[1]?.method==='POST'){if(m.secondary.length<256)m.secondary.push({route,start,end:performance.now(),status:r.status});else m.secondaryDropped=(m.secondaryDropped||0)+1;}return r;};const record=e=>{const m=window.measurement;if(m.armed){if(m.events.length>=(m.maximum||128)*2){m.droppedEvents=(m.droppedEvents||0)+1;return;}const row={type:e.type,trusted:e.isTrusted,at:performance.now(),inputType:e.inputType,data:e.data,key:e.key,target:e.target?.getAttribute?.('aria-label')||e.target?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent};m.events.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}};for(const d of [document,document.querySelector(${jsHook('preview.frame')}).contentDocument])for(const event of ['beforeinput','input','keydown','paste','focusin','focusout','pointerdown','pointermove','pointerup'])d.addEventListener(event,record,true);})()`,
+            `(()=>{const original=window.fetch.bind(window);let requests=[],armed=false;window.measurement={events:[],get requests(){return requests;},set requests(v){requests=v;if(armed)window.litrynExchangeObservations=v;},get armed(){return armed;},set armed(v){armed=v;window.litrynExchangeObservations=v?requests:undefined;if(!v&&requests.overflow)throw Error("Exchange observation bound");}};window.fetch=async(...args)=>{const m=window.measurement,route=String(args[0]),body=args[1]?.body&&['command','render'].includes(route)?JSON.parse(args[1].body):null,start=performance.now();if(body?.writer&&body?.page)m.owner={writer:body.writer,page:body.page};const r=await original(...args);if(!body&&m.armed&&m.secondary&&args[1]?.method==='POST'){if(m.secondary.length<256)m.secondary.push({route,start,end:performance.now(),status:r.status});else m.secondaryDropped=(m.secondaryDropped||0)+1;}return r;};const record=e=>{const m=window.measurement;if(m.armed){if(m.events.length>=(m.maximum||128)*2){m.droppedEvents=(m.droppedEvents||0)+1;return;}const row={type:e.type,trusted:e.isTrusted,at:performance.now(),inputType:e.inputType,data:e.data,key:e.key,target:e.target?.getAttribute?.('aria-label')||e.target?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent};m.events.push(row);queueMicrotask(()=>row.prevented=e.defaultPrevented);}};for(const d of [document,document.querySelector(${jsHook('preview.frame')}).contentDocument])for(const event of ['beforeinput','input','keydown','paste','focusin','focusout','pointerdown','pointermove','pointerup'])d.addEventListener(event,record,true);})()`,
         );
 
         const position = timed('position', async (paragraph, native) => {

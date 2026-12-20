@@ -215,30 +215,30 @@ acknowledged visual characters; the single-frame and mixed paragraph-typography 
 paragraph (`uniform-report`, `long-paragraph`, `tests/fixtures/flow/`) with three samples. No
 retries, no concurrent builds or tests, and every failed cell stays failed; a capacity refusal
 stays a refusal, never an invented timing. Five or fewer samples give no meaningful p95: their p95
-is only the largest sample.
+is only the largest sample. The summary uses the observed usable frame time. Polls check
+the settled result independently. The opt-in exchange log holds up to 1,024 replies per sample,
+including property queries. Overflow fails the sample so a truncated log cannot certify the
+last receipt.
 
-**Its last complete run (commit `02884158`, 2 November 2026) predates the current reader,
-transport and paragraph-local path, so every target it covers stands unmet until it runs again.**
-That run missed caret and preview on every Field Notes lane (best native Chrome, caret 322 to
-349 ms and preview 332 to 342 ms medians) and on the report (753 and 765 ms native Chrome, up to
-1,891 ms Wasm Firefox), and on the long paragraph everywhere. Single-frame met caret on Chrome on
-both routes and preview on all four lanes; paragraph-typography met caret on native Chrome and
-preview on native Chrome and Firefox. Acknowledgement met its target on every Field Notes,
-single-frame and paragraph-typography lane, and missed on the report on every lane (113 to 196 ms)
-and on the long paragraph in Firefox (132 native, 101 Wasm). Reveal met its target only on the
-small controls; Field Notes Reveal was 143 to 240 ms. Drains, one sequence each, ms after the last
-input:
+**All 24 sessions passed at commit `26a364ee8` on 20 December 2026.** The 264 visual edits
+and 264 Source edits met every scheduled endpoint. The table gives the highest session median
+and highest session p95 independently, in milliseconds, across each lane's six sessions. Drains
+are single observations from the first Field Notes session. The [100-page typing
+test](#typing-latency) has separate, tighter targets.
 
-| Route, browser | Burst drain | Rapid Undo drain |
-| --- | ---: | ---: |
-| Native, Chrome | 605 | 517 |
-| Native, Firefox | 470 | 498 |
-| Wasm, Chrome | 1,027 (missed) | 599 |
-| Wasm, Firefox | 759 | 770 |
+| Route, browser | Caret | Acknowledgement | Preview | Reveal | Burst drain | Undo drain |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native, Chrome | 41.5 / 58.8 | 13.8 / 15.7 | 27.3 / 28.5 | 46.4 / 52.5 | 126.4 | 72.8 |
+| Native, Firefox | 44.0 / 53.0 | 15.0 / 15.0 | 27.0 / 31.0 | 19.0 / 28.0 | 127.0 | 36.0 |
+| Wasm, Chrome | 41.5 / 79.1 | 12.2 / 14.2 | 30.8 / 34.4 | 49.1 / 52.6 | 126.5 | 68.5 |
+| Wasm, Firefox | 51.0 / 67.0 | 13.0 / 14.0 | 34.0 / 43.0 | 20.0 / 28.0 | 127.0 | 60.0 |
 
-That run's host was the laptop (i7-9750H, 15 GiB, Fedora Linux, mains, `powersave` governor,
-quiet platform profile, load 2.1 to 5.1), Chrome 156 and Firefox 158, Tinos, a native GCC Release
-worker, sections and plan reuse on, suspend inhibited.
+The second machine ran one session at a time (Ryzen 5 5600X, Linux, `powersave`, one-minute
+load 1.00 to 2.10 at launch, native GCC Release and Wasm, Tinos, headless Chrome 159 and
+Firefox 162 on an isolated display). Two separate schedules remain failed. At `277f5921a`,
+eight Field Notes sessions failed Show on Page and one typography session failed authorization
+(15/24 completed). At `00915593a` the exchange log overflowed in the four bursts (20/24
+completed). Their samples are excluded from the table.
 
 ## Running the measurements
 
@@ -456,14 +456,17 @@ CMYK output profiles are the app's.
 Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
 ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos),
 [measured](#running-the-measurements) on the second machine one lane at a time, commit
-`c56261d8` (6 December 2026), median / nearest-rank p95 in ms. **Every lane misses its target.**
+`26a364ee8` (20 December 2026), same setup as the [frozen schedule](#frozen-schedule).
+Load is the one-minute average at launch. Times are median / nearest-rank p95 in ms from
+the key to the observed usable frame. At ten samples p95 is the slowest sample.
+**Every lane misses both targets.**
 
 | Lane | Target | Caret | Load |
 | --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 61.4 / 121.9 | 3 to 7 |
-| Native, Firefox | 20 / 40 | 87.5 / 106.0 | 3 to 7 |
-| Wasm, Chrome | 25 / 50 | 124.5 / 149.3 | 7 to 3 |
-| Wasm, Firefox (9 keystrokes) | 30 / 60 | 125.0 / 212.0 | 7 to 3 |
+| Native, Chrome | 16 / 33 | 40.6 / 157.9 | 1.31 |
+| Native, Firefox | 20 / 40 | 53.0 / 215.0 | 1.71 |
+| Wasm, Chrome | 25 / 50 | 40.0 / 64.6 | 1.69 |
+| Wasm, Firefox | 30 / 60 | 151.5 / 161.0 | 1.85 |
 
 Of a native keystroke the render round trip (the worker's composition, capture and serialization,
 and the host's reading of its response) is 28 ms in Chrome and 29 in Firefox, 41 and 46 ms on the

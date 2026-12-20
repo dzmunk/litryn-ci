@@ -91,6 +91,10 @@ typedef struct litryn_live_native_policy
      * own allocator ends with its result). Zero: chunks use the capture's allocator and are never
      * shared. Their bytes are not charged to a story result. */
     litryn_allocator records_allocator;
+    /* The allocator of the story's itemization chunks, when known to outlive the display.
+     * Composition lines and the source index made with it can be held even when page records
+     * cannot be shared. */
+    litryn_allocator source_records;
     /* The session's authored lineage (litryn_visual_admission.lineage); zero keeps no answers. */
     litryn_u64 authored_lineage;
     /* Called once with the laid-out display before a layout-only capture releases it, with each

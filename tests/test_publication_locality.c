@@ -9663,7 +9663,9 @@ int main(int argc, char **argv)
     {
         result = stopped_object_read() && exact_pages_are_a_set() &&
                          a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
-                         source_pages_by_reach() && an_asked_page_of_several_stories_is_exact()
+                         source_pages_by_reach() && an_asked_page_of_several_stories_is_exact() &&
+                         a_reveal_at_a_story_end_asks_its_page() &&
+                         a_reveal_of_a_structural_place_finds_its_page()
                      ? 0
                      : 1;
     }
@@ -9733,6 +9735,7 @@ int main(int argc, char **argv)
                     completions_continue_the_stopped_layout() && burst_then_completion(100, 6, 1) &&
                     burst_then_completion(30, 5, 3) && exact_pages_follow_the_edit() &&
                     exact_pages_follow_an_edit_after_a_note() &&
+                    an_asked_page_of_several_stories_is_exact() &&
                     a_reveal_at_a_story_end_asks_its_page() &&
                     a_reveal_of_a_structural_place_finds_its_page() &&
                     find_counts_matches_and_rounds_them_outward() && stopped_object_read() &&

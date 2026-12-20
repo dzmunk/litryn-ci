@@ -25,7 +25,6 @@ struct litryn_text_itemization
      * holds them and the chunks' references, and frees them with its last holder. */
     litryn_vector chunks;    /* litryn_text_chunk_place, paragraph count + 1; chunks referenced. */
     litryn_vector suppliers; /* litryn_text_supplier, each chunk's from its place's first. */
-    litryn_vector spans;     /* litryn_text_source_span once finished, or empty. */
     struct litryn_text_source_index *index;
     litryn_vector objects;    /* litryn_text_object; a paragraph holding one is never kept. */
     litryn_vector math_bytes; /* Maths objects' notations, by offset. */
@@ -197,6 +196,9 @@ litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
 /* The allocator the chunks, their places and suppliers are made with, set while none is made:
  * never one whose state ends with the itemization's owner. */
 litryn_result litryn_text_itemization_lasting(litryn_text_itemization *r, litryn_allocator chunks);
+/* Releases the chunks held by the places, then the vector. */
+void litryn_text_places_release(litryn_vector *places);
+
 /* Finishes an itemization holding all its chunks: orders its chunks' spans
  * (litryn_text_source_span) and makes the places, suppliers and spans its source index's
  * (litryn_text_itemization_source_index). */

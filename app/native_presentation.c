@@ -3088,6 +3088,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                             ? litryn_render_frame_display(policy->previous->frame)
                             : NULL,
             .records = policy->records_allocator,
+            .source_records = policy->source_records,
             .ids = policy->ids,
             .placements =
                 policy->publishing && frame_placements.element_size ? &frame_placements : NULL,

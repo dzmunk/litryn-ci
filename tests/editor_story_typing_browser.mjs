@@ -209,6 +209,22 @@ try {
         await until(inStory('\\blankline\n\nBelow'));
         await undoTo(blank);
 
+        stage = 'holding Enter across pages keeps the caret on the last blank line';
+        await clickPage(0, 2, 1.1);
+        await b.wait(() => preview(".selectionState().story==='text'"));
+        const presses = 75;
+        const preceding = '\\blankline\n\n'.repeat(presses);
+        const emptyLines = inStory(preceding + '\\blankline');
+        await b.repeat('Enter', presses, 32);
+        await until(emptyLines);
+        assert.equal((await state()).cursor, presses);
+        const end = await preview('.selectionState()');
+        assert(end.nativeSelection?.collapsed && end.pages >= 2 && end.focusPage === end.pages - 1);
+        await b.type('Z');
+        await until(inStory(preceding + 'Z'));
+        await b.key('z', ['Control']);
+        await until(emptyLines);
+
         stage = 'Enter on a split empty story keeps its closing brace on its line';
         const split = inStory('\n');
         await open('split.litryn', split);

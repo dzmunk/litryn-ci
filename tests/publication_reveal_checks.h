@@ -100,6 +100,17 @@ static bool a_reveal_of_a_structural_place_finds_its_page(void)
     n += (size_t)snprintf(source + n, CAP - n, "Omega ends it.\n\n\\blankline\n}\n");
     size_t found = 0;
     CHECK(structural_reveals(n, &found));
+    /* No written mappings at all. The requested marker can be many pending pages
+     * beyond the first, with every blank paragraph at logical offset zero. */
+    n = (size_t)snprintf(source, CAP,
+                         "\\document(width: 6in, height: 3in, margin: 0.5in, font-size: "
+                         "14pt, hyphenate: false)\n\\paginate(story){");
+    for (size_t i = 0; i < 45; ++i)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "\\blankline\n\n");
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    CHECK(structural_reveals(n, &found));
     /* A story through three frames whose blank lines, after a paragraph on the first page, fill the
      * rest and run on overset, with the text after them. */
     n = (size_t)snprintf(source, CAP,
@@ -166,6 +177,110 @@ static bool find_in(session *t, const unsigned char *ranges, size_t count, find_
     return true;
 }
 
+static void find_range(unsigned char range[16], size_t from, size_t to)
+{
+    for (size_t i = 0; i < 8; ++i)
+    {
+        range[i] = (unsigned char)((litryn_u64)from >> (56 - 8 * i));
+        range[8 + i] = (unsigned char)((litryn_u64)to >> (56 - 8 * i));
+    }
+}
+
+/* A page a request asks for in a publication of several stories set in frames is exact (PUBLISHING
+ * "Pending pages"): such a publication holds no set, so each story stops past the asked page and
+ * every page before it is exact too; with none asked, the pages past the viewport stay pending. */
+static bool requested_story_page(litryn_publication_reuse mode)
+{
+    static const char stories[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\document(style:basic)\n"
+        "\\command(label){ return doc.text(\"Header\") }\n"
+        "\\story(a,through:[a-box]){First story's words.}\n"
+        "\\story(b,through:[b-box]){Second story's words. \\label}\n"
+        "\\story(c,through:[c-box]){Third story's words.}\n"
+        "\\story(d,through:[d-box]){Fourth story's words.}\n"
+        "\\page(one,width:6in,height:3in){\\frame(a-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(two,width:6in,height:3in){\\frame(b-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(three,width:6in,height:3in){\\frame(c-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n"
+        "\\page(four,width:6in,height:3in){\\frame(d-box,x:0.5in,y:0.5in,width:5in,height:1in)}\n";
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = mode != LITRYN_PUBLICATION_REUSE_OFF;
+    t.native.publication_reuse = (int)mode;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.native.update_sections = true;
+    t.native.queries_elsewhere = t.native.glyph_runs = true;
+    t.native.exact_set = true;
+    t.native.exact_pages = 1;
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  stories, sizeof(stories) - 1, NULL, 0, NULL,
+                                                  &t.s) == LITRYN_OK);
+    CHECK(session_trust(t.s, ++t.sequence));
+    unsigned char states[4];
+    for (size_t asked = 0; asked < 2; ++asked)
+    {
+        t.native.asked_from = asked ? 3 : 0;
+        t.native.asked_end = asked ? 4 : 0;
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        litryn_live_snapshot snap;
+        litryn_vector whole = {0};
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+              snapshot_whole(&snap, &whole));
+        CHECK(sections_pages(&whole) == 4 && page_states(&whole, 4, states));
+        litryn_vector_destroy(&whole);
+        for (size_t p = 0; p < 4; ++p)
+        {
+            CHECK(!(states[p] & 1) == (!asked && p > 0));
+        }
+        /* The second story executed a command. Its display and its source records have
+         * different owners. Both its own written text and the following story must remain
+         * locatable before their pages are painted. */
+        const char *words[] = {"Second", "Fourth"};
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const size_t from = offset_of(t.s, words[i]);
+            const size_t to = from + strlen(words[i]);
+            CHECK(from < to && to < sizeof(stories));
+            const litryn_editor_command at = {
+                .revision = t.report.revision, .from = from, .to = to};
+            litryn_editor_receipt receipt = {0};
+            const litryn_result r = litryn_editor_session_reveal(t.s, &at, &receipt);
+            const size_t page = i ? 3 : 1;
+            if (!asked)
+            {
+                CHECK(r == LITRYN_ERROR_INVALID_ARGUMENT && !receipt.has_selection &&
+                      !receipt.reveal.epoch && receipt.reveal_page == page + 1);
+            }
+            else
+            {
+                CHECK(r == LITRYN_OK && receipt.has_selection && !receipt.reveal_page &&
+                      receipt.selection_from == from && receipt.selection_to == to);
+            }
+            unsigned char range[16];
+            find_range(range, from, to);
+            find_answer match;
+            CHECK(find_in(&t, range, 1, &match) && match.counted);
+            CHECK(asked ? match.page == -1 && match.anchor >= 0 && match.focus >= 0
+                        : match.page == (long long)page && match.anchor == -1 && match.focus == -1);
+        }
+    }
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    return true;
+}
+
+static bool an_asked_page_of_several_stories_is_exact(void)
+{
+    CHECK(requested_story_page(LITRYN_PUBLICATION_REUSE_ON) &&
+          requested_story_page(LITRYN_PUBLICATION_REUSE_VERIFY) &&
+          requested_story_page(LITRYN_PUBLICATION_REUSE_OFF));
+    puts("PASS a page asked for in a publication of several stories is exact");
+    return true;
+}
+
 /* Find (EDITOR_APP "Find"): each match of the source text whose ends the text holds is counted,
  * the same whether every page is exact or pages are left pending and the same as the control
  * reading every stop (no source index) counts; its highlight's ends are its ends rounded outward to
@@ -220,11 +335,7 @@ static bool find_counts_matches_and_rounds_them_outward(void)
                 from -= trailing && b < at;
                 to -= trailing;
             }
-            for (size_t i = 0; i < 8; ++i)
-            {
-                ranges[count * 16 + i] = (unsigned char)((litryn_u64)from >> (56 - 8 * i));
-                ranges[count * 16 + 8 + i] = (unsigned char)((litryn_u64)to >> (56 - 8 * i));
-            }
+            find_range(ranges + count * 16, from, to);
             ++count;
             at += length;
         }

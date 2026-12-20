@@ -346,6 +346,9 @@ typedef struct litryn_text_layout_request
     /* Allocates the display's page chunks, which the next display may share: it must outlive
      * every display referencing them. Zero: the layout's allocator, and nothing is shared. */
     litryn_allocator records;
+    /* Optional additional allocator known to outlive this display. The composition and source
+     * index may be held when made with it, independently of the page chunks. */
+    litryn_allocator source_records;
     /* Optional: the display captures pages [0, exact_pages) and leaves every later one pending
      * (litryn_text_display_request.exact_pages); composition and placement are whole. Zero:
      * every page. */

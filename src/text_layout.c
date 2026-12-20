@@ -1624,6 +1624,7 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     dq.gradient_count = litryn_typography_gradient_count(items.typography);
     dq.stops = litryn_typography_stop_lists(items.typography);
     dq.records = q->records;
+    dq.source_records = q->source_records;
     dq.verify = q->verify_reuse;
     dq.exact_pages = q->exact_pages;
     dq.exact_set = q->exact_set;
@@ -3900,6 +3901,7 @@ shaping:
     }
     /* Geometry asks the signer about reuse before display capture. */
     dq = (litryn_text_display_request){
+        .source_records = q->source_records,
         .verify = q->verify_reuse,
         .ids = q->ids,
         .resources = q->resources,

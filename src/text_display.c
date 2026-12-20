@@ -70,118 +70,6 @@ struct litryn_text_display
     unsigned char *own_text;
 };
 
-size_t litryn_text_display_find_page(const litryn_text_display_view *d, size_t li)
-{
-    size_t lo = 0;
-    if (d->line_blocks)
-    {
-        lo = d->line_blocks[li / LITRYN_TEXT_DISPLAY_LINE_BLOCK];
-        while (lo + 1 < d->page_count && d->page_store[lo + 1].first_line <= li)
-        {
-            ++lo;
-        }
-    }
-    else
-    {
-        size_t hi = d->page_count;
-        while (hi - lo > 1)
-        {
-            const size_t mid = lo + (hi - lo) / 2;
-            if (d->page_store[mid].first_line <= li)
-            {
-                lo = mid;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-    }
-    while (lo && li - d->page_store[lo].first_line >= d->page_store[lo].line_count)
-    {
-        --lo;
-    }
-    return lo;
-}
-
-/* Whether page p's runs hold composition line k of `flow`, and on which of its lines. */
-static bool run_holds(const litryn_text_display_view *d, size_t p, unsigned flow, size_t k,
-                      size_t *line)
-{
-    const litryn_text_display_page_lines *e = &d->page_lines[p];
-    for (size_t i = 0; e->chunk && i < e->chunk->flow_count; ++i)
-    {
-        const litryn_page_flow_view *v = &e->chunk->flows[i];
-        const size_t first = e->composition_line + v->first;
-        if (v->flow == flow && k >= first && k - first < v->count)
-        {
-            *line = e->first_line + v->line + (k - first);
-            return true;
-        }
-    }
-    return false;
-}
-
-bool litryn_text_display_composition_page(const litryn_text_display_view *d, unsigned flow,
-                                          size_t k, size_t *page, size_t *line, size_t *visited)
-{
-    if (flow >= LITRYN_PAGE_FLOWS || !d->page_count || !d->page_lines)
-    {
-        return false;
-    }
-    size_t read = 0;
-    bool found = false;
-    if (d->flows_unordered)
-    {
-        for (size_t p = 0; p < d->page_count && !found; ++p)
-        {
-            ++read;
-            found = run_holds(d, p, flow, k, line);
-            *page = p;
-        }
-    }
-    else
-    {
-        /* The last page whose flow stands at or before k at its start. */
-        size_t lo = 0, hi = d->page_count;
-        while (hi - lo > 1)
-        {
-            const size_t mid = lo + (hi - lo) / 2;
-            ++read;
-            if (d->page_lines[mid].flow_at[flow] <= k)
-            {
-                lo = mid;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        ++read;
-        *page = lo;
-        found = run_holds(d, lo, flow, k, line);
-    }
-    if (visited)
-    {
-        *visited += read;
-    }
-    return found;
-}
-
-void litryn_text_display_reader_seek(litryn_text_display_reader *r, size_t li)
-{
-    const litryn_text_display_view *d = r->view;
-    size_t p = r->entry ? r->page + 1 : d->page_count;
-    if (p >= d->page_count || li - d->page_store[p].first_line >= d->page_store[p].line_count)
-    {
-        p = litryn_text_display_line_page(d, li);
-    }
-    r->page = p;
-    r->entry = &d->page_lines[p];
-    r->first = d->page_store[p].first_line;
-    r->count = d->page_store[p].line_count;
-}
-
 bool litryn_text_display_lines_ascending(const litryn_text_display_page_records *r)
 {
     return r && r->chunk && r->chunk->ascending;
@@ -529,7 +417,10 @@ static bool fixed_product(int64_t x, int64_t y, int64_t *out)
 {
     const litryn_u64 a = x < 0 ? -(litryn_u64)x : (litryn_u64)x;
     const litryn_u64 b = y < 0 ? -(litryn_u64)y : (litryn_u64)y;
-    const litryn_u64 al = a & 0xFFFFFFFFu, ah = a >> 32, bl = b & 0xFFFFFFFFu, bh = b >> 32;
+    const litryn_u64 al = a & 0xFFFFFFFFu;
+    const litryn_u64 ah = a >> 32;
+    const litryn_u64 bl = b & 0xFFFFFFFFu;
+    const litryn_u64 bh = b >> 32;
     /* a b = ah bh 2^64 + (ah bl + al bh) 2^32 + al bl; over 2^32, its half rounding up. */
     const litryn_u64 parts[] = {ah * bl, al * bh, (al * bl) >> 32,
                                 ((al * bl) & 0xFFFFFFFFu) >= UINT64_C(0x80000000)};
@@ -573,7 +464,10 @@ bool litryn_text_draw_style_matrix(const litryn_text_draw_style *s, int64_t out[
         return true;
     }
     /* The turn M times the lean's (1, 0) and (c, d): (a, b), then (a c + c' d, b c + d' d). */
-    int64_t ac, cd, bc, dd;
+    int64_t ac;
+    int64_t cd;
+    int64_t bc;
+    int64_t dd;
     if (!fixed_product(s->axes[0], s->lean[0], &ac) ||
         !fixed_product(s->axes[2], s->lean[1], &cd) ||
         !fixed_product(s->axes[1], s->lean[0], &bc) ||
@@ -872,7 +766,8 @@ static bool line_chunks_equal(const litryn_text_display_line_chunk *a,
     }
     for (size_t i = 0; i < a->flow_count; ++i)
     {
-        const litryn_page_flow_view *x = &a->flows[i], *y = &b->flows[i];
+        const litryn_page_flow_view *x = &a->flows[i];
+        const litryn_page_flow_view *y = &b->flows[i];
         if (x->first != y->first || x->count != y->count || x->line != y->line ||
             x->logical_start != y->logical_start || x->logical_length != y->logical_length ||
             x->flow != y->flow)
@@ -1188,7 +1083,8 @@ static litryn_result lines_found_by_composition(const litryn_text_display *r)
         const unsigned flow = r->note_paragraph && paragraph >= r->note_paragraph
                                   ? LITRYN_PAGE_FLOW_NOTES
                                   : LITRYN_PAGE_FLOW_TEXT;
-        size_t page = 0, line = 0;
+        size_t page = 0;
+        size_t line = 0;
         REQUIRE(
             litryn_text_display_composition_page(
                 d, flow, litryn_text_display_line_composition_line(d, li), &page, &line, NULL) &&
@@ -1512,8 +1408,8 @@ static litryn_result put_piece(const litryn_text_display *r, litryn_text_rule *r
     const size_t n = litryn_glyph_geometry_line_at(g, bent->line).cluster_count;
     REQUIRE(n);
     /* Left to right: a right-to-left line's clusters stand in descending order. */
-    const litryn_glyph_geometry_cluster *head = &bent->clusters[0].geometry,
-                                        *tail = &bent->clusters[n - 1].geometry;
+    const litryn_glyph_geometry_cluster *head = &bent->clusters[0].geometry;
+    const litryn_glyph_geometry_cluster *tail = &bent->clusters[n - 1].geometry;
     const bool descending =
         (head->inline_start < head->inline_end ? head->inline_start : head->inline_end) >
         (tail->inline_start < tail->inline_end ? tail->inline_start : tail->inline_end);
@@ -1526,12 +1422,12 @@ static litryn_result put_piece(const litryn_text_display *r, litryn_text_rule *r
         {
             continue;
         }
-        const litryn_layout_unit low = k->inline_start < k->inline_end ? k->inline_start
-                                                                       : k->inline_end,
-                                 high = k->inline_start < k->inline_end ? k->inline_end
-                                                                        : k->inline_start;
-        const litryn_layout_unit from = low > piece->inline_start ? low : piece->inline_start,
-                                 to = high < piece->inline_end ? high : piece->inline_end;
+        const litryn_layout_unit low =
+            k->inline_start < k->inline_end ? k->inline_start : k->inline_end;
+        const litryn_layout_unit high =
+            k->inline_start < k->inline_end ? k->inline_end : k->inline_start;
+        const litryn_layout_unit from = low > piece->inline_start ? low : piece->inline_start;
+        const litryn_layout_unit to = high < piece->inline_end ? high : piece->inline_end;
         if (from >= to)
         {
             continue;
@@ -1660,7 +1556,10 @@ static litryn_result math_rule(const litryn_text_display *r, const litryn_line_c
     const litryn_u32 grid = run->units_per_em * (litryn_u32)LITRYN_MATH_GRID;
     litryn_layout_unit size;
     TRY(litryn_layout_from_length(run->key.size, &size));
-    litryn_layout_unit left, right, bottom, top;
+    litryn_layout_unit left;
+    litryn_layout_unit right;
+    litryn_layout_unit bottom;
+    litryn_layout_unit top;
     TRY(litryn_layout_scale_design(at->x_offset, size, grid, &left));
     TRY(litryn_layout_scale_design((int64_t)at->x_offset + extent->x_offset, size, grid, &right));
     TRY(litryn_layout_scale_design(at->y_offset, size, grid, &bottom));
@@ -1712,7 +1611,8 @@ static litryn_result rule_turn(const litryn_glyph_geometry_view *g, size_t line,
     const litryn_glyph_turn t_at = litryn_glyph_geometry_turn_at(g, line, l->first_glyph);
     const litryn_glyph_turn *t = &t_at;
     const int64_t one = INT64_C(1) << 32;
-    const int64_t a = t->axes[0], b = t->axes[1];
+    const int64_t a = t->axes[0];
+    const int64_t b = t->axes[1];
     REQUIRE(t->axes[3] == a && t->axes[2] == -b && ((a == 0) != (b == 0)) &&
             (a == one || a == -one || b == one || b == -one));
     memcpy(out->axes, t->axes, sizeof(out->axes));
@@ -1736,7 +1636,9 @@ static bool line_bent(const litryn_glyph_geometry_view *g, size_t line)
     }
     const litryn_glyph_turn a_at = litryn_glyph_geometry_turn_at(g, line, l->first_glyph);
     const litryn_glyph_turn *a = &a_at;
-    const int64_t one = INT64_C(1) << 32, x = a->axes[0], y = a->axes[1];
+    const int64_t one = INT64_C(1) << 32;
+    const int64_t x = a->axes[0];
+    const int64_t y = a->axes[1];
     if (!(a->axes[3] == x && a->axes[2] == -y && (x == 0) != (y == 0) &&
           (x == one || x == -one || y == one || y == -one)))
     {
@@ -2267,11 +2169,7 @@ static litryn_result match_built(litryn_text_display *r, const litryn_text_displ
                 continue;
             }
             const bool same = !k && same_run_line(r, g, o, li, pl);
-            if (same && !verify)
-            {
-                found = pl;
-            }
-            else if (line_as_taken(r, g, c, o, li, pl))
+            if ((same && !verify) || line_as_taken(r, g, c, o, li, pl))
             {
                 found = pl;
             }
@@ -3378,24 +3276,22 @@ static litryn_result make_chunk(litryn_text_display *r, run_scratch *s, litryn_u
                                      .key_length = key_length,
                                      .after = after};
     unsigned char *at = (unsigned char *)c + head;
-#define PLACE(field, T, n, src, size) \
+#define PLACE(field, src, size) \
     if (size) \
     { \
-        T *placed = (T *)(void *)at; \
-        memcpy(placed, src, size); \
-        c->field = placed; \
+        memcpy(at, src, size); \
+        c->field = (void *)at; \
     } \
     at += size
-    PLACE(lines, litryn_text_display_run_line, s->line_count, s->lines, line_bytes);
-    PLACE(styles, litryn_text_draw_style, s->style_count, s->styles, style_bytes);
-    PLACE(uses, litryn_u64, use_count, r->uses, use_bytes);
-    PLACE(colors, litryn_text_display_color, s->color_count, s->colors, color_bytes);
-    PLACE(strokes, litryn_text_display_line, s->stroke_count, s->strokes, stroke_bytes);
+    PLACE(lines, s->lines, line_bytes);
+    PLACE(styles, s->styles, style_bytes);
+    PLACE(uses, r->uses, use_bytes);
+    PLACE(colors, s->colors, color_bytes);
+    PLACE(strokes, s->strokes, stroke_bytes);
     packer_keep(&k, c, at, &r->view);
     at += table_bytes;
-    PLACE(clusters, litryn_text_display_packed_cluster, s->cluster_count, r->pack_clusters,
-          cluster_bytes);
-    PLACE(draws, litryn_text_display_packed_draw, s->draw_count, r->pack_draws, draw_bytes);
+    PLACE(clusters, r->pack_clusters, cluster_bytes);
+    PLACE(draws, r->pack_draws, draw_bytes);
 #undef PLACE
     *bases = m;
     *out = c;
@@ -4177,258 +4073,6 @@ static litryn_result build_pages(litryn_text_display *r, const litryn_text_displ
     return s;
 }
 
-/* Whether line `line` holds logical position `position` (its end included). */
-static bool holds(const litryn_glyph_geometry_line *line, size_t position)
-{
-    return line->logical_start <= position &&
-           position - line->logical_start <= line->logical_length;
-}
-
-/* The furthest page holding a line at `position`, plus one (0: none), and the first such line on
- * it; with `mark`, each such line's page marked. The composition's lines are in logical order:
- * those holding it are found by binary search, and each names the line placed from it
- * (litryn_glyph_geometry_view.composed_lines). */
-static void lines_at(const litryn_line_compose_view *c, const litryn_glyph_geometry_view *g,
-                     size_t position, size_t *here, size_t *at, bool *mark, size_t *held)
-{
-    size_t lo = 0;
-    size_t hi = c->line_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        const litryn_line_compose_line m_at = litryn_line_compose_line_at(c, mid);
-        const litryn_line_compose_line *m = &m_at;
-        if (m->logical_start + m->logical_length < position)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    *here = *at = *held = 0;
-    for (size_t k = lo;
-         k < c->line_count && litryn_line_compose_line_at(c, k).logical_start <= position; ++k)
-    {
-        const size_t l = litryn_glyph_geometry_composed_line(g, k);
-        if (l == SIZE_MAX)
-        {
-            continue;
-        }
-        const litryn_glyph_geometry_line line_at = litryn_glyph_geometry_line_at(g, l);
-        const litryn_glyph_geometry_line *line = &line_at;
-        if (!holds(line, position))
-        {
-            continue;
-        }
-        ++*held;
-        if (mark)
-        {
-            mark[line->page] = true;
-        }
-        /* The first line on the furthest page, in the order lines are placed. */
-        if (line->page + 1 > *here || (line->page + 1 == *here && l < *at))
-        {
-            *here = line->page + 1;
-            *at = l;
-        }
-    }
-}
-
-/* lines_at's answer read cold, from every line, which a verifying capture compares with it. */
-static litryn_result lines_at_checked(const litryn_line_compose_view *c,
-                                      const litryn_glyph_geometry_view *g, size_t position,
-                                      size_t here, size_t at, size_t held)
-{
-    size_t cold_here = 0;
-    size_t cold_at = 0;
-    size_t cold_held = 0;
-    for (size_t l = 0; l < g->line_count; ++l)
-    {
-        const litryn_glyph_geometry_line line_at = litryn_glyph_geometry_line_at(g, l);
-        const litryn_glyph_geometry_line *line = &line_at;
-        if (!holds(line, position))
-        {
-            continue;
-        }
-        ++cold_held;
-        REQUIRE(line->composition_line < c->line_count &&
-                litryn_glyph_geometry_composed_line(g, line->composition_line) == l);
-        if (line->page >= cold_here)
-        {
-            cold_here = line->page + 1;
-            cold_at = l;
-        }
-    }
-    REQUIRE(cold_here == here && cold_held == held && (!here || cold_at == at));
-    return LITRYN_OK;
-}
-
-/* Pages through the furthest one holding a line at each exact source's logical position
- * (litryn_text_display_request.exact_sources, litryn_text_source_position). With `mark` (page_count
- * flags), the page of each line holding a source is marked (a paragraph's end is also where the
- * next one starts, on the next page perhaps), and where it stands on a page's last line the page
- * after it, which the next key there may reach. */
-static litryn_result exact_through_sources(const litryn_text_display_request *q,
-                                           const litryn_typesetting_view *shaping,
-                                           const litryn_line_compose_view *c,
-                                           const litryn_glyph_geometry_view *g, size_t *furthest,
-                                           bool *mark)
-{
-    *furthest = 0;
-    if (!q->exact_source_count || !q->exact_pages || (q->exact_pages >= g->page_count && !mark))
-    {
-        return LITRYN_OK;
-    }
-    REQUIRE(q->exact_sources && c->line_count == g->composed_line_count &&
-            (!c->line_count || g->composed_lines));
-    litryn_text_itemization_view items;
-    TRY(litryn_text_itemization_get(shaping->itemization, &items));
-    for (size_t t = 0; t < q->exact_source_count; ++t)
-    {
-        size_t position = 0;
-        const bool found =
-            litryn_text_source_position(&items, q->exact_sources[t], &position, NULL);
-        size_t here = 0;
-        size_t at = 0;
-        if (found)
-        {
-            size_t held = 0;
-            lines_at(c, g, position, &here, &at, mark, &held);
-            if (q->verify)
-            {
-                TRY(lines_at_checked(c, g, position, here, at, held));
-            }
-        }
-        *furthest = here > *furthest ? here : *furthest;
-        if (mark && here)
-        {
-            const litryn_glyph_geometry_page *page = &g->pages[here - 1];
-            if (here < g->page_count && at + 1 == page->first_line + page->line_count)
-            {
-                mark[here] = true;
-            }
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* Whether page p is taken whole from an exact page of the last display: its records are
- * referenced, not built, so it is exact at no cost. */
-static bool taken(const litryn_glyph_geometry_view *g, const litryn_text_display_view *last,
-                  size_t p)
-{
-    return last && g->reused && g->reused[p] != SIZE_MAX &&
-           litryn_text_display_page_exact(last, g->reused[p]);
-}
-
-/* Whether, after page `from`, a page holding lines is taken whole after the last page not taken:
- * the edit has come back in step before the text's end. */
-static bool in_step(const litryn_glyph_geometry_view *g, const litryn_text_display_view *last,
-                    size_t from)
-{
-    size_t changed = g->page_count;
-    while (changed > from && taken(g, last, changed - 1))
-    {
-        --changed;
-    }
-    for (size_t p = changed; p < g->page_count; ++p)
-    {
-        if (g->pages[p].line_count)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The stop moved past each page taken whole, so an edit that leaves the later pages as they stood
- * leaves none pending (PUBLISHING "Pending pages"). When a page holding lines is taken whole after
- * the last page the edit changed, the edit has come back in step before the text's end: every page
- * is exact at the cost of the changed ones alone, as a whole capture would build them, and none is
- * left for a completion to build again. */
-static size_t past_taken(const litryn_glyph_geometry_view *g, const litryn_text_display_view *last,
-                         size_t exact)
-{
-    while (exact < g->page_count && taken(g, last, exact))
-    {
-        ++exact;
-    }
-    return in_step(g, last, exact) ? g->page_count : exact;
-}
-
-/* The pages a capture of q over g makes exact, and how far its exact sources reach (PUBLISHING
- * "Pending pages"). A prefix: the pages asked for, moved past each page taken whole, then to the
- * exact sources' furthest page, moved past each page taken whole again. A set (exact_set, which
- * `pending` (page_count flags, all clear) is given for): the window, the prefix and the pages
- * asked for, each source's page and the one after it, each page taken whole and each page the
- * geometry has built already (a continued capture's), through the last of which *exact_pages runs,
- * marking the others before it pending. */
-static litryn_result stop_at(const litryn_text_display_request *q,
-                             const litryn_typesetting_view *shaping,
-                             const litryn_line_compose_view *c, const litryn_glyph_geometry_view *g,
-                             size_t *exact_pages, size_t *sources_exact, bool *pending)
-{
-    size_t exact =
-        q->exact_pages && q->exact_pages < g->page_count ? q->exact_pages : g->page_count;
-    const litryn_text_display_view *last = q->previous ? &q->previous->view : NULL;
-    *sources_exact = 0;
-    if (pending && q->exact_set && q->exact_pending && q->exact_pages)
-    {
-        memcpy(pending, q->exact_pending, exact * sizeof(bool));
-        *exact_pages = exact;
-        return LITRYN_OK;
-    }
-    if (pending && q->exact_set && q->exact_pages)
-    {
-        /* Marked exact first, then turned into the pending ones. */
-        const size_t from = q->exact_from < exact ? q->exact_from : exact;
-        for (size_t p = 0; p < g->page_count && (p < exact || p < q->exact_prefix); ++p)
-        {
-            pending[p] = p >= from || p < q->exact_prefix;
-        }
-        for (size_t p = q->asked_from; p < q->asked_end && p < g->page_count; ++p)
-        {
-            pending[p] = true;
-        }
-        /* Every page, when the edit has come back in step (past_taken). */
-        const bool every = in_step(g, last, 0);
-        bool whole = true;
-        for (size_t p = 0; p < g->page_count; ++p)
-        {
-            pending[p] =
-                every || pending[p] || taken(g, last, p) || litryn_glyph_geometry_built(g, p);
-            whole = whole && pending[p];
-        }
-        /* The sources are found while a page would be pending, or for a later text's stop. */
-        if (!whole || q->sources_read_later)
-        {
-            TRY(exact_through_sources(q, shaping, c, g, sources_exact, pending));
-        }
-        size_t bound = 0;
-        for (size_t p = 0; p < g->page_count; ++p)
-        {
-            bound = pending[p] ? p + 1 : bound;
-            pending[p] = !pending[p];
-        }
-        for (size_t p = bound; p < g->page_count; ++p)
-        {
-            pending[p] = false;
-        }
-        *exact_pages = bound;
-        return LITRYN_OK;
-    }
-    exact = past_taken(g, last, exact);
-    /* The sources are found while a page would be pending, or for a later text's stop. */
-    if (exact < g->page_count || q->sources_read_later)
-    {
-        TRY(exact_through_sources(q, shaping, c, g, sources_exact, NULL));
-    }
-    *exact_pages = *sources_exact > exact ? past_taken(g, last, *sources_exact) : exact;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_view *g,
                                        size_t *pages, bool *pending)
 {
@@ -4447,26 +4091,21 @@ litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_v
     TRY(litryn_linebreak_get(c.linebreak, &breaks));
     TRY(litryn_typesetting_get(breaks.typesetting, &shaping));
     size_t sources_exact = 0;
-    return stop_at(q, &shaping, &c, g, pages, &sources_exact, pending);
+    return litryn_text_display_exact_pages(q, &shaping, &c, g, pages, &sources_exact, pending);
 }
 
-/* The source index of the itemization the composition was made from, read while that lives (the
- * display is made from it) and held where it is kept where the display's chunks are
- * (litryn_text_display_view.source_index): what a source position's logical one is read from,
- * the publication's own whatever stores and realizations have made since. */
-static litryn_result hold_source_index(litryn_text_display *r, const litryn_line_compose_view *c)
+/* Keep the exact composition's source index. The display's page chunks and the index may
+ * have different lifetimes, for example when a story ran a script and cannot be shared. */
+static void hold_source_index(litryn_text_display *r, litryn_allocator source_records)
 {
-    litryn_linebreak_view breaks;
-    litryn_typesetting_view shaping;
-    TRY(litryn_linebreak_get(c->linebreak, &breaks));
-    TRY(litryn_typesetting_get(breaks.typesetting, &shaping));
-    const litryn_text_source_index *x = litryn_text_itemization_source_index(shaping.itemization);
-    if (litryn_text_source_index_made_with(x, r->records))
+    const litryn_text_source_index *x = litryn_text_itemization_source_index(r->input);
+    if (litryn_text_source_index_made_with(x, r->records) ||
+        (litryn_allocator_is_valid(source_records) &&
+         litryn_text_source_index_made_with(x, source_records)))
     {
         litryn_text_source_index_hold(x);
         r->source_index = r->view.source_index = x;
     }
-    return LITRYN_OK;
 }
 
 /* The display's own copy of the composition's mappings, each on its composition line, and its
@@ -4649,7 +4288,8 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
         TRY(litryn_allocate(a, g.page_count * sizeof(bool), _Alignof(bool), (void **)&holes));
         memset(holes, 0, g.page_count * sizeof(bool));
     }
-    litryn_result stopped = stop_at(q, &shaping, &c, &g, &exact, &sources_exact, holes);
+    litryn_result stopped =
+        litryn_text_display_exact_pages(q, &shaping, &c, &g, &exact, &sources_exact, holes);
     size_t hole_count = 0;
     for (size_t p = 0; stopped == LITRYN_OK && p < exact; ++p)
     {
@@ -4722,23 +4362,21 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     {
         COPY(empty_turns, empty_turn_count, litryn_glyph_line_turn, g.empty_turns);
     }
-    /* The composition's mappings and text are the display's: read where it holds them when it is
-     * kept where the display's chunks are (which outlives the display), else copied. */
+    /* Source lookup needs both the index and the lines that place its logical positions.
+     * A copy of mappings and text alone cannot locate a position on a pending page. */
     r->composed_view = c;
     r->view.composition = &r->composed_view;
-    if (s == LITRYN_OK && litryn_allocator_is_valid(r->records) &&
-        litryn_line_compose_same_allocator(composition, r->records))
+    if (s == LITRYN_OK && (litryn_line_compose_same_allocator(composition, r->records) ||
+                           (litryn_allocator_is_valid(q->source_records) &&
+                            litryn_line_compose_same_allocator(composition, q->source_records))))
     {
         r->composed = (litryn_line_compose_result *)(void *)(uintptr_t)composition;
         litryn_line_compose_retain(r->composed);
+        hold_source_index(r, q->source_records);
     }
     else if (s == LITRYN_OK)
     {
         s = copy_composition(r, &c);
-    }
-    if (s == LITRYN_OK && litryn_allocator_is_valid(r->records))
-    {
-        s = hold_source_index(r, &c);
     }
     if (s == LITRYN_OK)
     {
@@ -4873,7 +4511,7 @@ static bool texts_equal(const litryn_text_display_view *a, size_t at,
         size_t n = 0;
         const unsigned char *x = litryn_text_display_text(a, at, &n);
         n = n < length ? n : length;
-        if (!litryn_text_display_text_is(b, bt, x, n))
+        if (!n || !litryn_text_display_text_is(b, bt, x, n))
         {
             return false;
         }

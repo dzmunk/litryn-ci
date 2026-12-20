@@ -2623,12 +2623,26 @@ pending page's paint places is defined after the only other use is deleted.
 A display holds the source index of the itemization its composition was made from (its chunk
 places, suppliers and spans, made with the chunk allocator and charged to the realization's
 storage), so a reveal maps a source position to its place in the text the display was made from
-whatever has been made since. A chunk's span is the source bytes its written mappings cover; the
+whatever has been made since. The display holds the index together with the composition lines
+that place those positions. Each must use the display's record allocator or the story's chunk
+allocator known to outlive the display. This also covers a story that ran a script. Its pages
+remain private to this publication, and holding the index grants no edit authority.
+The whole control without stores can walk every stop. With pending pages even that route needs
+the index for Find and Show on Page, as checked by
+`an_asked_page_of_several_stories_is_exact` in `test_publication_locality`.
+A chunk's span is the source bytes its written mappings cover; the
 spans are kept in order of start and nest (a footnote's body inside the paragraph its mark stands
 in, though the realization lays every body after the text), so a position is found by halving to
 the last span starting at or before it and, while that span ends before it, the span holding it.
 A byte after a note's mark is thus the text's, for a reveal and for the page an edit or caret
-there makes exact. One index stands for each
+there makes exact. Empty paragraphs can share one logical offset across many pages. The same index keeps
+a separate sorted range of their main-source marker starts, alongside the written spans.
+A unique start names the input paragraph and hence its composed line. Both Show on Page
+and the exact pages of an edit use that line, so the first publication after Enter includes
+the caret even on a newly added page. Verification checks the result against every paragraph
+and placed line. Markers add no written mappings and the page's stops still decide authority.
+
+One index stands for each
 display alive: at most three publications are held at once (the shown one, the candidate and the
 one being prepared), a story store's kept result being one of theirs, so a story holds at most
 three indexes, each a place and its suppliers per paragraph.

@@ -456,7 +456,11 @@ export function visualSummary(samples) {
                 : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
         },
         p95 = (v) => [...v].sort((a, b) => a - b)[Math.max(0, Math.ceil(0.95 * v.length) - 1)];
-    const caret = samples.map((s) => s.usableAt - s.start),
+    const caret = samples.map((s) => {
+            const ms = s.frameEndpoints.latencyMs.usable;
+            assert(Number.isFinite(ms) && ms >= 0, 'Usable frame latency');
+            return ms;
+        }),
         stages = {};
     for (const s of samples)
         for (const { name, ms } of s.frameEndpoints?.partition?.intervals ?? [])

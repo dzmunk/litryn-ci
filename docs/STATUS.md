@@ -24,7 +24,7 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 
 ## Next task
 
-1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Reduce shaping and composition walks for letters, splits and joins in prose and notes, including generated numbers and repeated layout passes. Check change-only installation for the report and Wasm against the [responsiveness targets](EDITOR_PERFORMANCE.md).
+1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Reduce shaping and composition walks for letters, splits and joins in prose and notes, including generated numbers and repeated layout passes. Measure layout, capture and installation against the [100-page typing targets](EDITOR_PERFORMANCE.md#typing-latency), especially in Wasm Firefox.
 2. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
@@ -387,15 +387,15 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
-| Small documents, native Chrome | works | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Visual-first endpoint definitions" | Field Notes, the 14-page report and about 25 pages meet caret and preview in the latest native Chrome headless measurements; Firefox lanes not remeasured |
-| Typing in a 100-page story | broken (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | keystroke to caret several times its target; the walks left are the open rows of [one incremental design](ROADMAP.md#one-incremental-design); tiling at 800% unmeasured |
-| Pages past the viewport | works (gate pending) | [PUBLISHING](PUBLISHING.md) "Pending pages" | Objects on exact pages can be selected. Every stage of an edit reads the story's latest capture, stopped or whole; its pending pages offer nothing. Repeated footer rows and unpainted pages publish whole. A batch in flight delays input. |
-| Frozen complete schedule | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | misses caret and preview on every Field Notes lane and on the report; not run on the current engine |
-| Browser-owned Wasm caret | broken | [EDITOR_APP](EDITOR_APP.md) "Browser-owned execution" | Field Notes after idle misses the 100 ms caret target; whole-story layout alone takes about a frame in Wasm |
+| Small documents | works (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | Field Notes, the report and the small controls met caret and preview targets on both routes in Chrome and Firefox. |
+| Typing in a 100-page story | broken (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | All four lanes miss median and p95. Wasm Firefox spends 104.5 ms median in layout and capture. The remaining walks are in [one incremental design](ROADMAP.md#one-incremental-design). Tiling at 800% is unmeasured. |
+| Pages past the viewport | works (gate pending) | [PUBLISHING](PUBLISHING.md) "Pending pages" | Held Enter keeps the blank paragraph’s page exact. Find and Show on Page work with scripted headers. Edits use the latest capture and exact pages allow object selection. Pending pages offer nothing. Repeated footer rows and unpainted pages publish whole. A batch in flight delays input. |
+| Frozen complete schedule | works (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | All 24 sessions at `26a364ee8` met their targets. The 100-page typing test is separate. |
+| Browser-owned Wasm caret | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Measured limits" | The separate Field Notes after-idle measurement missed 100 ms and remains to be repeated. |
 | Browser app load | works (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Load on a slow link" | Content-named Brotli and gzip files, a service worker caches one release for repeat and offline starts, Find, Select handles, Export, mark popovers, the maths face and catalogue families on first use; Firefox recompiles on each visit; Lua and the image codecs stay in the engine |
 | Releases stay reachable | works | [EDITOR_APP](EDITOR_APP.md) "Serving the browser app" | the prototype server prunes by count, not by the release lists |
 | One reload after a deploy | works | [EDITOR_APP](EDITOR_APP.md) "Serving the browser app" | the only page open says *Updating Litryn…* until the new release is held, then starts it; with other pages open the held release starts |
-| Burst and Undo drain | partial | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | burst drain missed on Wasm Chrome; acknowledgement missed on the report and long paragraph in Firefox |
+| Burst and Undo drain | works (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | One Field Notes sequence per lane. At most 127 ms after the last input and 72.8 ms after the last Undo. |
 | Reflowing keystroke, 50 pages | broken | [PUBLISHING](PUBLISHING.md#proportionate-updates) | every later page is rebuilt, sent and staged, so the caret misses its target |
 | Typing feel (key to caret) | partial | [EDITOR_APP](EDITOR_APP.md#the-caret), [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Measured limits" | held keys miss the per-key target on every lane, by far at 100 pages; no key lost, no backward or hidden caret frame |
 | Typing in a long paragraph | partial | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Resumed search" | a search resumes before the edit and takes the kept chunks once it converges, failing passes too; lines built as before pass their regions and cells; drop caps, lanes, spans or forced first lines resume nothing |
@@ -429,7 +429,7 @@ Lanes and commands are in [VALIDATION](VALIDATION.md); the full release matrix i
 | Journey error evidence | works | [VALIDATION](VALIDATION.md) "Application and Wasm" | Chrome and Firefox record the same page, frame and worker errors (`editor_console_browser.mjs` the negative control); Chrome also records failed loads, which Firefox's log has not; service workers are unwatched in both |
 | Acceptance documents | works | [EDITOR_GUIDE](EDITOR_GUIDE.md) "Extension authority" | `tests/acceptance_documents.mjs` drives compile, SDK and session on hand-written expectations; `editor_editorial_browser.mjs` on the native route, both browsers |
 | Example PDF comparison | works | [VALIDATION](VALIDATION.md) | Bundled examples' PDF bytes compared with the previous build; differences must be explained |
-| Responsiveness schedule | partial | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | Frozen 24-cell schedule and capacity runs exist; not rerun on the current engine; harness's fixed waits stop below 550 pages; numbers depend on power state |
+| Responsiveness schedule | partial (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | All 24 sessions measured on the second machine. Capacity waits stop below 550 pages. Numbers depend on power state. |
 | Desktop IME | not built | [VALIDATION](VALIDATION.md) | IME journeys converted but unrun: needs fresh operator consent (`LITRYN_ALLOW_DESKTOP_IME=1`) |
 | Unrun checks | not built | [VALIDATION](VALIDATION.md) | Real OS Save As pickers, browser UI zoom, other operating systems, a browser check of the public host, human usability, PDF/A or PDF/UA validation |
 
