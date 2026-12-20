@@ -4295,13 +4295,14 @@ cleanup:
     litryn_justification_destroy(justify.result);
     litryn_line_compose_destroy(compose.result);
 #ifdef LITRYN_TEXT_OPTIMIZER
-    if (s == LITRYN_OK && q->frames && q->frames->inputs && q->reuse && shape.result && !mismatch &&
+    const bool retain_analysis = q->reuse && shape.result && !mismatch;
+    if (retain_analysis && s == LITRYN_OK && q->frames && q->frames->inputs &&
         (continued ? continued->frames.set.rows.sequence : frames.set.rows.sequence))
     {
         keep_setup(&setup, line_allocator, continued ? &continued->frames.set : &frames.set,
                    q->frames);
     }
-    else
+    else if (!retain_analysis || s == LITRYN_OK)
     {
         setup_destroy(setup);
         setup = NULL;
@@ -4322,9 +4323,10 @@ cleanup:
                           (hyphen_key_count ? hyphen_key_count : 1) * sizeof(litryn_u64),
                           _Alignof(litryn_u64));
     }
-    if (q->reuse && shape.result && !mismatch)
+    if (retain_analysis)
     {
-        /* An analysis that failed leaves the earlier one, which no patch will accept. */
+        /* Failed analysis leaves its previous records in the store. A setup
+         * can only be patched from the shaping generation that produced it. */
         const litryn_paragraph_reuse_shaping kept = {
             shape.result, breaks.result ? breaks.result : was_breaks,
             hyphens.result ? hyphens.result : was_hyphens, setup, setup_destroy};
