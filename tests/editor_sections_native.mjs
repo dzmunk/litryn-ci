@@ -13,7 +13,8 @@ import {
 import { documentSource, fixtures, variedParagraph } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
 const executable = process.argv[2];
-// The part of these checks to run (ctest runs each apart, in parallel): the identities of whole and
+// The part of these checks to run (ctest runs each apart, in parallel; with none named, as the
+// acceptance suites run it, every part in turn): the identities of whole and
 // sectioned publications, the pages left pending, and the letters at paragraph ends with reuse in
 // every document and under verify in each document apart, verify making every publication again.
 const parts = [
@@ -31,8 +32,9 @@ if (part === '--parts') {
     console.log(`PASS the build runs every part of the sections checks: ${parts.join(', ')}`);
     process.exit(0);
 }
-if (!parts.includes(part)) throw Error(`Name a part to run: ${parts.join(', ')}`);
-const wanted = (name) => name === part;
+if (part !== undefined && !parts.includes(part))
+    throw Error(`Name a part to run: ${parts.join(', ')}`);
+const wanted = (name) => part === undefined || name === part;
 if (wanted('identity')) {
     const incompatible = new EditorWorker(executable, [
         'Tinos',
