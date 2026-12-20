@@ -92,22 +92,25 @@ static litryn_result order_spans(const litryn_text_itemization *r, litryn_text_s
     const litryn_text_chunk_place *places = r->chunks.data;
     const litryn_text_supplier *suppliers = r->suppliers.data;
     const litryn_text_paragraph *paragraphs = r->paragraphs.data;
-    if (r->chunks.length != r->paragraphs.length + 1)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
+    /* A diagnostic can end realization with an unfinished paragraph and no closing
+     * chunk. Each range still indexes precisely the records actually available. */
+    const size_t records =
+        r->chunks.length > r->paragraphs.length ? r->chunks.length : r->paragraphs.length;
     litryn_result status =
         litryn_vector_init(&x->spans, r->chunk_allocator, sizeof(litryn_text_source_span),
                            _Alignof(litryn_text_source_span));
     size_t written = 0;
     x->nested = true;
-    for (size_t i = 0; i < r->chunks.length; ++i)
+    for (size_t i = 0; i < records; ++i)
     {
         size_t start;
         size_t end;
         x->marker_count += i < r->paragraphs.length && has_marker(&paragraphs[i]);
-        x->nested = x->nested && places[i].chunk->reaches;
-        written += x->nested && chunk_span(suppliers, &places[i], &start, &end);
+        if (i < r->chunks.length && x->nested)
+        {
+            x->nested = places[i].chunk->reaches != NULL;
+            written += x->nested && chunk_span(suppliers, &places[i], &start, &end);
+        }
     }
     written = x->nested ? written : 0;
     if (written > SIZE_MAX - x->marker_count)
@@ -134,7 +137,7 @@ static litryn_result order_spans(const litryn_text_itemization *r, litryn_text_s
     litryn_text_source_span *markers = x->spans.data;
     litryn_text_source_span *spans = markers + x->marker_count;
     size_t marker = 0;
-    for (size_t i = 0, k = 0; i < r->chunks.length; ++i)
+    for (size_t i = 0, k = 0; i < records; ++i)
     {
         size_t start;
         size_t end;
@@ -143,7 +146,7 @@ static litryn_result order_spans(const litryn_text_itemization *r, litryn_text_s
             markers[marker++] =
                 (litryn_text_source_span){.chunk = i, .start = paragraphs[i].marker_origin.start};
         }
-        if (written && chunk_span(suppliers, &places[i], &start, &end))
+        if (written && i < r->chunks.length && chunk_span(suppliers, &places[i], &start, &end))
         {
             spans[k++] = (litryn_text_source_span){i, start, end, SIZE_MAX};
         }
