@@ -207,11 +207,24 @@ if(LITRYN_BUILD_EDITOR)
         endif()
     endif()
     if(LITRYN_BUILD_TESTS AND LITRYN_BUILD_HYPHENATION_LIANG AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND NOT EMSCRIPTEN)
-        add_test(NAME litryn.editor_sections COMMAND "${LITRYN_NODE_EXECUTABLE}"
+        # Each part of the sections checks apart, so they run in parallel; the parts check proves
+        # they are the parts the script names.
+        set(litryn_sections_parts identity pending letters-on letters-text-verify
+            letters-frames-verify letters-notes-verify)
+        add_test(NAME litryn.editor_sections.parts COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_sections_native.mjs"
-            "$<TARGET_FILE:litryn_editor_worker>")
-        set_tests_properties(litryn.editor_sections PROPERTIES LABELS "text_display;editor;integration"
+            "$<TARGET_FILE:litryn_editor_worker>" --parts ${litryn_sections_parts})
+        set_tests_properties(litryn.editor_sections.parts PROPERTIES
+            LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        foreach(part IN LISTS litryn_sections_parts)
+            add_test(NAME litryn.editor_sections.${part} COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_sections_native.mjs"
+                "$<TARGET_FILE:litryn_editor_worker>" ${part})
+            set_tests_properties(litryn.editor_sections.${part} PROPERTIES
+                LABELS "text_display;editor;integration"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        endforeach()
         add_test(NAME litryn.editor_pending_examples COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_pending_examples.mjs"
             "$<TARGET_FILE:litryn_editor_worker>")

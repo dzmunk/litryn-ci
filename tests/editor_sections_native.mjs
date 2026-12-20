@@ -13,21 +13,43 @@ import {
 import { documentSource, fixtures, variedParagraph } from './editor_prose_fixtures.mjs';
 import { archive } from './editor_archive_fixture.mjs';
 const executable = process.argv[2];
-const incompatible = new EditorWorker(executable, [
-    'Tinos',
-    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-    ),
-]);
-// Deliberately send a version other than the wire's; the native worker must refuse it.
-incompatible.protocol = 5;
-try {
-    await assert.rejects(
-        incompatible.request(1, 1, 0, 0, Buffer.from('Hello.')),
-        /Contradictory|disconnected/,
-    );
-} finally {
-    incompatible.close();
+// The part of these checks to run (ctest runs each apart, in parallel): the identities of whole and
+// sectioned publications, the pages left pending, and the letters at paragraph ends with reuse in
+// every document and under verify in each document apart, verify making every publication again.
+const parts = [
+    'identity',
+    'pending',
+    'letters-on',
+    'letters-text-verify',
+    'letters-frames-verify',
+    'letters-notes-verify',
+];
+const part = process.argv[3];
+// `--parts` and the parts the build runs: they are these, each once.
+if (part === '--parts') {
+    assert.deepEqual(process.argv.slice(4), parts);
+    console.log(`PASS the build runs every part of the sections checks: ${parts.join(', ')}`);
+    process.exit(0);
+}
+if (!parts.includes(part)) throw Error(`Name a part to run: ${parts.join(', ')}`);
+const wanted = (name) => name === part;
+if (wanted('identity')) {
+    const incompatible = new EditorWorker(executable, [
+        'Tinos',
+        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+        ),
+    ]);
+    // Deliberately send a version other than the wire's; the native worker must refuse it.
+    incompatible.protocol = 5;
+    try {
+        await assert.rejects(
+            incompatible.request(1, 1, 0, 0, Buffer.from('Hello.')),
+            /Contradictory|disconnected/,
+        );
+    } finally {
+        incompatible.close();
+    }
 }
 const rows = [
     ...fixtures().filter(
@@ -43,75 +65,80 @@ const rows = [
         sha256: null,
     },
 ];
-for (const row of rows) {
-    const workers = [0, 1].map(
-        () =>
-            new EditorWorker(executable, [
-                'Tinos',
-                ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-                    (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-                ),
-            ]),
-    );
-    try {
-        for (const w of workers) {
-            assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-            assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+if (wanted('identity')) {
+    for (const row of rows) {
+        const workers = [0, 1].map(
+            () =>
+                new EditorWorker(executable, [
+                    'Tinos',
+                    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+                        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+                    ),
+                ]),
+        );
+        try {
+            for (const w of workers) {
+                assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
+                assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+            }
+            const full = await workers[0].request(6, 1, 0, 1),
+                update = await workers[1].request(19, 1, 0, 1);
+            assert.equal(full.renderStatus, 0);
+            assert.equal(update.renderStatus, 0);
+            assert(update.sections);
+            assert.equal(update.html, '');
+            const template = shell(full.html);
+            verifySections(update.sections, template);
+            assert.equal(fullPublication(update.sections, template), full.html);
+            const parts = sections(update.sections);
+            const data = JSON.parse(
+                full.html.match(
+                    /<script type="application\/json" id="snapshot">([\s\S]*?)<\/script>/,
+                )[1],
+            );
+            assert.deepEqual(parts.packet, Buffer.from(data.native.packet, 'base64'));
+            // Each page names the resources the inspection packet does, which the preview checks
+            // before installing it (app/native_geometry.js); the publication is named once, by the
+            // snapshot, so a page kept from the last publication keeps its bytes.
+            const pages = [
+                ...full.html.matchAll(/<section data-page="\d+" data-resource="(\d+)"/g),
+            ];
+            assert(pages.length > 0, row.name);
+            assert(!full.html.includes('data-publication'), row.name);
+            for (const page of pages)
+                assert.equal(page[1], String(data.native.resources), row.name);
+            assert.equal(update.source, full.source);
+            assert.equal(update.steps, full.steps);
+            assert.equal(update.usage.totalOverflow, full.usage.totalOverflow);
+            const retryFull = await workers[0].request(6, 1, 0, 1),
+                retry = await workers[1].request(19, 1, 0, 1);
+            assert.equal(fullPublication(retry.sections, shell(retryFull.html)), retryFull.html);
+            assert.equal(retry.revision, '1');
+            assert.equal(retry.steps, update.steps);
+            assert.equal(retry.source, full.source);
+            const stale = await workers[1].request(19, 1, 0, 2);
+            assert.notEqual(stale.status, 0);
+            assert.equal(stale.sections, null);
+            console.log(
+                JSON.stringify({
+                    case: row.name,
+                    sha256: row.sha256,
+                    fullBytes: Buffer.byteLength(full.html),
+                    sectionBytes: update.sections.length,
+                    packetBytes: parts.packet.length,
+                    exactFull: true,
+                    warmExactFull: true,
+                    retrySameRevision: true,
+                }),
+            );
+        } finally {
+            workers.forEach((w) => w.close());
         }
-        const full = await workers[0].request(6, 1, 0, 1),
-            update = await workers[1].request(19, 1, 0, 1);
-        assert.equal(full.renderStatus, 0);
-        assert.equal(update.renderStatus, 0);
-        assert(update.sections);
-        assert.equal(update.html, '');
-        const template = shell(full.html);
-        verifySections(update.sections, template);
-        assert.equal(fullPublication(update.sections, template), full.html);
-        const parts = sections(update.sections);
-        const data = JSON.parse(
-            full.html.match(
-                /<script type="application\/json" id="snapshot">([\s\S]*?)<\/script>/,
-            )[1],
-        );
-        assert.deepEqual(parts.packet, Buffer.from(data.native.packet, 'base64'));
-        // Each page names the resources the inspection packet does, which the preview checks
-        // before installing it (app/native_geometry.js); the publication is named once, by the
-        // snapshot, so a page kept from the last publication keeps its bytes.
-        const pages = [...full.html.matchAll(/<section data-page="\d+" data-resource="(\d+)"/g)];
-        assert(pages.length > 0, row.name);
-        assert(!full.html.includes('data-publication'), row.name);
-        for (const page of pages) assert.equal(page[1], String(data.native.resources), row.name);
-        assert.equal(update.source, full.source);
-        assert.equal(update.steps, full.steps);
-        assert.equal(update.usage.totalOverflow, full.usage.totalOverflow);
-        const retryFull = await workers[0].request(6, 1, 0, 1),
-            retry = await workers[1].request(19, 1, 0, 1);
-        assert.equal(fullPublication(retry.sections, shell(retryFull.html)), retryFull.html);
-        assert.equal(retry.revision, '1');
-        assert.equal(retry.steps, update.steps);
-        assert.equal(retry.source, full.source);
-        const stale = await workers[1].request(19, 1, 0, 2);
-        assert.notEqual(stale.status, 0);
-        assert.equal(stale.sections, null);
-        console.log(
-            JSON.stringify({
-                case: row.name,
-                sha256: row.sha256,
-                fullBytes: Buffer.byteLength(full.html),
-                sectionBytes: update.sections.length,
-                packetBytes: parts.packet.length,
-                exactFull: true,
-                warmExactFull: true,
-                retrySameRevision: true,
-            }),
-        );
-    } finally {
-        workers.forEach((w) => w.close());
     }
 }
 // A packet of any size: one story of 24,000 words in short paragraphs publishes whole, its
 // inspection packet past 16,000,000 bytes.
-{
+if (wanted('identity')) {
     const w = new EditorWorker(executable, [
         'Tinos',
         ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
@@ -143,7 +170,7 @@ for (const row of rows) {
 // `complete` makes it exact through the pages it asks for, the viewport's at least, a page its ask
 // words name besides, and through every page when it asks for 0. A completion of another
 // revision, or without its stop, refuses.
-{
+if (wanted('pending')) {
     // Varied prose: in repeated prose, whose three-line paragraphs no page splits, every later
     // page stands as one before it did and is taken whole.
     const row = rows.find((r) => r.name === 'varied-prose-100');
@@ -227,7 +254,7 @@ for (const row of rows) {
 // edit there leaves later pages pending; two keys at the last page then each publish only what
 // changed, referring to the units the last publication sent (a pending page's empty packet head
 // among them) rather than sending the sections whole; and after a completion a key is served.
-{
+if (wanted('pending')) {
     const row = rows.find((r) => r.name === 'varied-prose-100');
     const w = new EditorWorker(executable, [
         'Tinos',
@@ -290,7 +317,7 @@ for (const row of rows) {
     }
 }
 // A selected story's sections carry a page table of the pages they hold, each exact.
-{
+if (wanted('pending')) {
     const source = await fs.readFile('examples/publishing-stories.litryn', 'utf8');
     const w = new EditorWorker(executable, [
         'Tinos',
@@ -343,6 +370,7 @@ for (const row of rows) {
     };
     for (const [name, [paragraphs, source]] of Object.entries(cases))
         for (const reuse of ['on', 'verify']) {
+            if (!wanted(reuse === 'on' ? 'letters-on' : `letters-${name}-verify`)) continue;
             // The worker reads its control from the environment it is started in.
             const control = process.env.LITRYN_PUBLICATION_REUSE;
             process.env.LITRYN_PUBLICATION_REUSE = reuse;
@@ -397,89 +425,101 @@ for (const row of rows) {
 // paragraph. A key that makes no other page exact sends the units of the line it changed and what
 // every publication sends anew, never a page that stands as it was, nor a pending page's packet head
 // or a blank one's paint again; and every key's page is exact.
-for (const mode of ['first', 'scroll']) {
-    const row = rows.find((r) => r.name === 'varied-prose-100');
-    const w = new EditorWorker(executable, [
-        'Tinos',
-        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
-        ),
-    ]);
-    const exact = (reply) => {
-        return Array.from(pageStates(sections(reply.sections).pageTable)).flatMap((state, i) =>
-            state & 1 ? [i] : [],
-        );
-    };
-    // The pages whose packet head is sent: a head counts the line units after it.
-    const headsSent = (reply) => {
-        const packet = reply.sectionUnits.filter((unit) => unit.kind === 2).slice(2);
-        const sent = [];
-        for (let at = 0, page = 0; at < packet.length; ++page) {
-            if (!packet[at].referenced) sent.push(page);
-            at += 1 + Buffer.from(packet[at].bytes).readUInt32LE(64);
-        }
-        return sent;
-    };
-    try {
-        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
-        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
-        w.viewport = [0, 1];
-        assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
-        let revision = 1,
-            at = row.source.indexOf(' ', row.source.length >> 1) + 1,
-            edited = null,
-            near = null;
-        const steady = [];
-        for (let key = 0, before = ''; key < 12; ++key) {
-            const text = key % 6 ? 'Z' : '\n\n';
-            if (mode === 'scroll') w.viewport = key % 6 > 1 ? near : [0, 1];
-            const change = encodeChanges([{ from: at, to: at, text }]);
-            const typed = await w.request(2, 1, 2 + key, revision, change, 1);
-            assert.equal(typed.status, 0);
-            revision = Number(typed.revision);
-            at += text.length;
-            const reply = await w.request(19, 1, 0, revision);
-            assert.equal(reply.renderStatus, 0);
-            const pages = exact(reply);
-            // The pages the first key made exact past the view's, and the view about them.
-            edited ??= pages.find((page) => page > 1);
-            near ??= [edited - 1, pages.at(-1) + 1];
-            assert(
-                pages.includes(edited),
-                `${mode}, key ${key + 1}: the edit's page is exact, of ${pages}`,
+if (wanted('pending')) {
+    for (const mode of ['first', 'scroll']) {
+        const row = rows.find((r) => r.name === 'varied-prose-100');
+        const w = new EditorWorker(executable, [
+            'Tinos',
+            ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+                (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+            ),
+        ]);
+        const exact = (reply) => {
+            return Array.from(pageStates(sections(reply.sections).pageTable)).flatMap((state, i) =>
+                state & 1 ? [i] : [],
             );
-            const sent = reply.sectionUnits.filter((unit) => !unit.referenced).length;
-            if (pages.join() === before) {
-                steady.push([sent, reply.sectionUnits.length]);
-                const again = headsSent(reply).filter((page) => !pages.includes(page));
-                assert.deepEqual(again, [], `${mode}, key ${key + 1}: pending pages' heads sent`);
-                // A blank page's paint is its empty svg alone, which it sent when it became blank.
-                const blank = reply.sectionUnits.filter(
-                    (unit) =>
-                        !unit.referenced &&
-                        /^<svg class="page"[^>]*><\/svg>$/.test(Buffer.from(unit.bytes).toString()),
+        };
+        // The pages whose packet head is sent: a head counts the line units after it.
+        const headsSent = (reply) => {
+            const packet = reply.sectionUnits.filter((unit) => unit.kind === 2).slice(2);
+            const sent = [];
+            for (let at = 0, page = 0; at < packet.length; ++page) {
+                if (!packet[at].referenced) sent.push(page);
+                at += 1 + Buffer.from(packet[at].bytes).readUInt32LE(64);
+            }
+            return sent;
+        };
+        try {
+            assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
+            assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+            w.viewport = [0, 1];
+            assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
+            let revision = 1,
+                at = row.source.indexOf(' ', row.source.length >> 1) + 1,
+                edited = null,
+                near = null;
+            const steady = [];
+            for (let key = 0, before = ''; key < 12; ++key) {
+                const text = key % 6 ? 'Z' : '\n\n';
+                if (mode === 'scroll') w.viewport = key % 6 > 1 ? near : [0, 1];
+                const change = encodeChanges([{ from: at, to: at, text }]);
+                const typed = await w.request(2, 1, 2 + key, revision, change, 1);
+                assert.equal(typed.status, 0);
+                revision = Number(typed.revision);
+                at += text.length;
+                const reply = await w.request(19, 1, 0, revision);
+                assert.equal(reply.renderStatus, 0);
+                const pages = exact(reply);
+                // The pages the first key made exact past the view's, and the view about them.
+                edited ??= pages.find((page) => page > 1);
+                near ??= [edited - 1, pages.at(-1) + 1];
+                assert(
+                    pages.includes(edited),
+                    `${mode}, key ${key + 1}: the edit's page is exact, of ${pages}`,
                 );
-                assert.equal(blank.length, 0, `${mode}, key ${key + 1}: blank pages' paint sent`);
+                const sent = reply.sectionUnits.filter((unit) => !unit.referenced).length;
+                if (pages.join() === before) {
+                    steady.push([sent, reply.sectionUnits.length]);
+                    const again = headsSent(reply).filter((page) => !pages.includes(page));
+                    assert.deepEqual(
+                        again,
+                        [],
+                        `${mode}, key ${key + 1}: pending pages' heads sent`,
+                    );
+                    // A blank page's paint is its empty svg alone, which it sent when it became blank.
+                    const blank = reply.sectionUnits.filter(
+                        (unit) =>
+                            !unit.referenced &&
+                            /^<svg class="page"[^>]*><\/svg>$/.test(
+                                Buffer.from(unit.bytes).toString(),
+                            ),
+                    );
+                    assert.equal(
+                        blank.length,
+                        0,
+                        `${mode}, key ${key + 1}: blank pages' paint sent`,
+                    );
+                }
+                before = pages.join();
+                if (key === 5) {
+                    const stop = Buffer.alloc(8);
+                    assert.equal((await w.request(101, 1, 0, revision, stop)).renderStatus, 0);
+                    before = '';
+                }
             }
-            before = pages.join();
-            if (key === 5) {
-                const stop = Buffer.alloc(8);
-                assert.equal((await w.request(101, 1, 0, revision, stop)).renderStatus, 0);
-                before = '';
-            }
+            assert(steady.length >= 6, `${mode}: ${steady.length} keys made no other page exact`);
+            for (const [sent, units] of steady)
+                assert(sent <= 40 && units > 500, `${mode}: a key sent ${sent} of ${units} units`);
+            console.log(JSON.stringify({ case: `units sent a key, ${mode}`, steady }));
+        } finally {
+            w.close();
         }
-        assert(steady.length >= 6, `${mode}: ${steady.length} keys made no other page exact`);
-        for (const [sent, units] of steady)
-            assert(sent <= 40 && units > 500, `${mode}: a key sent ${sent} of ${units} units`);
-        console.log(JSON.stringify({ case: `units sent a key, ${mode}`, steady }));
-    } finally {
-        w.close();
     }
 }
 // A key on the first page that brings a new last page: that page has no last picture, so it is
 // pending and blank, and the key, the edit's splice still though its composition at the last page
 // count was not kept, sends no more than the keys before it.
-{
+if (wanted('pending')) {
     const row = rows.find((r) => r.name === 'varied-prose-100');
     const w = new EditorWorker(executable, [
         'Tinos',
