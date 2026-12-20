@@ -426,6 +426,10 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *r, litryn_paragra
 
 static void litryn_paragraph_reuse_shaping_destroy(litryn_paragraph_reuse_shaping x)
 {
+    if (x.drop_setup)
+    {
+        x.drop_setup(x.setup);
+    }
     litryn_hyphenation_destroy(x.hyphens);
     litryn_linebreak_destroy(x.breaks);
     litryn_typesetting_destroy(x.shaping);

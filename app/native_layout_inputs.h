@@ -1,0 +1,101 @@
+#ifndef LITRYN_NATIVE_LAYOUT_INPUTS_H
+#define LITRYN_NATIVE_LAYOUT_INPUTS_H
+#include "driver_rows.h"
+#include "native_presentation.h"
+#include "native_table_grid.h"
+
+/* One paragraph's place in a table, or none (table NULL): its table, row and cell, its
+ * cell's edges from the column's left, its insets (top, right, bottom, left) and alignment. */
+typedef struct table_place
+{
+    const litryn_table *table;
+    const litryn_table_part *row, *cell;
+    size_t table_index, row_part, ordinal;
+    litryn_layout_unit left, right, inset[4], measure, side_offset;
+    unsigned char align;
+    bool fits;
+} table_place;
+
+/* What paragraph_inputs makes of each input paragraph, in its flags: each a reason layout reads one
+ * of the arrays, or a stand-in it reports. */
+enum input_flag
+{
+    INPUT_INDENTS,
+    INPUT_INSETS,
+    INPUT_KEPT,
+    INPUT_LINES,
+    INPUT_LANES,
+    INPUT_CELLS,
+    INPUT_SPANS,
+    INPUT_GRID,
+    INPUT_ROLES,
+    INPUT_ROW_SPANS,
+    INPUT_ANCHORS,
+    INPUT_TURNS,
+    INPUT_NUDGES,
+    INPUT_FLOORS,
+    INPUT_KEEPS,
+    INPUT_SIDES,
+    INPUT_STOOD,
+    INPUT_FLAGS
+};
+
+typedef struct litryn_native_layout_inputs
+{
+    litryn_allocator allocator, records;
+    size_t story, count;
+    litryn_u64 stamp;
+    litryn_rows rows;
+    litryn_driver_reader reader;
+} layout_inputs;
+
+/* What every paragraph's layout inputs read beside its own and its neighbours' (paragraph_inputs):
+ * the story's settings and measures. */
+typedef struct inputs_context
+{
+    const litryn_text_itemization_view *iv;
+    const litryn_text_itemization *items;
+    const litryn_publishing_paragraph *paragraph; /* The story's. */
+    const litryn_layout_unit *lengths;            /* Its absolute lengths. */
+    litryn_quantity_length notes_space;
+    litryn_line_geometry_strut story_strut, body_strut;
+    bool has_story_strut, table_unequal;
+    const litryn_vector *table_spans;
+    const litryn_composition_spec *composition;
+    const litryn_evaluated_snapshot *view;
+    litryn_native_report *report;
+} inputs_context;
+
+litryn_result litryn_input_paragraph_length(const litryn_text_itemization_view *iv,
+                                            size_t paragraph, litryn_quantity_length q,
+                                            litryn_layout_unit *out);
+litryn_quantity_length litryn_input_default_leading(void);
+litryn_result litryn_input_leading_strut(litryn_layout_unit leading,
+                                         litryn_line_geometry_strut *out);
+bool litryn_input_apart(const litryn_text_itemization_view *iv, size_t i);
+const litryn_paragraph_box *litryn_input_paragraph_box(const litryn_text_itemization_view *iv,
+                                                       size_t i);
+litryn_result litryn_input_paragraph_box_sides(const litryn_text_itemization_view *iv, size_t i,
+                                               litryn_layout_unit sides[4], bool *opens,
+                                               bool *closes);
+litryn_result litryn_input_table_edge(const litryn_native_table_grid *g, unsigned k,
+                                      litryn_layout_unit *out);
+litryn_result litryn_input_table_place_of(const litryn_text_itemization_view *iv, size_t i,
+                                          const litryn_vector *measures, table_place *out);
+bool litryn_input_same_cell(const table_place *a, const table_place *b);
+bool litryn_input_same_row(const table_place *a, const table_place *b);
+bool litryn_input_same_table(const table_place *a, const table_place *b);
+litryn_result litryn_input_figure_nudge(const litryn_quantity_length nudge[2],
+                                        litryn_layout_unit out[2]);
+bool litryn_input_footnote_body(const litryn_text_itemization_view *items, size_t paragraph);
+void litryn_layout_inputs_drop(layout_inputs *in);
+litryn_result litryn_input_declared_strut(void *user,
+                                          const litryn_line_geometry_strut_request *request,
+                                          litryn_line_geometry_strut *out);
+litryn_result litryn_layout_inputs_collect(const inputs_context *c, const layout_inputs *was,
+                                           const litryn_evaluated_run *runs, size_t run_count,
+                                           bool verify, litryn_record_ids *ids, layout_inputs *in,
+                                           litryn_vector *remade, litryn_stage_count *counted);
+const litryn_paragraph_inputs *litryn_layout_inputs_at(void *user, size_t i);
+unsigned char litryn_input_cell_turn(const litryn_text_itemization_view *iv, size_t i);
+#endif

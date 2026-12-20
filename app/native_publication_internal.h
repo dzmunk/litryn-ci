@@ -217,8 +217,7 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
 /* The layout of a sizing pass, before it is released (litryn_text_layout_fn). */
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
-                                                      const litryn_paragraph_inputs *inputs,
-                                                      const bool *firsts, size_t input_count);
+                                                      const litryn_text_layout_frames *inputs);
 /* Whether the story's placed lines leave its flows' counts exact. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout);
 

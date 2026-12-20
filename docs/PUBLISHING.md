@@ -1453,10 +1453,10 @@ paragraph takes the paragraph-local edit again.
   protrusion carried and whose strut is the one its records were made with is taken by reference
   unmade, the runs of such paragraphs shared whole; the change names the rest, which are made, a
   made paragraph equal to the one it replaced standing for it with its record id: a line's height
-  follows from its runs, its protrusion, that strut and its fonts' metrics alone. Where the layout's
-  inputs state the paragraphs they made again since the inputs the kept layout was made from (below),
-  only those paragraphs' struts, with the one after each run and the empty items after a marker it
-  floors, are compared; otherwise every kept paragraph's is. Block layout is a stage of the driver
+  follows from its runs, its protrusion, that strut and its fonts' metrics alone. When the
+  setup walk starts from the inputs of the retained geometry, it states all the paragraphs
+  it made again, including any reached by a marker's floor. Only those paragraphs' struts are
+  compared. Otherwise every kept paragraph's is. Block layout is a stage of the driver
   too, one chunk per line-geometry paragraph with that paragraph's identity, holding its before and
   after spacing: it makes the paragraphs line geometry made and those whose spacing the inputs state
   changed (every kept paragraph's compared where they state nothing), and takes the rest by
@@ -1884,7 +1884,27 @@ are known by these ids, walks with. A failed walk may have drawn ids that no chu
 `verify` every taken chunk is made again, one at a time, and compared with the one taken, its
 record by the stage's equality; a difference refuses the walk. A walk counts its work in its
 stage's count (`litryn_driver_report_count`): the chunks made anew, the reads checked and records
-compared, and each run of taken chunks once, whatever its length. No stage holds records yet.
+compared, and each run of taken chunks once, whatever its length. Paragraph inputs and setup
+use the same row walk (`src/driver_rows.h`). A row has one chunk, a name local to the
+sequence, and a session record id when the caller provides an id source. A name locates
+a replacement. Only exact equality permits retaining the previous record and id.
+
+The input walk resolves the paragraphs in each edit and their readers together, including
+breaks moved onto markers and column-edge objects. A table hands its after-space to the
+next row. The second walk combines those inputs with shaping, producing the composer's
+setup, placement fields and strut together. A marker hands its line extents to the next
+paragraph. Both walks stop propagating at an equal prefix. Flags folded over the sequence
+locate features and refusals without scanning all records. A quarter-turned cell's learnt
+width replaces its probe records through another walk. Under verification a single-window
+rebuild also checks the results across edit boundaries, independently of the retained rows.
+
+Setup travels with the shaping shared by a story's sizing and publication stores. Its
+generation and frame-wide inputs must match, and the input ranges must cover each
+shaping change with the same net movement. If two passes started at the same published
+inputs, only the runs both kept from that base are candidates for reuse. The geometry
+of each store retains its own input stamp. A missing proof, changed frame-wide facts
+or a stand-in that changes inputs requires rebuilding setup. The partial capture and
+the store each hold their own reference to any shared sequence.
 
 A chunk made again is made from its paragraph's fragments read anew: each Text as it is now (one
 that ended an empty paragraph before the chunk's own, a space between a table's rows, ending it
@@ -1892,7 +1912,10 @@ again), each space between at its origin moved past the edit, and each generated
 bytes the chunk kept, every value it read the same now (`litryn_text_flow_paragraph`). A chunk
 holding a title a reference shows is not made again alone: a title's text is itemized without the
 log a paragraph is made again from, as it may set maths and a label's tab. A named chunk none of whose records reach
-the edited bytes is the last one's. The driver compares each chunk it made with the one it
+the edited bytes is the last one's. If replaying the fragments does not account for
+every edited byte, the driver resumes from the enclosing items and checks their contexts
+and reads. The view checks an empty paragraph against its occurrence, owner and origin
+as it does in a whole build. The driver compares each chunk it made with the one it
 replaced and, past it, what it hands on (the absolute numberings' sums) with what the last sequence
 handed on there; every other chunk is the last one's, its records held, its numbers at the derived
 bases and its source origins moved through the edit map. A chunk whose sources lie on both sides of
@@ -1991,7 +2014,9 @@ scope is read again), and its objects moved with its source; otherwise its targe
 moved, a note's scoped to its body as it stands now. A chunk made again is captured as the full
 capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
 capable, and the answers past it are the last ones under the tokens the Texts have now, held by
-chunk as the targets are. Otherwise the targets are captured whole. The records live in the
+chunk as the targets are. Otherwise the targets are captured whole. A direct story's blank lines
+and empty bodies use the same current owner, marker and gap checks in both captures. Their targets
+are always made afresh, even when the adjacent Texts are kept. The records live in the
 publication's records allocator, which outlives every capture that may hold them; without one, no
 capture holds another's. A page's edit records compare a chunk two captures hold as one record by
 its bases alone (`litryn_forward_chunk_shared`).

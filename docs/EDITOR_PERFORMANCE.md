@@ -23,9 +23,11 @@ letter, an Enter and a Backspace near the start of plain prose and of prose with
 third paragraph, at 17, 103 and 264 pages, with two pages in view and with every page exact. Every
 stage's counts must be equal at every length but pagination's, which may grow by four records a page
 added. `tests/counted_work.txt` lists the stages that still grow, at counts a run may not exceed;
-the test names the stages that count nothing yet. Today every stage counts, and all of them grow:
-each still copies, compares or walks a record per paragraph, line, page, authored node or source
-byte of the story. The realization counts per chunk (made, or taken with the occurrences and
+the test names the stages that count nothing yet. Every stage counts. The layout-inputs
+stage includes both paragraph inputs and setup records. It counts new records after exact
+comparisons, the comparisons themselves, neighbours visited and runs taken by reference.
+A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
+can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
 graph each authored node it walks, the source projection the bytes it scans (made), copies and
 compares, the editing targets each made target and each chunk's held targets moved, and the page

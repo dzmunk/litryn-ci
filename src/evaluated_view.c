@@ -23,11 +23,9 @@ struct litryn_evaluated_view
     litryn_evaluated_identity identity;
     const litryn_source *story_source;
     const litryn_authored_result *story_authored;
-    litryn_authored_handle story_content;
     const litryn_text_itemization *input; /* Live construction association only. */
     litryn_evaluated_limits limits;
     litryn_evaluated_work work;
-    bool limited, failed;
     litryn_vector bytes, text, paragraphs, boundaries;
     /* Its inline objects and their notations, each artwork name held in `names`: the view
      * outlives its realization. */
@@ -41,13 +39,10 @@ struct litryn_evaluated_view
     /* With `taken`, the view it took its records from but for the chunks its realization made
      * again (`made`, their indices), by that view's identity and story
      * (litryn_evaluated_taken_from). */
-    bool taken;
     litryn_evaluated_identity taken_from;
-    litryn_authored_handle taken_story;
     /* With `taken`: the runs of the last view's paragraphs it made again in place of others
      * (litryn_evaluated_run), ascending, every paragraph between them moved. */
     litryn_vector taken_runs;
-    bool taken_moved; /* Its store, chunks, occurrences or boundaries other than last's. */
     litryn_vector components, calls, fields, definitions, forwards, made;
     /* The itemization's chunks (the first `held` held), its suppliers, and each chunk's bases. */
     litryn_vector places, suppliers, bases;
@@ -55,7 +50,10 @@ struct litryn_evaluated_view
     /* Its realization's chunks as the driver walks them (litryn_content_realization_chunks),
      * held. */
     const litryn_driver_sequence *chunks;
-    bool collected; /* litryn_content_realization_collected. */
+    litryn_authored_handle story_content, taken_story;
+    bool limited, failed, taken;
+    bool taken_moved; /* Its store, chunks, occurrences or boundaries other than last's. */
+    bool collected;   /* litryn_content_realization_collected. */
 };
 
 #define TRY(expression) \
@@ -823,7 +821,8 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
      * (DEVELOPMENT "No artificial limits"). Each is checked, and charged as the records and bytes a
      * copy would hold. */
     const litryn_typography_store *store = litryn_typography_store_of(text.typography);
-    size_t contexts = 0, pool = 0;
+    size_t contexts = 0;
+    size_t pool = 0;
     const litryn_typography_context *held = litryn_typography_store_contexts(store, &contexts);
     (void)litryn_typography_store_text(store, &pool);
     for (size_t i = 0; i < contexts; ++i)
@@ -1021,7 +1020,9 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
      * and every count are the last ones'. */
     const litryn_edit_map unchanged = {.known = stated};
     const litryn_edit_map *runs = same ? &unchanged : map;
-    size_t contexts = 0, last_contexts = 0, pool = 0;
+    size_t contexts = 0;
+    size_t last_contexts = 0;
+    size_t pool = 0;
     const litryn_typography_context *now = litryn_typography_store_contexts(store, &contexts);
     const litryn_typography_context *then =
         litryn_typography_store_contexts(l->store, &last_contexts);
@@ -1112,15 +1113,20 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
         {
             continue; /* The records past the last paragraph: its chunk checked below. */
         }
+        if (i > text.paragraph_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         const litryn_text_paragraph *p = &text.paragraphs[i];
         const size_t start = p->logical_start;
         const size_t end = start + p->logical_length;
-        if (i > text.paragraph_count || !text.chunks[i].chunk ||
-            p->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(v, &text, p, contexts) ||
+        /* An empty paragraph has no bytes. Its proof is the same occurrence,
+         * owner and origin check that build makes in paragraph(). */
+        if (!text.chunks[i].chunk || !paragraph(v, &text, p, contexts) ||
             /* Its bytes whole scalars, the bytes around it beginning theirs. */
             (start < text.utf8_length && (text.utf8[start] & 0xC0) == 0x80) ||
             (end < text.utf8_length && (text.utf8[end] & 0xC0) == 0x80) ||
-            !utf8(text.utf8 + start, p->logical_length))
+            (p->logical_length && !utf8(text.utf8 + start, p->logical_length)))
         {
             /* Build decides, from nothing. */
             litryn_typography_store_drop(v->store);
@@ -1367,7 +1373,8 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evalua
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    size_t context_count = 0, context_text_length = 0;
+    size_t context_count = 0;
+    size_t context_text_length = 0;
     const litryn_typography_context *contexts =
         litryn_typography_store_contexts(v->store, &context_count);
     const unsigned char *context_text =
@@ -1487,9 +1494,12 @@ static bool same_supplier(const litryn_text_supplier *a, const litryn_text_suppl
 /* Whether two views' paragraphs, boundaries and suppliers are the same. */
 static bool same_text_records(const litryn_evaluated_view *a, const litryn_evaluated_view *b)
 {
-    const litryn_text_paragraph *pa = a->paragraphs.data, *pb = b->paragraphs.data;
-    const litryn_text_boundary *ba = a->boundaries.data, *bb = b->boundaries.data;
-    const litryn_text_supplier *sa = a->suppliers.data, *sb = b->suppliers.data;
+    const litryn_text_paragraph *pa = a->paragraphs.data;
+    const litryn_text_paragraph *pb = b->paragraphs.data;
+    const litryn_text_boundary *ba = a->boundaries.data;
+    const litryn_text_boundary *bb = b->boundaries.data;
+    const litryn_text_supplier *sa = a->suppliers.data;
+    const litryn_text_supplier *sb = b->suppliers.data;
     bool equal = a->paragraphs.length == b->paragraphs.length &&
                  a->boundaries.length == b->boundaries.length &&
                  a->suppliers.length == b->suppliers.length;

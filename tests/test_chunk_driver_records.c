@@ -1,4 +1,5 @@
 #include "chunk_driver.h"
+#include "driver_rows.h"
 #include "test.h"
 
 #include <stdint.h>
@@ -233,6 +234,15 @@ static void a_cursor_reads_records_alone_in_order(void)
     CHECK(c.index == ITEMS && !litryn_driver_cursor_record(&c));
     litryn_driver_cursor_next(&c); /* Past the last it stays. */
     CHECK(c.index == ITEMS && !litryn_driver_cursor_record(NULL));
+    litryn_driver_reader reader = {0};
+    for (size_t i = ITEMS; i-- > 0;)
+    {
+        litryn_u64 id = 0;
+        CHECK(litryn_driver_record_at(s, &reader, i) == record_at(s, i, &id));
+    }
+    CHECK(!litryn_driver_record_at(s, &reader, ITEMS));
+    CHECK(!litryn_driver_record_at(s, NULL, 0));
+    CHECK(!litryn_driver_record_at(NULL, &reader, 0));
     litryn_driver_sequence_drop(s);
     CHECK(state.live_count == 0 && store_state.live_count == 0);
 }
@@ -1097,8 +1107,28 @@ static void a_failed_walk_leaves_the_last_index(void)
     CHECK(state.live_count == 0);
 }
 
+/* Passes may split, join or replace different windows of a common base. */
+static void common_rows_are_the_intersection_of_both_passes(void)
+{
+    test_allocator_state state = {0};
+    litryn_vector edits;
+    CHECK(litryn_vector_init(&edits, test_allocator_make(&state), sizeof(litryn_edit_range),
+                             _Alignof(litryn_edit_range)) == LITRYN_OK);
+    const litryn_edit_range a[] = {{1, 3, 3}, {6, 9, 1}, {13, 14, 0}, {16, 18, 0}};
+    const litryn_edit_range b[] = {{2, 5, 1}, {8, 10, 3}, {16, 18, 0}, {20, 21, 2}};
+    CHECK(litryn_rows_between(a, 4, b, 4, &edits) == LITRYN_OK && edits.length == 4);
+    const litryn_edit_range *r = edits.data;
+    CHECK(r[0].start == 1 && r[0].end == 6 && r[0].length == 2);
+    CHECK(r[1].start == 7 && r[1].end == 9 && r[1].length == 5);
+    CHECK(r[2].start == 12 && r[2].end == 12 && r[2].length == 1);
+    CHECK(r[3].start == 16 && r[3].end == 17 && r[3].length == 2);
+    litryn_vector_destroy(&edits);
+    CHECK(state.live_count == 0);
+}
+
 int main(void)
 {
+    common_rows_are_the_intersection_of_both_passes();
     a_chunk_given_its_id_keeps_it();
     a_cursor_reads_records_alone_in_order();
     a_cursor_reads_records_in_batches_across_views();

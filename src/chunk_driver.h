@@ -59,6 +59,7 @@ typedef struct litryn_driver_chunk
     const void *prefix;
     litryn_u64 id;      /* The chunk's record id, from the session's counter; zero for none. */
     const void *record; /* What the stage made with it; NULL for none. */
+    litryn_u64 flags;   /* What the stage marks it with (litryn_driver_build_flags). */
 } litryn_driver_chunk;
 
 /* How a stage's records are held: every holder of a chunk holds its record once, and the last to
@@ -113,6 +114,10 @@ litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, 
 /* The record of the chunk added last, held by the build (the caller keeps its own hold); a build
  * initialized with records only. */
 litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *record);
+/* The flags of the chunk added last: bits the stage chooses, which a sequence folds by OR, so
+ * whether some chunk has one, and the first that has, are found in time logarithmic in its
+ * chunks (litryn_driver_sequence_flags, litryn_driver_sequence_find_flagged). */
+litryn_result litryn_driver_build_flags(litryn_driver_build *b, litryn_u64 flags);
 /* The id of the chunk added last (not zero), in place of one drawn from the build's ids: a stage
  * naming its records by its own numbering (a glyph run by its lines' origin). A chunk standing
  * for one it replaced (litryn_driver_stage.equal) takes that one's id still. */
@@ -132,6 +137,11 @@ size_t litryn_driver_sequence_count(const litryn_driver_sequence *s);
 /* Its counts summed over every chunk: the bases past the last. */
 void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
                                    size_t totals[LITRYN_DRIVER_SPACES]);
+/* Its chunks' flags folded by OR. */
+litryn_u64 litryn_driver_sequence_flags(const litryn_driver_sequence *s);
+/* The first chunk at or after `from` with a flag in `mask`; the chunk count for none. */
+size_t litryn_driver_sequence_find_flagged(const litryn_driver_sequence *s, size_t from,
+                                           litryn_u64 mask);
 /* The value handed into its first chunk; NULL without prefix values. */
 const void *litryn_driver_sequence_prefix(const litryn_driver_sequence *s);
 /* Chunk `index`, its bases summed in time logarithmic in the chunks. */
@@ -158,6 +168,19 @@ bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_
  * the keys the flat index made from its chunks holds, each with its chunk. Every walk under
  * litryn_driver_stage.verify is checked so. */
 litryn_result litryn_driver_sequence_check(const litryn_driver_sequence *s);
+
+/* A reader for a stage needing just the records, in either direction.
+ * Start it at zero. It borrows one span of its sequence until reset.
+ * No prefix sums or record numbers are needed to read a record. */
+typedef struct litryn_driver_reader
+{
+    const litryn_driver_sequence *sequence;
+    const unsigned char *entries;
+    size_t first, end;
+} litryn_driver_reader;
+
+const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                                    size_t i);
 
 /* Reads a sequence's chunks in order from one, carrying their bases. */
 typedef struct litryn_driver_cursor

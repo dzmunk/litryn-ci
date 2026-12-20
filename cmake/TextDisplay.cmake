@@ -12,6 +12,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
     target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        target_sources(litryn_text_display PRIVATE src/text_frame_setup.c src/text_paragraph_setup.c)
         target_link_libraries(litryn_text_display PUBLIC litryn::paragraph_optimizer)
         target_compile_definitions(litryn_text_display PUBLIC LITRYN_TEXT_OPTIMIZER=1)
         if(LITRYN_BUILD_HYPHENATION_LIANG)
@@ -110,7 +111,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_semantics.c
+    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_layout_inputs.c app/native_semantics.c
         app/native_page_targets.c app/native_paragraph_edit.c app/native_table_grid.c app/native_scene.c
         app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c

@@ -58,13 +58,13 @@ typedef struct litryn_text_layout_frames
     size_t story;
     /* Optional, with the request's reuse: what this frames' per-paragraph inputs changed by.
      * `inputs` names them (nonzero, once in the session), `inputs_from` the inputs they were made
-     * from, and `remade` holds remade_count ascending, disjoint [first, end) pairs of input
-     * paragraphs, numbered as now, a pair empty where paragraphs were only removed: every other
-     * paragraph's inputs are its own in `inputs_from`, moved past the pairs. The layout the reuse
+     * from, and `remade` holds remade_count disjoint edits in the last numbering.
+     * Each edit names the replaced paragraphs and the length of their replacement.
+     * Every other paragraph's inputs move unchanged past those edits. The layout the reuse
      * holds states its changes by them when it was laid out from `inputs_from` (its struts and
      * spacing); otherwise, or inputs_from zero, any paragraph's may differ. */
     litryn_u64 inputs, inputs_from;
-    const size_t *remade;
+    const litryn_edit_range *remade;
     size_t remade_count;
     /* Optional: each input paragraph's layout inputs, input_count of them (the materialized
      * paragraph inventory), or NULL with none, every value then zero. inputs_has states which of
@@ -135,6 +135,10 @@ typedef struct litryn_text_layout_frames
      *   and `y`, litryn_paragraph_record.nudges);
      * - side (SIDES): litryn_paragraph_record.side. */
     const litryn_paragraph_inputs *paragraph_inputs;
+    /* A shared sequence supplies its rows through this reader instead of an array.
+     * Each row remains valid for the layout, even after another read. */
+    const litryn_paragraph_inputs *(*input_at)(void *user, size_t paragraph);
+    void *input_user;
     size_t input_count;
     unsigned inputs_has; /* LITRYN_PARAGRAPH_HAS_* bits: which columns the set has. */
     /* The story opens a page of its own, a paginate's text (litryn_paragraph_flow.opens_page). */
@@ -144,6 +148,12 @@ typedef struct litryn_text_layout_frames
      * (litryn_text_layout_request.stand_ins). */
     bool wraps_ignored;
 } litryn_text_layout_frames;
+
+static inline const litryn_paragraph_inputs *
+litryn_text_layout_input(const litryn_text_layout_frames *f, size_t i)
+{
+    return f->input_at ? f->input_at(f->input_user, i) : &f->paragraph_inputs[i];
+}
 
 /* Why text could not be set as written, at its logical start: a refusal, or for lanes and spans
  * (`split`, `span`, LANGUAGE §4) the reason a paragraph was set without them

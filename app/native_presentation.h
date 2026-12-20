@@ -98,8 +98,7 @@ typedef struct litryn_live_native_policy
      * NULL: none), and whether a page that break opens is a `first` page: a `break-before:`'s,
      * not a `\\break`'s alone (LANGUAGE §7). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
-                               const litryn_paragraph_inputs *inputs, const bool *firsts,
-                               size_t input_count);
+                               const litryn_text_layout_frames *inputs);
     void *on_layout_user;
     /* Optional, with publishing: the layout's placement check (litryn_text_layout_request.placed).
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */
@@ -499,7 +498,7 @@ typedef struct litryn_native_presentation
      * span past the frames' columns is all of them, and in frames of one column (one entry)
      * every span is the column. */
     litryn_vector table_spans;
-    /* Its story's layout inputs per input paragraph (native_presentation.c), for the story's next
+    /* Its story's layout inputs per input paragraph (native_layout_inputs.c), for the story's next
      * capture: an edit of one range of paragraphs makes only the range's and its neighbours'
      * again. NULL without a publishing story. */
     struct litryn_native_layout_inputs *inputs;

@@ -112,6 +112,16 @@ static size_t expected_previous(const test_record *records, size_t before, size_
     return SIZE_MAX;
 }
 
+static size_t expected_flagged(const test_record *records, size_t count, size_t from, uint64_t mask)
+{
+    for (; from < count; ++from)
+    {
+        if (records[from].metric.flags & mask)
+            return from;
+    }
+    return SIZE_MAX;
+}
+
 static bool metric_queries(void)
 {
     enum
@@ -144,6 +154,12 @@ static bool metric_queries(void)
                   expected_previous(records, before, ceiling));
     }
     CHECK(blocks.flags == 7);
+    for (size_t from = 0; from <= COUNT; from += 29)
+    {
+        for (uint64_t mask = 0; mask < 8; ++mask)
+            CHECK(litryn_blocks_find_flagged(&blocks, from, mask) ==
+                  expected_flagged(records, COUNT, from, mask));
+    }
     {
         litryn_blocks_work work = {0};
         size_t prefix[LITRYN_BLOCK_METRICS];

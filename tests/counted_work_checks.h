@@ -357,6 +357,9 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             {
                 CHECK(work.label_seeks <= 4);
             }
+            /* Unchanged layout inputs and setup stay in the shared sequence,
+             * even when a split or join moves them to another index. */
+            CHECK(work.stage[LITRYN_STAGE_LAYOUT_INPUTS].copied == 0);
             /* Notes, overset and tables move lines far from the edit. */
             const bool far = document == 1 || (document >= 3 && document != 6);
             if (work.runs_redone || (!far && work.runs_rederived))

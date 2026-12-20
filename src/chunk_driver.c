@@ -56,6 +56,7 @@ typedef struct entry
     size_t count[LITRYN_DRIVER_SPACES];
     litryn_u64 identity;
     litryn_u64 label; /* Its order label: labels increase with the chunks' positions. */
+    litryn_u64 flags;
     const extra *extra;
 } entry;
 
@@ -81,7 +82,7 @@ typedef struct pending
     litryn_u64 identity;
     size_t first_identity, identity_count, first_read, read_count;
     const void *record;
-    litryn_u64 id, label;
+    litryn_u64 id, label, flags;
     bool backdated;
 } pending;
 
@@ -108,7 +109,7 @@ static const unsigned char *extra_values(const extra *x)
 static litryn_block_metric measure(const void *at)
 {
     const entry *e = at;
-    litryn_block_metric m = {.minimum = e->label};
+    litryn_block_metric m = {.minimum = e->label, .flags = e->flags};
     memcpy(m.sum, e->count, sizeof(m.sum));
     return m;
 }
@@ -286,6 +287,16 @@ litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, 
     return LITRYN_OK;
 }
 
+litryn_result litryn_driver_build_flags(litryn_driver_build *b, litryn_u64 flags)
+{
+    if (!b || !b->chunks.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    ((pending *)b->chunks.data)[b->chunks.length - 1].flags = flags;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_driver_build_id(litryn_driver_build *b, litryn_u64 id)
 {
     if (!b || !b->chunks.length || !id)
@@ -391,11 +402,16 @@ static litryn_result flush(litryn_driver_build *b)
     litryn_result s = LITRYN_OK;
     for (size_t i = 0; s == LITRYN_OK && i < n; ++i)
     {
-        entry e = {.identity = p[i].identity, .label = p[i].label};
+        entry e = {.identity = p[i].identity, .label = p[i].label, .flags = p[i].flags};
         memcpy(e.count, p[i].count, sizeof(e.count));
         const size_t size = extra_size(b, &p[i]);
         if (size)
         {
+            if (!at)
+            {
+                s = LITRYN_ERROR_INVALID_ARGUMENT;
+                break;
+            }
             extra *x = (extra *)(void *)at;
             *x = (extra){.owner = owner,
                          .bytes = size,
@@ -861,6 +877,22 @@ size_t litryn_driver_sequence_count(const litryn_driver_sequence *s)
     return s ? s->chunks.count : 0;
 }
 
+litryn_u64 litryn_driver_sequence_flags(const litryn_driver_sequence *s)
+{
+    return s ? s->chunks.flags : 0;
+}
+
+size_t litryn_driver_sequence_find_flagged(const litryn_driver_sequence *s, size_t from,
+                                           litryn_u64 mask)
+{
+    if (!s || from >= s->chunks.count || !(s->chunks.flags & mask))
+    {
+        return s ? s->chunks.count : 0;
+    }
+    const size_t at = litryn_blocks_find_flagged(&s->chunks, from, mask);
+    return at == SIZE_MAX ? s->chunks.count : at;
+}
+
 void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
                                    size_t totals[LITRYN_DRIVER_SPACES])
 {
@@ -885,7 +917,8 @@ static void chunk_of(const litryn_driver_sequence *s, const entry *e, size_t ind
                               .values = x ? extra_values(x) : NULL,
                               .prefix = x && s->prefix_size ? extra_base(x) + x->prefix_at : NULL,
                               .id = x ? x->id : 0,
-                              .record = x ? x->record : NULL};
+                              .record = x ? x->record : NULL,
+                              .flags = e->flags};
     memcpy(out->count, e->count, sizeof(out->count));
 }
 
@@ -920,6 +953,35 @@ size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s)
     const size_t entries = s->chunks.count * sizeof(entry);
     return s->allocation + entries + entries / 8 + s->extra_bytes + litryn_key_tree_bytes(s->ids) +
            litryn_key_tree_bytes(s->names);
+}
+
+const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                                    size_t i)
+{
+    if (!reader || !s)
+    {
+        return NULL;
+    }
+    const size_t stride = s->chunks.entry_size;
+    if (reader->sequence != s || i < reader->first || i >= reader->end)
+    {
+        litryn_blocks_cursor c;
+        if (litryn_blocks_cursor_begin(&s->chunks, i, &c) != LITRYN_OK)
+        {
+            return NULL;
+        }
+        size_t count;
+        const unsigned char *at = litryn_blocks_cursor_span(&c, &count);
+        if (!at)
+        {
+            return NULL;
+        }
+        /* The span starts at the cursor. Its offset is the number of
+         * earlier entries in the same contiguous view. */
+        *reader = (litryn_driver_reader){s, at - c.offset * stride, i - c.offset, i + count};
+    }
+    const entry *e = (const entry *)(const void *)(reader->entries + (i - reader->first) * stride);
+    return e->extra ? e->extra->record : NULL;
 }
 
 litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t index,
@@ -1006,7 +1068,7 @@ static bool same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *
         (x->identity_count > 1 &&
          memcmp(x->identities, y->identities, (x->identity_count - 1) * sizeof(litryn_u64))) ||
         x->read_count != y->read_count || memcmp(x->count, y->count, sizeof(x->count)) ||
-        (prefix_size && memcmp(x->prefix, y->prefix, prefix_size)))
+        x->flags != y->flags || (prefix_size && memcmp(x->prefix, y->prefix, prefix_size)))
     {
         return false;
     }
@@ -1408,7 +1470,8 @@ static void made_chunk(const litryn_driver_build *b, size_t i, litryn_driver_chu
         .prefix =
             b->prefix_size ? (const unsigned char *)b->prefixes.data + i * b->prefix_size : NULL,
         .id = p->id,
-        .record = p->record};
+        .record = p->record,
+        .flags = p->flags};
     memcpy(out->count, p->count, sizeof(out->count));
 }
 
@@ -1739,8 +1802,11 @@ static litryn_result cold_compare(litryn_allocator allocator, const litryn_drive
     {
         litryn_driver_chunk a;
         litryn_driver_chunk b;
-        litryn_driver_cursor_chunk(&x, &a);
-        litryn_driver_cursor_chunk(&y, &b);
+        if (!litryn_driver_cursor_chunk(&x, &a) || !litryn_driver_cursor_chunk(&y, &b))
+        {
+            s = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
         bool equal = same_chunk(&b, &a, made->prefix_size);
         if (equal && (a.record || b.record))
         {

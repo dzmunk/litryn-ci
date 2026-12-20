@@ -13,7 +13,8 @@ typedef struct model
 {
     size_t bytes[ITEMS];
     bool numbered[ITEMS];
-    litryn_u64 read[ITEMS]; /* The name it reads, zero for none. */
+    litryn_u64 read[ITEMS];  /* The name it reads, zero for none. */
+    litryn_u64 flags[ITEMS]; /* What it is marked with. */
     unsigned char values[NAMES][4];
     size_t value_length[NAMES];
     size_t refuse; /* An item the stage cannot make alone, SIZE_MAX for none. */
@@ -41,6 +42,10 @@ static litryn_result add_chunk(const model *m, litryn_driver_build *b, size_t i,
     if (s == LITRYN_OK && i % 9 == 4)
     {
         s = litryn_driver_build_identity(b, (litryn_u64)i + 1001);
+    }
+    if (s == LITRYN_OK && m->flags[i])
+    {
+        s = litryn_driver_build_flags(b, m->flags[i]);
     }
     if (s == LITRYN_OK && m->read[i])
     {
@@ -107,6 +112,7 @@ static void model_init(model *m)
         m->bytes[i] = 10 + i % 7;
         m->numbered[i] = i % 3 == 0;
         m->read[i] = i % 5 == 0 ? (litryn_u64)(i / 5 % NAMES) + 1 : 0;
+        m->flags[i] = i == 6 || i == 30 ? 1u : i == 23 ? 2u : 0u;
     }
     for (size_t n = 0; n < NAMES; ++n)
     {
@@ -134,6 +140,25 @@ static void walk_equals_full(model *m, const litryn_driver_sequence *last, const
     litryn_driver_sequence *cold = NULL;
     CHECK(full(m, a, &cold) == LITRYN_OK);
     CHECK(litryn_driver_sequence_equal(now, cold));
+    /* Its flags folded, and the first chunk with each found, as the model has them. */
+    litryn_u64 folded = 0;
+    for (size_t i = 0; i < ITEMS; ++i)
+    {
+        folded |= m->flags[i];
+    }
+    CHECK(litryn_driver_sequence_flags(now) == folded);
+    for (size_t from = 0; from <= ITEMS; from += 3)
+    {
+        for (litryn_u64 mask = 1; mask < 8; ++mask)
+        {
+            size_t first = from;
+            while (first < ITEMS && !(m->flags[first] & mask))
+            {
+                ++first;
+            }
+            CHECK(litryn_driver_sequence_find_flagged(now, from, mask) == first);
+        }
+    }
     /* The bases derived: each space's counts summed before every chunk, found alone and read in
      * order alike. */
     size_t bytes = 0;
@@ -178,6 +203,31 @@ static void named_chunks_are_made_again(void)
     /* A chunk's second node replaced: that chunk made again. */
     const litryn_u64 second[] = {8, 1014};
     walk_equals_full(&m, last, second, 2, 2);
+    litryn_driver_sequence_drop(last);
+    CHECK(state.live_count == 0);
+}
+
+/* A chunk made again with other flags: the sequence's fold and searches follow it. */
+static void flags_follow_made_chunks(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    model m;
+    model_init(&m);
+    litryn_driver_sequence *last = NULL;
+    CHECK(full(&m, a, &last) == LITRYN_OK);
+    CHECK(litryn_driver_sequence_flags(last) == 3u);
+    CHECK(litryn_driver_sequence_find_flagged(last, 0, 1u) == 6);
+    CHECK(litryn_driver_sequence_find_flagged(last, 7, 1u) == 30);
+    CHECK(litryn_driver_sequence_find_flagged(last, 24, 2u) == ITEMS);
+    m.flags[6] = 0;
+    m.flags[35] = 4u;
+    const litryn_u64 named[] = {7, 36};
+    walk_equals_full(&m, last, named, 2, 2);
+    m.flags[23] = 0;
+    m.flags[30] = 0;
+    const litryn_u64 cleared[] = {7, 24, 31, 36};
+    walk_equals_full(&m, last, cleared, 4, 4);
     litryn_driver_sequence_drop(last);
     CHECK(state.live_count == 0);
 }
@@ -759,6 +809,7 @@ static void a_splice_failing_to_allocate_leaves_nothing(void)
 int main(void)
 {
     named_chunks_are_made_again();
+    flags_follow_made_chunks();
     a_changed_prefix_is_carried_until_it_converges();
     a_changed_read_makes_its_reader_again();
     readers_are_found_by_name();

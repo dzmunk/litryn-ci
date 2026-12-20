@@ -806,6 +806,9 @@ DISPLAY_CONSUMERS = {
     "text_display_internal.h",
     "text_display_signature.c",
     "text_layout.c",
+    "text_frame_setup.c",
+    "text_paragraph_setup.c",
+    "text_layout_internal.h",
     "text_layout.h",
     "text_decorations.c",
     "text_decorations.h",
@@ -831,6 +834,8 @@ DISPLAY_CONSUMERS = {
     "inspection_capture.c",
     "inspection_capture.h",
     "native_presentation.c",
+    "native_layout_inputs.c",
+    "native_layout_inputs.h",
     "native_presentation.h",
     "native_semantics.c",
     "native_semantics.h",
@@ -870,6 +875,8 @@ DISPLAY_CONSUMERS = {
     "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
+    "forward_target_internal.h",
+    "forward_target_plan.c",
     "forward_targets.h",
     "forward_range.c",
     "forward_range.h",
@@ -2207,6 +2214,9 @@ def module_check() -> None:
             "composition_policy.c",
             "composition_policy.h",
             "text_layout.c",
+            "text_frame_setup.c",
+            "text_paragraph_setup.c",
+            "text_layout_internal.h",
             "native_presentation.c",
             "native_publication.c",
             # The hosts' pack loader, which supplies the provider's registry.
@@ -2681,7 +2691,9 @@ def module_check() -> None:
             "publishing.h",
             "stage_work.h",
         },
-        "forward_targets.c": {"forward_targets.h", "authored_profile.h", "hash_slot.h"},
+        "forward_target_internal.h": {"forward_targets.h"},
+        "forward_target_plan.c": {"forward_target_internal.h"},
+        "forward_targets.c": {"forward_target_internal.h", "authored_profile.h", "hash_slot.h"},
         "editor_range.h": {"editor_delete.h"},
         "editor_range.c": {"editor_range.h"},
         "forward_range.h": {"forward_targets.h", "editor_range.h"},
@@ -2722,7 +2734,11 @@ def module_check() -> None:
             "composition_diagnostics.h",
             "stage_work.h",
         },
+        "text_layout_internal.h": {"text_layout.h", "composition_policy.h", "driver_rows.h"},
+        "text_frame_setup.c": {"text_layout_internal.h"},
+        "text_paragraph_setup.c": {"text_layout_internal.h"},
         "text_layout.c": {
+            "text_layout_internal.h",
             "text_layout.h",
             "text_decorations.h",
             "composition_policy.h",
@@ -2932,12 +2948,14 @@ def module_check() -> None:
     ):
         raise SystemExit("native coordinator acquired source configuration authority")
     for name, allowed in {
+        "native_layout_inputs.c": {"native_layout_inputs.h", "native_policy.h"},
+        "native_layout_inputs.h": {"driver_rows.h", "native_presentation.h", "native_table_grid.h"},
         "native_table_grid.c": {"native_table_grid.h"},
         "native_table_grid.h": {"layout_unit.h", "typography.h"},
     }.items():
         actual = {p.name for p in dependencies(ROOT / "app" / name)}
         if actual != allowed:
-            raise SystemExit(f"unexpected table grid dependency in {name}: {actual ^ allowed}")
+            raise SystemExit(f"unexpected host dependency in {name}: {actual ^ allowed}")
     for name, allowed in exact.items():
         path = ROOT / "src" / name
         actual = {

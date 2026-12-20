@@ -24,7 +24,7 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 
 ## Next task
 
-1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Next, make paragraph setup records a shared sequence and measure the remaining walks for letters, splits and joins in prose and notes. Check change-only installation for the report and Wasm against the [responsiveness targets](EDITOR_PERFORMANCE.md).
+1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Reduce shaping and composition walks for letters, splits and joins in prose and notes, including generated numbers and repeated layout passes. Check change-only installation for the report and Wasm against the [responsiveness targets](EDITOR_PERFORMANCE.md).
 2. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).
@@ -388,7 +388,7 @@ Targets are frozen in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Responsivenes
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
 | Small documents, native Chrome | works | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Visual-first endpoint definitions" | Field Notes, the 14-page report and about 25 pages meet caret and preview in the latest native Chrome headless measurements; Firefox lanes not remeasured |
-| Typing in a 100-page story | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | keystroke to caret several times its target; the walks left are the open rows of [one incremental design](ROADMAP.md#one-incremental-design); tiling at 800% unmeasured |
+| Typing in a 100-page story | broken (gate pending) | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Typing latency" | keystroke to caret several times its target; the walks left are the open rows of [one incremental design](ROADMAP.md#one-incremental-design); tiling at 800% unmeasured |
 | Pages past the viewport | works (gate pending) | [PUBLISHING](PUBLISHING.md) "Pending pages" | Objects on exact pages can be selected. Every stage of an edit reads the story's latest capture, stopped or whole; its pending pages offer nothing. Repeated footer rows and unpainted pages publish whole. A batch in flight delays input. |
 | Frozen complete schedule | broken | [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md) "Frozen schedule" | misses caret and preview on every Field Notes lane and on the report; not run on the current engine |
 | Browser-owned Wasm caret | broken | [EDITOR_APP](EDITOR_APP.md) "Browser-owned execution" | Field Notes after idle misses the 100 ms caret target; whole-story layout alone takes about a frame in Wasm |

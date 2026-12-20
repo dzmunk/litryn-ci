@@ -1,0 +1,272 @@
+#ifndef LITRYN_TEXT_LAYOUT_INTERNAL_H
+#define LITRYN_TEXT_LAYOUT_INTERNAL_H
+#include "composition_policy.h"
+#include "driver_rows.h"
+#include "text_layout.h"
+
+/* A paragraph whose aligned edge can affect fitting takes its page sides
+ * from the last placement, by line start in that paragraph. Only changes
+ * from the preceding line's side need to be recorded. */
+typedef struct optical_edge
+{
+    size_t paragraph, start;
+    bool left;
+} optical_edge;
+
+typedef struct optical_pages
+{
+    litryn_vector changes;
+    unsigned pass;
+    bool retry;
+} optical_pages;
+
+/* Immutable per-operation resolution. Native callbacks consume the exact
+ * paragraph policy; they never infer paragraph identity from a font/style key. */
+typedef struct composition_context
+{
+    litryn_text_itemization_view items;
+    const litryn_composition_spec *defaults;
+    const optical_pages *optical;
+    /* With drop caps (LANGUAGE §4), the shaping: a cap's letters take no glyph scaling,
+     * letter spacing or protrusion, so its next lines stand exactly after it. */
+    bool caps;
+    litryn_typesetting_view shaped;
+    /* Letter spacing's basis: each shaped face's own space (litryn_prose_tracking). */
+    const litryn_prose_face_space *faces;
+    size_t face_count;
+    /* Protrusion's font data: each shaped face's own margin glyphs, only faces with some. */
+    const litryn_prose_face_margins *margins;
+    size_t margin_count;
+    /* Where the compositions' `protrusion-amounts` tables are held: the typography's and the
+     * request's (litryn_text_layout_request.protrusion_tables). */
+    const litryn_protrusion_tables *tables[2];
+    /* Each paragraph's inputs (litryn_text_layout_frames.paragraph_inputs), whose first-line
+     * indents it reads, indent_count of them, zero without line indents: an indented first line's
+     * opening cluster hangs nowhere. */
+    const litryn_text_layout_frames *inputs;
+    size_t indent_count;
+    /* Each paragraph's record (litryn_frame_setup) through cap_record, NULL without caps, whose
+     * drop cap's lines after its first stand beside it and hang nothing at its side (cap_count of
+     * them). */
+    litryn_paragraph_record_fn cap_record;
+    void *cap_user;
+    size_t cap_count;
+} composition_context;
+
+/* A paragraph's drop cap: its runs, [*first, *end), empty without one. */
+static inline void cap_runs(const composition_context *c, size_t pi, size_t *first, size_t *end)
+{
+    *first = *end = 0;
+    if (!c->caps || pi >= c->shaped.paragraph_count)
+    {
+        return;
+    }
+    const litryn_typesetting_paragraph *p = &c->shaped.paragraphs[pi];
+    for (size_t r = p->first_run; r < p->first_run + p->run_count; ++r)
+    {
+        if (c->shaped.runs[r].drop_cap)
+        {
+            *first = *end ? *first : r;
+            *end = r + 1;
+        }
+        else if (*end)
+        {
+            return;
+        }
+    }
+}
+
+/* Whether a fragment of a paragraph, by its key and face, is its drop cap's: a cap's size is its
+ * own, which no other text of its paragraph has in practice; if one did, it too would not scale. */
+static inline bool cap_fragment(const composition_context *c, size_t pi,
+                                const litryn_typesetting_key *k, litryn_typesetting_face face)
+{
+    size_t first;
+    size_t end;
+    cap_runs(c, pi, &first, &end);
+    for (size_t r = first; r < end; ++r)
+    {
+        const litryn_typesetting_key *x = &c->shaped.runs[r].key;
+        if (c->shaped.runs[r].face.value == face.value && x->family.offset == k->family.offset &&
+            x->family.length == k->family.length && x->language.offset == k->language.offset &&
+            x->language.length == k->language.length && x->weight == k->weight &&
+            x->width == k->width && x->style == k->style &&
+            litryn_typesetting_same_features(x, k) && litryn_typesetting_same_tracking(x, k) &&
+            litryn_typesetting_same_position(x, k) && litryn_typesetting_same_transform(x, k) &&
+            x->size.absolute.numerator == k->size.absolute.numerator &&
+            x->size.absolute.denominator == k->size.absolute.denominator &&
+            x->size.em.numerator == k->size.em.numerator)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+#ifdef LITRYN_TEXT_OPTIMIZER
+/* Shared paragraph setup and the frame-wide inputs its maker read. */
+typedef struct paragraph_set
+{
+    litryn_rows rows;
+    litryn_u64 generation;
+    /* In the shaping store only. The original edits from the common input
+     * base are needed when layout takes several passes before publication. */
+    litryn_u64 inputs, from;
+    const litryn_edit_range *edits;
+    size_t edit_count;
+    unsigned has;
+    litryn_layout_unit narrowest, increment, start;
+    size_t columns;
+    bool first, floor, regions, even, notes, identities;
+} paragraph_set;
+
+enum setup_flags
+{
+    SETUP_INVALID = 1u,
+    SETUP_INDEXED = 2u,
+    SETUP_LINE = 4u,
+    SETUP_TURNED = 8u,
+    SETUP_CAP = 16u,
+    SETUP_FIRST = 32u,
+    SETUP_ANCHOR = 64u,
+    SETUP_LANE_PARAGRAPH = 128u,
+    SETUP_LANE_COLUMNS = 256u,
+    SETUP_WRAP = 512u,
+    SETUP_SPAN = 1024u,
+    SETUP_NOTE_SPAN = 2048u,
+    SETUP_QUARTER = 4096u
+};
+
+typedef struct frame_composition
+{
+    litryn_allocator allocator;
+    const litryn_text_layout_request *request;
+    const litryn_linebreak_result *linebreak;
+    litryn_paragraph_flow flow;
+    litryn_publishing_flow_position *positions;
+    size_t *start_regions;
+    size_t paragraphs, position_count, storage;
+    bool line_oriented;
+    bool *start_aligned, *fitting, *justify_last;
+    litryn_paragraph_scoring *scoring;
+    size_t settings_count;
+    size_t caps; /* Paragraphs with a drop cap; its arrays are the flow's cap_*. */
+    const composition_context *context; /* Its drop caps' runs (cap_fragment). */
+    /* With split paragraphs, each paragraph's lanes as the placement checks them (its arrays are
+     * the flow's split_*); a refused one's reason and paragraph. */
+    litryn_publishing_flow_split *splits;
+    litryn_text_layout_refusal refusal;
+    size_t split_paragraph;
+    /* With a footnote's refusal (3090) that stands in, the end of the paragraphs from
+     * split_paragraph set without their break, table or span; else split_paragraph. */
+    size_t stand_end;
+    /* With spans, the flow's span arrays (span_count each), and the plan's regions as composition
+     * made them (region_total). */
+    litryn_publishing_flow_region *regions;
+    size_t region_total;
+    /* With footnotes, the paragraph whose mark is the first (where a refusal is located), and the
+     * plan's areas as composition made them (area_count). */
+    size_t first_mark;
+    litryn_publishing_flow_area *areas;
+    size_t area_count;
+    size_t *note_mark_lines, *note_starts;
+    size_t note_paragraph;
+    /* Text wrap: the flow's blocks (wrap_count), and one column's as the graph gives them, room
+     * for the most any column has (wrap_read_count). */
+    litryn_paragraph_wrap *wraps;
+    litryn_publishing_wrap_block *wrap_read;
+    size_t wrap_read_count;
+    /* Shaped frames (the flow's shaped and room): every shaped frame's outline as straight rings
+     * (outline_rings), and for each region its rings, inset and column box (rooms, region_count
+     * of them; count zero for a region of a rectangular frame). */
+    litryn_vector outline_rings;
+    /* Outline wraps (litryn_publishing_wrap_outlines): their records, their rings in
+     * outline_rings; a region's in rooms[region].wrap_first, wrap_count. */
+    litryn_vector wrap_outlines;
+
+    struct room_region
+    {
+        size_t first, count;
+        litryn_layout_unit inset, left, top, right;
+        bool along; /* A path frame's: its whole measure. */
+        size_t wrap_first, wrap_count;
+    } *rooms;
+
+    litryn_u64 *shaped;
+    bool *along; /* litryn_paragraph_flow.along. */
+    /* With split paragraphs (frame_lanes), whether the thread's columns are all as wide, and the
+     * first paragraph that cannot be split (SIZE_MAX: none), refused for lane_refusal. */
+    bool lanes_even;
+    /* With spanning paragraphs (frame_spans): whether the story has a frame (spans_framed), and
+     * its frames' columns are not all one width and gutter where some frame has several
+     * (spans_uneven); the columns of the thread's first frame when paragraphs span them, else
+     * zero. */
+    bool spans_framed, spans_uneven;
+    size_t span_frame_columns;
+    /* With quarter-turned cells, each paragraph's cell measure as learnt (litryn_learn_turned),
+     * zero for every other paragraph, which its record's cell_measure takes. */
+    litryn_layout_unit *measures;
+    /* With a frame's first-baseline, the flow's first_*:
+     * the frame's kind and length per region, and each paragraph's record its three metrics
+     * (first_framed: the first such frame of the story, where a refusal is located). */
+    unsigned char *first_kinds;
+    litryn_layout_unit *first_lengths;
+    size_t first_framed;
+    paragraph_set set;
+    litryn_driver_reader reader;
+    litryn_vector changes; /* The setup edits, in the last numbering. */
+    bool patched;
+    unsigned record_has;
+    /* The composer's flow (litryn_frame_records): `flow` reading each paragraph's setup in
+     * the shared sequence. */
+    litryn_paragraph_flow composed;
+} frame_composition;
+
+/* What text set without what it cannot take leaves of the request (LANGUAGE "Problems and their
+ * stand-ins"): the request with its frames' paragraph inputs copied (count of them), in storage
+ * this layout owns, each such paragraph's lanes, span, break or table cleared, and its wraps
+ * ignored once a wrap could not be set. */
+typedef struct standing_request
+{
+    litryn_text_layout_request request;
+    litryn_text_layout_frames frames;
+    litryn_paragraph_inputs *rows;
+    size_t count;
+} standing_request;
+
+litryn_result litryn_frame_room(void *user, size_t region, litryn_layout_unit top,
+                                litryn_layout_unit height,
+                                litryn_layout_unit out[2 * LITRYN_PARAGRAPH_STRETCHES],
+                                size_t *count);
+litryn_result litryn_frame_allocate(frame_composition *f, size_t count, size_t size,
+                                    size_t alignment, void **out);
+bool litryn_footnote_refusal(litryn_text_layout_refusal refusal);
+bool litryn_stands_in(const litryn_text_layout_request *q, const frame_composition *f);
+litryn_result litryn_stand_in(litryn_allocator a, standing_request *standing,
+                              const litryn_text_layout_request **q, const frame_composition *f,
+                              size_t logical_start);
+void litryn_standing_destroy(litryn_allocator a, standing_request *standing);
+void litryn_frame_destroy(frame_composition *f);
+litryn_result litryn_frame_strut(void *user, const litryn_line_geometry_strut_request *q,
+                                 litryn_line_geometry_strut *out);
+litryn_result litryn_paragraph_set_build(frame_composition *f,
+                                         const litryn_typesetting_report *shape,
+                                         const litryn_typesetting_view *view,
+                                         const litryn_text_itemization_view *items,
+                                         litryn_layout_unit narrowest, const paragraph_set *last,
+                                         litryn_stage_count *work);
+const litryn_line_geometry_strut *litryn_frame_strut_at(frame_composition *f, size_t i);
+litryn_result litryn_frame_spacing(void *user, const litryn_block_layout_spacing_request *q,
+                                   litryn_block_layout_spacing *out);
+litryn_result litryn_frame_notes_plan(frame_composition *f,
+                                      const litryn_paragraph_optimizer_view *selected);
+litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_result *breaks,
+                                 const litryn_typesetting_report *shape, const paragraph_set *last,
+                                 litryn_stage_count *work);
+const litryn_paragraph_record *litryn_frame_record_at(void *user, size_t paragraph);
+litryn_result litryn_frame_records(frame_composition *f);
+litryn_result litryn_learn_turned(frame_composition *f, const litryn_paragraph_optimizer_request *q,
+                                  const litryn_paragraph_interactive_options *options,
+                                  litryn_stage_count *work);
+#endif
+#endif

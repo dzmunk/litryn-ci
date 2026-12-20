@@ -59,6 +59,7 @@ typedef struct litryn_paragraph_inputs
     unsigned split_lanes, span_columns, row_span;
     unsigned char break_before, cell, row_role, cell_turn, anchor;
     bool line_oriented, grid_align;
+    bool opens_first; /* Its break opens a first page (a break-before declaration). */
 } litryn_paragraph_inputs;
 
 /* The most words of a paragraph's identity a setup record holds (litryn_paragraph_setup). */

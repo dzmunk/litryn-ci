@@ -93,6 +93,10 @@ typedef struct litryn_paragraph_reuse_shaping
     litryn_typesetting_result *shaping;
     litryn_linebreak_result *breaks;
     litryn_hyphenation_result *hyphens;
+    /* The paragraph setup made from this shaping, opaque to the optimizer.
+     * It travels with the shaping across partner stores. */
+    void *setup;
+    void (*drop_setup)(void *setup);
 } litryn_paragraph_reuse_shaping;
 
 litryn_allocator litryn_paragraph_reuse_allocator(const litryn_paragraph_reuse *);

@@ -1291,6 +1291,62 @@ size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, 
     return result;
 }
 
+static bool next_flagged(const litryn_blocks *blocks, const litryn_block_index *node, size_t base,
+                         size_t from, uint64_t mask, size_t *out, litryn_blocks_work *work)
+{
+    count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+    if (from >= node->records || !(node->total.flags & mask))
+    {
+        return false;
+    }
+    if (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        const size_t left_count = internal->left->records;
+        if (from < left_count && next_flagged(blocks, internal->left, base, from, mask, out, work))
+        {
+            return true;
+        }
+        return next_flagged(blocks, internal->right, base + left_count,
+                            from > left_count ? from - left_count : 0, mask, out, work);
+    }
+    const block_index_leaf *leaf = (const block_index_leaf *)node;
+    size_t view_base = 0;
+    for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+    {
+        const litryn_block_view *view = &leaf->views[view_index];
+        count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+        if (view_base + view->count > from && (view->total.flags & mask))
+        {
+            for (size_t entry = from > view_base ? from - view_base : 0; entry < view->count;
+                 ++entry)
+            {
+                const litryn_block_metric metric =
+                    blocks->measure(view->block->data + (view->first + entry) * blocks->entry_size);
+                count_optional(work == NULL ? NULL : &work->query_records_measured, 1);
+                if (metric.flags & mask)
+                {
+                    *out = base + view_base + entry;
+                    return true;
+                }
+            }
+        }
+        view_base += view->count;
+    }
+    return false;
+}
+
+size_t litryn_blocks_find_flagged(const litryn_blocks *blocks, size_t from, uint64_t mask)
+{
+    size_t result = SIZE_MAX;
+    assert(blocks != NULL && blocks->pending.length == 0 && from <= blocks->count);
+    if (blocks->root != NULL)
+    {
+        (void)next_flagged(blocks, blocks->root, 0, from, mask, &result, NULL);
+    }
+    return result;
+}
+
 static size_t view_ordinal(const litryn_blocks *blocks, size_t index)
 {
     size_t within;

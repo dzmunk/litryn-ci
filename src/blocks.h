@@ -115,6 +115,8 @@ size_t litryn_blocks_find_previous_minimum(const litryn_blocks *blocks, size_t b
                                            uint64_t ceiling);
 size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, size_t before,
                                                    uint64_t ceiling, litryn_blocks_work *work);
+/* First entry at or after `from` whose measured flags meet `mask`; SIZE_MAX for none. */
+size_t litryn_blocks_find_flagged(const litryn_blocks *blocks, size_t from, uint64_t mask);
 litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
                                          litryn_blocks_cursor *cursor);
 const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor);

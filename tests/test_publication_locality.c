@@ -7464,6 +7464,23 @@ static bool edit_realized(session *t, const char *from, const char *to, const ch
     return true;
 }
 
+/* Replacing a style name preserves the item's nodes but changes bytes
+ * outside its text. Its empty paragraph must retain its authored owner. */
+static bool empty_item_marker_edits(void)
+{
+    static const char text[] =
+        "\\style(star, marker: \"*\")\n\\style(plus, marker: \"+\")\n"
+        "\\paginate(body){Before.\n\n\\list{\\item(style: star){}\\item{Other.}}\n\nAfter.}";
+    session t[3] = {0};
+    CHECK(open_three(t, text, sizeof(text) - 1, false));
+    CHECK(edit_realized(t, "star){}", "plus){}", "change an empty item's marker"));
+    CHECK(edit_realized(t, "plus){}", "star){}", "restore an empty item's marker"));
+    CHECK(edit_realized(t, "star){}", "star){First.}", "fill the empty item"));
+    CHECK(edit_realized(t, "star){First.}", "star){}", "empty the item again"));
+    CHECK(close_three(t));
+    return true;
+}
+
 /* A split walks on a store derived from the last one, sharing its records: the shaping keeps every
  * other paragraph by its records' identity, shaping and signing the two halves alone; a join
  * shapes and signs the one paragraph it makes, and a letter, on the last store, its own. */
@@ -9700,8 +9717,9 @@ int main(int argc, char **argv)
                     letters_beside_contents_are_one_paragraphs() &&
                     edits_between_publications_agree() && commands_in_several_paragraphs_agree() &&
                     joins_near_the_start_are_taken_at_any_length() &&
-                    declared_inputs_equal_cold() && splits_shape_alone() &&
-                    margin_on_mixed_paper() && a_letter_takes_its_other_pages() &&
+                    declared_inputs_equal_cold() && empty_item_marker_edits() &&
+                    splits_shape_alone() && margin_on_mixed_paper() &&
+                    a_letter_takes_its_other_pages() &&
                     retained_page_chunks_end_with_their_session() && margin_story_order() &&
                     margin_moves_body() && snapshot_chunks_keep_their_bytes() &&
                     section_transport_allocation_failures() &&

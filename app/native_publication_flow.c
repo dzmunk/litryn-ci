@@ -172,6 +172,10 @@ void litryn_native_page_marks_release(litryn_native_page_marks *m)
 /* Room for `count` marks, from the marks' allocator; on failure nothing changes. */
 static litryn_result marks_reserve(litryn_native_page_marks *m, size_t count)
 {
+    if (m->count > m->capacity || (m->capacity && !m->marks))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     if (count <= m->capacity)
     {
         return LITRYN_OK;
@@ -184,7 +188,7 @@ static litryn_result marks_reserve(litryn_native_page_marks *m, size_t count)
     litryn_publishing_page_mark *grown = NULL;
     TRY(litryn_allocate(m->allocator, capacity * sizeof(*grown),
                         _Alignof(litryn_publishing_page_mark), (void **)&grown));
-    if (m->count)
+    if (m->marks && m->count)
     {
         memcpy(grown, m->marks, m->count * sizeof(*grown));
     }
@@ -212,6 +216,10 @@ litryn_result litryn_native_page_marks_set(litryn_native_page_marks *into, litry
     TRY(marks_reserve(into, count));
     if (count)
     {
+        if (!into->marks)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         memcpy(into->marks, marks, count * sizeof(*marks));
     }
     into->count = count;
@@ -238,13 +246,13 @@ bool litryn_native_page_marks_equal(const litryn_publishing_page_mark *a, size_t
 
 /* What breaks made of flow `sequence`'s occurrences in this layout (LANGUAGE §7): the one
  * holding the first line of a paragraph whose `break-before:` breaks before a page (`page`, `left`
- * or `right`) is opened, a `first` page, which a `\\break` alone (firsts[paragraph] false) does
+ * or `right`) is opened, a `first` page, which a `\\break` alone (opens_first false) does
  * not make; one holding no line just before the page a side break opened, of either kind, is the
  * blank page that break inserted. They replace the flow's marks in `into`. */
 static litryn_result flow_marks(const litryn_publishing_view *view, size_t sequence,
                                 const litryn_text_display *display,
-                                const litryn_paragraph_inputs *inputs, const bool *firsts,
-                                size_t input_count, litryn_native_page_marks *into)
+                                const litryn_text_layout_frames *inputs,
+                                litryn_native_page_marks *into)
 {
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
@@ -252,6 +260,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     const unsigned occurrences = view->sequences[sequence].occurrences;
     /* Per occurrence: bit 0 a line, bit 1 opened, bit 2 blank. Per paragraph: its first line
      * seen. Sized to them (DEVELOPMENT "No artificial limits"). */
+    const size_t input_count = inputs ? inputs->input_count : 0;
     const size_t bytes = (size_t)occurrences + 1 + input_count;
     unsigned char *flags = NULL;
     const litryn_allocator a = into->allocator;
@@ -273,9 +282,10 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
         const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
         if (paragraph < input_count && !seen[paragraph])
         {
-            const unsigned char broken = inputs[paragraph].break_before;
+            const litryn_paragraph_inputs *row = litryn_text_layout_input(inputs, paragraph);
+            const unsigned char broken = row->break_before;
             seen[paragraph] = 1;
-            flags[at] |= broken >= 3 && firsts[paragraph] ? 2u : 0u;
+            flags[at] |= broken >= 3 && row->opens_first ? 2u : 0u;
             /* The side break left the page before empty: that page is its blank. */
             if (broken >= 4 && at > 1)
             {
@@ -349,8 +359,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
  * continues, and what breaks made of their occurrences. */
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
-                                                      const litryn_paragraph_inputs *inputs,
-                                                      const bool *firsts, size_t input_count)
+                                                      const litryn_text_layout_frames *inputs)
 {
     const anchoring *k = user;
     litryn_publishing_view view;
@@ -367,7 +376,7 @@ litryn_result litryn_native_publication_anchor_layout(void *user,
         }
         if (k->marks)
         {
-            TRY(flow_marks(&view, t, display, inputs, firsts, input_count, k->marks));
+            TRY(flow_marks(&view, t, display, inputs, k->marks));
         }
     }
     return LITRYN_OK;
@@ -386,6 +395,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
      * story's evaluation (its shaping is then kept across passes and edits). Nothing is recorded
      * for a later evaluation: the store keeps the story evaluation's chunks. */
     const litryn_story_store *store = q->stories;
+    const litryn_native_presentation *previous = NULL;
     if (store && q->pages != LITRYN_PUBLICATION_REUSE_OFF && story < view.story_count)
     {
         const story_entry *entries = store->entries.data;
@@ -402,6 +412,7 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
         {
             /* Only to take from: locating Texts to record chunks for later is the story's
              * evaluation's work. */
+            previous = &last->native;
             request.text =
                 (litryn_text_reuse){.previous = last->chunks,
                                     .locate = litryn_native_publication_locate_text,
@@ -445,6 +456,10 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
             .direct_story = true,
             .reuse = q->reuse && story < q->reuse_count ? q->reuse[story] : NULL,
             .layout_only = true,
+            .previous = previous,
+            .records_allocator = previous ? store->allocator : (litryn_allocator){0},
+            .verify_pages = q->pages == LITRYN_PUBLICATION_REUSE_VERIFY,
+            .paragraph_edits_full = q->paragraph_edits_full,
             .capture_limits = &capture,
             .reference_search = q->reference_search,
             .work = q->work,
@@ -771,7 +786,7 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
      * text may read page numbers the flows set, so with flows they are measured again at the
      * sized counts, and the flows sized once more from the minimum counts when an area moved;
      * an area that moves again then is the production check's refusal. */
-    if (base.grown_count)
+    if (measured)
     {
         r = size_grown(a, q, &base, &report, measured);
         if (r == LITRYN_OK)
@@ -783,7 +798,7 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     {
         r = size_flows(a, q, &base, &report, counts, written);
     }
-    if (r == LITRYN_OK && base.grown_count && base.sequence_count)
+    if (r == LITRYN_OK && measured && base.sequence_count)
     {
         r = size_grown(a, q, &base, &report, measured);
         if (r == LITRYN_OK && grown_differ(&report, measured))

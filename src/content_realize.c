@@ -1748,7 +1748,7 @@ static resume_state resume_here(const builder *b)
         story ? litryn_typography_context_at(b->typography.result, story->context) : NULL;
     const open_body *bodies = b->bodies.data;
     const bool story_body =
-        b->bodies.length == 1 && bodies[0].story && bodies[0].depth == 1 &&
+        story && b->bodies.length == 1 && bodies[0].story && bodies[0].depth == 1 &&
         bodies[0].context == story->context && bodies[0].owner.occurrence == 0 &&
         bodies[0].owner.domain == LITRYN_FLOW_AUTHORED &&
         litryn_authored_handle_equal(bodies[0].node, story->authored) &&
@@ -4700,8 +4700,8 @@ static litryn_result drive_resumed(drive *d, litryn_content_realization *result)
     }
     const litryn_text_itemization *r = rd.started ? b->flow.result : NULL;
     if (status == LITRYN_OK &&
-        (walked.outcome != LITRYN_DRIVER_TAKEN || rd.refused || !rd.walks || walk_refused(b) ||
-         rd.placed != rd.waiting.length || rd.covered != d->splice_count ||
+        (walked.outcome != LITRYN_DRIVER_TAKEN || rd.refused || !rd.walks || !r ||
+         walk_refused(b) || rd.placed != rd.waiting.length || rd.covered != d->splice_count ||
          b->report.work.flow.exceeded != LITRYN_FLOW_LIMIT_NONE ||
          litryn_driver_sequence_count(chunks) != r->chunks.length ||
          r->chunks.length != r->paragraphs.length + 1 ||
@@ -4762,6 +4762,16 @@ static litryn_result drive_resumed(drive *d, litryn_content_realization *result)
     return status;
 }
 
+static void drop_replayed(drive *d)
+{
+    const made_chunk *made = d->made.data;
+    for (size_t i = 0; i < d->made.length; ++i)
+    {
+        litryn_text_itemization_destroy(made[i].one);
+    }
+    litryn_vector_clear(&d->made);
+}
+
 static litryn_result drive_build(drive *d, litryn_content_realization *result,
                                  litryn_allocator bounded)
 {
@@ -4820,13 +4830,27 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
                                        .changed_count = d->changed.length / 2};
     DRIVE_TRY(litryn_driver_walk(bounded, d->last->chunks, &change, &stage, &walked, &chunks));
     const bool within = d->held_count == d->splice_count;
-    if (walked.outcome != LITRYN_DRIVER_TAKEN || d->outcome != LITRYN_CONTENT_DRIVE_NONE || !within)
+    if (walked.outcome != LITRYN_DRIVER_TAKEN || d->outcome != LITRYN_CONTENT_DRIVE_NONE)
     {
         litryn_driver_sequence_drop(chunks);
-        return refuse_drive(
-            d, walked.outcome == LITRYN_DRIVER_TAKEN && within ? LITRYN_CONTENT_DRIVE_CHUNK
-               : walked.outcome == LITRYN_DRIVER_TAKEN         ? LITRYN_CONTENT_DRIVE_ITEM
-                                                               : LITRYN_CONTENT_DRIVE_CHUNK);
+        return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
+    }
+    if (!within)
+    {
+        /* Node pairing alone does not prove a text edit. A value may have
+         * changed outside the fragments. Give up the replay and resume at
+         * the enclosing item, rebuilding its contexts and checking the
+         * ranges and prefix exactly as for an unpaired edit. */
+        const litryn_stage_count replay = {
+            .made = d->made.length, .compared = walked.reads, .walked = walked.runs};
+        litryn_driver_sequence_drop(chunks);
+        drop_replayed(d);
+        litryn_typography_destroy(result->typography);
+        result->typography = NULL;
+        d->typography = NULL;
+        litryn_result status = drive_resumed(d, result);
+        litryn_stage_count_add(&result->work, &replay);
+        return status;
     }
     result->chunks = chunks;
     /* The new itemization. */
@@ -5040,11 +5064,7 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     {
         status = drive_build(&d, result, bounded);
     }
-    const made_chunk *made = d.made.data;
-    for (size_t i = 0; i < d.made.length; ++i)
-    {
-        litryn_text_itemization_destroy(made[i].one);
-    }
+    drop_replayed(&d);
     litryn_vector_destroy(&d.made);
     litryn_vector_destroy(&d.fragments);
     litryn_vector_destroy(&d.ends);
@@ -5071,6 +5091,10 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
             result->live += chunked;
             result->peak = result->live > result->peak ? result->live : result->peak;
         }
+    }
+    if (status == LITRYN_OK && d.outcome == LITRYN_CONTENT_DRIVE_TAKEN && !result->typography)
+    {
+        status = LITRYN_ERROR_INVALID_ARGUMENT;
     }
     if (status != LITRYN_OK || d.outcome != LITRYN_CONTENT_DRIVE_TAKEN || result->storage_limit)
     {
