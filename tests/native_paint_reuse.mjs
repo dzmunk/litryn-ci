@@ -1247,6 +1247,39 @@ const resized = { ...parts.pages[0], before: parts.pages[0].before.replace('576'
 assert.notEqual(window.litrynPrepareVisualPaint(resized, paths, memo), memo);
 const changedBank = new Map(paths);
 changedBank.set(g12, `<path id="${g12}" d="M88"/>`);
+// Keep the verified page unread through an unrelated change of definitions.
+// A changed used outline still rebuilds against the new path, even if the
+// previous paint was shown pending across several changes of the bank.
+{
+    const keyed = { ...parts.pages[0], keys: ['lead', 'line'] };
+    const held = window.litrynPrepareVisualPaint(keyed, paths, null, 'original');
+    let reads = 0;
+    const candidate = {
+        before: keyed.before,
+        keys: [...keyed.keys],
+        get paint() {
+            reads++;
+            return keyed.paint;
+        },
+    };
+    const kept = window.litrynPrepareVisualPaint(candidate, unrelated, held, 'more');
+    assert.equal(kept, held);
+    assert.equal(window.litrynPrepareVisualPaint(candidate, paths, kept, 'original'), held);
+    assert.equal(reads, 0);
+    const changed = window.litrynPrepareVisualPaint(candidate, changedBank, held, 'different');
+    assert.notEqual(changed, held);
+    assert.deepEqual(plain(changed.visual), plain(window.litrynVisualPaint(keyed, changedBank)));
+    assert.throws(
+        () => window.litrynPrepareVisualPaint(candidate, new Map(), held, null),
+        /Missing native outline/,
+    );
+    for (const keys of [null, ['line', 'lead'], ['lead'], ['lead', 'other']]) {
+        candidate.keys = keys;
+        reads = 0;
+        assert.equal(window.litrynPrepareVisualPaint(candidate, paths, held, 'original'), held);
+        assert(reads > 0);
+    }
+}
 const refreshed = window.litrynPrepareVisualPaint(parts.pages[0], changedBank, memo);
 assert.notEqual(refreshed, memo);
 assert.deepEqual(

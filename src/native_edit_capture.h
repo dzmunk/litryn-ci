@@ -22,6 +22,11 @@ typedef struct litryn_native_edit_source_segment
     const litryn_native_edit_source *stops; /* Positions relative to base. */
     size_t first, count;                    /* Its stops' numbers in the capture. */
     size_t base;
+    /* Greatest relative position in the whole chunk (zero when none). A slice keeps
+     * that bound. The closed interval from base to base + reach may wrap. */
+    size_t reach;
+    /* Greatest end through this segment and least start from here to the last. */
+    size_t prefix_end, suffix_start;
 } litryn_native_edit_source_segment;
 
 typedef struct litryn_native_edit_capture

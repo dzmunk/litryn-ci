@@ -1135,19 +1135,30 @@ window.litrynVisualPaint = (page, resources) => {
 // Retain only the current page's exact paint and the outlines it used. A candidate may borrow
 // this immutable value, never a reader or edit target. Resource namespaces are checked by the
 // installer before supplying a previous value.
-window.litrynPrepareVisualPaint = (page, resources, previous = null) => {
+window.litrynPrepareVisualPaint = (page, resources, previous = null, definitionsKey = null) => {
     const viewport = page.before.slice(page.before.indexOf('<s' + 'vg class="page" '));
+    // The verified units prove the paint without joining it. A changed bank
+    // needs just the outlines this page drew. The keys belong to the prepared
+    // paint itself, even when a pending page spans several publications.
     if (
         previous &&
-        page.paint === previous.paint &&
         viewport === previous.visual.viewport &&
-        [...previous.dependencies].every(([id, path]) => resources.get(id) === path)
-    )
-        return previous;
+        (window.litrynSameUnits(page.keys, previous.keys) || page.paint === previous.paint)
+    ) {
+        if (definitionsKey && definitionsKey === previous.definitionsKey) return previous;
+        let same = true;
+        for (const [id, path] of previous.dependencies) {
+            if (resources.get(id) !== path) {
+                same = false;
+                break;
+            }
+        }
+        if (same) return previous;
+    }
     const visual = window.litrynVisualPaint(page, resources),
         dependencies = new Map();
     for (const draw of visual.draws) dependencies.set(draw.id, resources.get(draw.id));
-    return { paint: page.paint, visual, dependencies };
+    return { paint: page.paint, visual, dependencies, keys: page.keys ?? null, definitionsKey };
 };
 // The same paint: skeleton, viewport and every draw but its diagnostics, with the same outlines.
 window.litrynVisualEqual = (a, b, resources, before) =>

@@ -52,6 +52,9 @@ typedef struct litryn_stage_work
     size_t runs_made, runs_rederived, runs_redone;
     /* Searches for paragraph labels in page order, excluding sequential reads. */
     size_t label_seeks;
+    /* Post-edit relocation reads of stop-source segments and individual stop positions.
+     * Excludes the verification walk. */
+    size_t relocation_segments, relocation_stops;
     /* The composer's resumed searches that took the kept selection past a checkpoint where every
      * state moved by one offset, and where the state it crosses from was least by its cost to go
      * (PARAGRAPH_OPTIMIZATION "Resumed search"); those that composed another state's kept least
@@ -81,6 +84,8 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     {
         litryn_stage_count_add(&to->stage[i], &from->stage[i]);
     }
+    to->relocation_segments = litryn_stage_sum(to->relocation_segments, from->relocation_segments);
+    to->relocation_stops = litryn_stage_sum(to->relocation_stops, from->relocation_stops);
     to->label_seeks = litryn_stage_sum(to->label_seeks, from->label_seeks);
     to->runs_made = litryn_stage_sum(to->runs_made, from->runs_made);
     to->runs_rederived = litryn_stage_sum(to->runs_rederived, from->runs_rederived);

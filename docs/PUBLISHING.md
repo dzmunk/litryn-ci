@@ -2447,9 +2447,12 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   views). When most of the sections arrived (complete sections, or a megabyte or more), a unit that
   arrived equal to a base unit takes its text by key. `tests/editor_sections.mjs` requires every
   delta's units to equal a cold verification and decoding of the complete sections. A page whose
-  paint units (its lead, lines and the rest after each, keyed together) and outline units are the
-  installed ones is taken unread (`litrynPaintUnits`), its units joined only when its paint is read, keeping its
-  section tag and the attributes it was last given. Each publication is a new reader
+  verified paint units (its lead, lines and the rest after each, in order) and viewport match
+  the installed paint can stay unread. In the same resource namespace, the definitions unit's
+  key proves the outlines. If that key changed or is absent, each outline the page used must
+  still have exactly the same path. The prepared paint holds its own keys even while shown
+  pending. Without equal paint keys the reader compares the joined bytes. The section tag and
+  interaction evidence are checked separately. Each publication is a new reader
   generation loading changed pages ([OUTPUT](OUTPUT.md#changed-page-loads)). Adoption keeps the
   synchronous contract: nothing changes source or activates old interaction.
   `LITRYN_PUBLICATION_UPDATE=full` requests full HTML, the same-build control; values other than

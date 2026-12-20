@@ -9661,7 +9661,8 @@ int main(int argc, char **argv)
     int result = 0;
     if (argc == 2 && !strcmp(argv[1], "--exact-set"))
     {
-        result = stopped_object_read() && exact_pages_are_a_set() &&
+        result = stopped_object_read() && exact_pages_are_a_set() && captured_stop_intervals() &&
+                         relocation_reads_its_page(8) && relocation_reads_its_page(64) &&
                          a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
                          source_pages_by_reach() && an_asked_page_of_several_stories_is_exact() &&
                          a_reveal_at_a_story_end_asks_its_page() &&
@@ -9739,9 +9740,11 @@ int main(int argc, char **argv)
                     a_reveal_at_a_story_end_asks_its_page() &&
                     a_reveal_of_a_structural_place_finds_its_page() &&
                     find_counts_matches_and_rounds_them_outward() && stopped_object_read() &&
-                    exact_pages_are_a_set() && a_selection_makes_its_ends_exact() &&
-                    last_lines_take_the_next_page() && source_pages_by_reach() &&
-                    taken_pages_stay_exact() && a_new_last_page_takes_the_splice() &&
+                    exact_pages_are_a_set() && captured_stop_intervals() &&
+                    relocation_reads_its_page(8) && relocation_reads_its_page(64) &&
+                    a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
+                    source_pages_by_reach() && taken_pages_stay_exact() &&
+                    a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&

@@ -3,6 +3,7 @@
 /* Included by test_publication_locality.c after its session fixtures, which it reads: the pages a
  * publication makes exact, a selection's ends, the pages a source position or a reveal reaches, and
  * the pages an edit leaves pending. */
+#include "native_edit_sources.h"
 #include "test.h"
 #include <stdio.h>
 #include <string.h>
@@ -86,6 +87,134 @@ static bool exact_pages_are_a_set(void)
     session_close(&t[1]);
     puts("PASS exact pages are the window, the edit's page, a batch's first pages, and "
          "pages taken whole");
+    return true;
+}
+
+/* A source boundary can occur in two segments. A moved slice can start before
+ * the chunk's old first position, even through zero. Check all closed ranges
+ * against the absolute positions in capture order, including a stop with no source. */
+static bool captured_stop_intervals(void)
+{
+    const size_t positions[][8] = {{6, 2, SIZE_MAX, 6, 6, 11, 11, 9},
+                                   {6, 2, SIZE_MAX, 6, 6, 11, 2, 0}};
+    const litryn_allocator a = litryn_allocator_system();
+    litryn_native_edit_capture v = {0};
+    const litryn_native_stop_search search = {.capture = &v};
+    for (size_t moved = 0; moved < 2; ++moved)
+    {
+        litryn_native_source_builder builder;
+        CHECK(litryn_native_source_init(&builder, a, a) == LITRYN_OK);
+        if (!moved)
+        {
+            for (size_t i = 0; i < 8; ++i)
+            {
+                const litryn_native_edit_source source_stop = {.position = positions[0][i]};
+                CHECK(litryn_vector_append(&builder.staged, &source_stop, 1) == LITRYN_OK);
+                if (i == 3)
+                {
+                    CHECK(litryn_native_source_cut(&builder) == LITRYN_OK);
+                }
+            }
+        }
+        else
+        {
+            CHECK(litryn_native_source_pass(&builder, &v, 0, 6, 0, a) == LITRYN_OK);
+            CHECK(litryn_native_source_pass(&builder, &v, 6, 2, SIZE_MAX - 8, a) == LITRYN_OK);
+            litryn_native_edit_capture_destroy(&v);
+        }
+        CHECK(litryn_native_source_finish(&builder, &v) == LITRYN_OK);
+        litryn_native_source_destroy(&builder);
+        CHECK(v.stop_count == 8 && v.sources_kept == (moved ? 3u : 0u));
+        for (size_t lo = 0; lo <= 12; ++lo)
+        {
+            for (size_t hi = lo; hi <= 13; ++hi)
+            {
+                const size_t to = hi == 13 ? SIZE_MAX : hi;
+                litryn_native_stop_cursor cursor = litryn_native_stops_in(&search, lo, to);
+                litryn_result r = LITRYN_OK;
+                size_t stop;
+                litryn_native_edit_source got;
+                for (size_t i = 0; i < v.stop_count; ++i)
+                {
+                    const size_t pos = positions[moved][i];
+                    if (pos != SIZE_MAX && lo <= pos && pos <= to)
+                    {
+                        CHECK(litryn_native_stop_next(&cursor, &r, &stop, &got));
+                        CHECK(stop == i && got.position == pos);
+                    }
+                }
+                CHECK(!litryn_native_stop_next(&cursor, &r, &stop, &got) && r == LITRYN_OK);
+            }
+        }
+    }
+    litryn_native_edit_capture_destroy(&v);
+    return true;
+}
+
+/* A visual edit and its Undo on a fully published document. Every page is exact,
+ * so an accidental walk of the complete capture grows with the page count. */
+static bool relocation_reads_its_page(size_t pages)
+{
+    size_t n = (size_t)snprintf(
+        source, CAP,
+        "\\style(basic,font-size:12pt,leading:18pt,space-before:0pt,space-after:0pt)\n"
+        "\\document(style:basic)\n\\paginate(a,width:3in,height:2.5in,margin:0.25in){");
+    for (size_t k = 0; k < pages * 8; ++k)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "%sLine %03zu.", k ? "\n\n" : "", k);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    litryn_stage_work work = {0};
+    session t = {0};
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.update_sections = true;
+    t.native.queries_elsewhere = t.native.glyph_runs = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.native.work = &work;
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+    litryn_live_snapshot snap;
+    litryn_native_edit_view view;
+    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK && view.pages == pages);
+    char middle[32];
+    snprintf(middle, sizeof(middle), "Line %03zu.", pages * 4 + 3);
+    const size_t start = offset_of(t.s, middle);
+    CHECK(start != SIZE_MAX);
+    const litryn_editor_command place = {
+        .revision = t.report.revision, .from = start + 2, .to = start + 2};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_reveal(t.s, &place, &receipt) == LITRYN_OK &&
+          receipt.has_selection);
+    litryn_editor_command command = {
+        .kind = LITRYN_EDITOR_VISUAL_EDIT, .target = receipt.reveal, .text = "X", .length = 1};
+    for (size_t step = 0; step < 2; ++step)
+    {
+        command.sequence = ++t.sequence;
+        command.revision = t.report.revision;
+        work = (litryn_stage_work){0};
+        CHECK(litryn_editor_session_execute(t.s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK);
+        const size_t found = snapshot_count(&snap, "\"relocation\":[");
+        CHECK(found && found != SIZE_MAX);
+        /* Eight lines, ten characters each at most, plus gaps and an affinity retry.
+         * The verification control reads every position alongside this search. */
+        CHECK(work.relocation_stops && work.relocation_stops <= 400);
+        CHECK(work.relocation_segments && work.relocation_segments <= 24);
+        CHECK(bytes_contain(t.s, step ? middle : "LiXne"));
+        command = (litryn_editor_command){.kind = LITRYN_EDITOR_UNDO};
+    }
+    session_close(&t);
+    printf("PASS relocation and Undo on %zu exact pages check only nearby stops\n", pages);
     return true;
 }
 

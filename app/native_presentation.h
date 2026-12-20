@@ -551,7 +551,8 @@ litryn_native_presentation_capture(litryn_allocator, const litryn_document_resul
  * direct root/story blank marker. No inferred inverse for generated content. */
 litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *,
                                                     const litryn_authored_edit_post_selection *,
-                                                    bool initial_marker,
+                                                    bool initial_marker, bool verify,
+                                                    litryn_stage_work *work,
                                                     litryn_native_html_parts *);
 void litryn_native_presentation_destroy(litryn_native_presentation *);
 #endif

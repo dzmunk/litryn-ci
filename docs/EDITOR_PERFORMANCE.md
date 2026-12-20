@@ -454,25 +454,43 @@ CMYK output profiles are the app's.
 ## Typing latency
 
 Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
-ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos),
-[measured](#running-the-measurements) on the second machine one lane at a time, commit
-`26a364ee8` (20 December 2026), same setup as the [frozen schedule](#frozen-schedule).
-Load is the one-minute average at launch. Times are median / nearest-rank p95 in ms from
-the key to the observed usable frame. At ten samples p95 is the slowest sample.
-**Every lane misses both targets.**
+ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
+On 20 December 2026 the second machine ran two sessions per lane per build, one at a time
+with the [frozen schedule's setup](#frozen-schedule). Each lane ran `b3c36943d`, `87b60f49d`,
+then the same pair in reverse order. All 16 sessions passed the source, history and caret
+checks. The one-minute load average at launch ranged from 1.44 to 2.29.
 
-| Lane | Target | Caret | Load |
-| --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 40.6 / 157.9 | 1.31 |
-| Native, Firefox | 20 / 40 | 53.0 / 215.0 | 1.71 |
-| Wasm, Chrome | 25 / 50 | 40.0 / 64.6 | 1.69 |
-| Wasm, Firefox | 30 / 60 | 151.5 / 161.0 | 1.85 |
+Times in ms pool the 20 visual samples per build per lane. Caret is median / nearest-rank
+p95 from key to usable frame. Staging is the median time the reader took to prepare the
+update after transfer, in build order. **Every lane misses both caret targets.**
 
-Of a native keystroke the render round trip (the worker's composition, capture and serialization,
-and the host's reading of its response) is 28 ms in Chrome and 29 in Firefox, 41 and 46 ms on the
-Wasm route (commit `cb43083c7`); the command round trip is 5 to 7 ms natively and 9 to 15 ms on the
-Wasm route, of which under 1 ms is the worker's and the host's. In Chrome's browser engine a
-command's round trip rises to about 37 ms when it meets a collection of the engine thread's heap.
+| Lane | Target | Caret, `b3c36943d` | Caret, `87b60f49d` | Staging |
+| --- | --- | --- | --- | --- |
+| Native, Chrome | 16 / 33 | 29.7 / 158.5 | 34.1 / 160.6 | 3.0 → 3.0 |
+| Native, Firefox | 20 / 40 | 61.0 / 217.0 | 44.5 / 210.0 | 20.0 → 5.0 |
+| Wasm, Chrome | 25 / 50 | 37.6 / 60.4 | 37.4 / 65.3 | 3.2 → 3.0 |
+| Wasm, Firefox | 30 / 60 | 71.0 / 99.0 | 56.5 / 71.0 | 20.0 → 6.0 |
+
+The [caret search](EDITING.md#relocation) checks the source intervals of the existing
+segments. With all pages exact, typing in the middle of the eight-line pages in
+`relocation_reads_its_page` checks 146 positions and Undo checks 144, on both 8 and 64 pages.
+The search checks 13 and 15 segment records respectively, including binary search.
+
+In Firefox the interval between the reader's sections and keys marks, including paint
+preparation, fell from 16.5 to 2 ms natively and from 17 to 2 ms in Wasm. In Chrome it
+remained under 1 ms. The two browsers stage different amounts of the document as
+background pages become exact. The largest represented packet was 54.9 MB in Firefox
+and 3.4 MB in Chrome, counting reused bytes. On `87b60f49d` the render round trip took
+10.2 ms in native Chrome and 6.5 in native Firefox, 16 and 19.5 in Wasm. Each stage
+median uses only samples with a complete partition (18 of 20 on each native build
+and browser, all 20 in Wasm).
+
+The first key in each native session met a render of the previous revision. These keys
+remain in the caret figures and set p95. On `87b60f49d` the first command left 122 to
+128 ms after the key in Chrome and 172 to 174 ms in Firefox. Its own render took 6 to
+7 ms. The [pending pages](PUBLISHING.md#pending-pages) contract describes the wait
+for a batch already in flight.
+
 A typed command is one exchange carrying its reply, its render and the render's update, streamed as
 each is ready ([EDITOR_APP](EDITOR_APP.md#rendering-ahead)). The rest of the caret is the page's.
 

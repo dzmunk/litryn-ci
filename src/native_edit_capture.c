@@ -1,4 +1,5 @@
 #include "native_edit_capture.h"
+#include "native_edit_sources.h"
 #include "turn_map.h"
 #include "unicode_word.h"
 #include "utf8.h"
@@ -69,7 +70,8 @@ static litryn_result grapheme_boundary(const litryn_evaluated_snapshot *s, graph
         }
         unsigned char *m = g->marks.data;
         memset(m, 0, n);
-        utf8proc_int32_t previous = 0, state = 0;
+        utf8proc_int32_t previous = 0;
+        utf8proc_int32_t state = 0;
         bool have = false;
         litryn_utf8_decoder decoder = {.valid = true};
         size_t first = 0;
@@ -139,7 +141,8 @@ static litryn_result boundary(const litryn_evaluated_snapshot *s,
         logical, cache->item, &probes);
     TRY(spend(visits, cap, probes));
     cache->item = lo;
-    size_t mapped = at, hint = 0;
+    size_t mapped = at;
+    size_t hint = 0;
     for (size_t i = lo; i < s->item_count; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(s, &at, i);
@@ -246,7 +249,8 @@ static litryn_result target_at(const litryn_evaluated_snapshot *s,
     const size_t lo = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST, start,
                                               SIZE_MAX, &probes);
     TRY(spend(visits, limit, probes));
-    size_t mapped = 0, hint = 0;
+    size_t mapped = 0;
+    size_t hint = 0;
     for (size_t i = lo; i < s->item_count; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(s, &at, i);
@@ -372,72 +376,12 @@ static litryn_result append_break(const litryn_evaluated_snapshot *s,
     return litryn_vector_append(sources, none, 2);
 }
 
-/* One allocation: this header, then the stops. */
-struct litryn_native_edit_source_chunk
-{
-    litryn_allocator allocator;
-    size_t references, bytes, count;
-};
-
-#define SOURCE_HEAD \
-    ((sizeof(litryn_native_edit_source_chunk) + _Alignof(litryn_native_edit_source) - 1) / \
-     _Alignof(litryn_native_edit_source) * _Alignof(litryn_native_edit_source))
-
-static void source_chunk_release(const litryn_native_edit_source_chunk *c)
-{
-    if (c)
-    {
-        /* Only the count changes after a chunk is built; the stops never do. */
-        litryn_native_edit_source_chunk *m = (litryn_native_edit_source_chunk *)(void *)c;
-        if (!--m->references)
-        {
-            litryn_deallocate(m->allocator, m, m->bytes, _Alignof(litryn_native_edit_source_chunk));
-        }
-    }
-}
-
-/* Stops [0, n) as a new chunk with one reference, placed as segment *out (its first left to the
- * caller): positions relative to the smallest, the segment's base. */
-static litryn_result source_chunk_make(litryn_allocator a, const litryn_native_edit_source *stops,
-                                       size_t n, litryn_native_edit_source_segment *out)
-{
-    if (n > (SIZE_MAX - SOURCE_HEAD) / sizeof(litryn_native_edit_source))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t bytes = SOURCE_HEAD + n * sizeof(litryn_native_edit_source);
-    litryn_native_edit_source_chunk *c = NULL;
-    TRY(litryn_allocate(a, bytes, _Alignof(litryn_native_edit_source_chunk), (void **)&c));
-    *c = (litryn_native_edit_source_chunk){
-        .allocator = a, .references = 1, .bytes = bytes, .count = n};
-    litryn_native_edit_source *kept =
-        (litryn_native_edit_source *)(void *)((unsigned char *)c + SOURCE_HEAD);
-    size_t base = SIZE_MAX;
-    for (size_t i = 0; i < n; ++i)
-    {
-        base = stops[i].position < base ? stops[i].position : base;
-    }
-    base = base == SIZE_MAX ? 0 : base;
-    for (size_t i = 0; i < n; ++i)
-    {
-        kept[i] = (litryn_native_edit_source){
-            stops[i].position == SIZE_MAX ? SIZE_MAX : stops[i].position - base, stops[i].affinity};
-    }
-    *out = (litryn_native_edit_source_segment){.chunk = c, .stops = kept, .count = n, .base = base};
-    return LITRYN_OK;
-}
-
 void litryn_native_edit_capture_destroy(litryn_native_edit_capture *v)
 {
     if (v)
     {
         litryn_native_edit_destroy(v->geometry);
-        const litryn_native_edit_source_segment *g = v->source_segments.data;
-        for (size_t k = 0; k < v->source_segments.length; ++k)
-        {
-            source_chunk_release(g[k].chunk);
-        }
-        litryn_vector_destroy(&v->source_segments);
+        litryn_native_edit_sources_release(&v->source_segments);
         *v = (litryn_native_edit_capture){0};
     }
 }
@@ -533,158 +477,10 @@ bool litryn_native_edit_captures_equal(const litryn_native_edit_capture *x,
     return true;
 }
 
-/* The capture's stop sources as it makes them: the stops of the lines it builds on a page are
- * staged, then kept as one chunk when the page ends or a placed run follows; a passed page's or
- * moved line's are the parts of its last capture's segments that hold them, placed. */
-typedef struct source_builder
-{
-    litryn_allocator chunks; /* Makes the chunks: the records allocator when valid. */
-    litryn_vector staged;    /* litryn_native_edit_source: the line being built's stops. */
-    litryn_vector segments;  /* Placed and made segments, in stop order. */
-    size_t stops;            /* Stops so far. */
-    size_t kept;             /* Segments placed from the last capture's chunks. */
-} source_builder;
-
-/* Ends the staged run, if it has stops, as a new chunk's segment. */
-static litryn_result source_cut(source_builder *b)
-{
-    if (!b->staged.length)
-    {
-        return LITRYN_OK;
-    }
-    litryn_native_edit_source_segment made;
-    TRY(litryn_vector_reserve(&b->segments, b->segments.length + 1));
-    TRY(source_chunk_make(b->chunks, b->staged.data, b->staged.length, &made));
-    made.first = b->stops;
-    TRY(litryn_vector_append(&b->segments, &made, 1)); /* Reserved: cannot fail. */
-    b->stops += b->staged.length;
-    b->staged.length = 0;
-    return LITRYN_OK;
-}
-
-/* Whether two allocators are one. */
-static bool same_allocator(litryn_allocator x, litryn_allocator y)
-{
-    return x.user == y.user && x.allocate == y.allocate && x.deallocate == y.deallocate;
-}
-
-/* Stops [first, first + count) of the last capture, its positions moved by delta: the parts of
- * its segments that cover the range placed (each chunk referenced once more), when they all are
- * in `share`; else its stops staged. */
-static litryn_result source_pass(source_builder *b, const litryn_native_edit_capture *was,
-                                 size_t first, size_t count, size_t delta, litryn_allocator share)
-{
-    TRY(source_cut(b));
-    const litryn_native_edit_source_segment *g = was->source_segments.data;
-    const size_t n = was->source_segments.length;
-    /* The segment holding stop `first`: the last starting at or before it. */
-    size_t lo = 0;
-    size_t hi = n;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (g[mid].first <= first)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    const size_t start = lo ? lo - 1 : 0;
-    size_t end = start;
-    size_t covered = 0;
-    while (litryn_allocator_is_valid(share) && end < n && covered < count &&
-           g[end].first <= first + covered && first + covered - g[end].first < g[end].count &&
-           same_allocator(g[end].chunk->allocator, share))
-    {
-        const size_t at = first + covered - g[end].first;
-        const size_t part =
-            g[end].count - at < count - covered ? g[end].count - at : count - covered;
-        covered += part;
-        ++end;
-    }
-    if (covered == count && count)
-    {
-        TRY(litryn_vector_reserve(&b->segments, b->segments.length + (end - start)));
-        covered = 0;
-        for (size_t k = start; k < end; ++k)
-        {
-            const size_t at = first + covered - g[k].first;
-            const size_t part =
-                g[k].count - at < count - covered ? g[k].count - at : count - covered;
-            /* Modular: the base moves by delta, every position it places with it. */
-            const litryn_native_edit_source_segment placed = {.chunk = g[k].chunk,
-                                                              .stops = g[k].stops + at,
-                                                              .first = b->stops,
-                                                              .count = part,
-                                                              .base = g[k].base + delta};
-            TRY(litryn_vector_append(&b->segments, &placed, 1)); /* Reserved. */
-            ++((litryn_native_edit_source_chunk *)(void *)g[k].chunk)->references;
-            b->stops += part;
-            covered += part;
-            ++b->kept;
-        }
-        return LITRYN_OK;
-    }
-    litryn_native_edit_source_reader r = {.capture = was};
-    for (size_t i = 0; i < count; ++i)
-    {
-        litryn_native_edit_source s;
-        TRY(litryn_native_edit_source_read(&r, first + i, &s));
-        if (s.position != SIZE_MAX)
-        {
-            s.position += delta;
-        }
-        TRY(litryn_vector_append(&b->staged, &s, 1));
-    }
-    return LITRYN_OK;
-}
-
-/* The capture's segments, the last line's cut. On failure every chunk the builder holds is
- * released by source_destroy. */
-static litryn_result source_finish(source_builder *b, litryn_native_edit_capture *v)
-{
-    const litryn_result r = source_cut(b);
-    if (r == LITRYN_OK)
-    {
-        v->source_segments = b->segments;
-        v->stop_count = b->stops;
-        v->sources_kept = b->kept;
-        b->segments = (litryn_vector){0};
-    }
-    return r;
-}
-
-/* Releases what the builder holds (after source_finish, nothing). */
-static void source_destroy(source_builder *b)
-{
-    const litryn_native_edit_source_segment *g = b->segments.data;
-    for (size_t k = 0; k < b->segments.length; ++k)
-    {
-        source_chunk_release(g[k].chunk);
-    }
-    litryn_vector_destroy(&b->segments);
-    litryn_vector_destroy(&b->staged);
-}
-
 static size_t cells_in(const litryn_native_edit *index)
 {
     litryn_native_edit_view view;
     return litryn_native_edit_get(index, &view) == LITRYN_OK ? view.count : SIZE_MAX;
-}
-
-/* Bytes the capture's source chunks and segments hold. */
-static size_t source_bytes(const litryn_native_edit_capture *v)
-{
-    size_t bytes = v->source_segments.capacity * sizeof(litryn_native_edit_source_segment);
-    const litryn_native_edit_source_segment *g = v->source_segments.data;
-    for (size_t k = 0; k < v->source_segments.length; ++k)
-    {
-        bytes += SOURCE_HEAD + g[k].count * sizeof(litryn_native_edit_source);
-    }
-    return bytes;
 }
 
 typedef struct word_target
@@ -1854,7 +1650,8 @@ static litryn_result page_range(const litryn_native_edit *index, size_t q, size_
  * segments a new cell shares); otherwise they are cleared and classified with the rest. */
 static litryn_result copy_cells(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                 size_t p, size_t *visits, size_t limit, litryn_vector *cells,
-                                source_builder *sources, litryn_allocator share, bool *clean)
+                                litryn_native_source_builder *sources, litryn_allocator share,
+                                bool *clean)
 {
     const size_t q = u->pages[p];
     litryn_text_display_view o;
@@ -1877,8 +1674,8 @@ static litryn_result copy_cells(const litryn_text_display_view *d, const litryn_
         litryn_native_edit_segment g;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         /* The stop sources placed, the cells made global and rebased one by one. */
-        TRY(source_pass(sources, u->interaction, 2 * g.first_cell, 2 * g.count,
-                        nb->source - ob->source, share));
+        TRY(litryn_native_source_pass(sources, u->interaction, 2 * g.first_cell, 2 * g.count,
+                                      nb->source - ob->source, share));
         TRY(litryn_vector_reserve(cells, cells->length + g.count));
         for (size_t i = 0; i < g.count; ++i)
         {
@@ -1928,8 +1725,9 @@ typedef struct passed_page
 /* A matched page passed through: each of the last capture's segments for page q, placed on page p
  * and appended to `passed`. */
 static litryn_result pass_page(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
-                               size_t p, size_t *visits, size_t limit, source_builder *sources,
-                               litryn_allocator share, litryn_vector *passed)
+                               size_t p, size_t *visits, size_t limit,
+                               litryn_native_source_builder *sources, litryn_allocator share,
+                               litryn_vector *passed)
 {
     const size_t q = u->pages[p];
     litryn_text_display_view o;
@@ -1969,8 +1767,8 @@ static litryn_result pass_page(const litryn_text_display_view *d, const litryn_i
         placed.cluster = e.has_clusters ? g.cluster - was->first_cluster + now->first_cluster : 0;
         placed.start = g.start + nb->logical - ob->logical;
         placed.navigation_group = g.navigation_group + nb->authority - ob->authority;
-        TRY(source_pass(sources, u->interaction, 2 * g.first_cell, 2 * g.count,
-                        nb->source - ob->source, share));
+        TRY(litryn_native_source_pass(sources, u->interaction, 2 * g.first_cell, 2 * g.count,
+                                      nb->source - ob->source, share));
         const passed_page pass = {.placed = placed, .from = k};
         TRY(litryn_vector_append(passed, &pass, 1));
     }
@@ -2182,8 +1980,8 @@ static litryn_result passed_count(const litryn_inspection_reuse *u, size_t p, si
 
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed);
+                               litryn_vector *ranges, litryn_native_source_builder *src,
+                               litryn_allocator share, bool *passed);
 
 /* The end of the page line `line` begins when that page gets no cells read from its lines: a
  * pending one, or one the last index's chunk passes (`reuse`; NULL: none passes); else `line`.
@@ -2382,32 +2180,27 @@ litryn_result litryn_native_edit_capture_create(
     litryn_vector bends = {0};             /* bent_cell: the turned cells' bends, in cell order. */
     litryn_native_edit_bend *dense = NULL; /* Per cell once any is bent (desc.bends). */
     size_t dense_count = 0;
-    source_builder src = {0};
+    litryn_native_source_builder src = {0};
     bool too_wide = false; /* A cell index past its 32-bit width (to32): refused below. */
     TRY(litryn_vector_init(&cells, a, sizeof(litryn_native_edit_cell),
                            _Alignof(litryn_native_edit_cell)));
-    litryn_result r = litryn_vector_init(&src.staged, a, sizeof(litryn_native_edit_source),
-                                         _Alignof(litryn_native_edit_source));
+    litryn_result r = litryn_native_source_init(&src, a, records);
     if (r == LITRYN_OK)
     {
         r = litryn_vector_init(&bends, a, sizeof(bent_cell), _Alignof(bent_cell));
     }
     if (r == LITRYN_OK)
     {
-        r = litryn_vector_init(&src.segments, a, sizeof(litryn_native_edit_source_segment),
-                               _Alignof(litryn_native_edit_source_segment));
-    }
-    if (r == LITRYN_OK)
-    {
         r = litryn_vector_reserve_exact(&cells, cell_bound);
     }
-    src.chunks = litryn_allocator_is_valid(records) ? records : a;
     /* A matched page's source chunks are referenced only when the records allocator made them:
-     * it outlives every capture that may hold them (source_pass checks each chunk's). */
+     * it outlives every capture that may hold them (litryn_native_source_pass checks each chunk's).
+     */
     const litryn_allocator share = records;
     size_t region = 0;
     /* The inline maths broken into pieces being gathered on a line: its line, target and left. */
-    size_t piece_line = SIZE_MAX, piece_target = SIZE_MAX;
+    size_t piece_line = SIZE_MAX;
+    size_t piece_target = SIZE_MAX;
     litryn_layout_unit piece_left = 0;
     bool piece_opens = false;
     if (s.paragraph_count > limits.construction_visits - in.pages ||
@@ -2495,7 +2288,7 @@ litryn_result litryn_native_edit_capture_create(
         /* A page's stops are one segment, but for lines placed from the last capture's. */
         if (physical->page != source_page)
         {
-            r = source_cut(&src);
+            r = litryn_native_source_cut(&src);
             source_page = physical->page;
             if (r != LITRYN_OK)
             {
@@ -2766,8 +2559,10 @@ litryn_result litryn_native_edit_capture_create(
                 bool joined = false; /* The piece before joins this one. */
                 for (size_t k = 0, from = c->logical_start; r == LITRYN_OK && whole && k < n; ++k)
                 {
-                    size_t piece, piece_end;
-                    litryn_layout_unit part_left, part_right;
+                    size_t piece;
+                    size_t piece_end;
+                    litryn_layout_unit part_left;
+                    litryn_layout_unit part_right;
                     r = litryn_forward_text_piece(&s, targets, from, end, &visits,
                                                   limits.construction_visits, &piece, &piece_end);
                     if (r != LITRYN_OK)
@@ -3309,7 +3104,7 @@ litryn_result litryn_native_edit_capture_create(
             }
             if (r == LITRYN_OK)
             {
-                r = source_finish(&src, &v);
+                r = litryn_native_source_finish(&src, &v);
             }
             if (r == LITRYN_OK && v.stop_count != 2 * cells_in(v.geometry))
             {
@@ -3318,11 +3113,11 @@ litryn_result litryn_native_edit_capture_create(
             if (r == LITRYN_OK)
             {
                 v.visits = visits + litryn_native_edit_construction(v.geometry);
-                v.storage_bytes = litryn_native_edit_storage(v.geometry) + source_bytes(&v);
+                v.storage_bytes += litryn_native_edit_storage(v.geometry);
             }
         }
     }
-    source_destroy(&src);
+    litryn_native_source_destroy(&src);
     if (dense)
     {
         litryn_deallocate(a, dense, dense_count * sizeof(*dense),
@@ -3433,7 +3228,9 @@ static void sort_sizes(size_t *v, size_t *scratch, size_t n)
         {
             const size_t mid = lo + width < n ? lo + width : n;
             const size_t hi = lo + 2 * width < n ? lo + 2 * width : n;
-            size_t i = lo, j = mid, k = lo;
+            size_t i = lo;
+            size_t j = mid;
+            size_t k = lo;
             while (i < mid && j < hi)
             {
                 scratch[k++] = v[j] < v[i] ? v[j++] : v[i++];
@@ -3454,7 +3251,8 @@ static void sort_sizes(size_t *v, size_t *scratch, size_t n)
 /* Whether a sorted list of starts holds one in [low, high). */
 static bool starts_within(const size_t *starts, size_t count, size_t low, size_t high)
 {
-    size_t lo = 0, hi = count;
+    size_t lo = 0;
+    size_t hi = count;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -4024,7 +3822,10 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
     {
         return m;
     }
-    size_t lo = 0, hi = 0, plo = 0, phi = 0;
+    size_t lo = 0;
+    size_t hi = 0;
+    size_t plo = 0;
+    size_t phi = 0;
     item_range_from(s, &walks[0], line->logical_start, line->logical_start + line->logical_length,
                     &lo, &hi);
     item_range_from(ps, &walks[1], was->logical_start, was->logical_start + was->logical_length,
@@ -4224,8 +4025,8 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
  * the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed)
+                               litryn_vector *ranges, litryn_native_source_builder *src,
+                               litryn_allocator share, bool *passed)
 {
     *passed = false;
     const litryn_line_move *m = &u->lines[li];
@@ -4323,8 +4124,8 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         moved.navigation_group = g.navigation_group + m->authority;
         moved.x = g.x + m->inline_by;
         moved.y = g.y + m->block_by;
-        TRY(source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
-                        (m->have & 8u) ? m->source : 0, share));
+        TRY(litryn_native_source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
+                                      (m->have & 8u) ? m->source : 0, share));
         passed_page *last =
             ranges->length ? (passed_page *)ranges->data + ranges->length - 1 : NULL;
         if (!last || last->from != from || !litryn_native_edit_segment_join(&last->placed, &moved))
@@ -4367,8 +4168,9 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         return LITRYN_OK;
     }
     /* Its stops' sources move with its origins: the line's chunk referenced when it can be. */
-    const litryn_result r = source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
-                                        (m->have & 8u) ? m->source : 0, share);
+    const litryn_result r =
+        litryn_native_source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
+                                  (m->have & 8u) ? m->source : 0, share);
     if (r != LITRYN_OK)
     {
         cells->length = base;
@@ -4490,7 +4292,8 @@ static bool previous_piece(const litryn_page_semantics *v, size_t line, page_pie
                            const unsigned char **bytes)
 {
     const page_entry *pages = v->pages.data;
-    size_t lo = 0, hi = v->pages.length;
+    size_t lo = 0;
+    size_t hi = v->pages.length;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -4675,7 +4478,8 @@ static litryn_result sign_pieces(page_signer *g, semantic_writer *w,
         size_t next = 0;
         TRY(run_end(&g->starts, extents, page->line_count, l, &next, &to));
         sem_put(w, next - l);
-        size_t own_lo = 0, own_hi = 0; /* Line l's own items, then each next line's. */
+        size_t own_lo = 0;
+        size_t own_hi = 0; /* Line l's own items, then each next line's. */
         line_items(g->s, previous, page->first_line + extents[l].line, &extents[l], &own, &own_lo,
                    &own_hi);
         for (size_t k = l; k < next; ++k)
@@ -4821,7 +4625,7 @@ static void whole_page(page_signer *g, size_t p, const page_entry **was,
 {
     const litryn_text_display_view *d = g->d;
     const litryn_page_semantics_previous *previous = g->previous;
-    const litryn_page_semantics_local *local = previous ? previous->local : NULL;
+    const litryn_page_semantics_local *local = previous->local;
     *was = NULL;
     const litryn_native_gap_placement *placed = g->gaps ? g->gaps->placements.data : NULL;
     const size_t gap_count = g->gaps ? g->gaps->placements.length : 0;
@@ -4839,7 +4643,7 @@ static void whole_page(page_signer *g, size_t p, const page_entry **was,
     }
     const page_entry *pe = (const page_entry *)previous->semantics->pages.data + p;
     if (!pe->chunk || pe->gaps || pe->lines != at->chunk->id ||
-        !same_allocator(pe->chunk->allocator, g->share) ||
+        !litryn_capture_same_allocator(pe->chunk->allocator, g->share) ||
         pe->chunk->lines != d->page_store[p].line_count)
     {
         return;
@@ -5060,7 +4864,8 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
     }
     /* The rest signed as the last page's: that page's chunk, when this capture may hold it. */
     const unsigned char *bytes = chunk_bytes(was);
-    if (litryn_allocator_is_valid(g->share) && same_allocator(was->allocator, g->share) &&
+    if (litryn_allocator_is_valid(g->share) &&
+        litryn_capture_same_allocator(was->allocator, g->share) &&
         w->bytes->length == was->length - was->items_end &&
         !memcmp(w->bytes->data, bytes + was->items_end, w->bytes->length))
     {
@@ -5187,7 +4992,10 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
         if (litryn_text_display_page_exact(&d, p))
         {
             const size_t gap = g.gap;
-            whole_page(&g, p, &whole, &moved, &items);
+            if (previous)
+            {
+                whole_page(&g, p, &whole, &moved, &items);
+            }
             if (whole && !previous->verify)
             {
                 /* Its chunk by reference, its runs moved: no line read. */

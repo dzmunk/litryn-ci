@@ -3012,22 +3012,17 @@ window.litrynPreviewInstallation = Object.freeze({
             tags[i] = new Map(tag).set('data-pending', '');
             return true;
         });
-        // A page whose paint units are the installed page's, under the same outlines, is that
-        // page's prepared paint as it stands: nothing of it is read again.
+        // A pending page keeps the paint that was actually shown, including its
+        // own outline dependencies, until a publication makes the page exact.
         const preparedPaint = parts.pages.map((page, i) =>
             shownPending[i]
                 ? previous.pages[i].prepared
-                : sameResources &&
-                    sameDefinitions &&
-                    window.litrynSameUnits(page.keys, previous.pages[i]?.keys) &&
-                    page.before.slice(page.before.indexOf('<s' + 'vg class="page" ')) ===
-                        previous.pages[i].prepared.visual.viewport
-                  ? previous.pages[i].prepared
-                  : window.litrynPrepareVisualPaint(
-                        page,
-                        nativeResources,
-                        sameResources ? previous.pages[i]?.prepared : null,
-                    ),
+                : window.litrynPrepareVisualPaint(
+                      page,
+                      nativeResources,
+                      sameResources ? previous.pages[i]?.prepared : null,
+                      parts.definitionsKey,
+                  ),
         );
         const visual = preparedPaint.map((page) => page.visual);
         // Whole pages kept as they are; and kept pages whose glyph runs changed, whose layers
@@ -3303,7 +3298,6 @@ window.litrynPreviewInstallation = Object.freeze({
                             // marked, is read again from `before` once it is exact.
                             const page = shownPending[i] ? previous.pages[i] : carried;
                             return {
-                                keys: page.keys ?? null,
                                 prepared: preparedPaint[i],
                                 before: page.before,
                                 // The tag's attributes as read from `before`, for a kept page;

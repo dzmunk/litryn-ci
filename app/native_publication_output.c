@@ -1570,7 +1570,7 @@ static litryn_result segment_close(segment_maker *m)
         r = litryn_section_segment_create(m->keep, list, m->pending.length, m->own.data,
                                           m->own.length, &s);
     }
-    r = r == LITRYN_OK ? litryn_vector_push(m->out, &s, sizeof(s)) : r;
+    r = r == LITRYN_OK ? litryn_vector_push(m->out, &s, sizeof(litryn_section_segment *)) : r;
     if (r != LITRYN_OK)
     {
         litryn_section_segment_drop(s);
@@ -1724,7 +1724,7 @@ static litryn_result segments_make(litryn_allocator a, litryn_allocator keep,
                 litryn_section_segment *const *list = last->data;
                 for (size_t j = first; r == LITRYN_OK && j < until; ++j)
                 {
-                    r = litryn_vector_push(out, &list[j], sizeof(list[j]));
+                    r = litryn_vector_push(out, &list[j], sizeof(litryn_section_segment *));
                     if (r == LITRYN_OK)
                     {
                         litryn_section_segment_hold(list[j]);
@@ -1763,7 +1763,7 @@ static litryn_result segments_make(litryn_allocator a, litryn_allocator keep,
             const bool whole = !m.pending.length;
             if (whole)
             {
-                r = litryn_vector_push(out, &s, sizeof(s));
+                r = litryn_vector_push(out, &s, sizeof(litryn_section_segment *));
                 if (r == LITRYN_OK)
                 {
                     litryn_section_segment_hold(s);
@@ -2373,13 +2373,9 @@ static litryn_result old_lines(const litryn_native_publication *p,
         {
             own[i] = captured_for(now) == was[k].captured;
         }
-        else if (now->record_publication == was[k].captured && !display && now->record_lines.length)
-        {
-            record[i] = now->record_lines.data;
-            record_count[i] = now->record_lines.length;
-        }
         /* A continued layout's draws are those of the lines its records name. */
-        else if (now->record_publication == was[k].captured && display && now->layout_continued)
+        else if (now->record_publication == was[k].captured &&
+                 (display ? now->layout_continued : now->record_lines.length != 0))
         {
             record[i] = now->record_lines.data;
             record_count[i] = now->record_lines.length;
@@ -3737,7 +3733,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         r = children[i].retained && !settled && !(p->children.length == 1 && !children[i].shift)
                 ? LITRYN_OK
                 : litryn_native_presentation_relocation(child, post, p->children.length == 1,
-                                                        &local);
+                                                        p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY,
+                                                        p->request.work, &local);
         if (r == LITRYN_OK && local.relocated)
         {
             size_t anchor;
@@ -3882,7 +3879,10 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         for (size_t g = 0; g < 2 * pages; ++g)
         {
             const size_t on = g < pages ? g : g - pages;
-            size_t first = 0, end = 0, length = 0, now = SIZE_MAX;
+            size_t first = 0;
+            size_t end = 0;
+            size_t length = 0;
+            size_t now = SIZE_MAX;
             if (!held_groups[g] ||
                 !last_group(retention->segment_groups.data, retention->segment_groups.length / 2,
                             retention->segment_pages, retention->segments.length,
@@ -4886,7 +4886,8 @@ litryn_result litryn_native_publication_unit_bytes(litryn_native_publication *p,
     }
     TRY(packet_units_find(p));
     const size_t *layout = p->piece_layout.data;
-    const size_t pages = layout[0], count = layout[1];
+    const size_t pages = layout[0];
+    const size_t count = layout[1];
     const size_t *first = layout + 2;
     litryn_section_unit *const *held = p->packet_units.data;
     /* Its index: a writer going in order asks for the one after the last window first. */
@@ -4909,7 +4910,8 @@ litryn_result litryn_native_publication_unit_bytes(litryn_native_publication *p,
     /* Its window: the page of its unit alone, as an edit changes a page or two; twice the last
      * window's pages where it follows that one, as a writer of the whole output reads on, up to
      * the next multiple of UNIT_WINDOW pages. */
-    size_t low = 0, high = pages; /* The page whose units hold it: first[page] <= index. */
+    size_t low = 0;
+    size_t high = pages; /* The page whose units hold it: first[page] <= index. */
     while (high - low > 1)
     {
         const size_t mid = low + (high - low) / 2;

@@ -878,6 +878,22 @@ Evidence survives a derived failure for a same-revision retry. The caret stands 
 a deletion's start, at the new paragraph's text after Enter (past whitespace and comment lines), on
 the new empty paragraph after Enter at an end; a format keeps its selection.
 
+The current capture keeps a closed source interval for each segment of stops. A page
+contributes a segment of its own or slices of earlier segments whose cells it took by proof.
+A slice keeps the whole chunk's bounds translated by the same amount as its stops, including
+a translation through zero. The capture keeps the greatest end through each segment and
+the least start from each segment onward. These stay ordered even when repeated text, notes
+or moved slices overlap. The search uses the ends to find the first possible segment by
+binary search and the starts to stop past the last. Each candidate interval is checked.
+The position inside a segment can run in either direction.
+
+`native_relocation.c` uses these bounds for each endpoint and for the ranges Undo and Redo
+search. Only the actual stops decide the location. A missing affinity still requires checking
+the other side, and an ambiguous position stays ambiguous. Verification repeats the search
+over every stop and compares the target, both ends, rank and reveal decision.
+`relocation_reads_its_page` checks the segment and stop counts for typing and Undo on fully
+published documents of 8 and 64 pages.
+
 ### Undo and Redo
 
 Undo returns the caret or the selection to where it was just before the step it undoes, and Redo to

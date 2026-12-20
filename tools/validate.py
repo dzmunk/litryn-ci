@@ -799,6 +799,8 @@ DISPLAY_CONSUMERS = {
     "composition_policy.h",
     "native_edit_capture.c",
     "native_edit_capture.h",
+    "native_edit_sources.c",
+    "native_edit_sources.h",
     "native_gap.c",
     "native_gap.h",
     "text_display.c",
@@ -835,6 +837,7 @@ DISPLAY_CONSUMERS = {
     "inspection_capture.c",
     "inspection_capture.h",
     "native_presentation.c",
+    "native_relocation.c",
     "native_layout_inputs.c",
     "native_layout_inputs.h",
     "native_presentation.h",
@@ -2668,8 +2671,11 @@ def module_check() -> None:
         # glyphs, header-only so the inspection module links no geometry.
         "native_edit.c": {"native_edit.h", "turn_map.h"},
         "native_edit_capture.h": {"inspection_capture.h", "native_edit.h"},
+        "native_edit_sources.c": {"native_edit_sources.h"},
+        "native_edit_sources.h": {"native_edit_capture.h", "stage_work.h"},
         "native_edit_capture.c": {
             "native_edit_capture.h",
+            "native_edit_sources.h",
             "unicode_word.h",
             "turn_map.h",
             "utf8.h",
