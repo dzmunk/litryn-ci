@@ -2533,7 +2533,7 @@ revision, a cancelled completion) drop it. A pending page's paint
 stays the last publication's, or is blank. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
-Pending pages are completed by operation 101 `complete`: a sections publication of the current
+Background batches use operation 101 `complete`, a sections publication of the current
 revision exact on the first pages it states (`exact_prefix`) besides the viewport's, the edit's and
 the caret's, or on every page when it states 0, each one a new publication identity. Once the session has been
 quiet for 250 ms (no input, request, render or query waiting, no press, drag or crop under way on
@@ -2543,10 +2543,11 @@ are pending and the session is not yet quiet, it looks again 250 ms later, since
 activity starts the wait again),
 which doubles the exact pages before the first pending one, the last batch whole
 (`core/session_queue.ts`). A page left pending that the view holds does not wait for the quiet:
-the person sees it and may press it, so once the view has stood still a frame after an
-installation, a scroll or a change of scale, the page tells the editor, which asks for the batch as
-soon as nothing else waits on the session; the publication that batch brings states the view
-again, and a view of exact pages waits for the quiet as before. A batch runs between requests, so input waits at most for the one in
+the person sees it and may press it. Once the view has stood still a frame after an
+installation, a scroll or a change of scale, the page tells the editor. As soon as nothing else
+waits on the session, the editor asks for a sections publication of the current viewport.
+It requests no additional prefix. The publication states the view again, and once every
+visible page is exact, background batches resume after quiet from the current exact prefix. A batch runs between requests, so input waits at most for the one in
 flight, none of it refused (EDITOR_APP "One keyboard owner"); a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
 and a completion the page no longer shows is never installed. A publication of the revision shown

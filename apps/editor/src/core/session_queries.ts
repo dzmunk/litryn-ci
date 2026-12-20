@@ -3,7 +3,8 @@
 import { refusal } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import { adopt } from './session_adopt';
-import { type ReadAt, finishQuery, inSlot, pump, scheduleRender, stillAt } from './session_queue';
+import { pump, scheduleRender } from './session_queue';
+import { type ReadAt, finishQuery, inSlot, stillAt } from './session_slot';
 import { type Session, phase, waitQuery, waitTurn } from './session_state';
 import { problemText as named } from './problem_names';
 import { base64Bytes } from '../edits/base64';

@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { inSlot, pump, QUIET, settled, untilFree, untilSlot } from '../core/session_queue';
+import { pump, QUIET, settled } from '../core/session_queue';
+import { inSlot, untilFree, untilSlot } from '../core/session_slot';
 import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 

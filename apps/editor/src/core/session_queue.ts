@@ -6,15 +6,7 @@ import { fault, refusal, say, shown } from '../messages/say';
 import type { Exchange } from '../transport';
 import { adopt } from './session_adopt';
 import type { Places } from './source_queue';
-import {
-    type Session,
-    disconnect,
-    releaseWaits,
-    renderAsked,
-    sectioned,
-    waitQuery,
-    waitTurn,
-} from './session_state';
+import { type Session, disconnect, releaseWaits, renderAsked, sectioned } from './session_state';
 
 // Unacknowledged source intentions the editor holds before it stops taking more.
 const PENDING_LIMIT = 256;
@@ -236,13 +228,19 @@ async function completeBatch(s: Session) {
             state.completion.timer = window.setTimeout(() => void completeBatch(s), LOOK);
         return;
     }
+    // Every sections request already carries the viewport. When a scroll or
+    // reveal exposes a pending page, leave unrelated pages for the quiet batch.
+    if (state.completion.inView) return sendCompletion(s);
     const twice = Math.max(1, pending.exact) * 2;
-    await sendCompletion(s, twice >= pending.pages ? 0 : twice);
+    await sendCompletion(s, { complete: twice >= pending.pages ? 0 : twice });
 }
 
-/** One completing publication of the current revision, exact through `stop` pages (0: every
- * page), or exact on the asked page `ask` besides the viewport's, adopted as a render's. */
-async function sendCompletion(s: Session, stop: number, ask?: number) {
+/** Render the current viewport. A batch or explicit action can also require the
+ * first pages (zero means all) or a specific range outside the view. */
+async function sendCompletion(
+    s: Session,
+    request?: { complete: number } | { ask: [number, number] },
+) {
     const { state, deps } = s;
     const current = state.current!;
     state.busy = true;
@@ -254,7 +252,7 @@ async function sendCompletion(s: Session, stop: number, ask?: number) {
             document: current.document,
             revision: current.revision,
             sections: true,
-            ...(ask === undefined ? { complete: stop } : { ask: [ask, ask + 1] }),
+            ...request,
         });
         // A gesture begun while it was asked keeps the publication it started on: a new one
         // would end it. Input waits behind it as behind the request.
@@ -265,7 +263,7 @@ async function sendCompletion(s: Session, stop: number, ask?: number) {
         deps.message(shown(error));
     } finally {
         // A completion that left the shown publication as it was is not asked for again.
-        if (ask === undefined)
+        if (!request || !('ask' in request))
             state.completion.failed =
                 state.current?.artifact?.publication === before ? before : null;
         state.busy = false;
@@ -308,7 +306,10 @@ export async function completePages(s: Session, page?: number) {
             // asked for again.
             const shown = state.current.artifact?.publication ?? null;
             if (shown === completed) throw refusal('editor.still-updating');
-            await sendCompletion(s, 0, page);
+            await sendCompletion(
+                s,
+                page === undefined ? { complete: 0 } : { ask: [page, page + 1] },
+            );
             if (page !== undefined) return settled(s);
             if (state.completion.failed) throw refusal('editor.still-updating');
             completed = state.current?.artifact?.publication ?? null;
@@ -340,61 +341,4 @@ export async function sourceBarrier({ state, deps }: Session) {
                   ? 'editor.composing'
                   : 'editor.still-updating',
         );
-}
-
-/** The host slot passes on: its waiters go on. */
-function releaseSlot({ state, deps }: Session) {
-    state.querying = false;
-    state.queryWaiters.splice(0).forEach((resolve) => resolve());
-    deps.status();
-}
-
-/** Resolves once no query holds the host slot. */
-export async function untilSlot(s: Session) {
-    while (s.state.querying) await waitQuery(s);
-}
-
-/** Resolves once no request is in flight: a query, or a source edit, render, completion or
- * command. A caller that takes the session checks again in the turn it takes it. */
-export async function untilFree(s: Session) {
-    while (s.state.querying || s.state.busy) await (s.state.querying ? waitQuery(s) : waitTurn(s));
-}
-
-/** The revision a read is of. */
-export type ReadAt = { document: string; revision: string };
-
-/** Refuses a read of a revision an edit replaced while the read waited its turn: the host no
- * longer answers for it, so it is never sent. */
-export function stillAt({ state: { current } }: Session, at?: ReadAt) {
-    if (at && (current?.document !== at.document || current.revision !== at.revision))
-        throw refusal('editor.changed-meanwhile');
-}
-
-/** Holds the host slot for a read another owner makes (a page's format states, the text it
- * copies), of the revision `at` when it names one; when that settles the slot passes on and the
- * queue resumes. It takes the slot in the same turn as its last check that the slot is free: a
- * caller's own earlier wait leaves a turn in which another read can take it. */
-export async function inSlot<T>(s: Session, run: () => Promise<T>, at?: ReadAt): Promise<T> {
-    // The slot passes on with the queue resumed in the same turn: a source edit or render it
-    // sent holds the host, and the read waits that out as well.
-    while (s.state.querying || s.state.busy) await (s.state.querying ? waitQuery(s) : waitTurn(s));
-    stillAt(s, at);
-    s.state.querying = true;
-    s.deps.status();
-    try {
-        return await run();
-    } finally {
-        releaseSlot(s);
-        void pump(s);
-    }
-}
-
-/** A query's end: its waiters go on, formats refresh and the queue resumes. */
-export function finishQuery(s: Session) {
-    const { deps } = s;
-    releaseSlot(s);
-    // A selection that changed during this query skipped its format refresh. Typed input
-    // still in its continuation goes first; its next publication refreshes these.
-    if (!deps.input.active) void deps.input.refreshFormats();
-    void pump(s);
 }

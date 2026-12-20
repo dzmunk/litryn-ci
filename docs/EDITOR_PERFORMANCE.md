@@ -456,40 +456,37 @@ CMYK output profiles are the app's.
 Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
 ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
 On 20 December 2026 the second machine ran two sessions per lane per build, one at a time
-with the [frozen schedule's setup](#frozen-schedule). Each lane ran `b3c36943d`, `87b60f49d`,
+with the [frozen schedule's setup](#frozen-schedule). Each lane ran `87b60f49d`, `681792885`,
 then the same pair in reverse order. All 16 sessions passed the source, history and caret
-checks. The one-minute load average at launch ranged from 1.44 to 2.29.
+checks. The one-minute load average at launch ranged from 0.50 to 2.60.
 
 Times in ms pool the 20 visual samples per build per lane. Caret is median / nearest-rank
-p95 from key to usable frame. Staging is the median time the reader took to prepare the
-update after transfer, in build order. **Every lane misses both caret targets.**
+p95 from key to usable frame. **Every lane misses both caret targets.**
 
-| Lane | Target | Caret, `b3c36943d` | Caret, `87b60f49d` | Staging |
-| --- | --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 29.7 / 158.5 | 34.1 / 160.6 | 3.0 → 3.0 |
-| Native, Firefox | 20 / 40 | 61.0 / 217.0 | 44.5 / 210.0 | 20.0 → 5.0 |
-| Wasm, Chrome | 25 / 50 | 37.6 / 60.4 | 37.4 / 65.3 | 3.2 → 3.0 |
-| Wasm, Firefox | 30 / 60 | 71.0 / 99.0 | 56.5 / 71.0 | 20.0 → 6.0 |
+| Lane | Target | Caret, `87b60f49d` | Caret, `681792885` |
+| --- | --- | --- | --- |
+| Native, Chrome | 16 / 33 | 30.6 / 153.3 | 34.0 / 135.9 |
+| Native, Firefox | 20 / 40 | 45.0 / 221.0 | 46.0 / 156.0 |
+| Wasm, Chrome | 25 / 50 | 38.4 / 67.3 | 37.8 / 62.7 |
+| Wasm, Firefox | 30 / 60 | 52.5 / 70.0 | 53.5 / 63.0 |
 
 The [caret search](EDITING.md#relocation) checks the source intervals of the existing
 segments. With all pages exact, typing in the middle of the eight-line pages in
 `relocation_reads_its_page` checks 146 positions and Undo checks 144, on both 8 and 64 pages.
 The search checks 13 and 15 segment records respectively, including binary search.
 
-In Firefox the interval between the reader's sections and keys marks, including paint
-preparation, fell from 16.5 to 2 ms natively and from 17 to 2 ms in Wasm. In Chrome it
-remained under 1 ms. The two browsers stage different amounts of the document as
-background pages become exact. The largest represented packet was 54.9 MB in Firefox
-and 3.4 MB in Chrome, counting reused bytes. On `87b60f49d` the render round trip took
-10.2 ms in native Chrome and 6.5 in native Firefox, 16 and 19.5 in Wasm. Each stage
-median uses only samples with a complete partition (18 of 20 on each native build
-and browser, all 20 in Wasm).
+The [viewport request](PUBLISHING.md#pending-pages) loads the visible pages without
+doubling the prefix of exact pages in the same request. The first key in each native
+session still met a render of the previous revision. These keys remain in the caret figures
+and set p95. On `681792885` the first command left 96 to 102 ms after the key in Chrome
+and 117 to 123 ms in Firefox. Its own render took 7 to 12 ms.
 
-The first key in each native session met a render of the previous revision. These keys
-remain in the caret figures and set p95. On `87b60f49d` the first command left 122 to
-128 ms after the key in Chrome and 172 to 174 ms in Firefox. Its own render took 6 to
-7 ms. The [pending pages](PUBLISHING.md#pending-pages) contract describes the wait
-for a batch already in flight.
+The render round trip on `681792885` took 9.6 ms in native Chrome and 10 in native Firefox,
+16 and 20.5 in Wasm. Staging took 3 to 6 ms across the four lanes. Each stage median uses
+only samples with a complete partition (18 of 20 on each native build and browser, all 20
+in Wasm). The two browsers stage different amounts of the document as background pages
+become exact. The largest represented packet was 54.9 MB in Firefox and 2.4 MB in Chrome,
+counting reused bytes.
 
 A typed command is one exchange carrying its reply, its render and the render's update, streamed as
 each is ready ([EDITOR_APP](EDITOR_APP.md#rendering-ahead)). The rest of the caret is the page's.

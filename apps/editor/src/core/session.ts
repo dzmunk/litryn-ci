@@ -14,18 +14,15 @@ import { changePublishing, queryProof, selectStory } from './session_publishing'
 import type { Places } from './source_queue';
 import * as queries from './session_queries';
 import {
-    type ReadAt,
     completePages,
-    inSlot,
     pendingInView,
     pump,
     queueSource,
     scheduleRender,
     settled,
     sourceBarrier,
-    untilFree,
-    untilSlot,
 } from './session_queue';
+import { type ReadAt, inSlot, untilFree, untilSlot } from './session_slot';
 import {
     type Intent,
     type Session,

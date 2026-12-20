@@ -859,10 +859,20 @@ try {
                 ),
             );
             await choose(fieldControl('frame.corner-which'), 'all');
+            // The preview and the frame inspector arrive separately. Wait for
+            // the field's own value origin before changing it, just as a person
+            // needs to see the override before clearing it.
+            const partReady = (selector, inherited) =>
+                b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const e=document.querySelector(${selector});return !!e&&e.matches(':enabled')&&e.getClientRects().length>0&&e.hasAttribute('data-from-style')===${inherited};})()`,
+                    ),
+                );
             const writePart = (selector, value) =>
                 b.evaluate(
                     `(()=>{const e=document.querySelector(${selector});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change'))})()`,
                 );
+            await partReady(jsFieldControl('frame.stroke-width'), true);
             await writePart(jsFieldControl('frame.stroke-width'), '2');
             await b.wait(
                 () =>
@@ -873,11 +883,12 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await b.wait(() => b.evaluate(`!${fromStyle(jsFieldControl('frame.stroke-width'))}`));
+            await partReady(jsFieldControl('frame.stroke-width'), false);
             await writePart(jsFieldControl('frame.stroke-width'), '');
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
-            await b.wait(() => b.evaluate(fromStyle(jsFieldControl('frame.stroke-width'))));
+            await partReady(jsFieldControl('frame.stroke-width'), true);
+            await partReady(jsFieldControl('frame.fill'), true);
             await writePart(jsFieldControl('frame.fill'), 'none');
             await b.wait(
                 () =>
@@ -888,9 +899,11 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
+            await partReady(jsFieldControl('frame.fill'), false);
             await writePart(jsFieldControl('frame.fill'), '');
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
+            await partReady(jsFieldControl('frame.fill'), true);
             for (let undo = 0; undo < 3; ++undo) await click(hook('edit.undo'));
             await b.wait(
                 () =>
@@ -1067,15 +1080,25 @@ try {
                 // Shown on the page: the caret there is the text Properties reads.
                 await b.reveal(hook('selection.reveal-document'));
                 await b.clickElement(hook('selection.reveal-document'), { y: 10 });
+                // Source can already show this list. Wait for Show on Page to
+                // finish moving focus before giving the field its Enter.
                 await b.wait(() =>
                     b.evaluate(
-                        `(()=>{const e=document.querySelector(${JSON.stringify(hookKey('paragraph.list-field', name))});return !!e&&!e.hidden&&!document.querySelector(${jsHook('paragraph.list')}).hidden})()`,
+                        `(()=>{const e=document.querySelector(${JSON.stringify(hookKey('paragraph.list-field', name))});return document.activeElement===document.querySelector(${jsHook('preview.frame')})&&!!e&&!e.hidden&&!document.querySelector(${jsHook('paragraph.list')}).hidden})()`,
                     ),
                 );
+                const selector = JSON.stringify(listField(name));
                 await b.reveal(listField(name));
-                await b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(listField(name))});e.focus();e.value=${JSON.stringify(value)}})()`,
+                await b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const e=document.querySelector(${selector});return !!e&&e.matches(':enabled')&&e.getClientRects().length>0;})()`,
+                    ),
                 );
+                await b.clickElement(listField(name));
+                await b.wait(() =>
+                    b.evaluate(`document.activeElement===document.querySelector(${selector})`),
+                );
+                await b.evaluate(`document.activeElement.value=${JSON.stringify(value)}`);
                 await b.key('Enter');
                 await b.wait(
                     () =>

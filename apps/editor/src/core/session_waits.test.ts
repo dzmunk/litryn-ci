@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { ChangeSet, Text } from '@codemirror/state';
 import { say } from '../messages/say';
 import { querySourceAt } from './session_queries';
-import { inSlot, queueSource, sourceBarrier } from './session_queue';
+import { queueSource, sourceBarrier } from './session_queue';
+import { inSlot } from './session_slot';
 import { type Session, disconnect, releaseWaits } from './session_state';
 
 // The session's timers (completion of pending pages) are the page's window's.
