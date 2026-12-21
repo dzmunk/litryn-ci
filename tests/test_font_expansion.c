@@ -236,6 +236,92 @@ static bool planned(setup *s, backend *b, size_t boundary, int64_t measure,
     return true;
 }
 
+/* Take the same earlier slice at two different positions around fresh
+ * paragraphs. Prefix sums and shifted cluster, fragment and opportunity
+ * numbers must survive both a failed build and release of the first build. */
+static bool moved_ranges(void)
+{
+    setup s = {0};
+    backend b = {0};
+    static const char text[] =
+        "some words here\n\nsome words here\n\nsome words here\n\nsome words here\n\n"
+        "some words here\n\nsome words here\n\nsome words here\n\nsome words here";
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
+    litryn_line_compose_report c;
+    litryn_line_compose_view cv;
+    CHECK(compose(&s, &b, 65, &c, &cv) && cv.paragraph_count == 8);
+    litryn_justification_request q = {.composition = c.result, .keep = true};
+    litryn_justification_report j, current;
+    CHECK(litryn_justification_build(litryn_allocator_system(), &q, &j) == LITRYN_OK && j.result);
+    limits p = {.stretch = 500000, .shrink = 500000};
+    litryn_font_expansion_request e = {
+        .justification = j.result, .keep = true, .policy = expand_policy, .policy_user = &p};
+    litryn_font_expansion_report first, cold;
+    CHECK(litryn_font_expansion_build(litryn_allocator_system(), &e, &first) == LITRYN_OK &&
+          first.result);
+    const litryn_line_compose_take takes[] = {{.paragraph = 0, .earlier = 2, .count = 3},
+                                              {.paragraph = 4, .earlier = 2, .count = 3}};
+    const litryn_justification_reuse reuse = {
+        .previous = j.result, .takes = takes, .take_count = 2};
+    q.reuse = &reuse;
+    CHECK(litryn_justification_build(litryn_allocator_system(), &q, &current) == LITRYN_OK &&
+          current.result);
+    CHECK(litryn_justification_equal(j.result, current.result));
+    e.justification = current.result;
+    e.keep = false;
+    CHECK(litryn_font_expansion_build(litryn_allocator_system(), &e, &cold) == LITRYN_OK &&
+          cold.result);
+    const size_t scaled = litryn_font_expansion_expanded_fragments(cold.result);
+    CHECK(scaled);
+    const litryn_font_expansion_reuse held = {
+        .previous = first.result, .takes = takes, .take_count = 2};
+    e.reuse = &held;
+    for (size_t fail = 1;; ++fail)
+    {
+        test_allocator_state a = {.fail_on_attempt = fail};
+        litryn_font_expansion_report r = {.result = first.result};
+        const litryn_result status = litryn_font_expansion_build(test_allocator_make(&a), &e, &r);
+        if (status != LITRYN_OK)
+        {
+            CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && r.result == first.result &&
+                  !a.live_count && !a.metadata_error &&
+                  litryn_font_expansion_equal(first.result, cold.result));
+            continue;
+        }
+        CHECK(r.result && r.work.shared_ranges == 2 && r.work.shared_lines >= 6 &&
+              r.work.shared_lines == litryn_font_expansion_kept_lines(r.result));
+        litryn_font_expansion_destroy(first.result);
+        litryn_justification_destroy(j.result);
+        CHECK(litryn_font_expansion_equal(r.result, cold.result) &&
+              litryn_font_expansion_expanded_fragments(r.result) == scaled);
+        litryn_font_expansion_view v, reference;
+        CHECK(litryn_font_expansion_get(r.result, &v) == LITRYN_OK &&
+              litryn_font_expansion_get(cold.result, &reference) == LITRYN_OK);
+        litryn_font_expansion_reader reader = {.view = &v};
+        for (size_t i = v.line_count; i--;)
+        {
+            const litryn_font_expansion_line line = litryn_font_expansion_line_at(&reader, i);
+            CHECK(line.input_line == i && line.final_advance == reference.lines[i].final_advance);
+            for (size_t k = 0; k < line.adjustment_count; ++k)
+            {
+                const size_t n = line.first_adjustment + k;
+                const litryn_font_expansion_adjustment x =
+                    litryn_font_expansion_adjustment_at(&reader, n);
+                CHECK(x.line == i && x.first_cluster == reference.adjustments[n].first_cluster &&
+                      x.opportunity == reference.adjustments[n].opportunity);
+            }
+        }
+        litryn_font_expansion_destroy(r.result);
+        CHECK(!a.live_count && !a.metadata_error);
+        break;
+    }
+    litryn_font_expansion_destroy(cold.result);
+    litryn_justification_destroy(current.result);
+    litryn_line_compose_destroy(c.result);
+    cleanup(&s);
+    return true;
+}
+
 static bool basic(void)
 {
     setup s = {0};
@@ -966,8 +1052,8 @@ static bool harfbuzz(void)
 #endif
 int main(void)
 {
-    if (!basic() || !fragments() || !unequal() || !origins() || !varied() || !failures() ||
-        !locality() || !retained_bidi_fragment() || !spacing_independence() ||
+    if (!moved_ranges() || !basic() || !fragments() || !unequal() || !origins() || !varied() ||
+        !failures() || !locality() || !retained_bidi_fragment() || !spacing_independence() ||
         !limits_and_rounding())
         return 1;
 #ifdef LITRYN_TEST_HARFBUZZ

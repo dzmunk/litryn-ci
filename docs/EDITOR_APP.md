@@ -1312,7 +1312,7 @@ _legacy_: it may import anything, and no layered module may import it. `apps/edi
 holds test support outside the layer rules.
 
 The wire is `protocol.ts`, `transport.ts` (the tab's writer and page identity, exact replay),
-`publication.ts` (with `section_units.ts`, `section_head.ts`, `sha256.ts`),
+`publication.ts` (with `section_units.ts`, `section_ranges.ts`, `section_head.ts`, `sha256.ts`),
 `publication_observation.ts`, `section_bytes.ts`, `exchange.ts`,
 `native_bridge.ts` and `inspection_reader.ts`. `apps/editor/src/core/` holds the
 services ([owners](DEVELOPMENT.md#browser-owners)) and every barrier, each with a `Deps` interface;

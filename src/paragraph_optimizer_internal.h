@@ -5,6 +5,7 @@
 #include "line_compose_internal.h"
 #include "litryn/vector.h"
 #include "paragraph_optimizer.h"
+#include "paragraph_plan_stage.h"
 
 /* The most hyphens one paragraph's `hyphenate-across` bars, one composition each. */
 #define LITRYN_OPTIMIZER_ACROSS_BARS 4
@@ -22,7 +23,8 @@ struct litryn_paragraph_optimizer_result
     litryn_allocator allocator;
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
-    litryn_vector paragraphs, lines, expansion_lines, expansion_ranges;
+    litryn_vector paragraphs, lines, expansion_lines;
+    litryn_plan_ranges scores; /* Lines whose selected scores are in immutable plans. */
     litryn_paragraph_totals totals;
     litryn_line_compose_result *composition;
     litryn_justification_result *justification;
@@ -675,8 +677,12 @@ typedef struct litryn_optimizer_plan_line
     litryn_paragraph_tracking_line tracking;
 } litryn_optimizer_plan_line;
 
+const litryn_optimizer_plan_line *
+litryn_optimizer_held_score(const litryn_paragraph_optimizer_result *, size_t line, size_t *slot);
+
 litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *,
                                                 const litryn_paragraph_optimizer_paragraph *);
+void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *, size_t lines);
 void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *, size_t keep);
 
 litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *, size_t lines,

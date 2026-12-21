@@ -35,6 +35,7 @@ export type PublicationTransfer = {
     // here; every other unit was taken from the base by run).
     units?: number;
     arrivedUnits?: number;
+    sharedEntries?: number;
     arrivedBytes?: number;
     // The host's own account of its part (its `Server-Timing` header).
     serverTiming: string;
@@ -60,11 +61,7 @@ export async function loadPublication(
     const update = sections && carried ? await carried : null;
     const { headers, payload, length, hash, delta, wire } =
         update && fits(update, base)
-            ? {
-                  headers: update.headers,
-                  payload: update.bytes,
-                  ...envelope(update, identity, !!base),
-              }
+            ? carriedPayload(update, identity, !!base)
             : await fetched(url, identity, fetcher, sections, base);
     const headed = performance.now();
     if (!(sections && verified)) signal.throwIfAborted();
@@ -97,16 +94,29 @@ export async function loadPublication(
         deltaMs: received - read,
         verificationMs: checked - received,
         textDecodeMs: performance.now() - checked,
-        ...(units
-            ? {
-                  units: units.units.count,
-                  arrivedUnits: units.units.arrivedUnits,
-                  arrivedBytes: units.units.arrived,
-              }
-            : {}),
+        ...unitWork(units?.units),
         serverTiming: (headers.get('Server-Timing') ?? '').slice(0, 256),
     });
     return html;
+}
+
+function unitWork(units?: Awaited<ReturnType<typeof verifiedUnits>>['units']) {
+    return units
+        ? {
+              units: units.count,
+              arrivedUnits: units.arrivedUnits,
+              sharedEntries: units.sharedEntries,
+              arrivedBytes: units.arrived,
+          }
+        : {};
+}
+
+function carriedPayload(update: CarriedUpdate, identity: PublicationIdentity, hasBase: boolean) {
+    return {
+        headers: update.headers,
+        payload: update.bytes,
+        ...envelope(update, identity, hasBase),
+    };
 }
 
 // The publication asked of `url`: its headers checked, and its bytes. Cancellation retires

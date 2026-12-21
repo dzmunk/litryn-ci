@@ -35,6 +35,7 @@ export const WIRE = new Set([
     'section_bytes.ts',
     'section_head.ts',
     'section_units.ts',
+    'section_ranges.ts',
     'sha256.ts',
     'exchange.ts',
     'publication_observation.ts',

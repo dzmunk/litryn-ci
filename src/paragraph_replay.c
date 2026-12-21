@@ -12,9 +12,8 @@
  * only asks for a line when distributing that line's space. */
 static litryn_layout_unit scaled_first(void *user, size_t line)
 {
-    const litryn_vector *scores = user;
-    const litryn_paragraph_expansion_line *lines = scores->data;
-    return line < scores->length ? lines[line].applied : 0;
+    const litryn_paragraph_optimizer_result *r = user;
+    return line < r->lines.length ? litryn_paragraph_optimizer_expansion_at(r, line).applied : 0;
 }
 
 /* Lines [from, end)'s spacing against their plans. */
@@ -178,7 +177,7 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
     if (b->request->expansion_policy)
     {
         q.scaled_first = scaled_first;
-        q.scaled_user = &b->result->expansion_lines;
+        q.scaled_user = b->result;
     }
     litryn_justification_report justified = {0};
     litryn_result spaced =
@@ -204,6 +203,8 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         }
     }
     TRY(spaced);
+    b->report.shared_spacing_ranges = justified.work.shared_ranges;
+    b->report.shared_spacing_lines = justified.work.shared_lines;
     b->report.certified_spacing_lines = justified.work.certified_lines;
     b->report.kept_spacing_lines = justified.outcome == LITRYN_JUSTIFICATION_READY && q.reuse
                                        ? litryn_justification_kept_lines(justified.result)
@@ -300,11 +301,12 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         b->result->expansion = er.result;
+        b->report.shared_expansion_ranges = er.work.shared_ranges;
+        b->report.shared_expansion_lines = er.work.shared_lines;
         b->report.kept_expansion_lines = eq.reuse ? litryn_font_expansion_kept_lines(er.result) : 0;
         litryn_font_expansion_view ev;
         TRY(litryn_font_expansion_get(er.result, &ev));
         litryn_font_expansion_reader er_lines = {.view = &ev};
-        const litryn_paragraph_expansion_line *expected = b->result->expansion_lines.data;
         if (ev.line_count != v.line_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -317,11 +319,12 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
             for (i = checked_from; i < checked_end; ++i)
             {
                 const litryn_font_expansion_line line = litryn_font_expansion_line_at(&er_lines, i);
+                const litryn_paragraph_expansion_line expected =
+                    litryn_paragraph_optimizer_expansion_at(b->result, i);
                 const litryn_font_expansion_line *a = &line;
-                if (a->total_stretch != expected[i].stretch ||
-                    a->total_shrink != expected[i].shrink ||
-                    a->applied_expansion != expected[i].applied ||
-                    a->residual != expected[i].post_residual)
+                if (a->total_stretch != expected.stretch || a->total_shrink != expected.shrink ||
+                    a->applied_expansion != expected.applied ||
+                    a->residual != expected.post_residual)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -351,14 +354,14 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         b->report.interactive.final_tracking_policy_calls = tr.work.policy_calls;
         litryn_tracking_view tv;
         TRY(litryn_tracking_get(tr.result, &tv));
-        const litryn_paragraph_tracking_line *expected = b->result->tracking_lines.data;
         for (size_t i = 0; i < tv.line_count; ++i)
         {
             const litryn_tracking_line a_read = litryn_tracking_line_at(&tv, i);
+            const litryn_paragraph_tracking_line expected =
+                litryn_paragraph_optimizer_tracking_at(b->result, i);
             const litryn_tracking_line *a = &a_read;
-            if (a->total_stretch != expected[i].stretch || a->total_shrink != expected[i].shrink ||
-                a->applied_tracking != expected[i].applied ||
-                a->residual != expected[i].post_residual)
+            if (a->total_stretch != expected.stretch || a->total_shrink != expected.shrink ||
+                a->applied_tracking != expected.applied || a->residual != expected.post_residual)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -396,7 +399,7 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         if (b->result->expansion)
         {
             TRY(litryn_font_expansion_get(b->result->expansion, &expansion));
-            if (expansion.line_count != v.line_count || (v.line_count && !expansion.segments))
+            if (expansion.line_count != v.line_count || (v.line_count && !expansion.directory))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -410,7 +413,7 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
                 const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
                 litryn_layout_unit actual =
                     tracking.expansion ? litryn_tracking_line_at(&tracking, i).final_advance
-                    : expansion.segments
+                    : expansion.directory
                         ? litryn_font_expansion_line_at(&expansion_reader, i).final_advance
                         : vi.final_advance;
                 litryn_layout_unit target = vi.target_advance;

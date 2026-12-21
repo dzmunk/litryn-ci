@@ -1,7 +1,6 @@
 #include "paragraph_optimizer_internal.h"
-#include <string.h>
 
-/* Publish the lines of a kept plan. The store owns identity, lookup and origins.
+/* Publish selected and kept lines. The store owns identity, lookup and origins.
  * Here every position belongs to the current story and result. */
 #define TRY(call) \
     do \
@@ -10,6 +9,28 @@
         if (status_ != LITRYN_OK) \
             return status_; \
     } while (0)
+
+litryn_paragraph_expansion_line
+litryn_paragraph_optimizer_expansion_at(const litryn_paragraph_optimizer_result *r, size_t line)
+{
+    size_t slot;
+    const litryn_optimizer_plan_line *held = litryn_optimizer_held_score(r, line, &slot);
+    const litryn_paragraph_expansion_line *fresh = r->expansion_lines.data;
+    litryn_paragraph_expansion_line x = held ? held->expansion : fresh[slot];
+    x.line = line;
+    return x;
+}
+
+litryn_paragraph_tracking_line
+litryn_paragraph_optimizer_tracking_at(const litryn_paragraph_optimizer_result *r, size_t line)
+{
+    size_t slot;
+    const litryn_optimizer_plan_line *held = litryn_optimizer_held_score(r, line, &slot);
+    const litryn_paragraph_tracking_line *fresh = r->tracking_lines.data;
+    litryn_paragraph_tracking_line x = held ? held->tracking : fresh[slot];
+    x.line = line;
+    return x;
+}
 
 /* Both a restored plan and a new placement publish one paragraph. Preserve
  * carries until final placement: a retried keep group may undo an overflow. */
@@ -49,28 +70,65 @@ void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *out, 
     }
 }
 
+/* The three output lengths form a single checkpoint. A trial or keep
+ * rollback can trim a held range as well as remove fresh lines. */
+void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *r, size_t lines)
+{
+    litryn_plan_ranges_rewind(&r->scores, lines);
+    r->lines.length = lines;
+    const size_t fresh = lines - r->scores.held;
+    if (r->expansion_lines.element_size)
+    {
+        r->expansion_lines.length = fresh;
+    }
+    if (r->tracking_lines.element_size)
+    {
+        r->tracking_lines.length = fresh;
+    }
+}
+
 /* Room in the result for `lines` more lines and `paragraphs` more paragraphs. */
 litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *b, size_t lines,
                                               size_t paragraphs)
 {
     litryn_paragraph_optimizer_result *out = b->result;
-    const bool expands = b->request->expansion_policy != NULL;
-    const bool tracks = b->request->tracking_policy != NULL;
-    litryn_vector *const per_line[] = {&out->lines, expands ? &out->expansion_lines : NULL,
-                                       expands ? &out->expansion_ranges : NULL,
-                                       tracks ? &out->tracking_lines : NULL};
-    for (size_t i = 0; i < sizeof per_line / sizeof *per_line; ++i)
+    if (lines > SIZE_MAX - out->lines.length)
     {
-        if (per_line[i] && lines > SIZE_MAX - per_line[i]->length)
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        TRY(per_line[i] ? litryn_vector_reserve(per_line[i], per_line[i]->length + lines)
-                        : LITRYN_OK);
+        return LITRYN_ERROR_OVERFLOW;
     }
+    TRY(litryn_vector_reserve(&out->lines, out->lines.length + lines));
     return paragraphs > SIZE_MAX - out->paragraphs.length
                ? LITRYN_ERROR_OVERFLOW
                : litryn_vector_reserve(&out->paragraphs, out->paragraphs.length + paragraphs);
+}
+
+litryn_result litryn_optimizer_set_state(litryn_optimizer_builder *b,
+                                         const litryn_optimizer_state *s)
+{
+    if (b->forced_capture)
+    {
+        TRY(litryn_vector_append(&b->forced, &s->candidate, 1));
+    }
+    for (size_t k = 0; k < s->record_count; ++k)
+    {
+        if (b->request->expansion_policy)
+        {
+            litryn_paragraph_expansion_line x = s->expansion_records[k];
+            x.line = b->result->lines.length;
+            TRY(litryn_vector_append(&b->result->expansion_lines, &x, 1));
+        }
+        TRY(litryn_vector_append(&b->result->lines, &s->records[k], 1));
+        litryn_paragraph_optimizer_line *lines = b->result->lines.data;
+        lines[b->result->lines.length - 1].fast_selection = s->fast_records;
+        if (b->request->tracking_policy)
+        {
+            litryn_paragraph_tracking_line t = s->tracking_records[k];
+            t.line = b->result->lines.length - 1;
+            TRY(litryn_vector_append(&b->result->tracking_lines, &t, 1));
+        }
+        TRY(litryn_optimizer_fast_select(b, s));
+    }
+    return LITRYN_OK;
 }
 
 static litryn_paragraph_flow_line line_at(litryn_paragraph_flow_line l,
@@ -183,8 +241,11 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
             l->flow = line_at(l->flow, at);
         }
     }
-    if (b->request->expansion_policy)
+    size_t index;
+    const bool held = out->scores.held && litryn_plan_ranges_index(&out->scores, first, &index);
+    if (!held && b->request->expansion_policy)
     {
+        TRY(litryn_vector_reserve(&out->expansion_lines, out->expansion_lines.length + count));
         litryn_paragraph_expansion_line *x =
             (litryn_paragraph_expansion_line *)out->expansion_lines.data +
             out->expansion_lines.length;
@@ -193,13 +254,11 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
             x[i] = ls[i].expansion;
             x[i].line = first + i;
         }
-        memset((litryn_optimizer_range *)out->expansion_ranges.data + out->expansion_ranges.length,
-               0, count * sizeof(litryn_optimizer_range));
         out->expansion_lines.length += count;
-        out->expansion_ranges.length += count;
     }
-    if (b->request->tracking_policy)
+    if (!held && b->request->tracking_policy)
     {
+        TRY(litryn_vector_reserve(&out->tracking_lines, out->tracking_lines.length + count));
         litryn_paragraph_tracking_line *t =
             (litryn_paragraph_tracking_line *)out->tracking_lines.data + out->tracking_lines.length;
         for (size_t i = 0; i < count; ++i)

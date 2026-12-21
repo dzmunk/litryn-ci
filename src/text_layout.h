@@ -431,10 +431,14 @@ typedef struct litryn_text_layout_report
     /* Paragraphs whose first line's break was chosen this layout (LANGUAGE §4), each shaped
      * as a probe first and then again; an unchanged one keeps its break and takes none. */
     size_t first_line_probes;
+    size_t shared_spacing_ranges, shared_spacing_lines;
     size_t certified_spacing_lines; /* Kept without reading the first composed run. */
     size_t kept_spacing_lines;      /* Justified lines kept from the last search's segments. */
-    size_t kept_expansion_lines;    /* Expanded lines kept from the last search's segments. */
-    size_t copied_paragraphs;       /* Final compositions copied from the story's retained one. */
+    size_t shared_expansion_ranges, shared_expansion_lines;
+    size_t held_score_lines;
+    size_t expansion_selected_lines;
+    size_t kept_expansion_lines; /* Expanded lines kept from the last search's segments. */
+    size_t copied_paragraphs;    /* Final compositions copied from the story's retained one. */
     /* How the composition took the local edit (litryn_paragraph_splice), zero when not asked;
      * taken, the paragraphs from the edited one it composed or placed, every later one the last
      * layout's as it stood, and how many paragraphs they were in the last layout. */

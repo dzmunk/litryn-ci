@@ -638,17 +638,33 @@ runs use the same earlier paragraph. Each checks its own inputs and takes no seg
 gap. The builder owns the runs until both stages finish. The counted composition walk
 includes the runs validated by composition. Justification reads the paragraph intervals
 of the composition. Expansion takes those same intervals from the justification segments.
-Both still visit the lines they set. A build that keeps or reuses segments reserves its
-directory once. Each segment holds its chunk as soon as the builder appends it, so
-discarding a partial result releases every acquired reference.
+Both visit the lines they set. The shared directory in `line_records` stores a new
+paragraph's records in the chunk that owns its segment. A piece takes a consecutive
+range of segments, with one reference and a common change to their positions. Each
+piece holds its chunk from the moment the builder appends it, so discarding a partial
+result releases every acquired reference. A reader uses the raw rows up to the end of
+the piece, searching by stream position when it crosses a boundary or seeks elsewhere.
+
+The optimizer result and the plan store use the same range index. The store
+indexes paragraphs. The result indexes lines in the previous sequence, so changes
+to the number of earlier lines move the scores with their plans. Each holds its
+source once. Expansion and tracking scores outside those ranges occupy dense slots
+in the result. A lookup subtracts the number of earlier retained lines for a fresh
+slot or finds the old line in its owning plan and supplies the current line number.
+Rewinding a placement truncates the ranges and the fresh slots together. The
+result can still read its scores after the store commits the next sequence.
 
 The plan store retains the immutable justification and expansion results beside their
 composition, provided the records are shareable and use its allocator. Each justification
 segment records its current paragraph and the flags it used for alignment, fitting and the
-last line. A paragraph with no lines contributes no segment. Lookup checks the paragraph
-at its ordinal first, then searches the ordered segments for a match. Expansion uses the
-same ordinal and checks that the current justification still holds the earlier lines by
-reference. Dropping the store drops the results in reverse dependency order.
+last line. A paragraph with no lines contributes no segment. Lookup locates a piece by
+paragraph and computes the segment's ordinal within that dense range. Justification
+takes several paragraphs at once when the flags are uniform, the composition's stamp
+and line patch certify the movement and the earlier piece covers them. Other paragraphs
+check the flags and bases individually. Expansion takes the intersection of the composition
+run, both spacing pieces and its earlier expansion piece. The new and old spacing slices
+must refer to the same records in the same chunk. Dropping the store drops the results
+in reverse dependency order.
 
 On a hit, collection is still performed. Physical counters retain their meaning;
 separate reuse counters expose hits, misses, probes and key/comparison bytes. The ordinary final replay runs on every hit unless the store retains a composition

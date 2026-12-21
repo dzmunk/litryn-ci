@@ -942,7 +942,8 @@ static bool kept_before(void)
               v.segment_count == paragraphs);
         for (size_t i = 0; i < paragraphs; ++i)
         {
-            const litryn_justification_segment *g = &v.segments[i];
+            const litryn_line_segment segment = litryn_line_segment_at(v.directory, i);
+            const litryn_line_segment *g = &segment;
             const litryn_lineflow_paragraph range = litryn_line_compose_paragraph_at(&cv, i);
             CHECK(g->paragraph == range.input_paragraph && g->first_line == range.first_line &&
                   g->line_count == range.line_count);
@@ -956,7 +957,7 @@ static bool kept_before(void)
             .previous = whole.result, .takes = &take, .take_count = 1};
         litryn_justification_retain(whole.result);
         litryn_justification_destroy(whole.result);
-        CHECK(!litryn_justification_paragraph(whole.result, paragraphs, NULL));
+        CHECK(!litryn_justification_paragraph(whole.result, paragraphs, NULL, NULL));
         q.reuse = &reuse;
         q.keep = false; /* Reuse holds the new paragraphs beside those it kept. */
         if (before == 1)
@@ -987,14 +988,16 @@ static bool kept_before(void)
         litryn_justification_report again;
         CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
               again.result && litryn_justification_equal(whole.result, again.result));
-        CHECK(litryn_justification_kept_lines(again.result) == v.segments[before].first_line);
-        CHECK(reads.first == v.segments[before].first_line && reads.count > 0 &&
-              reads.count <= v.segments[before].line_count);
+        CHECK(litryn_justification_kept_lines(again.result) ==
+              litryn_line_segment_at(v.directory, before).first_line);
+        CHECK(reads.first == litryn_line_segment_at(v.directory, before).first_line &&
+              reads.count > 0 &&
+              reads.count <= litryn_line_segment_at(v.directory, before).line_count);
         const size_t moved = litryn_justification_adjusted_spaces(whole.result);
         size_t summed = 0;
         for (size_t i = 0; i < v.segment_count; ++i)
         {
-            summed += v.segments[i].adjusted_spaces;
+            summed += litryn_line_segment_at(v.directory, i).adjusted;
         }
         CHECK(moved && moved == summed && moved == moved_spaces(whole.result) &&
               litryn_justification_adjusted_spaces(again.result) == moved &&
@@ -1016,14 +1019,15 @@ static bool kept_before(void)
             CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
                   again.result && litryn_justification_equal(whole.result, again.result));
             CHECK(litryn_justification_kept_lines(again.result) ==
-                  2 * (v.segments[2].line_count + v.segments[3].line_count) +
-                      v.segments[before].line_count);
+                  2 * (litryn_line_segment_at(v.directory, 2).line_count +
+                       litryn_line_segment_at(v.directory, 3).line_count) +
+                      litryn_line_segment_at(v.directory, before).line_count);
             for (size_t i = 0; i < paragraphs; ++i)
             {
                 size_t ordinal = SIZE_MAX;
-                const litryn_justification_segment *g =
-                    litryn_justification_paragraph(again.result, i, &ordinal);
-                CHECK(g && ordinal == i && g->paragraph == i);
+                litryn_line_segment g;
+                CHECK(litryn_justification_paragraph(again.result, i, &ordinal, &g) &&
+                      ordinal == i && g.paragraph == i);
             }
             litryn_justification_destroy(again.result);
         }

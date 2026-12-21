@@ -58,7 +58,9 @@ static uint64_t expansion_fingerprint(const litryn_paragraph_optimizer_view *v)
     }
     for (size_t i = 0; i < v->expansion_line_count; ++i)
     {
-        const litryn_paragraph_expansion_line *x = &v->expansion_lines[i];
+        const litryn_paragraph_expansion_line score =
+            litryn_paragraph_optimizer_expansion_at(v->result, i);
+        const litryn_paragraph_expansion_line *x = &score;
         HASH(x->line);
         HASH(x->stretch);
         HASH(x->shrink);
@@ -147,6 +149,12 @@ static bool expansion_compare(setup *s, litryn_paragraph_optimizer_request *q,
     CHECK(status == LITRYN_OK && z.result);
     CHECK(litryn_paragraph_optimizer_get(z.result, &zv) == LITRYN_OK);
     CHECK(expansion_fingerprint(&av) == expansion_fingerprint(&zv));
+    size_t searched = 0;
+    for (size_t i = 0; i < zv.line_count; ++i)
+    {
+        searched += zv.lines[i].fast_selection && q->expansion_policy;
+    }
+    CHECK(z.interactive.expansion_selected_lines == searched);
     if (oracle)
         CHECK(exhaustive(s, q, &zv));
     if (work)

@@ -11,11 +11,8 @@ import {
 import { sectionLengths, type PageTable } from './section_head.ts';
 import { sha256 } from './sha256.ts';
 
-// A directory entry's length, its second u64, read as two words: thousands of entries a publication
-// are read, and a BigInt each cost more than the rest of their reading. A length past the safe
-// integers loses nothing here: the directory's sum is checked against the sections' length.
-const unitLength = (view: DataView, entry: number) =>
-    view.getUint32(entry + 8) * 4294967296 + view.getUint32(entry + 12);
+import { readDirectory, type UnitDirectory } from './section_ranges.ts';
+
 // SHA-256 of no bytes: most units of a large publication are empty.
 const emptyDigest = new Uint8Array(
     'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
@@ -47,10 +44,7 @@ type PacketUnit = { key: string; bytes: Uint8Array };
 // A publication's units in directory order: each unit's start and kind, its SHA-256 (32 bytes a
 // unit, in the order the artifact digest hashes them), its key, and once decoded its section and
 // decoded form. The next publication's units copied from these take theirs by run.
-export type SectionUnits = {
-    count: number;
-    starts: Float64Array; // Unit k is [starts[k], starts[k + 1]).
-    kinds: Uint8Array;
+export type SectionUnits = UnitDirectory & {
     digests: Uint8Array;
     keys: string[];
     regions?: Uint8Array;
@@ -63,52 +57,8 @@ type VerifiedUnits = SectionUnits & {
     from: Int32Array;
     arrived: number;
     arrivedUnits: number;
+    sharedEntries: number;
 };
-// The index of the base's nonempty unit starting at `at`, or -1.
-function unitAt(units: SectionUnits, at: number) {
-    let lo = 0,
-        hi = units.count;
-    while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (units.starts[mid + 1] <= at) lo = mid + 1;
-        else hi = mid;
-    }
-    return lo < units.count && units.starts[lo] === at ? lo : -1;
-}
-// The base unit a unit is: wholly inside a copy, at the same distance into it, with the same kind
-// and length. The base unit after the last one matched is tried first; an empty unit shares its
-// start with the next one, so it is matched only in step. Copies are [at, from, size], in order.
-function copiedUnit(
-    base: SectionUnits,
-    copies: [number, number, number][],
-    cursor: { copy: number; next: number },
-    at: number,
-    length: number,
-    kind: number,
-) {
-    while (
-        cursor.copy < copies.length &&
-        copies[cursor.copy][0] + copies[cursor.copy][2] < at + (length ? 1 : 0)
-    )
-        cursor.copy++;
-    const c = copies[cursor.copy];
-    if (!c || c[0] > at || at + length > c[0] + c[2]) return -1;
-    const was = c[1] + (at - c[0]);
-    if (sameUnit(base, cursor.next, was, length, kind)) return cursor.next;
-    const found = length ? unitAt(base, was) : -1;
-    return sameUnit(base, found, was, length, kind) ? found : -1;
-}
-// Whether the base's unit i starts at `was` with this length and kind.
-function sameUnit(base: SectionUnits, i: number, was: number, length: number, kind: number) {
-    return (
-        i >= 0 &&
-        i < base.count &&
-        base.starts[i] === was &&
-        base.starts[i + 1] - was === length &&
-        base.kinds[i] === kind
-    );
-}
-// The header and the directory's entries, checked against the sections' length.
 function directoryOf(bytes: SectionBytes) {
     if (bytes.length < 48) throw Error('Invalid native sections');
     const header = sectionSlice(bytes, 0, 48),
@@ -130,7 +80,6 @@ export async function verifiedUnits(
 ) {
     const { header, directory, end, entries } = directoryOf(bytes),
         count = directory / 16,
-        view = new DataView(entries.buffer, entries.byteOffset, entries.byteLength),
         root = new Uint8Array(48 + directory + count * 32),
         units: VerifiedUnits = {
             count,
@@ -141,27 +90,14 @@ export async function verifiedUnits(
             from: new Int32Array(count),
             arrived: 0,
             arrivedUnits: 0,
+            sharedEntries: 0,
         };
     root.set(header);
     root.set(entries, 48);
-    const { starts, kinds, from } = units,
-        cursor = { copy: 0, next: -1 },
-        hashing = { pending: [] as Promise<void>[], synchronous: 0 };
-    let at = 48;
-    for (let k = 0; k < count; k++) {
-        const length = unitLength(view, k * 16),
-            kind = entries[k * 16 + 7];
-        if (length > end - at) throw Error('Invalid native directory');
-        starts[k] = at;
-        kinds[k] = kind;
-        const b = base && copies ? copiedUnit(base, copies, cursor, at, length, kind) : -1;
-        from[k] = cursor.next = b;
-        if (b >= 0) cursor.next++;
-        else arrivedUnit(units, k, bytes, at, length, hashing);
-        at += length;
-    }
-    starts[count] = at;
-    if (at !== end) throw Error('Incomplete native directory');
+    const hashing = { pending: [] as Promise<void>[], synchronous: 0 };
+    units.sharedEntries = readDirectory(units, entries, end, copies, base, (k, at, length) =>
+        arrivedUnit(units, k, bytes, at, length, hashing),
+    );
     if (base) copiedDigests(units, base);
     await Promise.all(hashing.pending);
     return { root, units };

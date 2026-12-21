@@ -341,12 +341,12 @@ static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q
     STORAGE(b->pages, pages, page_count);
     STORAGE(b->pages, lines, line_count);
     REQUIRE(!n || b->tracking.records ||
-            (b->tracking.untracked && b->tracking.untracked->segments == b->expansion.segments &&
+            (b->tracking.untracked && b->tracking.untracked->directory == b->expansion.directory &&
              b->tracking.untracked->line_count == n));
     STORAGE(b->tracking, adjustments, adjustment_count);
     STORAGE(b->tracking, opportunities, opportunity_count);
-    STORAGE(b->expansion, segments, line_count);
-    STORAGE(b->spacing, segments, line_count);
+    STORAGE(b->expansion, directory, line_count);
+    REQUIRE(!b->spacing.line_count || (b->spacing.segment_count && b->spacing.directory));
 #undef STORAGE
     /* A composition's records are its arrays or its pieces. */
 #define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field || (view).piece_count)

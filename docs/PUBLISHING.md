@@ -1484,10 +1484,10 @@ paragraph takes the paragraph-local edit again.
   paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). A plan also holds its
   paragraph's kept record by reference, the searches of its making in reference-counted chunks, so
   the record goes wherever the plan goes and a paragraph's next search resumes from it
-  (PARAGRAPH_OPTIMIZATION "Resumed search"). The optimizer's result is still
-  written line by line, numbered across the story: a letter writes every line's plan, placement and
-  scaling records again from the held plans, and checks only the edited paragraphs' lines against
-  them, every other line being the last build's, which its build checked (all of them under verify).
+  (PARAGRAPH_OPTIMIZATION "Resumed search"). A local edit still writes each line's
+  plan and placement into the optimizer's result. The result reads expansion and tracking
+  scores in retained ranges directly from the immutable plans, using the current line numbers.
+  Replay checks the edited paragraphs against the search and checks all lines under verify.
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
   reference. When the composition patch names the retained spacing's composition and maps the
   same line interval, justification moves the first cluster and measurement fragment by the
@@ -1499,9 +1499,11 @@ paragraph takes the paragraph-local edit again.
   each advance and count of aligned edges is compared. Each piece counts opportunities,
   adjustments and aligned nonzero hangs by differences of line prefixes. Verification also
   counts the hangs directly from the adjustments, paragraph directions and justification.
-  The word spaces justification moved and the fragments expansion scaled are counted with
-  each paragraph's records. Line
-  geometry is a stage of the chunk driver: a sequence of one chunk per paragraph counting its lines,
+  Justification and expansion use the same directory of paragraph ranges
+  ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#owned-selected-plan-reuse)).
+  Prefix sums in each chunk give the number of word spaces adjusted, fragments
+  scaled and overfull lines in a retained range.
+  Line geometry is a stage of the chunk driver: a sequence of one chunk per paragraph counting its lines,
   its fragments and itself, each chunk's record the paragraph's records in a reference-counted chunk
   of the build that made them, numbered as that build numbered them. A paragraph's numbers now are
   its record's moved by the difference between its bases, the sums of the counts before it, and
@@ -2529,7 +2531,14 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   transfers, on loopback, uncompressed.
 - **Installation.** Only body and snapshot become strings; the packet stays a byte view (`bytes-v1`)
   until import. The page holds a publication's units as columns, as the host does
-  (`section_units.ts`): each unit's start, kind, digest, key and decoded form. A unit a delta copied
+  (`section_units.ts`): each unit's start, kind, digest, key and decoded form.
+  The directory reader (`section_ranges.ts`) matches the first unit of a copy by its byte
+  interval and kind. It can reuse subsequent entries where the delta copies both their
+  directory entries and all their payload from the same consecutive base units. It clips
+  to both copies and the remaining unit counts, including empty units at the boundary.
+  `sharedEntries` counts entries whose lengths and kinds this proves after the first.
+  Verification still includes the complete incoming directory and every digest in order.
+  A unit a delta copied
   whole from a unit of the verified base, at the same distance into the copy and with the same kind
   and length, is that unit: its digests are copied by run, and its key and decoded unit are the
   base's own objects, so verification and decoding hash, decode and allocate only for units that

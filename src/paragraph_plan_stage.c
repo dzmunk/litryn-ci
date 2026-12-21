@@ -19,15 +19,13 @@ void litryn_plan_ranges_destroy(litryn_plan_ranges *r)
     *r = (litryn_plan_ranges){0};
 }
 
-litryn_result litryn_plan_ranges_take(litryn_plan_ranges *r, const litryn_driver_sequence *source,
-                                      size_t first, size_t from, size_t count)
+static litryn_result take(litryn_plan_ranges *r, const litryn_driver_sequence *source, size_t limit,
+                          size_t first, size_t from, size_t count)
 {
     const plan_run *runs = r->runs.data;
     const plan_run *last = r->runs.length ? &runs[r->runs.length - 1] : NULL;
     if (!source || (r->source && r->source != source) || !count || count > SIZE_MAX - first ||
-        (last && last->first + last->count > first) ||
-        from > litryn_driver_sequence_count(source) ||
-        count > litryn_driver_sequence_count(source) - from)
+        (last && last->first + last->count > first) || from > limit || count > limit - from)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -43,6 +41,25 @@ litryn_result litryn_plan_ranges_take(litryn_plan_ranges *r, const litryn_driver
         r->held += count;
     }
     return s;
+}
+
+litryn_result litryn_plan_ranges_take(litryn_plan_ranges *r, const litryn_driver_sequence *source,
+                                      size_t first, size_t from, size_t count)
+{
+    return take(r, source, source ? litryn_driver_sequence_count(source) : 0, first, from, count);
+}
+
+litryn_result litryn_plan_ranges_take_lines(litryn_plan_ranges *r,
+                                            const litryn_driver_sequence *source, size_t space,
+                                            size_t first, size_t from, size_t count)
+{
+    if (!source || space >= LITRYN_DRIVER_SPACES)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(source, totals);
+    return take(r, source, totals[space], first, from, count);
 }
 
 bool litryn_plan_ranges_index(const litryn_plan_ranges *r, size_t paragraph, size_t *index)

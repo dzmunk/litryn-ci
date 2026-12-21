@@ -2120,6 +2120,9 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
         TRY(litryn_allocate(r->allocator, p->line_count * sizeof(litryn_optimizer_plan_line),
                             _Alignof(litryn_optimizer_plan_line), (void **)&ls));
     }
+    /* This paragraph was just searched. Only the fresh lines have score
+     * slots, with every earlier held range omitted. */
+    const size_t scores = p->first_line - b->result->scores.held;
     const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     const size_t start = litryn_typesetting_paragraph_at(&b->text, pi).logical_start;
     for (size_t i = 0; i < p->line_count; ++i)
@@ -2128,13 +2131,13 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
         litryn_optimizer_plan_line l = {.value = lines[at]};
         if (b->request->expansion_policy)
         {
-            l.expansion =
-                ((const litryn_paragraph_expansion_line *)b->result->expansion_lines.data)[at];
+            l.expansion = ((const litryn_paragraph_expansion_line *)
+                               b->result->expansion_lines.data)[scores + i];
         }
         if (b->request->tracking_policy)
         {
-            l.tracking =
-                ((const litryn_paragraph_tracking_line *)b->result->tracking_lines.data)[at];
+            l.tracking = ((const litryn_paragraph_tracking_line *)
+                              b->result->tracking_lines.data)[scores + i];
         }
         if (!own_source(b, pi, l.value.selected.source, l.value.selected.source_index,
                         &l.value.selected.source_index))
@@ -2206,11 +2209,11 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
                         b, &set[i],
                         b->request->expansion_policy ? (const litryn_paragraph_expansion_line *)
                                                                b->result->expansion_lines.data +
-                                                           p->first_line + i
+                                                           scores + i
                                                      : NULL,
                         b->request->tracking_policy ? (const litryn_paragraph_tracking_line *)
                                                               b->result->tracking_lines.data +
-                                                          p->first_line + i
+                                                          scores + i
                                                     : NULL,
                         plan_line(from, i)))
                 {
@@ -2829,6 +2832,22 @@ enum
     WALK_LINES
 };
 
+/* A range holds its source sequence until the last score read, independent
+ * of later store commits. Its intervals were checked when appended. */
+const litryn_optimizer_plan_line *
+litryn_optimizer_held_score(const litryn_paragraph_optimizer_result *r, size_t line, size_t *slot)
+{
+    if (!litryn_plan_ranges_index(&r->scores, line, slot))
+    {
+        return NULL;
+    }
+    const litryn_driver_sequence *s = r->scores.source;
+    const size_t p = litryn_driver_sequence_find(s, WALK_LINES, *slot);
+    litryn_driver_chunk chunk;
+    (void)litryn_driver_sequence_chunk(s, p, &chunk);
+    return plan_line(chunk.record, *slot - chunk.base[WALK_LINES]);
+}
+
 /* Restore [first,end) from one held range. Charge key bytes during the same
  * pass as output. Placement keys can differ between equally laid out generations,
  * so they are not a space in the driver's comparison with a whole build. */
@@ -2857,6 +2876,11 @@ static litryn_result splice_range(litryn_optimizer_builder *b, size_t first, siz
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(litryn_optimizer_result_reserve(b, lines, count));
+    if (lines && (b->request->expansion_policy || b->request->tracking_policy))
+    {
+        TRY(litryn_plan_ranges_take_lines(&b->result->scores, source, WALK_LINES,
+                                          b->result->lines.length, c.base[WALK_LINES], lines));
+    }
     r->line_total += lines;
     size_t automatic = litryn_hyphenation_first_candidate(&b->hyphens, first);
     litryn_paragraph_optimizer_result *out = b->result;
@@ -3442,17 +3466,21 @@ litryn_result litryn_optimizer_reuse_origins(litryn_optimizer_builder *b, size_t
                                              const litryn_paragraph_optimizer_paragraph *p,
                                              bool replayed)
 {
+    if (!p->line_count)
+    {
+        return LITRYN_OK;
+    }
     litryn_paragraph_optimizer_line *lines =
         (litryn_paragraph_optimizer_line *)b->result->lines.data + p->first_line;
     const size_t count = p->line_count;
+    const size_t scores = p->first_line - b->result->scores.held;
     const litryn_paragraph_expansion_line *xs =
         b->request->expansion_policy
-            ? (const litryn_paragraph_expansion_line *)b->result->expansion_lines.data +
-                  p->first_line
+            ? (const litryn_paragraph_expansion_line *)b->result->expansion_lines.data + scores
             : NULL;
     const litryn_paragraph_tracking_line *ts =
         b->request->tracking_policy
-            ? (const litryn_paragraph_tracking_line *)b->result->tracking_lines.data + p->first_line
+            ? (const litryn_paragraph_tracking_line *)b->result->tracking_lines.data + scores
             : NULL;
     for (size_t i = 0; i < count; ++i)
     {

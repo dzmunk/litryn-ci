@@ -1898,7 +1898,9 @@ static void count_composer(litryn_text_layout_report *r, const litryn_hyphenatio
     /* Paragraphs searched, and the justified and expanded lines kept from the last search. */
     c[LITRYN_STAGE_COMPOSER].made += optimized->reuse_misses;
     c[LITRYN_STAGE_COMPOSER].copied +=
-        optimized->kept_spacing_lines + optimized->kept_expansion_lines;
+        optimized->kept_spacing_lines - optimized->shared_spacing_lines +
+        optimized->shared_spacing_ranges + optimized->kept_expansion_lines -
+        optimized->shared_expansion_lines + optimized->shared_expansion_ranges;
     r->work.converged_by_offset = litryn_stage_sum(r->work.converged_by_offset,
                                                    optimized->interactive.resume_offset_converged);
     r->work.converged_by_cost =
@@ -2757,6 +2759,7 @@ shaping:
             RUN(litryn_frame_allocate(&frames, frames.settings_count, sizeof(*frames.scoring),
                                       _Alignof(litryn_paragraph_scoring),
                                       (void **)&frames.scoring));
+            oq.uniform_spacing = true;
             for (size_t i = 0; i < frames.settings_count; ++i)
             {
                 const litryn_composition_spec *p = paragraph_policy(&context, i);
@@ -2764,6 +2767,12 @@ shaping:
                 frames.justify_last[i] = justifies_last(p);
                 frames.fitting[i] = p->protrusion;
                 frames.scoring[i] = paragraph_scoring(p);
+                if (frames.start_aligned[i] != frames.start_aligned[0] ||
+                    frames.justify_last[i] != frames.justify_last[0] ||
+                    frames.fitting[i] != frames.fitting[0])
+                {
+                    oq.uniform_spacing = false;
+                }
             }
             for (size_t i = 0; i < frames.settings_count; ++i)
             {
@@ -2906,8 +2915,14 @@ shaping:
         r.reuse_partner_hits = optimized.reuse_partner_hits;
         r.reuse_kept = optimized.reuse_kept;
         r.reuse_restacked = optimized.reuse_restacked;
+        r.shared_spacing_ranges = optimized.shared_spacing_ranges;
+        r.shared_spacing_lines = optimized.shared_spacing_lines;
         r.certified_spacing_lines = optimized.certified_spacing_lines;
         r.kept_spacing_lines = optimized.kept_spacing_lines;
+        r.shared_expansion_ranges = optimized.shared_expansion_ranges;
+        r.expansion_selected_lines = optimized.interactive.expansion_selected_lines;
+        r.shared_expansion_lines = optimized.shared_expansion_lines;
+        r.held_score_lines = optimized.held_score_lines;
         r.kept_expansion_lines = optimized.kept_expansion_lines;
         r.copied_paragraphs = optimized.copied_paragraphs;
         r.splice = optimized.splice;

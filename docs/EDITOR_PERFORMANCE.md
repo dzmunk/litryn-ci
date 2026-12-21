@@ -41,9 +41,12 @@ bindings it compares and each page or line it reads past; HTML each sections dir
 writes and each page whose entries are the last sections'.
 
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
-plain prose this is 2, 3 and 3 at each size, in both views. The copy column still charges a line
-for each kept justification and expansion line even where a segment shares its line storage.
-It rises from 2,460 to 39,540 for the letter. Neither column measures elapsed time or bytes
+plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one
+per shared range for justification and expansion and one per kept line outside those ranges.
+For the letter it rises from 988 to 15,820. The optimizer still restores each paragraph
+and its lines from the held plans. Reading retained expansion and tracking scores
+directly avoids two arrays of copies where enabled. Those scores already counted
+as part of their lines, so the copy count stays the same. Neither column measures elapsed time or bytes
 copied. Comparing plans in the note workload still grows with the story.
 
 For a letter near the start of plain prose, line breaking and hyphenation
@@ -67,19 +70,19 @@ split or join in plain prose, line geometry stays within the constant-work test
 at all three sizes for both publication scopes. With notes, Enter and Backspace
 still exceed it.
 
-On the laptop at `2fb5b6a65`, for the 264-page plain story with two pages in view, publication
-preparation took 61.7 million retired user instructions per letter in the middle,
-141.2 million on a split near the start and 81.5 million on a join there. Each is
-the median of the last four of five edits. These exclude command and browser work.
+On the laptop at `fed476134`, with two pages in view, publication preparation
+for the 264-page plain story took 59.4 million retired user instructions per letter
+in the middle, 140.5 million on a split near the start and 79.2 million on a join
+there. Against `ab4de3bb0`, those fell by 3.6%, 0.5% and 2.8%. Each is the median
+of the last four of five edits.
 
 In the largest note fixture the composer makes 360 records on Enter and 2,797 on
 Backspace, with either publication scope. A held line takes its note demand from its
-current text interval and uses the same fit decision as a new line. A separate measurement
-on the laptop at `2fb5b6a65` counted retired user instructions in publication preparation on the 1,545
-paragraph fixture with a note every third paragraph. With two pages in view the median
-of the last four of five splits near the start was 252 million, and the corresponding
-join 424 million. The join took 0.9% more instructions than with flat shaping
-records. With every page exact the split and join took 1,349 and 1,017 million.
+current text interval and uses the same fit decision as a new line. For the 1,545
+paragraph fixture with a note every third paragraph, with two pages in view, the
+letter took 128.3 million retired user instructions, the split 253.9 million and
+the join 427.3 million. The letter fell by 0.6% while the split and join rose by
+0.6% and 1.0% respectively.
 Those measurements count the worker's preparation, excluding the command and browser.
 
 - Dependencies are classified by content and semantics, text metrics, region and flow geometry,
@@ -511,24 +514,26 @@ Keystroke to usable visual caret on the 100-page story, against the [targets](#r
 ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
 On 21 December 2026 the second machine ran two sessions per lane per build, one at a time
 with the [frozen schedule's setup](#frozen-schedule). Each lane ran the build sharing
-shaped paragraphs and runs (`2fb5b6a65`), its baseline (`f5c03bfad`) twice,
+justification and expansion ranges (`badc0be70`), its baseline (`ef95dd46b`) twice,
 then the sharing build again. All sixteen sessions passed the source, history and caret checks.
-One-minute load averages at launch ranged from 1.70 to 2.71.
+One-minute load averages at launch ranged from 1.90 to 2.70.
 
 Times in ms pool 20 visual samples per lane. Caret runs from dispatch, after the test has
 installed its observer with the expected source, to the usable frame. Setup measures that
 observer installation. Inclusive starts before setup. Each pair is median / nearest-rank p95
 over the individual samples. Separating setup changes the measurement alone.
-**All four medians miss their targets. Native and Wasm Firefox meet their p95 targets.**
-Native Chrome's median fell 4.5 ms while its p95 rose 2 ms. The other medians
-differed by at most 0.7 ms. Two short sessions cannot establish a lasting improvement.
+**All four medians miss. Only Wasm Firefox met its p95 target.**
+Native Chrome's median rose 4.6 ms despite the median sum of the timed worker stages
+falling from 4.9 to 4.7 ms. The two short sessions show no consistent latency gain.
+In Wasm Firefox the median layout and capture interval was 17 ms, transfer 5 ms
+and staging 5.5 ms. The medians describe separate intervals and need not add up.
 
 | Lane | Target | Baseline caret | Shared caret | Setup | Inclusive |
 | --- | --- | --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 25.5 / 34.5 | 21 / 36.5 | 7.7 / 8.7 | 28.7 / 43.6 |
-| Native, Firefox | 20 / 40 | 35.5 / 43 | 36 / 40 | 9 / 10 | 45 / 50 |
-| Wasm, Chrome | 25 / 50 | 31.9 / 54.2 | 31.2 / 57.8 | 6.8 / 7.8 | 38.1 / 65.6 |
-| Wasm, Firefox | 30 / 60 | 39 / 45 | 38.5 / 46 | 8 / 10 | 46 / 54 |
+| Native, Chrome | 16 / 33 | 20.8 / 34.9 | 25.4 / 35 | 7.7 / 9 | 33.05 / 42.8 |
+| Native, Firefox | 20 / 40 | 35.5 / 43 | 37 / 43 | 8.5 / 10 | 45 / 53 |
+| Wasm, Chrome | 25 / 50 | 30.7 / 57.8 | 31.3 / 54.1 | 7.15 / 7.8 | 38.2 / 61.4 |
+| Wasm, Firefox | 30 / 60 | 40 / 46 | 40 / 50 | 8 / 10 | 47.5 / 60 |
 
 A separate session per lane on `5704d39a2` measured ten Enter edits
 (`numbered-prose-1544`, visual split).
@@ -547,8 +552,9 @@ with `a82bef37f` showed all four native first keys overlapping a render of the p
 revision there. With the destination viewport each key had a single render. All first
 keys count in the table.
 
-With shared shaping records, median layout and capture took 8.7 ms in native Chrome,
-12.5 ms in native Firefox, 13.7 ms in Wasm Chrome and 16 ms in Wasm Firefox.
+With shared justification and expansion ranges, median layout and capture took
+8.65 ms in native Chrome, 9.5 ms in native Firefox, 13.9 ms in Wasm Chrome
+and 17 ms in Wasm Firefox.
 Median staging took 3 to 6 ms.
 All 20 samples in each lane have a complete timing partition.
 The two browsers stage different amounts of the document as background pages become
@@ -578,7 +584,7 @@ breaks (each adds the space between paragraphs, moving every later line). Its st
 | Sum | | 4.7 |
 
 **The 4.7 ms bound is unmet in all four lanes.** The same twenty visual keys per lane
-as in [Typing latency](#typing-latency) on `31b31c400` give these medians in ms. The
+as in [Typing latency](#typing-latency) on `badc0be70` give these medians in ms. The
 sum column takes the median of the per-key sums. The stage clocks begin after story
 evaluation and exclude the rest of the trip to the visible caret. Native builds use
 thread CPU time here. Wasm uses `clock()`, with coarse readings in Firefox, where a
@@ -586,10 +592,10 @@ zero does not establish that the stage did no work.
 
 | Lane | Semantic | Shape | Line breaks through replay | Geometry | Capture and inspection | Outlines and serialization | Sum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native, Chrome | 0.40 | 0.15 | 1.49 | 0.99 | 1.27 | 1.06 | 5.39 |
-| Native, Firefox | 0.41 | 0.19 | 1.49 | 0.97 | 1.39 | 1.33 | 5.99 |
-| Wasm, Chrome | 0.40 | 0.20 | 1.85 | 1.10 | 1.50 | 1.50 | 6.60 |
-| Wasm, Firefox | 0.00 | 0.50 | 2.00 | 1.00 | 2.00 | 3.00 | 9.00 |
+| Native, Chrome | 0.403 | 0.130 | 1.276 | 0.704 | 1.167 | 1.050 | 4.726 |
+| Native, Firefox | 0.374 | 0.141 | 1.359 | 0.738 | 1.296 | 1.381 | 5.482 |
+| Wasm, Chrome | 0.40 | 0.20 | 1.70 | 0.70 | 1.40 | 1.55 | 5.95 |
+| Wasm, Firefox | 0.00 | 0.00 | 2.00 | 1.00 | 2.00 | 2.00 | 8.00 |
 
 The compile builds one graph a keystroke, at the last counts, for the faces and the composition
 ([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)). Its thread CPU per typed character, from

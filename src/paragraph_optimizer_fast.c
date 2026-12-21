@@ -66,6 +66,14 @@ typedef struct paragraph_vertical_facts
     const litryn_paragraph_vertical *levels;
 } paragraph_vertical_facts;
 
+/* Only selections made by the fast search have an intrinsic expansion
+ * interval to verify. Kept plans and ordinary selections have no entry. */
+typedef struct expansion_selection
+{
+    size_t line;
+    litryn_optimizer_range range;
+} expansion_selection;
+
 typedef struct prepared_selection
 {
     size_t line;
@@ -112,7 +120,7 @@ typedef struct litryn_optimizer_fast_index
 {
     litryn_flow_engine *flow;
     bool flow_borrowed; /* The compose evaluator's, which outlives this index's use. */
-    litryn_vector active, prepared, selected, expansion, tracking_sides;
+    litryn_vector active, prepared, selected, expansion, tracking_sides, expansion_selections;
     litryn_vector run_vertical, paragraph_vertical;
     /* The paragraph whose entries the arrays above and the points below hold (SIZE_MAX none):
      * they are built when a paragraph starts to search, as only searching reads them and every
@@ -1689,6 +1697,8 @@ litryn_result litryn_optimizer_fast_create(builder *b)
     TRY(litryn_vector_init(&b->fast->prepared, b->result->allocator,
                            sizeof(litryn_compose_prepared_boundary *),
                            _Alignof(litryn_compose_prepared_boundary *)));
+    TRY(litryn_vector_init(&b->fast->expansion_selections, b->result->allocator,
+                           sizeof(expansion_selection), _Alignof(expansion_selection)));
     TRY(litryn_vector_init(&b->fast->selected, b->result->allocator, sizeof(prepared_selection),
                            _Alignof(prepared_selection)));
     TRY(litryn_optimizer_resumption_init(&b->fast->resumption, b->result->allocator));
@@ -2118,6 +2128,7 @@ void litryn_optimizer_fast_destroy(builder *b)
         litryn_vector_destroy(lists[k]);
     }
     litryn_vector_destroy(&b->fast->spaces);
+    litryn_vector_destroy(&b->fast->expansion_selections);
     litryn_vector_destroy(&b->fast->selected);
     litryn_vector_destroy(&b->fast->expansion);
     litryn_vector_destroy(&b->fast->tracking_runs);
@@ -2840,6 +2851,17 @@ bool litryn_optimizer_fast_widening(const builder *b)
 
 litryn_result litryn_optimizer_fast_select(builder *b, const state *s)
 {
+    if (!b->fast)
+    {
+        return s->prepare_selected || s->prepared || s->fast_records ? LITRYN_ERROR_INVALID_ARGUMENT
+                                                                     : LITRYN_OK;
+    }
+    if (s->fast_records && b->request->expansion_policy)
+    {
+        const expansion_selection x = {.line = b->result->lines.length - 1,
+                                       .range = s->expansion_range};
+        TRY(litryn_vector_append(&b->fast->expansion_selections, &x, 1));
+    }
     litryn_compose_prepared_boundary *boundary = s->prepared;
     if (s->prepare_selected)
     {
@@ -2872,6 +2894,12 @@ void litryn_optimizer_fast_rewind(builder *b, size_t selected)
 {
     if (b->fast && selected <= b->fast->selected.length)
     {
+        litryn_vector *ranges = &b->fast->expansion_selections;
+        const expansion_selection *entries = ranges->data;
+        while (ranges->length && entries[ranges->length - 1].line >= b->result->lines.length)
+        {
+            --ranges->length;
+        }
         b->fast->selected.length = selected;
         if (selected < b->fast->selected_kept)
         {
@@ -2886,6 +2914,7 @@ litryn_result litryn_optimizer_prepared_verify(builder *b)
     {
         return LITRYN_OK;
     }
+    b->report.interactive.expansion_selected_lines = b->fast->expansion_selections.length;
     TRY(points_release(b)); /* The search is over: what the checks read stays. */
     const prepared_selection *selected = b->fast->selected.data;
     const litryn_paragraph_optimizer_line *plan = b->result->lines.data;
@@ -5471,7 +5500,22 @@ litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_ex
     litryn_line_compose_view composed;
     TRY(litryn_line_compose_get(b->result->composition, &composed));
     const litryn_paragraph_optimizer_line *selected = b->result->lines.data;
-    const litryn_optimizer_range *ranges = b->result->expansion_ranges.data;
+    const expansion_selection *ranges = b->fast->expansion_selections.data;
+    const size_t count = b->fast->expansion_selections.length;
+    size_t at = 0;
+    size_t hi = count;
+    while (at < hi)
+    {
+        const size_t mid = at + (hi - at) / 2;
+        if (ranges[mid].line < first_line)
+        {
+            at = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
     const litryn_font_expansion_intrinsic_certificate *certificates = b->fast->expansion.data;
     litryn_font_expansion_reader reader = {.view = v};
     const litryn_font_expansion_line final_line =
@@ -5493,7 +5537,15 @@ litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_ex
             litryn_line_compose_cluster_at(&composed, o->first_cluster + o->cluster_count - 1);
         const litryn_line_compose_cluster *first = &first_value;
         const litryn_line_compose_cluster *last = &last_value;
-        litryn_optimizer_range range = ranges[o->line];
+        while (at < count && ranges[at].line < o->line)
+        {
+            ++at;
+        }
+        if (at == count || ranges[at].line != o->line)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_optimizer_range range = ranges[at].range;
         if (first->logical_start < range.start ||
             last->logical_start + last->logical_length > range.end)
         {

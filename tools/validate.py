@@ -1326,6 +1326,9 @@ def module_check() -> None:
             "typesetting_marks.c",
             "typesetting_marks.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
@@ -1481,6 +1484,9 @@ def module_check() -> None:
             "typesetting_segments.c",
             "typesetting_shape.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1644,6 +1650,9 @@ def module_check() -> None:
             "line_discretionary.c",
             "line_discretionary.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1747,6 +1756,9 @@ def module_check() -> None:
             "line_discretionary.c",
             "line_discretionary.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1836,6 +1848,9 @@ def module_check() -> None:
             "fragment_measure.h",
             "line_reconstruct.c",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1911,6 +1926,9 @@ def module_check() -> None:
             "fragment_measure.h",
             "line_discretionary.c",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -2022,6 +2040,9 @@ def module_check() -> None:
             "discretionary_certificate.h",
             "line_discretionary_internal.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification.h",
         }:
             raise SystemExit(f"lower/sibling layer depends on composition: {path}")
@@ -2046,9 +2067,9 @@ def module_check() -> None:
     )
     justification = ROOT / "src/justification.h"
     ratio = ROOT / "src/integer_ratio.h"
-    if dependencies(justification) != {compose} or dependencies(ROOT / "src/justification.c") != {
-        ROOT / "src/justification_internal.h"
-    }:
+    if dependencies(justification) != {compose, ROOT / "src/line_records.h"} or dependencies(
+        ROOT / "src/justification.c"
+    ) != {ROOT / "src/justification_internal.h"}:
         raise SystemExit("justification acquired unrelated authority")
     if dependencies(ROOT / "src/integer_ratio.c") != {ratio}:
         raise SystemExit("integer ratio helper acquired unrelated authority")
@@ -2084,6 +2105,9 @@ def module_check() -> None:
             "fragment_measure.c",
             "fragment_measure.h",
             "justification.c",
+            "justification_ranges.c",
+            "line_records.c",
+            "line_records.h",
             "justification_internal.c",
             "justification_internal.h",
             "paragraph_optimizer_internal.c",
@@ -2464,6 +2488,7 @@ def module_check() -> None:
         },
         "justification_internal.h": {
             "justification.c",
+            "justification_ranges.c",
             "justification_internal.c",
             "paragraph_optimizer_internal.h",
         },
@@ -3041,6 +3066,9 @@ def module_check() -> None:
             # A line's tabs, folded once into its width (LANGUAGE §4).
             "tab_stop.h",
         },
+        "line_records.h": {"litryn/vector.h"},
+        "line_records.c": {"line_records.h"},
+        "justification_ranges.c": {"justification_internal.h"},
         "justification_internal.h": {"justification.h", "litryn/vector.h"},
         "justification_internal.c": {
             "justification_internal.h",
@@ -3061,6 +3089,7 @@ def module_check() -> None:
         },
         "paragraph_optimizer.c": {"paragraph_optimizer_internal.h", "paragraph_score.h"},
         "paragraph_optimizer_internal.h": {
+            "paragraph_plan_stage.h",
             "paragraph_optimizer.h",
             "line_compose_internal.h",
             "justification_internal.h",
@@ -3162,9 +3191,7 @@ def module_check() -> None:
         includes = set(
             re.findall(r'^\s*#include\s*[<"]([^">]+)[">]', (ROOT / "src" / name).read_text(), re.M)
         )
-        if includes != exact[name] | (
-            {"string.h"} if name in {"paragraph_reuse.c", "paragraph_plan_output.c"} else set()
-        ):
+        if includes != exact[name] | ({"string.h"} if name == "paragraph_reuse.c" else set()):
             raise SystemExit(f"optimizer acquired external/runtime authority: {name}")
     for path in (ROOT / "src").glob("*.c"):
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)

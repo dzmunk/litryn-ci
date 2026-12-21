@@ -11,7 +11,7 @@ static bool staged_plan_ranges(void)
     litryn_allocator allocator = test_allocator_make(&a);
     litryn_driver_build b;
     CHECK(litryn_driver_build_init(&b, allocator, 0, NULL) == LITRYN_OK);
-    const size_t count[LITRYN_DRIVER_SPACES] = {1};
+    const size_t count[LITRYN_DRIVER_SPACES] = {1, 3};
     for (size_t i = 0; i < 10; ++i)
     {
         CHECK(litryn_driver_build_chunk(&b, i + 1, count, NULL) == LITRYN_OK);
@@ -30,6 +30,13 @@ static bool staged_plan_ranges(void)
     CHECK(litryn_plan_ranges_take(&r, s, SIZE_MAX, 0, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_plan_ranges_take(&r, s, 6, 8, 3) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_plan_ranges_take(&r, s, 6, 7, 3) == LITRYN_OK);
+    litryn_plan_ranges lines;
+    CHECK(litryn_plan_ranges_init(&lines, allocator) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, LITRYN_DRIVER_SPACES, 0, 0, 1) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 8) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!lines.source && !lines.held);
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 7) == LITRYN_OK);
     litryn_driver_sequence_drop(s);
     CHECK(litryn_driver_sequence_count(r.source) == 10);
     const size_t old[] = {SIZE_MAX, 0, 1, 2, SIZE_MAX, SIZE_MAX, 7, 8, 9, SIZE_MAX};
@@ -48,6 +55,13 @@ static bool staged_plan_ranges(void)
         CHECK(r.held == 11 - made && !!r.source == !!r.held);
     }
     litryn_plan_ranges_destroy(&r);
+    CHECK(litryn_driver_sequence_count(lines.source) == 10);
+    size_t slot;
+    CHECK(litryn_plan_ranges_index(&lines, 7, &slot) && slot == 29);
+    litryn_plan_ranges_rewind(&lines, 4);
+    CHECK(lines.held == 3 && litryn_plan_ranges_index(&lines, 3, &slot) && slot == 25);
+    CHECK(!litryn_plan_ranges_index(&lines, 4, &slot) && slot == 1);
+    litryn_plan_ranges_destroy(&lines);
     CHECK(!a.live_count && !a.metadata_error);
     return true;
 }
@@ -1383,8 +1397,9 @@ static bool plan_reuse_flow(void)
 /* A paragraph placed again after an edit, moved inside its region, holds a placement of its own
  * and the last plan's lines, relative to where it starts, shared rather than copied: a line more
  * in the first of eight short paragraphs in one tall frame moves every later one by a line. */
-static bool plan_reuse_moved_lines(void)
+static bool plan_reuse_moved_lines(unsigned flags)
 {
+    const bool scaling = (flags & 1u) != 0;
 #define MOVED_HEAD \
     "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\",space-before:0pt," \
     "space-after:6pt)\n\\document(style:basic)\n" \
@@ -1396,6 +1411,7 @@ static bool plan_reuse_moved_lines(void)
     "Eight.}"
     static const char *const texts[] = {
         MOVED_HEAD "One.\n\n" MOVED_REST,
+        MOVED_HEAD "Ones.\n\n" MOVED_REST,
         MOVED_HEAD "One, and then words enough for a line more.\n\n" MOVED_REST,
     };
 #undef MOVED_REST
@@ -1409,10 +1425,20 @@ static bool plan_reuse_moved_lines(void)
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.optimized = policy.justify = true;
     litryn_composition_settle(&policy);
+    if (scaling)
+    {
+        policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
+        policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
+    }
+    if (flags & 2u)
+    {
+        policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
+        policy.letter_spacing[LITRYN_RANGE_MIN] = -40;
+    }
     const void *plans[8] = {0};
     const void *bodies[8] = {0};
     size_t moved = 0;
-    for (size_t t = 0; t < 2; ++t)
+    for (size_t t = 0; t < 3; ++t)
     {
         fixture f;
         CHECK(create(&f, texts[t], 0));
@@ -1434,13 +1460,25 @@ static bool plan_reuse_moved_lines(void)
         q.page_extent = 0;
         q.composition = &policy;
         q.reuse = store;
-        q.local_edit = t == 1;
+        q.local_edit = t > 0;
+        q.verify_reuse = t == 1;
         q.local_paragraph = 0;
         q.local_count = q.local_was = 1;
         litryn_text_layout_report warm = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
-        if (t == 0)
+        if (t < 2)
         {
+            if (t)
+            {
+                CHECK(warm.shared_spacing_ranges == 1 && warm.shared_spacing_lines >= 7);
+                if (scaling)
+                {
+                    CHECK(warm.expansion_selected_lines <= 1);
+                    CHECK(warm.held_score_lines == warm.shared_spacing_lines);
+                    CHECK(warm.shared_expansion_ranges == 1 &&
+                          warm.shared_expansion_lines == warm.shared_spacing_lines);
+                }
+            }
             for (size_t i = 0; i < 8; ++i)
             {
                 size_t references = 0;

@@ -89,6 +89,7 @@ typedef struct litryn_font_expansion_line
 
 typedef struct litryn_font_expansion_work
 {
+    size_t shared_ranges, shared_lines;
     size_t lines, eligible_lines, fragments, opportunities, policy_calls;
     size_t adjustable_opportunities, stretch_lines, shrink_lines, adjustments, expanded_clusters;
     size_t glyphs_inspected, mappings_inspected, suppressed_clusters_excluded, peak_opportunities;
@@ -109,69 +110,12 @@ typedef struct litryn_font_expansion_report
     litryn_font_expansion_work work;
 } litryn_font_expansion_report;
 
-/* Records kept by reference between results, as the justification's are. */
-typedef struct litryn_font_expansion_chunk litryn_font_expansion_chunk;
-
-/* One paragraph's lines and their opportunities and adjustments: records of a chunk as the build
- * that made them numbered them, and what to add to each number to make it this result's. */
-typedef struct litryn_font_expansion_segment
-{
-    const litryn_font_expansion_chunk *chunk;
-    const litryn_font_expansion_line *lines;
-    const litryn_font_expansion_opportunity *opportunities;
-    const litryn_font_expansion_adjustment *adjustments;
-    size_t line_count, opportunity_count, adjustment_count;
-    /* This result's numbers of the first line, opportunity and adjustment. */
-    size_t first_line, first_opportunity, first_adjustment;
-    size_t line_delta, opportunity_delta, adjustment_delta, cluster_delta, fragment_delta;
-    /* This result's numbers of the paragraph's first composed cluster and measurement fragment
-     * (SIZE_MAX none), as its justification segment states them. */
-    size_t first_cluster, first_fragment;
-    /* Of its adjustments, those that scale (a nonzero advance), counted when its records were
-     * made. */
-    size_t expanded_fragments;
-    size_t overfull_lines; /* Lines past their targets after expansion. */
-} litryn_font_expansion_segment;
-
-/* A segment's record k numbered as its result numbers it. Unsigned sums wrap to each number. */
-static inline litryn_font_expansion_line
-litryn_font_expansion_segment_line(const litryn_font_expansion_segment *s, size_t k)
-{
-    litryn_font_expansion_line l = s->lines[k];
-    l.input_line += s->line_delta;
-    l.first_opportunity += s->opportunity_delta;
-    l.first_adjustment += s->adjustment_delta;
-    return l;
-}
-
-static inline litryn_font_expansion_opportunity
-litryn_font_expansion_segment_opportunity(const litryn_font_expansion_segment *s, size_t k)
-{
-    litryn_font_expansion_opportunity o = s->opportunities[k];
-    o.line += s->line_delta;
-    o.first_cluster += s->cluster_delta;
-    o.measurement_fragment += s->fragment_delta;
-    return o;
-}
-
-static inline litryn_font_expansion_adjustment
-litryn_font_expansion_segment_adjustment(const litryn_font_expansion_segment *s, size_t k)
-{
-    litryn_font_expansion_adjustment a = s->adjustments[k];
-    a.line += s->line_delta;
-    a.opportunity += s->opportunity_delta;
-    a.first_cluster += s->cluster_delta;
-    a.measurement_fragment += s->fragment_delta;
-    return a;
-}
-
 typedef struct litryn_font_expansion_view
 {
     const litryn_justification_result *justification;
     size_t line_count, opportunity_count, adjustment_count;
     size_t overfull_lines;
-    /* The records by paragraph, in order: read them through a litryn_font_expansion_reader. */
-    const litryn_font_expansion_segment *segments;
+    const litryn_line_directory *directory;
     size_t segment_count;
     /* Contiguous arrays for a fresh build without keep or reuse. Otherwise NULL. */
     const litryn_font_expansion_line *lines;
@@ -179,76 +123,54 @@ typedef struct litryn_font_expansion_view
     const litryn_font_expansion_adjustment *adjustments;
 } litryn_font_expansion_view;
 
-/* Reads a view's records by number, in constant time while reading in order: it keeps the
- * segment of the last read of each kind. Zero-initialize, then set view. */
+/* All three streams share a last-read paragraph. Zero-initialize and set view. */
 typedef struct litryn_font_expansion_reader
 {
     const litryn_font_expansion_view *view;
-    size_t line, opportunity, adjustment; /* Segment of the last read. */
+    litryn_line_record_reader records;
 } litryn_font_expansion_reader;
-
-/* The segment holding record i of a kind (0 lines, 1 opportunities, 2 adjustments); i is in
- * range (the caller checks against the view's count). */
-static inline const litryn_font_expansion_segment *
-litryn_font_expansion_seek(litryn_font_expansion_reader *r, unsigned kind, size_t i)
-{
-    const litryn_font_expansion_segment *g = r->view->segments;
-    size_t *at = kind == 0 ? &r->line : kind == 1 ? &r->opportunity : &r->adjustment;
-#define EXPANSION_FIRST_(x) \
-    (kind == 0 ? (x).first_line : kind == 1 ? (x).first_opportunity : (x).first_adjustment)
-#define EXPANSION_COUNT_(x) \
-    (kind == 0 ? (x).line_count : kind == 1 ? (x).opportunity_count : (x).adjustment_count)
-    if (*at < r->view->segment_count && i >= EXPANSION_FIRST_(g[*at]) &&
-        i - EXPANSION_FIRST_(g[*at]) < EXPANSION_COUNT_(g[*at]))
-    {
-        return &g[*at];
-    }
-    if (*at + 1 < r->view->segment_count && i >= EXPANSION_FIRST_(g[*at + 1]) &&
-        i - EXPANSION_FIRST_(g[*at + 1]) < EXPANSION_COUNT_(g[*at + 1]))
-    {
-        return &g[++*at];
-    }
-    size_t lo = 0;
-    size_t hi = r->view->segment_count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (EXPANSION_FIRST_(g[mid]) <= i)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    /* The last segment starting at or before i holds it: an empty segment is followed by one
-     * starting at the same number. */
-#undef EXPANSION_FIRST_
-#undef EXPANSION_COUNT_
-    *at = lo;
-    return &g[lo];
-}
 
 static inline litryn_font_expansion_line
 litryn_font_expansion_line_at(litryn_font_expansion_reader *r, size_t i)
 {
-    const litryn_font_expansion_segment *g = litryn_font_expansion_seek(r, 0, i);
-    return litryn_font_expansion_segment_line(g, i - g->first_line);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 0, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_line - (p ? p->line : 0);
+    const litryn_font_expansion_line *records = s->lines;
+    litryn_font_expansion_line l = records[k];
+    l.input_line += s->line_delta + (p ? p->line : 0);
+    l.first_opportunity += s->opportunity_delta + (p ? p->opportunity : 0);
+    l.first_adjustment += s->adjustment_delta + (p ? p->adjustment : 0);
+    return l;
 }
 
 static inline litryn_font_expansion_opportunity
 litryn_font_expansion_opportunity_at(litryn_font_expansion_reader *r, size_t i)
 {
-    const litryn_font_expansion_segment *g = litryn_font_expansion_seek(r, 1, i);
-    return litryn_font_expansion_segment_opportunity(g, i - g->first_opportunity);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 1, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_opportunity - (p ? p->opportunity : 0);
+    const litryn_font_expansion_opportunity *records = s->opportunities;
+    litryn_font_expansion_opportunity o = records[k];
+    o.line += s->line_delta + (p ? p->line : 0);
+    o.first_cluster += s->cluster_delta + (p ? p->cluster : 0);
+    o.measurement_fragment += s->fragment_delta + (p ? p->fragment : 0);
+    return o;
 }
 
 static inline litryn_font_expansion_adjustment
 litryn_font_expansion_adjustment_at(litryn_font_expansion_reader *r, size_t i)
 {
-    const litryn_font_expansion_segment *g = litryn_font_expansion_seek(r, 2, i);
-    return litryn_font_expansion_segment_adjustment(g, i - g->first_adjustment);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 2, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_adjustment - (p ? p->adjustment : 0);
+    const litryn_font_expansion_adjustment *records = s->adjustments;
+    litryn_font_expansion_adjustment a = records[k];
+    a.line += s->line_delta + (p ? p->line : 0);
+    a.opportunity += s->opportunity_delta + (p ? p->opportunity : 0);
+    a.first_cluster += s->cluster_delta + (p ? p->cluster : 0);
+    a.measurement_fragment += s->fragment_delta + (p ? p->fragment : 0);
+    return a;
 }
 
 /* Owns derived arrays only; borrows justification through destruction. Operational

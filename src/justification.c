@@ -17,49 +17,6 @@ litryn_result litryn_justification_build(litryn_allocator allocator,
     return litryn_spacing_build_view(allocator, request, &view, out);
 }
 
-const litryn_justification_segment *
-litryn_justification_paragraph(const litryn_justification_result *r, size_t paragraph,
-                               size_t *ordinal)
-{
-    if (!litryn_justification_keepable(r) || paragraph == SIZE_MAX)
-    {
-        return NULL;
-    }
-    const litryn_justification_segment *g = litryn_spacing_segments(r);
-    /* In dense text the paragraph is its own ordinal. Otherwise find the gap or
-     * the matching paragraph in the ordered segments, without a second index. */
-    size_t lo = 0;
-    size_t hi = r->segment_count;
-    if (paragraph < hi && g[paragraph].paragraph == paragraph)
-    {
-        lo = paragraph;
-    }
-    else
-    {
-        while (lo < hi)
-        {
-            const size_t mid = lo + (hi - lo) / 2;
-            if (g[mid].paragraph < paragraph)
-            {
-                lo = mid + 1;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        if (lo == r->segment_count || g[lo].paragraph != paragraph)
-        {
-            return NULL;
-        }
-    }
-    if (ordinal)
-    {
-        *ordinal = lo;
-    }
-    return &g[lo];
-}
-
 bool litryn_justification_keepable(const litryn_justification_result *r)
 {
     return r && r->keepable;
@@ -72,7 +29,7 @@ size_t litryn_justification_kept_lines(const litryn_justification_result *r)
 
 size_t litryn_justification_adjusted_spaces(const litryn_justification_result *r)
 {
-    return r ? r->adjusted_spaces : 0;
+    return r ? r->directory.adjusted : 0;
 }
 
 bool litryn_justification_allocated_by(const litryn_justification_result *r, litryn_allocator a)
@@ -99,14 +56,16 @@ bool litryn_justification_equal(const litryn_justification_result *x,
     }
     /* Check the bases that a subsequent composition may move, even in a paragraph
      * with no opportunities or adjustments to reveal a wrong number. */
-    if (a.segment_count != b.segment_count || (a.segment_count && (!a.segments || !b.segments)))
+    if (a.segment_count != b.segment_count)
     {
         return false;
     }
     for (size_t i = 0; i < a.segment_count; ++i)
     {
-        const litryn_justification_segment *p = &a.segments[i];
-        const litryn_justification_segment *q = &b.segments[i];
+        const litryn_line_segment left = litryn_line_segment_at(a.directory, i);
+        const litryn_line_segment *p = &left;
+        const litryn_line_segment right = litryn_line_segment_at(b.directory, i);
+        const litryn_line_segment *q = &right;
         if (p->paragraph != q->paragraph || p->first_line != q->first_line ||
             p->line_count != q->line_count || p->first_cluster != q->first_cluster ||
             p->first_fragment != q->first_fragment)
@@ -170,18 +129,24 @@ litryn_result litryn_justification_get(const litryn_justification_result *result
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_justification_segment *g = litryn_spacing_segments(result);
-    const size_t n = result->segment_count;
-    const litryn_justification_segment *last = n ? &g[n - 1] : NULL;
+    const litryn_line_directory *directory = &result->directory;
+    const size_t n = directory->segment_count;
+    litryn_line_segment tail;
+    const litryn_line_segment *last = NULL;
+    if (n)
+    {
+        tail = litryn_line_segment_at(directory, n - 1);
+        last = &tail;
+    }
     *out = (litryn_justification_view){
         .composition = result->composition,
         .line_count = last ? last->first_line + last->line_count : 0,
         .opportunity_count = last ? last->first_opportunity + last->opportunity_count : 0,
         .adjustment_count = last ? last->first_adjustment + last->adjustment_count : 0,
-        .segments = g,
+        .directory = directory,
         .segment_count = n,
-        .lines = result->flat ? result->lines.data : NULL,
-        .opportunities = result->flat ? result->opportunities.data : NULL,
-        .adjustments = result->flat ? result->adjustments.data : NULL};
+        .lines = directory->flat ? result->lines.data : NULL,
+        .opportunities = directory->flat ? result->opportunities.data : NULL,
+        .adjustments = directory->flat ? result->adjustments.data : NULL};
     return LITRYN_OK;
 }

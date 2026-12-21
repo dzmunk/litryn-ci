@@ -1,6 +1,7 @@
 #ifndef LITRYN_JUSTIFICATION_H
 #define LITRYN_JUSTIFICATION_H
 #include "line_compose.h"
+#include "line_records.h"
 
 typedef enum litryn_spacing_kind
 {
@@ -237,6 +238,8 @@ typedef struct litryn_justification_work
     size_t stretch_distributions, shrink_distributions, adjustments;
     size_t fragments_recomputed, glyph_advances, underfull_lines, overfull_lines;
     size_t peak_opportunities;
+    size_t shared_ranges,
+        shared_lines;       /* Whole segment ranges taken without reading their interiors. */
     size_t certified_lines; /* Lines whose segment bases follow a composition patch. */
 } litryn_justification_work;
 
@@ -255,71 +258,11 @@ typedef struct litryn_justification_report
     litryn_justification_work work;
 } litryn_justification_report;
 
-/* Records kept by reference between results (PUBLISHING "Proportionate updates"). */
-typedef struct litryn_justification_chunk litryn_justification_chunk;
-
-/* One paragraph's lines and their opportunities and adjustments: records of a chunk as the build
- * that made them numbered them, and what to add to each number to make it this result's. */
-typedef struct litryn_justification_segment
-{
-    const litryn_justification_chunk *chunk;
-    /* The paragraph in this composition and, for kept records, the alignment and fitting
-     * used for it. Paragraphs without lines have no segment. */
-    size_t paragraph;
-    unsigned char flags;
-    const litryn_justification_line *lines;
-    const litryn_spacing_opportunity *opportunities;
-    const litryn_spacing_adjustment *adjustments;
-    size_t line_count, opportunity_count, adjustment_count;
-    /* This result's numbers of the first line, opportunity and adjustment. */
-    size_t first_line, first_opportunity, first_adjustment;
-    size_t line_delta, opportunity_delta, adjustment_delta, cluster_delta, fragment_delta;
-    /* Of its adjustments, the word spaces a justified line moved (a nonzero advance), counted
-     * when its records were made. */
-    size_t adjusted_spaces;
-    /* This result's numbers of the paragraph's first composed cluster and measurement fragment
-     * (SIZE_MAX none): what a later result moves the paragraph by. */
-    size_t first_cluster, first_fragment;
-} litryn_justification_segment;
-
-/* A segment's record k numbered as its result numbers it. Unsigned sums wrap to each number. */
-static inline litryn_justification_line
-litryn_justification_segment_line(const litryn_justification_segment *s, size_t k)
-{
-    litryn_justification_line l = s->lines[k];
-    l.input_line += s->line_delta;
-    l.first_opportunity += s->opportunity_delta;
-    l.first_adjustment += s->adjustment_delta;
-    return l;
-}
-
-static inline litryn_spacing_opportunity
-litryn_justification_segment_opportunity(const litryn_justification_segment *s, size_t k)
-{
-    litryn_spacing_opportunity o = s->opportunities[k];
-    o.line += s->line_delta;
-    o.cluster = o.cluster == SIZE_MAX ? SIZE_MAX : o.cluster + s->cluster_delta;
-    return o;
-}
-
-static inline litryn_spacing_adjustment
-litryn_justification_segment_adjustment(const litryn_justification_segment *s, size_t k)
-{
-    litryn_spacing_adjustment a = s->adjustments[k];
-    a.line += s->line_delta;
-    a.cluster = a.cluster == SIZE_MAX ? SIZE_MAX : a.cluster + s->cluster_delta;
-    a.opportunity = a.opportunity == SIZE_MAX ? SIZE_MAX : a.opportunity + s->opportunity_delta;
-    a.measurement_fragment =
-        a.measurement_fragment == SIZE_MAX ? SIZE_MAX : a.measurement_fragment + s->fragment_delta;
-    return a;
-}
-
 typedef struct litryn_justification_view
 {
     const litryn_line_compose_result *composition;
     size_t line_count, opportunity_count, adjustment_count;
-    /* The records by paragraph, in order: read them through a litryn_justification_reader. */
-    const struct litryn_justification_segment *segments;
+    const litryn_line_directory *directory;
     size_t segment_count;
     /* Contiguous arrays for a fresh build without keep or reuse. Otherwise NULL. */
     const litryn_justification_line *lines;
@@ -327,76 +270,60 @@ typedef struct litryn_justification_view
     const litryn_spacing_adjustment *adjustments;
 } litryn_justification_view;
 
-/* Reads a view's records by number, in constant time while reading in order: it keeps the
- * segment of the last read of each kind. Zero-initialize, then set view. */
+/* All three streams share a last-read paragraph. Zero-initialize and set view. */
 typedef struct litryn_justification_reader
 {
     const litryn_justification_view *view;
-    size_t line, opportunity, adjustment; /* Segment of the last read. */
+    litryn_line_record_reader records;
 } litryn_justification_reader;
-
-/* The segment holding record i of a kind (0 lines, 1 opportunities, 2 adjustments); i is in
- * range (the caller checks against the view's count). */
-static inline const litryn_justification_segment *
-litryn_justification_seek(litryn_justification_reader *r, unsigned kind, size_t i)
-{
-    const litryn_justification_segment *g = r->view->segments;
-    size_t *at = kind == 0 ? &r->line : kind == 1 ? &r->opportunity : &r->adjustment;
-#define JUSTIFICATION_FIRST_(x) \
-    (kind == 0 ? (x).first_line : kind == 1 ? (x).first_opportunity : (x).first_adjustment)
-#define JUSTIFICATION_COUNT_(x) \
-    (kind == 0 ? (x).line_count : kind == 1 ? (x).opportunity_count : (x).adjustment_count)
-    if (*at < r->view->segment_count && i >= JUSTIFICATION_FIRST_(g[*at]) &&
-        i - JUSTIFICATION_FIRST_(g[*at]) < JUSTIFICATION_COUNT_(g[*at]))
-    {
-        return &g[*at];
-    }
-    if (*at + 1 < r->view->segment_count && i >= JUSTIFICATION_FIRST_(g[*at + 1]) &&
-        i - JUSTIFICATION_FIRST_(g[*at + 1]) < JUSTIFICATION_COUNT_(g[*at + 1]))
-    {
-        return &g[++*at];
-    }
-    size_t lo = 0;
-    size_t hi = r->view->segment_count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (JUSTIFICATION_FIRST_(g[mid]) <= i)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    /* The last segment starting at or before i holds it: an empty segment is followed by one
-     * starting at the same number. */
-#undef JUSTIFICATION_FIRST_
-#undef JUSTIFICATION_COUNT_
-    *at = lo;
-    return &g[lo];
-}
 
 static inline litryn_justification_line litryn_justification_line_at(litryn_justification_reader *r,
                                                                      size_t i)
 {
-    const litryn_justification_segment *g = litryn_justification_seek(r, 0, i);
-    return litryn_justification_segment_line(g, i - g->first_line);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 0, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_line - (p ? p->line : 0);
+    const litryn_justification_line *records = s->lines;
+    litryn_justification_line l = records[k];
+    l.input_line += s->line_delta + (p ? p->line : 0);
+    l.first_opportunity += s->opportunity_delta + (p ? p->opportunity : 0);
+    l.first_adjustment += s->adjustment_delta + (p ? p->adjustment : 0);
+    return l;
 }
 
 static inline litryn_spacing_opportunity
 litryn_justification_opportunity_at(litryn_justification_reader *r, size_t i)
 {
-    const litryn_justification_segment *g = litryn_justification_seek(r, 1, i);
-    return litryn_justification_segment_opportunity(g, i - g->first_opportunity);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 1, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_opportunity - (p ? p->opportunity : 0);
+    const litryn_spacing_opportunity *records = s->opportunities;
+    litryn_spacing_opportunity o = records[k];
+    o.line += s->line_delta + (p ? p->line : 0);
+    o.cluster =
+        o.cluster == SIZE_MAX ? SIZE_MAX : o.cluster + s->cluster_delta + (p ? p->cluster : 0);
+    return o;
 }
 
 static inline litryn_spacing_adjustment
 litryn_justification_adjustment_at(litryn_justification_reader *r, size_t i)
 {
-    const litryn_justification_segment *g = litryn_justification_seek(r, 2, i);
-    return litryn_justification_segment_adjustment(g, i - g->first_adjustment);
+    const litryn_line_segment *s = litryn_line_record_seek(r->view->directory, &r->records, 2, i);
+    const litryn_line_piece *p = r->records.piece;
+    const size_t k = i - s->first_adjustment - (p ? p->adjustment : 0);
+    const litryn_spacing_adjustment *records = s->adjustments;
+    litryn_spacing_adjustment a = records[k];
+    a.line += s->line_delta + (p ? p->line : 0);
+    a.cluster =
+        a.cluster == SIZE_MAX ? SIZE_MAX : a.cluster + s->cluster_delta + (p ? p->cluster : 0);
+    a.opportunity = a.opportunity == SIZE_MAX
+                        ? SIZE_MAX
+                        : a.opportunity + s->opportunity_delta + (p ? p->opportunity : 0);
+    a.measurement_fragment =
+        a.measurement_fragment == SIZE_MAX
+            ? SIZE_MAX
+            : a.measurement_fragment + s->fragment_delta + (p ? p->fragment : 0);
+    return a;
 }
 
 /* A maths cluster's stretchable spaces (its LITRYN_TYPESETTING_GLYPH_MATH_GLUE records among
@@ -429,12 +356,11 @@ void litryn_justification_destroy(litryn_justification_result *result);
 litryn_result litryn_justification_get(const litryn_justification_result *result,
                                        litryn_justification_view *out);
 /* Find a kept paragraph and its ordinal among the paragraphs with lines. */
-const litryn_justification_segment *
-litryn_justification_paragraph(const litryn_justification_result *, size_t paragraph,
-                               size_t *ordinal);
+bool litryn_justification_paragraph(const litryn_justification_result *, size_t paragraph,
+                                    size_t *ordinal, litryn_line_segment *out);
 /* How many of the result's lines it keeps from an earlier result. */
 size_t litryn_justification_kept_lines(const litryn_justification_result *);
-/* The word spaces its justified lines moved: its segments' adjusted_spaces, summed. */
+/* The word spaces its justified lines moved: summed over the retained ranges. */
 size_t litryn_justification_adjusted_spaces(const litryn_justification_result *);
 /* Whether every segment of the result is in a shared chunk (it was built with keep). */
 bool litryn_justification_keepable(const litryn_justification_result *);

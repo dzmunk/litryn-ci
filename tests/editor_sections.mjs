@@ -504,6 +504,70 @@ console.log('PASS native snapshot view version for full and sections artifacts')
             oracle = await cold(shifted);
         assert(Buffer.from(v.root).equals(Buffer.from(oracle.root)));
         assert.equal(v.units.from[2], -1);
+
+        // A byte run only proves the entries covered by the matching directory
+        // run. Change lengths, shift the common suffix and keep empty entries.
+        const paints = Array.from({ length: 128 }, (_, i) =>
+            i % 11 === 5 ? '' : String(i).padEnd(130 + i, '.'),
+        );
+        const original = units(paints, ['K'.repeat(280)]);
+        const held = await cold(original);
+        for (const edit of [['z'.repeat(paints[29].length)], ['inserted', 'and another'], []]) {
+            const changed = units(
+                [...paints.slice(0, 29), ...edit, ...paints.slice(30)],
+                ['K'.repeat(280)],
+            );
+            const delta = applySectionsDelta(
+                { publication: '7', sections: held.decoded.sections },
+                sectionsDelta(original, '7', changed).bytes,
+                changed.length,
+            );
+            const checked = await verifiedUnits(delta.sections, delta.copies, held.units);
+            const fresh = await cold(changed);
+            assert(checked.units.sharedEntries > 80);
+            assert.deepEqual(checked.root, fresh.root);
+            for (const column of ['starts', 'kinds', 'keys'])
+                assert.deepEqual(checked.units[column], fresh.units[column]);
+            assert.equal(
+                decodePublicationSections(delta.sections, checked.units, held.units).body,
+                fresh.decoded.body,
+            );
+        }
+        // Literal bytes cut the copied interval in the middle of a unit. A
+        // matching directory must never extend the proof through those bytes.
+        const { starts, count } = held.units,
+            end = starts[count],
+            cut = starts[60] + 3;
+        const split = Buffer.from(original);
+        split[cut] ^= 1;
+        const check = await verifiedUnits(
+            sectionBytes(split),
+            [
+                [48, 48, cut - 48],
+                [cut + 1, cut + 1, end - cut - 1],
+                [end, end, original.length - end],
+            ],
+            held.units,
+        );
+        assert.equal(check.units.from[60], -1);
+        assert(check.units.sharedEntries > 100);
+        assert.deepEqual(check.root, (await cold(split)).root);
+        // A copied directory prefix ends inside a changed length. The
+        // unproved entry must still be checked for overflow.
+        const bad = Buffer.from(original);
+        const invalid = end + 48 * 16 + 8;
+        bad[invalid] = 255;
+        await assert.rejects(
+            verifiedUnits(
+                sectionBytes(bad),
+                [
+                    [48, 48, end - 48],
+                    [end, end, invalid - end],
+                ],
+                held.units,
+            ),
+            /Invalid native directory/,
+        );
     }
     console.log('PASS page-reference section deltas: exact rebuild and refusal of wrong bases');
 }

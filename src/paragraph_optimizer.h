@@ -926,6 +926,8 @@ typedef struct litryn_paragraph_optimizer_request
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
+    /* All three spacing flags agree across the inventory. Scoring may still differ. */
+    bool uniform_spacing;
     /* With reuse, optional: the stamp of a composition the store held (as the display a capture
      * reads was made from), which the composition keeps a patch from, composed across the builds
      * since (litryn_line_compose_request.reach). */
@@ -1175,6 +1177,7 @@ typedef struct litryn_paragraph_interactive_work
     size_t prepared_fallback_empty;
     size_t ordinary_discretionary_search_calls, search_resolver_calls, search_shaper_calls;
     size_t selected_certificate_verifications, certificate_mismatches;
+    size_t expansion_selected_lines; /* Lines with a saved intrinsic interval at replay. */
     size_t compact_prefix_candidates, compact_prefix_safe_edges, compact_prefix_prepared_edges;
     size_t compact_prefix_fallback_kind, compact_prefix_fallback_spacing;
     size_t compact_prefix_fallback_bidi, compact_prefix_fallback_join;
@@ -1359,9 +1362,12 @@ typedef struct litryn_paragraph_optimizer_report
     /* Of reuse_hits, plans found elsewhere whose kept lines were placed where they now stand
      * without their search (litryn_optimizer_reuse_restack). */
     size_t reuse_restacked;
+    size_t shared_spacing_ranges, shared_spacing_lines;
     size_t certified_spacing_lines; /* Kept without reading the first composed run. */
     size_t kept_spacing_lines;      /* Justified lines kept from the store's last search. */
-    size_t kept_expansion_lines;    /* Expanded lines kept from the store's last search. */
+    size_t shared_expansion_ranges, shared_expansion_lines;
+    size_t held_score_lines;
+    size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */
     size_t copied_paragraphs;
     size_t balance_trials; /* Extents the balanced frame tried (litryn_paragraph_flow.balance). */
@@ -1394,10 +1400,9 @@ typedef struct litryn_paragraph_optimizer_view
     const litryn_line_compose_result *composition;
     const litryn_justification_result *justification;
     const litryn_font_expansion_result *expansion;
-    const litryn_paragraph_expansion_line *expansion_lines;
+    const litryn_paragraph_optimizer_result *result; /* Owner of the selected scores. */
     size_t expansion_line_count;
     const litryn_tracking_result *tracking;
-    const litryn_paragraph_tracking_line *tracking_lines;
     size_t tracking_line_count;
     /* The balanced frame; its lines' flow records and their paragraphs' floors are balanced. */
     litryn_paragraph_balance balance;
@@ -1410,6 +1415,13 @@ typedef struct litryn_paragraph_optimizer_view
     const litryn_paragraph_note_area *areas;
     size_t area_count;
 } litryn_paragraph_optimizer_view;
+
+/* Read a score by current line number, within the matching view count.
+ * A retained line takes its score from the same plan as its selected break. */
+litryn_paragraph_expansion_line
+litryn_paragraph_optimizer_expansion_at(const litryn_paragraph_optimizer_result *, size_t);
+litryn_paragraph_tracking_line
+litryn_paragraph_optimizer_tracking_at(const litryn_paragraph_optimizer_result *, size_t);
 
 /* Oracle: the exact search litryn_paragraph_optimizer_build_interactive is compared with.
  * Owns selected records and ordinary composition/justification/optional expansion/tracking

@@ -525,35 +525,6 @@ litryn_result litryn_optimizer_finish_segment(builder *b, size_t last, state *su
     return LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_set_state(builder *b, const state *s)
-{
-    if (b->forced_capture)
-    {
-        TRY(litryn_vector_append(&b->forced, &s->candidate, 1));
-    }
-    for (size_t k = 0; k < s->record_count; ++k)
-    {
-        if (b->request->expansion_policy)
-        {
-            litryn_paragraph_expansion_line x = s->expansion_records[k];
-            x.line = b->result->lines.length;
-            TRY(litryn_vector_append(&b->result->expansion_lines, &x, 1));
-            TRY(litryn_vector_append(&b->result->expansion_ranges, &s->expansion_range, 1));
-        }
-        TRY(litryn_vector_append(&b->result->lines, &s->records[k], 1));
-        litryn_paragraph_optimizer_line *lines = b->result->lines.data;
-        lines[b->result->lines.length - 1].fast_selection = s->fast_records;
-        if (b->request->tracking_policy)
-        {
-            litryn_paragraph_tracking_line t = s->tracking_records[k];
-            t.line = b->result->lines.length - 1;
-            TRY(litryn_vector_append(&b->result->tracking_lines, &t, 1));
-        }
-        TRY(litryn_optimizer_fast_select(b, s));
-    }
-    return LITRYN_OK;
-}
-
 /* A quarter-turned cell's paragraph (litryn_paragraph_flow.cell_measures) is measured at its
  * measure less its indents in every region, as a spanning paragraph at its span's: the measure
  * its indents are taken from; any other keeps `otherwise`. */
@@ -817,16 +788,7 @@ static void rewind_group(builder *b, size_t paragraph, size_t line)
 {
     litryn_optimizer_clear_states(b);
     litryn_optimizer_rewind_paragraphs(b->result, paragraph);
-    b->result->lines.length = line;
-    if (b->request->expansion_policy)
-    {
-        b->result->expansion_lines.length = line;
-        b->result->expansion_ranges.length = line;
-    }
-    if (b->request->tracking_policy)
-    {
-        b->result->tracking_lines.length = line;
-    }
+    litryn_optimizer_rewind_lines(b->result, line);
     litryn_optimizer_reuse_rewind(b, paragraph);
 }
 
@@ -942,16 +904,7 @@ static litryn_result uniform_breaks(builder *b, litryn_optimizer_segment_fn segm
         }
     }
     litryn_optimizer_clear_states(b);
-    b->result->lines.length = lines;
-    if (b->request->expansion_policy)
-    {
-        b->result->expansion_lines.length = lines;
-        b->result->expansion_ranges.length = lines;
-    }
-    if (b->request->tracking_policy)
-    {
-        b->result->tracking_lines.length = lines;
-    }
+    litryn_optimizer_rewind_lines(b->result, lines);
     litryn_optimizer_fast_rewind(b, selected);
     return status;
 }
@@ -1015,16 +968,7 @@ static bool split_short(const builder *b, size_t pi, size_t first)
 static void across_rewind(builder *b, size_t lines, size_t selected)
 {
     litryn_optimizer_clear_states(b);
-    b->result->lines.length = lines;
-    if (b->request->expansion_policy)
-    {
-        b->result->expansion_lines.length = lines;
-        b->result->expansion_ranges.length = lines;
-    }
-    if (b->request->tracking_policy)
-    {
-        b->result->tracking_lines.length = lines;
-    }
+    litryn_optimizer_rewind_lines(b->result, lines);
     litryn_optimizer_fast_rewind(b, selected);
 }
 
@@ -2593,6 +2537,10 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     {
         status = litryn_vector_init(vectors[i], allocator, sizes[i], aligns[i]);
     }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_plan_ranges_init(&b.result->scores, allocator);
+    }
     if (status == LITRYN_OK && request->tracking_policy)
     {
         status = litryn_vector_init(&b.result->tracking_lines, allocator,
@@ -2604,12 +2552,6 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         status = litryn_vector_init(&b.result->expansion_lines, allocator,
                                     sizeof(litryn_paragraph_expansion_line),
                                     _Alignof(litryn_paragraph_expansion_line));
-    }
-    if (status == LITRYN_OK && request->expansion_policy)
-    {
-        status =
-            litryn_vector_init(&b.result->expansion_ranges, allocator,
-                               sizeof(litryn_optimizer_range), _Alignof(litryn_optimizer_range));
     }
     if (status == LITRYN_OK && resolved_flow.keep_count)
     {
@@ -2786,6 +2728,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     else
     {
+        b.report.held_score_lines = b.result->scores.held;
         b.report.result = b.result;
     }
     if (status == LITRYN_OK)
@@ -2810,10 +2753,10 @@ void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *r)
         return;
     }
     litryn_tracking_destroy(r->tracking);
+    litryn_plan_ranges_destroy(&r->scores);
     litryn_vector_destroy(&r->tracking_lines);
     litryn_font_expansion_destroy(r->expansion);
     litryn_vector_destroy(&r->expansion_lines);
-    litryn_vector_destroy(&r->expansion_ranges);
     litryn_justification_destroy(r->justification);
     litryn_line_compose_destroy(r->composition);
     litryn_vector_destroy(&r->paragraphs);
@@ -2831,45 +2774,62 @@ litryn_result litryn_paragraph_optimizer_get(const litryn_paragraph_optimizer_re
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = (litryn_paragraph_optimizer_view){.linebreak = r->linebreak,
-                                             .hyphenation = r->hyphenation,
-                                             .paragraphs = r->paragraphs.data,
-                                             .paragraph_count = r->paragraphs.length,
-                                             .totals = &r->totals,
-                                             .lines = r->lines.data,
-                                             .line_count = r->lines.length,
-                                             .composition = r->composition,
-                                             .justification = r->justification,
-                                             .expansion = r->expansion,
-                                             .expansion_lines = r->expansion_lines.data,
-                                             .expansion_line_count = r->expansion_lines.length,
-                                             .tracking = r->tracking,
-                                             .tracking_lines = r->tracking_lines.data,
-                                             .tracking_line_count = r->tracking_lines.length,
-                                             .balance = r->balance,
-                                             .regions = r->regions.data,
-                                             .bands = r->bands.data,
-                                             .region_count = r->bands.length,
-                                             .areas = r->areas.data,
-                                             .area_count = r->areas.length};
+    *out = (litryn_paragraph_optimizer_view){
+        .linebreak = r->linebreak,
+        .hyphenation = r->hyphenation,
+        .paragraphs = r->paragraphs.data,
+        .paragraph_count = r->paragraphs.length,
+        .totals = &r->totals,
+        .lines = r->lines.data,
+        .line_count = r->lines.length,
+        .composition = r->composition,
+        .justification = r->justification,
+        .expansion = r->expansion,
+        .result = r,
+        .expansion_line_count = r->expansion_lines.element_size ? r->lines.length : 0,
+        .tracking = r->tracking,
+
+        .tracking_line_count = r->tracking_lines.element_size ? r->lines.length : 0,
+        .balance = r->balance,
+        .regions = r->regions.data,
+        .bands = r->bands.data,
+        .region_count = r->bands.length,
+        .areas = r->areas.data,
+        .area_count = r->areas.length};
     return LITRYN_OK;
 }
 
 litryn_justification_request litryn_optimizer_spacing_request(const litryn_optimizer_builder *b,
                                                               const litryn_line_compose_result *c)
 {
-    return (litryn_justification_request){
-        .composition = c,
-        .policy = b->request->spacing_policy,
-        .policy_user = b->request->spacing_user,
-        .fitting = b->request->fitting,
-        .fitting_user = b->request->fitting_user,
-        .start_aligned = b->request->start_aligned,
-        .justify_last = b->request->justify_last,
-        .paragraph_justify_last = b->request->paragraph_justify_last,
-        .paragraph_start_aligned = b->request->paragraph_start_aligned,
-        .paragraph_fitting = b->request->paragraph_fitting,
-        .paragraph_count = b->request->settings_count};
+    litryn_justification_request q = {.composition = c,
+                                      .policy = b->request->spacing_policy,
+                                      .policy_user = b->request->spacing_user,
+                                      .fitting = b->request->fitting,
+                                      .fitting_user = b->request->fitting_user,
+                                      .start_aligned = b->request->start_aligned,
+                                      .justify_last = b->request->justify_last,
+                                      .paragraph_justify_last = b->request->paragraph_justify_last,
+                                      .paragraph_start_aligned =
+                                          b->request->paragraph_start_aligned,
+                                      .paragraph_fitting = b->request->paragraph_fitting,
+                                      .paragraph_count = b->request->settings_count};
+    if (q.paragraph_count && b->request->uniform_spacing)
+    {
+        q.start_aligned = q.paragraph_start_aligned[0];
+        q.justify_last = q.paragraph_justify_last && q.paragraph_justify_last[0];
+        if (q.start_aligned)
+        {
+            q.policy = NULL;
+        }
+        if (!q.paragraph_fitting[0])
+        {
+            q.fitting = NULL;
+        }
+        q.paragraph_count = 0;
+        q.paragraph_start_aligned = q.paragraph_justify_last = q.paragraph_fitting = NULL;
+    }
+    return q;
 }
 
 litryn_result litryn_paragraph_optimizer_first_lines(

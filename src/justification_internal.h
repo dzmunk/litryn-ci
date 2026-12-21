@@ -10,25 +10,16 @@ struct litryn_justification_result
     litryn_u64 stamp; /* Composition numbering used by the retained segments. */
     litryn_allocator allocator;
     const litryn_line_compose_result *composition;
-    /* This build's records when it is not kept (a kept build's are copied into its chunk a
-     * paragraph at a time, these its scratch), then its segments by paragraph, each with one
-     * reference on its chunk if it has one. */
+    /* A flat build's records, or one paragraph's scratch for a kept build. */
     litryn_vector lines, opportunities, adjustments;
-    /* The segments: `one` when there is a single one (most builds are a candidate's line or
-     * two), else the vector. */
-    litryn_vector segments;
-    litryn_justification_segment one;
-    size_t segment_count;
-    bool flat; /* Every segment is this build's own, numbered as it is here. */
+    litryn_line_directory directory;
     size_t kept_lines;
-    size_t adjusted_spaces; /* See litryn_justification_adjusted_spaces. */
 };
 
-static inline const litryn_justification_segment *
-litryn_spacing_segments(const litryn_justification_result *r)
-{
-    return r->segment_count == 1 && !r->segments.length ? &r->one : r->segments.data;
-}
+size_t litryn_spacing_share_count(const litryn_justification_request *request,
+                                  const litryn_line_compose_view *input, size_t pi, size_t run,
+                                  size_t ordinal, const litryn_line_segment *g, size_t line,
+                                  const litryn_line_compose_patch *patch, litryn_line_piece *piece);
 
 /* Owner and optimizer only. A transient composed view needs no persistent object.
  * A temporary result with request.composition=NULL owns only derived data and

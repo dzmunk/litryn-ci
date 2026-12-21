@@ -7567,7 +7567,7 @@ static bool expansion_immutability(void)
             expected = before;
         CHECK(before == expected);
         CHECK(expected == UINT64_C(0x6588198bc6182806));
-        CHECK(!v.expansion && !v.expansion_lines && !v.expansion_line_count);
+        CHECK(!v.expansion && !v.expansion_line_count);
         CHECK(!r.interactive.expansion_fragment_queries &&
               !r.interactive.expansion_intrinsic_calls && !r.interactive.expansion_policy_calls &&
               !r.interactive.expansion_patch_queries);
