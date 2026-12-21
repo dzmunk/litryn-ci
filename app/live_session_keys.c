@@ -67,7 +67,6 @@ litryn_result litryn_live_story_break(litryn_live_session *s, const native_selec
 /* A run of identical structural keys is offered with a single current caret. The first
  * key goes through the normal planner. Extend its edit only while the result of the next
  * key is proved on that same publication. All remaining keys await a fresh caret. */
-static const char marker[] = "\\blankline";
 
 /* A bare marker owned directly by the story. Equal logical offsets do not distinguish
  * adjacent empty paragraphs, so check both its admitted target and its authored node. */
@@ -80,7 +79,7 @@ static bool bare(const native_selection *selection, size_t position)
     if (!a || x.kind != LITRYN_FORWARD_TARGET_BLANKLINE || x.scoped ||
         x.authority >= targets->authorities.length ||
         authorities[x.authority].kind != LITRYN_VISUAL_DIRECT_STORY ||
-        x.marker_origin.source_entry || x.marker_origin.length != sizeof(marker) - 1 ||
+        x.marker_origin.source_entry || x.marker_origin.length != sizeof("\\blankline") - 1 ||
         x.marker_origin.start != position || selection->source.start != position ||
         selection->source.length)
     {
@@ -100,7 +99,7 @@ void litryn_live_extend_key(litryn_live_session *s, litryn_live_edit_target id,
                             litryn_authored_edit_post_selection *post,
                             litryn_live_key_storage *storage)
 {
-    const size_t width = sizeof(marker) - 1;
+    const size_t width = sizeof("\\blankline") - 1;
     const size_t position = selection->source.start;
     const litryn_forward_targets *targets = &selection->owner->edits;
     litryn_authored_origin body;
