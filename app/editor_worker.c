@@ -22,6 +22,9 @@
 #define WORKER_HEAP_REUSE 1
 #endif
 
+_Static_assert(LITRYN_APP_LIMIT_REPEATS == LITRYN_LIVE_MAX_REPEATS,
+               "visual key offer must fit the native transaction");
+
 /* The wire names composition fields by the native schema's indices. */
 #define COMPOSITION_WIRE(wire, field) \
     _Static_assert(LITRYN_APP_COMPOSITION_FIELD_##wire == (unsigned)LITRYN_COMPOSITION_##field, \

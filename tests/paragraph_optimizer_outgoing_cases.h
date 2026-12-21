@@ -77,7 +77,8 @@ static bool outgoing_matrix(void)
         litryn_paragraph_optimizer_view fv;
         CHECK(litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
         CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-        CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+        CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow ==
+              litryn_paragraph_optimizer_paragraph_at(fv.result, 0).overflow);
         reused += fast.interactive.reconstruction_reuse_queries;
         verified += fast.interactive.reconstruction_verifications;
         printf("outgoing scenario=%u queries=%zu verifications=%zu\n", scenario,

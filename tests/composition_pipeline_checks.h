@@ -4414,7 +4414,8 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
     CHECK(litryn_justification_get(ev.justification, &ej) == LITRYN_OK);
     CHECK(litryn_justification_get(fv.justification, &fj) == LITRYN_OK);
     CHECK(ev.line_count == 2 && fv.line_count == 2 && display->line_count == 2);
-    CHECK(ev.paragraphs[0].automatic_hyphens == 1 && fv.paragraphs[0].automatic_hyphens == 1);
+    CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).automatic_hyphens == 1 &&
+          litryn_paragraph_optimizer_paragraph_at(fv.result, 0).automatic_hyphens == 1);
     for (size_t i = 0; i < 2; ++i)
     {
         CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).selected.consumed_boundary ==

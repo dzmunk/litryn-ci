@@ -368,6 +368,8 @@ typedef struct litryn_publishing_flow_view
      * placement was taken from it, and those placed, [placed_from, placed_end); else every
      * paragraph is placed and taken_paragraphs is zero. */
     size_t taken_paragraphs, placed_from, placed_end;
+    /* Alignment or anchored objects may have moved lines after placement. */
+    bool realigned;
 } litryn_publishing_flow_view;
 
 /* Borrows immutable graph and complete block/geometry/composition chain. No

@@ -10,10 +10,9 @@
 
 /* The optimizer owns its selected paragraphs for the entire layout, including
  * any continuation. Replay emits the selected lines in order. */
-static litryn_text_display_plan plan_at(const void *user, size_t index)
+static litryn_text_display_plan plan_at(void *user, size_t index)
 {
-    const litryn_paragraph_optimizer_paragraph *ps = user;
-    const litryn_paragraph_optimizer_paragraph *p = &ps[index];
+    const litryn_paragraph_selection *p = litryn_paragraph_selection_read(user, index);
     return (litryn_text_display_plan){p->identity, p->line_count ? p->first_line : SIZE_MAX};
 }
 
@@ -25,7 +24,9 @@ static bool ordered_lines(const litryn_paragraph_optimizer_view *selected,
     size_t at = 0;
     for (size_t i = 0; i < selected->paragraph_count; ++i)
     {
-        const litryn_paragraph_optimizer_paragraph *p = &selected->paragraphs[i];
+        const litryn_paragraph_optimizer_paragraph read_p =
+            litryn_paragraph_optimizer_paragraph_at(selected->result, i);
+        const litryn_paragraph_optimizer_paragraph *p = &read_p;
         if (p->input_paragraph != i || p->first_line != at ||
             p->line_count > composed->line_count - at)
         {
@@ -46,8 +47,8 @@ litryn_result litryn_layout_display_signer(
     litryn_allocator a, const litryn_text_layout_request *q,
     const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
     const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
-    bool has_notes, litryn_u64 plan_was, litryn_paragraph_reuse_splice across,
-    litryn_text_display_local *local, litryn_text_display_request *dq,
+    litryn_u64 plan_was, litryn_paragraph_reuse_splice across, litryn_text_display_local *local,
+    litryn_paragraph_line_reader *reader, litryn_text_display_request *dq,
     litryn_text_display_signer **signer)
 {
     litryn_paragraph_optimizer_view selected;
@@ -61,14 +62,12 @@ litryn_result litryn_layout_display_signer(
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     dq->plan_at = plan_at;
-    dq->plan_user = selected.paragraphs;
+    *reader = (litryn_paragraph_line_reader){.result = selected.result};
+    dq->plan_user = reader;
     dq->paragraph_identity_count = selected.paragraph_count;
     dq->previous = q->previous;
     dq->plan_generation = litryn_paragraph_reuse_generation(q->reuse);
-    /* A page holding notes' bodies is matched by its records: a body's logical place
-     * moves with the edit while its source stands. */
-    if (q->local_edit && optimized->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was &&
-        !has_notes)
+    if (q->local_edit && optimized->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was)
     {
         *local = (litryn_text_display_local){.paragraph = q->local_paragraph,
                                              .count = optimized->splice_count,
@@ -95,6 +94,18 @@ litryn_result litryn_layout_display_signer(
         TRY(litryn_publishing_flow_get(flow, &placed_flow));
         TRY(litryn_publishing_get(placed_flow.publishing, &placed_model));
         page_total = placed_model.page_count;
+        /* The plan proves the unchanged paragraphs. A frame can also
+         * contain a separate range (such as a footnote area). Require
+         * placement from the same generation outside the change before
+         * the signer considers taking a page at its earlier index. */
+        if (dq->local && (across.from || placed_flow.realigned || !placed_flow.taken_paragraphs ||
+                          placed_flow.placed_from < local->paragraph ||
+                          placed_flow.placed_end > local->paragraph + local->count))
+        {
+            /* The change still allows pages beyond the view to be
+             * left undecided. It cannot certify a placement. */
+            local->plan_generation = 0;
+        }
     }
     else
     {

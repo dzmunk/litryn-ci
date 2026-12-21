@@ -403,18 +403,24 @@ static bool expansion_choice(void)
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &r, &v));
             CHECK(exhaustive(&s, &q, &v));
-            CHECK(v.line_count == 2 && v.paragraphs[0].pass == 1 &&
-                  !v.paragraphs[0].beyond_tolerance &&
+            CHECK(v.line_count == 2 &&
+                  litryn_paragraph_optimizer_paragraph_at(v.result, 0).pass == 1 &&
+                  !litryn_paragraph_optimizer_paragraph_at(v.result, 0).beyond_tolerance &&
                   litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 12);
-            CHECK(v.paragraphs[0].demerits == (mode == 0 ? 12200 : mode == 1 ? 500 : 75000500));
+            CHECK(litryn_paragraph_optimizer_paragraph_at(v.result, 0).demerits ==
+                  (mode == 0   ? 12200
+                   : mode == 1 ? 500
+                               : 75000500));
             litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
                                                       .spacing_intrinsic_user = &p,
                                                       .expansion_intrinsic = expand_intrinsic,
                                                       .expansion_intrinsic_user = &e};
             CHECK(expansion_compare(&s, &q, &o, false, NULL));
-            printf(" mode%u=%zu/%zu/%llu", mode,
-                   litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary,
-                   v.line_count, (unsigned long long)v.paragraphs[0].demerits);
+            printf(
+                " mode%u=%zu/%zu/%llu", mode,
+                litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary,
+                v.line_count,
+                (unsigned long long)litryn_paragraph_optimizer_paragraph_at(v.result, 0).demerits);
             litryn_paragraph_optimizer_destroy(r.result);
         }
         puts("");

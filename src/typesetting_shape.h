@@ -56,7 +56,18 @@ litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *, si
                                              const litryn_typesetting_paragraph *,
                                              const litryn_typesetting_scalar *);
 litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *,
-                                                     const litryn_typesetting_shape_request *);
+                                                     const litryn_typesetting_shape_request *,
+                                                     bool *partial);
+bool litryn_shape_certified(const litryn_shape_output *, size_t relative, litryn_u32 hazards);
+
+/* After matching the run and its style, try to shape just the changed
+ * interval with both cut points certified. A false result needs a full run. */
+litryn_result litryn_shape_splice(const litryn_shape_context *, const litryn_typesetting_run_view *,
+                                  const litryn_typesetting_shape_request *,
+                                  const litryn_typesetting_scalar *, size_t,
+                                  const litryn_typesetting_request *, litryn_shape_output *,
+                                  litryn_typesetting_work *, litryn_typesetting_outcome *outcome,
+                                  bool *taken);
 litryn_result litryn_shape_replay(const litryn_typesetting_view *,
                                   const litryn_typesetting_run_view *, litryn_shape_output *);
 

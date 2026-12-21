@@ -8,6 +8,28 @@
             return status_; \
     } while (0)
 
+bool litryn_shape_certified(const litryn_shape_output *output, size_t relative, litryn_u32 hazards)
+{
+    if (!(output->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID))
+    {
+        return false;
+    }
+    const litryn_typesetting_shaper_glyph *wire = output->wire.data;
+    bool found = false;
+    for (size_t i = 0; i < output->wire.length; ++i)
+    {
+        if (wire[i].cluster_start == relative)
+        {
+            found = true;
+            if (wire[i].flags & hazards)
+            {
+                return false;
+            }
+        }
+    }
+    return found;
+}
+
 typedef struct shape_sink
 {
     litryn_shape_output *output;
@@ -319,7 +341,8 @@ litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
                                           litryn_typesetting_shape_request *q)
 {
     static const unsigned char joiner[3] = {0xE2, 0x81, 0xA0};
-    const size_t start = q->logical_start, end = q->logical_start + q->logical_length;
+    const size_t start = q->logical_start;
+    const size_t end = q->logical_start + q->logical_length;
     if (!q->utf8 || q->pre_context_count || q->post_context_count || lo > start || end > hi ||
         lo < q->context_start || hi > q->context_start + q->context_length || hi - lo > UINT32_MAX)
     {

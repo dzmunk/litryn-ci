@@ -10,12 +10,48 @@
             return status_; \
     } while (0)
 
+/* Only overflowing plans require a wide sum with carries. Take the other
+ * counts from prefix differences and visit at most the reported diagnostics. */
+void litryn_optimizer_held_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *s,
+                                  size_t first, size_t from, size_t count, size_t automatic,
+                                  size_t beyond)
+{
+    t->automatic_hyphens += automatic;
+    const size_t end = from + count;
+    const litryn_u64 mask = LITRYN_PLAN_HAS_OVERFLOW |
+                            (beyond && t->beyond_tolerance < LITRYN_COMPOSITION_DIAGNOSTIC_LINES
+                                 ? LITRYN_PLAN_HAS_BEYOND
+                                 : 0);
+    size_t written = t->beyond_tolerance;
+    t->beyond_tolerance += beyond;
+    litryn_driver_reader reader = {0};
+    for (size_t at = from; at < end;)
+    {
+        const litryn_u64 wanted =
+            written < LITRYN_COMPOSITION_DIAGNOSTIC_LINES ? mask : LITRYN_PLAN_HAS_OVERFLOW;
+        at = litryn_driver_sequence_find_flagged(s, at, wanted);
+        if (at >= end)
+        {
+            break;
+        }
+        const struct litryn_optimizer_plan *e = litryn_driver_record_at(s, &reader, at);
+        const litryn_paragraph_optimizer_paragraph *p = litryn_optimizer_plan_summary(e, NULL);
+        t->overflow_carries += p->overflow > UINT64_MAX - t->overflow;
+        t->overflow += p->overflow;
+        if (p->beyond_tolerance && written < LITRYN_COMPOSITION_DIAGNOSTIC_LINES)
+        {
+            t->first_beyond[written++] = first + (at - from);
+        }
+        ++at;
+    }
+}
+
 /* Both a restored plan and a new placement publish one paragraph. Preserve
  * carries until final placement: a retried keep group may undo an overflow. */
 litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *out,
                                                 const litryn_paragraph_optimizer_paragraph *p)
 {
-    const size_t index = out->paragraphs.length;
+    const size_t index = litryn_optimizer_paragraph_count(out);
     TRY(litryn_vector_append(&out->paragraphs, p, 1));
     litryn_paragraph_totals *t = &out->totals;
     t->out_of_order += p->input_paragraph != index;
@@ -36,16 +72,20 @@ litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_resul
 void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *out, size_t keep)
 {
     litryn_paragraph_totals *t = &out->totals;
-    const litryn_paragraph_optimizer_paragraph *ps = out->paragraphs.data;
-    while (out->paragraphs.length > keep)
+    size_t count = litryn_optimizer_paragraph_count(out);
+    while (count > keep)
     {
-        const litryn_paragraph_optimizer_paragraph *p = &ps[--out->paragraphs.length];
-        t->out_of_order -= p->input_paragraph != out->paragraphs.length;
+        const litryn_paragraph_optimizer_paragraph choice =
+            litryn_paragraph_optimizer_paragraph_at(out, --count);
+        const litryn_paragraph_optimizer_paragraph *p = &choice;
+        t->out_of_order -= p->input_paragraph != count;
         t->overflow_carries -= t->overflow < p->overflow;
         t->overflow -= p->overflow;
         t->automatic_hyphens -= p->automatic_hyphens;
         t->beyond_tolerance -= p->beyond_tolerance != 0;
     }
+    litryn_plan_ranges_rewind(&out->held_paragraphs, count);
+    out->paragraphs.length = count - out->held_paragraphs.held;
 }
 
 /* The three output lengths form a single checkpoint. A trial or keep

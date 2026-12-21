@@ -400,28 +400,6 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
     return LITRYN_OK;
 }
 
-static bool certified(const builder *b, size_t relative)
-{
-    if (!(b->output.capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID))
-    {
-        return false;
-    }
-    const litryn_typesetting_shaper_glyph *wire = b->output.wire.data;
-    bool found = false;
-    for (size_t i = 0; i < b->output.wire.length; ++i)
-    {
-        if (wire[i].cluster_start == relative)
-        {
-            found = true;
-            if (wire[i].flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT)
-            {
-                return false;
-            }
-        }
-    }
-    return found;
-}
-
 /* Whether the probe shaped from `from` sets the text [start, end) of the runs it reads across
  * as their original shaping does: the same clusters, glyphs, advances and offsets (a note's
  * glyph, which typesetting zeroes, by its glyph alone). A probe across a margin note publishes
@@ -608,7 +586,8 @@ static litryn_result left_side(builder *b, size_t run_index)
         }
         TRY(shape(b, run_index, start, boundary,
                   start == b->report.line_start || start == run->context_start, true));
-        if (start == true_floor || certified(b, 0))
+        if (start == true_floor ||
+            litryn_shape_certified(&b->output, 0, LITRYN_TYPESETTING_UNSAFE_TO_CONCAT))
         {
             if (start >= run->logical_start)
             {
@@ -693,7 +672,8 @@ static litryn_result right_side(builder *b, size_t run_index)
         }
         TRY(shape(b, run_index, boundary, probe, true,
                   probe == run->context_start + run->record->context_length));
-        if (end == ceiling || certified(b, end - boundary))
+        if (end == ceiling ||
+            litryn_shape_certified(&b->output, end - boundary, LITRYN_TYPESETTING_UNSAFE_TO_CONCAT))
         {
             if (end <= own)
             {

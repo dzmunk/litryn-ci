@@ -188,7 +188,7 @@ static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
     return true;
 }
 
-static litryn_text_display_plan test_plan_at(const void *user, size_t paragraph)
+static litryn_text_display_plan test_plan_at(void *user, size_t paragraph)
 {
     return ((const litryn_text_display_plan *)user)[paragraph];
 }

@@ -110,6 +110,22 @@ therefore leaves a non-joining character on both edges
 digit and y before one: in one buffer they fire, and with the digit outside the run, as context,
 they do not, whichever digit it is.
 
+### Reusing part of a run
+
+A provider must explicitly return `CONCAT_SAFETY_VALID` for both shapes. For a change
+contained within one matching run, start before the change at a cluster boundary that is
+also a grapheme boundary in both texts. Choose the far boundary after the change the
+same way. Shape through the cluster at the far boundary, rounding out to a grapheme,
+since the end of a buffer carries no flags. At each internal join every glyph of the
+boundary cluster must be clear of both hazards in both shapes. A local kerning pair
+can be safe to concatenate yet have a break flag that depends on the preceding glyph.
+That flag is part of the retained record. The original run edges need no internal join.
+
+The probe uses the paragraph's actual context. If a certificate is missing or the units
+differ, shape the complete run. Preserve visual glyph order in both directions. Rebase
+cluster offsets on the current text and publish the run as usual. Verification compares
+against a fresh shape even when no entire paragraph was kept.
+
 ## Line-breaking word lists
 
 The word lists of [dictionary line breaking](TEXT_COMPOSITION.md#dictionary-line-breaking) are

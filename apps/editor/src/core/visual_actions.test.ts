@@ -10,8 +10,8 @@ test('a visual receipt takes the acknowledged keys and leaves the next intention
     assert(queue.appendAction(2, true));
     assert(queue.append('a'));
     const offered = queue.offerActions(1)!;
-    assert.equal(offered.count, 15);
-    assert.throws(() => offered.accept(16));
+    assert.equal(offered.count, 20);
+    assert.throws(() => offered.accept(21));
     offered.accept(14);
     assert.equal(queue.offerActions(1)!.count, 6);
     assert.equal(queue.pending, 9);
@@ -94,7 +94,7 @@ test('a long hold keeps one entry through interruption and a late partial receip
     for (let i = 0; i < presses; i++) assert(queue.appendAction(2));
     assert.equal(queue.takeCommand()?.action, 2);
     const receipt = queue.offerActions(2)!;
-    assert.equal(receipt.count, 15);
+    assert.equal(receipt.count, 255);
     assert(queue.appendAction(2));
     assert(queue.appendAction(1));
     assert.equal(queue.pending, presses + 1);

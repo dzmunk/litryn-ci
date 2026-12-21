@@ -374,7 +374,8 @@
   },
   "limits": {
     "problems": 4294967295,
-    "lines": 16
+    "lines": 16,
+    "repeats": 255
   },
   "records": {
     "problem": 80,

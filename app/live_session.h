@@ -632,7 +632,7 @@ bool litryn_live_edit_selected(const litryn_live_session *, litryn_live_edit_tar
                                size_t *start, size_t *length);
 
 /* Up to this many additional identical keys may accompany a visual edit. */
-#define LITRYN_LIVE_MAX_REPEATS 15u
+#define LITRYN_LIVE_MAX_REPEATS 255u
 
 /* Options consumed by the next litryn_live_edit. Taking deletes the selection the last one made
  * (litryn_live_edit_selected) with nothing done since, as the client knows: over exactly that

@@ -4202,14 +4202,19 @@ static bool empty_block_carets(void)
 static bool repeated_structural_keys(void)
 {
     static const char *const endings[] = {"\n", "\r\n", "\r"};
-    for (size_t e = 0; e < 3; ++e)
+    for (size_t trial = 0; trial < 4; ++trial)
     {
+        const bool full = trial == 3;
+        const size_t e = full ? 1 : trial;
         test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         policy.line_ending = (litryn_authored_edit_line_ending)(LITRYN_AUTHORED_EDIT_LINE_LF + e);
         const char *ending = endings[e];
-        char source[512];
+        /* Exercise both short offers and the full action byte with the longest separator. */
+        const unsigned extra = full ? LITRYN_LIVE_MAX_REPEATS : 3;
+        const size_t presses = extra + 1;
+        char source[64 + (LITRYN_LIVE_MAX_REPEATS + 1) * (sizeof("\r\n\r\n\\blankline") - 1)];
         const char head[] = "\\paginate(text){";
         const size_t at = sizeof(head) - 1;
         snprintf(source, sizeof(source), "%s\\blankline}%s", head, ending);
@@ -4229,21 +4234,23 @@ static bool repeated_structural_keys(void)
                                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
                                    .target = receipt.reveal,
                                    .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
-                                   .repeats = 3};
+                                   .repeats = extra};
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK && receipt.update.committed && receipt.repeated == 3);
+              receipt.status == LITRYN_OK && receipt.update.committed && receipt.repeated == extra);
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK && receipt.replayed &&
-              receipt.repeated == 3);
-        c.repeats = 2;
+              receipt.repeated == extra);
+        --c.repeats;
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_ERROR_REVISION_MISMATCH);
-        CHECK(litryn_editor_session_history(s).steps == 4);
+        CHECK(litryn_editor_session_history(s).steps == presses);
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && equals_cold(s, &report));
         size_t sequence = 1;
-        for (size_t k = 0; k <= 8; ++k)
+        /* Every short-run step and both sides of the last cut in the full transaction. */
+        const size_t undo = full ? 1 : presses;
+        for (size_t k = 0; k <= 2 * undo; ++k)
         {
             if (k)
-                CHECK(undo_step(s, ++sequence, k > 4, &report));
-            const size_t lines = k < 4 ? 5 - k : k - 3;
+                CHECK(undo_step(s, ++sequence, k > undo, &report));
+            const size_t lines = 1 + presses - (k < undo ? k : 2 * undo - k);
             size_t end = at;
             for (size_t i = 0; i < lines; ++i)
             {
@@ -4268,14 +4275,14 @@ static bool repeated_structural_keys(void)
             CHECK(relocated_caret(s, &c.target));
             CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
                   receipt.status == LITRYN_OK && receipt.update.committed &&
-                  receipt.repeated == (i ? 0u : 3u));
+                  receipt.repeated == (i ? 0u : extra));
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
                   equals_cold(s, &report));
             char expected[64];
             snprintf(expected, sizeof(expected), "%s%s}%s", head, i ? "" : "\\blankline", ending);
             CHECK(bytes_are(s, expected));
         }
-        CHECK(litryn_editor_session_history(s).steps == 5);
+        CHECK(litryn_editor_session_history(s).steps == presses + 1);
         CHECK(undo_step(s, ++sequence, false, &report) && bytes_are(s, source));
         litryn_editor_session_destroy(s);
         CHECK(!memory.live_count && !memory.metadata_error);

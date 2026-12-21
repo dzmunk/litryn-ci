@@ -801,6 +801,8 @@ DISPLAY_CONSUMERS = {
     "native_edit_capture.h",
     "native_edit_sources.c",
     "native_edit_sources.h",
+    "page_semantic_items.c",
+    "page_semantic_items.h",
     "native_gap.c",
     "native_gap.h",
     "text_display.c",
@@ -1326,6 +1328,7 @@ def module_check() -> None:
             "line_discretionary.c",
             "typesetting_shape.c",
             "typesetting_runs.c",
+            "typesetting_splice.c",
             "typesetting_segments.c",
             "typesetting_marks.c",
             "typesetting_marks.h",
@@ -1344,6 +1347,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -1478,6 +1482,7 @@ def module_check() -> None:
             "line_discretionary.h",
             "typesetting_shape.c",
             "typesetting_runs.c",
+            "typesetting_splice.c",
             "typesetting_segments.c",
             "typesetting_shape.h",
             "justification.c",
@@ -1496,6 +1501,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -1663,6 +1669,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -1770,6 +1777,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -1807,6 +1815,8 @@ def module_check() -> None:
         shape,
     }:
         raise SystemExit("reconstruction acquired unrelated authority")
+    if dependencies(ROOT / "src/typesetting_splice.c") != {shape}:
+        raise SystemExit("shaping splice acquired unrelated authority")
     if dependencies(ROOT / "src/typesetting_segments.c") != {shape}:
         raise SystemExit("shaping segments acquired unrelated authority")
     joining = ROOT / "src/typesetting_joining.h"
@@ -1867,6 +1877,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -1888,6 +1899,7 @@ def module_check() -> None:
             "typesetting.c",
             "typesetting_shape.c",
             "typesetting_runs.c",
+            "typesetting_splice.c",
             "typesetting_segments.c",
             "line_reconstruct.c",
             "line_discretionary.c",
@@ -1946,6 +1958,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2032,6 +2045,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2065,6 +2079,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2128,6 +2143,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2225,6 +2241,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2340,6 +2357,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2400,6 +2418,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2528,6 +2547,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2545,6 +2565,7 @@ def module_check() -> None:
             "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
+            "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
             "paragraph_resume.c",
@@ -2852,8 +2873,11 @@ def module_check() -> None:
         "native_edit_capture.h": {"inspection_capture.h", "native_edit.h"},
         "native_edit_sources.c": {"native_edit_sources.h"},
         "native_edit_sources.h": {"native_edit_capture.h", "stage_work.h"},
+        "page_semantic_items.c": {"page_semantic_items.h"},
+        "page_semantic_items.h": {"forward_targets.h"},
         "native_edit_capture.c": {
             "native_edit_capture.h",
+            "page_semantic_items.h",
             "native_edit_sources.h",
             "unicode_word.h",
             "turn_map.h",
@@ -3102,6 +3126,7 @@ def module_check() -> None:
         },
         "line_discretionary_internal.h": {"line_discretionary.h"},
         "paragraph_optimizer.h": {
+            "chunk_driver.h",
             "composition_diagnostics.h",
             "shaped_fragment.h",
             "hyphenation.h",
@@ -3155,6 +3180,7 @@ def module_check() -> None:
         "paragraph_regions.c": {"paragraph_optimizer_internal.h"},
         "paragraph_bands.c": {"paragraph_optimizer_internal.h"},
         "paragraph_notes.c": {"paragraph_optimizer_internal.h"},
+        "paragraph_note_measurements.c": {"paragraph_optimizer_internal.h"},
         "paragraph_anchors.c": {"paragraph_optimizer_internal.h"},
         "paragraph_key.h": {"linebreak.h", "litryn/vector.h"},
         "paragraph_key.c": {"paragraph_key.h", "litryn/vector.h"},
@@ -3209,6 +3235,7 @@ def module_check() -> None:
         "paragraph_regions.c",
         "paragraph_bands.c",
         "paragraph_notes.c",
+        "paragraph_note_measurements.c",
         "paragraph_anchors.c",
         "paragraph_reuse.c",
         "paragraph_score.c",
@@ -3217,7 +3244,11 @@ def module_check() -> None:
         includes = set(
             re.findall(r'^\s*#include\s*[<"]([^">]+)[">]', (ROOT / "src" / name).read_text(), re.M)
         )
-        if includes != exact[name] | ({"string.h"} if name == "paragraph_reuse.c" else set()):
+        if includes != exact[name] | (
+            {"string.h"}
+            if name in {"paragraph_reuse.c", "paragraph_note_measurements.c"}
+            else set()
+        ):
             raise SystemExit(f"optimizer acquired external/runtime authority: {name}")
     for path in (ROOT / "src").glob("*.c"):
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)

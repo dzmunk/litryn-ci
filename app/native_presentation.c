@@ -1802,7 +1802,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     if (s == LITRYN_OK && capture && syntax && authored && policy->publishing && recent &&
         recent->frame && !policy->paragraph_edits_full)
     {
-        s = litryn_native_edit_records(a, recent, semantics.view, policy->verify_pages, &edit,
+        s = litryn_native_edit_records(a, recent, semantics.view, run_count == 1 ? runs : NULL,
+                                       policy->verify_pages, &edit,
                                        &stages.stage[LITRYN_STAGE_SEMANTICS]);
     }
     if (s == LITRYN_OK && policy->hold_lines)
@@ -2633,6 +2634,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 &p.edits);
             p.taken |= s == LITRYN_OK && p.edits.taken ? 1u << LITRYN_PARAGRAPH_STAGE_TARGETS : 0u;
             litryn_stage_count_add(&stages.stage[LITRYN_STAGE_TARGETS], &p.edits.work);
+            stages.shared_object_chunks = p.edits.shared_object_chunks;
         }
     }
     litryn_native_gap_placements gaps = {0};

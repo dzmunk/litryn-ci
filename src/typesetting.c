@@ -1095,6 +1095,8 @@ static litryn_result shape_pending(builder *b, pending_run *pending, bool *synth
         object.pre_context_count = object.post_context_count = 0;
         object.beginning = object.ending = true;
     }
+    b->report.work.shaper_bytes =
+        litryn_stage_sum(b->report.work.shaper_bytes, pending->object ? 1 : q->logical_length);
     TRY(litryn_shape_collect(
         &b->output, pending->object ? &object : q,
         pending->object
@@ -1235,6 +1237,7 @@ static litryn_result finish_joined(builder *b, pending_run *pending)
     TRY(litryn_shape_joined_request(&b->joined, scalars, count, start, end, &q));
     litryn_typesetting_outcome outcome;
     ++b->report.work.shaper_calls;
+    b->report.work.shaper_bytes = litryn_stage_sum(b->report.work.shaper_bytes, q.logical_length);
     TRY(litryn_shape_collect(&b->output, &q, b->joined.starts.data, b->joined.starts.length,
                              sizeof(litryn_u32), 0, sizeof(litryn_u32), b->request->shape,
                              b->request->shape_user, &outcome));
@@ -1344,18 +1347,36 @@ static litryn_result finish_run(builder *b, pending_run *pending)
     }
     bool synthesized = false;
     litryn_typesetting_run_view run = {0};
+    bool partial = false, taken = false;
     if (b->context.view && !pending->cap && !pending->tab && !pending->small && !pending->object &&
         pending->request.key.position == LITRYN_TYPOGRAPHY_POSITION_NORMAL)
     {
-        run = litryn_shape_context_run(&b->context, &pending->request);
+        run = litryn_shape_context_run(&b->context, &pending->request, &partial);
     }
     if (run.record && script_equal(run.record->script, pending->request.script) &&
         key_same(&run.record->key, &pending->request.key))
     {
-        TRY(litryn_shape_replay(b->context.view, &run, &b->output));
-        ++b->report.work.replayed_runs;
+        if (partial)
+        {
+            const litryn_typesetting_scalar *scalars = b->result->scalars.data;
+            litryn_typesetting_outcome outcome = LITRYN_TYPESETTING_SHAPED;
+            TRY(litryn_shape_splice(&b->context, &run, &pending->request,
+                                    scalars + pending->first_scalar, pending->scalar_count,
+                                    b->request, &b->output, &b->report.work, &outcome, &taken));
+            if (outcome == LITRYN_TYPESETTING_INVALID_SHAPER_OUTPUT)
+            {
+                return refuse(b, outcome, pending->request.logical_start,
+                              pending->request.logical_length);
+            }
+        }
+        else
+        {
+            TRY(litryn_shape_replay(b->context.view, &run, &b->output));
+            ++b->report.work.replayed_runs;
+            taken = true;
+        }
     }
-    else
+    if (!taken)
     {
         TRY(shape_pending(b, pending, &synthesized));
     }

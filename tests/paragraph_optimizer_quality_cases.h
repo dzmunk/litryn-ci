@@ -20,7 +20,8 @@ static bool quality_reuse(const litryn_paragraph_optimizer_request *request_valu
         litryn_paragraph_optimizer_view view;
         CHECK(litryn_paragraph_optimizer_get(result.result, &view) == LITRYN_OK);
         CHECK(result.reuse_hits == warm && value_fingerprint(&view) == value_fingerprint(expected));
-        CHECK(view.paragraphs[0].overflow == expected->paragraphs[0].overflow);
+        CHECK(litryn_paragraph_optimizer_paragraph_at(view.result, 0).overflow ==
+              litryn_paragraph_optimizer_paragraph_at(expected->result, 0).overflow);
         for (size_t i = 0; i < view.line_count; ++i)
         {
             CHECK(litryn_paragraph_optimizer_line_at(view.result, i).overflow ==
@@ -40,7 +41,9 @@ static bool quality_reuse(const litryn_paragraph_optimizer_request *request_valu
         }
         if (warm)
         {
-            CHECK(!result.work.edges && view.paragraphs[0].mode == LITRYN_PARAGRAPH_REUSED_PLAN);
+            CHECK(!result.work.edges &&
+                  litryn_paragraph_optimizer_paragraph_at(view.result, 0).mode ==
+                      LITRYN_PARAGRAPH_REUSED_PLAN);
         }
         litryn_paragraph_optimizer_destroy(result.result);
     }
@@ -86,7 +89,8 @@ static bool quality_matrix(void)
                 litryn_paragraph_optimizer_view fv;
                 CHECK(litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
                 CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-                CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+                CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow ==
+                      litryn_paragraph_optimizer_paragraph_at(fv.result, 0).overflow);
                 for (size_t i = 0; i < ev.line_count; ++i)
                 {
                     CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).overflow ==
@@ -98,7 +102,7 @@ static bool quality_matrix(void)
                 }
                 CHECK(quality_reuse(&q, &options, &ev));
                 if (text == 0 && measure >= 30)
-                    CHECK(ev.paragraphs[0].overflow == 0);
+                    CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow == 0);
                 litryn_paragraph_optimizer_destroy(fast.result);
                 litryn_paragraph_optimizer_destroy(exact.result);
                 ++cases;

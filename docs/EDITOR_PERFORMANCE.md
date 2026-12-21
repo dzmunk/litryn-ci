@@ -34,8 +34,10 @@ from the previous projection (zero for shared text) and compares in the patch, l
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
 visited for language warnings (walked), line geometry the adjustments checked for
 alignment outside matching plan ranges (walked), the editing targets each made target and each chunk's held targets moved, and the page
-semantics per line (its extent walked, its piece made or copied, its items compared). The
-display counts a reference per held signature block and individual line signatures copied
+semantics per line (its extent walked, its piece made or copied, its items compared).
+The separate `shared_object_chunks` count records target chunks with source-relative object
+origins held by reference. In the notes fixture a letter in the second paragraph keeps at
+least one such chunk per note. The display counts a reference per held signature block and individual line signatures copied
 when packing a page or changing allocators. The inspection counts each line whose regions
 it builds and each visit of its capture. Serialization counts
 each packet unit it encodes (the fixed head, a component, a page head, a line), each kept page's
@@ -45,11 +47,10 @@ writes and each page whose entries are the last sections'.
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
 plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one
 per shared range for justification and expansion and one per kept line outside those ranges.
-For the letter it rises from 988 to 15,820. The optimizer still restores each paragraph
-and its lines from the held plans. Reading retained expansion and tracking scores
-directly avoids two arrays of copies where enabled. Those scores already counted
-as part of their lines, so the copy count stays the same. Neither column measures elapsed time or bytes
-copied. Comparing plans in the note workload still grows with the story.
+For a letter in plain prose and in the notes fixture the composer makes 67 records,
+copies or holds four, checks one plan and reads two ranges at every length in both
+scopes. These counts describe the records built or taken. They omit the cost of
+reading the result, checking note groups and assigning lines to note areas.
 
 For a letter near the start of plain prose, line breaking and hyphenation
 each share two descriptor ranges at all three sizes. The combined copy count
@@ -59,6 +60,12 @@ on the same fixtures, sharing ranges raised the instruction count for the
 264-page prose split by 1.0% and the 1,545-paragraph note join by 0.8% with
 two pages in view. Less copying has yet to translate into faster layout.
 
+`shaper_bytes` counts bytes submitted to the paragraph shaper, including probes and
+retries, excluding surrounding context and line reconstruction. In each of the two
+long single-paragraph fixtures the letter near the start must submit at most 64 bytes
+at every length. This measures the shaper input alone. Analysis and glyph publication
+can still traverse the paragraph.
+
 For a letter, split and join near the start of plain prose, shaping makes
 1, 2 and 1 paragraphs and visits 2, 6 and 8 pieces at each size in either
 scope. Matching stamps let shaping skip the paragraphs between changes.
@@ -66,11 +73,6 @@ The edit map also relates sizing passes derived from a common capture.
 On Backspace in the note story shaping compares 5, 2 and 2 paragraphs
 across the three sizes. Without a compatible predecessor or common capture
 the whole input still needs validation.
-
-The composer reads retained lines from the plans. For a letter near the start of plain
-prose it copies or holds 250, 1,548 and 3,958 records at the three sizes in both scopes.
-A split costs 289, 1,587 and 3,997 and a join 288, 1,586 and 3,996. It still writes
-one record per paragraph. With notes the letter costs 668, 4,016 and 10,272.
 
 The margin count comes from the same pieces as the lines. For a letter,
 split or join in plain prose, line geometry stays within the constant-work test
@@ -80,8 +82,10 @@ still exceed it.
 For a letter near the start of plain prose, the display copies or holds 78, 250 and
 572 records at the three sizes in either scope. A split or join costs 121, 295 and
 615. An unchanged page can hold one signature block instead of copying each line.
-In a footnoted story the paragraph-local proof does not cover the notes. In the largest
-note fixture the display still copies or holds 12,815 records for a letter.
+In the notes fixture the display copies or holds 82, 254 and 576 records for
+a letter. Glyph geometry makes 53 records in either scope. It also takes
+one reference to each later page (16, 102 and 263), including pages outside
+the view. These references and the line numbering still grow with the document.
 
 On the laptop at `16d505d49`, with two pages in view, publication preparation
 for the 264-page plain story took 54.35 million retired user instructions per letter

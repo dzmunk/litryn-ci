@@ -2,18 +2,7 @@
  * canonical value fingerprint; no production implementation is included here. */
 static uint64_t value_fingerprint(const litryn_paragraph_optimizer_view *v)
 {
-    litryn_paragraph_optimizer_paragraph paragraphs[16];
-    if (v->paragraph_count > 16)
-        return 0;
-    for (size_t i = 0; i < v->paragraph_count; ++i)
-    {
-        paragraphs[i] = v->paragraphs[i];
-        paragraphs[i].states = paragraphs[i].edges = paragraphs[i].refusals =
-            paragraphs[i].peak_active_states = 0;
-    }
-    litryn_paragraph_optimizer_view copy = *v;
-    copy.paragraphs = paragraphs;
-    return fingerprint(&copy, &(litryn_paragraph_optimizer_work){0});
+    return fingerprint_fields(v, false, &(litryn_paragraph_optimizer_work){0});
 }
 
 static litryn_result intrinsic(void *user, const litryn_spacing_intrinsic_request *q,
@@ -1086,7 +1075,7 @@ static bool generated_space_certificate(void)
                   &r) == LITRYN_OK &&
               r.result);
         CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-        CHECK(v.paragraphs[0].automatic_hyphens == 1);
+        CHECK(litryn_paragraph_optimizer_paragraph_at(v.result, 0).automatic_hyphens == 1);
         litryn_line_compose_view cv;
         CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);
         bool found = false;

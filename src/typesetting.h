@@ -575,8 +575,10 @@ typedef struct litryn_typesetting_work
 {
     size_t paragraphs, logical_bytes, scalars, graphemes, bidi_runs, script_runs;
     size_t fallback_calls, shape_runs, shaper_calls, glyphs, clusters, peak_paragraph_scalars;
-    size_t kept_paragraphs; /* From `previous`, not shaped (nor counted above). */
-    size_t replayed_runs;   /* Shaper outputs taken from a previous paragraph during shaping. */
+    size_t kept_paragraphs;               /* From `previous`, not shaped (nor counted above). */
+    size_t shaper_bytes;                  /* Run input, including probes and retries. */
+    size_t spliced_runs, replayed_glyphs; /* Certified joins within changed runs only. */
+    size_t replayed_runs; /* Shaper outputs taken from a previous paragraph during shaping. */
     /* With `retain`, paragraphs whose signatures were made; the others' are `previous`'s own,
      * kept by the identity of their chunk and their contexts' records among the stores sharing
      * those records (litryn_typography_identity_shares). */

@@ -204,6 +204,7 @@ typedef struct litryn_text_display_local
     /* The first `edited` of them the edit made; a line of a later one placed from its plan is
      * compared with the line it was if its paragraph kept its lines, at its index moved alike. */
     size_t edited;
+    /* Zero permits deferred signing but supplies no placement proof. */
     litryn_u64 plan_generation;
 } litryn_text_display_local;
 
@@ -246,8 +247,8 @@ typedef struct litryn_text_display_request
     const litryn_stop_table *stops;
     /* Optional, per input paragraph: litryn_paragraph_optimizer_paragraph.identity. A page whose
      * lines all have a nonzero identity has a signature (see the view). */
-    litryn_text_display_plan (*plan_at)(const void *user, size_t paragraph);
-    const void *plan_user;
+    litryn_text_display_plan (*plan_at)(void *user, size_t paragraph);
+    void *plan_user;
     size_t paragraph_identity_count;
     /* Optional, borrowed for the call: the same story's last display, whose pages this one's are
      * matched to by signature. */

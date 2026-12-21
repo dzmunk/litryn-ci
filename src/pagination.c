@@ -304,9 +304,6 @@ struct litryn_publishing_flow_result
      * frame and of the plan: what a later flow compares before it takes from this one. */
     litryn_vector cursors, column_frames;
     placement_inputs inputs;
-    /* A pass after placement moved a line or a column's used extent (align_frames,
-     * place_anchors): the lines are not the placement's. */
-    bool realigned;
     /* The frames of view.publishing, read once: the model is immutable while it is bound. */
     const litryn_publishing_frame *frames;
     size_t frame_count;
@@ -1927,7 +1924,7 @@ static bool takes(const litryn_publishing_flow_result *r, const flow_take *t)
     if (t->changed > now || t->count > now - t->changed || t->changed > b->paragraphs ||
         t->count_was > b->paragraphs - t->changed ||
         b->paragraphs - t->changed - t->count_was != now - t->changed - t->count ||
-        w->cursors.length != b->paragraphs || t->changed >= b->paragraphs || w->realigned ||
+        w->cursors.length != b->paragraphs || t->changed >= b->paragraphs || w->view.realigned ||
         a->g.increment != b->g.increment || a->g.start != b->g.start ||
         a->g.tolerance != b->g.tolerance || a->opens_page != b->opens_page || a->grid != b->grid ||
         a->wraps_ignored != b->wraps_ignored || a->note_gap != b->note_gap ||
@@ -2837,7 +2834,7 @@ static litryn_result place_plan(litryn_publishing_flow_result *r,
     table_row_destroy(&row);
     if (s == LITRYN_OK && walked)
     {
-        r->realigned = true; /* Its lines move once every one is placed. */
+        r->view.realigned = true; /* Its lines move once every one is placed. */
         s = place_anchors(r, blocks, plan, walked, walked + lines);
     }
     if (walked)
@@ -3134,7 +3131,7 @@ static litryn_result align_frames(litryn_publishing_flow_result *r,
             {
                 continue;
             }
-            r->realigned = true; /* Its lines may move from where they were placed. */
+            r->view.realigned = true; /* Its lines may move from where they were placed. */
             const litryn_layout_unit room = column_room(r, k);
             least = least < 0 || room < least ? room : least;
             if (align != LITRYN_PUBLISHING_ALIGN_JUSTIFY || !room)
@@ -3237,7 +3234,7 @@ bool litryn_publishing_flow_equal(const litryn_publishing_flow_result *a,
         x->placed_lines != y->placed_lines || x->first_width_mismatch != y->first_width_mismatch ||
         x->mismatch_column != y->mismatch_column || x->overset != y->overset ||
         x->grown != y->grown || a->cursors.length != b->cursors.length ||
-        a->realigned != b->realigned || a->text_columns != b->text_columns ||
+        a->view.realigned != b->view.realigned || a->text_columns != b->text_columns ||
         a->narrowest != b->narrowest || !same_columns(a, b))
     {
         return false;

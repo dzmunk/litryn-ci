@@ -75,6 +75,10 @@ typedef struct litryn_driver_records
     /* Optional immutable candidate keys. Enumerate from zero to the first false.
      * Equal keys alone cannot prove equality. */
     bool (*key)(void *user, const void *record, size_t i, litryn_u64 *key);
+    /* Optional immutable storage charge. Reserves the last block sum, so
+     * the stage leaves the last count zero. Two equal outputs can have
+     * different storage costs. A missing record costs zero. */
+    size_t (*charge)(void *user, const void *record);
 } litryn_driver_records;
 
 typedef struct litryn_driver_sequence litryn_driver_sequence;
@@ -137,6 +141,10 @@ void litryn_driver_build_destroy(litryn_driver_build *b);
 void litryn_driver_sequence_hold(const litryn_driver_sequence *s);
 void litryn_driver_sequence_drop(const litryn_driver_sequence *s);
 size_t litryn_driver_sequence_count(const litryn_driver_sequence *s);
+/* At a boundary in [0,count], fill the stage's bases and return the storage
+ * charged before it (zero without a charge function). */
+size_t litryn_driver_sequence_bases(const litryn_driver_sequence *s, size_t index,
+                                    size_t bases[LITRYN_DRIVER_SPACES]);
 /* Its counts summed over every chunk: the bases past the last. */
 void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
                                    size_t totals[LITRYN_DRIVER_SPACES]);

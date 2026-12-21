@@ -1676,10 +1676,10 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
                         const litryn_evaluated_snapshot *y, const chunk_range *ys, size_t j,
                         bool held)
 {
-    const chunk_range xa = xs[i];
-    const chunk_range xe = xs[i + 1];
-    const chunk_range ya = ys[j];
-    const chunk_range ye = ys[j + 1];
+    const chunk_range xa = xs[0];
+    const chunk_range xe = xs[1];
+    const chunk_range ya = ys[0];
+    const chunk_range ye = ys[1];
     const litryn_text_paragraph *xp = i < x->paragraph_count ? &x->paragraphs[i] : NULL;
     const litryn_text_paragraph *yp = j < y->paragraph_count ? &y->paragraphs[j] : NULL;
     /* Both views hold the same chunk as these records: the text is its own, the same bytes. */
@@ -1829,8 +1829,8 @@ litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
                 {
                     continue;
                 }
-                const bool equal = chunk_equal(&y, ys, i, &x, xs, j, true);
-                if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
+                const bool equal = chunk_equal(&y, ys + i, i, &x, xs + j, j, true);
+                if (verify && equal != chunk_equal(&y, ys + i, i, &x, xs + j, j, false))
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT; /* A held chunk's shortcut disagrees. */
                     break;
@@ -1848,133 +1848,71 @@ litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
     return s;
 }
 
-litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
-                                              const litryn_evaluated_view *now, size_t *match,
-                                              size_t count, bool verify, size_t *changed)
+/* The next chunk's half-open bounds are the last end and the
+ * paragraph's ends. Each cursor advances once, including across a
+ * replacement or the trailing chunk with no paragraph. */
+static void next_bounds(const litryn_evaluated_snapshot *v, size_t i, chunk_range bounds[2])
+{
+    bounds[0] = bounds[1];
+    bounds[1] = chunk_end(v, i < v->paragraph_count ? &v->paragraphs[i] : NULL, bounds[0]);
+}
+
+litryn_result litryn_snapshot_chunks_update(const litryn_evaluated_view *last,
+                                            const litryn_evaluated_view *now,
+                                            const litryn_evaluated_run *resize, size_t *match,
+                                            size_t count, bool verify, size_t *changed)
 {
     litryn_evaluated_snapshot x;
     litryn_evaluated_snapshot y;
     if (!last || !now || !match || !changed || litryn_evaluated_get(last, &x) != LITRYN_OK ||
-        litryn_evaluated_get(now, &y) != LITRYN_OK || count != y.paragraph_count + 1 ||
-        x.paragraph_count != y.paragraph_count)
+        litryn_evaluated_get(now, &y) != LITRYN_OK || count != y.paragraph_count + 1)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (count > SIZE_MAX / sizeof(chunk_range) - 1)
+    const size_t p = resize ? resize->first : 0;
+    const size_t m = resize ? resize->was_count : 0;
+    const size_t n = resize ? resize->count : 0;
+    if ((resize && resize->was_first != p) || p > x.paragraph_count || p > y.paragraph_count ||
+        m > x.paragraph_count - p || n > y.paragraph_count - p ||
+        x.paragraph_count - m != y.paragraph_count - n)
     {
-        return LITRYN_ERROR_OVERFLOW;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_allocator a = litryn_allocator_system();
-    chunk_range *xs = NULL;
-    chunk_range *ys = NULL;
-    litryn_result s =
-        litryn_allocate(a, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range), (void **)&xs);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_allocate(a, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range),
-                            (void **)&ys);
-    }
+    litryn_evaluated_taken taken = {0};
+    const bool stated = !resize && litryn_evaluated_taken_from(now, last, &taken) && !taken.moved;
     *changed = 0;
-    if (s == LITRYN_OK)
-    {
-        chunk_ranges_of(&x, xs, count);
-        chunk_ranges_of(&y, ys, count);
-        /* A view that took the last one's records but for the chunks its realization made again
-         * states every other chunk the last one's at its bases: each writes as it did, relative
-         * to them. */
-        litryn_evaluated_taken t = {0};
-        const bool taken = litryn_evaluated_taken_from(now, last, &t) && !t.moved;
-        for (size_t i = 0, j = 0; i < count && s == LITRYN_OK; ++i)
-        {
-            const bool again = j < t.made_count && t.made[j] == i;
-            j += again;
-            const bool stated = taken && !again;
-            const bool equal = stated || chunk_equal(&y, ys, i, &x, xs, i, true);
-            if (verify && equal != chunk_equal(&y, ys, i, &x, xs, i, false))
-            {
-                s = LITRYN_ERROR_INVALID_ARGUMENT; /* A held chunk's shortcut disagrees. */
-            }
-            match[i] = equal ? i : SIZE_MAX;
-            *changed += !equal;
-        }
-    }
-    litryn_deallocate(a, ys, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range));
-    litryn_deallocate(a, xs, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range));
-    return s;
-}
-
-litryn_result litryn_snapshot_chunks_range(const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now, size_t *match,
-                                           size_t count, bool verify, size_t *first,
-                                           size_t *was_count, size_t *now_count)
-{
-    litryn_evaluated_snapshot x;
-    litryn_evaluated_snapshot y;
-    if (!last || !now || !match || !first || !was_count || !now_count ||
-        litryn_evaluated_get(last, &x) != LITRYN_OK || litryn_evaluated_get(now, &y) != LITRYN_OK ||
-        count != y.paragraph_count + 1)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t old_count = x.paragraph_count + 1;
-    if (old_count > SIZE_MAX / sizeof(chunk_range) - 1 ||
-        count > SIZE_MAX / sizeof(chunk_range) - 1)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    const litryn_allocator a = litryn_allocator_system();
-    chunk_range *xs = NULL;
-    chunk_range *ys = NULL;
-    litryn_result s = litryn_allocate(a, (old_count + 1) * sizeof(chunk_range),
-                                      _Alignof(chunk_range), (void **)&xs);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_allocate(a, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range),
-                            (void **)&ys);
-    }
-    size_t front = 0;
-    size_t back = 0;
-    const size_t least = count < old_count ? count : old_count;
-    if (s == LITRYN_OK)
-    {
-        chunk_ranges_of(&x, xs, old_count);
-        chunk_ranges_of(&y, ys, count);
-        /* The chunks writing as they did at their own index, then those at theirs from the end,
-         * never the same chunk twice. */
-        for (bool equal = true; s == LITRYN_OK && equal && front < least;)
-        {
-            equal = chunk_equal(&y, ys, front, &x, xs, front, true);
-            if (verify && equal != chunk_equal(&y, ys, front, &x, xs, front, false))
-            {
-                s = LITRYN_ERROR_INVALID_ARGUMENT; /* A held chunk's shortcut disagrees. */
-            }
-            front += equal;
-        }
-        for (bool equal = true; s == LITRYN_OK && equal && front + back < least;)
-        {
-            const size_t i = count - 1 - back;
-            const size_t j = old_count - 1 - back;
-            equal = chunk_equal(&y, ys, i, &x, xs, j, true);
-            if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
-            {
-                s = LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            back += equal;
-        }
-    }
-    litryn_deallocate(a, ys, (count + 1) * sizeof(chunk_range), _Alignof(chunk_range));
-    litryn_deallocate(a, xs, (old_count + 1) * sizeof(chunk_range), _Alignof(chunk_range));
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
+    chunk_range xs[2] = {{0}};
+    chunk_range ys[2] = {{0}};
+    size_t j = 0;
+    size_t made = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        match[i] = i < front ? i : i >= count - back ? i - count + old_count : SIZE_MAX;
+        next_bounds(&y, i, ys);
+        if (i == p)
+        {
+            for (size_t k = 0; k < m; ++k)
+            {
+                next_bounds(&x, j++, xs);
+            }
+        }
+        if (i >= p && i < p + n)
+        {
+            match[i] = SIZE_MAX;
+            ++*changed;
+            continue;
+        }
+        next_bounds(&x, j, xs);
+        const bool again = made < taken.made_count && taken.made[made] == i;
+        made += again;
+        const bool equal = (stated && !again) || chunk_equal(&y, ys, i, &x, xs, j, true);
+        if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        match[i] = equal ? j : SIZE_MAX;
+        *changed += !equal;
+        ++j;
     }
-    *first = front;
-    *was_count = old_count - back - front;
-    *now_count = count - back - front;
     return LITRYN_OK;
 }
 

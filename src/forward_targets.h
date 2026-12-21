@@ -108,6 +108,7 @@ typedef struct litryn_forward_targets
         taken; /* Targets taken from the story's last targets by an edit (litryn_visual_local). */
     /* Targets made; with an edit, each chunk's held targets moved into its place (copied). */
     litryn_stage_count work;
+    size_t shared_object_chunks; /* A held chunk containing a source-relative object. */
 } litryn_forward_targets;
 
 /* How many targets a capture has: they are numbered from zero. */

@@ -609,7 +609,7 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
         const litryn_paragraph_optimizer_paragraph *p =
             (const litryn_paragraph_optimizer_paragraph *)b->result->paragraphs.data +
             b->result->paragraphs.length - 1;
-        if (b->result->paragraphs.length != pi + 1)
+        if (litryn_optimizer_paragraph_count(b->result) != pi + 1)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }

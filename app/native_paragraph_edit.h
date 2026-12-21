@@ -43,7 +43,8 @@ typedef struct litryn_native_paragraph_edit
 /* The story's semantic lists are read by the counts their chunks carry, two compared in
  * `semantics`, never walked. */
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
-                                         const litryn_evaluated_view *now, bool verify,
+                                         const litryn_evaluated_view *now,
+                                         const litryn_evaluated_run *range, bool verify,
                                          litryn_native_paragraph_edit *edit,
                                          litryn_stage_count *semantics);
 

@@ -4,6 +4,7 @@ typedef struct plan_run
 {
     /* first in this build, from in the source, prior plans held before this run. */
     size_t first, from, count, prior;
+    litryn_plan_bases bases;
 } plan_run;
 
 litryn_result litryn_plan_ranges_init(litryn_plan_ranges *r, litryn_allocator allocator)
@@ -20,7 +21,7 @@ void litryn_plan_ranges_destroy(litryn_plan_ranges *r)
 }
 
 static litryn_result take(litryn_plan_ranges *r, const litryn_driver_sequence *source, size_t limit,
-                          size_t first, size_t from, size_t count)
+                          size_t first, size_t from, size_t count, litryn_plan_bases bases)
 {
     const plan_run *runs = r->runs.data;
     const plan_run *last = r->runs.length ? &runs[r->runs.length - 1] : NULL;
@@ -29,7 +30,7 @@ static litryn_result take(litryn_plan_ranges *r, const litryn_driver_sequence *s
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const plan_run run = {first, from, count, r->held};
+    const plan_run run = {first, from, count, r->held, bases};
     litryn_result s = litryn_vector_append(&r->runs, &run, 1);
     if (s == LITRYN_OK)
     {
@@ -44,14 +45,17 @@ static litryn_result take(litryn_plan_ranges *r, const litryn_driver_sequence *s
 }
 
 litryn_result litryn_plan_ranges_take(litryn_plan_ranges *r, const litryn_driver_sequence *source,
-                                      size_t first, size_t from, size_t count)
+                                      size_t first, size_t from, size_t count,
+                                      litryn_plan_bases bases)
 {
-    return take(r, source, source ? litryn_driver_sequence_count(source) : 0, first, from, count);
+    return take(r, source, source ? litryn_driver_sequence_count(source) : 0, first, from, count,
+                bases);
 }
 
 litryn_result litryn_plan_ranges_take_lines(litryn_plan_ranges *r,
                                             const litryn_driver_sequence *source, size_t space,
-                                            size_t first, size_t from, size_t count)
+                                            size_t first, size_t from, size_t count,
+                                            litryn_plan_bases bases)
 {
     if (!source || space >= LITRYN_DRIVER_SPACES)
     {
@@ -59,10 +63,11 @@ litryn_result litryn_plan_ranges_take_lines(litryn_plan_ranges *r,
     }
     size_t totals[LITRYN_DRIVER_SPACES];
     litryn_driver_sequence_totals(source, totals);
-    return take(r, source, totals[space], first, from, count);
+    return take(r, source, totals[space], first, from, count, bases);
 }
 
-bool litryn_plan_ranges_index(const litryn_plan_ranges *r, size_t paragraph, size_t *index)
+const litryn_plan_bases *litryn_plan_ranges_read(const litryn_plan_ranges *r, size_t paragraph,
+                                                 size_t *index)
 {
     const plan_run *runs = r->runs.data;
     size_t lo = 0;
@@ -82,17 +87,22 @@ bool litryn_plan_ranges_index(const litryn_plan_ranges *r, size_t paragraph, siz
     if (!lo)
     {
         *index = paragraph;
-        return false;
+        return NULL;
     }
     const plan_run *run = &runs[lo - 1];
     const size_t offset = paragraph - run->first;
     if (offset < run->count)
     {
         *index = run->from + offset;
-        return true;
+        return &run->bases;
     }
     *index = paragraph - run->prior - run->count;
-    return false;
+    return NULL;
+}
+
+bool litryn_plan_ranges_index(const litryn_plan_ranges *r, size_t paragraph, size_t *index)
+{
+    return litryn_plan_ranges_read(r, paragraph, index) != NULL;
 }
 
 void litryn_plan_ranges_rewind(litryn_plan_ranges *r, size_t first)

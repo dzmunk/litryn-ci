@@ -189,7 +189,9 @@ litryn_result litryn_layout_paragraph_diagnostics(const litryn_text_layout_reque
     r->tolerance_paragraphs = totals->beyond_tolerance;
     for (size_t i = 0; i < r->tolerance_paragraphs && i < LITRYN_COMPOSITION_DIAGNOSTIC_LINES; ++i)
     {
-        const litryn_paragraph_optimizer_paragraph *p = &view->paragraphs[totals->first_beyond[i]];
+        const litryn_paragraph_optimizer_paragraph read_p =
+            litryn_paragraph_optimizer_paragraph_at(view->result, totals->first_beyond[i]);
+        const litryn_paragraph_optimizer_paragraph *p = &read_p;
         for (size_t k = p->first_line;
              k < p->first_line + p->line_count && k < view->line_count &&
              r->tolerance_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;

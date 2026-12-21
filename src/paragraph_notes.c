@@ -37,13 +37,13 @@ static bool active(const builder *b)
 
 static litryn_layout_unit note_height(const builder *b, size_t line)
 {
-    return ((const litryn_layout_unit *)b->note_heights.data)[line];
+    return ((const litryn_layout_unit *)b->notes->heights.data)[line];
 }
 
 /* Note k's first line among the bodies' lines; k == note_count is their end. */
 static size_t note_first(const builder *b, size_t k)
 {
-    return ((const size_t *)b->note_first.data)[k];
+    return ((const size_t *)b->notes->first.data)[k];
 }
 
 static size_t note_lines(const builder *b)
@@ -60,7 +60,7 @@ static bool span_band(const builder *b, size_t region)
 
 static bool note_joined(const builder *b, size_t line)
 {
-    return ((const unsigned char *)b->note_joins.data)[line] != 0;
+    return ((const unsigned char *)b->notes->joins.data)[line] != 0;
 }
 
 /* The end of the lines placed together from `line`: a hanging marker, of no height, goes with the
@@ -172,10 +172,6 @@ litryn_result litryn_optimizer_notes_begin(builder *b)
         }
     }
     b->notes_from = from;
-    TRY(litryn_vector_init(&b->note_heights, b->result->allocator, sizeof(litryn_layout_unit),
-                           _Alignof(litryn_layout_unit)));
-    TRY(litryn_vector_init(&b->note_first, b->result->allocator, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&b->note_joins, b->result->allocator, 1, 1));
     TRY(litryn_vector_init(&b->result->note_positions, b->result->allocator,
                            sizeof(litryn_paragraph_flow_line),
                            _Alignof(litryn_paragraph_flow_line)));
@@ -189,9 +185,9 @@ litryn_result litryn_optimizer_notes_heights(builder *b)
     const litryn_paragraph_flow *f = flow_of(b);
     const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    litryn_vector_clear(&b->note_heights);
-    litryn_vector_clear(&b->note_first);
-    litryn_vector_clear(&b->note_joins);
+    litryn_vector_clear(&b->notes->heights);
+    litryn_vector_clear(&b->notes->first);
+    litryn_vector_clear(&b->notes->joins);
     unsigned note = 0;
     for (size_t i = 0; i < b->result->paragraphs.length; ++i)
     {
@@ -203,8 +199,8 @@ litryn_result litryn_optimizer_notes_heights(builder *b)
         if (f->note_bodies[pi] != note)
         {
             note = f->note_bodies[pi];
-            const size_t first = b->note_heights.length;
-            TRY(litryn_vector_append(&b->note_first, &first, 1));
+            const size_t first = b->notes->heights.length;
+            TRY(litryn_vector_append(&b->notes->first, &first, 1));
         }
         size_t joined;
         litryn_layout_unit missing;
@@ -229,13 +225,13 @@ litryn_result litryn_optimizer_notes_heights(builder *b)
                 height += missing;
             }
             const unsigned char joins = n + 1 < (lanes ? ps[i].line_count : joined);
-            TRY(litryn_vector_append(&b->note_heights, &height, 1));
-            TRY(litryn_vector_append(&b->note_joins, &joins, 1));
+            TRY(litryn_vector_append(&b->notes->heights, &height, 1));
+            TRY(litryn_vector_append(&b->notes->joins, &joins, 1));
         }
     }
-    const size_t end = b->note_heights.length;
-    TRY(litryn_vector_append(&b->note_first, &end, 1));
-    if (b->note_first.length != f->note_count + 1)
+    const size_t end = b->notes->heights.length;
+    TRY(litryn_vector_append(&b->notes->first, &end, 1));
+    if (b->notes->first.length != f->note_count + 1)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -367,7 +363,7 @@ void litryn_optimizer_note_place(builder *b, cursor *c, size_t first, size_t las
 litryn_layout_unit litryn_optimizer_note_bound(const builder *b, const cursor *c, size_t end)
 {
     const litryn_paragraph_flow *f = flow_of(b);
-    if (!active(b) || b->note_first.length != f->note_count + 1)
+    if (!active(b) || !b->notes || b->notes->first.length != f->note_count + 1)
     {
         return 0;
     }
@@ -476,7 +472,7 @@ litryn_result litryn_optimizer_notes_band_height(builder *b, size_t first, size_
                                                  litryn_layout_unit *height)
 {
     const litryn_paragraph_flow *f = flow_of(b);
-    if (!active(b) || b->note_first.length != f->note_count + 1)
+    if (!active(b) || !b->notes || b->notes->first.length != f->note_count + 1)
     {
         return LITRYN_OK;
     }
@@ -536,15 +532,14 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         return LITRYN_OK;
     }
     const litryn_paragraph_flow *f = flow_of(b);
-    const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
     litryn_vector *positions = &b->result->note_positions;
     positions->length = 0;
     litryn_paragraph_line_reader reader = {.result = b->result, .paragraph = b->notes_from};
-    if (b->result->paragraphs.length != b->breaks.paragraph_count)
+    if (litryn_optimizer_paragraph_count(b->result) != b->breaks.paragraph_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t text_lines = ps[b->notes_from].first_line;
+    const size_t text_lines = litryn_paragraph_selection_read(&reader, b->notes_from)->first_line;
     const size_t total = note_lines(b);
     if (b->result->line_count - text_lines != total)
     {
@@ -552,21 +547,21 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
     }
     TRY(litryn_vector_reserve(positions, total));
     litryn_paragraph_flow_line *places = positions->data;
-    for (size_t i = b->notes_from, j = 0; i < b->result->paragraphs.length; ++i)
+    for (size_t i = b->notes_from, j = 0; i < litryn_optimizer_paragraph_count(b->result); ++i)
     {
+        const litryn_paragraph_selection *p = litryn_paragraph_selection_read(&reader, i);
         size_t joined;
         litryn_layout_unit missing;
-        TRY(cap_lines(f, ps[i].input_paragraph, ps[i].line_count, &joined, &missing));
+        TRY(cap_lines(f, p->input_paragraph, p->line_count, &joined, &missing));
         unsigned lanes;
         litryn_layout_unit band;
-        TRY(lanes_band(b, ps[i].input_paragraph, ps[i].first_line, ps[i].line_count, &lanes,
-                       &band));
-        for (size_t n = 0; n < ps[i].line_count; ++n, ++j)
+        TRY(lanes_band(b, p->input_paragraph, p->first_line, p->line_count, &lanes, &band));
+        for (size_t n = 0; n < p->line_count; ++n, ++j)
         {
             litryn_paragraph_flow_line *line = &places[j];
             *line = litryn_paragraph_position_read(&reader, text_lines + j).flow;
             line->area = 0;
-            const bool last = n + 1 == ps[i].line_count;
+            const bool last = n + 1 == p->line_count;
             const litryn_layout_unit height = lanes  ? (last ? band : 0)
                                               : last ? line->above + line->below + missing
                                                      : line->above + line->below;
@@ -671,11 +666,13 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         {
             litryn_paragraph_flow_line *line = &places[j];
             while (status == LITRYN_OK && text_lines + j == paragraph_end &&
-                   paragraph < b->result->paragraphs.length)
+                   paragraph < litryn_optimizer_paragraph_count(b->result))
             {
-                status = lanes_band(b, ps[paragraph].input_paragraph, ps[paragraph].first_line,
-                                    ps[paragraph].line_count, &lanes, &band);
-                paragraph_end = ps[paragraph].first_line + ps[paragraph].line_count;
+                const litryn_paragraph_selection *p =
+                    litryn_paragraph_selection_read(&reader, paragraph);
+                status =
+                    lanes_band(b, p->input_paragraph, p->first_line, p->line_count, &lanes, &band);
+                paragraph_end = p->first_line + p->line_count;
                 ++paragraph;
                 lane = 0;
                 lane_used = 0;

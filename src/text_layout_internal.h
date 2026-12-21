@@ -56,8 +56,8 @@ litryn_result litryn_layout_display_signer(
     litryn_allocator a, const litryn_text_layout_request *q,
     const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
     const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
-    bool has_notes, litryn_u64 plan_was, litryn_paragraph_reuse_splice across,
-    litryn_text_display_local *local, litryn_text_display_request *dq,
+    litryn_u64 plan_was, litryn_paragraph_reuse_splice across, litryn_text_display_local *local,
+    litryn_paragraph_line_reader *reader, litryn_text_display_request *dq,
     litryn_text_display_signer **signer);
 litryn_result litryn_layout_paragraph_diagnostics(const litryn_text_layout_request *q,
                                                   const litryn_text_itemization_view *items,

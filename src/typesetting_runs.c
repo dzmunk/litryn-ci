@@ -151,10 +151,17 @@ litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *view
 /* Match by relative byte range in order. The caller also checks the key
  * against the same string pool and excludes transformed requests. */
 litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
-                                                     const litryn_typesetting_shape_request *q)
+                                                     const litryn_typesetting_shape_request *q,
+                                                     bool *partial)
 {
-    if (!c->view ||
-        (q->logical_start < c->end && q->logical_start + q->logical_length > c->changed))
+    *partial = false;
+    if (!c->view)
+    {
+        return (litryn_typesetting_run_view){0};
+    }
+    const size_t end = q->logical_start + q->logical_length;
+    *partial = q->logical_start < c->end && end > c->changed;
+    if (*partial && (q->logical_start > c->changed || end < c->end))
     {
         return (litryn_typesetting_run_view){0};
     }
@@ -168,6 +175,14 @@ litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
     const size_t offset = q->logical_start - c->start;
     const size_t start =
         q->logical_start < c->end ? offset : c->was.logical_length - (c->length - offset);
+    /* Both ends must align in the old text. A changed interval that
+     * crosses a run boundary provides no single old run to splice. */
+    const size_t suffix = c->start + c->length - end;
+    if (*partial && (start > c->was.logical_length || suffix > c->was.logical_length - start))
+    {
+        return (litryn_typesetting_run_view){0};
+    }
+    const size_t length = *partial ? c->was.logical_length - start - suffix : q->logical_length;
     const size_t stop = c->was.first_run + c->was.run_count;
     while (c->next < stop)
     {
@@ -179,7 +194,7 @@ litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
             break;
         }
         ++c->next;
-        if (at == start && q->logical_length == r->record->logical_length &&
+        if (at == start && length == r->record->logical_length &&
             r->context_start == c->was.logical_start &&
             r->record->context_length == c->was.logical_length &&
             q->face.value == r->record->face.value && q->level == r->record->level &&
@@ -187,46 +202,10 @@ litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
             !r->record->joins_next &&
             (c->next == c->was.first_run + 1 ||
              !litryn_typesetting_run_at(c->view, c->next - 2).record->joins_next) &&
-            q->beginning == (at == 0) &&
-            q->ending == (at + q->logical_length == c->was.logical_length))
+            q->beginning == (at == 0) && q->ending == (at + length == c->was.logical_length))
         {
             return *r;
         }
     }
     return (litryn_typesetting_run_view){0};
-}
-
-/* Restore the shaper's output in glyph order, including RTL, then publish
- * it through the ordinary cluster builder with the new run's coordinates. */
-litryn_result litryn_shape_replay(const litryn_typesetting_view *view,
-                                  const litryn_typesetting_run_view *run, litryn_shape_output *out)
-{
-    litryn_result status = litryn_vector_reserve(&out->wire, run->record->glyph_count);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    litryn_typesetting_reader glyphs = litryn_typesetting_read(view, LITRYN_TYPESETTING_GLYPHS);
-    litryn_typesetting_reader clusters = litryn_typesetting_read(view, LITRYN_TYPESETTING_CLUSTERS);
-    litryn_typesetting_shaper_glyph *wire = out->wire.data;
-    for (size_t i = 0; i < run->record->glyph_count; ++i)
-    {
-        const size_t j = run->first_glyph + i;
-        const litryn_typesetting_glyph g =
-            litryn_typesetting_glyph_in(litryn_typesetting_reader_piece(&glyphs, j), j);
-        const litryn_typesetting_cluster c = litryn_typesetting_cluster_in(
-            litryn_typesetting_reader_piece(&clusters, g.cluster), g.cluster);
-        wire[i] =
-            (litryn_typesetting_shaper_glyph){.glyph = g.glyph,
-                                              .x_advance = g.x_advance,
-                                              .y_advance = g.y_advance,
-                                              .x_offset = g.x_offset,
-                                              .y_offset = g.y_offset,
-                                              .cluster_start = c.logical_start - run->logical_start,
-                                              .flags = g.flags};
-    }
-    out->wire.length = run->record->glyph_count;
-    out->units_per_em = run->record->units_per_em;
-    out->capabilities = run->record->capabilities;
-    return LITRYN_OK;
 }

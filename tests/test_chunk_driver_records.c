@@ -44,9 +44,16 @@ static bool record_key(void *user, const void *at, size_t i, litryn_u64 *key)
     return i < 2;
 }
 
+static size_t record_charge(void *user, const void *at)
+{
+    (void)user;
+    return (size_t)((const record *)at)->content;
+}
+
 static const litryn_driver_records held_records = {.hold = record_hold,
                                                    .drop = record_drop,
-                                                   .key = record_key};
+                                                   .key = record_key,
+                                                   .charge = record_charge};
 
 typedef struct item
 {
@@ -231,10 +238,26 @@ static bool matches(void *user, size_t i, const void *at)
 static void runs_check(const runs_model *m, const litryn_driver_sequence *now)
 {
     CHECK(litryn_driver_sequence_count(now) == m->count);
+    size_t bases[LITRYN_DRIVER_SPACES];
+    size_t cost = 0;
+    const size_t slot = LITRYN_DRIVER_SPACES - 1;
+    litryn_driver_sequence_totals(now, bases);
+    CHECK(!bases[slot] && bases[0] == m->count);
+    CHECK(litryn_driver_sequence_find(now, slot, 0) == m->count);
+    for (size_t i = 0; i <= m->count; ++i)
+    {
+        CHECK(litryn_driver_sequence_bases(now, i, bases) == cost);
+        CHECK(!bases[slot] && bases[0] == i);
+        if (i < m->count)
+        {
+            cost += (size_t)m->items[i].content;
+        }
+    }
     for (size_t i = 0; i < m->count; ++i)
     {
         litryn_driver_chunk c;
         CHECK(litryn_driver_sequence_chunk(now, i, &c) == LITRYN_OK);
+        CHECK(!c.count[slot] && !c.base[slot]);
         search q = {.at = i, .content = m->items[i].content};
         CHECK(litryn_driver_sequence_lookup(now, q.content % 5, SIZE_MAX, matches, &q) == i);
         size_t expected = 0;
@@ -260,6 +283,31 @@ static void runs_check(const runs_model *m, const litryn_driver_sequence *now)
     }
 }
 
+static void storage_charges_preserve_the_stage_counts(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_driver_build b;
+    litryn_driver_sequence *s = NULL;
+    size_t counts[LITRYN_DRIVER_SPACES] = {0};
+    counts[LITRYN_DRIVER_SPACES - 1] = 1;
+    CHECK(litryn_driver_build_init_records(&b, a, 0, NULL, &held_records, NULL) == LITRYN_OK);
+    CHECK(litryn_driver_build_chunk(&b, 1, counts, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_driver_build_destroy(&b);
+    CHECK(litryn_driver_build_init(&b, a, 0, NULL) == LITRYN_OK);
+    CHECK(litryn_driver_build_chunk(&b, 1, counts, NULL) == LITRYN_OK);
+    CHECK(litryn_driver_build_commit(&b, &s) == LITRYN_OK);
+    CHECK(!litryn_driver_sequence_bases(s, 1, counts) && counts[LITRYN_DRIVER_SPACES - 1] == 1);
+    litryn_driver_sequence_drop(s);
+    runs_model m;
+    runs_init(&m, a);
+    m.items[1].content = SIZE_MAX;
+    s = NULL;
+    litryn_record_ids ids = {0};
+    CHECK(runs_full(&m, a, &ids, &s) == LITRYN_ERROR_OVERFLOW && !s);
+    CHECK(!state.live_count);
+}
+
 static void a_cursor_reads_records_alone_in_order(void)
 {
     test_allocator_state store_state = {0};
@@ -277,6 +325,7 @@ static void a_cursor_reads_records_alone_in_order(void)
         litryn_u64 id = 0;
         CHECK(c.index == i && litryn_driver_cursor_record(&c) == record_at(s, i, &id));
         litryn_driver_cursor_next(&c);
+        CHECK(!c.base[LITRYN_DRIVER_SPACES - 1]);
     }
     CHECK(c.index == ITEMS && !litryn_driver_cursor_record(&c));
     litryn_driver_cursor_next(&c); /* Past the last it stays. */
@@ -332,6 +381,7 @@ static void a_cursor_reads_records_in_batches_across_views(void)
                 CHECK(got[k] == record_at(now, i + k, &id) && got[k]);
             }
             i += n;
+            CHECK(!c.base[LITRYN_DRIVER_SPACES - 1]);
             /* The cursor keeps its chunk's bases, as stepping one at a time would. */
             litryn_driver_chunk at;
             litryn_driver_chunk want_chunk;
@@ -1177,6 +1227,7 @@ int main(void)
 {
     common_rows_are_the_intersection_of_both_passes();
     a_chunk_given_its_id_keeps_it();
+    storage_charges_preserve_the_stage_counts();
     a_cursor_reads_records_alone_in_order();
     a_cursor_reads_records_in_batches_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();

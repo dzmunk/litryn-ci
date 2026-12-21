@@ -63,27 +63,30 @@ static bool checked_run(const litryn_optimizer_builder *b, bool local, size_t li
         *end = line_count;
         return (*at)++ == 0;
     }
-    const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
     const size_t first = b->request->local_paragraph;
     const size_t last = first + b->splice_paragraphs[0];
     size_t i = *at > first ? *at : first;
-    while (i < last && i < b->result->paragraphs.length &&
-           ps[i].mode == LITRYN_PARAGRAPH_REUSED_PLAN)
+    while (i < last && i < litryn_optimizer_paragraph_count(b->result) &&
+           litryn_paragraph_optimizer_paragraph_at(b->result, i).mode ==
+               LITRYN_PARAGRAPH_REUSED_PLAN)
     {
         ++i;
     }
-    if (i >= last || i >= b->result->paragraphs.length)
+    if (i >= last || i >= litryn_optimizer_paragraph_count(b->result))
     {
         *at = last;
         return false;
     }
-    *from = ps[i].first_line;
-    while (i < last && i < b->result->paragraphs.length &&
-           ps[i].mode != LITRYN_PARAGRAPH_REUSED_PLAN)
+    *from = litryn_paragraph_optimizer_paragraph_at(b->result, i).first_line;
+    while (i < last && i < litryn_optimizer_paragraph_count(b->result) &&
+           litryn_paragraph_optimizer_paragraph_at(b->result, i).mode !=
+               LITRYN_PARAGRAPH_REUSED_PLAN)
     {
         ++i;
     }
-    *end = i < b->result->paragraphs.length ? ps[i].first_line : line_count;
+    *end = i < litryn_optimizer_paragraph_count(b->result)
+               ? litryn_paragraph_optimizer_paragraph_at(b->result, i).first_line
+               : line_count;
     *at = i;
     return *end <= line_count && *from <= *end;
 }
@@ -118,11 +121,15 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
     litryn_line_plan read = plan;
     if (compose.reuse && earlier.plan_to)
     {
-        const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
-        const size_t n = b->result->paragraphs.length;
+        const size_t n = litryn_optimizer_paragraph_count(b->result);
         const size_t first =
-            earlier.plan_from < n ? ps[earlier.plan_from].first_line : plan.line_count;
-        const size_t past = earlier.plan_to < n ? ps[earlier.plan_to].first_line : plan.line_count;
+            earlier.plan_from < n
+                ? litryn_paragraph_optimizer_paragraph_at(b->result, earlier.plan_from).first_line
+                : plan.line_count;
+        const size_t past =
+            earlier.plan_to < n
+                ? litryn_paragraph_optimizer_paragraph_at(b->result, earlier.plan_to).first_line
+                : plan.line_count;
         if (first > past || past > plan.line_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;

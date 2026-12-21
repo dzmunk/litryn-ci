@@ -1,3 +1,5 @@
+#include "edit_fixture.h"
+
 /* Selected line lifetimes, atomic placement and reuse across region changes. */
 /* A change of measure on the second line refuses the entire trial. A retry in
  * the same reserved space must publish both lines without another allocation. */
@@ -74,7 +76,8 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
 /* Replacing the middle paragraph changes the last one's byte and opportunity
  * bases. Read both retained sides after their store is gone, including a walk
  * from the last line back to the first. */
-static bool held_selections(void)
+static bool selected_range(const char *before, const char *after, size_t prior, size_t now,
+                           bool overflow)
 {
     backend b = {0};
     language l = {0};
@@ -85,8 +88,8 @@ static bool held_selections(void)
     const unsigned char identity[] = {1};
     setup a = {0};
     setup z = {0};
-    CHECK(create(&a.f, "aa bb cc\n\nx\n\ndd ee ff", 0) && resolve(&a.f, &a.typography));
-    CHECK(finish_shaping(&a, &b, LITRYN_TYPESETTING_AUTO, true, NULL));
+    CHECK(create(&a.f, before, 0) && resolve(&a.f, &a.typography));
+    CHECK(finish_shaping(&a, &b, LITRYN_TYPESETTING_AUTO, (litryn_edit_source){.stamp = 1}, NULL));
     litryn_hyphenation_result *h = NULL;
     CHECK(hyphenate(&a, &l, &h));
     litryn_paragraph_optimizer_request q = request(&a, h, &b, &p, 55);
@@ -102,8 +105,11 @@ static bool held_selections(void)
     litryn_hyphenation_destroy(h);
     litryn_linebreak_destroy(a.breaks.result);
     a.breaks.result = NULL;
-    CHECK(create(&z.f, "aa bb cc\n\nx y z a b c\n\ndd ee ff", 0) && resolve(&z.f, &z.typography));
-    CHECK(finish_shaping(&z, &b, LITRYN_TYPESETTING_AUTO, true, a.shaped.result));
+    CHECK(create(&z.f, after, 0) && resolve(&z.f, &z.typography));
+    const litryn_edit_range changed = {1, 1 + prior, now};
+    const litryn_edit_source edit = {
+        .stamp = 2, .from = 1, .ranges = &changed, .count = 1, .change = fixture_change};
+    CHECK(finish_shaping(&z, &b, LITRYN_TYPESETTING_AUTO, edit, a.shaped.result));
     a.shaped.result = NULL;
     CHECK(z.shaped.work.kept_paragraphs == 2 && hyphenate(&z, &l, &h));
     q = request(&z, h, &b, &p, 55);
@@ -115,7 +121,9 @@ static bool held_selections(void)
     q.reuse_identity_length = sizeof(identity);
     q.shaped = &z.shaped;
     q.local_edit = true;
-    q.local_paragraph = q.local_count = q.local_was = 1;
+    q.local_paragraph = 1;
+    q.local_count = now;
+    q.local_was = prior;
     q.reuse_verify = true;
     litryn_paragraph_optimizer_report warm;
     CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, NULL,
@@ -126,9 +134,33 @@ static bool held_selections(void)
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(warm.result, &v) == LITRYN_OK &&
           v.line_count == expected.line_count);
-    CHECK(v.paragraph_count == 3 && v.paragraphs[0].plan && !v.paragraphs[1].plan &&
-          v.paragraphs[2].plan);
-    CHECK(warm.result->lines.length == v.paragraphs[1].line_count);
+    CHECK(v.paragraph_count == now + 2 && v.paragraph_count == expected.paragraph_count);
+    CHECK(warm.result->held_paragraphs.held == 2 && warm.result->paragraphs.length == now);
+    CHECK(totals_match(&v) && v.totals->overflow == expected.totals->overflow);
+    if (overflow)
+        CHECK(v.totals->overflow && v.totals->beyond_tolerance >= 2);
+    size_t fresh = 0;
+    litryn_paragraph_line_reader positions = {.result = v.result};
+    for (size_t i = 0; i < v.paragraph_count; ++i)
+    {
+        const litryn_paragraph_optimizer_paragraph got =
+            litryn_paragraph_optimizer_paragraph_at(v.result, i);
+        const litryn_paragraph_optimizer_paragraph ref =
+            litryn_paragraph_optimizer_paragraph_at(expected.result, i);
+        const litryn_paragraph_selection *at = litryn_paragraph_selection_read(&positions, i);
+        CHECK(!!got.plan == (i == 0 || i == now + 1) && at->plan == got.plan &&
+              at->first_line == got.first_line && at->input_paragraph == got.input_paragraph &&
+              at->line_count == got.line_count && at->identity == got.identity &&
+              at->floor_cause == got.floor_cause && at->floor_reason == got.floor_reason &&
+              at->start_region_floor == got.start_region_floor);
+        CHECK(got.input_paragraph == i && got.first_line == ref.first_line &&
+              got.line_count == ref.line_count && got.overflow == ref.overflow &&
+              got.beyond_tolerance == ref.beyond_tolerance &&
+              got.floor_reason == ref.floor_reason && got.floor_cause == ref.floor_cause);
+        if (!got.plan)
+            fresh += got.line_count;
+    }
+    CHECK(warm.result->lines.length == fresh);
     CHECK(warm.held_selection_lines == v.line_count - warm.result->lines.length);
     CHECK(value_fingerprint(&v) == value_fingerprint(&expected));
     litryn_paragraph_line_reader reader = {.result = v.result};
@@ -152,6 +184,17 @@ static bool held_selections(void)
     cleanup(&z);
     cleanup(&a);
     CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+static bool held_selections(void)
+{
+    CHECK(selected_range("aa bb cc\n\nx\n\ndd ee ff", "aa bb cc\n\nx y z a b c\n\ndd ee ff", 1, 1,
+                         false));
+    const char *one = "aaaaaaaaaaaa\n\nx\n\nbbbbbbbbbbbb";
+    const char *two = "aaaaaaaaaaaa\n\nx y z\n\nu v w\n\nbbbbbbbbbbbb";
+    CHECK(selected_range(one, two, 1, 2, true));
+    CHECK(selected_range(two, one, 2, 1, true));
     puts("PASS held selections read current breaks and positions beyond the store's lifetime");
     return true;
 }
@@ -229,7 +272,9 @@ static bool region_reuse(void)
             if (warm)
                 CHECK(r.reuse_hits == 3 && !r.work.edges);
             else if (scenario && scenario < 5)
-                CHECK(r.reuse_hits == 1 && v.paragraphs[2].mode == LITRYN_PARAGRAPH_REUSED_PLAN);
+                CHECK(r.reuse_hits == 1 &&
+                      litryn_paragraph_optimizer_paragraph_at(v.result, 2).mode ==
+                          LITRYN_PARAGRAPH_REUSED_PLAN);
             else
                 CHECK(!r.reuse_hits);
             litryn_paragraph_optimizer_destroy(r.result);

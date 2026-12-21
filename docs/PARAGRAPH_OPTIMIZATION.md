@@ -645,8 +645,12 @@ result releases every acquired reference. A reader uses the raw rows up to the e
 the piece, searching by stream position when it crosses a boundary or seeks elsewhere.
 
 The optimizer result and the plan store use the same range index. The store
-indexes paragraphs and the result indexes lines. Each holds its source sequence once.
-A retained paragraph borrows its plan from that sequence and supplies current bases
+indexes paragraphs and the result indexes both paragraphs and lines. Each index
+holds its source sequence once. A range records the two bases in the other coordinate.
+Prefix differences give its line, automatic hyphen and tolerance counts and the
+storage charge for the held keys. Flags find the first tolerance diagnostics and
+every overflowing plan for the wide sum including carries. A retained paragraph
+borrows its plan from that sequence and supplies current bases
 for bytes, break opportunities and automatic candidates. Fresh selections, expansion
 and tracking scores occupy dense arrays. A rewind truncates all three arrays and
 the ranges together. The preceding line of a keep group can fall in a retained range,

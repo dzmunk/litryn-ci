@@ -492,12 +492,13 @@ static bool capacity_join_bound(void)
     CHECK(capacity_join_case("aaaaaaa b cccc", 60, 0, 40, &v, &r));
     CHECK(v.line_count == 2 &&
           litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 10 &&
-          !v.paragraphs[0].overflow);
+          !litryn_paragraph_optimizer_paragraph_at(v.result, 0).overflow);
     litryn_paragraph_optimizer_destroy(r.result);
     CHECK(capacity_join_case("a a a a a bbbbbbbbbb cc", 60, 15, 1, &v, &r));
     CHECK(v.line_count == 3 &&
           litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 6 &&
-          v.paragraphs[0].pass == 1 && capacity_join_unreached);
+          litryn_paragraph_optimizer_paragraph_at(v.result, 0).pass == 1 &&
+          capacity_join_unreached);
     litryn_paragraph_optimizer_destroy(r.result);
     return true;
 }

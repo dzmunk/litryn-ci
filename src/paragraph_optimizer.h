@@ -1,5 +1,6 @@
 #ifndef LITRYN_PARAGRAPH_OPTIMIZER_H
 #define LITRYN_PARAGRAPH_OPTIMIZER_H
+#include "chunk_driver.h"
 #include "composition_diagnostics.h"
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
@@ -1273,10 +1274,8 @@ typedef enum litryn_paragraph_keep_reason
 
 typedef struct litryn_paragraph_optimizer_paragraph
 {
-    /* When selected lines come from a held range, the range owns this plan.
-     * These are the current paragraph's bases in its story. */
+    /* The result's range owns this plan for held selections. */
     const struct litryn_optimizer_plan *plan;
-    size_t logical_start, first_opportunity, first_candidate;
     size_t input_paragraph, first_line, line_count;
     size_t start_region_floor; /* Resolved keep floor before before-spacing. */
     /* Why the group's floor rose, as the composer found it; only on the group's first
@@ -1396,7 +1395,6 @@ typedef struct litryn_paragraph_optimizer_view
 {
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
-    const litryn_paragraph_optimizer_paragraph *paragraphs;
     size_t paragraph_count;
     const litryn_paragraph_totals *totals;
     size_t line_count;
@@ -1419,13 +1417,35 @@ typedef struct litryn_paragraph_optimizer_view
     size_t area_count;
 } litryn_paragraph_optimizer_view;
 
+/* Selected paragraph in result order, including empty selections. */
+litryn_paragraph_optimizer_paragraph
+litryn_paragraph_optimizer_paragraph_at(const litryn_paragraph_optimizer_result *r, size_t index);
+
+/* Layout readers need placement and identity, without the optimizer's
+ * scores, diagnostics or search statistics. */
+typedef struct litryn_paragraph_selection
+{
+    const struct litryn_optimizer_plan *plan;
+    size_t input_paragraph, first_line, line_count;
+    size_t start_region_floor, floor_cause;
+    litryn_paragraph_keep_reason floor_reason;
+    litryn_u64 identity;
+} litryn_paragraph_selection;
+
 /* Placement and consumed bytes of a selected line. A monotone walk
  * through a result advances within its paragraphs. Start at paragraph zero. */
 typedef struct litryn_paragraph_line_reader
 {
     const litryn_paragraph_optimizer_result *result;
     size_t paragraph;
+    bool current;
+    litryn_paragraph_selection selection;
+    litryn_driver_reader plans;
+    litryn_linebreak_reader breaks;
 } litryn_paragraph_line_reader;
+
+const litryn_paragraph_selection *litryn_paragraph_selection_read(litryn_paragraph_line_reader *,
+                                                                  size_t paragraph);
 
 typedef struct litryn_paragraph_line_position
 {

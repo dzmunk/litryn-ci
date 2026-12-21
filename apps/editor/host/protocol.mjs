@@ -465,7 +465,10 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         throw Error('Invalid reveal page');
     for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
-    if (fields[FIELD.repeated] > 15n || (fields[FIELD.repeated] && !fields[FIELD.committed]))
+    if (
+        fields[FIELD.repeated] > BigInt(LIMIT.repeats) ||
+        (fields[FIELD.repeated] && !fields[FIELD.committed])
+    )
         throw Error('Invalid visual repeat count');
     for (let i = FIELD.search_reserved_2; i <= FIELD.search_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid optimizer usage');

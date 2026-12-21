@@ -1133,7 +1133,9 @@ static litryn_result aligned_frames(const litryn_text_layout_frames *input,
              ++k)
         {
             /* A paragraph with a line in the column that is an object at a column's bottom. */
-            const litryn_paragraph_optimizer_paragraph *p = &selected->paragraphs[k];
+            const litryn_paragraph_optimizer_paragraph read_p =
+                litryn_paragraph_optimizer_paragraph_at(selected->result, k);
+            const litryn_paragraph_optimizer_paragraph *p = &read_p;
             refused = p->line_count && p->first_line < column->first_line + column->line_count &&
                       column->first_line < p->first_line + p->line_count &&
                       litryn_paragraph_flow_anchor(flow, p->input_paragraph) == 2;
@@ -1157,7 +1159,8 @@ static litryn_result aligned_frames(const litryn_text_layout_frames *input,
             while (high - low > 1)
             {
                 const size_t middle = low + (high - low) / 2;
-                if (selected->paragraphs[middle].first_line <= i)
+                if (litryn_paragraph_optimizer_paragraph_at(selected->result, middle).first_line <=
+                    i)
                 {
                     low = middle;
                 }
@@ -1166,15 +1169,17 @@ static litryn_result aligned_frames(const litryn_text_layout_frames *input,
                     high = middle;
                 }
             }
-            const size_t paragraph = low;
-            if (paragraph >= selected->paragraph_count ||
-                i < selected->paragraphs[paragraph].first_line ||
-                i - selected->paragraphs[paragraph].first_line >=
-                    selected->paragraphs[paragraph].line_count)
+            if (low >= selected->paragraph_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const size_t pi = selected->paragraphs[paragraph].input_paragraph;
+            const litryn_paragraph_optimizer_paragraph selection =
+                litryn_paragraph_optimizer_paragraph_at(selected->result, low);
+            if (i < selection.first_line || i - selection.first_line >= selection.line_count)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const size_t pi = selection.input_paragraph;
             refused =
                 (flow->grid_increment && litryn_paragraph_flow_grid(flow, pi)) ||
                 litryn_paragraph_flow_anchor(flow, pi) ||
@@ -1279,6 +1284,7 @@ struct litryn_text_layout_continuation
     frame_composition frames;
     standing_request standing;
     litryn_paragraph_optimizer_result *optimized;
+    litryn_paragraph_line_reader plan_reader;
 #endif
     /* The stand-ins and placements the layout appended to its request's. */
     litryn_vector stand_ins, placed;
@@ -1857,6 +1863,7 @@ count_stages(litryn_text_layout_report *r, const litryn_typesetting_report *shap
     litryn_stage_count *c = r->work.stage;
     litryn_stage_count_add(&c[LITRYN_STAGE_SHAPING], &shape->work.counted);
     c[LITRYN_STAGE_SHAPING].made += shape->work.paragraphs;
+    r->work.shaper_bytes = litryn_stage_sum(r->work.shaper_bytes, shape->work.shaper_bytes);
     c[LITRYN_STAGE_LINE_BREAKS].made += breaks->work.paragraphs;
     c[LITRYN_STAGE_LINE_BREAKS].copied +=
         breaks->work.copied_paragraphs + breaks->work.shared_ranges;
@@ -2213,6 +2220,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
      * when the composition took the edit as one paragraph's (litryn_text_display_local). */
     const litryn_u64 plan_was = litryn_paragraph_reuse_generation(q->reuse);
     litryn_text_display_local display_local = {0};
+    litryn_paragraph_line_reader plan_reader = {0};
     /* A local edit proved against the last display while the store's last generation was made
      * after that display's, by the splice of the same edit (a layout whose placement was not kept,
      * as one composed at page counts its lines showed were not exact): that generation is this
@@ -2462,7 +2470,8 @@ shaping:
         lined.styled = styled;
     }
 #endif
-    if (q->verify_reuse && shape.work.kept_paragraphs != 0)
+    if (q->verify_reuse &&
+        (shape.work.kept_paragraphs || shape.work.replayed_runs || shape.work.spliced_runs))
     {
         litryn_typesetting_request cold = sq;
         cold.retain = false;
@@ -2901,7 +2910,9 @@ shaping:
             const litryn_paragraph_reuse_splice last = litryn_paragraph_reuse_last_splice(q->reuse);
             if (last.from == plan_was)
             {
-                const size_t first = view.paragraphs[q->local_paragraph].first_line;
+                const size_t first =
+                    litryn_paragraph_optimizer_paragraph_at(view.result, q->local_paragraph)
+                        .first_line;
                 if (first <= view.line_count && optimized.splice_lines <= view.line_count - first)
                 {
                     kept_front = first;
@@ -3281,7 +3292,9 @@ shaping:
             /* At the start of the paragraph holding it. */
             for (size_t k = 0; k < selected.paragraph_count && r.overset_start == SIZE_MAX; ++k)
             {
-                const litryn_paragraph_optimizer_paragraph *p = &selected.paragraphs[k];
+                const litryn_paragraph_optimizer_paragraph read_p =
+                    litryn_paragraph_optimizer_paragraph_at(selected.result, k);
+                const litryn_paragraph_optimizer_paragraph *p = &read_p;
                 if (first >= p->first_line && first - p->first_line < p->line_count &&
                     p->input_paragraph < context.shaped.paragraph_count)
                 {
@@ -3455,8 +3468,8 @@ shaping:
     if (q->reuse && optimized.result)
     {
         RUN(litryn_layout_display_signer(a, q, &optimized, &composed_view, frame_flow, pages.result,
-                                         frames.flow.note_count != 0, plan_was, across,
-                                         &display_local, &dq, &signer));
+                                         plan_was, across, &display_local, &plan_reader, &dq,
+                                         &signer));
     }
 #endif
     size_t cap_count = 0;
@@ -3617,6 +3630,8 @@ shaping:
                 .standing = standing,
                 .optimized = optimized.result};
             continued->dq.local = dq.local ? &continued->local : NULL;
+            continued->plan_reader = (litryn_paragraph_line_reader){.result = continued->optimized};
+            continued->dq.plan_user = dq.plan_user ? &continued->plan_reader : NULL;
             (void)litryn_text_display_signer_rebind(signer, &continued->dq, NULL);
             glyphs.result = NULL;
             pages.result = NULL;

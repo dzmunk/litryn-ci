@@ -1440,7 +1440,10 @@ paragraph takes the paragraph-local edit again.
   can replay its glyphs in order, even when the changed text grows or shrinks
   ([TYPESETTING](TYPESETTING.md#a-runs-context)). This needs the same strings, relative range
   from the matching end, full paragraph context, face, key, level, script and direction.
-  Both fresh and replayed glyphs go through normal cluster publication at the current positions.
+  When the entire change falls within one corresponding run, `typesetting_splice.c` can
+  take its unchanged ends too. It shapes across the new text and certifies the joins in
+  both the old and new glyphs. Both fresh and replayed glyphs go through normal cluster
+  publication at the current positions.
   The paragraph still goes through character analysis, font resolution and break discovery.
   To locate marks, frame layout reads the first logical byte per supplier in each
   ordered chunk, using the current supplier bindings. It reads mappings directly for
@@ -1715,9 +1718,11 @@ keep their count and places. Two exact proofs; when either fails the full build 
    spans, which the edit moves), and no links, labels or headings unless its realization was driven
    and every value its chunks read is the last one's (`litryn_content_realization_reads_kept`: no
    entry, listing or page a contents or reference reads changed), so a letter beside a contents is
-   one paragraph's. The evaluated views differ in
-   exactly the range's chunks, later chunks moved by its differences
-   (`litryn_snapshot_chunks_range`); when m ≠ n every context and occurrence outside the range is
+   one paragraph's. When the paragraph count changes only the driver's range
+   can identify corresponding chunks. Two cursors step over that replacement,
+   checking the data each earlier and later chunk writes at its corresponding
+   position (`litryn_snapshot_chunks_update`). Without the range the structural
+   shortcut is unavailable. When m ≠ n every context and occurrence outside the range is
    the last one, moved past it by its growth, with each index it holds mapped alike
    (`litryn_snapshot_range_match`). A later chunk's source moved by the edit's difference in
    length, or not at all where it stands before every one that moved: a footnote's body is set
@@ -1757,10 +1762,10 @@ paragraph there was, and takes every later chunk as it stood, by reference (unde
 plan is compared with the plan the same request built whole sets there: the lines, numbers and
 places it set, independently of the regions its placement was made from). Staging holds the
 prior sequence once. Ranges in it interleave with a dense vector of fresh plans. A rewind
-returns the discarded lines and key bytes to the quota and shortens the ranges. The result's
-lines are still restored from the taken plans and numbered on. Where no later region absorbs
-the change, every paragraph to
-the text's end is placed so (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
+returns discarded lines and key bytes to the quota and shortens the ranges. The result
+uses matching ranges for paragraphs and lines. Readers supply current numbers from
+the range bases and plan counts. Where no later region absorbs the change, every
+paragraph to the text's end is placed (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
 the paragraphs placed from the edit on). A flow with regions added or taken away past those both
 have equal (a page more or fewer, as the page counts a paragraph's lines move are tried) is spliced
 too, where the paragraphs before the range end before the last region both have: every paragraph
@@ -1769,18 +1774,22 @@ its lines showed were not exact, or the first pass's held lines) leaves the plan
 generation its splice made, which no display read; the store keeps how that splice made it
 (`litryn_paragraph_reuse_last_splice`), and the next layout of the same edit against the last
 display splices that generation's paragraphs it placed again, its display's proof the two splices'
-together. With footnotes, a range of the text whose notes' bodies
-set the lines they did, with the same gap and measure, the notes' places made again from the lines;
-placing that reaches the text's end ends there, the bodies standing as they stood (each is placed
-from the top of the notes' own area, whatever the cursor), so the paragraphs placed are the text's
-alone.
+together. The notes' bodies occupy the last range. With a trusted change confined
+to the text, unchanged regions, the same composition request, gap, measure and
+grouping, a simple flow takes the virtual range's measured heights, first lines
+and joins by reference. A different region count changes its starting cursor.
+That pass measures again. Equal measurements allow the text walk to use the
+same splice checks. The final placement in note areas is always recomputed.
 Only the lines the build composed rather than restored are checked against their composition,
 spacing, scaling and advances (all under verify). The frame flow takes the last placement of the
-paragraphs before and after the placed ones (`litryn_publishing_flow_request.changed_count`), and
-in a story without notes the display takes a page holding none of their lines at its index, its
-lines all before them in place or all after them moved by their growth in lines, and matches a line
-after them at its index so moved; one with notes matches its pages by their records, since a body's
-logical place moves with the edit while its source stands. Every record past the range then equals
+paragraphs before and after the placed ones (`litryn_publishing_flow_request.changed_count`).
+For a frame flow, taking an unsigned page also needs its retained placement
+outside the edit from the same generation. Realignment, a placement extending
+beyond the plan change or an intervening generation requires matching by records.
+The signer checks every range on the page, including a separate note area. They
+must all precede the change or all follow it with the same shift. The previous
+page at the same index must match the expected first line, counts and box.
+Source bindings still require their own checks. Every record past the range then equals
 the last build's moved by one difference per kind once the placement proof holds, and geometry and
 display,
 inspection targets, page semantics, the face selection's fallback marks and the sections take that
@@ -1792,7 +1801,11 @@ realization states the edit once in every numbering, as an edit map (`src/edit_m
 space the range the edit replaced and its new length), and the view and the targets move their
 kept records through it: a number before the range stays, one past it moves, and one inside it
 refuses. Page semantics move pages after the range whole only when every later paragraph's source
-moved; otherwise each such page is proved by its own items. A page the display matched at its own
+moved. Otherwise compare each page's items with separate cursors for mappings and their
+targets, since a mapping can name a target held in another chunk. Sharing a chunk of editing
+targets requires the same translated owners and tokens. An object's source origin must move
+with its chunk through the edit map. Scoped targets need fresh scope resolution.
+A page the display matched at its own
 index whose line chunk id is that page's, with no gap then or now, and whose paragraphs stand at
 least one paragraph before the edited ones (or, when they all moved, one after them) takes that
 page's signature chunk by reference unread, its bases and item runs moved by the edit's growth;
@@ -2306,9 +2319,9 @@ Enter in the text with notes.
 
 Open: a paragraph's first letter after Open is searched from the paragraph's start (the Open's
 build keeps no search), and a tolerance pass the last build did not select keeps nothing, so their
-lines take new origins and every run of that paragraph is made again. A kept paragraph's plan is
-restored into the composer's result line by line, not taken by reference on the driver. Pages
-hold pieces of run chunks, not views, and line boxes are page chunks.
+lines take new origins and every run of that paragraph is made again. A search within a changed paragraph still writes retained lines
+into its new body individually. Pages hold pieces of run chunks and line boxes are
+page chunks. Views over the held ranges remain to be built.
 
 #### Display runs
 

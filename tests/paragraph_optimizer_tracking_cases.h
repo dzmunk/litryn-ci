@@ -1050,10 +1050,13 @@ static bool tracking_choice(void)
         CHECK(tracking_compare(&s, &q, &o, false, NULL));
         first[mode] = litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary;
         counts[mode] = v.line_count;
-        scores[mode] = (unsigned long long)v.paragraphs[0].demerits;
-        CHECK(v.paragraphs[0].pass == 1 && !v.paragraphs[0].beyond_tolerance);
+        scores[mode] =
+            (unsigned long long)litryn_paragraph_optimizer_paragraph_at(v.result, 0).demerits;
+        CHECK(litryn_paragraph_optimizer_paragraph_at(v.result, 0).pass == 1 &&
+              !litryn_paragraph_optimizer_paragraph_at(v.result, 0).beyond_tolerance);
         printf("tracking choice mode=%u first=%zu lines=%zu score=%llu\n", mode, first[mode],
-               v.line_count, (unsigned long long)v.paragraphs[0].demerits);
+               v.line_count,
+               (unsigned long long)litryn_paragraph_optimizer_paragraph_at(v.result, 0).demerits);
         litryn_paragraph_optimizer_destroy(r.result);
     }
     /* Letter spacing's capacity counts in the fit even where it takes nothing (word spacing

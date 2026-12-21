@@ -351,11 +351,37 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             }
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);
+            /* Growing either single-run paragraph must not grow the
+             * input to the shaper for a letter among its first words. */
+            if ((document == 5 || document == 7) && e == 0)
+            {
+                CHECK(work.shaper_bytes && work.shaper_bytes <= 64);
+            }
             /* A letter in the notes fixture can leave a gap of kept pages between
              * the edit and the rest. Each flow needs at most one more search. */
             if (document == 1 && e == 0)
             {
                 CHECK(work.label_seeks <= 4);
+                /* A page after the edit can contain both text and
+                 * a separate range of note bodies. The same placement
+                 * proof must let either scope keep those pages. */
+                if (k == 1)
+                {
+                    const litryn_stage_count glyphs = work.stage[LITRYN_STAGE_GLYPH_GEOMETRY];
+                    CHECK(glyphs.made <= 53 && glyphs.made + glyphs.copied <= 316);
+                    CHECK(work.stage[LITRYN_STAGE_DISPLAY].made <= 101);
+                }
+                /* Paragraph 2 has no note. A mark in every third
+                 * paragraph keeps the record that holds its target. */
+                CHECK(work.shared_object_chunks >= (work_paragraphs[document][length] + 2) / 3);
+            }
+            /* The second letter leaves one prefix and one suffix.
+             * Neither restoring plans nor measuring the notes should
+             * visit a paragraph in those ranges. */
+            if (e == 0 && k == 1 && (document == 0 || document == 1))
+            {
+                const litryn_stage_count c = work.stage[LITRYN_STAGE_COMPOSER];
+                CHECK(c.copied <= 4 && c.compared <= 1 && c.walked <= 2);
             }
             /* Unchanged layout inputs and setup stay in the shared sequence,
              * even when a split or join moves them to another index. */

@@ -1,3 +1,5 @@
+import { LIMIT } from '../../host/protocol_constants.mjs';
+
 // A run records intent, independent of how many keys one worker transaction
 // can prove. Moves and commands have action zero.
 export type ActionEntry = {
@@ -6,7 +8,6 @@ export type ActionEntry = {
     word?: boolean;
     extra?: number;
 };
-const receiptLimit = 15;
 export const maxEntries = 256;
 // Keep the total exact even with a full queue and one held intention.
 const maxRun = Math.floor((Number.MAX_SAFE_INTEGER - 1) / maxEntries);
@@ -50,7 +51,7 @@ export function recoverActions(kept: ActionEntry[]) {
 }
 
 export function offer(values: ActionEntry[], action: number, recovery: () => ActionEntry[]) {
-    const count = Math.min(receiptLimit, actionPrefix(values, action));
+    const count = Math.min(LIMIT.repeats, actionPrefix(values, action));
     if (!count) return null;
     const first = values[0];
     let settled = false;

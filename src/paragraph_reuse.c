@@ -207,11 +207,7 @@ struct litryn_paragraph_reuse
     size_t paragraphs;
     bool shaped;
     litryn_vector regions;
-    /* With footnotes, their bodies' lines as the generation set them (litryn_optimizer_builder's
-     * note_heights, note_first and note_joins), with the gap and measure: a later paragraph's
-     * placement read them, and a splice takes it only where they are the same. */
-    litryn_vector note_heights, note_first, note_joins;
-    litryn_layout_unit note_gap, note_measure;
+    litryn_note_measurements *notes;
     /* The composition defaults its keys read for paragraphs without their own, if given. */
     litryn_composition_spec defaults;
     bool had_defaults;
@@ -485,19 +481,6 @@ litryn_result litryn_paragraph_reuse_create_bounded(litryn_allocator a, size_t k
     {
         s = litryn_vector_init(&r->regions, a, sizeof(reuse_region), _Alignof(reuse_region));
     }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&r->note_heights, a, sizeof(litryn_layout_unit),
-                               _Alignof(litryn_layout_unit));
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&r->note_first, a, sizeof(size_t), _Alignof(size_t));
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&r->note_joins, a, 1, 1);
-    }
     if (s != LITRYN_OK)
     {
         litryn_paragraph_reuse_destroy(r);
@@ -578,9 +561,21 @@ static bool plan_hash(void *user, const void *record, size_t i, litryn_u64 *hash
     return true;
 }
 
+static size_t plan_bytes(const reuse_plan *e)
+{
+    return e->body->length + e->placement_length + e->digits_length;
+}
+
+static size_t record_charge(void *user, const void *record)
+{
+    (void)user;
+    return plan_bytes(record);
+}
+
 static const litryn_driver_records plan_records = {.hold = plan_hold,
                                                    .drop = plan_drop,
-                                                   .key = plan_hash};
+                                                   .key = plan_hash,
+                                                   .charge = record_charge};
 
 static size_t staged_count(const litryn_paragraph_reuse *r)
 {
@@ -600,11 +595,6 @@ static reuse_plan *plan_at(const litryn_paragraph_reuse *r, size_t i)
         return (reuse_plan *)(void *)litryn_driver_record_at(r->ranges.source, &reader, index);
     }
     return ((reuse_plan *const *)r->entries.data)[index - r->skipped];
-}
-
-static size_t plan_bytes(const reuse_plan *e)
-{
-    return e->body->length + e->placement_length + e->digits_length;
 }
 
 /* Return the discarded paragraphs' quota, including any borrowed tail. Only
@@ -695,9 +685,7 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     }
     litryn_line_compose_destroy(r->composition);
     litryn_vector_destroy(&r->regions);
-    litryn_vector_destroy(&r->note_heights);
-    litryn_vector_destroy(&r->note_first);
-    litryn_vector_destroy(&r->note_joins);
+    litryn_note_measurements_drop(r->notes);
     litryn_paragraph_reuse_shaping_destroy(r->shaping);
     entries_release(r);
     litryn_vector_destroy(&r->keys);
@@ -919,8 +907,8 @@ static litryn_result note_placement(litryn_optimizer_builder *b, size_t pi)
     N(b->cursor.due);
     for (size_t line = b->cursor.pending; line < b->cursor.due; ++line)
     {
-        N(((const litryn_layout_unit *)b->note_heights.data)[line]);
-        N(((const unsigned char *)b->note_joins.data)[line]);
+        N(((const litryn_layout_unit *)b->notes->heights.data)[line]);
+        N(((const unsigned char *)b->notes->joins.data)[line]);
     }
     const litryn_linebreak_paragraph lp_value = litryn_linebreak_paragraph_at(&b->breaks, pi);
     const litryn_linebreak_paragraph *lp = &lp_value;
@@ -930,8 +918,8 @@ static litryn_result note_placement(litryn_optimizer_builder *b, size_t pi)
     for (size_t k = litryn_optimizer_note_lower_bound(f, lp->logical_start);
          k < f->note_count && f->note_marks[k] - lp->logical_start < lp->logical_length; ++k)
     {
-        const size_t *firsts = b->note_first.data;
-        if (b->note_first.length <= k + 1)
+        const size_t *firsts = b->notes->first.data;
+        if (b->notes->first.length <= k + 1)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Marks are the text's. */
         }
@@ -939,8 +927,8 @@ static litryn_result note_placement(litryn_optimizer_builder *b, size_t pi)
         N(firsts[k + 1] - firsts[k]);
         for (size_t line = firsts[k]; line < firsts[k + 1]; ++line)
         {
-            N(((const litryn_layout_unit *)b->note_heights.data)[line]);
-            N(((const unsigned char *)b->note_joins.data)[line]);
+            N(((const litryn_layout_unit *)b->notes->heights.data)[line]);
+            N(((const unsigned char *)b->notes->joins.data)[line]);
         }
     }
     N(f->note_gap);
@@ -1490,46 +1478,43 @@ static litryn_result origins_save(litryn_optimizer_builder *b, reuse_plan *e,
 static bool may_hold(litryn_optimizer_builder *b, const litryn_paragraph_reuse *in, size_t i,
                      size_t pi, reuse_origins *o);
 
-/* Paragraph pi as plan e, its lines with e's origins (litryn_optimizer_reuse_load). */
+const litryn_paragraph_optimizer_paragraph *litryn_optimizer_plan_summary(const reuse_plan *e,
+                                                                          litryn_u64 *identity)
+{
+    if (identity)
+    {
+        *identity = e->identity;
+    }
+    return &e->body->paragraph;
+}
+
+/* Place an individual plan in the current mutable group. */
 static litryn_result restore(litryn_optimizer_builder *b, size_t pi, const reuse_plan *e,
-                             const litryn_optimizer_cursor *at, litryn_u64 identity, bool projected)
+                             const litryn_optimizer_cursor *at, litryn_u64 identity)
 {
     litryn_optimizer_cursor from = at ? *at : e->start;
-    litryn_paragraph_optimizer_paragraph p = e->body->paragraph;
-    p.mode = LITRYN_PARAGRAPH_REUSED_PLAN;
-    p.identity = identity;
-    p.states = p.edges = p.refusals = p.peak_active_states = 0;
-    p.input_paragraph = pi;
     litryn_paragraph_optimizer_result *out = b->result;
     const size_t first = out->line_count;
     const size_t count = plan_lines(e);
-    p.first_line = first;
-    if (projected)
+    litryn_paragraph_optimizer_paragraph p =
+        litryn_optimizer_plan_paragraph(e, pi, first, out->keep_floors);
+    p.identity = identity;
+    p.plan = NULL;
+    TRY(litryn_optimizer_output_lines(b, pi, e->body->lines, count, &from, NULL));
+    litryn_paragraph_optimizer_line *values = out->lines.data;
+    /* Its origins, segment by segment. */
+    for (size_t g = 0; e->origins && g < e->origins->count; ++g)
     {
-        p.plan = count ? e : NULL;
-        p.logical_start = b->break_range.logical_start;
-        p.first_opportunity = b->break_range.first_opportunity;
-        p.first_candidate = b->hyphen_base;
-        out->line_count += count;
-    }
-    else
-    {
-        TRY(litryn_optimizer_output_lines(b, pi, e->body->lines, count, &from, NULL));
-        litryn_paragraph_optimizer_line *values = out->lines.data;
-        /* Its origins, segment by segment. */
-        for (size_t g = 0; e->origins && g < e->origins->count; ++g)
+        const reuse_segment *x = &e->origins->segments[g];
+        for (size_t k = 0; k < x->count && x->line + k < count; ++k)
         {
-            const reuse_segment *x = &e->origins->segments[g];
-            for (size_t k = 0; k < x->count && x->line + k < count; ++k)
-            {
-                litryn_line_origin o = x->origin;
-                o.index += o.making ? (litryn_u32)k : 0;
-                o.kept_index += o.kept_making ? (litryn_u32)k : 0;
-                values[litryn_optimizer_active_index(out, first) + x->line + k].origin = o;
-            }
+            litryn_line_origin o = x->origin;
+            o.index += o.making ? (litryn_u32)k : 0;
+            o.kept_index += o.kept_making ? (litryn_u32)k : 0;
+            values[litryn_optimizer_active_index(out, first) + x->line + k].origin = o;
         }
-        b->report.counted.copied += count;
     }
+    b->report.counted.copied += count;
     TRY(litryn_optimizer_output_paragraph(out, &p));
     ++b->report.counted.copied;
     b->cursor = at ? (litryn_optimizer_cursor){.region = at->region,
@@ -1910,7 +1895,7 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
             TRY(plan_make(r, &e, &k, tail_at, kept->body, &made));
             ++b->report.reuse_hits;
             ++b->report.reuse_kept;
-            TRY(restore(b, pi, kept, at_place ? NULL : &here, made->identity, false));
+            TRY(restore(b, pi, kept, at_place ? NULL : &here, made->identity));
             TRY(take_origins(b, made, kept, was,
                              litryn_edit_index_last(&b->reuse_changes, pi, NULL), pi));
             made->cursor = b->cursor;
@@ -1980,7 +1965,7 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         TRY(plan_make(r, &e, &k, k.length, kept->body, &made));
         ++b->report.reuse_hits;
         ++b->report.reuse_kept;
-        TRY(restore(b, pi, kept, placed ? NULL : &here, made->identity, false));
+        TRY(restore(b, pi, kept, placed ? NULL : &here, made->identity));
         TRY(take_origins(b, made, kept, was, litryn_edit_index_last(&b->reuse_changes, pi, NULL),
                          pi));
         made->cursor = b->cursor;
@@ -2011,7 +1996,7 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
             TRY(plan_make(r, &e, &k, k.length, x->body, &made));
             ++b->report.reuse_hits;
             b->report.reuse_partner_hits += stores[at] != b->request->reuse;
-            TRY(restore(b, pi, x, NULL, made->identity, false));
+            TRY(restore(b, pi, x, NULL, made->identity));
             TRY(take_origins(b, made, x, stores[at], taken, pi));
             made->cursor = b->cursor;
             *hit = true;
@@ -2283,10 +2268,14 @@ static litryn_result take(litryn_vector *takes, size_t pi, size_t q, size_t coun
  * first lines' origins. */
 static bool composed_as(const litryn_optimizer_builder *b, size_t pi, const reuse_plan *e)
 {
-    const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
-    return e && e->identity && pi < b->result->paragraphs.length && ps[pi].input_paragraph == pi &&
-           ps[pi].identity == e->identity &&
-           litryn_line_origin_equal(litryn_optimizer_plan_origin(e, 0), first_origin(b, &ps[pi]));
+    if (!e || !e->identity || pi >= litryn_optimizer_paragraph_count(b->result))
+    {
+        return false;
+    }
+    const litryn_paragraph_optimizer_paragraph p =
+        litryn_paragraph_optimizer_paragraph_at(b->result, pi);
+    return p.input_paragraph == pi && p.identity == e->identity &&
+           litryn_line_origin_equal(litryn_optimizer_plan_origin(e, 0), first_origin(b, &p));
 }
 
 /* After a walk: the paragraphs before the edited range and after those it placed are the earlier
@@ -2378,8 +2367,9 @@ static litryn_result found_takes(const litryn_optimizer_builder *b,
         size_t q = at < was && composed_as(b, at, plans[at])                 ? at
                    : from_back < was && composed_as(b, at, plans[from_back]) ? from_back
                                                                              : SIZE_MAX;
-        const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
-        const litryn_u64 id = at < b->result->paragraphs.length ? ps[at].identity : 0;
+        const litryn_u64 id = at < litryn_optimizer_paragraph_count(b->result)
+                                  ? litryn_paragraph_optimizer_paragraph_at(b->result, at).identity
+                                  : 0;
         for (size_t k = litryn_hash_slot(id, slots - 1); q == SIZE_MAX && id && table[k];
              k = (k + 1) & (slots - 1))
         {
@@ -2540,44 +2530,6 @@ litryn_result litryn_optimizer_reuse_seal(litryn_optimizer_builder *b)
     return LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_reuse_notes(litryn_optimizer_builder *b)
-{
-    litryn_paragraph_reuse *r = b->reuse_staging;
-    const litryn_paragraph_flow *f = b->request->flow;
-    if (!r || !f)
-    {
-        return LITRYN_OK;
-    }
-    r->note_gap = f->note_gap;
-    r->note_measure = f->note_measure;
-    const litryn_vector *from[] = {&b->note_heights, &b->note_first, &b->note_joins};
-    litryn_vector *to[] = {&r->note_heights, &r->note_first, &r->note_joins};
-    for (size_t i = 0; i < sizeof(to) / sizeof(*to); ++i)
-    {
-        litryn_vector_clear(to[i]);
-        TRY(litryn_vector_append(to[i], from[i]->data, from[i]->length));
-    }
-    return LITRYN_OK;
-}
-
-/* The bodies' lines as the last generation set them: their heights, each note's first and their
- * joins, with the same gap and measure. */
-static bool same_notes(const litryn_optimizer_builder *b, const litryn_paragraph_reuse *was)
-{
-    const litryn_paragraph_flow *f = b->request->flow;
-    const litryn_vector *now[] = {&b->note_heights, &b->note_first, &b->note_joins};
-    const litryn_vector *then[] = {&was->note_heights, &was->note_first, &was->note_joins};
-    const size_t sizes[] = {sizeof(litryn_layout_unit), sizeof(size_t), 1};
-    bool same = f && f->note_gap == was->note_gap && f->note_measure == was->note_measure;
-    for (size_t i = 0; same && i < sizeof(now) / sizeof(*now); ++i)
-    {
-        same = now[i]->length == then[i]->length &&
-               (!now[i]->length ||
-                memcmp(now[i]->data, then[i]->data, now[i]->length * sizes[i]) == 0);
-    }
-    return same;
-}
-
 litryn_result litryn_optimizer_reuse_bodies(litryn_optimizer_builder *b, bool begin)
 {
     if (!begin)
@@ -2630,11 +2582,7 @@ static void swap_generation(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y
     SWAP(bool, x->complete, y->complete);
     SWAP(litryn_paragraph_reuse_splice, x->last_splice, y->last_splice);
     SWAP(litryn_vector, x->regions, y->regions);
-    SWAP(litryn_vector, x->note_heights, y->note_heights);
-    SWAP(litryn_vector, x->note_first, y->note_first);
-    SWAP(litryn_vector, x->note_joins, y->note_joins);
-    SWAP(litryn_layout_unit, x->note_gap, y->note_gap);
-    SWAP(litryn_layout_unit, x->note_measure, y->note_measure);
+    SWAP(litryn_note_measurements *, x->notes, y->notes);
     SWAP(bool, x->shaped, y->shaped);
     SWAP(litryn_u64, x->generation, y->generation);
     SWAP(size_t, x->paragraphs, y->paragraphs);
@@ -2673,6 +2621,8 @@ void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
     litryn_paragraph_reuse *staging = b->reuse_staging;
     if (success)
     {
+        staging->notes = b->notes;
+        b->notes = NULL;
         const litryn_paragraph_optimizer_request *q = b->request;
         staging->last_splice =
             b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN
@@ -2761,7 +2711,9 @@ void litryn_paragraph_reuse_restore(litryn_paragraph_reuse *r)
  * the last generation's placing carried into the paragraph it was, and from there every
  * paragraph stands where it stood, at its index moved by the range's growth: placement is a
  * function of the cursor and the paragraphs' own inputs alone. */
-static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b, size_t *paragraph)
+static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
+                                              const litryn_note_measurements *notes,
+                                              size_t *paragraph)
 {
     const litryn_paragraph_optimizer_request *q = b->request;
     const litryn_paragraph_reuse *was = q->reuse;
@@ -2810,11 +2762,10 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
      * bodies set the lines they did: the cursor holds the notes owed, the placement of a later
      * paragraph reads its own notes' lines, and their places are made again after the text
      * (litryn_optimizer_notes_finish). */
-    if (q->line_measure_count || b->band_flow ||
-        (b->notes_from != now && (p + n > b->notes_from || !same_notes(b, was))) ||
-        (f &&
-         (f->cell_count || f->wrap_count || f->split_count || f->span_count || f->anchor_count ||
-          f->balance || f->first_line_count || f->cap_count || f->shaped || !regions || keeps)))
+    if (!litryn_optimizer_simple_flow(b) ||
+        (b->notes_from != now &&
+         (p + n > b->notes_from || !litryn_note_measurements_equal(notes, was->notes))) ||
+        (f && (!regions || keeps)))
     {
         return LITRYN_PARAGRAPH_SPLICE_FLOW;
     }
@@ -2826,15 +2777,37 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
     return LITRYN_PARAGRAPH_SPLICE_TAKEN;
 }
 
-enum
+/* The bodies form the final range. Its measurement starts at the top
+ * of the virtual suffix independent of text placement. Use exactly
+ * the placement walk's change and dependency checks before taking it.
+ * The virtual cursor and the plans it measures still name the end
+ * of the regions. A resize must establish them again. */
+litryn_result litryn_optimizer_measure_bodies(litryn_optimizer_builder *b, bool *held)
 {
-    WALK_PARAGRAPHS,
-    WALK_LINES
-};
+    const litryn_paragraph_optimizer_request *q = b->request;
+    const litryn_paragraph_reuse *was = q->reuse;
+    *held = false;
+    if (q->local_edit && was && was->plans && b->reuse_regions_from == 0 &&
+        litryn_note_measurements_match(b, was->notes))
+    {
+        size_t first;
+        if (splice_refusal(b, was->notes, &first) == LITRYN_PARAGRAPH_SPLICE_TAKEN)
+        {
+            if (was->notes->references == SIZE_MAX)
+            {
+                return LITRYN_ERROR_OVERFLOW;
+            }
+            b->notes = was->notes;
+            ++b->notes->references;
+            *held = true;
+            return LITRYN_OK;
+        }
+    }
+    return litryn_note_measurements_create(b, was ? was->allocator : b->result->allocator);
+}
 
-/* Restore [first,end) from one held range. Charge key bytes during the same
- * pass as output. Placement keys can differ between equally laid out generations,
- * so they are not a space in the driver's comparison with a whole build. */
+/* The same prior interval supplies the store, selected paragraphs and lines.
+ * Storage charged to the store can differ between equally laid out generations. */
 static litryn_result splice_range(litryn_optimizer_builder *b, size_t first, size_t end,
                                   size_t from)
 {
@@ -2843,59 +2816,42 @@ static litryn_result splice_range(litryn_optimizer_builder *b, size_t first, siz
         return LITRYN_OK;
     }
     litryn_paragraph_reuse *r = b->reuse_staging;
+    litryn_paragraph_optimizer_result *out = b->result;
     const litryn_driver_sequence *source = b->request->reuse->plans;
-    if (first > end || staged_count(r) != first)
+    if (first > end || staged_count(r) != first || litryn_optimizer_paragraph_count(out) != first)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t count = end - first;
-    TRY(litryn_plan_ranges_take(&r->ranges, source, first, from, count));
-    litryn_driver_cursor c;
-    litryn_driver_cursor past;
-    TRY(litryn_driver_cursor_begin(source, from, &c));
-    TRY(litryn_driver_cursor_begin(source, from + count, &past));
-    const size_t lines = past.base[WALK_LINES] - c.base[WALK_LINES];
-    if (lines > r->entry_cap - r->line_total)
+    TRY(litryn_plan_ranges_take(&r->ranges, source, first, from, count, (litryn_plan_bases){0}));
+    size_t start[LITRYN_DRIVER_SPACES];
+    size_t past[LITRYN_DRIVER_SPACES];
+    const size_t before = litryn_driver_sequence_bases(source, from, start);
+    const size_t bytes_held = litryn_driver_sequence_bases(source, from + count, past) - before;
+    const size_t lines = past[LITRYN_PLAN_LINES] - start[LITRYN_PLAN_LINES];
+    if (lines > r->entry_cap - r->line_total || bytes_held > key_room(r) ||
+        past[LITRYN_PLAN_MISSING] != start[LITRYN_PLAN_MISSING])
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(litryn_optimizer_result_reserve(b, 0, count));
+    const litryn_plan_bases line_bases = {out->line_count, start[LITRYN_PLAN_LINES]};
+    const litryn_plan_bases paragraphs = {first, from};
+    TRY(litryn_plan_ranges_take(&out->held_paragraphs, source, first, from, count, line_bases));
     if (lines)
     {
-        TRY(litryn_plan_ranges_take_lines(&b->result->selections, source, WALK_LINES,
-                                          b->result->line_count, c.base[WALK_LINES], lines));
+        TRY(litryn_plan_ranges_take_lines(&out->selections, source, LITRYN_PLAN_LINES,
+                                          line_bases.first, line_bases.from, lines, paragraphs));
     }
+    litryn_optimizer_held_totals(&out->totals, source, first, from, count,
+                                 past[LITRYN_PLAN_HYPHENS] - start[LITRYN_PLAN_HYPHENS],
+                                 past[LITRYN_PLAN_BEYOND] - start[LITRYN_PLAN_BEYOND]);
+    r->key_bytes += bytes_held;
     r->line_total += lines;
-    litryn_paragraph_optimizer_result *out = b->result;
-    size_t automatic = litryn_hyphenation_first_candidate(&b->hyphens, first);
-    const void *batch[64];
-    for (size_t pi = first; pi < end;)
-    {
-        const size_t want = end - pi < 64 ? end - pi : 64;
-        if (litryn_driver_cursor_records(&c, batch, want) != want)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        for (size_t k = 0; k < want; ++k, ++pi)
-        {
-            const reuse_plan *e = batch[k];
-            if (!e || !e->ready || plan_bytes(e) > key_room(r))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            r->key_bytes += plan_bytes(e);
-            b->break_range = litryn_linebreak_read(&b->breaks, &b->break_reader, pi);
-            b->hyphen_base = automatic;
-            automatic += litryn_hyphenation_candidates_from(&b->hyphens, pi, automatic);
-            TRY(restore(b, pi, e, NULL, e->identity, true));
-            litryn_paragraph_optimizer_paragraph *loaded =
-                (litryn_paragraph_optimizer_paragraph *)out->paragraphs.data +
-                out->paragraphs.length - 1;
-            loaded->floor_reason =
-                b->floor_reasons ? b->floor_reasons[pi] : LITRYN_PARAGRAPH_KEEP_NONE;
-            loaded->floor_cause = b->floor_causes ? b->floor_causes[pi] : 0;
-        }
-    }
+    out->line_count += lines;
+    litryn_driver_reader reader = {0};
+    const reuse_plan *last = litryn_driver_record_at(source, &reader, from + count - 1);
+    b->cursor = last->cursor;
+    b->report.work.paragraphs += count;
     b->report.reuse_hits += count;
     b->report.reuse_kept += count;
     return LITRYN_OK;
@@ -2938,11 +2894,21 @@ static litryn_result walk_chunk(const litryn_optimizer_builder *b, litryn_driver
                                 size_t pi, const reuse_plan *e, litryn_u64 name)
 {
     size_t count[LITRYN_DRIVER_SPACES] = {0};
-    count[WALK_PARAGRAPHS] = 1;
-    count[WALK_LINES] = e && e->ready ? plan_lines(e) : 0;
+    count[LITRYN_PLAN_PARAGRAPHS] = 1;
+    count[LITRYN_PLAN_LINES] = e && e->ready ? plan_lines(e) : 0;
+    const litryn_paragraph_optimizer_paragraph *p = e && e->ready ? &e->body->paragraph : NULL;
+    count[LITRYN_PLAN_HYPHENS] = p ? p->automatic_hyphens : 0;
+    count[LITRYN_PLAN_BEYOND] = p && p->beyond_tolerance;
+    count[LITRYN_PLAN_MISSING] = !p;
     const litryn_optimizer_cursor none = {0};
     const litryn_optimizer_cursor handed = walk_cursor(b, pi, e ? &e->cursor : &none);
     TRY(litryn_driver_build_chunk(build, name, count, &handed));
+    if (p && (p->overflow || p->beyond_tolerance))
+    {
+        TRY(litryn_driver_build_flags(build,
+                                      (p->overflow ? LITRYN_PLAN_HAS_OVERFLOW : 0) |
+                                          (p->beyond_tolerance ? LITRYN_PLAN_HAS_BEYOND : 0)));
+    }
     return e ? litryn_driver_build_record(build, e) : LITRYN_OK;
 }
 
@@ -3116,6 +3082,7 @@ static litryn_result walk_cold(void *user, litryn_allocator a, litryn_driver_seq
         litryn_driver_cursor_chunk(&c, &chunk);
         s = walk_name(w, pi, &name);
         s = s == LITRYN_OK ? litryn_driver_build_chunk(&build, name, chunk.count, chunk.prefix) : s;
+        s = s == LITRYN_OK && chunk.flags ? litryn_driver_build_flags(&build, chunk.flags) : s;
         s = s == LITRYN_OK && chunk.record ? litryn_driver_build_record(&build, chunk.record) : s;
     }
     s = s == LITRYN_OK ? litryn_driver_build_commit(&build, cold) : s;
@@ -3137,7 +3104,7 @@ static litryn_result walk_make(void *user, litryn_driver_build *build, size_t at
     litryn_optimizer_builder *b = w->b;
     const litryn_paragraph_optimizer_request *q = b->request;
     const size_t now = b->breaks.paragraph_count;
-    const size_t p0 = bases[WALK_PARAGRAPHS];
+    const size_t p0 = bases[LITRYN_PLAN_PARAGRAPHS];
     *made = false;
     if ((why & LITRYN_DRIVER_VERIFY) || at < w->last_next || p0 != w->next + (at - w->last_next) ||
         p0 >= now || ((why & LITRYN_DRIVER_NAMED) && at != q->local_paragraph))
@@ -3203,7 +3170,7 @@ litryn_result litryn_optimizer_walk(litryn_optimizer_builder *b, litryn_optimize
         return LITRYN_OK;
     }
     size_t p = SIZE_MAX;
-    b->splice = splice_refusal(b, &p);
+    b->splice = splice_refusal(b, b->notes, &p);
     if (b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && !was->plans)
     {
         b->splice = LITRYN_PARAGRAPH_SPLICE_STORE;
@@ -3277,22 +3244,22 @@ litryn_result litryn_optimizer_walk(litryn_optimizer_builder *b, litryn_optimize
     {
         litryn_driver_chunk past;
         s = litryn_driver_sequence_chunk(was->plans, w.last_next, &past);
-        before = past.base[WALK_LINES];
+        before = past.base[LITRYN_PLAN_LINES];
     }
     else if (s == LITRYN_OK)
     {
         size_t totals[LITRYN_DRIVER_SPACES];
         litryn_driver_sequence_totals(was->plans, totals);
-        before = totals[WALK_LINES];
+        before = totals[LITRYN_PLAN_LINES];
     }
     if (s != LITRYN_OK)
     {
         litryn_driver_sequence_drop(out);
         return s;
     }
-    b->splice_lines[0] = at[0].base[WALK_LINES];
-    b->splice_lines[1] = at[1].base[WALK_LINES] + at[1].count[WALK_LINES];
-    b->splice_lines[2] = before - at[2].base[WALK_LINES];
+    b->splice_lines[0] = at[0].base[LITRYN_PLAN_LINES];
+    b->splice_lines[1] = at[1].base[LITRYN_PLAN_LINES] + at[1].count[LITRYN_PLAN_LINES];
+    b->splice_lines[2] = before - at[2].base[LITRYN_PLAN_LINES];
     b->splice_paragraphs[0] = w.next - p;
     b->splice_paragraphs[1] = w.last_next - p;
     if (w.next < now)

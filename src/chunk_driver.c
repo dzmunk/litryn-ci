@@ -33,6 +33,16 @@ static const unsigned char *extra_values(const extra *x)
     return (const unsigned char *)(const void *)(extra_reads(x) + x->read_count);
 }
 
+enum
+{
+    CHARGE = LITRYN_DRIVER_SPACES - 1
+};
+
+static bool charged(const litryn_driver_records *records)
+{
+    return records && records->charge;
+}
+
 static litryn_block_metric measure(const void *at)
 {
     const entry *e = at;
@@ -167,7 +177,7 @@ litryn_result litryn_driver_build_chunk(litryn_driver_build *b, litryn_u64 ident
                                         const size_t count[LITRYN_DRIVER_SPACES],
                                         const void *prefix)
 {
-    if (!b || !count || (b->prefix_size && !prefix))
+    if (!b || !count || (b->prefix_size && !prefix) || (count[CHARGE] && charged(b->records)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -331,6 +341,12 @@ static litryn_result flush(litryn_driver_build *b)
     {
         entry e = {.identity = p[i].identity, .label = p[i].label, .flags = p[i].flags};
         memcpy(e.count, p[i].count, sizeof(e.count));
+        /* The record is immutable. Charge it once here so prefix
+         * queries can stay inside the block of entries. */
+        if (p[i].record && charged(b->records))
+        {
+            e.count[CHARGE] = b->records->charge(b->records->user, p[i].record);
+        }
         const size_t size = extra_size(b, &p[i]);
         if (size)
         {
@@ -502,12 +518,25 @@ size_t litryn_driver_sequence_find_flagged(const litryn_driver_sequence *s, size
     return at == SIZE_MAX ? s->chunks.count : at;
 }
 
+size_t litryn_driver_sequence_bases(const litryn_driver_sequence *s, size_t index,
+                                    size_t bases[LITRYN_DRIVER_SPACES])
+{
+    litryn_blocks_prefix(&s->chunks, index, bases);
+    if (!charged(s->records))
+    {
+        return 0;
+    }
+    const size_t cost = bases[CHARGE];
+    bases[CHARGE] = 0;
+    return cost;
+}
+
 void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
                                    size_t totals[LITRYN_DRIVER_SPACES])
 {
     for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
     {
-        totals[k] = s ? s->chunks.total[k] : 0;
+        totals[k] = s && !(k == CHARGE && charged(s->records)) ? s->chunks.total[k] : 0;
     }
 }
 
@@ -529,6 +558,10 @@ static void chunk_of(const litryn_driver_sequence *s, const entry *e, size_t ind
                               .record = x ? x->record : NULL,
                               .flags = e->flags};
     memcpy(out->count, e->count, sizeof(out->count));
+    if (charged(s->records))
+    {
+        out->count[CHARGE] = 0;
+    }
 }
 
 litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size_t index,
@@ -539,13 +572,14 @@ litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     chunk_of(s, litryn_blocks_get(&s->chunks, index), index, out);
-    litryn_blocks_prefix(&s->chunks, index, out->base);
+    (void)litryn_driver_sequence_bases(s, index, out->base);
     return LITRYN_OK;
 }
 
 size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space, size_t unit)
 {
-    if (!s || space >= LITRYN_DRIVER_SPACES || unit >= s->chunks.total[space])
+    if (!s || space >= LITRYN_DRIVER_SPACES || (space == CHARGE && charged(s->records)) ||
+        unit >= s->chunks.total[space])
     {
         return s ? s->chunks.count : 0;
     }
@@ -606,7 +640,7 @@ litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t
     }
     *c = (litryn_driver_cursor){.sequence = s, .index = index};
     TRY(litryn_blocks_cursor_begin(&s->chunks, index, &c->at));
-    litryn_blocks_prefix(&s->chunks, index, c->base);
+    (void)litryn_driver_sequence_bases(s, index, c->base);
     return LITRYN_OK;
 }
 
@@ -632,6 +666,10 @@ void litryn_driver_cursor_next(litryn_driver_cursor *c)
     for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
     {
         c->base[k] += e->count[k];
+    }
+    if (charged(c->sequence->records))
+    {
+        c->base[CHARGE] = 0;
     }
     ++c->index;
     (void)litryn_blocks_cursor_next(&c->at);
@@ -668,6 +706,10 @@ size_t litryn_driver_cursor_records(litryn_driver_cursor *c, const void **out, s
         done += k;
         c->index += k;
         (void)litryn_blocks_cursor_skip(&c->at, k);
+    }
+    if (done && charged(c->sequence->records))
+    {
+        c->base[CHARGE] = 0;
     }
     return done;
 }
@@ -809,7 +851,7 @@ static const void *handed_into(const litryn_driver_sequence *s, size_t j)
 static bool converged(const walk *w, size_t j)
 {
     size_t bases[LITRYN_DRIVER_SPACES];
-    litryn_blocks_prefix(&w->last->chunks, j, bases);
+    (void)litryn_driver_sequence_bases(w->last, j, bases);
     for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
     {
         if (((w->stage->absolute >> k) & 1u) && w->sums[k] != bases[k])
@@ -1010,8 +1052,8 @@ static litryn_result take(walk *w, size_t first, size_t end)
     }
     TRY(flush(&w->build));
     TRY(litryn_blocks_share(&w->build.placed, &w->last->chunks, first, end - first));
-    litryn_blocks_prefix(&w->last->chunks, first, from);
-    litryn_blocks_prefix(&w->last->chunks, end, to);
+    (void)litryn_driver_sequence_bases(w->last, first, from);
+    (void)litryn_driver_sequence_bases(w->last, end, to);
     for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
     {
         w->sums[k] += to[k] - from[k];

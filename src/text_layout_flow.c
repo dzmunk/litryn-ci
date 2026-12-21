@@ -35,8 +35,7 @@ static litryn_publishing_flow_position position_at(const void *user, size_t i)
 
 static size_t start_region_at(const void *user, size_t i)
 {
-    const litryn_paragraph_optimizer_paragraph *ps = user;
-    return ps[i].start_region_floor;
+    return litryn_paragraph_optimizer_paragraph_at(user, i).start_region_floor;
 }
 
 litryn_result litryn_layout_flow_plan(frame_composition *frames,
@@ -101,13 +100,15 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
     }
     if (q->placements)
     {
+        litryn_paragraph_line_reader choices = {.result = selected->result};
         TRY(litryn_vector_reserve(q->placements, selected->paragraph_count));
         for (size_t i = 0; i < selected->paragraph_count; ++i)
         {
-            const litryn_text_layout_placement placement = {
-                .floor = selected->paragraphs[i].start_region_floor,
-                .cause = selected->paragraphs[i].floor_cause,
-                .reason = (unsigned)selected->paragraphs[i].floor_reason};
+            const litryn_paragraph_selection *choice = litryn_paragraph_selection_read(&choices, i);
+            const litryn_text_layout_placement placement = {.floor = choice->start_region_floor,
+                                                            .cause = choice->floor_cause,
+                                                            .reason =
+                                                                (unsigned)choice->floor_reason};
             TRY(litryn_vector_append(q->placements, &placement, 1));
         }
     }
@@ -158,7 +159,7 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
         .record_has = frames->regions ? frames->record_has
                                       : frames->record_has & ~(unsigned)LITRYN_PARAGRAPH_HAS_SPANS,
         .start_region_at = frames->flow.keep_count ? start_region_at : NULL,
-        .start_region_user = selected->paragraphs,
+        .start_region_user = selected->result,
         .start_region_count = frames->flow.keep_count ? frames->paragraphs : 0,
         .opens_page = q->frames->opens_page,
         .balance = {.first_column = selected->balance.first_region,

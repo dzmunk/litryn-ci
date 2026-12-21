@@ -564,7 +564,8 @@ static bool optimize(setup *s, litryn_hyphenation_result *h, backend *b, uint64_
     CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
           r.result);
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-    CHECK(v.paragraphs[0].automatic_hyphens == 1 && v.line_count == 2);
+    CHECK(litryn_paragraph_optimizer_paragraph_at(v.result, 0).automatic_hyphens == 1 &&
+          v.line_count == 2);
     CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 6 &&
           litryn_paragraph_optimizer_line_at(v.result, 0).selected.source_index == 1);
     CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.word_start == 0 &&
@@ -654,8 +655,9 @@ static bool optimize_authored_word(void)
               (i ? LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION : LITRYN_LINE_PLAN_BASE_OPPORTUNITY));
         CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.source_index ==
               (i ? 0 : authored));
-        CHECK(v.paragraphs[0].automatic_hyphens == i &&
-              v.paragraphs[0].authored_discretionaries == 1 - i);
+        CHECK(litryn_paragraph_optimizer_paragraph_at(v.result, 0).automatic_hyphens == i &&
+              litryn_paragraph_optimizer_paragraph_at(v.result, 0).authored_discretionaries ==
+                  1 - i);
         litryn_line_compose_view cv;
         litryn_justification_view jv;
         CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);

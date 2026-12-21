@@ -681,9 +681,9 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
     size_t top_region = SIZE_MAX;
     for (size_t pi = first; pi <= last; ++pi)
     {
-        if (ps[pi].line_count)
+        if (ps[pi - b->result->held_paragraphs.held].line_count)
         {
-            const size_t at = ps[pi].first_line;
+            const size_t at = ps[pi - b->result->held_paragraphs.held].first_line;
             const size_t region = active_line(b, at)->flow.region;
             top =
                 !at || litryn_paragraph_optimizer_line_at(b->result, at - 1).flow.region != region;
@@ -698,11 +698,11 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
     }
     for (size_t pi = first; pi <= last; ++pi)
     {
-        ps[pi].unkept = LITRYN_PARAGRAPH_KEEP_NONE;
+        ps[pi - b->result->held_paragraphs.held].unkept = LITRYN_PARAGRAPH_KEEP_NONE;
     }
     for (size_t pi = first; pi <= last; ++pi)
     {
-        litryn_paragraph_optimizer_paragraph *p = &ps[pi];
+        litryn_paragraph_optimizer_paragraph *p = &ps[pi - b->result->held_paragraphs.held];
         const bool cell = litryn_paragraph_flow_cell(f, pi) != 0;
         if (cell && b->table_overflow && p->line_count &&
             active_line(b, p->first_line)->flow.region < f->region_count)
@@ -1162,7 +1162,6 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             }
             TRY(litryn_optimizer_notes_heights(b));
             TRY(litryn_optimizer_reuse_bodies(b, false));
-            TRY(litryn_optimizer_reuse_notes(b));
             rewind_group(b, 0, 0);
             litryn_optimizer_fast_rewind(b, 0);
             group_breaks_clear(b);
@@ -1747,6 +1746,12 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
      * are dropped and every paragraph is composed in order, the bodies again where they were. */
     place_state st = {.base_request = b->request,
                       .note_phase = b->notes_from < b->breaks.paragraph_count};
+    if (st.note_phase)
+    {
+        bool held;
+        TRY(litryn_optimizer_measure_bodies(b, &held));
+        st.note_phase = !held;
+    }
     if (st.note_phase)
     {
         st.pi = st.group = b->notes_from;
@@ -2546,6 +2551,10 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
+        status = litryn_plan_ranges_init(&b.result->held_paragraphs, allocator);
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_plan_ranges_init(&b.result->selections, allocator);
     }
     if (status == LITRYN_OK && request->tracking_policy)
@@ -2591,6 +2600,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                 status = litryn_vector_append(&b.floor_cause_store, &i, 1);
             }
         }
+        b.result->keep_floors = true;
         b.floor_reasons = b.floor_reason_store.data;
         b.floor_causes = b.floor_cause_store.data;
         if (status == LITRYN_OK)
@@ -2721,9 +2731,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     litryn_vector_destroy(&b.band_frames);
     litryn_vector_destroy(&b.band_starts);
     litryn_vector_destroy(&b.band_balance);
-    litryn_vector_destroy(&b.note_heights);
-    litryn_vector_destroy(&b.note_first);
-    litryn_vector_destroy(&b.note_joins);
+    litryn_note_measurements_drop(b.notes);
     litryn_vector_destroy(&b.floor_reason_store);
     litryn_vector_destroy(&b.floor_cause_store);
     litryn_compose_evaluator_destroy(b.evaluator);
@@ -2760,6 +2768,7 @@ void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *r)
         return;
     }
     litryn_tracking_destroy(r->tracking);
+    litryn_plan_ranges_destroy(&r->held_paragraphs);
     litryn_plan_ranges_destroy(&r->selections);
     litryn_vector_destroy(&r->tracking_lines);
     litryn_font_expansion_destroy(r->expansion);
@@ -2785,8 +2794,7 @@ litryn_result litryn_paragraph_optimizer_get(const litryn_paragraph_optimizer_re
     *out = (litryn_paragraph_optimizer_view){
         .linebreak = r->linebreak,
         .hyphenation = r->hyphenation,
-        .paragraphs = r->paragraphs.data,
-        .paragraph_count = r->paragraphs.length,
+        .paragraph_count = litryn_optimizer_paragraph_count(r),
         .totals = &r->totals,
         .line_count = r->line_count,
         .composition = r->composition,

@@ -24,7 +24,9 @@ struct litryn_paragraph_optimizer_result
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
     litryn_vector paragraphs, lines, expansion_lines;
-    size_t line_count;             /* Current numbering, including the held ranges. */
+    size_t line_count; /* Current numbering, including the held ranges. */
+    litryn_plan_ranges held_paragraphs;
+    bool keep_floors;
     litryn_plan_ranges selections; /* Selected lines and scores held by plan ranges. */
     litryn_paragraph_totals totals;
     litryn_line_compose_result *composition;
@@ -38,6 +40,28 @@ struct litryn_paragraph_optimizer_result
     /* With footnotes: each region's area holding note lines (view.areas). */
     litryn_vector areas, note_positions;
 };
+
+static inline size_t litryn_optimizer_paragraph_count(const litryn_paragraph_optimizer_result *r)
+{
+    return r->paragraphs.length + r->held_paragraphs.held;
+}
+
+enum
+{
+    LITRYN_PLAN_HAS_OVERFLOW = 1,
+    LITRYN_PLAN_HAS_BEYOND = 2
+};
+
+void litryn_optimizer_held_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *s,
+                                  size_t first, size_t from, size_t count, size_t automatic,
+                                  size_t beyond);
+
+const litryn_paragraph_optimizer_paragraph *
+litryn_optimizer_plan_summary(const struct litryn_optimizer_plan *, litryn_u64 *identity);
+
+litryn_paragraph_optimizer_paragraph
+litryn_optimizer_plan_paragraph(const struct litryn_optimizer_plan *, size_t index,
+                                size_t first_line, bool keep_floors);
 
 /* A search writes only after the last held range. Its group, including
  * any trial lines, is contiguous in the fresh array. Earlier groups and
@@ -157,6 +181,21 @@ typedef struct litryn_optimizer_group_breaks
     unsigned pass;
     size_t peak_active_states, states, edges, refused_edges, materialized_edges, safe;
 } litryn_optimizer_group_breaks;
+
+typedef struct litryn_note_measurements
+{
+    litryn_allocator allocator;
+    size_t references;
+    /* The bodies' lines' heights, in order, and each note's first line among them (note_count + 1
+     * entries), known after their phase; a short drop cap's missing lines are its last line's,
+     * and a split paragraph's lanes' band is its last line's, its other lines' zero.
+     * note_joins: per line, nonzero where it and the next are placed as one (a drop cap's, a split
+     * paragraph's). */
+    litryn_vector heights, first, joins;
+    litryn_layout_unit gap, measure;
+    bool uniform;
+    litryn_vector request, groups;
+} litryn_note_measurements;
 
 typedef struct litryn_optimizer_builder
 {
@@ -355,12 +394,7 @@ typedef struct litryn_optimizer_builder
      * carries go on from. */
     size_t notes_from;
     litryn_optimizer_cursor text_end;
-    /* The bodies' lines' heights, in order, and each note's first line among them (note_count + 1
-     * entries), known after their phase; a short drop cap's missing lines are its last line's,
-     * and a split paragraph's lanes' band is its last line's, its other lines' zero.
-     * note_joins: per line, nonzero where it and the next are placed as one (a drop cap's, a split
-     * paragraph's). */
-    litryn_vector note_heights, note_first, note_joins;
+    litryn_note_measurements *notes;
     /* Cells spanning rows (litryn_paragraph_flow.row_spans) whose last row is still to close
      * (litryn_optimizer_span), `spans` of them: at most one a column. */
     litryn_vector spanning;
@@ -582,8 +616,16 @@ bool litryn_optimizer_meets_wrap(const litryn_optimizer_builder *, size_t region
  * entries start at their first paragraph, discarded at the end: an unchanged body is found by
  * its key as in the text's phase. */
 litryn_result litryn_optimizer_reuse_bodies(litryn_optimizer_builder *, bool begin);
-/* The bodies' lines this generation set, kept with its store for a later splice's comparison. */
-litryn_result litryn_optimizer_reuse_notes(litryn_optimizer_builder *);
+/* The virtual suffix's measured lines belong to the plans' generation.
+ * A driver range held intact can also lend its measurements. */
+litryn_result litryn_optimizer_measure_bodies(litryn_optimizer_builder *, bool *held);
+litryn_result litryn_note_measurements_create(litryn_optimizer_builder *, litryn_allocator);
+bool litryn_optimizer_simple_flow(const litryn_optimizer_builder *);
+bool litryn_note_measurements_match(const litryn_optimizer_builder *,
+                                    const litryn_note_measurements *);
+bool litryn_note_measurements_equal(const litryn_note_measurements *,
+                                    const litryn_note_measurements *);
+void litryn_note_measurements_drop(litryn_note_measurements *);
 /* A band of regions [first, end) closing unbalanced over footnotes: *height raised to each
  * region's text and footnote area, as the text placed so far gives them. */
 litryn_result litryn_optimizer_notes_band_height(litryn_optimizer_builder *, size_t first,

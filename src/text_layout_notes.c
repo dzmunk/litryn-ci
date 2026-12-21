@@ -292,10 +292,12 @@ litryn_result litryn_frame_notes_plan(frame_composition *f,
                                     (void **)&f->note_starts));
     /* The bodies' first paragraph, and each note's first line: its first paragraph's. */
     f->note_paragraph = f->paragraphs;
+    litryn_paragraph_line_reader choices = {.result = selected->result};
     unsigned note = 0;
     for (size_t i = 0; i < selected->paragraph_count; ++i)
     {
-        const size_t pi = selected->paragraphs[i].input_paragraph;
+        const litryn_paragraph_selection *choice = litryn_paragraph_selection_read(&choices, i);
+        const size_t pi = choice->input_paragraph;
         if (pi != i || pi >= f->flow.note_body_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -307,11 +309,11 @@ litryn_result litryn_frame_notes_plan(frame_composition *f,
         }
         if (body && body != note)
         {
-            if (note >= count || body != note + 1 || !selected->paragraphs[i].line_count)
+            if (note >= count || body != note + 1 || !choice->line_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            f->note_starts[note] = selected->paragraphs[i].first_line;
+            f->note_starts[note] = choice->first_line;
             note = body;
         }
     }

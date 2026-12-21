@@ -20,24 +20,26 @@ static bool staged_plan_ranges(void)
     litryn_driver_sequence *s = NULL;
     CHECK(litryn_driver_build_commit(&b, &s) == LITRYN_OK);
     litryn_driver_build_destroy(&b);
+    const litryn_plan_bases other = {.first = 7, .from = 11};
     litryn_plan_ranges r;
     CHECK(litryn_plan_ranges_init(&r, allocator) == LITRYN_OK);
     a.fail_on_attempt = a.attempts + 1;
-    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3) == LITRYN_ERROR_OUT_OF_MEMORY);
+    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3, other) == LITRYN_ERROR_OUT_OF_MEMORY);
     a.fail_on_attempt = 0;
     CHECK(!r.source && !r.held && !r.runs.length);
-    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3) == LITRYN_OK);
-    CHECK(litryn_plan_ranges_take(&r, s, 3, 0, 2) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, SIZE_MAX, 0, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, 6, 8, 3) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, 6, 7, 3) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3, other) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_take(&r, s, 3, 0, 2, other) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, SIZE_MAX, 0, 1, other) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, 6, 8, 3, other) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, 6, 7, 3, other) == LITRYN_OK);
     litryn_plan_ranges lines;
     CHECK(litryn_plan_ranges_init(&lines, allocator) == LITRYN_OK);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, LITRYN_DRIVER_SPACES, 0, 0, 1) ==
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, LITRYN_DRIVER_SPACES, 0, 0, 1, other) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 8) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 8, other) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!lines.source && !lines.held);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 7) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 7, other) == LITRYN_OK);
     litryn_driver_sequence_drop(s);
     CHECK(litryn_driver_sequence_count(r.source) == 10);
     const size_t old[] = {SIZE_MAX, 0, 1, 2, SIZE_MAX, SIZE_MAX, 7, 8, 9, SIZE_MAX};
@@ -59,6 +61,8 @@ static bool staged_plan_ranges(void)
     CHECK(litryn_driver_sequence_count(lines.source) == 10);
     size_t slot;
     CHECK(litryn_plan_ranges_index(&lines, 7, &slot) && slot == 29);
+    const litryn_plan_bases *bases = litryn_plan_ranges_read(&lines, 7, &slot);
+    CHECK(bases && bases->first == 7 && bases->from == 11 && slot == 29);
     litryn_plan_ranges_rewind(&lines, 4);
     CHECK(lines.held == 3 && litryn_plan_ranges_index(&lines, 3, &slot) && slot == 25);
     CHECK(!litryn_plan_ranges_index(&lines, 4, &slot) && slot == 1);

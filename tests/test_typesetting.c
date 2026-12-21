@@ -113,6 +113,7 @@ typedef struct backend
 {
     size_t fonts, shapes, largest_egc;
     unsigned bad;
+    bool certify, hazard, withdraw;
     bool ligature, split_faces, regional, unavailable, font_error, shape_error;
     litryn_typesetting_shape_request calls[128];
     litryn_typesetting_font_request font_calls[3];
@@ -216,7 +217,12 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             g[2] = tmp;
         }
     }
-    litryn_result status = emit(sink, g, n, b->bad == 4 ? 0 : 1000, 0);
+    const bool probe = q->logical_length < q->context_length;
+    if (b->hazard && probe && n)
+        g[0].flags |= LITRYN_TYPESETTING_UNSAFE_TO_CONCAT;
+    const bool valid = b->certify && !(b->withdraw && probe);
+    litryn_result status = emit(sink, g, n, b->bad == 4 ? 0 : 1000,
+                                valid ? LITRYN_TYPESETTING_CONCAT_SAFETY_VALID : 0);
     if (b->bad == 10 && status == LITRYN_OK)
         status = emit(sink, g, n, 1000, 0);
     return status;
@@ -1276,6 +1282,35 @@ static bool failed_patch(const char *base, const char *text, size_t kept_count,
     return true;
 }
 
+/* Both old and new sides must certify every cut. Compare the entire
+ * publication with a cold shape, including RTL cluster numbering. */
+static bool edit_run(const char *base, const char *edited, bool hazard, bool withdraw)
+{
+    setup before;
+    setup after;
+    CHECK(prepare(&before, base, 0) && prepare(&after, edited, 0));
+    backend b = {.certify = true, .hazard = hazard, .withdraw = withdraw};
+    litryn_typesetting_report original;
+    litryn_typesetting_report patched;
+    litryn_typesetting_report cold;
+    const litryn_allocator a = litryn_allocator_system();
+    CHECK(shape_retained(&before, &b, a, NULL, &original));
+    cleanup(&before);
+    const size_t initial = b.shapes;
+    CHECK(shape_retained(&after, &b, a, original.result, &patched));
+    CHECK(b.shapes - initial == patched.work.shaper_calls);
+    CHECK(b.calls[initial].logical_length < b.calls[initial].context_length);
+    const bool joined = !hazard && !withdraw;
+    CHECK(patched.work.spliced_runs == (size_t)joined && !!patched.work.replayed_glyphs == joined &&
+          patched.work.shaper_calls == (joined ? 1u : 2u));
+    CHECK(shape_retained(&after, &b, a, NULL, &cold));
+    CHECK(litryn_typesetting_equal(patched.result, cold.result));
+    litryn_typesetting_destroy(patched.result);
+    litryn_typesetting_destroy(cold.result);
+    cleanup(&after);
+    return true;
+}
+
 /* Reuse follows equal glyph inputs and joining context. This backend
  * does not certify cuts inside a run. */
 static bool run_context(const char *base, const char *edited, size_t reused)
@@ -1502,6 +1537,14 @@ static bool retained_patch(void)
     CHECK(run_context("fi\\strong{café}xy", "fi\\strong{the}xy", 2));
     CHECK(run_context("fi\\strong{first}xy", "fi\\strong{word}xz", 1));
     CHECK(run_context("fi1xy", "fi2xy", 0));
+    CHECK(edit_run("abcdefghijklmnop", "abcdefNEWghijklmnop", false, false));
+    CHECK(edit_run("abcdefNEWghijklmnop", "abcdefghijklmnop", false, false));
+    CHECK(edit_run("abcdefghijklmnop", "abcdefXhijklmnop", true, false));
+    CHECK(edit_run("abcdefghijklmnop", "abcdefXhijklmnop", false, true));
+    CHECK(edit_run("abcdefghijklmnop", "abcdefghijklmnopq", false, false));
+    CHECK(edit_run("abcdefghijklmnop", "zabcdefghijklmnop", false, false));
+    CHECK(edit_run("אבגדהוזחטיכלמנ", "אבגדהרשוזחטיכלמנ", false, false));
+    CHECK(edit_run("abcde\u0301fghijklmnop", "abcde\u0300fghijklmnop", false, false));
     /* Dual-joining on both sides, then right-joining, then a
      * transparent mark between the new letter and the final run. */
     CHECK(run_context("بت\\strong{ب}بت", "بت\\strong{ت}بت", 2));

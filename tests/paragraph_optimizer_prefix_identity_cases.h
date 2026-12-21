@@ -44,7 +44,8 @@ static bool prefix_identity_reuse(bool outgoing)
             litryn_paragraph_optimizer_view fv;
             CHECK(litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
             CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-            CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+            CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow ==
+                  litryn_paragraph_optimizer_paragraph_at(fv.result, 0).overflow);
             reused += fast.interactive.prefix_identity_reuses;
             reconstructions += fast.interactive.reconstruction_preparations;
             if (changed)
@@ -132,7 +133,8 @@ static bool fixed_tracking_routes(void)
                 fprintf(stderr, "fixed tracking text=%u width=%lld differs\n", text,
                         (long long)width);
             CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-            CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+            CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow ==
+                  litryn_paragraph_optimizer_paragraph_at(fv.result, 0).overflow);
             safe += fast.interactive.safe_edges;
             prepared += fast.interactive.prepared_reuse_edges;
             prefixed += fast.interactive.compact_prefix_prepared_edges;
@@ -216,7 +218,8 @@ static bool desired_spacing_routes(void)
                     fprintf(stderr, "desired text=%u value=%u width=%lld differs\n", text, value,
                             (long long)width);
                 CHECK(value_fingerprint(&ev) == value_fingerprint(&fv));
-                CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
+                CHECK(litryn_paragraph_optimizer_paragraph_at(ev.result, 0).overflow ==
+                      litryn_paragraph_optimizer_paragraph_at(fv.result, 0).overflow);
                 changed += value_fingerprint(&ev) != value_fingerprint(&nv);
                 safe += fast.interactive.safe_edges;
                 litryn_paragraph_optimizer_destroy(fast.result);

@@ -45,6 +45,8 @@ typedef enum litryn_stage
 typedef struct litryn_stage_work
 {
     litryn_stage_count stage[LITRYN_STAGES];
+    /* Paragraph shaper input, including probes and retries, excluding context. */
+    size_t shaper_bytes;
     /* Glyph geometry's runs made (litryn_glyph_geometry_work.runs_made), its walks of its runs
      * whose change was found over every line because the one found near the edit did not stand
      * (runs_rederived), and those made whole because neither stood, a defect (runs_redone):
@@ -52,6 +54,8 @@ typedef struct litryn_stage_work
     size_t runs_made, runs_rederived, runs_redone;
     /* Searches for paragraph labels in page order, excluding sequential reads. */
     size_t label_seeks;
+    /* Shared target chunks containing objects with source-relative origins. */
+    size_t shared_object_chunks;
     /* Post-edit relocation reads of stop-source segments and individual stop positions.
      * Excludes the verification walk. */
     size_t relocation_segments, relocation_stops;
@@ -86,9 +90,12 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     }
     to->relocation_segments = litryn_stage_sum(to->relocation_segments, from->relocation_segments);
     to->relocation_stops = litryn_stage_sum(to->relocation_stops, from->relocation_stops);
+    to->shared_object_chunks =
+        litryn_stage_sum(to->shared_object_chunks, from->shared_object_chunks);
     to->label_seeks = litryn_stage_sum(to->label_seeks, from->label_seeks);
     to->runs_made = litryn_stage_sum(to->runs_made, from->runs_made);
     to->runs_rederived = litryn_stage_sum(to->runs_rederived, from->runs_rederived);
+    to->shaper_bytes = litryn_stage_sum(to->shaper_bytes, from->shaper_bytes);
     to->runs_redone = litryn_stage_sum(to->runs_redone, from->runs_redone);
     to->converged_by_offset = litryn_stage_sum(to->converged_by_offset, from->converged_by_offset);
     to->converged_by_cost = litryn_stage_sum(to->converged_by_cost, from->converged_by_cost);

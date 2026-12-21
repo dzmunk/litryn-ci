@@ -5,6 +5,7 @@ import { compareProjectProfile, projectLibraryPathAllowed } from './project.mjs'
 import { projectProfile } from './project_profile.mjs';
 import {
     VERSION,
+    LIMIT,
     OP,
     COMPOSITION_FIELD,
     PARAGRAPH_FIELDS,
@@ -2403,7 +2404,7 @@ export async function createEditorHost({
                     (body.repeats !== undefined &&
                         (!Number.isInteger(body.repeats) ||
                             body.repeats < 1 ||
-                            body.repeats > 15 ||
+                            body.repeats > LIMIT.repeats ||
                             (body.action !== 1 && !(body.action === 2 && body.typing)) ||
                             body.target[8] !== body.target[9] ||
                             body.text !== '' ||

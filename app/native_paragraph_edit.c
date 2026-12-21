@@ -154,7 +154,8 @@ static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_sn
 }
 
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
-                                         const litryn_evaluated_view *now, bool verify,
+                                         const litryn_evaluated_view *now,
+                                         const litryn_evaluated_run *range, bool verify,
                                          litryn_native_paragraph_edit *edit,
                                          litryn_stage_count *semantics)
 {
@@ -192,7 +193,7 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
             return LITRYN_OK;
         }
         size_t changed = 0;
-        TRY(litryn_snapshot_chunks_in_place(last, now, edit->chunks, count, verify, &changed));
+        TRY(litryn_snapshot_chunks_update(last, now, NULL, edit->chunks, count, verify, &changed));
         if (changed > 1 && edit->ask_alone)
         {
             return held_in_place(a, &x, &y, changed, edit);
@@ -208,9 +209,22 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
     }
     else
     {
-        TRY(litryn_snapshot_chunks_range(last, now, edit->chunks, count, verify, &p, &m, &n));
-        /* Paragraphs added whole replaced none, and none replaced ones taken away whole: a plain
-         * one beside them, unchanged, then stands on both sides. */
+        if (!range)
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+            return LITRYN_OK;
+        }
+        p = range->first;
+        m = range->was_count;
+        n = range->count;
+        size_t changed = 0;
+        TRY(litryn_snapshot_chunks_update(last, now, range, edit->chunks, count, verify, &changed));
+        if (changed != n)
+        {
+            edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+            return LITRYN_OK;
+        }
+        /* Composition needs a paragraph on both sides of the splice. */
         if (!m != !n && p && plain_paragraph(&y, p - 1))
         {
             --p;

@@ -285,23 +285,14 @@ litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
                                            const litryn_evaluated_view *now, size_t *match,
                                            size_t count, bool verify);
 
-/* The same comparison for two views of one story with equal paragraph counts, each chunk with the
- * one at its own index only: match[i] is i where chunk i writes as it did, else SIZE_MAX, and
- * *changed counts the chunks that do not. A view that took last's records but for the chunks its
- * realization made again, nothing else numbered anew (litryn_evaluated_taken_from), has every other
- * chunk equal by that statement, compared too under verify. */
-litryn_result litryn_snapshot_chunks_in_place(const litryn_evaluated_view *last,
-                                              const litryn_evaluated_view *now, size_t *match,
-                                              size_t count, bool verify, size_t *changed);
-
-/* The same comparison for two views of one story, as one range of paragraphs replaced: the
- * chunks writing as they did at their own index from the start, then those at their place from
- * the end, so that last's chunks [first, first + was_count) became now's [first, first +
- * now_count). match[i] is the chunk of last chunk i of now writes as, SIZE_MAX in the range. */
-litryn_result litryn_snapshot_chunks_range(const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now, size_t *match,
-                                           size_t count, bool verify, size_t *first,
-                                           size_t *was_count, size_t *now_count);
+/* Compare chunks at corresponding positions. Only a supplied driver
+ * range can shift positions. Its replacement slots are dirty. A held
+ * chunk with unchanged numbering is also compared by value under verify.
+ * match gives the prior index or SIZE_MAX, counted in changed. */
+litryn_result litryn_snapshot_chunks_update(const litryn_evaluated_view *last,
+                                            const litryn_evaluated_view *now,
+                                            const litryn_evaluated_run *resize, size_t *match,
+                                            size_t count, bool verify, size_t *changed);
 
 /* Trusted native-presentation owner supplies an already checked matching SVG
  * fragment and query packet. Uses the same semantic serializer/inspector. */

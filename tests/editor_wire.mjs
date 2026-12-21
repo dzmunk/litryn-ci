@@ -2808,11 +2808,11 @@ for (const [at, v] of [
         /Invalid repeated for its operation/,
     );
     visual.writeBigUInt64BE(3n, 8);
-    for (const keys of [1, 15]) {
+    for (const keys of [1, 128, 255]) {
         visual.writeBigUInt64BE(BigInt(keys), 122 * 8);
         assert.equal(decodeResponse(visual, { protocol: 35, op: 3 }).repeated, keys);
     }
-    visual.writeBigUInt64BE(16n, 122 * 8);
+    visual.writeBigUInt64BE(256n, 122 * 8);
     assert.throws(
         () => decodeResponse(visual, { protocol: 35, op: 3 }),
         /Invalid visual repeat count/,
