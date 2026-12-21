@@ -657,6 +657,13 @@ Deleting an opaque closer (Lua, literal group) or creating an opener may reparse
 recovery never escapes opaque ownership, and candidate bytes inside Lua or comment payloads are
 never restart points.
 
+An insertion exactly at a Content closer restarts within that body, including its
+preceding checkpoint and any lookahead dependencies. A body with no child starts at
+its opening boundary. The parser must converge at an unchanged checkpoint or the same
+mapped closer. A new brace that closes the body early cannot satisfy that check.
+The authored update moves the body's end and closing delimiter past an insertion there.
+The opening delimiter and the body's start stay on the near side of a leading insertion.
+
 On convergence the replacement forest is frozen and spliced into the old preorder records: only
 ancestor summaries and ancestor-local diagnostic offsets are rewritten, and unaffected payload and
 index subtrees are shared. A multi-island batch composes prefix, verified gaps, forests and suffix

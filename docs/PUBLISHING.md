@@ -1858,7 +1858,8 @@ being paragraph i with the records before it that no paragraph holds and the las
 after the last paragraph. Each chunk declares what it is made from:
 
 - *Its nodes*: the identities of the authored items its suppliers belong to, the paragraph's own
-  and a separator item's before it. A footnote's body, collected after the text, is a chunk of its
+  and a separator item's before it. A persistent or transient empty paragraph declares its
+  authored occurrence even when no supplier contributed text. A footnote's body is a chunk of its
   note's node. The authored update states which nodes it replaced: the edited items, made again
   node for node in the shape they had (their calls' values, a note's body among them, keeping
   their handles) or as other items, and every node they hold; every other node keeps its handle
@@ -1906,8 +1907,9 @@ after the last paragraph. Each chunk declares what it is made from:
   are recorded once a pass with no walk of the taken chunks. Under verify they are compared with
   those the full realization records.
 - *Its counts* in each numbering it adds to: bytes, items, mappings, suppliers, boundaries and
-  paragraphs. A chunk's bases, the numbers of its first records, are the sums of the counts before
-  it, derived by the driver and stored in no record.
+  typography contexts. Paragraphs follow chunk order. The driver derives bases by summing
+  counts before a cut. This distinguishes consecutive empty paragraphs even when all have
+  the same logical text offset. Positions used to measure a cut live only during the walk.
 
 A sequence's chunks are the entries of a persistent sequence (`src/blocks.h`) whose sums are their
 counts, so a base is a prefix sum found in time logarithmic in the chunks. Each sequence has an
@@ -1933,12 +1935,14 @@ items again as m (a paragraph split or two joined, an item or heading added or r
 the builder inside the story. Each chunk's prefix value is what the flow hands on between
 paragraphs: its leading, pending and taken break, tab and fixed-space state, list marker, whether
 the next paragraph is unindented, separation, generated line count, paragraph scope, the
-boundaries pending at the chunk's start, and how many boxes, tables (with their parts, column
+side of the gap where the next walk begins, and how many boxes, tables (with their parts, column
 widths and row cells) and gradients the typography's store holds there
 (`litryn_typography_numbered`), and whether the footnotes' bodies collected after the text have
 begun. It is resumable only where the text's own body alone is open and no paragraph is held (a
 heading's, kept with the paragraph after it, so a paragraph directly after a heading walks from the
-heading). The first chunk is handed what entering the text leaves, before the gap before its first
+heading). When an item closes its own paragraph, a walk can resume before the following
+gap. Assembly then reads the gap from the preceding child's end and hands the next walk
+every space and separator exactly once. The first chunk is handed what entering the text leaves, before the gap before its first
 item, and a walk resumed there reads that gap again as a walk of the whole text does, so an edit in
 the first paragraph walks from the text's start; before a footnote's body the paragraph open is
 completed and the text's scope taken
@@ -1976,7 +1980,11 @@ keeps its record and id by reference. A stage with an exact equality and a shape
 (`litryn_driver_stage.equal`, `shape`) has each chunk it made compared with the chunks the made
 ones replaced, those the change named and those made again past them, found among them alone by
 shape and never in the whole last sequence. A made chunk equal to one stands for it, backdated:
-it keeps that chunk's record and id, its own record is dropped and no id is drawn. The ids the new
+it keeps that chunk's record and id, its own record is dropped and no id is drawn. Within a
+shape, candidates stay in old sequence order. Once a match claims one, later searches jump
+over the claimed run and extend the jump as they find more matches. A collision still needs
+exact comparison. Rejected candidates stay available. The driver's `candidate_visits` counts
+both jumps and equality probes separately from the shape search. The ids the new
 sequence holds no more (`litryn_driver_report.gone`) are the change a later stage, whose chunks
 are known by these ids, walks with. A failed walk may have drawn ids that no chunk holds. Under
 `verify` every taken chunk is made again, one at a time, and compared with the one taken, its
@@ -2125,11 +2133,14 @@ scope is read again), and its objects moved with its source; otherwise its targe
 moved, a note's scoped to its body as it stands now. A chunk made again is captured as the full
 capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
 capable, and the answers past it are the last ones under the tokens the Texts have now, held by
-chunk as the targets are. Otherwise the targets are captured whole. A direct story's blank lines
-and empty bodies use the same current owner, marker and gap checks in both captures. Finding a marker's enclosing flow scopes uses the same ordered child search as
-range editing. The search only locates a candidate. The full marker must fit its origin
-and the current authored query still proves the target. These targets
-are always made afresh, even when the adjacent Texts are kept. The records live in the
+chunk as the targets are. Otherwise the targets are captured whole. For a kept direct story marker, the previous
+capability is valid only for the same immutable node and lineage, at its current child slot
+in the story, with its entire source interval mapped intact. The current body and delimiters
+are checked once for these markers. Capture still copies each marker's record with its
+current occurrence, paragraph and coordinates. New, nested, forwarded or unproved markers
+use the full authored query, with the same ordered child search as range editing. Empty
+bodies need fresh gap evidence. Editing always checks the current publication again.
+The records live in the
 publication's records allocator, which outlives every capture that may hold them; without one, no
 capture holds another's. A page's edit records compare a chunk two captures hold as one record by
 its bases alone (`litryn_forward_chunk_shared`).
@@ -2177,8 +2188,12 @@ story's reading for its semantic index (headings, figures, notes, lists, referen
 formats), and the walks of every node (shared values read, figure and element sites, spot inks,
 style names used, a node in error). Each root child's text (its Content argument) is a driver
 sequence of its items (`litryn_publishing_text_chunks`), each chunk known by its item's node and
-made from the nodes in it those walks read: its calls, symbols, records, Lua and nodes in error or
-with issues, held as the chunk's further identities. A chunk counts, each a space of the driver,
+made from the nodes in it those walks read, held as the chunk's further identities. Names
+and warnings read symbols, records, Lua, nodes with problems, calls with arguments and
+the sites of breaks, pictures, anchored objects and calls whose names require resolution.
+Giving a native element only a Content body adds no argument to those readers. Its body
+is visited independently, so a style used inside it still counts. Semantic reading and
+page placement have separate inputs. A chunk counts, each a space of the driver,
 those nodes, the nodes a reading reads (a call, an empty inline format, or one for an item nested
 as deep as a reading goes) and its `\page` and `\spread` calls. Each walk finds just the items
 counting something for it, in time logarithmic in the items, and an item counting nothing adds
@@ -2734,7 +2749,9 @@ the text before it; one outside the story's own origins adds none) and stops no 
 line's page. They are looked for only while some page would be pending, or when a later text's stop
 reads them. A story so stopped later raises the stop of every story captured after it; when an
 earlier one was stopped short of it, the compile composes again with the raised stop, the stories
-that hold it kept (`litryn_native_publication_stops`).
+that hold it kept (`litryn_native_publication_raised_stop`). A single story has no such
+dependency. When a deletion leaves the old viewport beyond the end, its window requests no
+pages. The caret, explicit requests, completed prefix and pages taken whole still apply.
 
 A line past the stop may be read before an exact one: a note set at an exact page's foot is read
 after its paragraph, which runs on to a pending page. The exact lines then keep their reading order

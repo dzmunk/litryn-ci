@@ -450,6 +450,45 @@ static void new_chunks_take_new_ids_and_taken_ones_keep_theirs(void)
     CHECK(state.live_count == 0 && store_state.live_count == 0);
 }
 
+/* All candidates have the same shape. Leave the first available
+ * for the last match and claim the intervening run in order. */
+static void repeated_records_skip_claimed_candidates(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, a);
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *last = NULL;
+    litryn_u64 named[ITEMS];
+    item made[ITEMS];
+    for (size_t i = 0; i < ITEMS; ++i)
+    {
+        named[i] = m.items[i].identity;
+        m.items[i].content = i ? 100 : 104;
+        made[i] = (item){.identity = 2000 + i, .content = i + 1 == ITEMS ? 104 : 100};
+    }
+    CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+    runs_replace(&m, 0, ITEMS, made, ITEMS);
+    const litryn_driver_change change = {.identities = named, .count = ITEMS};
+    const litryn_driver_stage stage = runs_stage(&m, &ids, false);
+    litryn_driver_report report;
+    litryn_driver_sequence *now = NULL;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+    CHECK(report.backdated == ITEMS && !report.gone.count && ids.next == ITEMS);
+    CHECK(report.equal_calls == 2 * ITEMS - 1 && report.candidate_visits <= 3 * ITEMS);
+    for (size_t i = 0; i < ITEMS; ++i)
+    {
+        litryn_u64 was = 0;
+        litryn_u64 id = 0;
+        const record *before = record_at(last, (i + 1) % ITEMS, &was);
+        CHECK(record_at(now, i, &id) == before && id == was);
+    }
+    litryn_driver_sequence_drop(now);
+    litryn_driver_sequence_drop(last);
+    CHECK(!state.live_count && !state.metadata_error);
+}
+
 static void a_made_chunk_equal_to_one_it_replaced_stands_for_it(void)
 {
     test_allocator_state store_state = {0};
@@ -1231,6 +1270,7 @@ int main(void)
     a_cursor_reads_records_alone_in_order();
     a_cursor_reads_records_in_batches_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
+    repeated_records_skip_claimed_candidates();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();
     records_live_in_their_store_and_go_with_their_last_holder();

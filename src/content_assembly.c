@@ -387,6 +387,7 @@ static litryn_result gap(litryn_content_assembly *a, const assembly_frame *f, si
     }
     TRY(litryn_parser_cursor_seek(&c, f->cursor));
     c.length = end;
+    bool first = true;
     while (c.position < end)
     {
         TRY(charge(a, LITRYN_FLOW_LIMIT_VISITS, 1));
@@ -429,6 +430,8 @@ static litryn_result gap(litryn_content_assembly *a, const assembly_frame *f, si
                                                 .role = LITRYN_AUTHORED_ORIGIN_TEXT_FRAGMENT};
             if (!f->trivia)
             {
+                e.gap_first = first;
+                first = false;
                 TRY(emit(a, e));
             }
         }
@@ -709,23 +712,21 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                 f->leaf = true;
                 f->body = litryn_authored_handle_null();
             }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NONE &&
-                     shared_value_named(a, f->event.node, &call))
+            else if ((call.core_form == LITRYN_AUTHORED_CORE_NONE &&
+                      (shared_value_named(a, f->event.node, &call) || artwork_named(a, &call))) ||
+                     call.core_form == LITRYN_AUTHORED_CORE_REF ||
+                     call.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
+                     call.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
+                     call.core_form == LITRYN_AUTHORED_CORE_TODAY ||
+                     call.core_form == LITRYN_AUTHORED_CORE_CONTENTS ||
+                     call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
+                     call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
+                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION ||
+                     call.core_form == LITRYN_AUTHORED_CORE_BREAK)
             {
-                /* A \\let value written as a command (LANGUAGE §12, "Names in use"): a
-                 * generated leaf whose text typography resolves, a string or a number. */
-                if (!call.complete || !call.has_name || f->info.child_count)
-                {
-                    return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                }
-                f->style = true;
-                f->leaf = true;
-                f->body = litryn_authored_handle_null();
-            }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NONE && artwork_named(a, &call))
-            {
-                /* A use of an \\artwork in text (LANGUAGE §5): a picture, never a call;
-                 * typography places it (a figure's picture) or refuses it where it stands. */
+                /* Shared value, artwork or generated leaf: no call, no Content. A figure's
+                 * picture is a leaf too: its figure reads it, and its body is never text; a
+                 * \\break holds none, typography reads its kind. */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
@@ -740,27 +741,6 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                  * graph draws its visual; typography places it as an artwork's use. Its arguments,
                  * a body among them, are its Lua's, never text. */
                 if (!call.complete)
-                {
-                    return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                }
-                f->style = true;
-                f->leaf = true;
-                f->body = litryn_authored_handle_null();
-            }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_REF ||
-                     call.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
-                     call.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
-                     call.core_form == LITRYN_AUTHORED_CORE_TODAY ||
-                     call.core_form == LITRYN_AUTHORED_CORE_CONTENTS ||
-                     call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
-                     call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
-                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION ||
-                     call.core_form == LITRYN_AUTHORED_CORE_BREAK)
-            {
-                /* Generated leaf: typography resolves its text; no call, no Content. A figure's
-                 * picture is a leaf too: its figure reads it, and its body is never text; a
-                 * \\break holds none, typography reads its kind. */
-                if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
@@ -951,8 +931,8 @@ static litryn_result walk(litryn_content_assembly *a)
             TRY(enter(a, f));
             if (a->request.resume && a->stack.length == 1)
             {
-                /* The text, entered before: its children from the one resumed before, whose gap
-                 * was read, numbered on from the ones before. */
+                /* The text, entered before: its children from the one resumed before, numbered
+                 * on from the ones before. */
                 if (!f->event.authored || !f->gaps || a->request.resume_child > f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
@@ -960,29 +940,32 @@ static litryn_result walk(litryn_content_assembly *a)
                 --a->events.length;
                 a->report.work.occurrences = a->request.resume_occurrence;
                 f->next = a->request.resume_child;
-                if (f->next == f->info.child_count)
+                const bool at_end = f->next == f->info.child_count;
+                if (f->next)
                 {
-                    /* After its last child, as a walk of it leaves its cursor, the gap after it
-                     * read: the bodies of the footnotes asked for. */
+                    /* A gap belongs to the walk that consumed it. Resume on its
+                     * near side at the preceding child's end, or on its far
+                     * side at this child's start. */
+                    const bool previous = at_end || a->request.resume_gap;
+                    litryn_authored_handle child;
+                    litryn_authored_origin o = {0};
+                    TRY(litryn_authored_result_child(a->request.document.authored, f->event.node,
+                                                     f->next - previous, &child));
+                    TRY(whole(a, child, &o));
+                    if (o.source_entry != f->entry || o.start < f->cursor || o.start > f->end ||
+                        o.length > f->end - o.start)
+                    {
+                        return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
+                    }
+                    f->cursor = o.start + (previous ? o.length : 0);
+                }
+                if (at_end)
+                {
                     if (a->wrapper.length)
                     {
                         return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                     }
-                    if (f->next)
-                    {
-                        litryn_authored_handle child;
-                        litryn_authored_origin o = {0};
-                        TRY(litryn_authored_result_child(a->request.document.authored,
-                                                         f->event.node, f->next - 1, &child));
-                        TRY(whole(a, child, &o));
-                        if (o.source_entry != f->entry || o.start < f->cursor ||
-                            o.length > f->end - o.start)
-                        {
-                            return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                        }
-                        f->cursor = o.start + o.length;
-                    }
-                    a->gap_read = true;
+                    a->gap_read = !a->request.resume_gap;
                     for (size_t k = 0; k < a->request.footnote_count; ++k)
                     {
                         const assembly_note met = {.node = a->request.footnotes[k],
@@ -993,19 +976,6 @@ static litryn_result walk(litryn_content_assembly *a)
                 else if (a->request.footnote_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                }
-                if (f->next && f->next < f->info.child_count)
-                {
-                    litryn_authored_handle child;
-                    litryn_authored_origin o = {0};
-                    TRY(litryn_authored_result_child(a->request.document.authored, f->event.node,
-                                                     f->next, &child));
-                    TRY(whole(a, child, &o));
-                    if (o.source_entry != f->entry || o.start < f->cursor || o.start > f->end)
-                    {
-                        return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                    }
-                    f->cursor = o.start;
                 }
             }
         }

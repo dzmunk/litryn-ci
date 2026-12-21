@@ -65,6 +65,13 @@ typedef struct litryn_authored_text_edit_request
     litryn_authored_realized realized;
 } litryn_authored_text_edit_request;
 
+/* Current body proof shared by direct markers of one publication. The
+ * caller still proves each marker's identity, spelling and membership. */
+litryn_result litryn_edit_marker_scope(const litryn_authored_text_edit_request *request,
+                                       litryn_authored_content_scope scope, size_t *start,
+                                       size_t *end, litryn_authored_edit_capability *capability,
+                                       litryn_authored_edit_measurement *work);
+
 litryn_result litryn_authored_content_blankline_query(litryn_allocator,
                                                       const litryn_authored_text_edit_request *,
                                                       litryn_authored_content_scope,

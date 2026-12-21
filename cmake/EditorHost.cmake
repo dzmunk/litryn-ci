@@ -142,7 +142,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
             COMMAND litryn_editor_session_${subject}_tests --check-shards ${shards})
         set_tests_properties(litryn.editor_session.${subject}.shards PROPERTIES LABELS "editor;runtime;integration")
     endforeach()
-    # A word past the edit planners' fixed byte allowance: seconds a composition, about 3.5 GB.
+    # Editing a single word of more than a million bytes needs about 3.5 GB.
     # Named apart from editor_session so its regex does not take it; one such test at a time.
     if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT EMSCRIPTEN)
         add_test(NAME litryn.long_word_editing COMMAND litryn_editor_session_structure_tests --long-word)

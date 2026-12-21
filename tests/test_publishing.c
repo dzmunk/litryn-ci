@@ -1,9 +1,11 @@
+#include "chunk_driver.h"
 #include "graph_problems.h"
 #include "library.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "png_fixture.h"
 #include "publishing.h"
+#include "publishing_internal.h"
 #include "resource_digest.h"
 #include "test.h"
 #include <stdlib.h>
@@ -9035,23 +9037,63 @@ static bool unnamed_leaves(void)
 #undef UNNAMED_IMAGE
 #undef UNNAMED_PAGE
 
+/* Every note contributes to semantic reading. Only the nested block's
+ * style arguments contribute to the graph's name and warning walks. */
+static bool graph_readers(void)
+{
+    size_t names = 0;
+    for (size_t count = 4; count <= 400; count *= 10)
+    {
+        char text[32768];
+        size_t n = (size_t)snprintf(text, sizeof(text),
+                                    "\\style(b,leading:15pt)\n\\paginate(body){"
+                                    "\\quote{\\block(b){Words.}}\n\n");
+        for (size_t i = 0; i < count; ++i)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "Text\\footnote{Note.}\n\n");
+        }
+        CHECK(n + 2 < sizeof(text));
+        memcpy(text + n, "}", 2);
+        fixture f = {0};
+        litryn_publishing_report report = {0};
+        CHECK(prepare(&f, text) && build_named_files(&f, text, &report));
+        CHECK(report.outcome == LITRYN_PUBLISHING_READY);
+        size_t bodies = 0;
+        const litryn_publishing_text_chunks *text_chunks =
+            litryn_publishing_text_chunks_of(report.result, &bodies);
+        CHECK(bodies == 1);
+        size_t totals[LITRYN_DRIVER_SPACES];
+        litryn_driver_sequence_totals(text_chunks->items, totals);
+        if (!names)
+        {
+            names = totals[LITRYN_PUBLISH_TEXT_NODES];
+        }
+        CHECK(names && totals[LITRYN_PUBLISH_TEXT_NODES] == names);
+        CHECK(totals[LITRYN_PUBLISH_TEXT_READ] >= count + 2);
+        litryn_publishing_report_destroy(&report);
+        destroy(&f);
+    }
+    return true;
+}
+
 int main(void)
 {
-    if (!refusals_name_their_problem() || !opentype_style_plans() || !tracking_style_plans() ||
-        !transform_style_plans() || !overprint_style_plans() || !text_stroke_style_plans() ||
-        !math_font_style_plans() || !graphic_paint_plans() || !fill_none_plans() ||
-        !options_give_back() || !graphic_line_plans() || !box_edit_plans() || !edge_edit_plans() ||
-        !corner_and_styled_plans() || !style_box_plans() || !counter_style_plans() ||
-        !empty_body_warnings() || !off_page_warnings() || !semantic_bounds() ||
-        !page_numbering_plans() || !margin_text_plans() || !numbering_formats_whole() ||
-        !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
-        !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
-        !delete_style_ownership() || !duplicate_style_limits() || !generated_formatting() ||
-        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
-        !readable_creation() || !free_frame_names() || !long_frame_names() ||
-        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
-        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
-        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+    if (!graph_readers() || !refusals_name_their_problem() || !opentype_style_plans() ||
+        !tracking_style_plans() || !transform_style_plans() || !overprint_style_plans() ||
+        !text_stroke_style_plans() || !math_font_style_plans() || !graphic_paint_plans() ||
+        !fill_none_plans() || !options_give_back() || !graphic_line_plans() || !box_edit_plans() ||
+        !edge_edit_plans() || !corner_and_styled_plans() || !style_box_plans() ||
+        !counter_style_plans() || !empty_body_warnings() || !off_page_warnings() ||
+        !semantic_bounds() || !page_numbering_plans() || !margin_text_plans() ||
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !delete_style_ownership() || !duplicate_style_limits() ||
+        !generated_formatting() || !readable_declarations() ||
+        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
+        !free_frame_names() || !long_frame_names() || !page_creation_restates_nothing() ||
+        !extend_restates_nothing() || !sibling_order() || !language_admission() ||
+        !subjects_first() || !flow_geometry() || !generated_rows() || !flow_edits() ||
+        !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
         !composer_cascade())
     {
         return 1;

@@ -210,9 +210,9 @@ typedef struct litryn_publication_pictures
     litryn_allocator allocator;
 } litryn_publication_pictures;
 
-/* Replaces `out` with a copy of `pictures` (released first; empty when there are none). */
+/* Replaces `kept` with a copy of `pictures` (released first; empty when there are none). */
 litryn_result litryn_publication_pictures_copy(litryn_allocator, const litryn_publishing_pictures *,
-                                               litryn_publication_pictures *out);
+                                               litryn_publication_pictures *kept);
 
 /* Frees them; idempotent. */
 void litryn_publication_pictures_release(litryn_publication_pictures *);

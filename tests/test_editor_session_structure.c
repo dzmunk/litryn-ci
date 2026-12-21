@@ -3245,9 +3245,8 @@ static bool word_stop(litryn_editor_session *session, size_t at, litryn_live_edi
     return false;
 }
 
-/* A word longer than the edit planners' fixed byte allowance (1,000,000) edits as a short one:
- * the allowance grows with the source (forward_limits in live_session.c, DEVELOPMENT "No artificial
- * limits"). Typing at its middle, Backspace and Delete at its start, middle and end, erasing a
+/* A word over a million bytes edits as a short one (DEVELOPMENT "No artificial limits").
+ * Typing at its middle, Backspace and Delete at its start, middle and end, erasing a
  * selected letter and Enter at its middle each commit the bytes a byte model gives, and the last
  * state equals a cold session's facts. Release only: each composition of the word takes seconds,
  * the session about 3 GB. */
@@ -4196,6 +4195,61 @@ static bool empty_block_carets(void)
     return true;
 }
 
+/* Planning at a small local target must still work when the syntax
+ * tree has more records than an ordinary operation inspects. */
+static bool edit_long_body(void)
+{
+    static const char head[] = "\\paginate(text){";
+    static const char line[] = "\\blankline\n\n";
+    static char source[sizeof(head) + 10500 * (sizeof(line) - 1)];
+    size_t n = sizeof(head) - 1;
+    memcpy(source, head, n);
+    for (size_t i = 0; i < 10500; ++i)
+    {
+        memcpy(source + n, line, sizeof(line) - 1);
+        n += sizeof(line) - 1;
+    }
+    memcpy(source + n - 2, "}\n", 3);
+    test_allocator_state memory = {0};
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
+    native.retention_allocator = litryn_allocator_system();
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    litryn_editor_session *s;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2310, &policy,
+                                                  source, n, NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    const size_t at = n - (sizeof(line) - 1);
+    const litryn_editor_command q = {.revision = 1, .from = at, .to = at};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_reveal(s, &q, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    litryn_editor_command c = {.sequence = 1,
+                               .revision = 1,
+                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .target = receipt.reveal,
+                               .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK);
+        CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(relocated_caret(s, &c.target));
+        ++c.sequence;
+        c.revision = report.revision;
+        c.action = LITRYN_LIVE_EDIT_DELETE_BACKWARD;
+    }
+    CHECK(bytes_are(s, source));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
 /* Repeated structural keys. The batch has the bytes, cursor and Undo stops of
  * separate Enter presses. Deletion stops before the last marker, and a full
  * Backspace run undoes together. The same receipt is safe to recover exactly. */
@@ -4301,6 +4355,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(enter_over_note_mark());
     SESSION_CASE(arrows_cross_containers());
     SESSION_CASE(typing_undo_steps());
+    SESSION_CASE(edit_long_body());
     SESSION_CASE(repeated_structural_keys());
     SESSION_CASE(empty_block_carets());
     SESSION_CASE(enter_over_text());
@@ -4349,7 +4404,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--typing"))
     {
-        const bool passed = repeated_structural_keys() && typing_undo_steps();
+        const bool passed = edit_long_body() && repeated_structural_keys() && typing_undo_steps();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

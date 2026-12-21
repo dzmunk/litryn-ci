@@ -1480,16 +1480,11 @@ static litryn_result correction_marker(litryn_allocator allocator,
     return status;
 }
 
-litryn_result litryn_authored_content_blankline_query(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_content_scope scope, litryn_authored_origin *out_origin,
-    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
+litryn_result litryn_edit_marker_scope(const litryn_authored_text_edit_request *request,
+                                       litryn_authored_content_scope scope, size_t *start,
+                                       size_t *end, litryn_authored_edit_capability *capability,
+                                       litryn_authored_edit_measurement *work)
 {
-    if (!litryn_allocator_is_valid(allocator) || !request || !out_origin || !out_capability ||
-        !scope.records || !scope.bytes)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     litryn_result status = litryn_edit_validate_text_request(request);
     if (status != LITRYN_OK)
     {
@@ -1501,12 +1496,28 @@ litryn_result litryn_authored_content_blankline_query(
     }
     litryn_authored_text_edit_request r = *request;
     r.content_scope = &scope;
+    return litryn_edit_content_interior(&r, scope, start, end, work, capability);
+}
+
+litryn_result litryn_authored_content_blankline_query(
+    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
+    litryn_authored_content_scope scope, litryn_authored_origin *out_origin,
+    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
+{
+    if (!litryn_allocator_is_valid(allocator) || !request || !out_origin || !out_capability ||
+        !scope.records || !scope.bytes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_text_edit_request r = *request;
+    r.content_scope = &scope;
     litryn_authored_edit_measurement work = {0};
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
     litryn_authored_origin origin = {0};
     size_t start;
     size_t end;
-    status = litryn_edit_content_interior(&r, scope, &start, &end, &work, &capability);
+    litryn_result status =
+        litryn_edit_marker_scope(request, scope, &start, &end, &capability, &work);
     if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         status = correction_marker(allocator, &r, r.target, &origin, &capability, &work);

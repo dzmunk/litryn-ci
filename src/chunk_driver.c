@@ -805,7 +805,9 @@ typedef struct candidate
 {
     litryn_u64 shape;
     size_t chunk;
-    bool stood; /* A made chunk stands for it. */
+    /* Zero until claimed. Then the first index past a run of claimed
+     * candidates, possibly itself claimed by a later match. */
+    size_t next;
 } candidate;
 
 /* The walk's state: the build, the sums handed on so far and the prefix value, whether every chunk
@@ -928,10 +930,17 @@ static litryn_result backdate(walk *w)
                     hi = mid;
                 }
             }
-            for (; lo < m && c[lo].shape == shape; ++lo)
+            /* Keep the first unmatched candidate of each run reachable.
+             * Collapse only claimed neighbours. A rejected candidate can
+             * still match another record of this shape. */
+            size_t run = lo;
+            while (lo < m && c[lo].shape == shape)
             {
-                if (c[lo].stood)
+                ++w->report->candidate_visits;
+                if (c[lo].next)
                 {
+                    lo = c[lo].next;
+                    c[run].next = lo;
                     continue;
                 }
                 litryn_driver_chunk was;
@@ -942,6 +951,8 @@ static litryn_result backdate(walk *w)
                 TRY(stage->equal(stage->user, &now, &was, &equal));
                 if (!equal)
                 {
+                    ++lo;
+                    run = lo;
                     continue;
                 }
                 if (was.record)
@@ -955,7 +966,8 @@ static litryn_result backdate(walk *w)
                 p[i].record = was.record;
                 p[i].id = was.id;
                 p[i].backdated = true;
-                c[lo].stood = true;
+                c[lo].next = lo + 1;
+                c[run].next = lo + 1;
                 ++w->report->backdated;
                 break;
             }
@@ -969,7 +981,7 @@ static litryn_result backdate(walk *w)
         const size_t j = m ? c[i].chunk : at + i;
         const entry *e = litryn_blocks_get(&w->last->chunks, j);
         const litryn_u64 id = e->extra ? e->extra->id : 0;
-        if (id && !(m && c[i].stood))
+        if (id && !(m && c[i].next))
         {
             TRY(litryn_vector_append(&w->gone, &id, 1));
         }

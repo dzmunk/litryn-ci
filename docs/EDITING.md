@@ -829,10 +829,10 @@ typed text as strict UTF-8 of at most 65,536 bytes without CR, LF or NUL (`paylo
 `app/native_input.js`).
 
 The coordinator stages a plan's edits within the session policy's edit and storage limits and calls
-`litryn_live_apply` once. Planning charges 100,000 records and a byte allowance of 1 MB or four
-times the source length, whichever is larger (`forward_limits` in `app/live_session.c`). A session
-accepts 1,000,000 edit operations, no-ops included. Capture of targets, GAPs and stops has no fixed
-ceiling (`litryn_native_capture_default_limits`,
+`litryn_live_apply` once. The single-target and range planners use the same record and byte
+allowances as target capture. Even a local edit checks the current syntax and source, whose
+size is independent of the edit. A session accepts 1,000,000 edit operations, no-ops included.
+Planning and capture of targets, GAPs and stops have no fixed document ceiling (`litryn_native_capture_default_limits`,
 [DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): counts are bounded by the memory they take,
 debited and reported; one stop query is bounded at 8,000,000 visits. Planning work is reported apart
 from evaluation and shaping.

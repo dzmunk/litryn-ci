@@ -923,14 +923,14 @@ static litryn_result collect_tables(litryn_allocator a, litryn_native_presentati
     return s;
 }
 
-/* A Text's locator in a result with locators (the session's reuse-backed one). */
-static bool locate_text(const void *user, litryn_authored_handle text, const void **domain,
-                        litryn_u64 *token)
+/* A direct owner's locator in a result with locators (the session's reuse-backed one). */
+static bool locate_owner(const void *user, litryn_authored_handle owner, const void **domain,
+                         litryn_u64 *token)
 {
     const litryn_authored_result *authored = user;
     litryn_authored_locator locator;
     if (!litryn_authored_result_has_locators(authored) ||
-        litryn_authored_locator_from_handle(authored, text, &locator) != LITRYN_OK)
+        litryn_authored_locator_from_handle(authored, owner, &locator) != LITRYN_OK)
     {
         return false;
     }
@@ -2626,7 +2626,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                           .previous = recent ? &recent->answers : NULL,
                                           .answers = &p.answers,
                                           .lineage = policy->authored_lineage,
-                                          .locate = locate_text,
+                                          .locate = locate_owner,
                                           .locate_user = authored,
                                           .verify_answers = policy->verify_pages,
                                           .local = taking ? &moved : NULL,

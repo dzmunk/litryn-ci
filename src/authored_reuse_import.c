@@ -96,11 +96,15 @@ static litryn_result append_u32_length(litryn_vector *vector, const void *value)
     return litryn_vector_append(vector, value, 1);
 }
 
-/* A position after a change moves by it; one inside it has no place. */
-static bool map_point(const litryn_text_change *c, size_t count, size_t p, size_t *out)
+/* Only the story and its Content are rebuilt here. An insertion on
+ * their interior boundary belongs to the body: the opening delimiter
+ * stays put and the closing delimiter moves past the inserted bytes. */
+static bool map_point(const litryn_text_change *c, size_t count, size_t p, bool after, size_t *out)
 {
     size_t q = p; /* Modular: exact once every change before it is applied. */
-    for (size_t i = 0; i < count && p > c[i].old_start; ++i)
+    for (size_t i = 0;
+         i < count && (p > c[i].old_start || (after && p == c[i].old_start && !c[i].old_length));
+         ++i)
     {
         if (p - c[i].old_start < c[i].old_length)
         {
@@ -122,9 +126,10 @@ static litryn_result builder_append_origin(reuse_page_builder *builder,
         size_t start;
         size_t end;
         if (origin.length > SIZE_MAX - origin.start ||
-            !map_point(builder->changes, builder->change_count, origin.start, &start) ||
+            !map_point(builder->changes, builder->change_count, origin.start,
+                       origin.role == LITRYN_AUTHORED_ORIGIN_CLOSE_DELIMITER, &start) ||
             !map_point(builder->changes, builder->change_count, origin.start + origin.length,
-                       &end) ||
+                       origin.role == LITRYN_AUTHORED_ORIGIN_BODY, &end) ||
             end < start)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;

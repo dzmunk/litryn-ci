@@ -1,5 +1,6 @@
 #include "command_names.h"
 #include "parser_cursor.h"
+#include "parser_restart.h"
 #include "syntax_internal.h"
 
 #include "space_kind.h"
@@ -2811,49 +2812,6 @@ litryn_result litryn_syntax_tree_parse(litryn_syntax_tree *tree, const litryn_so
     return result;
 }
 
-static size_t entry_start(const litryn_syntax_tree *t, size_t e)
-{
-    size_t prefix[LITRYN_BLOCK_METRICS];
-    litryn_blocks_prefix(&t->records, e, prefix);
-    return prefix[0];
-}
-
-/* A restart checkpoint stores its lookahead dependency as a relative distance.
- * Reused successors keep that distance, so an edit inside an unchanged owner's
- * span (for example nested Content or a neutral Paragraph) would leave it stale.
- * Report whether the Content sibling following entry depends on lookahead that
- * began at or before position. */
-static bool next_depends_through(const litryn_syntax_tree *t, size_t entry, size_t position)
-{
-    const size_t parent = litryn_syntax_parent_entry(t, entry);
-    const size_t next = entry + litryn_syntax_record_at(t, entry)->as.node.entries;
-    if (parent == LITRYN_SYNTAX_NONE || next >= t->records.count ||
-        litryn_syntax_parent_entry(t, next) != parent)
-    {
-        return false;
-    }
-    const litryn_syntax_checkpoint *c = litryn_syntax_checkpoint_at(t, next);
-    if (c == NULL || c->lookahead_dependency == 0)
-    {
-        return false;
-    }
-    const size_t start = entry_start(t, next);
-    return c->lookahead_dependency > start || start - c->lookahead_dependency <= position;
-}
-
-/* The same test at entry's level and every ancestor level. */
-static bool successor_lookahead_crosses(const litryn_syntax_tree *t, size_t entry, size_t position)
-{
-    for (size_t e = entry; e != LITRYN_SYNTAX_NONE; e = litryn_syntax_parent_entry(t, e))
-    {
-        if (next_depends_through(t, e, position))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 static bool checkpoint_equal(litryn_syntax_checkpoint a, litryn_syntax_checkpoint b)
 {
     return a.column == b.column && a.indentation == b.indentation &&
@@ -2863,97 +2821,6 @@ static bool checkpoint_equal(litryn_syntax_checkpoint a, litryn_syntax_checkpoin
            a.content_start == b.content_start && a.root == b.root && a.flow == b.flow &&
            a.code == b.code && a.row == b.row && a.lookahead_boundary == b.lookahead_boundary &&
            a.lookahead_dependency == b.lookahead_dependency;
-}
-
-static size_t island_start_local(const litryn_syntax_tree *t, size_t first, size_t end)
-{
-    size_t e;
-    if (t->source_length == 0)
-    {
-        return LITRYN_SYNTAX_NONE;
-    }
-    e = litryn_blocks_find(&t->records, 0, first == 0 ? 0 : first - 1);
-    while (e != LITRYN_SYNTAX_NONE)
-    {
-        const litryn_syntax_record *r = litryn_syntax_record_at(t, e);
-        const size_t parent = litryn_syntax_parent_entry(t, e);
-        const size_t parent_end =
-            parent == LITRYN_SYNTAX_NONE
-                ? 0
-                : entry_start(t, parent) + litryn_syntax_record_at(t, parent)->as.node.length;
-        if (litryn_syntax_checkpoint_at(t, e) != NULL &&
-            (end < parent_end || (parent == 0 && end == parent_end)))
-        {
-            const litryn_syntax_checkpoint *dependency = litryn_syntax_checkpoint_at(t, e);
-            if (dependency->lookahead_dependency != 0)
-            {
-                const size_t start = entry_start(t, e);
-                if (dependency->lookahead_dependency > start)
-                {
-                    return LITRYN_SYNTAX_NONE;
-                }
-                const size_t target = start - dependency->lookahead_dependency;
-                e = litryn_blocks_find(&t->records, 0, target);
-                while (e != LITRYN_SYNTAX_NONE &&
-                       (entry_start(t, e) != target || litryn_syntax_checkpoint_at(t, e) == NULL))
-                {
-                    e = litryn_syntax_parent_entry(t, e);
-                }
-                /* A dependency owner without its own recorded dependency still
-                 * needs the preceding-child rule below: its predecessor decided
-                 * where it ended by inspecting the owner's first line. */
-                if (e == LITRYN_SYNTAX_NONE ||
-                    litryn_syntax_checkpoint_at(t, e)->lookahead_dependency != 0)
-                {
-                    return e;
-                }
-                r = litryn_syntax_record_at(t, e);
-            }
-            const size_t start = entry_start(t, e);
-            /* Include a preceding Content child: suffix attachment can look
-             * through an unconsumed trivia child into the edited region. */
-            if (start != 0)
-            {
-                size_t previous = litryn_blocks_find(&t->records, 0, start - 1);
-                while (previous != LITRYN_SYNTAX_NONE &&
-                       litryn_syntax_record_at(t, previous)->as.node.depth > r->as.node.depth)
-                {
-                    previous = litryn_syntax_parent_entry(t, previous);
-                }
-                if (previous != LITRYN_SYNTAX_NONE &&
-                    litryn_syntax_record_at(t, previous)->as.node.depth == r->as.node.depth &&
-                    litryn_syntax_checkpoint_at(t, previous) != NULL)
-                {
-                    return previous;
-                }
-            }
-            return e;
-        }
-        e = litryn_syntax_parent_entry(t, e);
-    }
-    return LITRYN_SYNTAX_NONE;
-}
-
-/* A checkpointed island start converges only at its own level. When a
- * following sibling at an ancestor level depends on lookahead through the edit,
- * restart at that ancestor's level so its successor checkpoints are recomputed. */
-static size_t island_start(const litryn_syntax_tree *t, size_t first, size_t end)
-{
-    const size_t start = island_start_local(t, first, end);
-    if (start == LITRYN_SYNTAX_NONE)
-    {
-        return start;
-    }
-    size_t wide = LITRYN_SYNTAX_NONE;
-    for (size_t a = litryn_syntax_parent_entry(t, start); a != LITRYN_SYNTAX_NONE;
-         a = litryn_syntax_parent_entry(t, a))
-    {
-        if (litryn_syntax_checkpoint_at(t, a) != NULL && next_depends_through(t, a, first))
-        {
-            wide = a;
-        }
-    }
-    return wide == LITRYN_SYNTAX_NONE ? start : island_start(t, entry_start(t, wide), end);
 }
 
 static void restore_checkpoint(parser *p, size_t position, litryn_syntax_checkpoint c)
@@ -3024,7 +2891,7 @@ static litryn_result splice_syntax(litryn_syntax_tree *out, const litryn_syntax_
     for (size_t i = ancestors.length; i != 0 && result == LITRYN_OK; --i)
     {
         const size_t a = ((size_t *)ancestors.data)[i - 1];
-        const size_t start = entry_start(old, a);
+        const size_t start = litryn_parser_entry_start(old, a);
         litryn_syntax_record r = *litryn_syntax_record_at(old, a);
         const size_t metadata = r.as.node.metadata;
         out->stats.reused_views += litryn_blocks_range_views(&old->records, copied, a - copied);
@@ -3159,7 +3026,7 @@ static litryn_result try_neutral_update(litryn_syntax_tree *tree, const litryn_s
     {
         return LITRYN_OK;
     }
-    if (successor_lookahead_crosses(tree, first, change.old_start))
+    if (litryn_parser_successor_lookahead_crosses(tree, first, change.old_start))
     {
         return LITRYN_OK;
     }
@@ -3474,82 +3341,6 @@ static bool parser_add_size(size_t left, size_t right, size_t *out)
     return left <= SIZE_MAX - right && ((*out = left + right), true);
 }
 
-static size_t content_island_start(const litryn_syntax_tree *tree, size_t owner, size_t start,
-                                   size_t end)
-{
-    size_t entry = island_start(tree, start, end);
-    while (entry != LITRYN_SYNTAX_NONE)
-    {
-        const size_t parent = litryn_syntax_parent_entry(tree, entry);
-        if (parent == owner)
-        {
-            return litryn_syntax_checkpoint_at(tree, entry) != NULL ? entry : LITRYN_SYNTAX_NONE;
-        }
-        if (parent == LITRYN_SYNTAX_NONE || litryn_syntax_record_at(tree, entry)->as.node.depth <=
-                                                litryn_syntax_record_at(tree, owner)->as.node.depth)
-        {
-            break;
-        }
-        entry = parent;
-    }
-    if (start < tree->source_length)
-    {
-        entry = litryn_blocks_find(&tree->records, 0, start);
-        while (entry != LITRYN_SYNTAX_NONE)
-        {
-            const size_t parent = litryn_syntax_parent_entry(tree, entry);
-            if (parent == owner && litryn_syntax_checkpoint_at(tree, entry) != NULL)
-            {
-                return entry;
-            }
-            if (parent == LITRYN_SYNTAX_NONE ||
-                litryn_syntax_record_at(tree, entry)->as.node.depth <=
-                    litryn_syntax_record_at(tree, owner)->as.node.depth)
-            {
-                break;
-            }
-            entry = parent;
-        }
-    }
-    if (start == end)
-    {
-        const litryn_syntax_record *content = litryn_syntax_record_at(tree, owner);
-        if (content != NULL && content->type == LITRYN_SYNTAX_RECORD_NODE &&
-            content->as.node.kind == LITRYN_SYNTAX_CONTENT && content->as.node.children == 2 &&
-            content->as.node.entries > content->as.node.metadata + 1)
-        {
-            const size_t closer = owner + content->as.node.entries - 1;
-            const litryn_syntax_record *record = litryn_syntax_record_at(tree, closer);
-            if (record != NULL && record->type == LITRYN_SYNTAX_RECORD_NODE &&
-                record->as.node.kind == LITRYN_SYNTAX_TOKEN &&
-                litryn_syntax_parent_entry(tree, closer) == owner &&
-                entry_start(tree, closer) == start)
-            {
-                return closer;
-            }
-        }
-    }
-    return LITRYN_SYNTAX_NONE;
-}
-
-static bool node_has_diagnostic(const litryn_syntax_tree *tree, size_t entry)
-{
-    const litryn_syntax_record *node = litryn_syntax_record_at(tree, entry);
-    if (node == NULL || node->type != LITRYN_SYNTAX_RECORD_NODE)
-    {
-        return true;
-    }
-    for (size_t i = 1; i <= node->as.node.metadata; ++i)
-    {
-        const litryn_syntax_record *metadata = litryn_syntax_record_at(tree, entry + i);
-        if (metadata == NULL || metadata->type == LITRYN_SYNTAX_RECORD_DIAGNOSTIC)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 static litryn_result change_bounds(const litryn_text_transition *transition,
                                    incremental_change_bounds *bounds)
 {
@@ -3659,7 +3450,7 @@ static litryn_result empty_content_checkpoint(const litryn_syntax_tree *tree,
     {
         return LITRYN_ERROR_LIMIT;
     }
-    old_anchor = entry_start(tree, wrapper);
+    old_anchor = litryn_parser_entry_start(tree, wrapper);
     if (map_old_owner_start(bounds, transition->count, old_anchor, &new_anchor) != LITRYN_OK)
     {
         return LITRYN_ERROR_LIMIT;
@@ -3755,11 +3546,11 @@ static bool island_continues(const litryn_syntax_tree *tree, size_t owner,
     {
         return false;
     }
-    const size_t next =
-        content_island_start(tree, owner, bounds[included].old_start, bounds[included].old_end);
+    const size_t next = litryn_parser_content_island_start(tree, owner, bounds[included].old_start,
+                                                           bounds[included].old_end);
     return next != LITRYN_SYNTAX_NONE && next < candidate &&
-           content_island_start(tree, owner, bounds[first_change].old_start,
-                                bounds[included].old_end) == first;
+           litryn_parser_content_island_start(tree, owner, bounds[first_change].old_start,
+                                              bounds[included].old_end) == first;
 }
 
 /* Parse one Content-child island against the final source. minimum_last prevents
@@ -3785,13 +3576,14 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
     litryn_result result;
     const size_t change_old_end = bounds[minimum_last].old_end;
     *unsupported = false;
-    first = content_island_start(tree, owner, bounds[first_change].old_start, change_old_end);
-    if (first == LITRYN_SYNTAX_NONE || node_has_diagnostic(tree, owner))
+    first = litryn_parser_content_island_start(tree, owner, bounds[first_change].old_start,
+                                               change_old_end);
+    if (first == LITRYN_SYNTAX_NONE || litryn_parser_node_has_diagnostic(tree, owner))
     {
         *unsupported = true;
         return LITRYN_ERROR_LIMIT;
     }
-    old_start = entry_start(tree, first);
+    old_start = litryn_parser_entry_start(tree, first);
     result = map_old_owner_start(bounds, transition->count, old_start, &new_start);
     if (result != LITRYN_OK)
     {
@@ -3864,7 +3656,8 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
             map_new_after_changes(bounds, transition->count, included, p.cursor.position,
                                   &old_end) == LITRYN_OK)
         {
-            while (candidate < tree->records.count && entry_start(tree, candidate) < old_end)
+            while (candidate < tree->records.count &&
+                   litryn_parser_entry_start(tree, candidate) < old_end)
             {
                 const litryn_syntax_record *record = litryn_syntax_record_at(tree, candidate);
                 if (litryn_syntax_parent_entry(tree, candidate) != owner ||
@@ -3879,7 +3672,7 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
                 candidate < tree->records.count &&
                 litryn_syntax_parent_entry(tree, candidate) == owner &&
                 litryn_syntax_record_at(tree, candidate)->as.node.kind == LITRYN_SYNTAX_TOKEN &&
-                entry_start(tree, candidate) == old_end;
+                litryn_parser_entry_start(tree, candidate) == old_end;
         }
         while (!converged && peek(&p) >= 0 && (checkpoint_value.root || peek(&p) != '}'))
         {
@@ -3902,7 +3695,8 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
             {
                 continue;
             }
-            while (candidate < tree->records.count && entry_start(tree, candidate) < old_end)
+            while (candidate < tree->records.count &&
+                   litryn_parser_entry_start(tree, candidate) < old_end)
             {
                 const litryn_syntax_record *record = litryn_syntax_record_at(tree, candidate);
                 if (litryn_syntax_parent_entry(tree, candidate) != owner ||
@@ -3913,7 +3707,8 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
                 candidate += record->as.node.entries;
                 ++removed;
             }
-            if (candidate < tree->records.count && entry_start(tree, candidate) == old_end)
+            if (candidate < tree->records.count &&
+                litryn_parser_entry_start(tree, candidate) == old_end)
             {
                 const litryn_syntax_checkpoint *next = litryn_syntax_checkpoint_at(tree, candidate);
                 if (next != NULL &&
@@ -3938,7 +3733,7 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
             if (!checkpoint_value.root && peek(&p) == '}' && candidate < tree->records.count &&
                 litryn_syntax_parent_entry(tree, candidate) == owner &&
                 litryn_syntax_record_at(tree, candidate)->as.node.kind == LITRYN_SYNTAX_TOKEN &&
-                entry_start(tree, candidate) == old_end &&
+                litryn_parser_entry_start(tree, candidate) == old_end &&
                 !island_continues(tree, owner, bounds, transition->count, first_change, included,
                                   first, candidate))
             {
@@ -4370,7 +4165,7 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
                 break;
             }
             const incremental_change_bounds *bounds = bounds_vector.data;
-            const size_t next_first = content_island_start(
+            const size_t next_first = litryn_parser_content_island_start(
                 tree, owner, bounds[next_change].old_start, bounds[next_change].old_end);
             if (next_first == LITRYN_SYNTAX_NONE || next_first >= island.end)
             {
@@ -4410,82 +4205,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
     litryn_vector_destroy(&islands_vector);
     litryn_vector_destroy(&bounds_vector);
     return result;
-}
-
-static bool can_update_content_islands(const litryn_syntax_tree *tree,
-                                       const litryn_text_transition *transition, size_t *out_owner)
-{
-    size_t owner = LITRYN_SYNTAX_NONE;
-    for (size_t i = 0; i < transition->count; ++i)
-    {
-        const litryn_text_change change = transition->changes[i];
-        size_t entry = LITRYN_SYNTAX_NONE;
-        if (change.old_length == 0 && change.old_start < tree->source_length)
-        {
-            size_t candidate = litryn_blocks_find(&tree->records, 0, change.old_start);
-            while (candidate != LITRYN_SYNTAX_NONE)
-            {
-                const litryn_syntax_record *record = litryn_syntax_record_at(tree, candidate);
-                if (record->type == LITRYN_SYNTAX_RECORD_NODE &&
-                    record->as.node.kind == LITRYN_SYNTAX_CONTENT && record->as.node.children == 2)
-                {
-                    entry = candidate + record->as.node.entries - 1;
-                    break;
-                }
-                candidate = litryn_syntax_parent_entry(tree, candidate);
-            }
-        }
-        if (entry == LITRYN_SYNTAX_NONE && change.old_start < tree->source_length)
-        {
-            size_t candidate = litryn_blocks_find(&tree->records, 0, change.old_start);
-            while (candidate != LITRYN_SYNTAX_NONE)
-            {
-                const size_t candidate_parent = litryn_syntax_parent_entry(tree, candidate);
-                if (litryn_syntax_checkpoint_at(tree, candidate) != NULL &&
-                    candidate_parent != LITRYN_SYNTAX_NONE &&
-                    (litryn_syntax_record_at(tree, candidate_parent)->as.node.kind ==
-                         LITRYN_SYNTAX_SOURCE ||
-                     litryn_syntax_record_at(tree, candidate_parent)->as.node.kind ==
-                         LITRYN_SYNTAX_CONTENT))
-                {
-                    entry = candidate;
-                    break;
-                }
-                candidate = candidate_parent;
-            }
-        }
-        if (entry == LITRYN_SYNTAX_NONE)
-        {
-            entry = island_start(tree, change.old_start, change.old_start + change.old_length);
-        }
-        const size_t parent = entry == LITRYN_SYNTAX_NONE ? LITRYN_SYNTAX_NONE
-                                                          : litryn_syntax_parent_entry(tree, entry);
-        if (parent == LITRYN_SYNTAX_NONE ||
-            (litryn_syntax_record_at(tree, parent)->as.node.kind != LITRYN_SYNTAX_SOURCE &&
-             litryn_syntax_record_at(tree, parent)->as.node.kind != LITRYN_SYNTAX_CONTENT) ||
-            (owner != LITRYN_SYNTAX_NONE && owner != parent))
-        {
-            return false;
-        }
-        owner = parent;
-    }
-    if (owner != 0)
-    {
-        for (size_t entry = owner; entry != LITRYN_SYNTAX_NONE;
-             entry = litryn_syntax_parent_entry(tree, entry))
-        {
-            if (node_has_diagnostic(tree, entry))
-            {
-                return false;
-            }
-        }
-    }
-    if (owner != 0 && successor_lookahead_crosses(tree, owner, transition->changes[0].old_start))
-    {
-        return false;
-    }
-    *out_owner = owner;
-    return true;
 }
 
 /* Choose a wider canonical parse, rather than relabelling nested evidence.
@@ -4550,7 +4269,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     size_t island_owner = LITRYN_SYNTAX_NONE;
-    const bool islands = can_update_content_islands(tree, t, &island_owner);
+    const bool islands = litryn_parser_can_update_content_islands(tree, t, &island_owner);
     if (islands && (t->count > 1 || island_owner != 0))
     {
         result = update_syntax_multi(tree, source, tokens, t, island_owner, evidence, &unsupported);
@@ -4571,7 +4290,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
         last_old_end = last.old_start + last.old_length;
         last_new_end = t->new_length - (t->old_length - last_old_end);
     }
-    first = island_start(tree, t->changes[0].old_start, last_old_end);
+    first = litryn_parser_island_start(tree, t->changes[0].old_start, last_old_end);
     if (first == LITRYN_SYNTAX_NONE)
     {
         goto fallback;
@@ -4579,7 +4298,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
     c = *litryn_syntax_checkpoint_at(tree, first);
     owner = litryn_syntax_parent_entry(tree, first);
     parent_end = owner + litryn_syntax_record_at(tree, owner)->as.node.entries;
-    old_start = entry_start(tree, first);
+    old_start = litryn_parser_entry_start(tree, first);
     candidate = first;
     result = litryn_syntax_storage_init(&staged, tree->allocator);
     if (result == LITRYN_OK)
@@ -4630,7 +4349,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
                 continue;
             }
             old_end = last_old_end + (p.cursor.position - last_new_end);
-            while (candidate < parent_end && entry_start(tree, candidate) < old_end)
+            while (candidate < parent_end && litryn_parser_entry_start(tree, candidate) < old_end)
             {
                 const litryn_syntax_record *r = litryn_syntax_record_at(tree, candidate);
                 if (litryn_syntax_checkpoint_at(tree, candidate) == NULL)
@@ -4640,7 +4359,7 @@ static litryn_result update_syntax_conservative(litryn_syntax_tree *tree,
                 candidate += r->as.node.entries;
                 ++removed;
             }
-            if (candidate < parent_end && entry_start(tree, candidate) == old_end)
+            if (candidate < parent_end && litryn_parser_entry_start(tree, candidate) == old_end)
             {
                 const litryn_syntax_checkpoint *next = litryn_syntax_checkpoint_at(tree, candidate);
                 if (next != NULL)

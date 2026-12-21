@@ -1809,6 +1809,26 @@ static bool story_paragraph_edits_keep_handles(void)
     return true;
 }
 
+static bool body_endpoint_updates(void)
+{
+    fixture f;
+    const char bytes[] = "\\paginate(text){First.\n\nLast.}\n";
+    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, litryn_allocator_system()));
+    size_t closer = sizeof(bytes) - 3;
+    static const char *const additions[] = {"!", "\n\nA paragraph.", "\n\n\\blankline",
+                                            "\n\n\\strong{Next}"};
+    for (size_t i = 0; i < sizeof(additions) / sizeof(*additions); ++i)
+    {
+        litryn_authored_update_measurement m;
+        const size_t n = strlen(additions[i]);
+        CHECK(step(&f, closer, 0, additions[i], n, LITRYN_AUTHORED_UPDATE_LOCAL, &m));
+        CHECK(m.body_spliced && !m.full_lower_calls);
+        closer += n;
+    }
+    destroy_fixture(&f);
+    return true;
+}
+
 /* Edits that change the shape of the file take whichever route the evidence admits. step() holds
  * each to the independent full lowering, whatever that route was. */
 static bool story_shape_edits_match_full_lowering(void)
@@ -2078,6 +2098,7 @@ static bool all_tests(void)
     CHECK(story_edits_lower_only_their_paragraphs());
     CHECK(story_paragraph_edits_keep_handles());
     CHECK(story_edits_in_several_paragraphs_splice_each());
+    CHECK(body_endpoint_updates());
     CHECK(story_shape_edits_match_full_lowering());
     CHECK(heading_site_updates());
     CHECK(literal_group_updates());

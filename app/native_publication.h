@@ -92,11 +92,12 @@ typedef struct litryn_native_publication_request
     size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
     /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
      * pages are exact too (litryn_live_native_policy.exact_sources). A story they stop later
-     * raises the stop of every story captured after it (litryn_native_publication_stops). */
+     * raises the stop of every story captured after it (litryn_native_publication_raised_stop). */
     const size_t *exact_sources;
     size_t exact_source_count;
     /* Compositions of this revision made before this one that stopped a story at fewer pages than
-     * another's sources asked for (litryn_native_publication_stops), stated in its snapshot. */
+     * another's sources asked for (litryn_native_publication_raised_stop), stated in its snapshot.
+     */
     size_t stop_passes;
     /* With pages ON or VERIFY: see litryn_live_native_policy.paragraph_edits_full. */
     bool paragraph_edits_full;
@@ -172,12 +173,9 @@ typedef struct litryn_native_publication_report
  * (litryn_layout_unit): zero where it has several or none, or keeps no result. */
 litryn_result litryn_native_publication_flow_measures(const litryn_native_publication *,
                                                       size_t stories, litryn_vector *out);
-/* The fewest exact pages of its stopped stories (SIZE_MAX when every story is whole), and the stop
- * it asked of its last story (PUBLISHING "Pending pages"): the request's exact_pages raised by
- * every story's exact sources. A story stopped at fewer leaves pending what another's sources
- * asked for: its compile composes again with that stop. */
-void litryn_native_publication_stops(const litryn_native_publication *, size_t *lowest,
-                                     size_t *highest);
+/* The new common stop when another story's exact sources reached past a stopped
+ * story's prefix, zero when no story must catch up (PUBLISHING "Pending pages"). */
+size_t litryn_native_publication_raised_stop(const litryn_native_publication *);
 
 /* Per-page paint and packet bytes of the last complete publication. A later
  * serialization reuses a page's bytes only when its complete key or relative packet

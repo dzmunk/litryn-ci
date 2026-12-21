@@ -128,8 +128,8 @@ size_t litryn_edit_index_last(const litryn_edit_index *r, size_t now, size_t *ch
 
 /* Where last number `at` of space `s` lies against the edit, and with BEFORE or AFTER, its number
  * now: a search of the runs. An empty run is an insertion: a number at it is after it. */
-static inline litryn_edit_side litryn_edit_index_side(const litryn_edit_index *r, size_t at,
-                                                      size_t *now)
+static inline litryn_edit_side litryn_edit_index_interval(const litryn_edit_index *r, size_t at,
+                                                          size_t length, size_t *now)
 {
     /* The runs beginning at or before `at`: [0, lo). */
     size_t lo = 0;
@@ -146,6 +146,11 @@ static inline litryn_edit_side litryn_edit_index_side(const litryn_edit_index *r
             hi = mid;
         }
     }
+    /* A replacement or insertion strictly inside the interval splits it. */
+    if (lo < r->count && r->range[lo].start - at < length)
+    {
+        return LITRYN_EDIT_INSIDE;
+    }
     if (lo == 0)
     {
         *now = at;
@@ -159,6 +164,12 @@ static inline litryn_edit_side litryn_edit_index_side(const litryn_edit_index *r
     /* Modular: exact either way. */
     *now = at + r->moved[lo - 1] + (last->length - (last->end - last->start));
     return LITRYN_EDIT_AFTER;
+}
+
+static inline litryn_edit_side litryn_edit_index_side(const litryn_edit_index *r, size_t at,
+                                                      size_t *now)
+{
+    return litryn_edit_index_interval(r, at, 1, now);
 }
 
 static inline litryn_edit_index litryn_edit_map_index(const litryn_edit_map *m, litryn_edit_space s)

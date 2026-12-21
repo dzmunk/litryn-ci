@@ -277,14 +277,6 @@ typedef struct collector
     litryn_authored_handle document_margin_texts[2], margin_texts[LITRYN_MARGIN_TEXT_LEVELS][2];
     litryn_vector margin_text_uses;               /* litryn_publish_margin_texts. */
     litryn_authored_handle inherited_decorations; /* For the next tree owner, then cleared. */
-    /* The next tree owner paints its paginate's decorations as its own: a page written in a
-     * paginate's text on other paper, whose decorations' `area:` boxes are its own (`first:`
-     * never applies to it). */
-    bool borrowed_decorations;
-
-    /* A spread being read (LANGUAGE §7): its own children are an artwork its pages each use,
-     * shifted by where the page stands in it; `skip_pages` while that artwork is read. */
-    bool skip_pages;
 
     struct
     {
@@ -298,7 +290,6 @@ typedef struct collector
     size_t unnamed_frames;    /* Frames holding their own text without an id: `@frameN`. */
     size_t unnamed_paginates; /* Paginates without an id: `@paginateN`. */
     size_t unnamed_pages;     /* Pages without an id: `@pageN`. */
-    bool spread_free;         /* A page of a free spread takes `x` and `y`. */
 
     /* The page of a spread being read: the edges it shares with another, and in a paginate's
      * text the spread's call, which the text skips. */
@@ -342,15 +333,12 @@ typedef struct collector
      * (litryn_publishing_dependency), once each: listed after the left-out set's. */
     litryn_vector missing;
     size_t scope, hidden, bound_read;
-    bool own_ids;
     litryn_authored_origin bound_read_at;
     /* While a Lua-placed use's inputs are read in its spelling (generated_use_inputs): the
      * document whose `\\let` values its names find, whose written lists are read there. */
     const litryn_authored_result *home_authored;
     const litryn_source *home_source;
     litryn_source_id home_id;
-    /* `extent_depth` artworks are open in an artwork's measured extent (artwork_naturals). */
-    unsigned extent_depth;
     litryn_publishing *model;
     const litryn_authored_result *authored;
     litryn_publishing_report report;
@@ -365,9 +353,10 @@ typedef struct collector
     litryn_publishing_owner_kind tree_kind;
     const char *tree_page;
     unsigned tree_number;
+    /* `extent_depth` artworks are open in an artwork's measured extent (artwork_naturals). */
+    unsigned extent_depth;
     size_t shape_depth;    /* Operands being collected. */
     litryn_u64 shape_work; /* What the shape being resolved may still spend on booleans. */
-    bool module;           /* A library file: located files wait for the document using it. */
     /* Per authored node, nonzero where it is left out (LANGUAGE "Problems and their stand-ins"),
      * itself or with what holds it: the graph is built as if it were not written. NULL when nothing
      * is left out. */
@@ -382,12 +371,24 @@ typedef struct collector
      * first of them read one; and the first call without a value. */
     litryn_publishing_lua_values *lua;
     size_t lua_reads;
-    bool lua_argument_set, lua_missed;
     litryn_authored_origin lua_argument, lua_miss;
     size_t first_name; /* The first of them. */
     /* The record fields being read where they are written, innermost first (record_field_value),
      * so a field that reads itself is a cycle, not a recursion without end. */
     const struct field_read *field_reads;
+    /* The next tree owner paints its paginate's decorations as its own: a page written in a
+     * paginate's text on other paper, whose decorations' `area:` boxes are its own (`first:`
+     * never applies to it). */
+    bool borrowed_decorations;
+
+    /* A spread being read (LANGUAGE §7): its own children are an artwork its pages each use,
+     * shifted by where the page stands in it; `skip_pages` while that artwork is read. */
+    bool skip_pages;
+    bool spread_free; /* A page of a free spread takes `x` and `y`. */
+    bool own_ids;
+    bool module; /* A library file: located files wait for the document using it. */
+    bool lua_argument_set, lua_missed;
+    bool nodes_listed;
     /* Once collection ends, name lookups in these tables are hashed (see `cfind`). */
     bool indexing;
     /* A Lua visual's spelling is being read (tree_visual): it holds built-in visuals only. */
@@ -405,11 +406,10 @@ typedef struct collector
     const litryn_publishing_pictures *pictures;
     /* What the text chunks are derived from (litryn_publishing_build_values); NULL: made whole. */
     const litryn_publishing_derivation *derive;
-    /* The nodes the walks of every node read (litryn_publish_graph_node), ascending, when
+    /* The nodes the walks of every node read (graph_node in publishing_chunks.c), ascending, when
      * `nodes_listed`: those outside the texts' items and those the items' chunks list. Without it
      * (a node left out, which the walks read as not written) every node is walked. */
     litryn_vector graph_nodes;
-    bool nodes_listed;
 
     struct id_index
     {
@@ -1600,8 +1600,8 @@ static inline litryn_result node(collector *c, litryn_authored_handle h,
 }
 
 /* A text chunk's counts (PUBLISHING "The graph's text chunks"): the nodes of its item the walks
- * of every node read (litryn_publish_graph_node; its own node among them when this counts one
- * more than its further identities), the nodes a reading of its text reads (invocations, empty
+ * of every node read (graph_node in publishing_chunks.c; its own node among them when this counts
+ * one more than its further identities), the nodes a reading of its text reads (invocations, empty
  * inline formats, or one for an item so deep a reading stops in it), and its `\page` and
  * `\spread` calls. */
 #define LITRYN_PUBLISH_TEXT_NODES 0u
@@ -1650,15 +1650,6 @@ static inline bool graph_nodes_next(const collector *c, graph_node_walk *w,
     }
     *out = ((const litryn_authored_handle *)c->graph_nodes.data)[w->at++];
     return true;
-}
-
-/* Whether a walk of every node reads node `n`: a call, a symbol, a record or Lua, or a node in
- * error or with issues. Every other node each such walk passes by. */
-static inline bool litryn_publish_graph_node(const litryn_authored_node_info *n)
-{
-    return n->kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION || n->kind == LITRYN_AUTHORED_SYMBOL ||
-           n->kind == LITRYN_AUTHORED_RECORD || n->kind == LITRYN_AUTHORED_LUA || n->flags ||
-           n->issue_count;
 }
 
 /* A refusal is always its problem's (protocol/problems.txt): every call names the code, at the

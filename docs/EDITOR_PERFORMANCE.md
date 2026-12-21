@@ -23,7 +23,10 @@ letter, an Enter and a Backspace near the start of plain prose and of prose with
 third paragraph, at 17, 103 and 264 pages, with two pages in view and with every page exact. Every
 stage's counts must be equal at every length but pagination's, which may grow by four records a page
 added. `tests/counted_work.txt` lists the stages that still grow, at counts a run may not exceed;
-the test names the stages that count nothing yet. Every stage counts. The layout-inputs
+the test names the stages that count nothing yet. Every stage counts. A separate publication test
+appends, removes and edits among 40 and 400 consecutive blank paragraphs. At both lengths
+it allows three realization records and two targets made per edit, checks fresh output and
+counts the growing copies and parent checks separately. The layout-inputs
 stage includes both paragraph inputs and setup records. It counts new records after exact
 comparisons, the comparisons themselves, neighbours visited and runs taken by reference.
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes

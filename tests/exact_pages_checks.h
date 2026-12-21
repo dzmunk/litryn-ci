@@ -71,6 +71,11 @@ static bool exact_pages_are_a_set(void)
     CHECK(set_states(t, 8, 10, 0, moved));
     const size_t batch[] = {0, 1, 2, 3, 4, 5, 8, 9, edited, SIZE_MAX};
     CHECK(set_states(t, 8, 10, 6, batch));
+    /* The window of the last publication can fall beyond the current end after a
+     * deletion. It asks for no page here and must leave the same gaps pending. */
+    CHECK(set_states(t, 512, 514, 0, batch));
+    size_t pending[4];
+    CHECK(reuse_tuple(t[1].s, "pendingPages", pending, 4) == 4 && pending[0] && !pending[1]);
     /* A page asked for past the window, as Go to page asks: its own besides. */
     t[1].native.asked_from = edited + 2;
     t[1].native.asked_end = edited + 3;

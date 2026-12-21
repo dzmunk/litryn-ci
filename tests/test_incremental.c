@@ -1370,8 +1370,32 @@ static bool moved_command_probe(const char *source, bool bounded)
     return true;
 }
 
+static bool append_inside_content(void)
+{
+    static const char document[] = "\\paginate(body){First.\n\nSecond.\n\nThird.\n\nLast.}\n";
+    static const char *const additions[] = {
+        "!", "\n\nNext.", "\n\n\\blankline", "\n\n\\strong{Word}", " text", "\n\n"};
+    pipeline p;
+    CHECK(initialize(&p, document, sizeof(document) - 1, true));
+    size_t closer = sizeof(document) - 3;
+    for (size_t i = 0; i < sizeof(additions) / sizeof(*additions); ++i)
+    {
+        const litryn_source_edit edit = {closer, 0, additions[i], strlen(additions[i])};
+        CHECK(update(&p, &edit, 1));
+        CHECK(!p.tree->stats.full_fallback && p.tree->stats.reused_records);
+        closer += edit.insert_length;
+    }
+    /* A new closer can end the body early. The existing one must
+     * not certify a restart that would leave the wrong body. */
+    const litryn_source_edit close = {closer, 0, "}more", 5};
+    CHECK(update(&p, &close, 1));
+    destroy(&p);
+    return true;
+}
+
 bool test_incremental(void)
 {
+    CHECK(append_inside_content());
     CHECK(moved_command_probe("\\style(body, font-size: 10pt)\n"
                               "\\document(style: body, header: {The Reach})\n"
                               "\\paginate(text){First paragraph.\n\n"

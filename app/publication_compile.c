@@ -634,7 +634,7 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     {
         r = LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    if (r == LITRYN_OK && !exact && estimated && !q->first_pages &&
+    if (r == LITRYN_OK && !exact && estimate && estimated && !q->first_pages &&
         memcmp(estimate, q->expected_counts, count * sizeof(unsigned)))
     {
         again = true;
@@ -781,7 +781,8 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
  * add pages and their frames, and written_pages counts what the minimum graph places. */
 static bool counted_reads_equal(const litryn_publishing *a, const litryn_publishing *b)
 {
-    litryn_publishing_view x, y;
+    litryn_publishing_view x;
+    litryn_publishing_view y;
     return litryn_publishing_get(a, &x) == LITRYN_OK && litryn_publishing_get(b, &y) == LITRYN_OK &&
            !litryn_publishing_semantics(a)->calls == !litryn_publishing_semantics(b)->calls &&
            x.sequence_count == y.sequence_count && x.grown_count == y.grown_count &&
@@ -1432,12 +1433,13 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         /* A story stopped at fewer pages than another's sources asked for (PUBLISHING "Pending
          * pages") composes again with that stop, the stories that hold it kept; past a few such
          * passes every page is exact. */
-        size_t lowest = SIZE_MAX;
-        size_t highest = 0;
-        while (r == LITRYN_OK && stopped.exact_pages &&
-               (litryn_native_publication_stops(out->publication, &lowest, &highest),
-                lowest < highest))
+        while (r == LITRYN_OK && stopped.exact_pages)
         {
+            const size_t highest = litryn_native_publication_raised_stop(out->publication);
+            if (!highest)
+            {
+                break;
+            }
             litryn_publication_compiled_destroy(out);
             litryn_publication_compile_report_release(report);
             stopped.exact_pages = ++stopped.stop_passes < 3 ? highest : 0;

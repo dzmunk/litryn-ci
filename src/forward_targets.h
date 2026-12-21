@@ -55,7 +55,7 @@ typedef struct litryn_forward_target
      * on its own, never as part of the paragraph around its mark. */
     litryn_authored_handle scope;
     bool scoped;
-    litryn_u64 token; /* A direct Text's locator token its answer is kept under, zero for none. */
+    litryn_u64 token; /* Direct Text or marker locator token, zero for none. */
 } litryn_forward_target;
 
 /* One chunk's targets and mappings, made once and shared by every capture holding it
@@ -103,7 +103,7 @@ typedef struct litryn_forward_targets
     litryn_authored_handle story_content;
     size_t visits, planner_records, planner_bytes, gap_targets, placement_visits, placement_bytes;
     size_t blank_targets; /* The blank lines' and empty stories' targets. */
-    size_t answers_kept;  /* Text admissions taken from the story's last answers. */
+    size_t answers_kept;  /* Text and marker admissions taken from the story's last answers. */
     size_t
         taken; /* Targets taken from the story's last targets by an edit (litryn_visual_local). */
     /* Targets made; with an edit, each chunk's held targets moved into its place (copied). */

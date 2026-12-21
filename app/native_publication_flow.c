@@ -799,11 +799,14 @@ bool litryn_native_publication_flow_estimate_stopped(const litryn_publishing_vie
     return true;
 }
 
-void litryn_native_publication_stops(const litryn_native_publication *p, size_t *lowest,
-                                     size_t *highest)
+size_t litryn_native_publication_raised_stop(const litryn_native_publication *p)
 {
-    *lowest = SIZE_MAX;
-    *highest = p->stop;
+    /* A single story has no other story to catch up with. Its window can lie entirely
+     * beyond the new end, in which case even its last exact page can precede the window. */
+    if (p->children.length < 2)
+    {
+        return 0;
+    }
     const publication_child *c = p->children.data;
     for (size_t i = 0; i < p->children.length; ++i)
     {
@@ -811,9 +814,10 @@ void litryn_native_publication_stops(const litryn_native_publication *p, size_t 
         if (c[i].current && c[i].current->frame &&
             litryn_text_display_get(litryn_render_frame_display(c[i].current->frame), &v) ==
                 LITRYN_OK &&
-            v.exact_pages < v.page_count)
+            v.exact_pages < v.page_count && v.exact_pages < p->stop)
         {
-            *lowest = v.exact_pages < *lowest ? v.exact_pages : *lowest;
+            return p->stop;
         }
     }
+    return 0;
 }

@@ -307,6 +307,9 @@ typedef struct litryn_driver_report
      * `made`; the equal calls that found them or not; the taken chunks verify made again; the
      * chunks it compared with the sequence the stage made cold (litryn_driver_stage.cold). */
     size_t backdated, equal_calls, verified, verified_cold;
+    /* Candidates visited after locating a shape, including jumps over
+     * claimed candidates, whether or not an equality check follows. */
+    size_t candidate_visits;
     /* Whether the last sequence is the new one, held again: every made chunk equals the one it
      * replaced and holds its record. */
     bool held;

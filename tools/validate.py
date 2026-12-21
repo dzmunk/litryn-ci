@@ -892,6 +892,7 @@ DISPLAY_CONSUMERS = {
     "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
+    "forward_paragraph.c",
     "forward_spine.c",
     "forward_spine.h",
     "forward_scope.c",
@@ -1160,6 +1161,7 @@ def module_check() -> None:
     frontend = {
         "parser.c",
         "parser_cursor.c",
+        "parser_restart.c",
         "lexer.c",
         "syntax.c",
         "syntax_evidence.c",
@@ -2907,6 +2909,7 @@ def module_check() -> None:
         "forward_target_internal.h": {"forward_targets.h"},
         "forward_scope.c": {"forward_target_internal.h"},
         "forward_target_plan.c": {"forward_target_internal.h"},
+        "forward_paragraph.c": {"forward_target_internal.h"},
         "forward_spine.c": {"forward_spine.h"},
         "forward_spine.h": {"forward_targets.h"},
         "forward_targets.c": {

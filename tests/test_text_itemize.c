@@ -1541,6 +1541,13 @@ static bool edit_indices(void)
     litryn_edit_index index;
     CHECK(litryn_edit_index_build(runs, 4, 12, 12, offsets, &index, &kept) == LITRYN_OK);
     CHECK(kept == 7);
+    size_t translated = 0;
+    CHECK(litryn_edit_index_interval(&index, 0, 2, &translated) == LITRYN_EDIT_BEFORE &&
+          translated == 0);
+    CHECK(litryn_edit_index_interval(&index, 1, 2, &translated) == LITRYN_EDIT_INSIDE);
+    CHECK(litryn_edit_index_interval(&index, 5, 2, &translated) == LITRYN_EDIT_AFTER &&
+          translated == 4);
+    CHECK(litryn_edit_index_interval(&index, 5, 3, &translated) == LITRYN_EDIT_INSIDE);
     litryn_edit_walk walk = litryn_edit_walk_of(runs, 4);
     for (size_t now = 0; now < 12; ++now)
     {

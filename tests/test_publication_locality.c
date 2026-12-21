@@ -1247,6 +1247,52 @@ static bool resources_invalidate(void)
     return true;
 }
 
+/* Consecutive empty paragraphs share a logical offset. Their authored
+ * owners and the driver's boundary counts still distinguish every cut. */
+static bool marker_edits(size_t count)
+{
+    static const char more[] = "\n\n\\blankline";
+    const size_t width = sizeof(more) - 1;
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(text){\\blankline");
+    for (size_t i = 1; i < count; ++i)
+    {
+        CHECK(n + width + 2 < CAP);
+        memcpy(source + n, more, width);
+        n += width;
+    }
+    memcpy(source + n, "}\n", 2);
+    litryn_stage_work work = {0};
+    const litryn_live_native_policy saved = session_native;
+    session_native.retention_allocator = litryn_allocator_system();
+    session_native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    session_native.work = &work;
+    session t;
+    CHECK(session_open(&t, source, n + 2, true, 0));
+    session_native = saved;
+    /* Advance with the body end, retreat, then edit in the middle. */
+    const size_t middle = n - count / 2 * width;
+    const size_t positions[] = {n, n + width, n + width, n, middle, middle};
+    for (size_t i = 0; i < sizeof(positions) / sizeof(*positions); ++i)
+    {
+        const size_t at = positions[i];
+        const bool remove = i == 2 || i == 3 || i == 5;
+        work = (litryn_stage_work){0};
+        CHECK(session_edit(&t, at, at + (remove ? width : 0), remove ? "" : more));
+        const litryn_stage_count realized = work.stage[LITRYN_STAGE_REALIZATION];
+        const litryn_stage_count targets = work.stage[LITRYN_STAGE_TARGETS];
+        CHECK(realized.made && realized.made <= 3 && targets.made && targets.made <= 2);
+        /* The two flat directories still move, and capture checks the
+         * parent of each retained marker. Count both costs. */
+        CHECK(realized.copied <= count * 2 + 8 && targets.copied <= count * 2 + 4 &&
+              targets.walked <= count + 64);
+    }
+    size_t length = 0;
+    const unsigned char *restored = litryn_editor_session_bytes(t.s, &length);
+    CHECK(length == n + 2 && !memcmp(restored, source, length));
+    session_close(&t);
+    return true;
+}
+
 /* Publishing again changes nothing a reader sees: a blank story keeps its initial marker. */
 static bool retained_blank_keeps_marker(void)
 {
@@ -9804,12 +9850,13 @@ int main(int argc, char **argv)
             unrelated_growth() && long_editing_keeps_memory() && dependencies_invalidate() &&
                     margin_text_readers() && side_marks_follow_breaks() &&
                     repeated_text_and_transforms() && retained_problems() &&
-                    retained_blank_keeps_marker() && shared_values_invalidate() &&
-                    value_functions_invalidate() && lua_arguments_read_values() &&
-                    resources_invalidate() && cache_off() && retained_story_edits() &&
-                    sections_refer_to_retained_units() && unit_read_encodes_its_page() &&
-                    an_edit_collects_its_paragraphs() && moved_lines_keep_their_paint_units() &&
-                    notes_keep_their_lines() && letters_by_notes_take_the_realization() &&
+                    retained_blank_keeps_marker() && marker_edits(40) && marker_edits(400) &&
+                    shared_values_invalidate() && value_functions_invalidate() &&
+                    lua_arguments_read_values() && resources_invalidate() && cache_off() &&
+                    retained_story_edits() && sections_refer_to_retained_units() &&
+                    unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
+                    moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
+                    letters_by_notes_take_the_realization() &&
                     letters_by_maths_take_the_realization() &&
                     letters_by_contents_take_the_realization() &&
                     letters_by_pictures_take_the_realization() &&

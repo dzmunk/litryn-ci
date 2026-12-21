@@ -164,7 +164,7 @@ enum
     LITRYN_CONTENT_CHUNK_MAPPINGS,
     LITRYN_CONTENT_CHUNK_SUPPLIERS,
     LITRYN_CONTENT_CHUNK_BOUNDARIES,
-    LITRYN_CONTENT_CHUNK_PARAGRAPHS
+    LITRYN_CONTENT_CHUNK_CONTEXTS
 };
 
 /* The story's last realization as the view made from it holds it (litryn_evaluated_snapshot), for

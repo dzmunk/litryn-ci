@@ -7296,29 +7296,6 @@ static litryn_result edit_representatives(litryn_live_session *s, litryn_live_ed
     return LITRYN_OK;
 }
 
-/* The forward planners' allowances (forward_targets.h). A plan inspects its paragraph's text, a
- * single word or run as long as the source allows (DEVELOPMENT "No artificial limits"), so the
- * planner's byte allowance grows with the source: four times its length, never less than the fixed
- * allowance that bounds an ordinary paragraph. Measured in a 1 MiB word, an edit needs: typing less
- * than its length, erasing a letter more than it, Enter more than twice it but less than three
- * times. The storage holds the allowance twice beside the targets' index (a scoped plan's source
- * copy and fragments). */
-static litryn_forward_limits forward_limits(const litryn_live_session *s)
-{
-    litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
-                                    100000, 1000000, 10000,   10000};
-    const size_t length = litryn_source_length(s->source);
-    const size_t bytes = length > SIZE_MAX / 16 ? SIZE_MAX / 4 : length * 4;
-    if (bytes > limits.planner_bytes)
-    {
-        limits.planner_bytes = bytes;
-        limits.storage_bytes = limits.storage_bytes > SIZE_MAX - 2 * bytes
-                                   ? SIZE_MAX
-                                   : limits.storage_bytes + 2 * bytes;
-    }
-    return limits;
-}
-
 /* The name a planner's refusal reaches the person by (litryn_live_edit_refusal), when the
  * general edit does not take it either: none for a form the general edit's check refused. */
 static litryn_live_edit_refusal capability_refusal(litryn_authored_edit_capability capability)
@@ -8358,6 +8335,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     litryn_authored_edit_capability capability;
     litryn_authored_edit_measurement measured;
     s->limited = false;
+    /* The plan rechecks the publication's current targets. Its syntax
+     * and source can span the whole document even for a one-key edit.
+     * Apply the same allowances as capture to both planners. */
+    const litryn_forward_limits limits = litryn_native_capture_default_limits().targets;
     /* A selected deletion needs survivor affinity and persistent-empty policy,
      * including when both stops belong to one Text. Literal empty replacement
      * alone can leave BEFORE_NEXT at a Text end with no following native stop. */
@@ -8381,11 +8362,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         }
         if (logical_length)
         {
-            r = litryn_forward_range_plan(s->allocator, targets, semantic, s->source, s->syntax,
-                                          document_authored(s), first_target, last_target,
-                                          selection, (unsigned)action, s->policy.line_ending, bytes,
-                                          length, forward_limits(s), &plan, &disposition,
-                                          &capability, &measured, &unicode);
+            r = litryn_forward_range_plan(
+                s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
+                first_target, last_target, selection, (unsigned)action, s->policy.line_ending,
+                bytes, length, limits, &plan, &disposition, &capability, &measured, &unicode);
         }
         else
         {
@@ -8398,10 +8378,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     }
     else
     {
-        r = litryn_forward_target_plan(
-            s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
-            proved.target, selection, (unsigned)action, s->policy.line_ending, bytes, length,
-            forward_limits(s), &plan, &disposition, &capability, &measured);
+        r = litryn_forward_target_plan(s->allocator, targets, semantic, s->source, s->syntax,
+                                       document_authored(s), proved.target, selection,
+                                       (unsigned)action, s->policy.line_ending, bytes, length,
+                                       limits, &plan, &disposition, &capability, &measured);
         /* Enter over a selection in one Text that its paragraph's whole projection refuses (a
          * \block's body beside a heading, list, table or nested block) is the range planner's,
          * whose projection is windowed: structure a separator parts from it is an opaque
@@ -8417,11 +8397,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             litryn_authored_text_edit_plan_destroy(plan);
             plan = NULL;
             litryn_editor_range_measurement unicode;
-            r = litryn_forward_range_plan(s->allocator, targets, semantic, s->source, s->syntax,
-                                          document_authored(s), first_target, last_target,
-                                          selection, (unsigned)action, s->policy.line_ending, bytes,
-                                          length, forward_limits(s), &plan, &disposition,
-                                          &capability, &measured, &unicode);
+            r = litryn_forward_range_plan(
+                s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
+                first_target, last_target, selection, (unsigned)action, s->policy.line_ending,
+                bytes, length, limits, &plan, &disposition, &capability, &measured, &unicode);
         }
     }
     if (r == LITRYN_ERROR_INVALID_ARGUMENT && !s->limited)

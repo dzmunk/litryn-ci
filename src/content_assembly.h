@@ -15,17 +15,19 @@ typedef struct litryn_assembly_request
     litryn_u64 revision, identity;
     size_t source_length, calls;
     litryn_content_realize_limits limits;
-    /* With `resume`: the walk goes on in the story's text before its child `resume_child`, as
-     * after the gap before it, numbering occurrences from `resume_occurrence`; the text's own is
-     * the first (zero), entered before and not again. It pauses before entering its child
-     * `pause` (litryn_content_assembly_paused), the gap before that child read; at the text's
-     * child count, after the gap after its last child, before the first footnote's body not among
-     * `footnotes`; SIZE_MAX: never. Resumed at the text's child count, the gap after its last
+    /* With `resume`: the walk goes on in the story's text before its child `resume_child`, after
+     * the preceding gap unless resume_gap is set, numbering occurrences from `resume_occurrence`;
+     * the text's own is the first (zero), entered before and not again. It pauses before entering
+     * its child `pause` (litryn_content_assembly_paused), the gap before that child read; at the
+     * text's child count, after the gap after its last child, before the first footnote's body not
+     * among `footnotes`; SIZE_MAX: never. Resumed at the text's child count, the gap after its last
      * child read before, it enters the bodies of `footnotes` (authored \\footnote nodes, in order)
      * as its footnotes, and no other, each after that gap as a walk of the whole text does. At
      * child zero the gap before it is read, as a walk of the whole text reads it (the value a
      * walk resumes from at the text's start is the one its entering leaves). */
     bool resume;
+    /* Resume before the gap, when the preceding item closed its own paragraph. */
+    bool resume_gap;
     size_t resume_child, resume_occurrence, pause;
     const litryn_authored_handle *footnotes;
     size_t footnote_count;
@@ -81,6 +83,7 @@ typedef struct litryn_assembly_event
 {
     litryn_assembly_event_kind kind;
     bool authored, invocation, has_reference;
+    bool gap_first; /* The first event emitted for one gap. */
     /* A note's second ENTER, where \\endnotes collects it or after its text: its body, after its
      * number. A generated note's names its first ENTER's occurrence, its mark, in `mark`. */
     bool collected;
