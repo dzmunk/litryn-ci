@@ -1,5 +1,6 @@
 // The files service's state and dependencies, and replacing or renaming the document, which
 // Open, Save and the name field share (core/files.ts).
+import type { ActionEntry } from './visual_actions';
 import type { Intent } from '../editor_ports';
 import type { Snapshot } from '../protocol';
 import { problemText } from './problem_names';
@@ -44,7 +45,7 @@ export interface FilesDeps {
     /** Typing on the page that was interrupted before its caret came: kept for recovery. */
     readonly continuation: {
         recovery: string;
-        recoveryActions: { text: string; action: number }[];
+        recoveryActions: ActionEntry[];
         readonly unsent: { text: string; keys: boolean };
         /** Keys typed on the page not yet sent, while typing there goes on. */
         readonly active: boolean;

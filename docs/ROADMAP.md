@@ -314,37 +314,48 @@ fixtures, with cold equality kept.
 
 ### One incremental design
 
-A letter's cost must follow the edit and what truly reads it, for every construct, not only for
-plain prose. Realization and the evaluated view run on the driver (`src/chunk_driver.h`,
-[PUBLISHING](PUBLISHING.md#realization-by-chunk)). After them one proof
-(`litryn_native_edit_records` and `_lines`) states that a letter changed one paragraph, and each
-stage then takes its last result but for that paragraph by a patch of its own: shaping (`sign_all`,
-`join`), the plan store (`splice_range`), display (`local_page`) and page semantics. Each patch
-copies story-wide arrays whose records hold absolute numbers, moves the later ones, and refuses by
-conditions of its own whatever reads across paragraphs: notes, tables, keeps, labels, headings,
-spans, objects, calls. Footnotes had to be taught to each patch in turn,
-and tables, spans and floats would be again.
+A letter's cost must follow the edit and what truly reads it, for every construct. Realization
+and the evaluated view use the driver (`src/chunk_driver.h`,
+[PUBLISHING](PUBLISHING.md#realization-by-chunk)). The table below tracks which later stages
+still match records, walk unchanged ranges or rely on `litryn_native_edit_records` and
+`litryn_native_edit_lines`. Finish through step 8 before resuming the workspace rebuild.
 
-Measured with two pages in view, a letter mid-text takes 64, 136 and 257 M instructions in plain
-prose of 17, 103 and 264 pages (at 264 pages, of about 143 M cycles, 35 M are copying records
-whole), and 121 and 285 M with a note every third paragraph at 19 and 119
-pages (461 M before realization, view and targets learned notes). The growth is every stage's walk
-over every paragraph and its copies: at 119 pages with notes, signing every paragraph for shaping
-12 M cycles a letter, `memmove` 30 M, the page signatures and decisions of pages no patch took 18 M.
+**Remaining work and order**
 
-An edit that changes how many paragraphs there are is whole past the edit. Splitting a paragraph
-(Enter) takes 41 and 390 M instructions at 17 and 264 pages of plain prose, joining two (Backspace)
-75 and 445 M, against 23 and 142 M for a letter there; each splits or joins a paragraph of its own.
-At 264 pages a split spends 90 M evaluating (47 M realizing, 43 M walking the assembly, 21 M
-building the typography), 165 M in layout (glyph geometry 63 M, of which deciding and signing pages
-45 M; the optimizer 62 M; the frame flow and line geometry 15 M each) and 30 M serializing. A
-note's mark added before 1,500 paragraphs with notes (a note every third paragraph) takes 3.0 G and
-one removed there 2.5 G (5.0 and 4.6 G while every paragraph between the first and the last
-renumbered mark was shaped again, 3.6 and 3.1 G while a plan's key held a mark's digits): the
-paragraphs between the marks keep their shaping, line breaks, hyphenation and plans; each paragraph
-holding a renumbered mark, and each renumbered note's body, is shaped again (0.4 G in all), and
-composed and placed again where the mark's glyphs or edge hangs changed, which with `protrusion`
-(1, 4 and 7 hanging) is six renumbers in ten.
+1. Carry the authored update's splices, moved identities and changed named reads through
+   realization and the evaluated view to shaping. Consume their driver ranges directly. Today
+   `pair_window` rediscovers matches inside each changed range and, without a compatible
+   predecessor, over the whole story. Retire both uses and the signature edit graph together.
+   A moved node nominates the previous chunk. Its inputs still have to match, including
+   its new prefix and typography. Without a trusted predecessor, build fresh. Keep an
+   independent full computation for verification. A fresh build must not become the usual
+   route for notes, split, join or a second layout pass.
+2. Within a changed paragraph, reuse complete runs with equal shaping inputs and proven
+   equal surrounding context. This includes changed numbers without classifying the edit
+   by its characters. For a cut within a run require certified concatenation safety at
+   the boundaries on both sides, with the new context shaped far enough to verify the
+   join. Breaking a line and concatenating glyph sequences have different requirements.
+   HarfBuzz supplies the capability. A provider without `CONCAT_SAFETY_VALID` can still
+   share whole runs with matching context but must reshape a run whose join it cannot
+   certify. Keep exact cluster, feature, direction, level, script, font, mapping and
+   positioning checks against a cold shape.
+3. Use the same change stream and prefix convergence for composition, geometry, display,
+   semantics, targets and encoding. Replace the remaining local proofs as their readers
+   switch over. Track shifted records and residual whole walks even where the changed
+   records are already shared. Rank independent walks by their growth in instructions
+   and records at the largest size, with prerequisite changes first.
+
+**How to choose and accept a change**
+
+For each performance change record before and after instruction counts for the affected
+functions in the commit, with the build, fixtures, positions and scope. Use steady Callgrind
+counts (three edits less one, divided by two) for a letter at each size, split and join near
+the start, and `tests/counted_work.txt` for every stage. Report prose and notes separately.
+Aim for Enter at most 1.5 times the letter at the same size and scope. Check absolute work
+as well as the ratio. A flat count for an owner requires every measured field to meet the
+counted-work test, including the middle size. Raw numbers of exception rows alone do not
+measure cost or progress when coverage changes. Browser timings on both routes remain the
+[acceptance tests](EDITOR_PERFORMANCE.md#typing-latency).
 
 **Design.** One model replaces the patches; each stage keeps its full computation as the oracle.
 

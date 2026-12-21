@@ -15,18 +15,18 @@ test('a press at the event limit needs a move it can replace', () => {
     const queue = new VisualContinuation();
     assert(queue.begin('document', '1'));
     const move = { key: 'press', shift: false, unit: false, press: {} };
-    for (let i = 1; i < queue.maxEvents; i++) assert(queue.append('x'));
+    for (let i = 1; i < queue.maxEntries; i++) assert(queue.append('x'));
     assert(queue.appendMove(move));
     assert(!queue.appendMove({ ...move, shift: true }));
     assert(queue.appendMove(move));
-    assert.equal(queue.pending, queue.maxEvents);
-    assert.equal(queue.takeCommand()?.text, 'x'.repeat(queue.maxEvents - 1));
+    assert.equal(queue.pending, queue.maxEntries);
+    assert.equal(queue.takeCommand()?.text, 'x'.repeat(queue.maxEntries - 1));
     assert.equal(queue.takeCommand()?.move?.press, move.press);
-    for (let i = 0; i < queue.maxEvents; i++) assert(queue.append('x'));
+    for (let i = 0; i < queue.maxEntries; i++) assert(queue.append('x'));
     assert(!queue.appendMove(move));
     assert(!queue.append('y'));
     queue.interrupt();
-    assert.equal(queue.recovery, 'x'.repeat(queue.maxEvents));
+    assert.equal(queue.recovery, 'x'.repeat(queue.maxEntries));
 });
 
 test('a press waits for what was typed before it, and what is typed next lands there', async () => {

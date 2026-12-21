@@ -153,26 +153,25 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'clicking Figure 1 shows its Anchor and Align';
-        // The figure is measured again for each try: a click that lands while the page's paint
-        // is still settling (it moved after it was measured) selects nothing (Chrome).
-        let centred;
-        for (let attempt = 0; ; attempt++) {
-            await b.wait(async () => !!(await painted()));
-            centred = await painted();
-            await b.click(centred.x, centred.y);
-            try {
-                await b.wait(
-                    () =>
-                        b.evaluate(
-                            `!document.querySelector(${jsHook('structure.figure-form')}).hidden`,
-                        ),
-                    80,
-                );
-                break;
-            } catch (error) {
-                if (attempt === 3) throw error;
-            }
-        }
+        // A visible figure may still belong to the previous publication. Finish
+        // pending pages and their queries before measuring, then check the
+        // scroll has settled. Send one click using the final coordinates.
+        const figurePoint = async (read) => {
+            await queriesQuiet(b);
+            await ready();
+            let point = null;
+            await b.wait(async () => {
+                const was = point;
+                point = await read();
+                return !!was && !!point && was.x === point.x && was.y === point.y;
+            });
+            return point;
+        };
+        const centred = await figurePoint(painted);
+        await b.click(centred.x, centred.y);
+        await b.wait(() =>
+            b.evaluate(`!document.querySelector(${jsHook('structure.figure-form')}).hidden`),
+        );
         assert.equal(
             await b.evaluate(`document.querySelector(${jsHook('figure.anchor')}).value`),
             'above',
@@ -214,7 +213,7 @@ try {
         // A5 with a 15 mm margin at the top: the column's top is 15/210 of the page down.
         const columnTop = 15 / 210;
         assert(centred.top > columnTop + 0.05, 'Figure 1 starts below the heading');
-        const again = await painted();
+        const again = await figurePoint(painted);
         await b.click(again.x, again.y);
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('structure.figure-form')}).hidden`),
@@ -247,8 +246,7 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')});for(const e of f.contentDocument.querySelectorAll('[data-figure] path,[data-figure] ellipse,[data-figure] rect')){if(getComputedStyle(e).fill!=='rgb(40, 120, 70)')continue;e.scrollIntoView({block:'nearest'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect(),s=e.closest('svg.page').getBoundingClientRect();return{left:(r.left-s.left)/s.width,right:(r.right-s.left)/s.width,x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}}return null})()`,
             );
-        await b.wait(async () => !!(await post()));
-        const outsideNote = await post();
+        const outsideNote = await figurePoint(post);
         assert(
             outsideNote.left > 130 / 148,
             `the post stands in the right margin: ${JSON.stringify(outsideNote)}`,
@@ -285,13 +283,7 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')});for(const e of f.contentDocument.querySelectorAll('[data-figure] path,[data-figure] rect')){if(getComputedStyle(e).fill!=='rgb(30, 90, 160)')continue;e.scrollIntoView({block:'center'});const o=f.getBoundingClientRect(),r=e.getBoundingClientRect(),s=e.closest('svg.page').getBoundingClientRect();return{left:(r.left-s.left)/s.width,right:(r.right-s.left)/s.width,x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2}}return null})()`,
             );
-        // Scrolled to the middle of the view and still there, so the click lands on it.
-        let lightNote = null;
-        await b.wait(async () => {
-            const was = lightNote;
-            lightNote = await pier();
-            return !!was && !!lightNote && was.x === lightNote.x && was.y === lightNote.y;
-        });
+        const lightNote = await figurePoint(pier);
         assert(
             lightNote.left > 130 / 148,
             `the light stands in the right margin: ${JSON.stringify(lightNote)}`,

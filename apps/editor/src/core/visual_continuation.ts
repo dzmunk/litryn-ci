@@ -1,3 +1,13 @@
+import {
+    type ActionEntry,
+    actionPrefix,
+    extendAction,
+    maxEntries,
+    offer,
+    recoverActions,
+    takeActions,
+} from './visual_actions.ts';
+
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
  * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
  * selection with `shift`. Or a `press` on the page, as the page described it. */
@@ -46,17 +56,14 @@ export class VisualContinuation {
     constructor(ended = () => {}) {
         this.ended = ended;
     }
-    readonly maxEvents = 256;
+    readonly maxEntries = maxEntries;
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
-    private values: {
-        text: string;
+    private values: (ActionEntry & {
         bytes?: number;
-        action: number;
-        word?: boolean;
         separate?: boolean;
         move?: CaretMove;
         turn?: Turn;
-    }[] = [];
+    })[] = [];
     /** A carried caret key has moved the page's caret since the last command: the selection it
      * made, a caret or a range, is the next command's. */
     moved = false;
@@ -72,7 +79,7 @@ export class VisualContinuation {
     document = '';
     revision = '';
     recovery = '';
-    recoveryActions: { text: string; action: number }[] = [];
+    recoveryActions: ActionEntry[] = [];
     /** What a Save left out while the engine might still answer it, in `document`. */
     private notYet: { text: string; keys: boolean; document: string } | null = null;
     /** Whether what is typed waits to land: a command, a render or a panel waits for it. */
@@ -105,7 +112,7 @@ export class VisualContinuation {
         )
             return false;
         const bytes = new TextEncoder().encode(text).length;
-        if (this.values.length === this.maxEvents || bytes > this.maxBytes - this.bytes)
+        if (this.values.length === this.maxEntries || bytes > this.maxBytes - this.bytes)
             return false;
         this.values.push({ text, bytes, action: 0, separate });
         this.bytes += bytes;
@@ -130,7 +137,7 @@ export class VisualContinuation {
             else if (last()?.press && last()!.shift) this.values.pop();
             if (!move.shift && !this.values.length && this.held?.move) this.held = null;
         }
-        if (this.values.length === this.maxEvents) return false;
+        if (this.values.length === this.maxEntries) return false;
         this.values.push({
             text: '',
             bytes: 0,
@@ -160,17 +167,14 @@ export class VisualContinuation {
     }
     /** Enter 1, Backspace 2 or Delete 3; `word`: the deletion takes a word. */
     appendAction(action: number, word = false) {
-        if (
-            !this.open ||
-            !(word ? [2, 3] : [1, 2, 3]).includes(action) ||
-            this.values.length === this.maxEvents
-        )
-            return false;
+        if (!this.open || !(word ? [2, 3] : [1, 2, 3]).includes(action)) return false;
+        if (!word && extendAction(this.values.at(-1), action)) return true;
+        if (this.values.length === this.maxEntries) return false;
         this.values.push({ text: '', action, ...(word ? { word } : {}) });
         return true;
     }
     appendTurn(turn: Turn) {
-        if (!this.open || this.values.length === this.maxEvents) return false;
+        if (!this.open || this.values.length === this.maxEntries) return false;
         this.values.push({ text: '', bytes: 0, action: 0, turn });
         return true;
     }
@@ -192,7 +196,16 @@ export class VisualContinuation {
             return held;
         }
         if (!this.values.length || this.values[0].turn) return null;
-        if (this.values[0].action || this.values[0].move) return this.values.shift()!;
+        const first = this.values[0];
+        if (first.extra) {
+            first.extra--;
+            return { text: '', action: first.action };
+        }
+        if (first.action || first.move) {
+            this.values.shift();
+            delete first.extra;
+            return first;
+        }
         if (this.values[0].separate) {
             const value = this.values.shift()!;
             this.bytes -= value.bytes!;
@@ -223,33 +236,13 @@ export class VisualContinuation {
     }
     /** How many of the next intentions are `action`, by character. */
     countAction(action: number) {
-        let count = 0;
-        for (const value of this.values) {
-            if (value.action !== action || value.word || value.move || value.turn) break;
-            count++;
-        }
-        return count;
+        return actionPrefix(this.values, action);
     }
-    /** The worker may commit up to 15 further keys. An interruption can move them
-     * to recovery during the exchange. A later chain never inherits that receipt. */
     offerActions(action: number) {
-        const count = Math.min(15, this.countAction(action));
-        if (!count) return null;
-        const first = this.values[0];
-        return {
-            count,
-            accept: (taken: number) => {
-                if (!Number.isInteger(taken) || taken < 1 || taken > count)
-                    throw Error('Invalid visual repeat count');
-                if (this.values[0] === first) this.consumeActions(action, taken);
-                else if (this.recoveryActions[0] === first) this.recoveryActions.splice(0, taken);
-            },
-        };
+        return offer(this.values, action, () => this.recoveryActions);
     }
     consumeActions(action: number, count: number) {
-        if (!Number.isInteger(count) || count < 0 || count > this.countAction(action))
-            throw Error('Invalid continuation consumption');
-        this.values.splice(0, count);
+        takeActions(this.values, action, count);
     }
     take() {
         return this.takeCommand()?.text || '';
@@ -305,10 +298,8 @@ export class VisualContinuation {
             ...this.values.filter((v) => !v.turn),
         ].filter((v) => !v.move);
         const turns = this.values.flatMap((v) => v.turn ?? []);
-        this.recoveryActions = kept.some((v) => v.action)
-            ? kept.map((v) => (v.action && !v.word ? v : { text: v.text, action: v.action }))
-            : [];
-        this.values = [];
+        this.recoveryActions = recoverActions(kept);
+        this.values.length = 0;
         this.held = null;
         this.bytes = 0;
         this.open = false;
@@ -324,7 +315,7 @@ export class VisualContinuation {
         this.ended();
     }
     get pending() {
-        return this.values.length + (this.held ? 1 : 0);
+        return this.values.reduce((n, value) => n + 1 + (value.extra ?? 0), this.held ? 1 : 0);
     }
     get pendingBytes() {
         return this.bytes;

@@ -1080,7 +1080,15 @@ A selection moved by anything else, a document change or a missing relocation br
 keeping unsent intentions for recovery apart from acknowledged bytes ([One keyboard
 owner](#one-keyboard-owner)): Problems shows their text first, to copy, until the person dismisses
 it or opens another document, and no continuation begins before then. Source composition during a
-continuation refuses. At most 256 events await dispatch.
+continuation refuses. At most 256 entries await dispatch. An entry holds one intention
+or a counted run of the same Enter, Backspace or Delete key. A word deletion,
+move, command, paste or direction change starts another entry. Storage for a hold
+is independent of the number of presses. A worker receipt covers at most 15
+additional structural keys. A range deletion still follows at most 256 target-local edges
+at a time. At a paragraph boundary the worker must prove each additional structural
+edit. Only the acknowledged prefix leaves the queue, even if its receipt arrives
+after interruption. Recovery preserves runs, with optional `extra` counting presses
+after the first, so interruption and download never expand a hold into an array.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a
@@ -1142,7 +1150,10 @@ The repeated-key journey holds Enter from the blank starter through at least
 50 pages and deletes back to the original source. At 32 ms per key it checks
 the last page before reversing. At 16 ms it switches straight to Backspace
 and holds it past the start. Both passes check the visible caret, Undo to
-the full source and Redo to the blank page. A final key checks continued editing
+the full source and Redo to the blank page. Another pass holds the first exchange
+through 300 Enter presses, reaches at least 30 pages, deletes them and immediately
+repeats the cycle without an intervening Undo, Redo or wait for the blank page.
+The final Undo checks the complete second run. A final key checks continued editing
 (`tests/editor_repeated_keys_browser.mjs`).
 
 A document opens at Fit Page: the first pages shown of each document opened take the scale that

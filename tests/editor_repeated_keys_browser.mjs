@@ -31,7 +31,9 @@ const app =
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
 const inStory = (text) => blank.replace('\\paginate(text){}', '\\paginate(text){' + text + '}');
 const presses = 1760;
-const full = inStory('\\blankline\n\n'.repeat(presses) + '\\blankline');
+const markers = (n) => inStory('\\blankline\n\n'.repeat(n) + '\\blankline');
+const full = markers(presses);
+const cycle = 1050;
 const frame = jsHook('preview.frame');
 
 try {
@@ -69,6 +71,7 @@ try {
                     ').contentWindow.litrynPreview.selectionState().pages',
             );
             if (wanted === full) assert(pages >= 50);
+            else if (wanted === markers(cycle)) assert(pages >= 30);
             else assert.equal(pages, 1);
         };
         await shown(blank);
@@ -86,12 +89,42 @@ try {
             await b.key('y', ['Control']);
             await shown(blank);
         }
+        // Delay one exchange so that a full run of real key events arrives
+        // while the first key still owns the caret. Switch direction twice
+        // before any history command or wait for the blank page.
+        await b.evaluate(`(()=>{
+            const send=window.fetch;
+            const held=new Promise(resolve=>window.releaseKey=resolve);
+            window.fetch=async function(at,...rest){
+                if (/(^|\\/)(command|exchange)$/.test(String(at?.url??at).split('?')[0])){
+                    window.fetch=send;
+                    window.keyWaiting=true;
+                    await held;
+                }
+                return send.call(this,at,...rest);
+            };
+        })()`);
+        await b.repeat('Enter', 300, 1);
+        assert.equal(await b.evaluate('!!window.keyWaiting'), true);
+        await b.evaluate('window.releaseKey()');
+        await b.repeat('Enter', cycle - 300, 16);
+        await shown(markers(cycle));
+        await b.repeat('Backspace', cycle + 1, 16);
+        await b.repeat('Enter', cycle, 16);
+        await b.repeat('Backspace', cycle + 1, 16);
+        await shown(blank);
+        await b.key('z', ['Control']);
+        await shown(markers(cycle));
+        await b.key('y', ['Control']);
+        await shown(blank);
         await b.type('Z');
         await shown(inStory('Z'));
         await b.key('z', ['Control']);
         await shown(blank);
     });
-    console.log('PASS held Enter and Backspace through fifty pages, Undo, Redo and resumed typing');
+    console.log(
+        'PASS held Enter and Backspace through fifty pages, consecutive reversals, Undo, Redo and resumed typing',
+    );
 } finally {
     await app.close();
 }

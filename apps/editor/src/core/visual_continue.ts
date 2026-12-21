@@ -343,7 +343,8 @@ async function carryEdit(v: VisualInput, intention: Intention, target: string[])
         const deletion = p?.deletionSelection(
             p.publication,
             action === 3,
-            word ? 1 : 1 + continuation.countAction(action),
+            // One geometry request may inspect at most 256 target-local edges.
+            word ? 1 : Math.min(256, 1 + continuation.countAction(action)),
             word,
         );
         if (!deletion) return interrupt(v, 'no-deletion');
