@@ -624,7 +624,22 @@ static litryn_result prepare(void *user, const litryn_source *source,
         deleted = s->typing && s->deleting && count == 1 && !step && !edits[0].insert_length &&
                   edits[0].delete_length;
         const litryn_source_history_info info = litryn_source_history_get(s->history);
-        if (r == LITRYN_OK && typed)
+        const litryn_live_key_run run = s->command == LITRYN_EDITOR_VISUAL_EDIT
+                                            ? litryn_live_repeated(s->live)
+                                            : (litryn_live_key_run){0};
+        if (r == LITRYN_OK && run.stride)
+        {
+            /* Enter keeps an Undo step per press, even when one publication takes several. */
+            size_t cuts[LITRYN_LIVE_MAX_REPEATS];
+            for (unsigned i = 0; i < run.repeats; ++i)
+            {
+                cuts[i] = (i + 1) * run.stride;
+            }
+            r = litryn_source_history_prepare_typed(
+                s->history, source, litryn_source_revision(source), edits, (unsigned)s->command,
+                false, cuts, run.repeats, &entry);
+        }
+        else if (r == LITRYN_OK && typed)
         {
             r = typed_prepare(s, source, edits, &typing_end, &state, &entry);
         }
@@ -2050,9 +2065,13 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                      litryn_source_history_get(s->history).content ==
                                          s->typing_content,
                                  c->formats);
-        litryn_live_take_selected(s->live, c->taking);
+        litryn_live_key_options(s->live, c->taking, c->repeats);
         receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
                                           &receipt.update, &work);
+        if (receipt.update.committed)
+        {
+            receipt.repeated = litryn_live_repeated(s->live).repeats;
+        }
         size_t start = 0, length = 0, from = 0, to = 0;
         const litryn_live_edit_refusal refusal = litryn_live_edit_refused(s->live, &start, &length);
         const litryn_u64 revision = litryn_live_get(s->live).revision;
@@ -2376,8 +2395,11 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             has =
                 source_place(s, receipt.update.revision, c->places[1][0], c->places[1][1], &after);
         }
-        litryn_source_history_places(s->history, history_before, had ? &before : NULL,
-                                     has ? &after : NULL);
+        litryn_source_history_places(
+            s->history, history_before, had ? &before : NULL, has ? &after : NULL,
+            receipt.repeated && c->action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK
+                ? sizeof("\\blankline") - 1
+                : 0);
     }
     if (receipt.update.committed)
     {

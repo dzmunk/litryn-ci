@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "431694beda5e9fdf",
+  "payloadLayouts": "c5e124649923ba84",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -145,7 +145,7 @@
     "optimizer_certified",
     "optimizer_exact",
     "reveal_page",
-    "search_reserved_1",
+    "repeated",
     "search_reserved_2",
     "search_reserved_3",
     "search_reserved_4",
@@ -443,6 +443,16 @@
     "paragraph_kind"
   ],
   "carriers": [
+    {
+      "fields": [
+        "repeated"
+      ],
+      "operations": [
+        "visual_edit"
+      ],
+      "when": "answered",
+      "required": false
+    },
     {
       "fields": [
         "facts_length"

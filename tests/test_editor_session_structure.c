@@ -4196,6 +4196,93 @@ static bool empty_block_carets(void)
     return true;
 }
 
+/* Repeated structural keys. The batch has the bytes, cursor and Undo stops of
+ * separate Enter presses. Deletion stops before the last marker, and a full
+ * Backspace run undoes together. The same receipt is safe to recover exactly. */
+static bool repeated_structural_keys(void)
+{
+    static const char *const endings[] = {"\n", "\r\n", "\r"};
+    for (size_t e = 0; e < 3; ++e)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        policy.line_ending = (litryn_authored_edit_line_ending)(LITRYN_AUTHORED_EDIT_LINE_LF + e);
+        const char *ending = endings[e];
+        char source[512];
+        const char head[] = "\\paginate(text){";
+        const size_t at = sizeof(head) - 1;
+        snprintf(source, sizeof(source), "%s\\blankline}%s", head, ending);
+        litryn_editor_session *s;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2114 + e,
+                                                      &policy, source, strlen(source), NULL, 0,
+                                                      NULL, &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_editor_receipt receipt;
+        const litryn_editor_command q = {.revision = 1, .from = at, .to = at};
+        CHECK(litryn_editor_session_reveal(s, &q, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = receipt.reveal,
+                                   .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+                                   .repeats = 3};
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed && receipt.repeated == 3);
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK && receipt.replayed &&
+              receipt.repeated == 3);
+        c.repeats = 2;
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_ERROR_REVISION_MISMATCH);
+        CHECK(litryn_editor_session_history(s).steps == 4);
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK && equals_cold(s, &report));
+        size_t sequence = 1;
+        for (size_t k = 0; k <= 8; ++k)
+        {
+            if (k)
+                CHECK(undo_step(s, ++sequence, k > 4, &report));
+            const size_t lines = k < 4 ? 5 - k : k - 3;
+            size_t end = at;
+            for (size_t i = 0; i < lines; ++i)
+            {
+                end += (size_t)snprintf(source + end, sizeof(source) - end, "%s%s\\blankline",
+                                        i ? ending : "", i ? ending : "");
+            }
+            snprintf(source + end, sizeof(source) - end, "}%s", ending);
+            CHECK(bytes_are(s, source));
+            litryn_live_edit_target caret;
+            CHECK(relocated_caret(s, &caret));
+            /* Each line is a separate marker at logical offset zero. */
+            CHECK(caret.target == lines - 1 && caret.anchor == caret.focus);
+        }
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            c = (litryn_editor_command){.sequence = ++sequence,
+                                        .revision = litryn_editor_session_state(s).revision,
+                                        .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                        .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD,
+                                        .typing = 7,
+                                        .repeats = LITRYN_LIVE_MAX_REPEATS};
+            CHECK(relocated_caret(s, &c.target));
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed &&
+                  receipt.repeated == (i ? 0u : 3u));
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  equals_cold(s, &report));
+            char expected[64];
+            snprintf(expected, sizeof(expected), "%s%s}%s", head, i ? "" : "\\blankline", ending);
+            CHECK(bytes_are(s, expected));
+        }
+        CHECK(litryn_editor_session_history(s).steps == 5);
+        CHECK(undo_step(s, ++sequence, false, &report) && bytes_are(s, source));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -4207,6 +4294,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(enter_over_note_mark());
     SESSION_CASE(arrows_cross_containers());
     SESSION_CASE(typing_undo_steps());
+    SESSION_CASE(repeated_structural_keys());
     SESSION_CASE(empty_block_carets());
     SESSION_CASE(enter_over_text());
     SESSION_CASE(empty_block_keys());
@@ -4254,7 +4342,7 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && !strcmp(argv[1], "--typing"))
     {
-        const bool passed = typing_undo_steps();
+        const bool passed = repeated_structural_keys() && typing_undo_steps();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

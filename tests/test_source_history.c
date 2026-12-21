@@ -513,13 +513,13 @@ static bool places(void)
     CHECK(apply(h, s, wrap, 2));
     CHECK(!litryn_source_history_replay_place(h, false, &none));
     litryn_source_history_places(h, litryn_source_history_get(h).content,
-                                 &(litryn_source_history_place){1, 1, 1}, NULL);
+                                 &(litryn_source_history_place){1, 1, 1}, NULL, 0);
     CHECK(!litryn_source_history_replay_place(h, false, &none));
     litryn_source_history_places(h, content, &(litryn_source_history_place){4, 3, 5},
-                                 &(litryn_source_history_place){12, 3, 6});
+                                 &(litryn_source_history_place){12, 3, 6}, 0);
     CHECK(place_is(h, false, 4, 3, 5) && !litryn_source_history_replay_place(h, true, &none));
     CHECK(replay(h, s, false) && place_is(h, true, 12, 3, 6));
-    litryn_source_history_places(h, content, NULL, NULL);
+    litryn_source_history_places(h, content, NULL, NULL, 0);
     CHECK(place_is(h, true, 12, 3, 6));
     CHECK(replay(h, s, true));
     /* "ab cd " typed at the end as two steps, then "ef" joined to the second, then "g". */
@@ -533,7 +533,7 @@ static bool places(void)
     CHECK(litryn_source_apply(s, litryn_source_revision(s), &typed, 1) == LITRYN_OK);
     litryn_source_history_accept(h, entry);
     litryn_source_history_places(h, content, &(litryn_source_history_place){end, 0, 7},
-                                 &(litryn_source_history_place){end + 6, 0, 8});
+                                 &(litryn_source_history_place){end + 6, 0, 8}, 0);
     CHECK(place_is(h, false, end + 3, 0, 8));
     static const char further[] = "ef";
     for (size_t i = 0; i < 2; ++i)
@@ -545,7 +545,7 @@ static bool places(void)
         CHECK(litryn_source_apply(s, litryn_source_revision(s), &more, 1) == LITRYN_OK);
         litryn_source_history_accept(h, entry);
         litryn_source_history_places(h, content, &(litryn_source_history_place){end + 6 + i, 0, 9},
-                                     &(litryn_source_history_place){end + 7 + i, 0, 9});
+                                     &(litryn_source_history_place){end + 7 + i, 0, 9}, 0);
         CHECK(place_is(h, false, end + 3, 0, 8));
     }
     CHECK(replay(h, s, false) && place_is(h, true, end + 8, 0, 9) && place_is(h, false, end, 0, 7));
@@ -555,14 +555,14 @@ static bool places(void)
     content = litryn_source_history_get(h).content;
     CHECK(apply(h, s, cuts, 1));
     litryn_source_history_places(h, content, &(litryn_source_history_place){3, 0, 1},
-                                 &(litryn_source_history_place){2, 0, 1});
+                                 &(litryn_source_history_place){2, 0, 1}, 0);
     content = litryn_source_history_get(h).content;
     CHECK(litryn_source_history_prepare_deleted(h, s, litryn_source_revision(s), cuts + 1, 17,
                                                 &entry) == LITRYN_OK);
     CHECK(litryn_source_apply(s, litryn_source_revision(s), cuts + 1, 1) == LITRYN_OK);
     litryn_source_history_accept(h, entry);
     litryn_source_history_places(h, content, &(litryn_source_history_place){2, 0, 1},
-                                 &(litryn_source_history_place){1, 0, 1});
+                                 &(litryn_source_history_place){1, 0, 1}, 0);
     CHECK(place_is(h, false, 3, 0, 1));
     CHECK(replay(h, s, false) && place_is(h, true, 1, 0, 1));
     litryn_source_history_destroy(h);

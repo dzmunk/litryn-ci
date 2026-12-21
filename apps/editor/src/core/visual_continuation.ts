@@ -50,7 +50,7 @@ export class VisualContinuation {
     readonly maxBytes = Number.MAX_SAFE_INTEGER;
     private values: {
         text: string;
-        bytes: number;
+        bytes?: number;
         action: number;
         word?: boolean;
         separate?: boolean;
@@ -166,7 +166,7 @@ export class VisualContinuation {
             this.values.length === this.maxEvents
         )
             return false;
-        this.values.push({ text: '', bytes: 0, action, ...(word ? { word } : {}) });
+        this.values.push({ text: '', action, ...(word ? { word } : {}) });
         return true;
     }
     appendTurn(turn: Turn) {
@@ -195,7 +195,7 @@ export class VisualContinuation {
         if (this.values[0].action || this.values[0].move) return this.values.shift()!;
         if (this.values[0].separate) {
             const value = this.values.shift()!;
-            this.bytes -= value.bytes;
+            this.bytes -= value.bytes!;
             return { text: value.text, action: 0, paste: true };
         }
         let text = '',
@@ -207,12 +207,12 @@ export class VisualContinuation {
             !this.values[0].move &&
             !this.values[0].turn &&
             // Typing coalesces into commands of about 64 KiB; one larger value goes alone.
-            (!text.length || this.values[0].bytes <= 65536 - bytes)
+            (!text.length || this.values[0].bytes! <= 65536 - bytes)
         ) {
             const next = this.values.shift()!;
             text += next.text;
-            bytes += next.bytes;
-            this.bytes -= next.bytes;
+            bytes += next.bytes!;
+            this.bytes -= next.bytes!;
         }
         return { text, action: 0 };
     }
@@ -229,6 +229,22 @@ export class VisualContinuation {
             count++;
         }
         return count;
+    }
+    /** The worker may commit up to 15 further keys. An interruption can move them
+     * to recovery during the exchange. A later chain never inherits that receipt. */
+    offerActions(action: number) {
+        const count = Math.min(15, this.countAction(action));
+        if (!count) return null;
+        const first = this.values[0];
+        return {
+            count,
+            accept: (taken: number) => {
+                if (!Number.isInteger(taken) || taken < 1 || taken > count)
+                    throw Error('Invalid visual repeat count');
+                if (this.values[0] === first) this.consumeActions(action, taken);
+                else if (this.recoveryActions[0] === first) this.recoveryActions.splice(0, taken);
+            },
+        };
     }
     consumeActions(action: number, count: number) {
         if (!Number.isInteger(count) || count < 0 || count > this.countAction(action))
@@ -290,7 +306,7 @@ export class VisualContinuation {
         ].filter((v) => !v.move);
         const turns = this.values.flatMap((v) => v.turn ?? []);
         this.recoveryActions = kept.some((v) => v.action)
-            ? kept.map(({ text, action }) => ({ text, action }))
+            ? kept.map((v) => (v.action && !v.word ? v : { text: v.text, action: v.action }))
             : [];
         this.values = [];
         this.held = null;

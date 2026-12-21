@@ -847,12 +847,14 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
         v[i] = decode(payload + i * 8, 8);
     }
     /* The action, the formats toggled at a caret above it for typed text, and bit 16: a deletion
-     * taking what the last key selected (litryn_live_take_selected). */
+     * taking what the last key selected. Bits 24 to 27 offer additional keys. */
     const litryn_u64 action = v[10] & 0xFF;
     const litryn_u64 formats = (v[10] >> 8) & 0xFF;
-    const litryn_u64 taking = v[10] >> 16;
+    const litryn_u64 taking = (v[10] >> 16) & 0xFF;
+    const litryn_u64 repeats = v[10] >> 24;
     if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || action > 3 ||
         formats >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (formats && action) || taking > 1 ||
+        repeats > LITRYN_LIVE_MAX_REPEATS ||
         (taking && (formats || action == 1 || (!action && length > 88))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -862,6 +864,7 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     c->action = (litryn_live_edit_action)action;
     c->formats = (unsigned)formats;
     c->taking = taking != 0;
+    c->repeats = (unsigned)repeats;
     c->text = payload + 88;
     c->length = length - 88;
     return LITRYN_OK;

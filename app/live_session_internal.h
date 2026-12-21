@@ -121,8 +121,10 @@ struct litryn_live_session
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
     bool limited;
-    /* The next visual edit takes what the last one selected (litryn_live_take_selected). */
+    /* Options consumed by the next edit, and its proved repetitions for history. */
     bool taking;
+    unsigned repeats;
+    litryn_live_key_run run;
     bool keep_style, typing_opens;
     size_t refusal_start, refusal_length;
     /* What the last visual key selected instead of taking it (litryn_live_edit_selected): the
@@ -314,6 +316,24 @@ typedef struct native_selection
     size_t paragraph_start;
     size_t paragraph_end;
 } native_selection;
+
+typedef union litryn_live_key_storage
+{
+    unsigned char story_end[64];
+    unsigned char bytes[(1 + LITRYN_LIVE_MAX_REPEATS) * (sizeof("\r\n\r\n\\blankline") - 1)];
+} litryn_live_key_storage;
+
+litryn_result litryn_live_story_break(litryn_live_session *, const native_selection *, size_t,
+                                      litryn_source_edit *, litryn_authored_edit_post_selection *,
+                                      litryn_live_key_storage *);
+
+/* Extend a planned key through the proved prefix of its repetitions. */
+bool litryn_live_previous_stop(litryn_live_session *, litryn_live_edit_target *,
+                               native_selection *);
+void litryn_live_extend_key(litryn_live_session *, litryn_live_edit_target,
+                            const native_selection *, litryn_live_edit_action, unsigned repeats,
+                            litryn_source_edit *, litryn_authored_edit_post_selection *,
+                            litryn_live_key_storage *storage);
 
 /* The source byte logical byte `logical` of paragraph `q` is written at, for an object written
  * before it: the start of the first text or object at or after it in its paragraph, else false. A

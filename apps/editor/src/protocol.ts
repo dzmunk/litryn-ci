@@ -1088,6 +1088,8 @@ export type Snapshot = {
     /** A reveal refused because its place stands on a page left pending: that page, which a
      * render asking for it makes exact (PUBLISHING "Pending pages"). */
     revealPage?: number;
+    /** Identical keys committed after the first in this visual edit. */
+    repeated?: number;
     problems: Problem[];
     format: FormatInfo;
     /** The interval a reveal maps to, or Undo or Redo restored; `object` when that step changed an

@@ -465,7 +465,9 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         throw Error('Invalid reveal page');
     for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
-    for (let i = FIELD.search_reserved_1; i <= FIELD.search_reserved_4; i++)
+    if (fields[FIELD.repeated] > 15n || (fields[FIELD.repeated] && !fields[FIELD.committed]))
+        throw Error('Invalid visual repeat count');
+    for (let i = FIELD.search_reserved_2; i <= FIELD.search_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid optimizer usage');
     const composition = [
         OP.composition_state,
@@ -659,6 +661,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
             ? fields.slice(FIELD.reveal_epoch, FIELD.patch_from).map(String)
             : null,
         // A reveal refused because its place's page is pending: that page, asked for again.
+        ...(fields[FIELD.repeated] ? { repeated: Number(fields[FIELD.repeated]) } : {}),
         revealPage: fields[FIELD.reveal_page] > 0n ? Number(fields[FIELD.reveal_page] - 1n) : null,
         problems,
         snapshot: String(fields[FIELD.snapshot]),

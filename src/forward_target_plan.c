@@ -172,7 +172,9 @@ static litryn_result target_plan(
         /* Typing is planned in the Content its target was proved in: the \block's body that holds
          * it. Backspace and Delete stay in the story's Content, whose join planner reaches into
          * the \block itself (paragraph_join_in_block). */
-        s = litryn_forward_block_content(source, authored, content, target.marker_origin, &content);
+        litryn_authored_edit_measurement lookup = {0};
+        s = litryn_forward_block_content(source, authored, content, target.marker_origin, &content,
+                                         &lookup);
         if (s != LITRYN_OK)
         {
             return s;

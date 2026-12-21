@@ -2403,6 +2403,14 @@ export async function createEditorHost({
                     !Number.isInteger(body.action) ||
                     body.action < 0 ||
                     body.action > 3 ||
+                    (body.repeats !== undefined &&
+                        (!Number.isInteger(body.repeats) ||
+                            body.repeats < 1 ||
+                            body.repeats > 15 ||
+                            (body.action !== 1 && !(body.action === 2 && body.typing)) ||
+                            body.target[8] !== body.target[9] ||
+                            body.text !== '' ||
+                            body.taking)) ||
                     typeof body.text !== 'string' ||
                     !body.text.isWellFormed() ||
                     (body.formats !== undefined &&
@@ -2422,7 +2430,10 @@ export async function createEditorHost({
                 // The formats toggled at the caret the text is typed at, a bit for each wrapper, in
                 // the action's word above it; bit 16, a deletion taking what the last key selected.
                 const action = String(
-                    body.action + 256 * (body.formats ?? 0) + (body.taking ? 65536 : 0),
+                    body.action +
+                        256 * (body.formats ?? 0) +
+                        (body.taking ? 65536 : 0) +
+                        2 ** 24 * (body.repeats ?? 0),
                 );
                 [...body.target, action].forEach((v, i) => payload.writeBigUInt64BE(id(v), i * 8));
                 bytes.copy(payload, 88);

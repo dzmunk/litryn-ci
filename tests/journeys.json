@@ -65,6 +65,7 @@
         {"name": "editor_source_completion_browser", "lane": "acceptance", "seconds": 29},
         {"name": "editor_editorial_browser", "lane": "acceptance", "args": ["{worker}", "{browser}", "{cli}"], "seconds": 33},
         {"name": "editor_starters_browser", "lane": "acceptance", "args": ["{worker}", "{browser}", "{cli}"], "seconds": 27},
+        {"name": "editor_repeated_keys_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 145},
         {"name": "editor_story_typing_browser", "lane": "acceptance", "seconds": 69},
         {"name": "editor_outline_browser", "lane": "acceptance", "seconds": 115},
         {"name": "editor_library_browser", "lane": "acceptance", "seconds": 29},

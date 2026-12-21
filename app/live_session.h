@@ -631,12 +631,25 @@ litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, s
 bool litryn_live_edit_selected(const litryn_live_session *, litryn_live_edit_target *page,
                                size_t *start, size_t *length);
 
-/* Whether the next litryn_live_edit, which consumes it, deletes the selection the last one made
+/* Up to this many additional identical keys may accompany a visual edit. */
+#define LITRYN_LIVE_MAX_REPEATS 15u
+
+/* Options consumed by the next litryn_live_edit. Taking deletes the selection the last one made
  * (litryn_live_edit_selected) with nothing done since, as the client knows: over exactly that
  * selection in that publication it takes the call with the spacing up to the caret's text. A
  * request to take any other selection this way is stale. An ordinary deletion takes only its range.
  */
-void litryn_live_take_selected(litryn_live_session *, bool taking);
+void litryn_live_key_options(litryn_live_session *, bool taking, unsigned repeats);
+
+/* Additional keys the current edit has proved and folded into its one transaction.
+ * For repeated insertions, stride is the length of one insertion. */
+typedef struct litryn_live_key_run
+{
+    unsigned repeats;
+    size_t stride;
+} litryn_live_key_run;
+
+litryn_live_key_run litryn_live_repeated(const litryn_live_session *);
 
 /* Whether a deletion of the object in text written in [at, at + length) in `revision` takes what
  * the last litryn_live_edit chose by those bytes (litryn_live_edit_selected, `page` zero): then

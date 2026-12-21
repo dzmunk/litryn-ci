@@ -668,131 +668,6 @@ static litryn_result node_whole(const litryn_authored_result *a, litryn_authored
     return LITRYN_OK;
 }
 
-static bool holds(litryn_authored_origin outer, litryn_authored_origin inner)
-{
-    return outer.length && inner.start >= outer.start &&
-           inner.start - outer.start + inner.length <= outer.length;
-}
-
-/* A scope whose body holds paragraphs of its text owner's flow: a \block, a \quote, a \title, an
- * \author, an \item, a \cell or a \row of bare cells; and a \list or a \table, whose body holds
- * those alone (*holder false). An inline body holds no blank line (LANGUAGE §12). */
-static bool flow_scope_name(const char *name, size_t length, bool *holder)
-{
-    static const char *const names[] = {"list",  "table",  "row",  "block", "quote",
-                                        "title", "author", "item", "cell"};
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-    {
-        if (strlen(names[i]) == length && !memcmp(name, names[i], length))
-        {
-            *holder = i > 1;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The body of `call`, a flow scope, when it holds `marker`: *found, and whether it is a `holder` of
- * paragraphs. */
-static litryn_result scope_body(const litryn_source *source, const litryn_authored_result *a,
-                                litryn_authored_handle call, litryn_authored_origin marker,
-                                litryn_authored_handle *body, bool *holder, bool *found)
-{
-    *found = false;
-    litryn_authored_node_info cn;
-    litryn_authored_origin whole;
-    TRY(litryn_authored_result_node(a, call, &cn));
-    if (cn.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
-    {
-        return LITRYN_OK;
-    }
-    TRY(node_whole(a, call, &whole));
-    if (!holds(whole, marker))
-    {
-        return LITRYN_OK;
-    }
-    litryn_authored_construct_info info;
-    size_t segments = 0;
-    litryn_authored_origin name;
-    char spelled[6];
-    TRY(litryn_authored_result_construct(a, call, &info));
-    if (!info.has_name ||
-        litryn_authored_result_name_segment_count(a, info.name, &segments) != LITRYN_OK ||
-        segments != 1 || litryn_authored_result_name_segment(a, info.name, 0, &name) != LITRYN_OK ||
-        name.length < 3 || name.length > 6 || name.source_entry != 0 ||
-        litryn_source_copy(source, litryn_source_revision(source), name.start, name.length,
-                           spelled) != LITRYN_OK ||
-        !flow_scope_name(spelled, name.length, holder))
-    {
-        return LITRYN_OK;
-    }
-    for (size_t e = 0; !*found && e < cn.entry_count; ++e)
-    {
-        litryn_authored_entry entry;
-        TRY(litryn_authored_result_entry(a, call, e, &entry));
-        litryn_authored_node_info en;
-        TRY(litryn_authored_result_node(a, entry.target, &en));
-        TRY(node_whole(a, entry.target, &whole));
-        if (en.kind == LITRYN_AUTHORED_CONTENT && holds(whole, marker))
-        {
-            *body = entry.target;
-            *found = true;
-        }
-    }
-    return LITRYN_OK;
-}
-
-/* The Content that owns `marker` among `content` and the bodies of the flow scopes
- * standing in its paragraphs (LANGUAGE §6: a text owner's text may be wrapped in blocks);
- * `content` itself when the marker is not inside one. */
-litryn_result litryn_forward_block_content(const litryn_source *source,
-                                           const litryn_authored_result *a,
-                                           litryn_authored_handle content,
-                                           litryn_authored_origin marker,
-                                           litryn_authored_handle *out)
-{
-    *out = content;
-    litryn_authored_handle at = content;
-    for (unsigned depth = 0; depth < 32; ++depth)
-    {
-        litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(a, at, &n));
-        bool deeper = false, holder = false;
-        litryn_authored_handle body = litryn_authored_handle_null();
-        for (size_t i = 0; !deeper && i < n.child_count; ++i)
-        {
-            litryn_authored_handle child;
-            litryn_authored_origin whole;
-            TRY(litryn_authored_result_child(a, at, i, &child));
-            TRY(node_whole(a, child, &whole));
-            if (!holds(whole, marker))
-            {
-                continue;
-            }
-            litryn_authored_node_info cn;
-            TRY(litryn_authored_result_node(a, child, &cn));
-            if (cn.kind != LITRYN_AUTHORED_PARAGRAPH)
-            {
-                TRY(scope_body(source, a, child, marker, &body, &holder, &deeper));
-                continue;
-            }
-            for (size_t j = 0; !deeper && j < cn.child_count; ++j)
-            {
-                litryn_authored_handle call;
-                TRY(litryn_authored_result_child(a, child, j, &call));
-                TRY(scope_body(source, a, call, marker, &body, &holder, &deeper));
-            }
-        }
-        if (!deeper)
-        {
-            return LITRYN_OK;
-        }
-        at = body;
-        *out = holder ? body : *out;
-    }
-    return LITRYN_OK;
-}
-
 /* The body Content of the collected note whose text an occurrence is in, else null. A mark has
  * no descendants, so a note among the ancestors is a collected one. */
 static litryn_result note_scope(const litryn_evaluated_snapshot *v,
@@ -1658,7 +1533,11 @@ static litryn_result paragraph_target(const text_answering *c, litryn_forward_ta
     TRY(note_scope(v, authored, p->identity.occurrence, &t->visits, limits.visits, &noted));
     const bool scoped = litryn_authored_handle_is_valid(noted);
     content = scoped ? noted : content;
-    TRY(litryn_forward_block_content(source, authored, content, p->marker_origin, &content));
+    litryn_authored_edit_measurement lookup = {0};
+    TRY(litryn_forward_block_content(source, authored, content, p->marker_origin, &content,
+                                     &lookup));
+    TRY(charge(&t->visits, lookup.authored_records_inspected, limits.visits));
+    t->work.walked += lookup.authored_records_inspected;
     litryn_authored_text_edit_request r =
         litryn_forward_edit_request(v, source, syntax, authored, p->owner);
     r.target_kind = LITRYN_AUTHORED_EDIT_BLANKLINE;

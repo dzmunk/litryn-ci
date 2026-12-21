@@ -1,0 +1,91 @@
+// Hold Enter from the blank starter past fifty pages and the history limit. Backspace
+// all the way through the last marker. Check the actual Source and the visible native
+// caret, then Undo and Redo the deletion and type on the empty page.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { launchEditor } from '../tools/editor.mjs';
+import { launchBrowserEditor } from '../tools/editor_browser.mjs';
+import {
+    awaitEditorLoaded,
+    awaitPublication,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
+import { jsHook } from './editor_hooks.mjs';
+
+const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
+const app =
+    route === 'wasm'
+        ? await launchBrowserEditor(process.env.LITRYN_BROWSER_ASSETS)
+        : await launchEditor({
+              worker,
+              editorAssets: process.env.LITRYN_EDITOR_ASSETS || 'build-editor-app',
+              inspectionAssets:
+                  process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
+              family: 'Tinos',
+              fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+              ),
+          });
+
+const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
+const inStory = (text) => blank.replace('\\paginate(text){}', '\\paginate(text){' + text + '}');
+const presses = 1760;
+const full = inStory('\\blankline\n\n'.repeat(presses) + '\\blankline');
+const frame = jsHook('preview.frame');
+
+try {
+    await withEditorBrowser(browser, async (b) => {
+        await b.viewport(1440, 1000);
+        await b.navigate(app.url);
+        await awaitEditorLoaded(b);
+        await awaitPublication(b);
+        const point = await b.evaluate(
+            '(()=>{const f=document.querySelector(' +
+                frame +
+                '),s=f.contentDocument.querySelector("svg.page"),r=s.getBoundingClientRect(),a=f.getBoundingClientRect();return {x:a.x+r.left+r.width/2,y:a.y+r.top+r.height/4}})()',
+        );
+        await b.click(point.x, point.y);
+        const shown = async (wanted) => {
+            const expected = Buffer.from(wanted).toString('base64');
+            await b.wait(() =>
+                b.evaluate(
+                    "(async()=>{const s=await(await fetch('state')).json();return s.source===" +
+                        JSON.stringify(expected) +
+                        '})()',
+                ),
+            );
+            await awaitPublication(b);
+            await b.wait(() =>
+                b.evaluate(
+                    '(()=>{const w=document.querySelector(' +
+                        frame +
+                        ').contentWindow,p=w.litrynPreview?.selectionState(),c=w.document.querySelector("[data-native-edit=caret]")?.getBoundingClientRect();return p?.nativeSelection?.collapsed && p.story==="text" && p.focusPage===p.pages-1 && c && c.top>=0 && c.bottom<=w.innerHeight+1})()',
+                ),
+            );
+            const pages = await b.evaluate(
+                'document.querySelector(' +
+                    frame +
+                    ').contentWindow.litrynPreview.selectionState().pages',
+            );
+            if (wanted === full) assert(pages >= 50);
+            else assert.equal(pages, 1);
+        };
+        await shown(blank);
+        await b.repeat('Enter', presses, 32);
+        await shown(full);
+        await b.repeat('Backspace', presses + 1, 32);
+        await shown(blank);
+        await b.key('z', ['Control']);
+        await shown(full);
+        await b.key('y', ['Control']);
+        await shown(blank);
+        await b.type('Z');
+        await shown(inStory('Z'));
+        await b.key('z', ['Control']);
+        await shown(blank);
+    });
+    console.log('PASS held Enter and Backspace through fifty pages, Undo, Redo and resumed typing');
+} finally {
+    await app.close();
+}

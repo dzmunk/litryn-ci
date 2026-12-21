@@ -2,7 +2,7 @@
 #ifndef LITRYN_EDITOR_PROTOCOL_H
 #define LITRYN_EDITOR_PROTOCOL_H
 
-#define LITRYN_APP_VERSION 0x2f651ae2u
+#define LITRYN_APP_VERSION 0xff5e4ea8u
 #define LITRYN_APP_RESPONSE_WORDS 255u
 #define LITRYN_APP_RESPONSE_HEADER 2040u
 #define LITRYN_APP_REQUEST_HEADER 96u
@@ -131,7 +131,7 @@
 #define LITRYN_APP_FIELD_OPTIMIZER_CERTIFIED 119u
 #define LITRYN_APP_FIELD_OPTIMIZER_EXACT 120u
 #define LITRYN_APP_FIELD_REVEAL_PAGE 121u
-#define LITRYN_APP_FIELD_SEARCH_RESERVED_1 122u
+#define LITRYN_APP_FIELD_REPEATED 122u
 #define LITRYN_APP_FIELD_SEARCH_RESERVED_2 123u
 #define LITRYN_APP_FIELD_SEARCH_RESERVED_3 124u
 #define LITRYN_APP_FIELD_SEARCH_RESERVED_4 125u
@@ -545,6 +545,16 @@ static inline int litryn_app_op_formatted(unsigned operation)
  * answered (status 0) or refused: a field no `carriers` entry names may be in any. */
 static inline int litryn_app_field_carried(unsigned field, unsigned operation, int answered)
 {
+    if (field == 122u)
+    {
+        switch (operation)
+        {
+            case 3u:
+                return answered;
+            default:
+                return 0;
+        }
+    }
     if (field == 183u)
     {
         switch (operation)

@@ -678,6 +678,13 @@ litryn_result litryn_edit_include_edit_measurement(litryn_authored_edit_measurem
 litryn_result litryn_edit_node_whole(const litryn_authored_result *result,
                                      litryn_authored_handle node, litryn_authored_origin *out);
 
+/* The child of a single source's flow containing a position, or null. A shared
+ * boundary takes the child beginning there. An edit still checks the full origin. */
+litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
+                                           litryn_authored_handle owner, size_t at,
+                                           litryn_authored_handle *out, size_t *index,
+                                           litryn_authored_edit_measurement *work);
+
 litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_request *,
                                            litryn_authored_content_scope, size_t *, size_t *,
                                            litryn_authored_edit_measurement *,

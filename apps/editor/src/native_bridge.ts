@@ -68,7 +68,7 @@ export type NativePreview = {
      * (PUBLISHING "Pending pages"). */
     pendingPages?: () => { exact: number; pages: number } | null;
     retire: (token: string, keepPaint?: boolean) => boolean;
-    adopted: (token: string, activate?: boolean, restore?: boolean) => boolean;
+    adopted: (token: string, activate?: boolean, restore?: boolean, follow?: boolean) => boolean;
     cancelInput: (token: string) => boolean;
     inputReady?: (token: string) => boolean;
     setFrameMap?: (

@@ -82,11 +82,6 @@ litryn_result litryn_edit_range_child_before(const litryn_authored_result *resul
                                              size_t start, size_t *out,
                                              litryn_authored_edit_measurement *work);
 
-litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
-                                           litryn_authored_handle owner, size_t at,
-                                           litryn_authored_handle *out, size_t *index,
-                                           litryn_authored_edit_measurement *work);
-
 litryn_result litryn_edit_range_flow_cut(const litryn_authored_text_edit_request *r,
                                          litryn_authored_handle text, size_t at, bool *out,
                                          litryn_authored_edit_measurement *work);

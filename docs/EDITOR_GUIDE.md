@@ -170,6 +170,11 @@ Open: **File → New…**, **Create document**.
    in Source near the file's end: the page holding the edit shows at once, and the blank pages
    between it and those in view fill in only when the session is quiet.
 
+To check a long run of empty paragraphs, open **File → New…** and create a blank
+document. Hold Enter until the document has at least 50 pages. Hold Backspace until
+the caret returns to the first line of the single empty page. Undo once to bring back
+the empty paragraphs, then Redo. Type a letter and check that it appears on the first line.
+
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
 [Pending pages](PUBLISHING.md#pending-pages),
 [Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).

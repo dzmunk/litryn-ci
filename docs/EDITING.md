@@ -1330,7 +1330,19 @@ endnotes, a note's mark, a field), an object, a declared command's output and a 
 Beside displayed maths the marker goes as beside a heading, the line ending ending the maths' line
 kept (`\equation(e){x}⏎⏎\blankline⏎}` → `\equation(e){x}⏎}`), and Enter before maths or an object
 standing apart at its body's start writes the marker before it (`\equation(e){x}` →
-`\blankline⏎⏎\equation(e){x}`). One marker per event, never with a grapheme or a join. Otherwise
+`\blankline⏎⏎\equation(e){x}`). One marker per event, never with a grapheme or a join.
+
+A transaction can take several identical events at the end of a direct story
+(`app/live_session_keys.c`). The first key must have a complete ordinary plan at a
+collapsed caret on a bare `\blankline` owned directly by that story. At its closing brace,
+an Enter inserting two configured line endings and another bare marker leaves the
+same boundary for each following Enter. Backspace can take consecutive such units
+only when the first plan removes exactly one and each preceding native stop in that
+story proves the surviving marker at the exact byte position. Each removed unit must
+match byte for byte. The last marker, any other spelling, a different owner or missing
+evidence ends the run. The next key then needs its own plan on a fresh publication.
+
+Otherwise
 removal normalizes only the comment-free boundary
 it touches (the envelope, adjoining ASCII space/tab and line-ending trivia, a neighbour's
 terminating line ending its CST proves): two populated Paragraphs keep two line endings, markers

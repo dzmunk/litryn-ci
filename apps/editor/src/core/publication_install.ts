@@ -246,6 +246,7 @@ function commit(
             win.litrynPreview.publication,
             focused && !(deps.continuation.active && deps.continuation.pending),
             true,
+            focused,
         );
         p.deps.loadCaret.place(win);
     } finally {

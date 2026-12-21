@@ -72,6 +72,14 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if (c->repeats &&
+        (c->kind != LITRYN_EDITOR_VISUAL_EDIT || c->repeats > LITRYN_LIVE_MAX_REPEATS ||
+         c->taking || c->formats || c->length || c->target.anchor != c->target.focus ||
+         (c->action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
+          (c->action != LITRYN_LIVE_EDIT_DELETE_BACKWARD || !c->typing))))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     if (c->taking && c->kind != LITRYN_EDITOR_TEXT_OBJECT_DELETE &&
         (c->kind != LITRYN_EDITOR_VISUAL_EDIT || c->length || c->formats ||
          c->action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK))
@@ -251,6 +259,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->typing,
                                  c->formats,
                                  c->taking,
+                                 c->repeats,
                                  c->source_places,
                                  c->places[0][0],
                                  c->places[0][1],

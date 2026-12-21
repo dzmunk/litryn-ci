@@ -2356,7 +2356,7 @@ const litrynBuildPreview = async (
             markRequest = { typing, sourceCaret, boxes: Array.isArray(boxes) ? boxes : [] };
             return drawMarks();
         },
-        adopted: (token, activate = true, restore = true) => {
+        adopted: (token, activate = true, restore = true, follow = activate) => {
             if (token !== pageToken || !active || (editorHost && !associated())) return false;
             const shown = litrynShownCaret;
             let kept = false;
@@ -2383,7 +2383,8 @@ const litrynBuildPreview = async (
                     setRange(stop, data.native.relocationFocus ?? stop, false, activate, false);
                     // The edit's caret, typed on this page, and Undo and Redo's, which may stand
                     // anywhere: the view follows it. An edit made elsewhere leaves it be.
-                    if (data.native.relocationReveal || activate) revealCaret();
+                    // Keys may still be queued. Follow each landing without taking focus again.
+                    if (data.native.relocationReveal || follow) revealCaret();
                     performance.mark('litryn-caret-placed');
                 } catch (error) {
                     editClear();

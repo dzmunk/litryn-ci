@@ -24,6 +24,7 @@ export function visualCommand(
     action: number,
     text: string,
     typed: boolean,
+    repeats = 0,
 ) {
     const { deps, state } = v;
     if (state.block) {
@@ -46,6 +47,7 @@ export function visualCommand(
         text,
         ...(formats ? { formats } : {}),
         ...(taking ? { taking } : {}),
+        ...(repeats && !taking ? { repeats } : {}),
         ...(typed && action !== 1 ? { typing: deps.session.sourceBoundary + 1 } : {}),
     });
 }
@@ -352,7 +354,20 @@ async function carryEdit(v: VisualInput, intention: Intention, target: string[])
     // Pending keys typed name the typing run (EDITOR_APP "Typing and Undo"); a pending paste
     // names none, so it is an Undo step of its own and closes the run.
     const { document } = continuation;
-    if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
+    // Only the worker can prove that a structural key repeats at this same caret.
+    // Keep the rest queued until it reports the exact prefix it committed.
+    const offered =
+        !range &&
+        !word &&
+        !v.state.block &&
+        !v.state.apart &&
+        target[8] === target[9] &&
+        (action === 1 || action === 2)
+            ? continuation.offerActions(action)
+            : null;
+    const result = await visualCommand(v, target, action, text, !paste, offered?.count);
+    if (result?.repeated) offered?.accept(result.repeated);
+    if (!carried(v, result)) {
         notTaken(v, 'edit-refused', text, document);
         if (keyboardOnPage(v)) p?.focusInput(p.publication);
     }

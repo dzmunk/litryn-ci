@@ -333,12 +333,20 @@ const repeatBidi = (call, context, value, count, interval) => {
         if (i) presses.push({ type: 'pause', duration: interval });
         presses.push({ type: 'keyDown', value: code });
     }
-    return call('input.performActions', {
-        context,
-        actions: [
-            { type: 'key', id: 'keyboard', actions: [...presses, { type: 'keyUp', value: code }] },
-        ],
-    });
+    return call(
+        'input.performActions',
+        {
+            context,
+            actions: [
+                {
+                    type: 'key',
+                    id: 'keyboard',
+                    actions: [...presses, { type: 'keyUp', value: code }],
+                },
+            ],
+        },
+        30000 + count * interval,
+    );
 };
 
 // Every page keeps a ring of its last 64 requests to the worker (transport.ts `litrynRequestRing`),

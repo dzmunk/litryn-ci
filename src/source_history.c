@@ -791,7 +791,7 @@ void litryn_source_history_replay_accept(litryn_source_history *h, bool redo)
 
 void litryn_source_history_places(litryn_source_history *h, litryn_u64 content,
                                   const litryn_source_history_place *before,
-                                  const litryn_source_history_place *after)
+                                  const litryn_source_history_place *after, size_t inset)
 {
     if (!h || !h->info.cursor || h->info.cursor != h->info.steps || h->info.content == content)
     {
@@ -808,7 +808,8 @@ void litryn_source_history_places(litryn_source_history *h, litryn_u64 content,
         const litryn_source_edit *last = &prior->forward[prior->count - 1];
         prior->held[1] = e->held[0] = true;
         prior->places[1] = e->places[0] = (litryn_source_history_place){
-            last->start + last->insert_length, 0, after ? after->tag : 0};
+            last->start + last->insert_length - (inset <= last->insert_length ? inset : 0), 0,
+            after ? after->tag : 0};
         e = prior;
     }
     if (!e->join)

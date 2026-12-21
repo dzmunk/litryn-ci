@@ -6891,11 +6891,17 @@ bool litryn_live_taken(litryn_live_session *s, litryn_u64 revision, size_t at, s
     return taken;
 }
 
-void litryn_live_take_selected(litryn_live_session *s, bool taking)
+litryn_live_key_run litryn_live_repeated(const litryn_live_session *s)
+{
+    return s->run;
+}
+
+void litryn_live_key_options(litryn_live_session *s, bool taking, unsigned repeats)
 {
     if (s)
     {
         s->taking = taking;
+        s->repeats = repeats;
     }
 }
 
@@ -7385,6 +7391,21 @@ static bool stop_beside(const story_stops *in, const litryn_native_edit_stop *fr
         *out = stop;
     }
     return found;
+}
+
+/* A repeated key can use a preceding stop only in the same current story. */
+bool litryn_live_previous_stop(litryn_live_session *s, litryn_live_edit_target *id,
+                               native_selection *selection)
+{
+    story_stops stops;
+    litryn_native_edit_stop previous;
+    if (stops_at(s, *id, &stops) != LITRYN_OK || !stop_beside(&stops, &stops.caret, -1, &previous))
+    {
+        return false;
+    }
+    id->target = previous.target;
+    id->anchor = id->focus = previous.id;
+    return litryn_live_selection_get(s, *id, selection) == LITRYN_OK;
 }
 
 /* A join's reach between two paragraphs holding only blank bytes, widened on each side to the
@@ -8135,6 +8156,8 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     /* The call the last key selected, which this key takes over exactly that selection. */
     const size_t selected_start = s->selected_start;
     const size_t selected_length = s->selected_length;
+    const unsigned repeats = s->repeats;
+    s->repeats = 0;
     const bool taking = s->taking;
     s->taking = false;
     const bool keep = s->keep_style;
@@ -8605,60 +8628,15 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         }
         post = found ? beside : post;
     }
-    /* Enter at a story's end reuses the line ending before its closing brace as the
-     * separator. The brace keeps its own line: the same ending follows the new marker. */
-    char story_end[64];
-    size_t story_ending = 0;
-    unsigned char story_last[2] = {0, 0};
-    if (r == LITRYN_OK && edit_count == 1 && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
-        !edits[0].delete_length && targets->story_authored && edits[0].start &&
-        edits[0].insert_length + 2 <= sizeof(story_end))
+    litryn_live_key_storage storage;
+    if (r == LITRYN_OK && edit_count == 1 && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK)
     {
-        litryn_authored_origin whole;
-        r = litryn_edit_node_whole(document_authored(s), targets->story_content, &whole);
-        if (r == LITRYN_OK && !whole.source_entry &&
-            edits[0].start == whole.start + whole.length - 1)
-        {
-            const size_t back = edits[0].start >= 2 ? 2 : 1;
-            r = litryn_source_copy(s->source, s->state.revision, edits[0].start - back, back,
-                                   story_last + 2 - back);
-            story_ending = r != LITRYN_OK                                   ? 0
-                           : story_last[1] == '\n' && story_last[0] == '\r' ? 2
-                           : story_last[1] == '\n' || story_last[1] == '\r' ? 1
-                                                                            : 0;
-            if (story_ending)
-            {
-                memcpy(story_end, edits[0].insert, edits[0].insert_length);
-                memcpy(story_end + edits[0].insert_length, story_last + 2 - story_ending,
-                       story_ending);
-                edits[0].insert = story_end;
-                edits[0].insert_length += story_ending;
-            }
-        }
+        r = litryn_live_story_break(s, &proved, selection.start, edits, &post, &storage);
     }
-    /* Enter on an empty story's caret line makes two real paragraphs and moves to the
-     * second, as Enter does on any empty paragraph. The caret line itself is not one. An empty
-     * item's, whose Enter ends its list, and an empty heading's or caption's, whose Enter writes
-     * an empty paragraph after it, are planned whole, elsewhere. Each marker is bare: a line ending
-     * or the story's closing brace follows it. */
-    static const char *const two_paragraphs[] = {"\\blankline\n\n\\blankline",
-                                                 "\\blankline\r\n\r\n\\blankline",
-                                                 "\\blankline\r\r\\blankline"};
-    if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
-        edits[0].start == selection.start && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
-        litryn_forward_target_at(targets, NULL, proved.target).kind ==
-            LITRYN_FORWARD_TARGET_EMPTY_STORY)
+    if (r == LITRYN_OK && repeats && repeats <= LITRYN_LIVE_MAX_REPEATS && edit_count == 1 &&
+        !emptied.delete_length && id.anchor == id.focus && !taking)
     {
-        const char *spelled = two_paragraphs[s->policy.line_ending - LITRYN_AUTHORED_EDIT_LINE_LF];
-        const size_t spelled_length = strlen(spelled);
-        memcpy(story_end, spelled, spelled_length);
-        memcpy(story_end + spelled_length, story_last + 2 - story_ending, story_ending);
-        edits[0] = (litryn_source_edit){.start = edits[0].start,
-                                        .insert = story_end,
-                                        .insert_length = spelled_length + story_ending};
-        post.start = edits[0].start + spelled_length - (sizeof("\\blankline") - 1);
-        post.length = 0;
-        post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+        litryn_live_extend_key(s, id, &proved, action, repeats, edits, &post, &storage);
     }
     /* Typing at once where a deletion took formatting away writes it again around the text; a
      * deletion that takes it away keeps it for that (EDITING "Inside fixed formatting"). */
@@ -8759,10 +8737,16 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     /* Only a successful selection replaces the saved target and spans. A refused edit may
      * have cleared the length, which alone marks whether there is a saved selection. */
     const size_t selected = s ? s->selected_length : 0;
+    if (s)
+    {
+        s->run = (litryn_live_key_run){0};
+    }
     const litryn_result r = edit_at(s, id, action, bytes, length, out, work);
     if (s && r != LITRYN_OK)
     {
         s->selected_length = selected;
+        s->repeats = 0;
+        s->run = (litryn_live_key_run){0};
         s->taking = false;
     }
     if (r == LITRYN_OK && upstream && out->committed && !s->post.length)

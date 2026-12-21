@@ -156,6 +156,7 @@ typedef struct litryn_editor_command
     size_t places[2][2];
     litryn_live_edit_target target;
     litryn_live_edit_action action;
+    unsigned repeats; /* Additional identical keys offered at a caret. */
     const void *text;
     size_t length;
     /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
@@ -256,6 +257,7 @@ typedef struct litryn_editor_receipt
     /* A reveal refused because its place stands on a page left pending: one more than that
      * page, which a request asking for it makes exact; zero otherwise. */
     size_t reveal_page;
+    unsigned repeated; /* Additional keys committed with this visual edit. */
     size_t selection_from;
     size_t selection_to;
     /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,

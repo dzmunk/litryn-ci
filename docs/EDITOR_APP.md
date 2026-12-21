@@ -235,7 +235,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). Bits 24–27 of the action word offer up to 15 [additional keys](#typing-and-undo). The reply names how many it took in `repeated`. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).                                                            |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run).                                                                                                                                                                                                                                                                                                                            |
@@ -1008,6 +1008,17 @@ Word_Break ALetter, Hebrew_Letter, Katakana, Numeric, ExtendNumLet, joiners and 
 scalars past Latin-1 outside the punctuation and symbol blocks (`litryn_unicode_word_typed`). On the
 page a character the source spells otherwise (`\x`, `\space`) cuts the step where its spelling
 stands; an insertion spelled otherwise, or not a single insertion at the run's end, opens one.
+
+When Enter or Backspace arrives faster than the page can show each change, the editor
+offers the next identical keys with the one it sends. Each offer ends at a different key,
+a word deletion, a command, or a move. The native planner first plans one key. At a bare
+empty paragraph at the closing brace of a direct story, it can extend that edit over a
+[proved run](EDITING.md#marker-correction). The offer is part of the command identity.
+Only the additional keys acknowledged in the receipt leave the queue. An interruption
+can move them to recovery while the receipt is on its way, in which case the same rule
+applies there. Every publication follows the caret while keys wait, subject to the same
+scroll and focus rules as a single press. Each Enter keeps its own Undo step and the
+caret on the new marker, including the intermediate steps of a single transaction.
 
 Backspace or Delete held is one step: a typed deletion adjoining the newest step of typed deletions
 joins it, one Undo restoring both spans (`litryn_source_history_prepare_deleted`). A deletion after

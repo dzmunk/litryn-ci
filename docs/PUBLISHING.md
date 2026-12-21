@@ -2015,7 +2015,9 @@ moved, a note's scoped to its body as it stands now. A chunk made again is captu
 capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
 capable, and the answers past it are the last ones under the tokens the Texts have now, held by
 chunk as the targets are. Otherwise the targets are captured whole. A direct story's blank lines
-and empty bodies use the same current owner, marker and gap checks in both captures. Their targets
+and empty bodies use the same current owner, marker and gap checks in both captures. Finding a marker's enclosing flow scopes uses the same ordered child search as
+range editing. The search only locates a candidate. The full marker must fit its origin
+and the current authored query still proves the target. These targets
 are always made afresh, even when the adjacent Texts are kept. The records live in the
 publication's records allocator, which outlives every capture that may hold them; without one, no
 capture holds another's. A page's edit records compare a chunk two captures hold as one record by
