@@ -218,9 +218,6 @@ void litryn_driver_cursor_next(litryn_driver_cursor *c);
 /* For a reader of records alone: the record of the chunk at the cursor (NULL past the last, or for
  * a chunk without one), without the chunk's other fields. */
 const void *litryn_driver_cursor_record(const litryn_driver_cursor *c);
-/* Up to n records of the chunks from the cursor's on, in order (NULL for a chunk without one),
- * stepping past them as litryn_driver_cursor_next does: their number, fewer only at the end. */
-size_t litryn_driver_cursor_records(litryn_driver_cursor *c, const void **out, size_t n);
 
 /* What the authored update states it replaced: the nodes whose identities it lists, in any order.
  * Every chunk made from one of them is made again, each run of consecutive ones together, so that

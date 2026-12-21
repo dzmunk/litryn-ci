@@ -343,9 +343,9 @@ static void a_cursor_reads_records_alone_in_order(void)
     CHECK(state.live_count == 0 && store_state.live_count == 0);
 }
 
-/* Records read in batches, across the views a walk leaves (taken ranges shared, the made chunk
- * apart), are the chunks' records in order, as many as asked until the last. */
-static void a_cursor_reads_records_in_batches_across_views(void)
+/* A cursor must cross from a retained view to the new record and back
+ * to a retained view without losing the bases of its current chunk. */
+static void a_cursor_keeps_bases_across_views(void)
 {
     test_allocator_state store_state = {0};
     test_allocator_state state = {0};
@@ -363,37 +363,20 @@ static void a_cursor_reads_records_in_batches_across_views(void)
     litryn_driver_report report;
     litryn_driver_sequence *now = NULL;
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
-    const size_t sizes[] = {1, 3, 5, ITEMS};
-    for (size_t z = 0; z < sizeof(sizes) / sizeof(sizes[0]); ++z)
+    litryn_driver_cursor c;
+    CHECK(litryn_driver_cursor_begin(now, 2, &c) == LITRYN_OK);
+    for (size_t i = 2; i < ITEMS; ++i)
     {
-        litryn_driver_cursor c;
-        CHECK(litryn_driver_cursor_begin(now, 2, &c) == LITRYN_OK);
-        const void *got[ITEMS];
-        size_t i = 2;
-        while (i < ITEMS)
-        {
-            const size_t want = sizes[z];
-            const size_t n = litryn_driver_cursor_records(&c, got, want);
-            CHECK(n == (want < ITEMS - i ? want : ITEMS - i) && c.index == i + n);
-            for (size_t k = 0; k < n; ++k)
-            {
-                litryn_u64 id = 0;
-                CHECK(got[k] == record_at(now, i + k, &id) && got[k]);
-            }
-            i += n;
-            CHECK(!c.base[LITRYN_DRIVER_SPACES - 1]);
-            /* The cursor keeps its chunk's bases, as stepping one at a time would. */
-            litryn_driver_chunk at;
-            litryn_driver_chunk want_chunk;
-            if (i < ITEMS)
-            {
-                CHECK(litryn_driver_cursor_chunk(&c, &at) &&
-                      litryn_driver_sequence_chunk(now, i, &want_chunk) == LITRYN_OK &&
-                      !memcmp(at.base, want_chunk.base, sizeof(at.base)));
-            }
-        }
-        CHECK(litryn_driver_cursor_records(&c, got, 1) == 0 && c.index == ITEMS);
+        litryn_driver_chunk at;
+        litryn_driver_chunk want;
+        CHECK(c.index == i && !c.base[LITRYN_DRIVER_SPACES - 1]);
+        CHECK(litryn_driver_cursor_chunk(&c, &at) &&
+              litryn_driver_sequence_chunk(now, i, &want) == LITRYN_OK &&
+              !memcmp(at.base, want.base, sizeof(at.base)));
+        CHECK(want.record && litryn_driver_cursor_record(&c) == want.record);
+        litryn_driver_cursor_next(&c);
     }
+    CHECK(!litryn_driver_cursor_record(&c) && c.index == ITEMS);
     litryn_driver_sequence_drop(now);
     litryn_driver_sequence_drop(last);
     CHECK(state.live_count == 0 && store_state.live_count == 0);
@@ -1268,7 +1251,7 @@ int main(void)
     a_chunk_given_its_id_keeps_it();
     storage_charges_preserve_the_stage_counts();
     a_cursor_reads_records_alone_in_order();
-    a_cursor_reads_records_in_batches_across_views();
+    a_cursor_keeps_bases_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
     repeated_records_skip_claimed_candidates();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();

@@ -681,39 +681,6 @@ const void *litryn_driver_cursor_record(const litryn_driver_cursor *c)
     return e && e->extra ? e->extra->record : NULL;
 }
 
-size_t litryn_driver_cursor_records(litryn_driver_cursor *c, const void **out, size_t n)
-{
-    size_t done = 0;
-    while (c && done < n)
-    {
-        size_t k = 0;
-        const unsigned char *at = litryn_blocks_cursor_span(&c->at, &k);
-        if (!at)
-        {
-            break;
-        }
-        k = k < n - done ? k : n - done;
-        const size_t stride = c->sequence->chunks.entry_size;
-        for (size_t i = 0; i < k; ++i)
-        {
-            const entry *e = (const entry *)(const void *)(at + i * stride);
-            out[done + i] = e->extra ? e->extra->record : NULL;
-            for (size_t s = 0; s < LITRYN_DRIVER_SPACES; ++s)
-            {
-                c->base[s] += e->count[s];
-            }
-        }
-        done += k;
-        c->index += k;
-        (void)litryn_blocks_cursor_skip(&c->at, k);
-    }
-    if (done && charged(c->sequence->records))
-    {
-        c->base[CHARGE] = 0;
-    }
-    return done;
-}
-
 /* Whether two chunks are of the same identities, counts and reads, and hand on the same prefix
  * value (`prefix_size` bytes). */
 static bool same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *y,

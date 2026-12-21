@@ -128,9 +128,6 @@ bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor);
 /* The cursor's entry and those after it that lie together in its block, entry_size bytes apart:
  * the first, and in *count their number (NULL and zero at the end). */
 const void *litryn_blocks_cursor_span(const litryn_blocks_cursor *cursor, size_t *count);
-/* Moves the cursor n entries on, n at most the count of its span: false past the last entry, and
- * false and unmoved when n exceeds the span. */
-bool litryn_blocks_cursor_skip(litryn_blocks_cursor *cursor, size_t n);
 litryn_result litryn_blocks_index_info_get(const litryn_blocks *blocks,
                                            litryn_blocks_index_info *out);
 /* Oracle: every node's counts, sums and height recomputed from its children and compared. */

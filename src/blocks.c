@@ -1483,19 +1483,6 @@ const void *litryn_blocks_cursor_span(const litryn_blocks_cursor *cursor, size_t
     return at;
 }
 
-bool litryn_blocks_cursor_skip(litryn_blocks_cursor *cursor, size_t n)
-{
-    size_t left = 0;
-    if (n == 0 || litryn_blocks_cursor_span(cursor, &left) == NULL || n > left)
-    {
-        return n == 0 && litryn_blocks_cursor_get(cursor) != NULL;
-    }
-    /* The last step crosses into the next view, if it does, as one entry's step would. */
-    cursor->index += n - 1;
-    cursor->offset += n - 1;
-    return litryn_blocks_cursor_next(cursor);
-}
-
 bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor)
 {
     const block_index_leaf *leaf;
