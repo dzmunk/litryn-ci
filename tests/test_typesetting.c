@@ -112,7 +112,7 @@ typedef struct backend
 {
     size_t fonts, shapes, largest_egc;
     unsigned bad;
-    bool ligature, split_faces, unavailable, font_error, shape_error;
+    bool ligature, split_faces, regional, unavailable, font_error, shape_error;
     litryn_typesetting_shape_request calls[128];
     litryn_typesetting_font_request font_calls[3];
 } backend;
@@ -132,6 +132,10 @@ static litryn_result font(void *user, const litryn_typesetting_font_request *q,
         .found = !b->unavailable,
         .face = {.value = b->split_faces && q->scalars[0].value == 'b' ? 2 : 1},
         .token = b};
+    if (b->regional && (q->scalars[0].value == 'b' || q->scalars[0].value == 'x'))
+    {
+        out->face.value |= LITRYN_TYPESETTING_FACE_REGION_DEFAULT;
+    }
     return LITRYN_OK;
 }
 
@@ -336,9 +340,10 @@ static bool unicode_generation(void)
             CHECK(v.scalar_count == cases[i].scalars && b.fonts == 1 && b.shapes == 1);
             CHECK(b.largest_egc == cases[i].scalars && v.run_count == 1);
             if (cases[i].tag != NULL)
-                CHECK(memcmp(v.runs[0].script.tag, cases[i].tag, 4) == 0);
-            CHECK(v.runs[0].logical_start == 0 &&
-                  v.runs[0].logical_length == strlen(cases[i].text));
+                CHECK(memcmp(litryn_typesetting_run_at(&v, 0).record->script.tag, cases[i].tag,
+                             4) == 0);
+            CHECK(litryn_typesetting_run_at(&v, 0).logical_start == 0 &&
+                  litryn_typesetting_run_at(&v, 0).record->logical_length == strlen(cases[i].text));
             litryn_typesetting_destroy(r.result);
             cleanup(&s);
         }
@@ -365,35 +370,39 @@ static bool bidi_scripts(void)
             litryn_typesetting_view v;
             CHECK(execute(&s, &b, (litryn_typesetting_direction)direction, &r, &v));
             CHECK(v.paragraph_count == 1);
-            CHECK(v.paragraphs[0].base_level ==
+            CHECK(litryn_typesetting_paragraph_at(&v, 0).base_level ==
                   (direction == LITRYN_TYPESETTING_RTL ||
                            (direction == LITRYN_TYPESETTING_AUTO && (i == 1 || i == 4))
                        ? 1
                        : 0));
             for (size_t j = 1; j < v.run_count; ++j)
-                CHECK(v.runs[j].logical_start > v.runs[j - 1].logical_start);
+                CHECK(litryn_typesetting_run_at(&v, j).logical_start >
+                      litryn_typesetting_run_at(&v, j - 1).logical_start);
             if (i == 0)
-                CHECK(memcmp(v.runs[0].script.tag, "Latn", 4) == 0);
+                CHECK(memcmp(litryn_typesetting_run_at(&v, 0).record->script.tag, "Latn", 4) == 0);
             if (i == 1)
             {
                 bool arab = false, hebr = false, latn = false;
                 for (size_t j = 0; j < v.run_count; ++j)
                 {
-                    arab |= memcmp(v.runs[j].script.tag, "Arab", 4) == 0;
-                    hebr |= memcmp(v.runs[j].script.tag, "Hebr", 4) == 0;
-                    latn |= memcmp(v.runs[j].script.tag, "Latn", 4) == 0;
+                    arab |=
+                        memcmp(litryn_typesetting_run_at(&v, j).record->script.tag, "Arab", 4) == 0;
+                    hebr |=
+                        memcmp(litryn_typesetting_run_at(&v, j).record->script.tag, "Hebr", 4) == 0;
+                    latn |=
+                        memcmp(litryn_typesetting_run_at(&v, j).record->script.tag, "Latn", 4) == 0;
                 }
                 CHECK(arab && hebr && latn);
             }
             if (i == 2)
-                CHECK(memcmp(v.runs[0].script.tag, "Zyyy", 4) == 0);
+                CHECK(memcmp(litryn_typesetting_run_at(&v, 0).record->script.tag, "Zyyy", 4) == 0);
             if (i == 3 && direction == 0)
             {
                 bool zero = false, two = false;
                 for (size_t j = 0; j < v.run_count; ++j)
                 {
-                    zero |= v.runs[j].level == 0;
-                    two |= v.runs[j].level == 2;
+                    zero |= litryn_typesetting_run_at(&v, j).record->level == 0;
+                    two |= litryn_typesetting_run_at(&v, j).record->level == 2;
                 }
                 CHECK(zero && two);
             }
@@ -496,7 +505,9 @@ static bool compatibility(void)
     litryn_typesetting_view v;
     CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &r, &v));
     CHECK(v.run_count == 3);
-    CHECK(v.runs[0].face.value == 1 && v.runs[1].face.value == 2 && v.runs[2].face.value == 1);
+    CHECK(litryn_typesetting_run_at(&v, 0).record->face.value == 1 &&
+          litryn_typesetting_run_at(&v, 1).record->face.value == 2 &&
+          litryn_typesetting_run_at(&v, 2).record->face.value == 1);
     litryn_typesetting_destroy(r.result);
     cleanup(&s);
     return true;
@@ -1332,10 +1343,94 @@ static bool failed_patch(const char *base, const char *text, size_t kept_count)
     return true;
 }
 
+/* Replacing digits in their own run leaves its neighbours' shaping inputs
+ * alone. A changed letter, a different key or text within a run does not. */
+static bool run_context(const char *base, const char *edited, size_t reused)
+{
+    setup before;
+    setup after;
+    CHECK(prepare(&before, base, 0) && prepare(&after, edited, 0));
+    backend b = {.ligature = true};
+    litryn_typesetting_report original;
+    litryn_typesetting_report patched;
+    litryn_typesetting_report cold;
+    const litryn_allocator a = litryn_allocator_system();
+    CHECK(shape_retained(&before, &b, a, NULL, &original));
+    cleanup(&before);
+    const size_t initial = b.shapes;
+    CHECK(shape_retained(&after, &b, a, original.result, &patched));
+    CHECK(b.shapes - initial == patched.work.shaper_calls);
+    CHECK(shape_retained(&after, &b, a, NULL, &cold));
+    CHECK(litryn_typesetting_equal(patched.result, cold.result));
+    CHECK(patched.work.kept_paragraphs == 0 && patched.work.replayed_runs == reused &&
+          patched.work.shaper_calls + reused == cold.work.shaper_calls);
+    litryn_typesetting_destroy(patched.result);
+    litryn_typesetting_destroy(cold.result);
+    cleanup(&after);
+    return true;
+}
+
 /* A retained result patched for new text equals the new text's cold shaping, record for record,
  * whichever paragraphs changed: every paragraph whose signature is the one it had is kept, those
  * apart as well, its report stating the runs between them made again; an allocation failure
  * leaves it as it was. */
+/* An independent scan of all runs against the sparse links, including
+ * paragraph insertions, removal of the final link and retained suffixes. */
+/* Read the full runs independently, including starts inside a retained group. */
+static bool groups_match(const litryn_typesetting_view *view, size_t *count)
+{
+    size_t groups = 0;
+    for (size_t i = 0; i < view->run_count;)
+    {
+        const litryn_typesetting_run_group group = litryn_typesetting_group_at(view, i);
+        CHECK(group.past > i && group.past <= view->run_count);
+        for (size_t k = i; k < group.past; ++k)
+        {
+            const litryn_typesetting_run *record = litryn_typesetting_run_at(view, k).record;
+            CHECK(group.face.value == record->face.value);
+            CHECK(group.tracked == (record->key.tracking.numerator != 0));
+            CHECK(group.negative == (group.tracked && record->key.tracking.negative));
+            CHECK(litryn_typesetting_group_at(view, k).past == group.past);
+        }
+        i = group.past;
+        ++groups;
+    }
+    *count = groups;
+    return true;
+}
+
+static bool styled_index(const litryn_typesetting_result *r)
+{
+    litryn_typesetting_view v;
+    CHECK(litryn_typesetting_get(r, &v) == LITRYN_OK);
+    size_t groups;
+    CHECK(groups_match(&v, &groups));
+    size_t next = v.first_styled;
+    bool caps = false;
+    for (size_t i = 0; i < v.paragraph_count; ++i)
+    {
+        const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&v, i);
+        const litryn_typesetting_paragraph *p = &p_shaped;
+        bool cap = false;
+        bool regional = false;
+        for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
+        {
+            cap |= litryn_typesetting_run_at(&v, k).record->drop_cap != 0;
+            regional |= (litryn_typesetting_run_at(&v, k).record->face.value &
+                         LITRYN_TYPESETTING_FACE_REGION_DEFAULT) != 0;
+        }
+        CHECK(p->regional == regional && p->has_cap == cap);
+        caps |= cap;
+        if (cap || regional || p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
+        {
+            CHECK(next == i);
+            next = litryn_typesetting_next_styled(&v, i);
+        }
+    }
+    CHECK(next == SIZE_MAX && v.has_caps == caps);
+    return true;
+}
+
 static bool retained_patch(void)
 {
     static const char base[] = "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\n"
@@ -1392,34 +1487,51 @@ static bool retained_patch(void)
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
     {
-        setup before;
-        setup after;
-        CHECK(prepare(&before, base, 0) && prepare(&after, edits[e].text, 0));
-        backend b = {0};
-        litryn_typesetting_report kept;
-        litryn_typesetting_report patched;
-        litryn_typesetting_report cold;
-        CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &kept));
-        CHECK(kept.work.kept_paragraphs == 0);
-        CHECK(shape_retained(&after, &b, litryn_allocator_system(), kept.result, &patched));
-        CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
-        CHECK(patched.work.kept_paragraphs == edits[e].kept);
-        CHECK(!edits[e].kept || (patched.change_count == edits[e].runs && patched.was == 6));
-        CHECK(patched.work.paragraphs + patched.work.kept_paragraphs == after.text.paragraph_count);
-        CHECK(litryn_typesetting_equal(patched.result, cold.result));
-        /* And back again: the patched result is itself retained. */
-        litryn_typesetting_report back;
-        litryn_typesetting_report original;
-        CHECK(shape_retained(&before, &b, litryn_allocator_system(), patched.result, &back));
-        CHECK(execute(&before, &b, LITRYN_TYPESETTING_AUTO, &original,
-                      &(litryn_typesetting_view){0}));
-        CHECK(litryn_typesetting_equal(back.result, original.result));
-        litryn_typesetting_destroy(back.result);
-        litryn_typesetting_destroy(original.result);
-        litryn_typesetting_destroy(cold.result);
-        cleanup(&before);
-        cleanup(&after);
+        for (unsigned regional = 0; regional < 2; ++regional)
+        {
+            setup before;
+            setup after;
+            CHECK(prepare(&before, base, 0) && prepare(&after, edits[e].text, 0));
+            backend b = {.regional = regional != 0};
+            litryn_typesetting_report kept;
+            litryn_typesetting_report patched;
+            litryn_typesetting_report cold;
+            CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &kept));
+            CHECK(kept.work.kept_paragraphs == 0 && styled_index(kept.result));
+            CHECK(shape_retained(&after, &b, litryn_allocator_system(), kept.result, &patched));
+            CHECK(
+                execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+            CHECK(styled_index(patched.result));
+            CHECK(patched.work.kept_paragraphs == edits[e].kept);
+            CHECK(!edits[e].kept || (patched.change_count == edits[e].runs && patched.was == 6));
+            CHECK(patched.work.paragraphs + patched.work.kept_paragraphs ==
+                  after.text.paragraph_count);
+            CHECK(litryn_typesetting_equal(patched.result, cold.result));
+            /* And back again: the patched result is itself retained. */
+            litryn_typesetting_report back;
+            litryn_typesetting_report original;
+            CHECK(shape_retained(&before, &b, litryn_allocator_system(), patched.result, &back));
+            CHECK(execute(&before, &b, LITRYN_TYPESETTING_AUTO, &original,
+                          &(litryn_typesetting_view){0}));
+            CHECK(styled_index(back.result));
+            CHECK(litryn_typesetting_equal(back.result, original.result));
+            litryn_typesetting_destroy(back.result);
+            litryn_typesetting_destroy(original.result);
+            litryn_typesetting_destroy(cold.result);
+            cleanup(&before);
+            cleanup(&after);
+        }
     }
+    CHECK(run_context("fi\\strong{9}xy", "fi\\strong{10}xy", 2));
+    CHECK(run_context("fi\\strong{10}xy", "fi\\strong{1}xy", 2));
+    CHECK(run_context("אב\\strong{19}גד", "אב\\strong{20}גד", 2));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{2}xz", 0));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{12}x", 0));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{2}xy", 2));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{x}xy", 0));
+    CHECK(run_context("fi\\strong{1}xy", "\\emph{fi}\\strong{2}xy", 1));
+    CHECK(run_context("fi1xy", "fi2xy", 0));
+    CHECK(failed_patch("fi\\strong{1}xy", "fi\\strong{2}xy", 0));
     CHECK(failed_patch(base, edits[1].text, 5));
     CHECK(failed_patch(base, insertions, 6));
     puts("PASS: a retained shaping result patched for changed, inserted and removed paragraphs "
@@ -1442,6 +1554,8 @@ static bool retained_pieces(void)
     backend b = {0};
     litryn_typesetting_result *result = NULL;
     uintptr_t was[PARAGRAPHS] = {0};
+    uintptr_t records[PARAGRAPHS] = {0};
+    uintptr_t run_addresses[PARAGRAPHS] = {0};
     for (size_t edit = 0; edit <= PARAGRAPHS / 2; ++edit)
     {
         size_t at = 0;
@@ -1461,6 +1575,11 @@ static bool retained_pieces(void)
         CHECK(litryn_typesetting_get(result, &v) == LITRYN_OK);
         /* A change splits the piece its paragraph was in: only that paragraph's chunk is new. */
         CHECK(v.paragraph_count == PARAGRAPHS && v.piece_count <= 2 * edit + 1);
+        /* Each unchanged range visits the pieces it intersects once, even
+         * when one piece still holds the entire unedited suffix. */
+        CHECK(patched.work.counted.walked <= v.piece_count);
+        size_t groups;
+        CHECK(groups_match(&v, &groups) && groups <= v.piece_count);
         size_t piece = 0;
         for (size_t p = 0; p < PARAGRAPHS; ++p)
         {
@@ -1473,7 +1592,32 @@ static bool retained_pieces(void)
             const bool changed = edit && p == 2 * (edit - 1);
             CHECK(!edit || (changed ? now != was[p] : now == was[p]));
             was[p] = now;
+            const litryn_typesetting_piece *held = litryn_typesetting_paragraph_piece(&v, p);
+            CHECK(held == &v.pieces[piece]);
+            const uintptr_t record = (uintptr_t)&held->paragraphs[p - held->paragraph_delta];
+            CHECK(!edit || (changed ? record != records[p] : record == records[p]));
+            const litryn_typesetting_paragraph paragraph = litryn_typesetting_paragraph_at(&v, p);
+            CHECK(paragraph.input_paragraph == p && paragraph.run_count);
+            const litryn_typesetting_run_view run =
+                litryn_typesetting_run_at(&v, paragraph.first_run);
+            CHECK(run.index == paragraph.first_run && run.paragraph == p &&
+                  run.logical_start == paragraph.logical_start);
+            const uintptr_t address = (uintptr_t)run.record;
+            CHECK(!edit || (changed ? address != run_addresses[p] : address == run_addresses[p]));
+            run_addresses[p] = address;
+            records[p] = record;
         }
+        size_t expected = 0;
+        for (size_t byte = 0; byte <= at + 1; ++byte)
+        {
+            while (expected < v.cluster_count &&
+                   litryn_typesetting_cluster_at(&v, expected).logical_start < byte)
+            {
+                ++expected;
+            }
+            CHECK(litryn_typesetting_cluster_lower(&v, byte) == expected);
+        }
+        CHECK(litryn_typesetting_cluster_lower(&v, SIZE_MAX) == v.cluster_count);
         /* Past a few pieces, the index finds the piece the search finds, for every record of
          * every kind. */
         litryn_typesetting_view searched = v;
@@ -1744,6 +1888,24 @@ static bool same_store(void)
         CHECK(litryn_typesetting_equal(result, cold.result));
         CHECK(chunks_held(round % 2 ? &s.text : &other_text, 2) &&
               chunks_held(round % 2 ? &other_text : &s.text, 1));
+    }
+    /* Stamp the last set of chunks. Only its direct successor can skip
+     * the two ends. An intervening pass or a rebind loses that proof. */
+    for (unsigned round = 0; round < 4; ++round)
+    {
+        litryn_typesetting_request q = shaping(s.input.result, &b);
+        q.retain = true;
+        q.previous = result;
+        q.source = (litryn_typesetting_source){round + 1, round == 2 ? 1 : round, 2, 2};
+        if (round == 3)
+        {
+            litryn_typesetting_rebind(result, s.input.result);
+        }
+        litryn_typesetting_report next;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &next) == LITRYN_OK &&
+              next.outcome == LITRYN_TYPESETTING_SHAPED && next.result == result);
+        CHECK(next.work.counted.compared == (round == 1 ? 1 : paragraphs));
+        CHECK(litryn_typesetting_equal(result, cold.result));
     }
     litryn_typesetting_destroy(result);
     CHECK(chunks_held(&s.text, 1) && chunks_held(&other_text, 1));

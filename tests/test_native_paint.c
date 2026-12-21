@@ -3169,8 +3169,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--plan-reuse"))
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
                        plan_reuse_generations() && plan_reuse_transaction() &&
-                       plan_reuse_composition() && plan_reuse_amounts() && plan_reuse_splice() &&
-                       plan_reuse_flow() && plan_reuse_moved_lines() &&
+                       plan_reuse_composition() && plan_reuse_amounts() && staged_plan_ranges() &&
+                       plan_reuse_splice() && plan_reuse_flow() && plan_reuse_moved_lines() &&
                        plan_reuse_continuation_store()
                    ? 0
                    : 1;

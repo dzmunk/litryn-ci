@@ -574,7 +574,9 @@ static litryn_result ask_strut(builder *b, size_t pi, const litryn_lineflow_para
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_typesetting_paragraph *tp = &b->typesetting.paragraphs[p->input_paragraph];
+    const litryn_typesetting_paragraph tp_shaped =
+        litryn_typesetting_paragraph_at(&b->typesetting, p->input_paragraph);
+    const litryn_typesetting_paragraph *tp = &tp_shaped;
     litryn_line_geometry_strut_request q = {.linebreak = b->composed.linebreak,
                                             .paragraph = p->input_paragraph,
                                             .logical_start = tp->logical_start,
@@ -684,7 +686,8 @@ static litryn_result paragraphs_make(void *user, litryn_driver_build *build, siz
         TRY(litryn_driver_sequence_chunk(b->walked, at, &checked));
         /* The oracle's making counts in no work and asks no metrics of a later paragraph's. */
         const litryn_line_geometry_work work = b->report.work;
-        const size_t lines = b->made_lines, fragments = b->made_fragments;
+        const size_t lines = b->made_lines;
+        const size_t fragments = b->made_fragments;
         const litryn_line_compose_run *asked = b->asked;
         const litryn_line_geometry_font_metrics answer = b->answer;
         const litryn_result s = make_paragraph(b, build, from, bases, checked.identity, 1);
@@ -706,7 +709,8 @@ static litryn_result paragraphs_make(void *user, litryn_driver_build *build, siz
     for (size_t pi = from; pi < to; ++pi)
     {
         const size_t here[LITRYN_DRIVER_SPACES] = {line_base, fragment_base, pi};
-        const size_t lines = b->made_lines, fragments = b->made_fragments;
+        const size_t lines = b->made_lines;
+        const size_t fragments = b->made_fragments;
         TRY(make_paragraph(b, build, pi, here, ++b->result->identities, to - pi));
         line_base += b->made_lines - lines;
         fragment_base += b->made_fragments - fragments;
@@ -795,7 +799,8 @@ static litryn_result make_all(builder *b, litryn_driver_sequence **out)
     const size_t n = b->composed.paragraph_count;
     for (size_t pi = 0; s == LITRYN_OK && pi < n; ++pi)
     {
-        const size_t lines = b->made_lines, fragments = b->made_fragments;
+        const size_t lines = b->made_lines;
+        const size_t fragments = b->made_fragments;
         bases[SPACE_PARAGRAPHS] = pi;
         s = make_paragraph(b, &build, pi, bases, ++b->result->identities, n - pi);
         bases[SPACE_LINES] += b->made_lines - lines;

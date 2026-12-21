@@ -1,6 +1,57 @@
 #ifndef LITRYN_PARAGRAPH_PLAN_REUSE_CHECKS_H
 #define LITRYN_PARAGRAPH_PLAN_REUSE_CHECKS_H
 #ifdef LITRYN_TEXT_OPTIMIZER
+#include "paragraph_plan_stage.h"
+
+/* Rewinding from a fresh paragraph, the middle of a borrowed run, and its
+ * first paragraph must leave exactly the same fresh indices as a flat build. */
+static bool staged_plan_ranges(void)
+{
+    test_allocator_state a = {0};
+    litryn_allocator allocator = test_allocator_make(&a);
+    litryn_driver_build b;
+    CHECK(litryn_driver_build_init(&b, allocator, 0, NULL) == LITRYN_OK);
+    const size_t count[LITRYN_DRIVER_SPACES] = {1};
+    for (size_t i = 0; i < 10; ++i)
+    {
+        CHECK(litryn_driver_build_chunk(&b, i + 1, count, NULL) == LITRYN_OK);
+    }
+    litryn_driver_sequence *s = NULL;
+    CHECK(litryn_driver_build_commit(&b, &s) == LITRYN_OK);
+    litryn_driver_build_destroy(&b);
+    litryn_plan_ranges r;
+    CHECK(litryn_plan_ranges_init(&r, allocator) == LITRYN_OK);
+    a.fail_on_attempt = a.attempts + 1;
+    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3) == LITRYN_ERROR_OUT_OF_MEMORY);
+    a.fail_on_attempt = 0;
+    CHECK(!r.source && !r.held && !r.runs.length);
+    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_take(&r, s, 3, 0, 2) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, SIZE_MAX, 0, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, 6, 8, 3) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, s, 6, 7, 3) == LITRYN_OK);
+    litryn_driver_sequence_drop(s);
+    CHECK(litryn_driver_sequence_count(r.source) == 10);
+    const size_t old[] = {SIZE_MAX, 0, 1, 2, SIZE_MAX, SIZE_MAX, 7, 8, 9, SIZE_MAX};
+    for (size_t end = 10; end; --end)
+    {
+        litryn_plan_ranges_rewind(&r, end);
+        size_t made = 0;
+        for (size_t i = 0; i <= 10; ++i)
+        {
+            size_t index = SIZE_MAX;
+            bool held = litryn_plan_ranges_index(&r, i, &index);
+            CHECK(held == (i < end && old[i] != SIZE_MAX));
+            CHECK(index == (held ? old[i] : made));
+            made += !held;
+        }
+        CHECK(r.held == 11 - made && !!r.source == !!r.held);
+    }
+    litryn_plan_ranges_destroy(&r);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
 /* Enough two-line paragraphs for exact keys (a few hundred bytes each: the paragraph's text,
  * items, styles and candidates) to exceed the fixture's key cap while staying under the 4,096
  * entry and selected-line caps. */
@@ -1070,6 +1121,14 @@ static bool plan_reuse_splice(void)
         litryn_text_layout_report cold = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
         CHECK(cold.splice == LITRYN_PARAGRAPH_SPLICE_NONE);
+        CHECK(!cold.certified_spacing_lines);
+        CHECK(!cold.protrusion_certified_lines && !cold.protrusion_advance_checks);
+        CHECK(cold.optical_edges == warm.optical_edges);
+        if (t == 1)
+        {
+            CHECK(warm.certified_spacing_lines == 6 && warm.kept_spacing_lines == 6);
+            CHECK(warm.protrusion_certified_lines == 6 && !warm.protrusion_advance_checks);
+        }
         bool equal = false;
         CHECK(litryn_text_display_equal(warm.display, cold.display, &equal) == LITRYN_OK && equal);
         litryn_text_display_destroy(warm.display);

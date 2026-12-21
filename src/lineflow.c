@@ -70,7 +70,9 @@ static litryn_result build(builder *b)
 {
     for (size_t p = 0; p < b->breaks.paragraph_count; ++p)
     {
-        const litryn_linebreak_paragraph *paragraph = &b->breaks.paragraphs[p];
+        const litryn_linebreak_paragraph paragraph_value =
+            litryn_linebreak_paragraph_at(&b->breaks, p);
+        const litryn_linebreak_paragraph *paragraph = &paragraph_value;
         litryn_lineflow_paragraph record = {.input_paragraph = p,
                                             .first_line = b->result->lines.length};
         size_t first = paragraph->first_opportunity;

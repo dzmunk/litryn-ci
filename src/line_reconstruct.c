@@ -108,8 +108,9 @@ static size_t run_lower(const builder *b, size_t byte)
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
-        const litryn_typesetting_run *r = &b->text.runs[mid];
-        if (r->logical_start + r->logical_length <= byte)
+        const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(&b->text, mid);
+        const litryn_typesetting_run_view *r = &r_at;
+        if (r->logical_start + r->record->logical_length <= byte)
         {
             low = mid + 1;
         }
@@ -121,10 +122,10 @@ static size_t run_lower(const builder *b, size_t byte)
     return low;
 }
 
-static size_t cluster_lower(const builder *b, const litryn_typesetting_run *run, size_t byte)
+static size_t cluster_lower(const builder *b, const litryn_typesetting_run_view *run, size_t byte)
 {
     size_t low = run->first_cluster;
-    size_t high = low + run->cluster_count;
+    size_t high = low + run->record->cluster_count;
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
@@ -145,7 +146,7 @@ static size_t cluster_lower(const builder *b, const litryn_typesetting_run *run,
  * on across them; the chain's own ends are. Its runs' clusters are consecutive. */
 static size_t chain_first(const builder *b, size_t i)
 {
-    while (i != 0 && b->text.runs[i - 1].joins_next)
+    while (i != 0 && litryn_typesetting_run_at(&b->text, i - 1).record->joins_next)
     {
         --i;
     }
@@ -154,16 +155,16 @@ static size_t chain_first(const builder *b, size_t i)
 
 static size_t chain_last(const builder *b, size_t i)
 {
-    while (i + 1 < b->text.run_count && b->text.runs[i].joins_next)
+    while (i + 1 < b->text.run_count && litryn_typesetting_run_at(&b->text, i).record->joins_next)
     {
         ++i;
     }
     return i;
 }
 
-static size_t run_end(const litryn_typesetting_run *run)
+static size_t run_end(const litryn_typesetting_run_view *run)
 {
-    return run->logical_start + run->logical_length;
+    return run->logical_start + run->record->logical_length;
 }
 
 static litryn_result validate(builder *b, size_t *left, size_t *right)
@@ -174,7 +175,9 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }
-    const litryn_linebreak_paragraph *p = &b->breaks.paragraphs[h->paragraph];
+    const litryn_linebreak_paragraph p_value =
+        litryn_linebreak_paragraph_at(&b->breaks, h->paragraph);
+    const litryn_linebreak_paragraph *p = &p_value;
     if (h->line_start < p->logical_start || h->boundary <= h->line_start ||
         h->boundary > p->logical_start + p->logical_length || !egc_boundary(b, h->line_start) ||
         !egc_boundary(b, h->boundary))
@@ -226,12 +229,14 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }
-    const litryn_typesetting_run *l = &b->text.runs[*left];
-    const litryn_typesetting_run *r = &b->text.runs[*right];
+    const litryn_typesetting_run_view l_at = litryn_typesetting_run_at(&b->text, *left);
+    const litryn_typesetting_run_view *l = &l_at;
+    const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(&b->text, *right);
+    const litryn_typesetting_run_view *r = &r_at;
     if (l->paragraph != h->paragraph || r->paragraph != h->paragraph ||
         l->logical_start >= h->boundary || r->logical_start > h->boundary ||
-        l->context_start != r->context_start || l->context_length != r->context_length ||
-        h->line_start < l->context_start)
+        l->context_start != r->context_start ||
+        l->record->context_length != r->record->context_length || h->line_start < l->context_start)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_BOUNDARY, h->boundary, 0);
     }
@@ -245,8 +250,8 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
         if (floor > l->logical_start && floor > h->line_start)
         {
             size_t ci = cluster_lower(b, l, floor);
-            if (!(l->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) ||
-                ci == l->first_cluster + l->cluster_count ||
+            if (!(l->record->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) ||
+                ci == l->first_cluster + l->record->cluster_count ||
                 litryn_typesetting_cluster_at(&b->text, ci).logical_start != floor ||
                 (litryn_typesetting_cluster_at(&b->text, ci).flags &
                  LITRYN_TYPESETTING_UNSAFE_TO_CONCAT))
@@ -265,13 +270,14 @@ static litryn_result validate(builder *b, size_t *left, size_t *right)
 static litryn_result shape(builder *b, size_t run_index, size_t start, size_t end, bool beginning,
                            bool ending)
 {
-    const litryn_typesetting_run *run = &b->text.runs[run_index];
+    const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&b->text, run_index);
+    const litryn_typesetting_run_view *run = &run_at;
     const char *family;
     const char *language;
-    TRY(litryn_typography_get_text(b->input.typography, run->key.family, &family));
-    TRY(litryn_typography_get_text(b->input.typography, run->key.language, &language));
+    TRY(litryn_typography_get_text(b->input.typography, run->record->key.family, &family));
+    TRY(litryn_typography_get_text(b->input.typography, run->record->key.language, &language));
     const unsigned char *features;
-    TRY(litryn_typesetting_key_features(b->input.typography, &run->key, &features));
+    TRY(litryn_typesetting_key_features(b->input.typography, &run->record->key, &features));
     size_t first = scalar_lower(b, start);
     size_t last = scalar_lower(b, end);
     if (first >= last || !egc_boundary(b, start) || !egc_boundary(b, end))
@@ -297,7 +303,7 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
         blank.value = ' ';
         blank.kind = LITRYN_TEXT_ITEM_TEXT;
         blank.logical_length = 1;
-        litryn_typesetting_font_request q = {.key = run->key,
+        litryn_typesetting_font_request q = {.key = run->record->key,
                                              .family = family,
                                              .language = language,
                                              .utf8 = note ? (const unsigned char *)" "
@@ -315,7 +321,7 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
             return refuse(b, LITRYN_LINE_RECONSTRUCT_FONT_UNAVAILABLE, g->logical_start,
                           g->logical_length);
         }
-        if (font.face.value != run->face.value)
+        if (font.face.value != run->record->face.value)
         {
             return refuse(b, LITRYN_LINE_RECONSTRUCT_FONT_IDENTITY_CHANGED, g->logical_start,
                           g->logical_length);
@@ -330,27 +336,31 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
                                           .logical_start = start,
                                           .logical_length = end - start,
                                           .context_start = run->context_start,
-                                          .context_length = run->context_length,
+                                          .context_length = run->record->context_length,
                                           .beginning = beginning,
                                           .ending = ending,
-                                          .key = run->key,
+                                          .key = run->record->key,
                                           .family = family,
                                           .language = language,
                                           .features = features,
-                                          .face = run->face,
+                                          .face = run->record->face,
                                           .font_token = token,
-                                          .level = run->level,
-                                          .direction = run->direction,
-                                          .script = run->script};
+                                          .level = run->record->level,
+                                          .direction = run->record->direction,
+                                          .script = run->record->script};
     litryn_typesetting_outcome outcome;
     ++b->report.work.shaper_calls;
-    const size_t chain = chain_first(b, run_index), chain_end = chain_last(b, run_index);
+    const size_t chain = chain_first(b, run_index);
+    const size_t chain_end = chain_last(b, run_index);
     if (chain != chain_end)
     {
         /* Read as typesetting shaped it: its chain's notes as U+2060, five scalars of context
          * either side within the chain (all a shaper keeps), the rest as it stands. */
-        const size_t floor = scalar_lower(b, b->text.runs[chain].logical_start);
-        const size_t ceiling = scalar_lower(b, run_end(&b->text.runs[chain_end]));
+        const size_t floor =
+            scalar_lower(b, litryn_typesetting_run_at(&b->text, chain).logical_start);
+        const litryn_typesetting_run_view chain_tail =
+            litryn_typesetting_run_at(&b->text, chain_end);
+        const size_t ceiling = scalar_lower(b, run_end(&chain_tail));
         const size_t lo = first - floor > 5 ? first - 5 : floor;
         const size_t hi = ceiling - last > 5 ? last + 5 : ceiling;
         TRY(litryn_typesetting_scalars_read(&b->text, lo, hi - lo, &b->scalars));
@@ -379,7 +389,7 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
                           : LITRYN_LINE_RECONSTRUCT_INVALID_SHAPER_OUTPUT,
                       start, end - start);
     }
-    if (b->output.units_per_em != run->units_per_em)
+    if (b->output.units_per_em != run->record->units_per_em)
     {
         return refuse(b, LITRYN_LINE_RECONSTRUCT_INVALID_SHAPER_OUTPUT, start, end - start);
     }
@@ -428,7 +438,9 @@ static bool original_equal(const builder *b, size_t from, size_t start, size_t e
     {
         ++w;
     }
-    size_t c = cluster_lower(b, &b->text.runs[run_lower(b, start)], start);
+    const litryn_typesetting_run_view head_run =
+        litryn_typesetting_run_at(&b->text, run_lower(b, start));
+    size_t c = cluster_lower(b, &head_run, start);
     for (; c < b->text.cluster_count &&
            litryn_typesetting_cluster_at(&b->text, c).logical_start < end;
          ++c)
@@ -459,13 +471,14 @@ static bool original_equal(const builder *b, size_t from, size_t start, size_t e
 static litryn_result publish(builder *b, size_t run_index, size_t from, size_t start, size_t end,
                              litryn_line_reconstruct_side side)
 {
-    const litryn_typesetting_run *old = &b->text.runs[run_index];
+    const litryn_typesetting_run_view old_at = litryn_typesetting_run_at(&b->text, run_index);
+    const litryn_typesetting_run_view *old = &old_at;
     litryn_typesetting_shaper_glyph *wire = b->output.wire.data;
     size_t first = 0;
     size_t count = b->output.wire.length;
     if (from != start)
     {
-        if (old->direction == LITRYN_TYPESETTING_RTL || from > start)
+        if (old->record->direction == LITRYN_TYPESETTING_RTL || from > start)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Notes join left-to-right text alone. */
         }
@@ -481,7 +494,7 @@ static litryn_result publish(builder *b, size_t run_index, size_t from, size_t s
         count -= first;
         first = 0;
     }
-    if (old->direction == LITRYN_TYPESETTING_RTL)
+    if (old->record->direction == LITRYN_TYPESETTING_RTL)
     {
         while (first < count && wire[first].cluster_start >= end - start)
         {
@@ -510,14 +523,14 @@ static litryn_result publish(builder *b, size_t run_index, size_t from, size_t s
     }
     litryn_layout_unit size;
     litryn_layout_unit width;
-    TRY(litryn_layout_from_length(old->key.size, &size));
+    TRY(litryn_layout_from_length(old->record->key.size, &size));
     TRY(litryn_layout_scale_advance(advance, size, b->output.units_per_em, &width));
     if (width == INT64_MIN)
     {
         return LITRYN_ERROR_LIMIT;
     }
     litryn_typesetting_run run = {
-        .logical_start = start, .logical_length = end - start, .direction = old->direction};
+        .logical_start = start, .logical_length = end - start, .direction = old->record->direction};
     TRY(litryn_shape_publish(count == 0 ? NULL : wire + first, count, b->result->patches.length,
                              &run, &b->result->glyphs, &b->result->clusters));
     litryn_typesetting_cluster *made = b->result->clusters.data;
@@ -555,8 +568,11 @@ static litryn_result publish(builder *b, size_t run_index, size_t from, size_t s
  * run's part once what it set before that equals the original shaping (original_equal). */
 static litryn_result left_side(builder *b, size_t run_index)
 {
-    const litryn_typesetting_run *run = &b->text.runs[run_index];
-    const litryn_typesetting_run *chain = &b->text.runs[chain_first(b, run_index)];
+    const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&b->text, run_index);
+    const litryn_typesetting_run_view *run = &run_at;
+    const litryn_typesetting_run_view chain_at =
+        litryn_typesetting_run_at(&b->text, chain_first(b, run_index));
+    const litryn_typesetting_run_view *chain = &chain_at;
     size_t boundary = b->report.boundary;
     size_t floor =
         b->report.line_start > chain->logical_start ? b->report.line_start : chain->logical_start;
@@ -565,7 +581,7 @@ static litryn_result left_side(builder *b, size_t run_index)
     {
         floor = b->request->left_splice_floor;
     }
-    bool concat = (run->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) != 0;
+    bool concat = (run->record->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) != 0;
     const size_t first_cluster = chain->first_cluster;
     size_t cursor = cluster_lower(b, run, boundary);
     size_t minimum = 1;
@@ -625,14 +641,17 @@ static litryn_result left_side(builder *b, size_t run_index)
  * after that equals the original shaping (original_equal). */
 static litryn_result right_side(builder *b, size_t run_index)
 {
-    const litryn_typesetting_run *run = &b->text.runs[run_index];
-    const litryn_typesetting_run *chain = &b->text.runs[chain_last(b, run_index)];
+    const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&b->text, run_index);
+    const litryn_typesetting_run_view *run = &run_at;
+    const litryn_typesetting_run_view chain_at =
+        litryn_typesetting_run_at(&b->text, chain_last(b, run_index));
+    const litryn_typesetting_run_view *chain = &chain_at;
     size_t boundary = b->report.boundary;
     const size_t own = run_end(run);
     size_t ceiling = run_end(chain);
-    bool concat = (run->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) != 0;
+    bool concat = (run->record->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) != 0;
     size_t cursor = cluster_lower(b, run, boundary);
-    size_t last = chain->first_cluster + chain->cluster_count;
+    size_t last = chain->first_cluster + chain->record->cluster_count;
     size_t minimum = 1;
     for (;;)
     {
@@ -673,7 +692,7 @@ static litryn_result right_side(builder *b, size_t run_index)
             }
         }
         TRY(shape(b, run_index, boundary, probe, true,
-                  probe == run->context_start + run->context_length));
+                  probe == run->context_start + run->record->context_length));
         if (end == ceiling || certified(b, end - boundary))
         {
             if (end <= own)
@@ -811,7 +830,8 @@ litryn_result litryn_line_reconstruct_can_reuse(const litryn_line_reconstruct_re
     size_t left = 0;
     size_t right = 0;
     TRY(validate(b, &left, &right));
-    const litryn_typesetting_run *run = &b->text.runs[left];
+    const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&b->text, left);
+    const litryn_typesetting_run_view *run = &run_at;
     /* A probe across a margin note began before its run (left_side): never kept. */
     *out = chain_first(b, left) == left && p[0].original_run == left &&
            p[1].original_run == right && p[0].logical_start > run->logical_start &&

@@ -52,6 +52,10 @@ typedef struct litryn_text_layout_placement
                       * 4 keep-together. */
 } litryn_text_layout_placement;
 
+/* Fold these values by bitwise OR over the input paragraphs to supply
+ * frames.features. The bits are private to the layout implementation. */
+litryn_u32 litryn_text_layout_features(const litryn_text_paragraph *paragraph);
+
 typedef struct litryn_text_layout_frames
 {
     const litryn_publishing *publishing;
@@ -66,6 +70,10 @@ typedef struct litryn_text_layout_frames
     litryn_u64 inputs, inputs_from;
     const litryn_edit_range *remade;
     size_t remade_count;
+    /* The evaluated driver's unchanged paragraph ends against inputs_from,
+     * when known. A layout row alone cannot establish text identity. */
+    size_t text_prefix, text_suffix;
+    litryn_u32 features; /* litryn_text_layout_features over all paragraphs, zero if absent. */
     /* Optional: each input paragraph's layout inputs, input_count of them (the materialized
      * paragraph inventory), or NULL with none, every value then zero. inputs_has states which of
      * them the set has (LITRYN_PARAGRAPH_HAS_*); a row's value the set lacks is not read:
@@ -389,6 +397,7 @@ typedef struct litryn_text_layout_report
     size_t expanded_fragments, tracked_pairs, optical_edges, overfull_lines;
     /* Lines whose geometry the last layout's gave (litryn_line_geometry_request.previous). */
     size_t geometry_carried_lines;
+    size_t protrusion_certified_lines, protrusion_advance_checks;
     /* Paragraphs whose frame flow placement the last layout's gave
      * (litryn_publishing_flow_request.previous). */
     size_t flow_taken_paragraphs;
@@ -422,9 +431,10 @@ typedef struct litryn_text_layout_report
     /* Paragraphs whose first line's break was chosen this layout (LANGUAGE §4), each shaped
      * as a probe first and then again; an unchanged one keeps its break and takes none. */
     size_t first_line_probes;
-    size_t kept_spacing_lines;   /* Justified lines kept from the last search's segments. */
-    size_t kept_expansion_lines; /* Expanded lines kept from the last search's segments. */
-    size_t copied_paragraphs;    /* Final compositions copied from the story's retained one. */
+    size_t certified_spacing_lines; /* Kept without reading the first composed run. */
+    size_t kept_spacing_lines;      /* Justified lines kept from the last search's segments. */
+    size_t kept_expansion_lines;    /* Expanded lines kept from the last search's segments. */
+    size_t copied_paragraphs;       /* Final compositions copied from the story's retained one. */
     /* How the composition took the local edit (litryn_paragraph_splice), zero when not asked;
      * taken, the paragraphs from the edited one it composed or placed, every later one the last
      * layout's as it stood, and how many paragraphs they were in the last layout. */

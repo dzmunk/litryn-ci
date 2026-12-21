@@ -14,15 +14,11 @@
 
 /* The store of past receipts, for lost-response replay; a single command has no size bound. */
 #define LITRYN_EDITOR_ACK_BYTES 4194304u
-#define LITRYN_EDITOR_PROJECTION_BYTES SIZE_MAX
 
 typedef struct preparation
 {
     litryn_source_history_entry *entry;
-    litryn_source_projection *projection;
-    unsigned char *bytes;
-    size_t length;
-    litryn_source_projection_patch patch;
+    litryn_editor_snapshot next;
     bool typed;   /* A typed insertion: the run stands at typing_end, typing_state. */
     bool deleted; /* A typed deletion: the run's newest step deleted, standing at typing_end. */
     size_t typing_end;
@@ -326,8 +322,7 @@ static void discard(litryn_editor_session *s, preparation *p)
         return;
     }
     litryn_source_history_discard(p->entry);
-    litryn_source_projection_destroy(p->projection);
-    litryn_deallocate(s->allocator, p->bytes, p->length + 1, 1);
+    litryn_editor_snapshot_drop(s->allocator, p->next.projection, p->next.bytes, p->next.length);
     litryn_deallocate(s->allocator, p, sizeof(*p), _Alignof(preparation));
 }
 
@@ -531,75 +526,6 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
     return r;
 }
 
-/* What making a projection did, in bytes: those scanned (made), those copied from the last one, and
- * those its patch compared. */
-static void projection_counted(litryn_editor_session *s, const preparation *p, bool derived)
-{
-    if (!s->work)
-    {
-        return;
-    }
-    const litryn_source_projection_info info = litryn_source_projection_get(p->projection);
-    const litryn_stage_count c = {.made = info.visited_bytes,
-                                  .copied = derived && info.text_bytes > info.visited_bytes
-                                                ? info.text_bytes - info.visited_bytes
-                                                : 0,
-                                  .compared = p->patch.visited_bytes};
-    litryn_stage_count_add(&s->work->stage[LITRYN_STAGE_PROJECTION], &c);
-}
-
-/* The projection of p's bytes, the edits' outcome, and its patch from the session's: derived
- * from the session's (litryn_source_projection_derive) but under the whole control, and compared
- * with the whole under verify. */
-static litryn_result projection_follow(litryn_editor_session *s, const litryn_source_edit *edits,
-                                       size_t count, litryn_u64 revision, preparation *p)
-{
-    const litryn_live_derivation derivation = litryn_live_derivation_of(s->live);
-    if (count && derivation != LITRYN_LIVE_WHOLE)
-    {
-        const size_t from = edits[0].start;
-        const size_t to = edits[count - 1].start + edits[count - 1].delete_length;
-        litryn_result r = litryn_source_projection_derive(
-            s->allocator, s->projection, s->bytes, p->bytes, p->length, from, to,
-            to + p->length - s->length, revision, LITRYN_EDITOR_PROJECTION_BYTES, &p->projection,
-            &p->patch);
-        if (r == LITRYN_OK)
-        {
-            projection_counted(s, p, true);
-        }
-        if (r != LITRYN_OK || derivation != LITRYN_LIVE_VERIFIED)
-        {
-            return r;
-        }
-        litryn_source_projection *whole = NULL;
-        litryn_source_projection_patch patch;
-        r = litryn_source_projection_create(s->allocator, p->bytes, p->length, revision,
-                                            LITRYN_EDITOR_PROJECTION_BYTES, &whole);
-        r = r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes, whole,
-                                                                 p->bytes, &patch)
-                           : r;
-        if (r == LITRYN_OK &&
-            (!litryn_source_projection_equal(whole, p->projection) || patch.from != p->patch.from ||
-             patch.to != p->patch.to || patch.inserted != p->patch.inserted))
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        litryn_source_projection_destroy(whole);
-        return r;
-    }
-    litryn_result r =
-        litryn_source_projection_create(s->allocator, p->bytes, p->length, revision,
-                                        LITRYN_EDITOR_PROJECTION_BYTES, &p->projection);
-    r = r == LITRYN_OK ? litryn_source_projection_difference(s->projection, s->bytes, p->projection,
-                                                             p->bytes, &p->patch)
-                       : r;
-    if (r == LITRYN_OK)
-    {
-        projection_counted(s, p, false);
-    }
-    return r;
-}
-
 static litryn_result prepare(void *user, const litryn_source *source,
                              const litryn_source_edit *edits, size_t count,
                              const litryn_live_file_change *files, size_t file_count, void **out)
@@ -692,41 +618,11 @@ static litryn_result prepare(void *user, const litryn_source *source,
     }
     preparation *p = memory;
     *p = (preparation){.entry = entry,
-                       .length = litryn_source_length(source),
                        .typed = typed,
                        .deleted = deleted,
                        .typing_end = deleted ? edits[0].start : typing_end,
                        .typing_state = state};
-    for (size_t i = 0; i < count; ++i)
-    {
-        p->length = p->length - edits[i].delete_length + edits[i].insert_length;
-    }
-    memory = NULL;
-    r = litryn_allocate(s->allocator, p->length + 1, 1, &memory);
-    p->bytes = memory;
-    size_t old_at = 0;
-    size_t new_at = 0;
-    for (size_t i = 0; r == LITRYN_OK && i <= count; ++i)
-    {
-        const size_t end = i == count ? litryn_source_length(source) : edits[i].start;
-        r = litryn_source_copy(source, litryn_source_revision(source), old_at, end - old_at,
-                               p->bytes + new_at);
-        new_at += end - old_at;
-        if (i != count)
-        {
-            if (edits[i].insert_length)
-            {
-                memcpy(p->bytes + new_at, edits[i].insert, edits[i].insert_length);
-            }
-            new_at += edits[i].insert_length;
-            old_at = end + edits[i].delete_length;
-        }
-    }
-    if (r == LITRYN_OK)
-    {
-        p->bytes[p->length] = 0;
-        r = projection_follow(s, edits, count, litryn_source_revision(source) + 1, p);
-    }
+    r = litryn_editor_snapshot_prepare(s, source, edits, count, &p->next);
     if (r != LITRYN_OK)
     {
         discard(s, p);
@@ -758,14 +654,13 @@ static void finish(void *user, void *ticket, bool committed)
         s->typing_content = litryn_source_history_get(s->history).content;
         s->typing_end = p->typing_end;
         s->typing_state = p->typing_state;
-        litryn_source_projection_destroy(s->projection);
-        litryn_deallocate(s->allocator, s->bytes, s->length + 1, 1);
-        s->patch = p->patch;
-        s->projection = p->projection;
-        s->bytes = p->bytes;
-        s->length = p->length;
-        p->projection = NULL;
-        p->bytes = NULL;
+        litryn_editor_snapshot_drop(s->allocator, s->projection, s->bytes, s->length);
+        s->patch = p->next.patch;
+        s->projection = p->next.projection;
+        s->bytes = p->next.bytes;
+        s->length = p->next.length;
+        p->next.projection = NULL;
+        p->next.bytes = NULL;
     }
     discard(s, p);
 }
@@ -786,7 +681,7 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (length > policy->source_bytes || length == SIZE_MAX)
+    if (length > policy->source_bytes || !litryn_source_projection_fits(length))
     {
         return LITRYN_ERROR_LIMIT;
     }
@@ -809,22 +704,10 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
                                  .edit_limit = policy->edits};
     litryn_vector_init(&s->languages_key, allocator, 1, 1);
     litryn_vector_init(&s->languages, allocator, 1, 1);
-    r = litryn_source_projection_create(allocator, bytes, length, 1, LITRYN_EDITOR_PROJECTION_BYTES,
-                                        &s->projection);
+    r = litryn_editor_snapshot_open(s, bytes, length);
     if (r == LITRYN_OK)
     {
         s->eol = litryn_source_projection_get(s->projection).first_eol;
-        memory = NULL;
-        r = litryn_allocate(allocator, length + 1, 1, &memory);
-        s->bytes = memory;
-    }
-    if (r == LITRYN_OK)
-    {
-        if (length)
-        {
-            memcpy(s->bytes, bytes, length);
-        }
-        s->bytes[length] = 0;
         r = litryn_source_history_create(allocator, 1000, 33554432, &s->history);
     }
     if (r == LITRYN_OK)
@@ -1030,8 +913,7 @@ void litryn_editor_session_destroy(litryn_editor_session *s)
     litryn_vector_destroy(&s->languages);
     litryn_vector_destroy(&s->licensed);
     litryn_source_history_destroy(s->history);
-    litryn_source_projection_destroy(s->projection);
-    litryn_deallocate(s->allocator, s->bytes, s->length + 1, 1);
+    litryn_editor_snapshot_drop(s->allocator, s->projection, s->bytes, s->length);
     for (size_t i = 0; i < s->ack_count; ++i)
     {
         litryn_vector_destroy(&s->acknowledgements[i].signature);

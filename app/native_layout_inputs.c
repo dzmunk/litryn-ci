@@ -520,7 +520,7 @@ typedef struct input_row
     litryn_paragraph_inputs values;
     litryn_line_geometry_strut strut;
     litryn_layout_unit above;
-    unsigned flags;
+    litryn_u64 flags;
 } input_row;
 
 static void input_hold(void *user, const void *record)
@@ -1287,7 +1287,12 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
                      : 0u;
         in->values.keep = kept_keep;
     }
-    in->flags = flags;
+    /* The low word selects columns. The high word describes what the
+     * paragraphs themselves ask of shaping and composition. */
+    flags |= iv->paragraphs[i].object ? 1u << INPUT_FIGURES : 0u;
+    flags |= litryn_input_paragraph_box(iv, i) ? 1u << INPUT_BOXES : 0u;
+    _Static_assert(INPUT_FLAGS <= 32, "layout input columns");
+    in->flags = flags | ((litryn_u64)litryn_text_layout_features(&iv->paragraphs[i]) << 32);
     in->above = above;
     *carried = above;
     return s;
@@ -1527,6 +1532,13 @@ static litryn_result input_run(void *user, litryn_row_writer *writer, size_t fir
     {
         if (s == LITRYN_OK)
         {
+            /* A marker or anchored object can have taken its neighbour's break.
+             * Only the final break can open a first page or leave a side blank. */
+            const litryn_paragraph_inputs *row = &rows[i]->values;
+            if (row->break_before >= 4 || (row->break_before == 3 && row->opens_first))
+            {
+                rows[i]->flags |= 1u << INPUT_MARKS;
+            }
             s = litryn_row_emit(writer, rows[i], rows[i]->flags, &rows[i]->above);
         }
         input_drop(NULL, rows[i]);

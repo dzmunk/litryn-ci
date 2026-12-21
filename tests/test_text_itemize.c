@@ -177,6 +177,43 @@ static bool oracle(fixture *f, const litryn_text_itemization_view *v)
     return true;
 }
 
+/* Every first logical position in a chunk's supplier index agrees with the flat records.
+ * Check order independently, including suppliers that contribute only suppressed text. */
+static bool supplier_starts(const litryn_text_chunk *chunk)
+{
+    if (!chunk->reaches)
+    {
+        return true;
+    }
+    bool ordered = true;
+    size_t previous = 0;
+    for (size_t i = 0; i < chunk->mapping_count; ++i)
+    {
+        const litryn_text_mapping_record m = litryn_text_chunk_mapping(chunk, i);
+        if (m.logical_length)
+        {
+            ordered &= previous <= m.supplier && m.logical_start < UINT32_MAX;
+            previous = m.supplier;
+        }
+    }
+    CHECK(ordered == chunk->ordered_suppliers);
+    for (size_t i = 0; ordered && i < chunk->supplier_count; ++i)
+    {
+        size_t first = UINT32_MAX;
+        for (size_t j = 0; j < chunk->mapping_count; ++j)
+        {
+            const litryn_text_mapping_record m = litryn_text_chunk_mapping(chunk, j);
+            if (m.supplier == i && m.logical_length)
+            {
+                first = m.logical_start;
+                break;
+            }
+        }
+        CHECK(first == chunk->reaches[i].first_logical);
+    }
+    return true;
+}
+
 /* Every authored fragment byte is covered once by actual mapping pieces. Group
  * output ranges can coincide; source ranges cannot bridge formatting syntax. */
 static bool coverage(const litryn_text_itemization_view *v)
@@ -221,6 +258,10 @@ static bool coverage(const litryn_text_itemization_view *v)
         position += item->logical_length;
     }
     CHECK(position == v->utf8_length && map_index == v->mapping_count);
+    for (size_t i = 0; i < v->chunk_count; ++i)
+    {
+        CHECK(supplier_starts(v->chunks[i].chunk));
+    }
     return true;
 }
 

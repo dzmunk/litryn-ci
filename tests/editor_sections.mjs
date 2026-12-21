@@ -1,3 +1,4 @@
+import { VERSION, RESPONSE_HEADER, OP, FIELD } from '../apps/editor/host/protocol_constants.mjs';
 import assert from 'node:assert/strict';
 import {
     sections,
@@ -11,6 +12,7 @@ import {
     pageStates,
 } from '../apps/editor/host/sections.mjs';
 import { createHash } from 'node:crypto';
+import { ProtocolWorker } from '../apps/editor/host/protocol_stream.mjs';
 import {
     decodePublicationSections,
     loadPublication,
@@ -599,6 +601,48 @@ console.log('PASS native snapshot view version for full and sections artifacts')
     );
     // Its digests, the root's input, equal those of the complete sections resolved alone.
     const alone = resolveSections(complete(units1), null, hash);
+    {
+        const response = (bytes) => {
+            const frame = Buffer.alloc(4 + RESPONSE_HEADER + bytes.length);
+            frame.writeUInt32BE(frame.length - 4);
+            frame.writeBigUInt64BE(BigInt(VERSION), 4 + 8 * FIELD.version);
+            frame.writeBigUInt64BE(BigInt(OP.prepare_sections), 4 + 8 * FIELD.operation);
+            frame.writeBigUInt64BE(BigInt(bytes.length), 4 + 8 * FIELD.paint_length);
+            bytes.copy(frame, 4 + RESPONSE_HEADER);
+            return frame;
+        };
+        const make = () =>
+            new ProtocolWorker(
+                () => {},
+                () => {},
+                undefined,
+                hash,
+            );
+        const worker = make();
+        for (const [bytes, expected] of [
+            [complete(units0), r0],
+            [wire(units1, refer1), alone],
+        ]) {
+            const request = worker.request(OP.prepare_sections, 17, 9, 8);
+            const frame = response(bytes);
+            worker.receive(frame.subarray(0, 7));
+            worker.receive(frame.subarray(7));
+            assert.throws(() => worker.request(OP.prepare_sections, 17, 9, 8), /unavailable/);
+            const reply = await request;
+            assert.equal(reply.sectionRoot, hash(expected.rootInput()).toString('hex'));
+            assert.deepEqual(reply.sections, expected.view.buffer());
+        }
+        worker.close();
+        for (const close of [true, false]) {
+            const interrupted = make();
+            const request = interrupted.request(OP.prepare_sections, 17, 9, 8);
+            interrupted.receive(response(complete(units0)));
+            if (close) interrupted.close();
+            else interrupted.receive(Buffer.of(0));
+            await assert.rejects(request, close ? /closed/ : /Unexpected/);
+            assert.equal(interrupted.pending, null);
+        }
+    }
     assert(r1.digests.equals(alone.digests) && r1.rootInput().equals(alone.rootInput()));
     assert.deepEqual([...r1.starts], [...alone.starts]);
     // Four runs, cut by the two changed units and the literal snapshot, and four literal units.

@@ -237,6 +237,7 @@ typedef struct litryn_justification_work
     size_t stretch_distributions, shrink_distributions, adjustments;
     size_t fragments_recomputed, glyph_advances, underfull_lines, overfull_lines;
     size_t peak_opportunities;
+    size_t certified_lines; /* Lines whose segment bases follow a composition patch. */
 } litryn_justification_work;
 
 typedef enum litryn_justification_outcome

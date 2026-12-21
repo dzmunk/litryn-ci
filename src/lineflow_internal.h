@@ -18,8 +18,9 @@ typedef struct litryn_flow_selection
 
 litryn_result litryn_flow_create(litryn_allocator allocator, const litryn_linebreak_result *input,
                                  litryn_layout_unit measure, litryn_flow_engine **out);
-/* The same engine measuring each paragraph's clusters and candidates when a query first reaches
- * them: for a search that reads few of the story's paragraphs. Its answers are the eager one's. */
+/* The same engine measuring each paragraph's runs, clusters and candidates when a query first
+ * reaches them: for a search that reads few of the story's paragraphs. Its answers are the eager
+ * one's. */
 litryn_result litryn_flow_create_lazy(litryn_allocator allocator,
                                       const litryn_linebreak_result *input,
                                       litryn_layout_unit measure, litryn_flow_engine **out);

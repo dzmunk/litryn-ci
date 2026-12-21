@@ -301,8 +301,12 @@ bool litryn_text_display_line_signable(const litryn_text_display_signer *g,
 {
     const litryn_text_display_request *q = g->q;
     const size_t par = x->paragraph;
-    return par < q->paragraph_identity_count && q->paragraph_identities[par] &&
-           g->first_lines[par] <= x->composition_line && !x->turned;
+    if (par >= q->paragraph_identity_count || x->turned)
+    {
+        return false;
+    }
+    const litryn_text_display_plan plan = q->plan_at(q->plan_user, par);
+    return plan.identity && plan.first_line <= x->composition_line;
 }
 
 /* A page signature's start: its counts and its page box, before its lines. */
@@ -346,8 +350,9 @@ static void sign_page(signature_writer *w, const litryn_text_display_signer *g,
     for (size_t l = 0; l < page->line_count; ++l)
     {
         const litryn_glyph_geometry_line *x = &lines[l];
-        put(w, q->paragraph_identities[x->paragraph]);
-        put(w, x->composition_line - g->first_lines[x->paragraph]);
+        const litryn_text_display_plan plan = q->plan_at(q->plan_user, x->paragraph);
+        put(w, plan.identity);
+        put(w, x->composition_line - plan.first_line);
         put(w, x->paragraph - base->paragraph);
         put_signed(w, (litryn_i64)(x->composition_line - base->composition_line));
         put_signed(w, (litryn_i64)(x->input_line - base->input_line));
@@ -401,8 +406,9 @@ static void sign_line(signature_writer *w, const litryn_text_display_signer *g,
                       const litryn_glyph_geometry_line *x)
 {
     const litryn_text_display_request *q = g->q;
-    put(w, q->paragraph_identities[x->paragraph]);
-    put(w, x->composition_line - g->first_lines[x->paragraph]);
+    const litryn_text_display_plan plan = q->plan_at(q->plan_user, x->paragraph);
+    put(w, plan.identity);
+    put(w, x->composition_line - plan.first_line);
     put(w, x->logical_length);
     put(w, x->cluster_count);
     const litryn_i64 values[] = {x->baseline - x->block_start, x->block_end - x->baseline,
@@ -504,16 +510,15 @@ void litryn_text_display_signer_destroy(litryn_text_display_signer *g)
 
 litryn_result litryn_text_display_signer_create(litryn_allocator a,
                                                 const litryn_text_display_request *q,
-                                                const size_t *first_lines,
                                                 const litryn_publishing_flow_result *flow,
                                                 size_t pages, litryn_text_display_signer **out)
 {
-    REQUIRE(q && out && first_lines && q->paragraph_identities && q->paragraph_identity_count &&
+    REQUIRE(q && out && q->plan_at && q->paragraph_identity_count &&
             (flow ? !q->inline_measure : q->inline_measure > 0));
     litryn_text_display_signer *g = NULL;
     TRY(litryn_allocate(a, sizeof(*g), _Alignof(litryn_text_display_signer), (void **)&g));
     *g = (litryn_text_display_signer){
-        .allocator = a, .q = q, .first_lines = first_lines, .framed = flow != NULL, .pages = pages};
+        .allocator = a, .q = q, .framed = flow != NULL, .pages = pages};
     litryn_result s = litryn_vector_init(&g->line_bytes, a, 1, 1);
     if (s == LITRYN_OK)
     {
@@ -1059,19 +1064,23 @@ bool litryn_text_display_signer_defers(const litryn_text_display_signer *g)
 static bool local_lines(const litryn_text_display_signer *g, const litryn_text_display_local *local,
                         const size_t (*ranges)[2], size_t count, bool *after)
 {
-    const size_t paragraphs = g->q->paragraph_identity_count;
-    if (local->paragraph >= paragraphs || local->count > paragraphs - local->paragraph ||
-        g->first_lines[local->paragraph] == SIZE_MAX)
+    const litryn_text_display_request *q = g->q;
+    const size_t paragraphs = q->paragraph_identity_count;
+    if (local->paragraph >= paragraphs || local->count > paragraphs - local->paragraph)
     {
         return false;
     }
     /* The edited paragraphs' lines (an input line is its composition line), to the next line of a
      * paragraph after them. */
-    const size_t from = g->first_lines[local->paragraph];
+    const size_t from = q->plan_at(q->plan_user, local->paragraph).first_line;
+    if (from == SIZE_MAX)
+    {
+        return false;
+    }
     size_t to = SIZE_MAX;
     for (size_t i = local->paragraph + local->count; i < paragraphs && to == SIZE_MAX; ++i)
     {
-        to = g->first_lines[i];
+        to = q->plan_at(q->plan_user, i).first_line;
     }
     bool before = false;
     *after = false;

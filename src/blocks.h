@@ -102,6 +102,10 @@ size_t litryn_blocks_view_count(const litryn_blocks *blocks);
 const void *litryn_blocks_get(const litryn_blocks *blocks, size_t index);
 const void *litryn_blocks_get_counted(const litryn_blocks *blocks, size_t index,
                                       litryn_blocks_work *work);
+/* The contiguous view containing index, its first entry and the totals preceding that
+ * entry. For entries carrying block-local bases, one displacement serves the whole view. */
+const void *litryn_blocks_span(const litryn_blocks *blocks, size_t index, size_t *first,
+                               size_t *count, size_t prefix[LITRYN_BLOCK_METRICS]);
 void litryn_blocks_prefix(const litryn_blocks *blocks, size_t index,
                           size_t prefix[LITRYN_BLOCK_METRICS]);
 void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,

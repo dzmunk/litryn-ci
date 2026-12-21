@@ -58,8 +58,8 @@ typedef struct litryn_line_discretionary_policy_request
     const litryn_typesetting_view *text; /* Borrowed logical scalar/EGC/run facts. */
     const unsigned char *logical_utf8;
     size_t logical_length;
-    const litryn_typesetting_run *left_run, *right_run; /* Right may be NULL at context end. */
-    const char *left_language, *right_language;         /* Lengths in corresponding key. */
+    litryn_typesetting_run_view left_run, right_run; /* Right record is NULL at context end. */
+    const char *left_language, *right_language;      /* Lengths in corresponding key. */
 } litryn_line_discretionary_policy_request;
 
 /* One synchronous call. Returned bytes remain valid until this operation returns;

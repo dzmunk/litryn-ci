@@ -277,18 +277,19 @@ static litryn_result put_text(key_writer *w, const unsigned char *utf8, size_t s
 static litryn_result put_run(key_writer *w, const litryn_typesetting_view *text,
                              const litryn_paragraph_number *n)
 {
-    const litryn_typesetting_run *r = &text->runs[n->run];
+    const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(text, n->run);
+    const litryn_typesetting_run_view *r = &r_at;
     N(n->logical_length);
-    N(r->face.value);
-    N(r->units_per_em);
-    N((litryn_u64)r->script.tag[0] | (litryn_u64)r->script.tag[1] << 8 |
-      (litryn_u64)r->script.tag[2] << 16 | (litryn_u64)r->script.tag[3] << 24);
-    N(r->direction);
-    N(r->level);
-    N(r->capabilities);
-    N(r->cluster_count);
-    N(r->glyph_count);
-    for (size_t c = r->first_cluster; c < r->first_cluster + r->cluster_count; ++c)
+    N(r->record->face.value);
+    N(r->record->units_per_em);
+    N((litryn_u64)r->record->script.tag[0] | (litryn_u64)r->record->script.tag[1] << 8 |
+      (litryn_u64)r->record->script.tag[2] << 16 | (litryn_u64)r->record->script.tag[3] << 24);
+    N(r->record->direction);
+    N(r->record->level);
+    N(r->record->capabilities);
+    N(r->record->cluster_count);
+    N(r->record->glyph_count);
+    for (size_t c = r->first_cluster; c < r->first_cluster + r->record->cluster_count; ++c)
     {
         const litryn_typesetting_cluster k = litryn_typesetting_cluster_at(text, c);
         if (k.logical_start < r->logical_start || k.first_glyph < r->first_glyph)
@@ -301,7 +302,7 @@ static litryn_result put_run(key_writer *w, const litryn_typesetting_view *text,
         N(k.glyph_count);
         N(k.flags);
     }
-    for (size_t g = r->first_glyph; g < r->first_glyph + r->glyph_count; ++g)
+    for (size_t g = r->first_glyph; g < r->first_glyph + r->record->glyph_count; ++g)
     {
         const litryn_typesetting_glyph y = litryn_typesetting_glyph_at(text, g);
         N((litryn_u32)y.x_advance);
@@ -328,7 +329,8 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_typesetting_paragraph *p = &text.paragraphs[pi];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&text, pi);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     const litryn_text_paragraph *ip = &items.paragraphs[pi];
     const size_t start = p->logical_start;
     if (!spans)
@@ -588,9 +590,13 @@ static bool digits(const unsigned char *utf8, size_t length)
 static bool alone(const litryn_typesetting_view *text, const litryn_typesetting_paragraph *p,
                   size_t i)
 {
-    const litryn_typesetting_run *r = &text->runs[i];
-    const bool joined = r->joins_next || (i > p->first_run && text->runs[i - 1].joins_next);
-    return !joined && !r->object && !r->math && !r->drop_cap && !r->tab_space;
+    const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(text, i);
+    const litryn_typesetting_run_view *r = &r_at;
+    const bool joined =
+        r->record->joins_next ||
+        (i > p->first_run && litryn_typesetting_run_at(text, i - 1).record->joins_next);
+    return !joined && !r->record->object && !r->record->math && !r->record->drop_cap &&
+           !r->record->tab_space;
 }
 
 /* Whether a generated mapping of paragraph ip is exactly [start, start + length), read forward
@@ -638,7 +644,8 @@ litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, siz
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_typesetting_paragraph *p = &text.paragraphs[pi];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&text, pi);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     if (p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
     {
         return LITRYN_OK;
@@ -648,12 +655,14 @@ litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, siz
     size_t mapping = 0;
     for (size_t i = p->first_run; i < p->first_run + p->run_count; ++i)
     {
-        const litryn_typesetting_run *r = &text.runs[i];
-        if (digits(items.utf8 + r->logical_start, r->logical_length) && alone(&text, p, i) &&
+        const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(&text, i);
+        const litryn_typesetting_run_view *r = &r_at;
+        if (digits(items.utf8 + r->logical_start, r->record->logical_length) &&
+            alone(&text, p, i) &&
             generated(&items, &items.paragraphs[pi], pi, &item, &mapping, r->logical_start,
-                      r->logical_length))
+                      r->record->logical_length))
         {
-            const litryn_paragraph_number n = {r->logical_start, r->logical_length, i};
+            const litryn_paragraph_number n = {r->logical_start, r->record->logical_length, i};
             TRY(litryn_vector_append(out, &n, 1));
         }
     }

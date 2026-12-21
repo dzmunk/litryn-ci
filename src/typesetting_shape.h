@@ -3,6 +3,38 @@
 #include "litryn/vector.h"
 #include "typesetting.h"
 
+/* Each published piece holds a reference. A changed string pool needs
+ * a block with fresh keys, independent of the held glyph records. */
+struct litryn_shape_run_block
+{
+    litryn_vector records;
+    size_t references;
+};
+
+litryn_result litryn_shape_take_runs(litryn_vector *, litryn_shape_run_block **);
+void litryn_shape_drop_runs(litryn_shape_run_block *);
+void litryn_shape_drop_pieces(litryn_vector *);
+
+/* Matching pairs name runs of paragraphs with one shift of bytes and
+ * items, including the paragraphs made fresh (their shifts are zero).
+ * from indexes the old or the freshly shaped paragraphs, at the result. */
+typedef struct litryn_shape_segment
+{
+    size_t from, at, count, byte, item;
+    bool made, has_caps;
+} litryn_shape_segment;
+
+typedef struct litryn_shape_counts
+{
+    size_t scalar, grapheme, run, glyph, cluster;
+} litryn_shape_counts;
+
+litryn_result litryn_shape_add_pieces(litryn_vector *pieces, const litryn_typesetting_view *,
+                                      litryn_shape_segment *, size_t *next_styled,
+                                      litryn_shape_counts first, litryn_shape_counts delta,
+                                      litryn_shape_run_block *rekeyed, size_t key_start,
+                                      litryn_stage_count *);
+
 /* Operation-local copied shaper output. Initial shaping and boundary services
  * may use these shared validation/publication mechanics; no result layout leaks. */
 typedef struct litryn_shape_output
@@ -10,6 +42,23 @@ typedef struct litryn_shape_output
     litryn_vector wire;
     litryn_u32 units_per_em, capabilities;
 } litryn_shape_output;
+
+/* A paragraph changed only within ASCII numbers. Only
+ * consulted during a patch while the previous result is still immutable. */
+typedef struct litryn_shape_context
+{
+    const litryn_typesetting_view *view;
+    litryn_typesetting_paragraph was;
+    size_t next, start, length, changed, end;
+} litryn_shape_context;
+
+litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *, size_t previous,
+                                             const litryn_typesetting_paragraph *,
+                                             const litryn_typesetting_scalar *);
+litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *,
+                                                     const litryn_typesetting_shape_request *);
+litryn_result litryn_shape_replay(const litryn_typesetting_view *,
+                                  const litryn_typesetting_run_view *, litryn_shape_output *);
 
 /* scalars: records of `stride` bytes whose byte start is at `byte_offset`, `byte_width` bytes wide
  * (a litryn_u32 or a size_t). */

@@ -206,6 +206,18 @@ static inline size_t litryn_edit_walk_from(litryn_edit_walk *w, size_t now)
     return now - w->moved;
 }
 
+/* After a successful walk_from, the number of consecutive retained entries,
+ * including that entry, before a changed run or the end of the sequence. */
+static inline size_t litryn_edit_walk_kept(const litryn_edit_walk *w, size_t from, size_t remaining)
+{
+    if (w->k == w->count)
+    {
+        return remaining;
+    }
+    const size_t count = w->runs[w->k].start - from;
+    return count < remaining ? count : remaining;
+}
+
 /* The growth of space `s`: its new length less its old, modular. */
 static inline size_t litryn_edit_map_growth(const litryn_edit_map *m, litryn_edit_space s)
 {

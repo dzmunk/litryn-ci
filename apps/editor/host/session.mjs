@@ -1,3 +1,4 @@
+import { digest } from './digest.mjs';
 import { base64Text, base64Decode as decodeBytes, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
 import { compareProjectProfile, projectLibraryPathAllowed } from './project.mjs';
@@ -604,10 +605,6 @@ export const treePayload = (body, subjects) => {
         ...subjects,
     ]);
 };
-export const digest = async (bytes) =>
-    [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
-        .map((n) => n.toString(16).padStart(2, '0'))
-        .join('');
 // A typed length's unit, in bits 8 to 15 of its word: written in it when the
 // value is exact in it. None is a length the editor worked out.
 const LENGTH_UNITS = ['in', 'mm', 'cm', 'pt', 'pc'];

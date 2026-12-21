@@ -442,7 +442,8 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
     litryn_source_projection *units = NULL;
     size_t from = 0, to = 0;
     CHECK(litryn_source_projection_create(litryn_allocator_system(), document, length, 1,
-                                          (size_t)1 << 20, &units) == LITRYN_OK);
+                                          (size_t)1 << 20, LITRYN_PROJECTION_COPY,
+                                          &units) == LITRYN_OK);
     CHECK(litryn_source_projection_to_utf16(units, 1, prefix + c->from, &from) == LITRYN_OK &&
           litryn_source_projection_to_utf16(units, 1, prefix + c->to, &to) == LITRYN_OK);
     litryn_source_projection_destroy(units);
@@ -715,7 +716,8 @@ static bool stop_map(const char *text, size_t text_length, char *out)
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
     litryn_source_projection *units = NULL;
     CHECK(litryn_source_projection_create(litryn_allocator_system(), document, length, 1,
-                                          (size_t)1 << 20, &units) == LITRYN_OK);
+                                          (size_t)1 << 20, LITRYN_PROJECTION_COPY,
+                                          &units) == LITRYN_OK);
     const litryn_u64 revision = litryn_editor_session_state(s).revision;
     for (size_t at = 0; at <= text_length; ++at)
     {

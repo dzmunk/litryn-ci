@@ -215,7 +215,8 @@ static bool planned(setup *s, backend *b, size_t boundary, int64_t measure,
 {
     size_t index = SIZE_MAX;
     for (size_t i = 0; i < s->bv.opportunity_count; ++i)
-        if (litryn_linebreak_opportunity_at(&s->bv, &(size_t){0}, i).logical_boundary == boundary)
+        if (litryn_linebreak_opportunity_at(&s->bv, &(litryn_linebreak_paragraph){0}, i)
+                .logical_boundary == boundary)
             index = i;
     CHECK(index != SIZE_MAX);
     litryn_line_plan_line lines[2] = {{.visible_end = boundary,

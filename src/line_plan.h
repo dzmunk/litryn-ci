@@ -28,21 +28,39 @@ typedef struct litryn_line_plan_line
 typedef struct litryn_line_plan
 {
     const litryn_linebreak_result *linebreak;
-    const litryn_line_plan_line *lines;
-    size_t line_count;
-    /* Optional: each line's origin (litryn_line_origin), line_count of them, `origin_stride`
-     * bytes apart, read where the selection holds them; NULL: no line has one. */
-    const litryn_line_origin *origins;
-    size_t origin_stride;
+    /* Each record begins with its selected line. Zero stride denotes a packed
+     * array of lines. A nonzero origin_offset names the record's origin. */
+    const void *lines;
+    size_t line_count, stride, origin_offset;
 } litryn_line_plan;
 
-/* Plan line k's origin; zero without origins. */
+static inline bool litryn_line_plan_valid(const litryn_line_plan *plan)
+{
+    const size_t stride = plan->stride ? plan->stride : sizeof(litryn_line_plan_line);
+    const size_t offset = plan->origin_offset;
+    return (!plan->line_count || plan->lines) && stride >= sizeof(litryn_line_plan_line) &&
+           !(stride % _Alignof(litryn_line_plan_line)) && plan->line_count <= SIZE_MAX / stride &&
+           (!offset ||
+            (offset >= sizeof(litryn_line_plan_line) && offset <= stride &&
+             sizeof(litryn_line_origin) <= stride - offset &&
+             !(offset % _Alignof(litryn_line_origin)) && !(stride % _Alignof(litryn_line_origin))));
+}
+
+/* Borrowed records, checked at entry. The caller supplies an aligned array. */
+static inline const litryn_line_plan_line *litryn_line_plan_at(const litryn_line_plan *plan,
+                                                               size_t k)
+{
+    const size_t stride = plan->stride ? plan->stride : sizeof(litryn_line_plan_line);
+    const unsigned char *records = plan->lines;
+    return (const litryn_line_plan_line *)(const void *)(records + k * stride);
+}
+
 static inline litryn_line_origin litryn_line_plan_origin(const litryn_line_plan *plan, size_t k)
 {
-    return plan->origins
-               ? *(const litryn_line_origin *)(const void *)((const unsigned char *)(const void *)
-                                                                 plan->origins +
-                                                             k * plan->origin_stride)
+    const unsigned char *records = plan->lines;
+    return plan->origin_offset
+               ? *(const litryn_line_origin *)(const void *)(records + k * plan->stride +
+                                                             plan->origin_offset)
                : (litryn_line_origin){0};
 }
 #endif

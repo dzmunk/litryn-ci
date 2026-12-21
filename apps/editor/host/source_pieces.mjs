@@ -3,13 +3,18 @@
 // views, and adds its own middle, so a keystroke allocates its changed middle, not a new megabyte
 // source and projection. A source is joined only when read whole (a reply sent whole, a saved or
 // captured file); the pieces it is read from then become that one piece.
-import { Buffer } from 'buffer';
-
-const BYTES = {
-    cut: (piece, from, to) => piece.subarray(from, to),
-    join: (parts, length) => Buffer.concat(parts, length),
-    empty: Buffer.alloc(0),
-};
+// The host supplies Buffer and the page Uint8Array. Keep each side's byte
+// type, without loading a Buffer implementation into the page.
+function joinBytes(parts, length) {
+    const bytes = new Uint8Array(length);
+    let at = 0;
+    for (const part of parts) {
+        bytes.set(part, at);
+        at += part.length;
+    }
+    return bytes;
+}
+const cutBytes = (piece, from, to) => piece.subarray(from, to);
 const TEXT = {
     cut: (piece, from, to) => piece.slice(from, to),
     // One flat string, as a later slice of it must be.
@@ -32,7 +37,12 @@ export class Pieces {
     }
     /** Bytes (a Uint8Array) as one piece. */
     static bytes(whole) {
-        return new Pieces(BYTES, whole.length ? [whole] : [], whole.length);
+        const kind = {
+            cut: cutBytes,
+            join: whole.constructor.concat ?? joinBytes,
+            empty: whole.constructor.from([]),
+        };
+        return new Pieces(kind, whole.length ? [whole] : [], whole.length);
     }
     /** A string as one piece. */
     static text(whole) {
@@ -70,6 +80,7 @@ export class Pieces {
     }
     /** These pieces with `from`-`to` replaced by `middle`, which the new pieces hold as given. */
     replace(from, to, middle) {
+        if (from === to && !middle.length) return this;
         const kind = this.#kind,
             out = [];
         let at = 0,

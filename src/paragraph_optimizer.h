@@ -1,5 +1,6 @@
 #ifndef LITRYN_PARAGRAPH_OPTIMIZER_H
 #define LITRYN_PARAGRAPH_OPTIMIZER_H
+#include "composition_diagnostics.h"
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
 #include "paragraph_record.h"
@@ -1118,6 +1119,7 @@ typedef struct litryn_paragraph_optimizer_line
     litryn_layout_unit natural_advance, effective_natural_advance, stretch, shrink;
     litryn_layout_unit suppression, residual;
     bool discretionary;
+    bool fast_selection; /* Fitting verification in this build only. Cleared on restore. */
     litryn_layout_unit fitting_target, optical_left, optical_right;
     bool optically_fitted, optical_justify;
     litryn_paragraph_flow_line flow; /* All zero when request.flow is NULL. */
@@ -1357,8 +1359,9 @@ typedef struct litryn_paragraph_optimizer_report
     /* Of reuse_hits, plans found elsewhere whose kept lines were placed where they now stand
      * without their search (litryn_optimizer_reuse_restack). */
     size_t reuse_restacked;
-    size_t kept_spacing_lines;   /* Justified lines kept from the store's last search. */
-    size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
+    size_t certified_spacing_lines; /* Kept without reading the first composed run. */
+    size_t kept_spacing_lines;      /* Justified lines kept from the store's last search. */
+    size_t kept_expansion_lines;    /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */
     size_t copied_paragraphs;
     size_t balance_trials; /* Extents the balanced frame tried (litryn_paragraph_flow.balance). */
@@ -1367,12 +1370,25 @@ typedef struct litryn_paragraph_optimizer_report
     litryn_stage_count counted;
 } litryn_paragraph_optimizer_report;
 
+/* Selected paragraphs only. Diagnostic positions are paragraph indices in this
+ * result, resolved to current line origins by layout. */
+typedef struct litryn_paragraph_totals
+{
+    litryn_u64 overflow;
+    size_t overflow_carries;
+    size_t out_of_order; /* Selected paragraphs outside their input slot. */
+    size_t automatic_hyphens;
+    size_t beyond_tolerance;
+    size_t first_beyond[LITRYN_COMPOSITION_DIAGNOSTIC_LINES];
+} litryn_paragraph_totals;
+
 typedef struct litryn_paragraph_optimizer_view
 {
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
     const litryn_paragraph_optimizer_paragraph *paragraphs;
     size_t paragraph_count;
+    const litryn_paragraph_totals *totals;
     const litryn_paragraph_optimizer_line *lines;
     size_t line_count;
     const litryn_line_compose_result *composition;

@@ -129,7 +129,7 @@ static litryn_result paragraph_lanes(frame_composition *f, const litryn_typesett
     const unsigned lanes = litryn_text_layout_input(input, i)->split_lanes;
     litryn_publishing_flow_split split = {
         .lanes = lanes,
-        .from_right = lanes && (shaped->paragraphs[i].base_level & 1u),
+        .from_right = lanes && (litryn_typesetting_paragraph_at(shaped, i).base_level & 1u),
         .gutter = lanes ? litryn_text_layout_input(input, i)->split_gutter : 0};
     record->setup.split_lanes = f->flow.region_count ? lanes : 0;
     record->setup.split_measure = 0;
@@ -195,7 +195,7 @@ static litryn_result paragraph_span(frame_composition *f, const litryn_typesetti
     const bool right = n >= 2 && n < columns &&
                        !((input->inputs_has & LITRYN_PARAGRAPH_HAS_CELLS) &&
                          litryn_text_layout_input(input, i)->cell) &&
-                       (shaped->paragraphs[i].base_level & 1u);
+                       (litryn_typesetting_paragraph_at(shaped, i).base_level & 1u);
     litryn_layout_unit measure = 0;
     if (n >= 2)
     {
@@ -218,20 +218,23 @@ static litryn_result first_metrics(setup_row *row, const litryn_text_layout_requ
 {
     litryn_layout_unit *out = row->record.setup.first_metrics;
     out[0] = out[1] = 0;
-    const litryn_typesetting_paragraph *p = &shaped->paragraphs[paragraph];
+    const litryn_typesetting_paragraph p_shaped =
+        litryn_typesetting_paragraph_at(shaped, paragraph);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
     {
-        const litryn_typesetting_run *run = &shaped->runs[k];
-        if (!run->face.value)
+        const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(shaped, k);
+        const litryn_typesetting_run_view *run = &run_at;
+        if (!run->record->face.value)
         {
             continue;
         }
         litryn_layout_unit size;
-        FRAME_TRY(litryn_layout_from_length(run->key.size, &size));
+        FRAME_TRY(litryn_layout_from_length(run->record->key.size, &size));
         litryn_typesetting_face_metrics m = {0};
         if (q->face_metrics)
         {
-            FRAME_TRY(q->face_metrics(q->face_metrics_user, run->face, &m));
+            FRAME_TRY(q->face_metrics(q->face_metrics_user, run->record->face, &m));
         }
         const bool cap = m.units_per_em && m.cap_height > 0;
         const bool x = m.units_per_em && m.x_height > 0;
@@ -260,31 +263,34 @@ static litryn_result marker_floor(const litryn_text_layout_request *q,
                                   const litryn_linebreak_result *breaks, size_t paragraph,
                                   litryn_line_geometry_strut floor, litryn_layout_unit next[2])
 {
-    const litryn_typesetting_paragraph *p = &shaped->paragraphs[paragraph];
+    const litryn_typesetting_paragraph p_shaped =
+        litryn_typesetting_paragraph_at(shaped, paragraph);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
     {
-        if (shaped->runs[k].object)
+        if (litryn_typesetting_run_at(shaped, k).record->object)
         {
             return LITRYN_OK;
         }
     }
     for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
     {
-        const litryn_typesetting_run *run = &shaped->runs[k];
-        if (run->drop_cap)
+        const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(shaped, k);
+        const litryn_typesetting_run_view *run = &run_at;
+        if (run->record->drop_cap)
         {
             continue;
         }
         litryn_line_geometry_font_metrics m = {0};
-        FRAME_TRY(q->metrics(
-            q->metrics_user,
-            &(litryn_line_geometry_font_metrics_request){.linebreak = breaks,
-                                                         .key = run->key,
-                                                         .face = run->face,
-                                                         .script = run->script,
-                                                         .shaping_direction = run->direction,
-                                                         .units_per_em = run->units_per_em},
-            &m));
+        FRAME_TRY(q->metrics(q->metrics_user,
+                             &(litryn_line_geometry_font_metrics_request){
+                                 .linebreak = breaks,
+                                 .key = run->record->key,
+                                 .face = run->record->face,
+                                 .script = run->record->script,
+                                 .shaping_direction = run->record->direction,
+                                 .units_per_em = run->record->units_per_em},
+                             &m));
         if (m.ascent < 0 || m.descent < 0)
         {
             return LITRYN_OK; /* Line geometry reports the invalid metrics. */
@@ -292,9 +298,9 @@ static litryn_result marker_floor(const litryn_text_layout_request *q,
         litryn_layout_unit size;
         litryn_layout_unit ascent;
         litryn_layout_unit descent;
-        FRAME_TRY(litryn_layout_from_length(run->key.size, &size));
-        FRAME_TRY(litryn_layout_scale_design(m.ascent, size, run->units_per_em, &ascent));
-        FRAME_TRY(litryn_layout_scale_design(m.descent, size, run->units_per_em, &descent));
+        FRAME_TRY(litryn_layout_from_length(run->record->key.size, &size));
+        FRAME_TRY(litryn_layout_scale_design(m.ascent, size, run->record->units_per_em, &ascent));
+        FRAME_TRY(litryn_layout_scale_design(m.descent, size, run->record->units_per_em, &descent));
         floor.above_baseline = ascent > floor.above_baseline ? ascent : floor.above_baseline;
         floor.below_baseline = descent > floor.below_baseline ? descent : floor.below_baseline;
     }
@@ -375,7 +381,8 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
         (has & LITRYN_PARAGRAPH_HAS_CELLS) && (has & LITRYN_PARAGRAPH_HAS_TURNED_CELL);
     const litryn_linebreak_result *breaks = f->linebreak;
     const litryn_typesetting_view *shaped = w->shaped;
-    const litryn_typesetting_paragraph *p = &shaped->paragraphs[i];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(shaped, i);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     /* Its inputs as the composer reads them; a value the flow has none of is what its reader
      * gives without it. Its cap, spacing, identity and first metrics follow; notes, lanes and
      * spans complete it. */
@@ -518,7 +525,7 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
     bool cap = false;
     for (size_t k = p->first_run; !cap && k < p->first_run + p->run_count; ++k)
     {
-        cap = shaped->runs[k].drop_cap != 0;
+        cap = litryn_typesetting_run_at(shaped, k).record->drop_cap != 0;
     }
     if (cap)
     {
@@ -529,28 +536,30 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
         size_t end = 0;
         for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
         {
-            const litryn_typesetting_run *run = &shaped->runs[k];
-            if (!run->drop_cap)
+            const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(shaped, k);
+            const litryn_typesetting_run_view *run = &run_at;
+            if (!run->record->drop_cap)
             {
                 continue;
             }
             int64_t design = 0;
-            for (size_t g = run->first_glyph; g < run->first_glyph + run->glyph_count; ++g)
+            for (size_t g = run->first_glyph; g < run->first_glyph + run->record->glyph_count; ++g)
             {
                 design += litryn_typesetting_glyph_at(shaped, g)
                               .x_advance; /* 32-bit advances: no overflow. */
             }
             litryn_layout_unit size;
             litryn_layout_unit advance;
-            FRAME_TRY(litryn_layout_from_length(run->key.size, &size));
-            FRAME_TRY(litryn_layout_scale_advance(design, size, run->units_per_em, &advance));
+            FRAME_TRY(litryn_layout_from_length(run->record->key.size, &size));
+            FRAME_TRY(
+                litryn_layout_scale_advance(design, size, run->record->units_per_em, &advance));
             if (advance > INT64_MAX - width)
             {
                 return LITRYN_ERROR_LIMIT;
             }
             width += advance;
-            lines = run->drop_cap;
-            end = run->logical_start + run->logical_length - p->logical_start;
+            lines = run->record->drop_cap;
+            end = run->logical_start + run->record->logical_length - p->logical_start;
         }
         /* A line of its text: its strut, or its text's font where that reaches further, as
          * line geometry measures it. */
@@ -558,8 +567,9 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
         litryn_layout_unit below = row->strut.below_baseline;
         for (size_t k = p->first_run; k < p->first_run + p->run_count; ++k)
         {
-            const litryn_typesetting_run *run = &shaped->runs[k];
-            if (!run->drop_cap || !run->cap_text_units_per_em)
+            const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(shaped, k);
+            const litryn_typesetting_run_view *run = &run_at;
+            if (!run->record->drop_cap || !run->record->cap_text_units_per_em)
             {
                 continue;
             }
@@ -567,20 +577,20 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
             FRAME_TRY(q->metrics(q->metrics_user,
                                  &(litryn_line_geometry_font_metrics_request){
                                      .linebreak = breaks,
-                                     .key = {.size = run->cap_text_size},
-                                     .face = run->cap_text_face,
-                                     .script = run->script,
-                                     .shaping_direction = run->direction,
-                                     .units_per_em = run->cap_text_units_per_em},
+                                     .key = {.size = run->record->cap_text_size},
+                                     .face = run->record->cap_text_face,
+                                     .script = run->record->script,
+                                     .shaping_direction = run->record->direction,
+                                     .units_per_em = run->record->cap_text_units_per_em},
                                  &m));
             litryn_layout_unit size;
             litryn_layout_unit ascent;
             litryn_layout_unit descent;
-            FRAME_TRY(litryn_layout_from_length(run->cap_text_size, &size));
-            FRAME_TRY(
-                litryn_layout_scale_design(m.ascent, size, run->cap_text_units_per_em, &ascent));
-            FRAME_TRY(
-                litryn_layout_scale_design(m.descent, size, run->cap_text_units_per_em, &descent));
+            FRAME_TRY(litryn_layout_from_length(run->record->cap_text_size, &size));
+            FRAME_TRY(litryn_layout_scale_design(m.ascent, size, run->record->cap_text_units_per_em,
+                                                 &ascent));
+            FRAME_TRY(litryn_layout_scale_design(m.descent, size,
+                                                 run->record->cap_text_units_per_em, &descent));
             above = ascent > above ? ascent : above;
             below = descent > below ? descent : below;
             break;

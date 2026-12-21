@@ -2,7 +2,8 @@
 // local requests; restarting it cannot create or replace a source/history owner.
 import { Buffer } from 'buffer';
 import { ProtocolWorker, serverTiming } from '../host/protocol_stream.mjs';
-import { createEditorHost, digest } from '../host/session.mjs';
+import { digest } from '../host/digest.mjs';
+import { createEditorHost } from '../host/session.mjs';
 import { frameShell, fullPublication } from '../host/sections.mjs';
 import { createTransfers } from '../host/transfers.mjs';
 import { createSourceDeltas } from '../host/source_delta.mjs';
@@ -24,8 +25,8 @@ const worker = new ProtocolWorker(
         throw Error('Local native engine disconnected');
     },
     undefined,
-    // Synchronous SHA-256 in the engine: an unchanged unit keeps the digest it arrived with,
-    // so only changed units are hashed, as on the native host.
+    // Hash changed units synchronously. The protocol stream sends the complete
+    // directory and unit digests to WebCrypto once per publication.
     (bytes) => digestNow(bytes),
 );
 function digestNow(bytes) {

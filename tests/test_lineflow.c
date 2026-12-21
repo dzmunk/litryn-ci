@@ -425,8 +425,10 @@ static bool forced(void)
             if (l->logical_length == 0)
                 CHECK(l->bidi_run_count == 0 && l->visual_cluster_count == 0);
         }
-        CHECK(litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).uax_mandatory &&
-              litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).separator_length != 0);
+        CHECK(litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, 0)
+                  .uax_mandatory &&
+              litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, 0)
+                      .separator_length != 0);
         litryn_lineflow_destroy(r.result);
         cleanup(&s);
     }
@@ -468,7 +470,9 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
 {
     for (size_t pindex = 0; pindex < s->tv.paragraph_count; ++pindex)
     {
-        const litryn_typesetting_paragraph *p = &s->tv.paragraphs[pindex];
+        const litryn_typesetting_paragraph p_shaped =
+            litryn_typesetting_paragraph_at(&s->tv, pindex);
+        const litryn_typesetting_paragraph *p = &p_shaped;
         if (p->scalar_count == 0)
             continue;
         SBUInt32 text[4096];
@@ -824,9 +828,11 @@ static bool reference_width(const setup *s, size_t start, size_t end, int64_t *o
     int64_t total = 0;
     for (size_t r = 0; r < s->tv.run_count; ++r)
     {
-        const litryn_typesetting_run *run = &s->tv.runs[r];
+        const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&s->tv, r);
+        const litryn_typesetting_run_view *run = &run_at;
         int64_t advance = 0;
-        for (size_t c = run->first_cluster; c < run->first_cluster + run->cluster_count; ++c)
+        for (size_t c = run->first_cluster; c < run->first_cluster + run->record->cluster_count;
+             ++c)
         {
             const litryn_typesetting_cluster cluster_value =
                 litryn_typesetting_cluster_at(&s->tv, c);
@@ -839,8 +845,9 @@ static bool reference_width(const setup *s, size_t start, size_t end, int64_t *o
         }
         litryn_layout_unit size;
         litryn_layout_unit scaled;
-        CHECK(litryn_layout_from_length(run->key.size, &size) == LITRYN_OK);
-        CHECK(litryn_layout_scale_advance(advance, size, run->units_per_em, &scaled) == LITRYN_OK);
+        CHECK(litryn_layout_from_length(run->record->key.size, &size) == LITRYN_OK);
+        CHECK(litryn_layout_scale_advance(advance, size, run->record->units_per_em, &scaled) ==
+              LITRYN_OK);
         total += scaled < 0 ? -scaled : scaled;
     }
     *out = total;
@@ -912,14 +919,16 @@ static bool greedy_oracle(void)
                 while (first < s.bv.opportunity_count)
                 {
                     size_t last = first;
-                    while (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, last).kind !=
-                           LITRYN_LINEBREAK_MANDATORY)
+                    while (litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0},
+                                                           last)
+                               .kind != LITRYN_LINEBREAK_MANDATORY)
                         ++last;
                     size_t chosen = SIZE_MAX;
                     for (size_t i = first; i <= last; ++i)
                     {
                         const litryn_linebreak_opportunity o_value =
-                            litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, i);
+                            litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0},
+                                                            i);
                         const litryn_linebreak_opportunity *o = &o_value;
                         int64_t width;
                         CHECK(reference_width(&s, start,
@@ -931,8 +940,8 @@ static bool greedy_oracle(void)
                     }
                     if (chosen == SIZE_MAX)
                         chosen = first;
-                    const litryn_linebreak_opportunity o_value =
-                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, chosen);
+                    const litryn_linebreak_opportunity o_value = litryn_linebreak_opportunity_at(
+                        &s.bv, &(litryn_linebreak_paragraph){0}, chosen);
                     const litryn_linebreak_opportunity *o = &o_value;
                     size_t end = o->separator_length ? o->separator_start : o->logical_boundary;
                     int64_t width;
@@ -956,6 +965,38 @@ static bool greedy_oracle(void)
     return true;
 }
 
+static bool measure_one_paragraph(void)
+{
+    setup s = {0};
+    backend b = {0};
+    CHECK(
+        prepare(&s, "first\n\nsecond\n\nthird\n\nfourth\n\nfifth", 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_typesetting_view v;
+    CHECK(litryn_typesetting_get(s.shaped.result, &v) == LITRYN_OK && v.paragraph_count == 5);
+    litryn_flow_engine *lazy = NULL;
+    litryn_flow_engine *plain = NULL;
+    CHECK(litryn_flow_create_lazy(litryn_allocator_system(), s.breaks.result, 100, &lazy) ==
+          LITRYN_OK);
+    CHECK(litryn_flow_create(litryn_allocator_system(), s.breaks.result, 100, &plain) == LITRYN_OK);
+    CHECK(litryn_flow_work(plain).runs_measured == v.run_count);
+    CHECK(!litryn_flow_work(lazy).runs_measured);
+    const litryn_typesetting_paragraph p = litryn_typesetting_paragraph_at(&v, 2);
+    litryn_layout_unit width = 0;
+    CHECK(litryn_flow_measure_range(plain, p.logical_start, p.logical_start + 2, &width) ==
+          LITRYN_OK);
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_layout_unit measured = 0;
+        CHECK(litryn_flow_measure_range(lazy, p.logical_start, p.logical_start + 2, &measured) ==
+              LITRYN_OK);
+        CHECK(measured == width && litryn_flow_work(lazy).runs_measured == p.run_count);
+    }
+    litryn_flow_destroy(plain);
+    litryn_flow_destroy(lazy);
+    cleanup(&s);
+    return true;
+}
+
 static bool boundary_directory(void)
 {
     char long_text[4097];
@@ -971,6 +1012,10 @@ static bool boundary_directory(void)
         CHECK(litryn_typesetting_get(s.shaped.result, &v) == LITRYN_OK);
         litryn_flow_engine *plain = NULL;
         litryn_flow_engine *indexed = NULL;
+        litryn_flow_engine *lazy = NULL;
+        CHECK(litryn_flow_create_lazy(litryn_allocator_system(), s.breaks.result, 100, &lazy) ==
+              LITRYN_OK);
+        CHECK(!litryn_flow_work(lazy).runs_measured && !litryn_flow_work(lazy).clusters_measured);
         CHECK(litryn_flow_create(litryn_allocator_system(), s.breaks.result, 100, &plain) ==
               LITRYN_OK);
         CHECK(litryn_flow_create(litryn_allocator_system(), s.breaks.result, 100, &indexed) ==
@@ -988,6 +1033,7 @@ static bool boundary_directory(void)
                    litryn_typesetting_cluster_at(&v, expected).logical_start < byte)
                 ++expected;
             CHECK(litryn_flow_cluster_lower(plain, byte) == expected);
+            CHECK(litryn_flow_cluster_lower(lazy, byte) == expected);
             CHECK(litryn_flow_cluster_lower(indexed, byte) == expected);
             const bool boundary = litryn_flow_cluster_boundary(plain, byte);
             CHECK(boundary == litryn_flow_cluster_boundary(indexed, byte));
@@ -997,6 +1043,9 @@ static bool boundary_directory(void)
             litryn_layout_unit searched = -1;
             litryn_layout_unit known = -1;
             const litryn_result r = litryn_flow_measure_range(indexed, 0, byte, &searched);
+            litryn_layout_unit deferred = -1;
+            CHECK(litryn_flow_measure_range(lazy, 0, byte, &deferred) == r);
+            CHECK(r != LITRYN_OK || deferred == searched);
             CHECK(litryn_flow_measure_found(indexed, 0, 0, byte, index, &known) == r);
             CHECK(r != LITRYN_OK || known == searched);
             CHECK(litryn_flow_measure_found(indexed, 0, 0, byte, index + 1, &known) ==
@@ -1005,6 +1054,9 @@ static bool boundary_directory(void)
                                 LITRYN_ERROR_INVALID_ARGUMENT);
         }
         CHECK(litryn_flow_cluster_lower(indexed, SIZE_MAX) == v.cluster_count);
+        CHECK(litryn_flow_cluster_lower(lazy, SIZE_MAX) == v.cluster_count);
+        CHECK(litryn_flow_work(lazy).runs_measured <= v.run_count);
+        litryn_flow_destroy(lazy);
         litryn_flow_destroy(indexed);
         litryn_flow_destroy(plain);
         cleanup(&s);
@@ -1014,9 +1066,9 @@ static bool boundary_directory(void)
 
 int main(void)
 {
-    if (!boundary_directory() || !metrics() || !wrapping() || !forced() || !handoffs() || !bidi() ||
-        !size_and_rounding() || !provenance_and_limits() || !greedy_oracle() ||
-        !refusal_cleanup() || !lifetime_failures() || !locality())
+    if (!measure_one_paragraph() || !boundary_directory() || !metrics() || !wrapping() ||
+        !forced() || !handoffs() || !bidi() || !size_and_rounding() || !provenance_and_limits() ||
+        !greedy_oracle() || !refusal_cleanup() || !lifetime_failures() || !locality())
         return 1;
     puts("PASS: deterministic horizontal line flow");
     return 0;

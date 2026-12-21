@@ -282,7 +282,8 @@ typedef struct litryn_typesetting_shape_request
     /* Contiguous available text in utf8. A provider reads context outside the run only as the
      * joining types of its characters (TYPESETTING "A run's context"): never as input to a
      * substitution or positioning lookup, so a run's glyphs follow from its own text, those types
-     * and the request's other fields. */
+     * and the request's other fields. A nonempty string of ASCII digits in
+     * surrounding text always presents the same non-joining neighbour. */
     size_t context_start, context_length;
     /* Additional context outside context_start/length, in text order. Borrowed
      * valid UTF-8 slices let transformed input preserve context without flattening it. */
@@ -410,6 +411,17 @@ typedef litryn_result (*litryn_typesetting_first_line_fn)(void *user, size_t par
                                                           litryn_u64 *words, size_t *word_count,
                                                           size_t *styled);
 
+/* The driver's retained ends. Each stamp names one exact itemization in the
+ * lifetime of the reuse store. Against 'from' these paragraphs kept their
+ * chunks, relative positions, plan inputs, objects and supplier values.
+ * Byte and item displacements are constant within each end. Layout-dependent
+ * inputs (cap struts and first-line requests) require normal comparison. */
+typedef struct litryn_typesetting_source
+{
+    litryn_u64 stamp, from;
+    size_t prefix, suffix;
+} litryn_typesetting_source;
+
 typedef struct litryn_typesetting_request
 {
     const litryn_text_itemization *itemization;
@@ -423,7 +435,8 @@ typedef struct litryn_typesetting_request
     /* Optional: a retaining result of an earlier call with the same allocator, direction and font
      * callbacks and resources (immutable since). Consumed unless the call returns an error, which
      * leaves it unchanged and the caller's. Equal paragraphs are kept in order across changed
-     * intervals. Only unmatched paragraphs are shaped. The records equal a cold call's.
+     * intervals. An unmatched paragraph can still replay outer runs around
+     * changed digits with exact keys and context. The records equal a cold call's.
      * Between calls the itemization and run keys may refer to a realization already gone.
      * Read a retained result only as `previous` until a call has patched it. */
     litryn_typesetting_result *previous;
@@ -457,6 +470,7 @@ typedef struct litryn_typesetting_request
      * retained under other bytes keeps nothing. */
     const unsigned char *environment;
     size_t environment_length;
+    litryn_typesetting_source source;
 } litryn_typesetting_request;
 
 typedef struct litryn_typesetting_paragraph
@@ -472,6 +486,11 @@ typedef struct litryn_typesetting_paragraph
      * so an automatic hyphen may end the line (the prose policy hyphenates within one face). */
     size_t first_line;
     bool first_line_probe, first_line_face_kept;
+    /* A paragraph with a drop cap, styled first line or region-default face
+     * links to the next such paragraph within its chunk. Only
+     * litryn_typesetting_next_styled follows the current list across pieces. */
+    bool has_cap, regional;
+    size_t chunk_next_styled;
 } litryn_typesetting_paragraph;
 
 typedef struct litryn_typesetting_run
@@ -527,7 +546,20 @@ typedef struct litryn_typesetting_run
      * across it applies as without it. Its edge with the next run is then no shaping edge: a
      * reshape reaching it reads on across the note (line_reconstruct, line_discretionary). */
     bool joins_next;
+    /* Number of consecutive runs in this block (including this one)
+     * with the same face and tracking sign, where zero is its own class. */
+    size_t group_length;
 } litryn_typesetting_run;
+
+/* Run properties remain in their shaping block. The five positions belong
+ * to the current view and must travel with the record when a line is read. */
+typedef struct litryn_typesetting_run_view
+{
+    const litryn_typesetting_run *record;
+    size_t index, paragraph, logical_start, context_start, first_glyph, first_cluster;
+} litryn_typesetting_run_view;
+
+typedef struct litryn_shape_run_block litryn_shape_run_block;
 
 typedef struct litryn_typesetting_glyph
 {
@@ -549,14 +581,15 @@ typedef struct litryn_typesetting_work
     size_t paragraphs, logical_bytes, scalars, graphemes, bidi_runs, script_runs;
     size_t fallback_calls, shape_runs, shaper_calls, glyphs, clusters, peak_paragraph_scalars;
     size_t kept_paragraphs; /* From `previous`, not shaped (nor counted above). */
+    size_t replayed_runs;   /* Shaper outputs taken from a previous paragraph during shaping. */
     /* With `retain`, paragraphs whose signatures were made; the others' are `previous`'s own,
      * kept by the identity of their chunk and their contexts' records among the stores sharing
      * those records (litryn_typography_identity_shares). */
     size_t signed_paragraphs;
     size_t first_line_probes; /* Shaped as first-line probes (litryn_typesetting_request). */
     size_t joined_notes;      /* Runs shaped in one buffer with the margin notes they join. */
-    /* Against `previous`: paragraphs compared with one they were, and paragraph, run and mark
-     * records moved or renumbered in place (copied) or passed over (walked). */
+    /* Matching paragraphs compared, marks moved and runs rekeyed (copied),
+     * and pieces or styled paragraphs visited (walked). */
     litryn_stage_count counted;
 } litryn_typesetting_work;
 
@@ -581,7 +614,7 @@ typedef struct litryn_typesetting_report
  * records in chunks that results share by reference, each numbered as the shaping that made it
  * numbered it, and what to add to each number to make it the result's. A result patched from
  * `previous` takes its unchanged paragraphs' records this way instead of moving and renumbering
- * them; its paragraphs and runs are its own, numbered as its own. */
+ * them. Paragraphs and runs follow the same pieces, with new run keys if strings moved. */
 enum
 {
     LITRYN_TYPESETTING_SCALARS,
@@ -607,17 +640,22 @@ typedef struct litryn_typesetting_piece
      * offsets and of items. Sums wrap to each number's width. */
     size_t delta[LITRYN_TYPESETTING_KINDS];
     size_t runs, logical, items;
+    size_t first_run, run_base; /* Record i is stored at i - run_base. */
+    litryn_shape_run_block *run_block;
     const void *chunk;
     size_t paragraph, paragraph_end; /* The paragraphs whose records it holds. */
+    const litryn_typesetting_paragraph *paragraphs;
+    size_t paragraph_delta; /* Offset of a chunk's paragraph numbers in this result. */
+    size_t first_styled;    /* First in this piece or SIZE_MAX. */
 } litryn_typesetting_piece;
 
 typedef struct litryn_typesetting_view
 {
     const litryn_text_itemization *itemization;
-    const litryn_typesetting_paragraph *paragraphs;
     size_t paragraph_count;
-    const litryn_typesetting_run *runs;
     size_t run_count;
+    size_t first_styled; /* SIZE_MAX for none. */
+    bool has_caps;
     size_t scalar_count, grapheme_count, glyph_count, cluster_count;
     /* The pieces in order: read the records through the litryn_typesetting_*_at accessors. */
     const litryn_typesetting_piece *pieces;
@@ -628,6 +666,44 @@ typedef struct litryn_typesetting_view
     const litryn_u32 *index[LITRYN_TYPESETTING_KINDS];
     const litryn_tab_table *tab_lists; /* The lists its tabs' runs name. */
 } litryn_typesetting_view;
+
+/* Run i, in the view's numbering, 0 <= i < run_count. */
+litryn_typesetting_run_view litryn_typesetting_run_at(const litryn_typesetting_view *, size_t i);
+
+/* The setup facts shared by [i, past), clipped to the current piece. */
+typedef struct litryn_typesetting_run_group
+{
+    size_t past;
+    litryn_typesetting_face face;
+    bool tracked, negative;
+} litryn_typesetting_run_group;
+
+litryn_typesetting_run_group litryn_typesetting_group_at(const litryn_typesetting_view *, size_t i);
+
+/* First cluster whose logical start is at least byte, or cluster_count. */
+size_t litryn_typesetting_cluster_lower(const litryn_typesetting_view *, size_t byte);
+
+/* The piece containing paragraph i. A paragraph's record keeps the numbering
+ * of its original shaping. Only links within this piece keep their distance. */
+const litryn_typesetting_piece *litryn_typesetting_paragraph_piece(const litryn_typesetting_view *,
+                                                                   size_t i);
+
+static inline litryn_typesetting_paragraph
+litryn_typesetting_paragraph_at(const litryn_typesetting_view *view, size_t i)
+{
+    const litryn_typesetting_piece *piece = litryn_typesetting_paragraph_piece(view, i);
+    litryn_typesetting_paragraph p = piece->paragraphs[i - piece->paragraph_delta];
+    p.input_paragraph = i;
+    p.logical_start += piece->logical;
+    p.first_run += piece->runs;
+    p.first_scalar += piece->delta[LITRYN_TYPESETTING_SCALARS];
+    p.first_grapheme += piece->delta[LITRYN_TYPESETTING_GRAPHEMES];
+    return p;
+}
+
+/* Within a piece the original chunk's link still reaches the same paragraph.
+ * At a cut, follow the next nonempty styled list in current piece order. */
+size_t litryn_typesetting_next_styled(const litryn_typesetting_view *, size_t i);
 
 /* The piece holding the view's record i of a kind; i is in range (the caller checks against the
  * view's count). The last piece starting at or before i holds it: an empty piece starts where the

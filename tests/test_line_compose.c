@@ -497,7 +497,8 @@ static bool measured_plan(void)
     {
         size_t oi = 0;
         while (oi < s.bv.opportunity_count &&
-               litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary != ends[i])
+               litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, oi)
+                       .logical_boundary != ends[i])
             ++oi;
         CHECK(oi < s.bv.opportunity_count);
         lines[i] = (litryn_line_plan_line){.logical_start = i ? ends[i - 1] : 0,
@@ -539,6 +540,46 @@ static bool measured_plan(void)
               !memcmp(&r, &sentinel, sizeof(r)));
         CHECK(!memory.live_count && !memory.metadata_error);
     }
+    memory.fail_on_attempt = 0;
+
+    struct record
+    {
+        litryn_line_plan_line line;
+        size_t padding;
+        litryn_line_origin origin;
+    } records[3];
+
+    for (size_t i = 0; i < 3; ++i)
+    {
+        records[i] = (struct record){.line = lines[i],
+                                     .origin = {.making = 4, .index = (litryn_u32)i, .lines = 3}};
+    }
+    plan.lines = records;
+    plan.stride = sizeof *records;
+    plan.origin_offset = offsetof(struct record, origin);
+    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
+              LITRYN_OK &&
+          r.result);
+    CHECK(litryn_line_compose_get(r.result, &v) == LITRYN_OK && v.line_count == 3 && coverage(&v));
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_line_compose_line l = litryn_line_compose_line_at(&v, i);
+        CHECK(litryn_line_origin_equal(l.origin, records[i].origin) &&
+              l.natural_advance == natural[i]);
+    }
+    litryn_line_compose_destroy(r.result);
+    plan.origin_offset = sizeof *records;
+    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    plan.origin_offset = 0;
+    plan.stride = 1;
+    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    plan.stride = sizeof *records;
+    plan.line_count = SIZE_MAX / sizeof *records + 1;
+    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!memory.live_count && !memory.metadata_error);
     cleanup(&s);
     puts("PASS explicit per-line measures, uniform fallback and allocation atomicity");
     return true;
@@ -1296,22 +1337,24 @@ static bool joined_selection(void)
         const size_t last = s.bv.opportunity_count - 1;
         for (size_t si = 0; si < last; ++si)
         {
-            const size_t start =
-                si ? litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, si - 1).logical_boundary
-                   : 0;
+            const size_t start = si ? litryn_linebreak_opportunity_at(
+                                          &s.bv, &(litryn_linebreak_paragraph){0}, si - 1)
+                                          .logical_boundary
+                                    : 0;
             const int64_t designs[] = {1, 3, 4, 6, 11};
             for (size_t di = 0; di < sizeof designs / sizeof *designs; ++di)
             {
                 size_t cluster = litryn_flow_cluster_lower(reference, start);
-                const litryn_typesetting_run *run =
-                    &s.tv.runs[litryn_typesetting_cluster_at(&s.tv, cluster).run];
+                const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(
+                    &s.tv, litryn_typesetting_cluster_at(&s.tv, cluster).run);
+                const litryn_typesetting_run_view *run = &run_at;
                 litryn_layout_unit size;
-                CHECK(litryn_layout_from_length(run->key.size, &size) == LITRYN_OK);
+                CHECK(litryn_layout_from_length(run->record->key.size, &size) == LITRYN_OK);
                 litryn_flow_join join = {.run = litryn_typesetting_cluster_at(&s.tv, cluster).run,
                                          .design = designs[di]};
                 litryn_layout_unit scaled;
-                CHECK(litryn_layout_scale_advance(join.design, size, run->units_per_em, &scaled) ==
-                      LITRYN_OK);
+                CHECK(litryn_layout_scale_advance(join.design, size, run->record->units_per_em,
+                                                  &scaled) == LITRYN_OK);
                 join.width = scaled < 0 ? -scaled : scaled;
                 /* Every candidate measured joined; each measure at a candidate's width and a
                  * unit under it, where the join decides the fit. */
@@ -1320,7 +1363,7 @@ static bool joined_selection(void)
                 for (size_t k = si; k <= last; ++k)
                 {
                     const litryn_linebreak_opportunity o_value =
-                        litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, k);
+                        litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, k);
                     const litryn_linebreak_opportunity *o = &o_value;
                     const size_t end =
                         o->separator_length ? o->separator_start : o->logical_boundary;

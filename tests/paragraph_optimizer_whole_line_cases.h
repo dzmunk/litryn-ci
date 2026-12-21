@@ -426,8 +426,9 @@ static bool whole_line_text(hb_font_t *font, const char *name, const char *text,
     litryn_line_compose_view cv;
     CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK &&
           cv.line_count == v.line_count);
-    const size_t paragraph_start = s.bv.paragraphs[0].logical_start;
-    const size_t paragraph_end = paragraph_start + s.bv.paragraphs[0].logical_length;
+    const size_t paragraph_start = litryn_linebreak_paragraph_at(&s.bv, 0).logical_start;
+    const size_t paragraph_end =
+        paragraph_start + litryn_linebreak_paragraph_at(&s.bv, 0).logical_length;
     size_t glyphs = 0;
     size_t hyphenated = 0;
     for (size_t i = 0; i < cv.line_count; ++i)
@@ -944,9 +945,11 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
      * (without desired spacing, which a line's natural width holds beside its glyphs'). */
     size_t shaped = 0;
     for (size_t i = 0; !runs && !(resources & 4) && i < cv.line_count; ++i)
-        CHECK(whole_line_compare(
-            font, &cv, &cv.line_array[i], s.text.utf8, s.bv.paragraphs[0].logical_start,
-            s.bv.paragraphs[0].logical_start + s.bv.paragraphs[0].logical_length, &shaped));
+        CHECK(whole_line_compare(font, &cv, &cv.line_array[i], s.text.utf8,
+                                 litryn_linebreak_paragraph_at(&s.bv, 0).logical_start,
+                                 litryn_linebreak_paragraph_at(&s.bv, 0).logical_start +
+                                     litryn_linebreak_paragraph_at(&s.bv, 0).logical_length,
+                                 &shaped));
     for (size_t i = 0; i < cv.line_count; ++i)
     {
         out->natural[i] = litryn_line_compose_line_at(&cv, i).natural_advance;

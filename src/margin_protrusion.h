@@ -74,10 +74,14 @@ typedef struct litryn_margin_protrusion_request
     void *policy_user;
     /* Optional: the result built on the composition this one's patched, or on one whose lines
      * that one's equal (litryn_line_compose_patch, by origin). Each line the patch kept, at the
-     * same final advance, takes its records from there by reference, moved by the patch's
-     * differences; only its records are read, so its borrowed chain may be gone. Any other previous
-     * is ignored. */
+     * same final advance and aligned edge count, takes its records from there by reference, moved
+     * by the patch's differences; only its records are read, so its borrowed chain may be gone. Any
+     * other previous is ignored. */
     litryn_margin_protrusion_result *previous;
+    /* Lines at the two ends of this result and previous with the exact same
+     * selected plans (including final advances, base direction and alignment).
+     * Applies only inside a matching composition patch. Zero without proof. */
+    size_t kept_front, kept_back;
 } litryn_margin_protrusion_request;
 
 typedef struct litryn_margin_protrusion_opportunity
@@ -103,6 +107,8 @@ typedef struct litryn_margin_protrusion_line
 {
     size_t input_line;
     litryn_layout_unit logical_final_advance, left_protrusion, right_protrusion, optical_advance;
+    size_t first_aligned;
+    unsigned char aligned; /* Nonzero hangs on the start edge or both justified edges. */
     bool has_left, has_right;
     bool left_enabled, right_enabled; /* The policy's answers; false when absent. */
     litryn_margin_protrusion_source left_source, right_source; /* NO_SOURCE when absent. */
@@ -117,8 +123,10 @@ typedef struct litryn_margin_protrusion_work
     size_t glyphs_inspected, mappings_inspected, suppressed_clusters_skipped, left_edges,
         right_edges;
     size_t expansion_adjustments_examined;
-    size_t
-        carried_lines; /* Taken from `previous` by reference, not examined (nor counted above). */
+    /* Lines taken by reference, including those certified by matching plans.
+     * For the others count advance comparisons and the adjustments checked for alignment. */
+    size_t certified_lines, advance_checks, adjustments_checked;
+    size_t carried_lines;
 } litryn_margin_protrusion_work;
 
 typedef enum litryn_margin_protrusion_outcome
@@ -144,6 +152,7 @@ enum
     LITRYN_MARGIN_PROTRUSION_LINES,
     LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES,
     LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS,
+    LITRYN_MARGIN_PROTRUSION_ALIGNED,
     LITRYN_MARGIN_PROTRUSION_KINDS
 };
 
@@ -164,7 +173,7 @@ typedef struct litryn_margin_protrusion_view
 {
     const litryn_margin_protrusion_result *result;
     const litryn_tracking_result *tracking;
-    size_t line_count, opportunity_count, adjustment_count;
+    size_t line_count, opportunity_count, adjustment_count, aligned_count;
     /* The pieces in order: read the records through the litryn_margin_protrusion_*_at accessors,
      * which read the arrays below where they are set. */
     const litryn_margin_protrusion_piece *pieces;
@@ -214,6 +223,7 @@ litryn_margin_protrusion_line_at(const litryn_margin_protrusion_view *v, size_t 
     l.right_cluster = l.has_right ? l.right_cluster + p->clusters : SIZE_MAX;
     l.first_opportunity += p->move[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES];
     l.first_adjustment += p->move[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS];
+    l.first_aligned += p->move[LITRYN_MARGIN_PROTRUSION_ALIGNED];
     return l;
 }
 

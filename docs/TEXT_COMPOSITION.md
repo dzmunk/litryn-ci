@@ -305,6 +305,12 @@ marks a face not first in its list (its extents stay out of the line height), bi
 default region's face (warning 4067); `litryn_font_face_instance` masks both. The host loads
 fallback families before composition (`litryn_font_catalogue_fallback`).
 
+Each shaped paragraph records whether it uses a drop cap or a default regional face.
+While publishing or renumbering paragraphs, shaping links these paragraphs and those
+with styled first lines by their distances in the result. Paint reads only the linked
+paragraphs for first-line and cap colours. Warning 4067 groups adjacent marked runs
+within a paragraph and reads their origins from the current text.
+
 `font-weight` (1–1000) and `font-width` (1%–1000%) pick a declared face exactly, else the first
 variable face whose `wght` and `wdth` cover the request, shaped, measured and drawn at exactly its
 coordinates; Dependencies lists each font file with the instances drawn. Refused: colour and bitmap
@@ -402,14 +408,15 @@ opportunity inside a shaping cluster, or at a cluster start flagged
 hard breaks are safe. Unsafe opportunities are kept, never deleted.
 
 Each paragraph's opportunities are one immutable, reference-counted chunk whose boundaries count
-from the paragraph's logical start (a separator ends at its boundary). The analysis's paragraphs
-are descriptors: the chunk, its count, the paragraph's logical start and the number of its first
-opportunity, the count of those before it. Readers keep analysis-wide opportunity numbers and read
-an opportunity by value with analysis-wide boundaries, through `litryn_linebreak_opportunity_at`
-(a paragraph cursor: the same or the next paragraph in a step, a jump by binary search over the
-descriptors) or, with the descriptor in hand, `litryn_linebreak_paragraph_opportunity`. After a
-shaping patch, `litryn_linebreak_analyze_kept` holds the chunk of each paragraph the patch kept and
-analyzes only the others; the earlier analysis's allocator outlives the chunks it made.
+from the paragraph's logical start (a separator ends at its boundary). The analysis stores those
+chunks in the persistent block sequence. Each block view retains its original paragraph numbering
+and offsets. Its current numbering follows from the paragraph index and the preceding totals of
+logical bytes and opportunities. `litryn_linebreak_read` caches that displacement for the view.
+An opportunity cursor holds a paragraph and uses the sequence's totals to find another.
+After a shaping patch, `litryn_linebreak_analyze_kept` shares unchanged ranges, split wherever
+a word list was missing so its availability is checked again. With a different allocator, the
+analysis copies those descriptors and holds the original chunks. The earlier analysis's allocator
+outlives the chunks it made.
 `litryn_linebreak_equal`, the oracle under verify, compares every opportunity by value.
 
 ### Dictionary line breaking
@@ -433,7 +440,9 @@ safety like any other and never hyphenated; justification stretches spaces only.
 
 **Absent or unavailable.** A run without its list breaks by UAX #14 and is recorded undivided
 (`litryn_linebreak_view.undivided`): the paragraph is never kept from a previous analysis, the
-registry generation keys the layout, and the document warns once per script (4066).
+registry generation keys the layout, and the document warns once per script (4066). Reuse
+walks the previous undivided runs once in order alongside the shaping edit ranges, comparing at
+most one run per retained paragraph plus one comparison per run advanced.
 
 **Packs.** `tools/compile_line_dictionary.py` strictly decodes each list (one NFC word per row, of
 its script or a joiner, none twice) into `dependencies/hyphenation/packs/<stem>.words` (`thai`,
@@ -458,10 +467,16 @@ chunk, numbered from the paragraph (logical offsets from its start, scalars, gra
 candidates from its first), and the discovery's paragraphs are descriptors holding the chunk, the
 key and those bases. A span's language is not stored: it is its first scalar's
 (`litryn_hyphenation_span_language`), so a kept span reads the current itemization's pool. Readers
-use `litryn_hyphenation_span_at` and `litryn_hyphenation_candidate_at` (a paragraph cursor) or the
-paragraph accessors, and find a paragraph's candidates by its descriptor. A paragraph that the
-shaping patch kept and whose key is unchanged is held, its chunk checked against its paragraph's
-lengths, and only the others are discovered.
+use `litryn_hyphenation_span_at` and `litryn_hyphenation_candidate_at` or the paragraph accessors.
+The block sequence shares adjacent matches from the same shaping patch and allocator. The
+provider key includes the word rules and generation of available packs. When all paragraphs
+inherit one key in both analyses, matching that key covers the entire retained range. Otherwise
+discovery reads each key before sharing the matching ranges. Verification computes every key.
+Five block totals place the records in the current text. The sixth counts paragraphs with
+unavailable spans, so the same index locates those paragraphs in their new order. Layout
+visits their spans for warnings 4041 and 4042, grouping adjacent spans with the same reason
+within one paragraph. It resolves the language, pack state and location against the current
+document, including for a reused chunk.
 
 ### Liang patterns
 
@@ -1087,7 +1102,12 @@ through `atob` after alphabet, padding and size checks; retirement frees the rea
 `litrynPreview.storage()` reports bounded counts only. SVG draw diagnostics use the version-3
 `data-draw` tuple of `text_svg.h`, page-relative so unchanged pages keep their bytes. The flow's
 cluster directory (about one bucket per four clusters, at least 256; `boundary_index_visits`) answers
-as the binary search does.
+as the binary search does. Without the directory, a boundary search finds the
+shaping piece by the first paragraph's logical start, then takes the lower bound within
+its clusters. Empty pieces and gaps still yield the following cluster. When composing
+only some paragraphs, flow reserves room for run and cluster measures at creation and
+computes both on first use of a paragraph. Whole-story measurement uses the same
+calculation across all paragraphs.
 
 ## Oracles
 

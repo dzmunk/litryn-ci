@@ -318,6 +318,40 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         assert.equal(unknown.source, state.source);
         assert.equal(unknown.sourceDelta, undefined);
     }
+    // A page can keep typing without ever requesting base64. A render of
+    // the same revision shares those exact pieces and later reads join once.
+    {
+        const { withSource, snapshotRange } = await import('../apps/editor/src/source_delta.ts');
+        const deltas = createSourceDeltas();
+        const raw = Buffer.alloc(1 << 20, 0x61);
+        const first = withSource(deltas.reply(reply('1', 1, raw)), null);
+        const at = raw.length / 2;
+        const next = Buffer.concat([raw.subarray(0, at), Buffer.of(0xff), raw.subarray(at)]);
+        const second = reply('1', 2, next);
+        const typed = withSource(deltas.reply(second, first.held.name), first.held);
+        const render = withSource(deltas.reply(second, typed.held.name), typed.held);
+        assert.equal(typed.held.bytes.count, 3);
+        assert.equal(typed.held.bytes, render.held.bytes);
+        assert.deepEqual([...snapshotRange(typed.snapshot, at - 1, 3)], [97, 255, 97]);
+        snapshotRange(typed.snapshot, at, 1)[0] = 0;
+        assert.equal(snapshotRange(render.snapshot, at, 1)[0], 255);
+        assert.equal(snapshotRange({ ...snapshot }, 0, 1)[0], 88);
+        assert.equal(typed.held.bytes.slice(0, 1).buffer, first.held.bytes.whole().buffer);
+        assert.equal(
+            typed.held.bytes.slice(at + 1, at + 2).buffer,
+            first.held.bytes.whole().buffer,
+        );
+        const later = withSource(deltas.reply(reply('1', 3, raw), render.held.name), render.held);
+        assert.equal(render.held.bytes.count, 3);
+        assert.equal(render.snapshot.source, second.source);
+        assert.equal(typed.held.bytes.count, 1);
+        assert.equal(JSON.parse(JSON.stringify(typed.snapshot)).source, second.source);
+        assert.equal(later.snapshot.source, first.snapshot.source);
+        const bad = deltas.reply(second, first.held.name);
+        bad.sourceDelta.length++;
+        assert.throws(() => withSource(bad, first.held), /length mismatch/);
+        assert.throws(() => parseSnapshot({ ...snapshot, source: null }), /snapshot text/);
+    }
     // A delta against a base the page does not hold refuses rather than guessing.
     const forged = createTransport(
         { stageTiming: {} },

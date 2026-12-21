@@ -58,7 +58,6 @@ struct litryn_text_display_signer
 {
     litryn_allocator allocator;
     const litryn_text_display_request *q;
-    const size_t *first_lines;
     bool framed;
     litryn_publishing_flow_view flow;
     litryn_publishing_view model;

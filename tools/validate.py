@@ -809,6 +809,12 @@ DISPLAY_CONSUMERS = {
     "text_display_pages.c",
     "text_display_signature.c",
     "text_layout.c",
+    "text_layout_diagnostics.c",
+    "text_layout_faces.c",
+    "text_layout_features.c",
+    "text_layout_notes.c",
+    "text_layout_display.c",
+    "text_layout_flow.c",
     "text_frame_setup.c",
     "text_paragraph_setup.c",
     "text_layout_internal.h",
@@ -837,6 +843,7 @@ DISPLAY_CONSUMERS = {
     "inspection_capture.c",
     "inspection_capture.h",
     "native_presentation.c",
+    "native_figures.c",
     "native_relocation.c",
     "native_layout_inputs.c",
     "native_layout_inputs.h",
@@ -863,6 +870,7 @@ DISPLAY_CONSUMERS = {
     "native_publication_internal.h",
     "native_publication_keys.c",
     "native_publication_flow.c",
+    "native_publication_marks.c",
     "native_publication_output.c",
     "native_policy.c",
     "native_policy.h",
@@ -1050,6 +1058,7 @@ def module_check() -> None:
         "src/source_projection.c",
         "src/source_history.c",
         "app/editor_session.c",
+        "app/editor_session_source.c",
         "app/editor_session_publishing.c",
         "app/editor_session_objects.c",
         "app/editor_session_styles.c",
@@ -1288,6 +1297,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1299,15 +1310,19 @@ def module_check() -> None:
             "hyphenation_liang.c",
             "hyphenation_liang.h",
             "hyphenation.c",
+            "hyphenation_records.c",
             "text_itemize.c",
             "text_source_index.c",
             "typesetting.c",
             "typesetting_harfbuzz.c",
             "linebreak.c",
+            "linebreak_records.c",
             "lineflow.c",
             "line_reconstruct.c",
             "line_discretionary.c",
             "typesetting_shape.c",
+            "typesetting_runs.c",
+            "typesetting_segments.c",
             "justification.c",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1424,6 +1439,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1435,11 +1452,13 @@ def module_check() -> None:
             "hyphenation_liang.c",
             "hyphenation_liang.h",
             "hyphenation.c",
+            "hyphenation_records.c",
             "hyphenation.h",
             "typesetting.c",
             "typesetting_harfbuzz.c",
             "typesetting_harfbuzz.h",
             "linebreak.c",
+            "linebreak_records.c",
             "linebreak.h",
             "lineflow.c",
             "lineflow.h",
@@ -1448,6 +1467,8 @@ def module_check() -> None:
             "line_discretionary.c",
             "line_discretionary.h",
             "typesetting_shape.c",
+            "typesetting_runs.c",
+            "typesetting_segments.c",
             "typesetting_shape.h",
             "justification.c",
             "justification.h",
@@ -1548,7 +1569,13 @@ def module_check() -> None:
     line_dictionary = ROOT / "src/line_dictionary.h"
     if dependencies(linebreak) != {typesetting, line_dictionary}:
         raise SystemExit("linebreak interface must depend only on typesetting and word lists")
-    if dependencies(ROOT / "src/linebreak.c") != {linebreak, ROOT / "include/litryn/vector.h"}:
+    if dependencies(ROOT / "src/linebreak_records.c") != {linebreak, ROOT / "src/blocks.h"}:
+        raise SystemExit("linebreak records acquired unrelated authority")
+    if dependencies(ROOT / "src/linebreak.c") != {
+        linebreak,
+        ROOT / "src/blocks.h",
+        ROOT / "include/litryn/vector.h",
+    }:
         raise SystemExit("linebreak implementation acquired unrelated authority")
     # A word list reads its pack and segments a run: core types only, no text model.
     if dependencies(line_dictionary) != {
@@ -1583,6 +1610,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1594,8 +1623,10 @@ def module_check() -> None:
             "hyphenation_liang.c",
             "hyphenation_liang.h",
             "hyphenation.c",
+            "hyphenation_records.c",
             "hyphenation.h",
             "linebreak.c",
+            "linebreak_records.c",
             "lineflow.c",
             "lineflow.h",
             "line_reconstruct.c",
@@ -1684,6 +1715,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1752,6 +1785,10 @@ def module_check() -> None:
         shape,
     }:
         raise SystemExit("reconstruction acquired unrelated authority")
+    if dependencies(ROOT / "src/typesetting_segments.c") != {shape}:
+        raise SystemExit("shaping segments acquired unrelated authority")
+    if dependencies(ROOT / "src/typesetting_runs.c") != {shape}:
+        raise SystemExit("retained runs acquired unrelated authority")
     if dependencies(shape) != {typesetting, ROOT / "include/litryn/vector.h"} or dependencies(
         ROOT / "src/typesetting_shape.c"
     ) != {shape}:
@@ -1777,6 +1814,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1818,6 +1857,8 @@ def module_check() -> None:
         if shape in transitive and path.name not in {
             "typesetting.c",
             "typesetting_shape.c",
+            "typesetting_runs.c",
+            "typesetting_segments.c",
             "line_reconstruct.c",
             "line_discretionary.c",
         }:
@@ -1848,6 +1889,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -1934,6 +1977,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -2018,6 +2063,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -2060,6 +2107,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion.h",
@@ -2089,8 +2138,15 @@ def module_check() -> None:
         ("margin_protrusion.h", {"tracking.h"}),
         (
             "margin_protrusion.c",
-            {"margin_protrusion.h", "fragment_measure.h", "integer_ratio.h", "litryn/vector.h"},
+            {
+                "margin_protrusion.h",
+                "fragment_measure.h",
+                "integer_ratio.h",
+                "margin_protrusion_internal.h",
+            },
         ),
+        ("margin_protrusion_records.c", {"margin_protrusion_internal.h"}),
+        ("margin_protrusion_internal.h", {"margin_protrusion.h", "litryn/vector.h"}),
     ):
         includes = set(
             re.findall(r'^\s*#include\s*[<"]([^">]+)[">]', (ROOT / "src" / name).read_text(), re.M)
@@ -2111,6 +2167,8 @@ def module_check() -> None:
             "tracking.c",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
@@ -2191,6 +2249,8 @@ def module_check() -> None:
             "glyph_geometry.c",
             "glyph_geometry.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "pagination.c",
             "pagination.h",
             "block_layout.c",
@@ -2218,6 +2278,8 @@ def module_check() -> None:
             "tracking.h",
             "tracking_internal.h",
             "margin_protrusion.c",
+            "margin_protrusion_internal.h",
+            "margin_protrusion_records.c",
             "margin_protrusion.h",
             "font_expansion.c",
             "font_expansion_internal.c",
@@ -2250,6 +2312,7 @@ def module_check() -> None:
     hyphenation = ROOT / "src/hyphenation.h"
     if dependencies(hyphenation) != {linebreak} or dependencies(ROOT / "src/hyphenation.c") != {
         hyphenation,
+        ROOT / "src/blocks.h",
         ROOT / "include/litryn/vector.h",
     }:
         raise SystemExit("hyphenation acquired unrelated authority")
@@ -2265,6 +2328,12 @@ def module_check() -> None:
             "composition_policy.c",
             "composition_policy.h",
             "text_layout.c",
+            "text_layout_diagnostics.c",
+            "text_layout_faces.c",
+            "text_layout_features.c",
+            "text_layout_notes.c",
+            "text_layout_display.c",
+            "text_layout_flow.c",
             "text_frame_setup.c",
             "text_paragraph_setup.c",
             "text_layout_internal.h",
@@ -2275,6 +2344,7 @@ def module_check() -> None:
             "hyphenation_liang.c",
             "hyphenation_liang.h",
             "hyphenation.c",
+            "hyphenation_records.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
             "paragraph_optimizer_fast.c",
@@ -2295,7 +2365,8 @@ def module_check() -> None:
             raise SystemExit(f"lower/sibling layer depends on automatic hyphenation: {path}")
     # Explicit whitelist also excludes host filesystem/network and unrecognized backends.
     for name, allowed in (
-        ("hyphenation.c", {"hyphenation.h", "litryn/vector.h", "string.h"}),
+        ("hyphenation.c", {"blocks.h", "hyphenation.h", "litryn/vector.h", "string.h"}),
+        ("hyphenation_records.c", {"blocks.h", "hyphenation.h"}),
         ("hyphenation.h", {"linebreak.h"}),
     ):
         includes = set(
@@ -2317,6 +2388,10 @@ def module_check() -> None:
         if liang in dependencies(path) and path.name not in {
             "hyphenation_liang.c",
             "text_layout.c",
+            "text_layout_diagnostics.c",
+            "text_layout_faces.c",
+            "text_layout_features.c",
+            "text_layout_notes.c",
             "native_policy.c",
         }:
             raise SystemExit(f"bundled provider leaked into another layer: {path}")
@@ -2800,8 +2875,14 @@ def module_check() -> None:
             "stage_work.h",
         },
         "text_layout_internal.h": {"text_layout.h", "composition_policy.h", "driver_rows.h"},
+        "text_layout_display.c": {"text_layout_internal.h"},
+        "text_layout_flow.c": {"text_layout_internal.h"},
         "text_frame_setup.c": {"text_layout_internal.h"},
         "text_paragraph_setup.c": {"text_layout_internal.h"},
+        "text_layout_diagnostics.c": {"text_layout_internal.h", "hyphenation_liang.h"},
+        "text_layout_faces.c": {"text_layout_internal.h"},
+        "text_layout_features.c": {"text_layout_internal.h"},
+        "text_layout_notes.c": {"text_layout_internal.h"},
         "text_layout.c": {
             "text_layout_internal.h",
             "text_layout.h",
@@ -2914,11 +2995,13 @@ def module_check() -> None:
             "litryn/vector.h",
         },
         "margin_protrusion.h": {"tracking.h"},
+        "margin_protrusion_internal.h": {"margin_protrusion.h", "litryn/vector.h"},
+        "margin_protrusion_records.c": {"margin_protrusion_internal.h"},
         "margin_protrusion.c": {
             "margin_protrusion.h",
             "fragment_measure.h",
             "integer_ratio.h",
-            "litryn/vector.h",
+            "margin_protrusion_internal.h",
         },
         "font_expansion.h": {"justification.h"},
         "font_expansion.c": {
@@ -2948,7 +3031,7 @@ def module_check() -> None:
             # A line's tabs, folded once into its width (LANGUAGE §4).
             "tab_stop.h",
         },
-        "justification_internal.h": {"justification.h"},
+        "justification_internal.h": {"justification.h", "litryn/vector.h"},
         "justification_internal.c": {
             "justification_internal.h",
             "integer_ratio.h",
@@ -2957,6 +3040,7 @@ def module_check() -> None:
         },
         "line_discretionary_internal.h": {"line_discretionary.h"},
         "paragraph_optimizer.h": {
+            "composition_diagnostics.h",
             "shaped_fragment.h",
             "hyphenation.h",
             "record_ids.h",
@@ -2992,7 +3076,10 @@ def module_check() -> None:
             "paragraph_score.h",
             "integer_ratio.h",
         },
+        "paragraph_plan_stage.c": {"paragraph_plan_stage.h"},
+        "paragraph_plan_stage.h": {"chunk_driver.h"},
         "paragraph_reuse.c": {
+            "paragraph_plan_stage.h",
             "paragraph_optimizer_internal.h",
             "paragraph_key.h",
             "hash_slot.h",
@@ -3052,6 +3139,8 @@ def module_check() -> None:
         "paragraph_balance.c",
         "paragraph_replay.c",
         "paragraph_plan_output.c",
+        "paragraph_plan_stage.c",
+        "paragraph_plan_stage.h",
         "paragraph_regions.c",
         "paragraph_bands.c",
         "paragraph_notes.c",

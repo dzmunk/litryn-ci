@@ -115,9 +115,11 @@ static bool chunk_reaches(litryn_text_chunk *c, litryn_text_chunk_reach *out)
 {
     for (size_t k = 0; k < c->supplier_count; ++k)
     {
-        out[k] =
-            (litryn_text_chunk_reach){INT64_MAX, INT64_MAX, INT64_MIN, false, false, INT64_MIN};
+        out[k] = (litryn_text_chunk_reach){INT64_MAX, INT64_MAX,  INT64_MIN, false,
+                                           false,     UINT32_MAX, INT64_MIN};
     }
+    size_t previous = 0;
+    c->ordered_suppliers = true;
     for (size_t i = 0; i < c->mapping_count; ++i)
     {
         const litryn_text_mapping_record record = litryn_text_chunk_mapping(c, i);
@@ -145,6 +147,18 @@ static bool chunk_reaches(litryn_text_chunk *c, litryn_text_chunk_reach *out)
         if (m->origin_length)
         {
             r->written_end = end > r->written_end ? end : r->written_end;
+        }
+        if (m->logical_length)
+        {
+            if (previous > m->supplier || m->logical_start >= UINT32_MAX)
+            {
+                c->ordered_suppliers = false;
+            }
+            else if (r->first_logical == UINT32_MAX)
+            {
+                r->first_logical = (litryn_u32)m->logical_start;
+            }
+            previous = m->supplier;
         }
         r->mapped = true;
     }

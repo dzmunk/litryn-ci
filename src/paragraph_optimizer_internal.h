@@ -22,7 +22,8 @@ struct litryn_paragraph_optimizer_result
     litryn_allocator allocator;
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
-    litryn_vector paragraphs, lines, plan, fast_lines, expansion_lines, expansion_ranges;
+    litryn_vector paragraphs, lines, expansion_lines, expansion_ranges;
+    litryn_paragraph_totals totals;
     litryn_line_compose_result *composition;
     litryn_justification_result *justification;
     litryn_font_expansion_result *expansion;
@@ -199,6 +200,8 @@ typedef struct litryn_optimizer_builder
     /* The paragraph's automatic hyphenation candidates, [hyphen_base, + hyphen_count), and
      * whether its candidate lines are collected yet: a kept paragraph's are only when needed
      * (litryn_optimizer_candidates). */
+    litryn_linebreak_reader break_reader;
+    litryn_linebreak_paragraph break_range;
     size_t hyphen_base, hyphen_count;
     /* A kept paragraph's candidate count, admitted when its plan is taken: reported alike with
      * or without verify, which collects them anyway. */
@@ -375,8 +378,15 @@ typedef struct litryn_optimizer_builder
 static inline litryn_linebreak_opportunity
 litryn_optimizer_opportunity(const litryn_optimizer_builder *b, const litryn_optimizer_candidate *c)
 {
-    size_t at = c->line.paragraph;
-    return litryn_linebreak_opportunity_at(&b->breaks, &at, c->line.source_index);
+    const size_t i = c->line.source_index;
+    const litryn_linebreak_paragraph *p = &b->break_range;
+    if (p->input_paragraph == c->line.paragraph && i >= p->first_opportunity &&
+        i - p->first_opportunity < p->opportunity_count)
+    {
+        return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
+    }
+    litryn_linebreak_paragraph at = {0};
+    return litryn_linebreak_opportunity_at(&b->breaks, &at, i);
 }
 
 typedef struct litryn_optimizer_evaluated
@@ -664,6 +674,10 @@ typedef struct litryn_optimizer_plan_line
     litryn_paragraph_expansion_line expansion;
     litryn_paragraph_tracking_line tracking;
 } litryn_optimizer_plan_line;
+
+litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *,
+                                                const litryn_paragraph_optimizer_paragraph *);
+void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *, size_t keep);
 
 litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *, size_t lines,
                                               size_t paragraphs);

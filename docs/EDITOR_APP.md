@@ -71,11 +71,17 @@ by binary search over runs, each a stretch of one byte width and one UTF-16 widt
 Chinese is one run, a position inside it arithmetic), each holding its first boundary's text byte.
 An edit's projection is derived from the last one (`litryn_source_projection_derive`): the bytes
 from the boundary before the change that follows a one-byte scalar to the next such after it are
-scanned again, the text before and after copied, the runs after it moved once a run starts where it
-did, and the atoms after it moved; its patch compares the texts from that span outward. The whole
-paragraph control and publication reuse off build it whole, and verify builds it whole too and
-compares. Open: the text is copied whole each edit, as the session's bytes are, and every run and
-atom after the edit is moved, a record each (plain ASCII text is one run). Staging may stream a batch into temporary bytes but never creates another
+scanned again. Runs after it move once a run starts where it did, as do the atoms after it.
+The patch compares the texts from that span outward. The whole paragraph control and publication
+reuse off build it whole. Verify also builds an independently owned copy and compares both results.
+
+When no CR or atom needs conversion, the text reads the immutable session snapshot after any BOM.
+The projection is destroyed before those bytes are released. Otherwise it owns normalized text
+and copies the preserved prefix and suffix. Both forms charge the same logical text against the
+storage limit. Derivation updates the CR count over the rescanned span, checking old bytes only
+when the old snapshot had a CR. Open work includes copying the session's bytes on each edit,
+copying normalized text and moving each run and atom after the edit (plain ASCII is one run).
+Staging may stream a batch into temporary bytes but never creates another
 committed Source. The receipt carries one scalar-safe changed interval (`patch_from`, `patch_to`,
 `patch_inserted`, `patch_visits`), computed before commit within the reserved projection and applied
 to the CodeMirror view; full snapshots serve document changes and resynchronization.
@@ -1131,6 +1137,13 @@ a constant-size summary, overlays stage only touched pages, performance marks ke
 (`tests/editor_repeat_browser.mjs` with `LITRYN_REPEAT_PARAGRAPHS`,
 `editor_prose_capacity_browser.mjs`). The line breaker does no emergency character wrapping; the
 browser never inserts newlines, clips or shrinks native text.
+
+The repeated-key journey holds Enter from the blank starter through at least
+50 pages and deletes back to the original source. At 32 ms per key it checks
+the last page before reversing. At 16 ms it switches straight to Backspace
+and holds it past the start. Both passes check the visible caret, Undo to
+the full source and Redo to the blank page. A final key checks continued editing
+(`tests/editor_repeated_keys_browser.mjs`).
 
 A document opens at Fit Page: the first pages shown of each document opened take the scale that
 shows the widest page whole, unless a zoom was chosen first. Zoom, Fit width and scroll survive

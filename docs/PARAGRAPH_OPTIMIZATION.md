@@ -17,6 +17,13 @@ neither policy there is no expansion/tracking child or corresponding search inde
 its lifetime. Source/CST may already have been destroyed. Destroying the optimizer
 also destroys its children; their ordinary getters remain the downstream API.
 
+Replay reads the selected break and origin from each optimizer line in place. A plan
+specifies the spacing of its records and the offset of the origin when present.
+Standalone plans can supply contiguous breaks alone. Fitting verification reads the
+selection flag on the same line. Restored lines clear it because their selection
+belongs to an earlier search. A forced trial still saves its required breaks before
+rewinding the trial lines.
+
 An optional immutable `line_measures` prefix supplies positive measures by physical
 line ordinal across the complete result, including forced/display-only continuation
 lines. Beyond that prefix the default measure applies. Zero count preserves uniform
@@ -1813,6 +1820,12 @@ path oracle.
 See [TEXT_COMPOSITION](TEXT_COMPOSITION.md#reuse) for the reuse bounds and controls.
 
 ## Tolerance passes
+
+The optimizer totals overflow, automatic hyphens and paragraphs beyond tolerance as it outputs
+each paragraph, including one restored from its plan. A group retry removes that suffix's
+contributions, including overflow carries. Only the final total can exceed the reporting range.
+The first paragraphs beyond tolerance are indexed up to the diagnostic limit. Layout uses the
+first offending line in each to find its current origin for warning 4040.
 
 A paragraph is never refused for the work its search takes. Feasibility is a tolerance taken
 from settings the document already has (`litryn_paragraph_tolerance`, scored by

@@ -213,11 +213,14 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
                                                   const litryn_semantic_placements *placed,
                                                   litryn_vector *key);
 
-/* native_publication_flow.c */
-/* The layout of a sizing pass, before it is released (litryn_text_layout_fn). */
+/* native_publication_marks.c */
+unsigned litryn_native_frame_occurrence(const litryn_publishing_view *, size_t frame,
+                                        size_t sequence);
+/* The layout of a sizing pass, before it is released. */
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const litryn_text_layout_frames *inputs);
+/* native_publication_flow.c */
 /* Whether the story's placed lines leave its flows' counts exact. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout);
 

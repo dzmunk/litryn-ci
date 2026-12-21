@@ -943,7 +943,7 @@ static bool tracking_allocation_free(void)
     {
         size_t index = i % s.bv.opportunity_count;
         const litryn_linebreak_opportunity o_value =
-            litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, index);
+            litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, index);
         const litryn_linebreak_opportunity *o = &o_value;
         litryn_optimizer_candidate c = {.line = {.source = LITRYN_LINE_PLAN_BASE_OPPORTUNITY,
                                                  .source_index = index,
@@ -1231,9 +1231,11 @@ static bool tracking_prefix_queries(litryn_font_expansion_policy_fn expansion, v
     litryn_optimizer_candidate safe = {
         .line = {.source_index = oi,
                  .visible_end =
-                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
+                     litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, oi)
+                         .logical_boundary,
                  .consumed_boundary =
-                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
+                     litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, oi)
+                         .logical_boundary,
                  .end = LITRYN_LINEFLOW_PARAGRAPH_END},
         .terminal = true};
     if (expansion)

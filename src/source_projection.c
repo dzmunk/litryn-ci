@@ -64,7 +64,8 @@ struct litryn_source_projection
 {
     litryn_allocator allocator;
     litryn_source_projection_info info;
-    unsigned char *text;
+    unsigned char *owned; /* NULL when info.text reads the snapshot. */
+    size_t carriage_returns;
     boundary_run *map;
     size_t runs;
     atom_record *atoms; /* info.atoms records; NULL with none. */
@@ -84,7 +85,7 @@ typedef struct runs_state
 typedef struct scan
 {
     runs_state r;
-    size_t at, units, written, atoms, count, reads, direct;
+    size_t at, units, written, atoms, count, reads, direct, carriage_returns;
     size_t eol_at;
     litryn_source_eol first;
 } scan;
@@ -123,7 +124,8 @@ static bool extends(const open_run *o, size_t byte, size_t utf16)
     }
     const size_t last_byte = o->byte + (o->count - 1) * o->bytes;
     const size_t last_unit = o->utf16 + (o->count - 1) * o->units;
-    const size_t bytes = byte - last_byte, units = utf16 - last_unit;
+    const size_t bytes = byte - last_byte;
+    const size_t units = utf16 - last_unit;
     return o->count == 1 ? bytes >= 1 && bytes <= RUN_BYTES_MAX && units >= 1 && units <= 2
                          : bytes == o->bytes && units == o->units;
 }
@@ -163,7 +165,8 @@ static void steps(runs_state *r, size_t byte, size_t utf16, size_t n, size_t byt
             done += take;
             continue;
         }
-        const size_t at = byte + (done + 1) * bytes, unit = utf16 + (done + 1) * units;
+        const size_t at = byte + (done + 1) * bytes;
+        const size_t unit = utf16 + (done + 1) * units;
         boundary(r, at, unit, extends(o, at, unit) ? 0 : text(context, at));
         ++done;
     }
@@ -254,9 +257,9 @@ static void scan_span(const unsigned char *bytes, size_t length, scan *s)
             {
                 s->eol_at = (size_t)(line - bytes);
             }
-            if (out)
+            if (out && out->owned)
             {
-                memcpy(out->text + s->written, bytes + at, end - at);
+                memcpy(out->owned + s->written, bytes + at, end - at);
             }
             plain_boundaries(&s->r, at, s->units, s->written, end - at - 1);
             s->count += end - at - 1;
@@ -268,6 +271,7 @@ static void scan_span(const unsigned char *bytes, size_t length, scan *s)
         }
         if (bytes[at] == '\r')
         {
+            ++s->carriage_returns;
             litryn_source_eol eol = LITRYN_SOURCE_EOL_CR;
             ++at;
             if (at < length && bytes[at] == '\n')
@@ -283,7 +287,7 @@ static void scan_span(const unsigned char *bytes, size_t length, scan *s)
             }
             if (out)
             {
-                out->text[s->written] = '\n';
+                out->owned[s->written] = '\n';
             }
             ++s->written;
             ++s->units;
@@ -293,9 +297,9 @@ static void scan_span(const unsigned char *bytes, size_t length, scan *s)
         if (bytes[at] && scalar_at(bytes, length, at, &next, &s->reads))
         {
             s->units += next - at == 4 ? 2u : 1u;
-            if (out)
+            if (out && out->owned)
             {
-                memcpy(out->text + s->written, bytes + start, next - start);
+                memcpy(out->owned + s->written, bytes + start, next - start);
             }
             s->written += next - start;
             at = next;
@@ -311,7 +315,7 @@ static void scan_span(const unsigned char *bytes, size_t length, scan *s)
         if (out)
         {
             out->atoms[s->atoms] = ((atom_record)at << ATOM_LENGTH_BITS) | (atom_record)(end - at);
-            memcpy(out->text + s->written, replacement, sizeof(replacement));
+            memcpy(out->owned + s->written, replacement, sizeof(replacement));
         }
         ++s->atoms;
         s->written += sizeof(replacement);
@@ -350,6 +354,7 @@ static size_t storage_of(size_t text, size_t runs, size_t atoms)
  * it written. */
 static litryn_result projection_allocate(litryn_allocator allocator,
                                          const litryn_source_projection_info *info, size_t runs,
+                                         size_t carriage_returns, const void *snapshot,
                                          litryn_source_projection **out)
 {
     void *memory = NULL;
@@ -362,9 +367,22 @@ static litryn_result projection_allocate(litryn_allocator allocator,
     litryn_source_projection *p = memory;
     *p = (litryn_source_projection){
         .allocator = allocator, .info = *info, .runs = runs, .eol_at = SIZE_MAX};
-    memory = NULL;
-    r = litryn_allocate(allocator, info->text_bytes + 1, 1, &memory);
-    p->text = memory;
+    p->carriage_returns = carriage_returns;
+    if (snapshot && !info->atoms && !carriage_returns)
+    {
+        p->info.text = (const unsigned char *)snapshot + (info->bom ? 3 : 0);
+    }
+    else
+    {
+        memory = NULL;
+        r = litryn_allocate(allocator, info->text_bytes + 1, 1, &memory);
+        if (r == LITRYN_OK)
+        {
+            p->owned = memory;
+            p->owned[info->text_bytes] = 0;
+            p->info.text = p->owned;
+        }
+    }
     if (r == LITRYN_OK)
     {
         memory = NULL;
@@ -384,26 +402,43 @@ static litryn_result projection_allocate(litryn_allocator allocator,
         litryn_source_projection_destroy(p);
         return r;
     }
-    p->text[info->text_bytes] = 0;
-    p->info.text = p->text;
     *out = p;
     return LITRYN_OK;
 }
 
+bool litryn_source_projection_fits(size_t length)
+{
+    /* The text is at most three bytes per source byte (an atom's U+FFFD for one byte). */
+    return length <= (SIZE_MAX - sizeof(litryn_source_projection)) / 4 &&
+           (uint64_t)length < ATOM_SOURCE_MAX;
+}
+
+static litryn_result check_input(const unsigned char *bytes, size_t length, size_t storage_limit,
+                                 litryn_projection_lifetime lifetime)
+{
+    if (!litryn_source_projection_fits(length) || length > storage_limit)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    if (lifetime == LITRYN_PROJECTION_COPY ||
+        (lifetime == LITRYN_PROJECTION_SNAPSHOT && bytes && !bytes[length]))
+    {
+        return LITRYN_OK;
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
 litryn_result litryn_source_projection_create(litryn_allocator allocator, const void *bytes,
                                               size_t length, litryn_u64 revision,
-                                              size_t storage_limit, litryn_source_projection **out)
+                                              size_t storage_limit,
+                                              litryn_projection_lifetime lifetime,
+                                              litryn_source_projection **out)
 {
     if (!out || !litryn_allocator_is_valid(allocator) || (!bytes && length) || !revision)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    /* The text is at most three bytes per source byte (an atom's U+FFFD for one byte). */
-    if (length > (SIZE_MAX - sizeof(litryn_source_projection)) / 4 || length > storage_limit ||
-        (uint64_t)length >= ATOM_SOURCE_MAX)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
+    TRY_PROJECTION(check_input(bytes, length, storage_limit, lifetime));
     const scan counted = project(bytes, length, NULL);
     const size_t storage = storage_of(counted.written, counted.r.runs, counted.atoms);
     if (storage == SIZE_MAX)
@@ -427,7 +462,8 @@ litryn_result litryn_source_projection_create(litryn_allocator allocator, const 
         .bom = bom,
         .first_eol = counted.eol_at == SIZE_MAX ? LITRYN_SOURCE_EOL_LF : counted.first};
     litryn_source_projection *p = NULL;
-    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, &p));
+    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, counted.carriage_returns,
+                                       lifetime == LITRYN_PROJECTION_SNAPSHOT ? bytes : NULL, &p));
     const scan written = project(bytes, length, p);
     p->eol_at = written.eol_at;
     *out = p;
@@ -450,9 +486,9 @@ void litryn_source_projection_destroy(litryn_source_projection *p)
         litryn_deallocate(p->allocator, p->map, p->runs * sizeof(boundary_run),
                           _Alignof(boundary_run));
     }
-    if (p->text)
+    if (p->owned)
     {
-        litryn_deallocate(p->allocator, p->text, p->info.text_bytes + 1, 1);
+        litryn_deallocate(p->allocator, p->owned, p->info.text_bytes + 1, 1);
     }
     litryn_deallocate(p->allocator, p, sizeof(*p), _Alignof(litryn_source_projection));
 }
@@ -554,7 +590,8 @@ litryn_result litryn_source_projection_atoms(const litryn_source_projection *p, 
     }
     /* The last run starting at or before the first atom's byte, then forward from it. */
     const size_t byte = atom_byte(p->atoms[first]);
-    size_t lo = 0, hi = p->runs;
+    size_t lo = 0;
+    size_t hi = p->runs;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -681,7 +718,7 @@ static size_t units_of(const unsigned char *text, size_t length)
 static bool atoms_equal(const unsigned char *x_bytes, atom_record x, const unsigned char *y_bytes,
                         atom_record y)
 {
-    return atom_length(x) == atom_length(y) &&
+    return x_bytes && y_bytes && atom_length(x) == atom_length(y) &&
            !memcmp(x_bytes + atom_byte(x), y_bytes + atom_byte(y), atom_length(x));
 }
 
@@ -730,8 +767,8 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    const unsigned char *left = before->text;
-    const unsigned char *right = after->text;
+    const unsigned char *left = before->info.text;
+    const unsigned char *right = after->info.text;
     size_t prefix = 0;
     size_t visits = 0;
     /* Eight bytes at a time while they are equal; the visits count each byte compared. */
@@ -758,9 +795,12 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
     visits += prefix;
     /* Atoms show alike: the exterior ends at the first atom, or genuine U+FFFD, whose bytes
      * differ, compared in order from each end, each atom's unit read from its map. */
-    const atom_record *x = before->atoms, *y = after->atoms;
-    const size_t nx = before->info.atoms, ny = after->info.atoms;
-    size_t rx = 0, ry = 0;
+    const atom_record *x = before->atoms;
+    const atom_record *y = after->atoms;
+    const size_t nx = before->info.atoms;
+    const size_t ny = after->info.atoms;
+    size_t rx = 0;
+    size_t ry = 0;
     for (size_t i = 0; i < nx || i < ny; ++i)
     {
         const size_t ux = i < nx ? unit_at(before, atom_byte(x[i]), &rx) : SIZE_MAX;
@@ -836,7 +876,8 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
 /* The last run starting at or before `byte`. */
 static size_t run_of(const litryn_source_projection *p, size_t byte)
 {
-    size_t lo = 0, hi = p->runs;
+    size_t lo = 0;
+    size_t hi = p->runs;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -855,7 +896,8 @@ static size_t run_of(const litryn_source_projection *p, size_t byte)
 /* The first atom starting at or after `byte`. */
 static size_t atom_from(const litryn_source_projection *p, size_t byte)
 {
-    size_t lo = 0, hi = p->info.atoms;
+    size_t lo = 0;
+    size_t hi = p->info.atoms;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -966,7 +1008,8 @@ static void derivation_make(const litryn_source_projection *before, const unsign
     d->start = start;
     d->new_end = k < length ? k + 1 : length;
     d->old_end = to + (d->new_end - end);
-    size_t first = 0, first_step = 0;
+    size_t first = 0;
+    size_t first_step = 0;
     if (start)
     {
         first = run_of(before, start);
@@ -1015,7 +1058,10 @@ static scan derive_pass(const derivation *d, litryn_source_projection *out)
         {
             memcpy(out->map, b->map, (d->prefix_runs - 1) * sizeof(boundary_run));
         }
-        memcpy(out->text, b->text, d->text_start);
+        if (out->owned)
+        {
+            memcpy(out->owned, b->info.text, d->text_start);
+        }
         if (d->prefix_atoms)
         {
             memcpy(out->atoms, b->atoms, d->prefix_atoms * sizeof(atom_record));
@@ -1067,9 +1113,9 @@ static scan derive_pass(const derivation *d, litryn_source_projection *out)
             ((atom_record)(atom_byte(a) - d->old_end + d->new_end) << ATOM_LENGTH_BITS) |
             (atom_record)atom_length(a);
     }
-    if (out)
+    if (out && out->owned)
     {
-        memcpy(out->text + s.written, b->text + d->old_text_end,
+        memcpy(out->owned + s.written, b->info.text + d->old_text_end,
                b->info.text_bytes - d->old_text_end);
     }
     return s;
@@ -1082,9 +1128,12 @@ static void derived_patch(const derivation *d, const litryn_source_projection *a
                           litryn_source_projection_patch *out)
 {
     const litryn_source_projection *before = d->before;
-    const size_t a = before->info.text_bytes, b = after->info.text_bytes;
-    const unsigned char *left = before->text, *right = after->text;
-    size_t prefix = d->text_start, visits = 0;
+    const size_t a = before->info.text_bytes;
+    const size_t b = after->info.text_bytes;
+    const unsigned char *left = before->info.text;
+    const unsigned char *right = after->info.text;
+    size_t prefix = d->text_start;
+    size_t visits = 0;
     while (prefix + 8 <= a && prefix + 8 <= b && !memcmp(left + prefix, right + prefix, 8))
     {
         visits += 16;
@@ -1107,8 +1156,10 @@ static void derived_patch(const derivation *d, const litryn_source_projection *a
     size_t prefix_units = d->units_start + units_of(left + d->text_start, prefix - d->text_start);
     visits += prefix - d->text_start;
     /* The atoms before `start` are both projections', in the same units. */
-    const atom_record *x = before->atoms, *y = after->atoms;
-    const size_t nx = before->info.atoms, ny = after->info.atoms;
+    const atom_record *x = before->atoms;
+    const atom_record *y = after->atoms;
+    const size_t nx = before->info.atoms;
+    const size_t ny = after->info.atoms;
     size_t rx = d->prefix_atoms < nx ? run_of(before, atom_byte(x[d->prefix_atoms])) : 0;
     size_t ry = d->prefix_atoms < ny ? run_of(after, atom_byte(y[d->prefix_atoms])) : 0;
     for (size_t i = d->prefix_atoms; i < nx || i < ny; ++i)
@@ -1183,7 +1234,6 @@ static void derived_patch(const derivation *d, const litryn_source_projection *a
         {
             suffix_units = at;
             const size_t back = bytes_of_units(left, d->old_text_end, at - tail, true);
-            suffix = a - d->old_text_end + back;
             visits += back;
             break;
         }
@@ -1196,7 +1246,8 @@ static void derived_patch(const derivation *d, const litryn_source_projection *a
 litryn_result litryn_source_projection_derive(
     litryn_allocator allocator, const litryn_source_projection *before, const void *before_bytes,
     const void *bytes, size_t length, size_t from, size_t to, size_t end, litryn_u64 revision,
-    size_t storage_limit, litryn_source_projection **out, litryn_source_projection_patch *patch)
+    size_t storage_limit, litryn_projection_lifetime lifetime, litryn_source_projection **out,
+    litryn_source_projection_patch *patch)
 {
     const size_t old = before ? before->info.source_bytes : 0;
     if (!out || !patch || !before || !litryn_allocator_is_valid(allocator) ||
@@ -1205,14 +1256,20 @@ litryn_result litryn_source_projection_derive(
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (length > (SIZE_MAX - sizeof(litryn_source_projection)) / 4 || length > storage_limit ||
-        (uint64_t)length >= ATOM_SOURCE_MAX)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
+    TRY_PROJECTION(check_input(bytes, length, storage_limit, lifetime));
     derivation d;
     derivation_make(before, before_bytes, bytes, length, from, to, end, &d);
     const scan counted = derive_pass(&d, NULL);
+    /* Only the rescanned span can change the CR count. LF-only documents never
+     * need to inspect the discarded bytes. */
+    size_t carriage_returns = before->carriage_returns;
+    size_t checked = 0;
+    for (size_t i = d.start; carriage_returns && i < d.old_end; ++i)
+    {
+        ++checked;
+        carriage_returns -= ((const unsigned char *)before_bytes)[i] == '\r';
+    }
+    carriage_returns += counted.carriage_returns;
     const size_t text_bytes = counted.written + (before->info.text_bytes - d.old_text_end);
     const size_t atoms = counted.atoms + (before->info.atoms - d.suffix_atoms);
     const size_t storage = storage_of(text_bytes, counted.r.runs, atoms);
@@ -1236,13 +1293,14 @@ litryn_result litryn_source_projection_derive(
     {
         eol_at = eol_at - d.old_end + d.new_end;
     }
-    else if (eol_at >= d.start)
+    else if (eol_at != SIZE_MAX && eol_at >= d.start)
     {
         const unsigned char *b = bytes;
         eol_at = SIZE_MAX;
         first = LITRYN_SOURCE_EOL_LF;
         for (size_t i = d.new_end; i < length; ++i)
         {
+            ++checked;
             if (b[i] == '\n' || b[i] == '\r')
             {
                 eol_at = i;
@@ -1260,13 +1318,18 @@ litryn_result litryn_source_projection_derive(
         .source_bytes = length,
         .boundaries = before->info.boundaries - d.old_between + counted.count,
         .storage_bytes = storage,
-        .visited_bytes = 2 * (counted.direct + counted.reads),
+        .visited_bytes = checked + 2 * (counted.direct + counted.reads),
         .atoms = atoms,
         .bom = d.start ? before->info.bom : length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3),
         .first_eol = first};
     litryn_source_projection *p = NULL;
-    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, &p));
+    TRY_PROJECTION(projection_allocate(allocator, &info, counted.r.runs, carriage_returns,
+                                       lifetime == LITRYN_PROJECTION_SNAPSHOT ? bytes : NULL, &p));
     (void)derive_pass(&d, p);
+    if (p->owned)
+    {
+        p->info.copied_bytes = d.text_start + (before->info.text_bytes - d.old_text_end);
+    }
     p->eol_at = eol_at;
     derived_patch(&d, p, patch);
     *out = p;
@@ -1276,13 +1339,15 @@ litryn_result litryn_source_projection_derive(
 bool litryn_source_projection_equal(const litryn_source_projection *a,
                                     const litryn_source_projection *b)
 {
-    const litryn_source_projection_info x = a->info, y = b->info;
+    const litryn_source_projection_info x = a->info;
+    const litryn_source_projection_info y = b->info;
     return x.revision == y.revision && x.text_bytes == y.text_bytes &&
            x.utf16_length == y.utf16_length && x.source_bytes == y.source_bytes &&
            x.boundaries == y.boundaries && x.storage_bytes == y.storage_bytes &&
            x.atoms == y.atoms && x.bom == y.bom && x.first_eol == y.first_eol &&
            a->eol_at == b->eol_at && a->runs == b->runs &&
-           !memcmp(a->text, b->text, x.text_bytes + 1) &&
+           a->carriage_returns == b->carriage_returns &&
+           !memcmp(x.text, y.text, x.text_bytes + 1) &&
            !memcmp(a->map, b->map, a->runs * sizeof(boundary_run)) &&
            (!x.atoms || !memcmp(a->atoms, b->atoms, x.atoms * sizeof(atom_record)));
 }

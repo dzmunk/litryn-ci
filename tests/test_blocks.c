@@ -69,6 +69,12 @@ static bool verify_sequence(const litryn_blocks *blocks, const test_record *expe
         if (index == count)
             break;
         const test_record *record = litryn_blocks_get(blocks, index);
+        size_t first, length, base[LITRYN_BLOCK_METRICS];
+        const test_record *span = litryn_blocks_span(blocks, index, &first, &length, base);
+        CHECK(first <= index && index - first < length && length <= count - first);
+        CHECK(record == &span[index - first]);
+        litryn_blocks_prefix(blocks, first, actual);
+        CHECK(!memcmp(base, actual, sizeof base));
         const test_record *sequential = litryn_blocks_cursor_get(&cursor);
         CHECK(record->id == expected[index].id && sequential->id == expected[index].id);
         CHECK(memcmp(&record->metric, &expected[index].metric, sizeof(record->metric)) == 0);

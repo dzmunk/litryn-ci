@@ -177,7 +177,8 @@ static litryn_result flow_measure(builder *b, candidate *c, size_t start, size_t
      * too; a forced first line itself is composed (its styled text ends inside its run's word at
      * a discretionary break, which the index's prepared boundaries do not join). */
     const bool forced_first =
-        b->first_end != SIZE_MAX && start == b->breaks.paragraphs[c->line.paragraph].logical_start;
+        b->first_end != SIZE_MAX &&
+        start == litryn_typesetting_paragraph_at(&b->text, c->line.paragraph).logical_start;
     if (indexed && b->fast && !forced_first &&
         (!b->uniform_flow || b->cap_lines || b->first_end != SIZE_MAX ||
          litryn_optimizer_line_oriented(b, c->line.paragraph)))
@@ -572,7 +573,7 @@ static litryn_result try_line(builder *b, litryn_optimizer_cursor *cursor, const
 }
 
 /* A line of a plan composed before, placed from *cursor as flow_evaluate places a one-line edge
- * from there: `v` its vertical metrics, `plan` its paragraph-relative break. *placed false,
+ * from there: `v` its vertical metrics, `plan` its break in the current story. *placed false,
  * and the cursor as it was, where that placement would compose it again (a region of another
  * measure) or decides what this one does not (a row or a wrap's band). */
 litryn_result litryn_optimizer_place_kept_line(builder *b, size_t paragraph, size_t ordinal,
@@ -588,11 +589,6 @@ litryn_result litryn_optimizer_place_kept_line(builder *b, size_t paragraph, siz
         return LITRYN_OK;
     }
     const litryn_layout_unit measure = plan->measure;
-    const size_t base = b->text.paragraphs[paragraph].logical_start;
-    if (plan->logical_start > plan->consumed_boundary || plan->consumed_boundary > SIZE_MAX - base)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     litryn_optimizer_cursor at = *cursor;
     litryn_optimizer_cut_cursor(b, paragraph, ordinal, &at);
     wrap_where where = {0};
@@ -610,8 +606,8 @@ litryn_result litryn_optimizer_place_kept_line(builder *b, size_t paragraph, siz
         {
             return LITRYN_OK;
         }
-        TRY(try_line(b, &at, &where, v, false, base + plan->logical_start,
-                     base + plan->consumed_boundary, line, placed));
+        TRY(try_line(b, &at, &where, v, false, plan->logical_start, plan->consumed_boundary, line,
+                     placed));
         if (*placed)
         {
             break;

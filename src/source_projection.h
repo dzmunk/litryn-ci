@@ -29,17 +29,30 @@ typedef struct litryn_source_projection_info
     size_t boundaries;
     size_t storage_bytes;
     size_t visited_bytes;
+    size_t copied_bytes; /* Text copied from the previous projection, excluding rescanned bytes. */
     size_t atoms;
     bool bom;
     litryn_source_eol first_eol;
 } litryn_source_projection_info;
 
-/* bytes are copied/decoded, never retained; any bytes below 1 TiB are admitted, the atoms
+typedef enum litryn_projection_lifetime
+{
+    LITRYN_PROJECTION_COPY, /* The input may go away on return. */
+    /* The caller holds length+1 immutable bytes through destruction, the last zero.
+     * With no normalization, text can read the snapshot after any BOM. */
+    LITRYN_PROJECTION_SNAPSHOT
+} litryn_projection_lifetime;
+
+/* Check the length before allocating the backing snapshot. */
+bool litryn_source_projection_fits(size_t length);
+
+/* Any bytes below 1 TiB are admitted, the atoms
  * among them tabled in order, eight bytes each (a run over 16 MiB is consecutive atoms).
- * storage_limit includes descriptor and all allocations, the atom table too.
+ * storage_limit charges all text, shared or owned, plus descriptor, map and atom table.
  * All fallible calls preserve outputs on failure. */
 litryn_result litryn_source_projection_create(litryn_allocator, const void *bytes, size_t length,
                                               litryn_u64 revision, size_t storage_limit,
+                                              litryn_projection_lifetime lifetime,
                                               litryn_source_projection **);
 void litryn_source_projection_destroy(litryn_source_projection *);
 litryn_source_projection_info litryn_source_projection_get(const litryn_source_projection *);
@@ -82,11 +95,14 @@ litryn_result litryn_source_projection_difference(const litryn_source_projection
  * nearest after it that a whole one-byte scalar ends, the map's runs after it moved once a run
  * starts where it did; equal to litryn_source_projection_create's, and the patch
  * litryn_source_projection_difference's, its comparisons from the span on. Work and storage
- * written follow the span, but for copying the text and moving what follows it. */
-litryn_result litryn_source_projection_derive(
-    litryn_allocator, const litryn_source_projection *before, const void *before_bytes,
-    const void *bytes, size_t length, size_t from, size_t to, size_t end, litryn_u64 revision,
-    size_t storage_limit, litryn_source_projection **, litryn_source_projection_patch *);
+ * written follow the span, except for moving later map entries and copying unshared text.
+ * The lifetime applies to the new bytes only. */
+litryn_result
+litryn_source_projection_derive(litryn_allocator, const litryn_source_projection *before,
+                                const void *before_bytes, const void *bytes, size_t length,
+                                size_t from, size_t to, size_t end, litryn_u64 revision,
+                                size_t storage_limit, litryn_projection_lifetime lifetime,
+                                litryn_source_projection **, litryn_source_projection_patch *);
 
 /* Whether two projections hold the same text, map, atoms and counts (work aside). */
 bool litryn_source_projection_equal(const litryn_source_projection *,

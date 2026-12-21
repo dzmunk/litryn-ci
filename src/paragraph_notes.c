@@ -483,7 +483,6 @@ litryn_result litryn_optimizer_notes_band_height(builder *b, size_t first, size_
     }
     /* The rule over the text placed so far, as litryn_optimizer_notes_finish runs it. */
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const litryn_line_plan_line *plan = b->result->plan.data;
     const size_t lines = b->result->lines.length;
     cursor c = {.region = 0};
     follow(b, &c);
@@ -516,8 +515,8 @@ litryn_result litryn_optimizer_notes_band_height(builder *b, size_t first, size_
         size_t notes_first;
         size_t notes_last;
         litryn_layout_unit demand;
-        if (litryn_optimizer_note_demand(b, &c, plan[i].logical_start,
-                                         plan[unit - 1].consumed_boundary, &notes_first,
+        if (litryn_optimizer_note_demand(b, &c, ls[i].selected.logical_start,
+                                         ls[unit - 1].selected.consumed_boundary, &notes_first,
                                          &notes_last, &demand))
         {
             litryn_optimizer_note_place(b, &c, notes_first, notes_last, demand);
@@ -540,7 +539,6 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
     const litryn_paragraph_flow *f = flow_of(b);
     const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
     litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const litryn_line_plan_line *plan = b->result->plan.data;
     if (b->result->paragraphs.length != b->breaks.paragraph_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -627,8 +625,9 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         size_t last;
         litryn_layout_unit demand;
         if (status == LITRYN_OK &&
-            !litryn_optimizer_note_demand(b, &c, plan[i].logical_start,
-                                          plan[end - 1].consumed_boundary, &first, &last, &demand))
+            !litryn_optimizer_note_demand(b, &c, ls[i].selected.logical_start,
+                                          ls[end - 1].selected.consumed_boundary, &first, &last,
+                                          &demand))
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT; /* The search never placed a waiting line. */
         }

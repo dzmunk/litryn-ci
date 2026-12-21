@@ -1,10 +1,16 @@
 // The page's side of the source delta (host/source_delta.mjs): a reply carrying only what changed
-// of the source the page holds is rebuilt whole before it is read (PUBLISHING "Update transport").
-import { parseSnapshot } from './protocol';
+// of the source the page holds reuses its pieces (PUBLISHING "Update transport").
+import { Pieces } from '../host/source_pieces.mjs';
+import { parseSnapshot, type Snapshot } from './protocol.ts';
 
 // The source of the newest reply, which the next request names so its reply can carry only what
 // changed (host/source_delta.mjs): the bytes and their projection.
-export type HeldSource = { name: string; bytes: Uint8Array; projection: string; atoms: number[] };
+export type HeldSource = {
+    name: string;
+    bytes: Pieces<Uint8Array>;
+    projection: string;
+    atoms: number[];
+};
 type Base64Bytes = { toBase64?: () => string };
 type Base64Codec = { fromBase64?: (text: string) => Uint8Array };
 
@@ -49,10 +55,34 @@ function replacedAtoms(
     return [...base.atoms.slice(0, 3 * (start as number)), ...(atoms as number[]), ...kept];
 }
 
-/** The reply with its whole source and projection, and the source to hold for the next request. */
+// Source atom boxes read only their own bytes. Keep the same pieces as the
+// transport. A whole, unnamed snapshot has just its base64 until first use.
+const sources = new WeakMap<Snapshot, Pieces<Uint8Array>>();
+export function snapshotRange(snapshot: Snapshot, from: number, length: number) {
+    let bytes = sources.get(snapshot);
+    if (!bytes) {
+        bytes = Pieces.bytes(fromBase64(snapshot.source));
+        sources.set(snapshot, bytes);
+    }
+    // Never hand the caller a mutable view into a retained source.
+    return bytes.slice(from, from + length).slice();
+}
+
+// A render often keeps the command's exact byte pieces. Encode them once on
+// demand, without holding the previous reply or the rest of the delta.
+const encoded = new WeakMap<Pieces<Uint8Array>, string>();
+function sourceReader(bytes: Pieces<Uint8Array>) {
+    return () => {
+        let text = encoded.get(bytes);
+        if (text === undefined) encoded.set(bytes, (text = toBase64(bytes.whole())));
+        return text;
+    };
+}
+
+/** The reply with its exact source and projection, and the source to hold for the next request. */
 export function withSource(item: Record<string, unknown>, base: HeldSource | null) {
     const delta = item.sourceDelta as Record<string, unknown> | undefined;
-    let bytes: Uint8Array | null = null;
+    let bytes: Pieces<Uint8Array> | null = null;
     if (delta !== undefined) {
         if (!base || delta.base !== base.name) throw Error('Source delta against an unknown base');
         const { from, to, length, projectionFrom, projectionTo, projectionLength } = delta;
@@ -65,34 +95,30 @@ export function withSource(item: Record<string, unknown>, base: HeldSource | nul
             typeof delta.projection !== 'string'
         )
             throw Error('Invalid source delta');
-        const middle = fromBase64(delta.bytes);
-        bytes = new Uint8Array(
-            (from as number) + middle.length + base.bytes.length - (to as number),
-        );
-        bytes.set(base.bytes.subarray(0, from as number));
-        bytes.set(middle, from as number);
-        bytes.set(base.bytes.subarray(to as number), (from as number) + middle.length);
+        bytes = base.bytes.replace(from as number, to as number, fromBase64(delta.bytes));
         const projection =
-            base.projection.slice(0, projectionFrom as number) +
-            delta.projection +
-            base.projection.slice(projectionTo as number);
+            projectionFrom === projectionTo && !delta.projection
+                ? base.projection
+                : base.projection.slice(0, projectionFrom as number) +
+                  delta.projection +
+                  base.projection.slice(projectionTo as number);
         if (bytes.length !== length || projection.length !== projectionLength)
             throw Error('Source delta length mismatch');
-        item.source = toBase64(bytes);
         item.projection = projection;
         item.atoms = replacedAtoms(delta, base, bytes.length, projection.length);
         delete item.sourceDelta;
     }
-    const snapshot = parseSnapshot(item);
+    const snapshot = parseSnapshot(item, bytes ? sourceReader(bytes) : undefined);
     const name = item.sourceName;
+    if (!bytes && typeof name !== 'string') return { snapshot, held: null };
+    if (!bytes) {
+        bytes = Pieces.bytes(fromBase64(snapshot.source));
+        encoded.set(bytes, snapshot.source);
+    }
+    sources.set(snapshot, bytes);
     const held =
         typeof name === 'string'
-            ? {
-                  name,
-                  bytes: bytes ?? fromBase64(snapshot.source),
-                  projection: snapshot.projection,
-                  atoms: snapshot.atoms,
-              }
+            ? { name, bytes, projection: snapshot.projection, atoms: snapshot.atoms }
             : null;
     return { snapshot, held };
 }

@@ -164,7 +164,10 @@ typedef struct litryn_publishing_flow_area
 
 typedef struct litryn_publishing_flow_plan
 {
-    const litryn_publishing_flow_position *positions;
+    /* Borrowed readers over the selected plan. Read a line's position
+     * only where placement actually checks it. */
+    litryn_publishing_flow_position (*position_at)(const void *user, size_t line);
+    const void *position_user;
     size_t line_count;
     /* Optional: each input paragraph's record (litryn_paragraph_record), of every paragraph of
      * the layout, its values checked where it is made; record_has states which inputs the records
@@ -237,7 +240,9 @@ typedef struct litryn_publishing_flow_plan
     litryn_paragraph_record_fn record_at;
     void *record_user;
     unsigned record_has;
-    const size_t *start_regions; /* Resolved floors, applied before before-spacing. */
+    /* Resolved floors, applied before before-spacing. */
+    size_t (*start_region_at)(const void *user, size_t paragraph);
+    const void *start_region_user;
     size_t start_region_count;
     /* The story opens a page of its own (a paginate's text, litryn_paragraph_flow.opens_page):
      * the first column's top keeps the before-space as after an explicit page break. */

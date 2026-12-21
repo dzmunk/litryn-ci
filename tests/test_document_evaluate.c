@@ -4239,13 +4239,14 @@ static bool nobreak_note_marks(void)
         bool same = true;
         for (size_t i = 0; i < v.opportunity_count; ++i)
         {
-            if (litryn_linebreak_opportunity_at(&v, &(size_t){0}, i).logical_boundary > length)
+            if (litryn_linebreak_opportunity_at(&v, &(litryn_linebreak_paragraph){0}, i)
+                    .logical_boundary > length)
             {
                 continue; /* The note's own paragraph. */
             }
             same &= found < cases[k].count &&
-                    litryn_linebreak_opportunity_at(&v, &(size_t){0}, i).logical_boundary ==
-                        cases[k].boundaries[found];
+                    litryn_linebreak_opportunity_at(&v, &(litryn_linebreak_paragraph){0}, i)
+                            .logical_boundary == cases[k].boundaries[found];
             ++found;
         }
         if (!same || found != cases[k].count)
@@ -4254,7 +4255,8 @@ static bool nobreak_note_marks(void)
             for (size_t i = 0; i < v.opportunity_count; ++i)
             {
                 fprintf(stderr, " %zu",
-                        litryn_linebreak_opportunity_at(&v, &(size_t){0}, i).logical_boundary);
+                        litryn_linebreak_opportunity_at(&v, &(litryn_linebreak_paragraph){0}, i)
+                            .logical_boundary);
             }
             fputc('\n', stderr);
         }

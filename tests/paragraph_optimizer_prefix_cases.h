@@ -20,9 +20,9 @@ static void prefix_transform(const litryn_discretionary_intrinsic_request *q, un
         t->right.utf8 = (const unsigned char *)" ";
         t->right.length = 1;
     }
-    if (kind == 2 && q->right_run) /* A genuine deletion-only kept RIGHT patch. */
+    if (kind == 2 && q->right_run.record) /* A genuine deletion-only kept RIGHT patch. */
         t->right.logical_length =
-            q->right_run->logical_start + q->right_run->logical_length - q->boundary;
+            q->right_run.logical_start + q->right_run.record->logical_length - q->boundary;
     if (kind == 3)
     {
         t->right.utf8 = (const unsigned char *)"X";
@@ -48,10 +48,10 @@ static litryn_result prefix_ordinary(void *user, const litryn_line_discretionary
                                                     .right_run = q->right_run};
     prefix_transform(&value, p->kind, t);
     if (p->fail_floor && q->left_transform_floor > q->line_start &&
-        q->left_transform_floor > q->left_run->logical_start)
+        q->left_transform_floor > q->left_run.logical_start)
         return LITRYN_ERROR_OUT_OF_MEMORY;
     if (p->kind == 4 && q->left_transform_floor > q->line_start &&
-        q->left_transform_floor > q->left_run->logical_start)
+        q->left_transform_floor > q->left_run.logical_start)
     {
         /* Equal advance to the mark: only byte verification can detect the lie. */
         t->left.utf8 = (const unsigned char *)"+";
@@ -380,9 +380,11 @@ static bool prefix_queries(litryn_font_expansion_policy_fn expansion, void *expa
     litryn_optimizer_candidate safe = {
         .line = {.source_index = oi,
                  .visible_end =
-                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
+                     litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, oi)
+                         .logical_boundary,
                  .consumed_boundary =
-                     litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, oi).logical_boundary,
+                     litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, oi)
+                         .logical_boundary,
                  .end = LITRYN_LINEFLOW_PARAGRAPH_END},
         .terminal = true};
     if (expansion)
@@ -527,7 +529,7 @@ static bool prefix_unsafe_origin(void)
     {
         CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
     }
-    CHECK(litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, 0).safety ==
+    CHECK(litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, 0).safety ==
           LITRYN_LINEBREAK_REQUIRES_RESHAPE);
     litryn_line_plan_line line = {.source_index = 0,
                                   .visible_end = 3,

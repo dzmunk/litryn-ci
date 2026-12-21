@@ -833,10 +833,10 @@ typedef struct litryn_line_compose_patch
     size_t front_lines;
     bool front_logical;
     /* The patched result's lines from tail_from are this one's from tail_to, each index moved by
-     * the differences (lines, clusters, glyphs, mappings, display bytes); their logical offsets by
-     * `logical` when tail_logical (else not all by the same). */
+     * the differences (lines, clusters, measurement fragments, glyphs, mappings, display bytes);
+     * their logical offsets by `logical` when tail_logical (else not all by the same). */
     size_t tail_from, tail_to;
-    size_t lines, clusters, glyphs, mappings, bytes, logical;
+    size_t lines, clusters, fragments, glyphs, mappings, bytes, logical;
     bool tail_logical;
 } litryn_line_compose_patch;
 

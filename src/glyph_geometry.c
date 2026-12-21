@@ -1059,7 +1059,9 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
     const litryn_margin_protrusion_line *m = &mv;
     litryn_layout_unit origin = 0;
     REQUIRE(l->paragraph < b->shaped.paragraph_count);
-    if (b->logical_start && (b->shaped.paragraphs[l->paragraph].base_level & 1u))
+    const bool rtl =
+        (litryn_typesetting_paragraph_at(&b->shaped, l->paragraph).base_level & 1u) != 0;
+    if (b->logical_start && rtl)
     {
         TRY(subtract(l->max_inline_advance, m->logical_final_advance, &origin));
     }
@@ -1070,7 +1072,7 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
     {
         REQUIRE(fitted->optical_left == m->left_protrusion &&
                 fitted->optical_right == m->right_protrusion);
-        if (fitted->optical_justify || !(b->shaped.paragraphs[l->paragraph].base_level & 1u))
+        if (fitted->optical_justify || !rtl)
         {
             origin = -m->left_protrusion;
         }
@@ -1106,7 +1108,6 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
     {
         REQUIRE(placement <= LITRYN_TYPOGRAPHY_ALIGN_INSIDE);
         const bool right = (placement == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left_page;
-        const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
         placement = right != rtl ? 2 : 0;
     }
     else if (!lone && (placed & LITRYN_GLYPH_PLACEMENT_BY_SIDE) && left_page)
@@ -1124,7 +1125,6 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line, litryn
         TRY(add(slack, right, &slack));
         if (slack >= 0)
         {
-            const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
             TRY(subtract(placement == 1 ? slack / 2 : rtl ? 0 : slack, left, &origin));
         }
     }
@@ -1147,29 +1147,31 @@ static litryn_result place_line(builder *b, size_t page, const litryn_pagination
     const litryn_margin_protrusion_line mv =
         litryn_margin_protrusion_line_at(&b->protrusion, ci_line);
     const litryn_margin_protrusion_line *m = &mv;
-    litryn_glyph_geometry_line out = {.input_line = pl->input_line,
-                                      .composition_line = ci_line,
-                                      .page = page,
-                                      .paragraph = geometry.paragraph,
-                                      .right_to_left =
-                                          (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0,
-                                      .logical_start = l->logical_start,
-                                      .logical_length = l->logical_length,
-                                      .block_start = pl->block_start,
-                                      .baseline = pl->baseline,
-                                      .block_end = pl->block_end,
-                                      .logical_inline_advance = m->logical_final_advance,
-                                      .optical_inline_advance = m->optical_advance,
-                                      .left_protrusion = m->left_protrusion,
-                                      .right_protrusion = m->right_protrusion,
-                                      .left_source = m->left_source,
-                                      .right_source = m->right_source,
-                                      .cluster_count = l->visual_cluster_count};
+    REQUIRE(l->paragraph < b->shaped.paragraph_count);
+    litryn_glyph_geometry_line out = {
+        .input_line = pl->input_line,
+        .composition_line = ci_line,
+        .page = page,
+        .paragraph = geometry.paragraph,
+        .right_to_left =
+            (litryn_typesetting_paragraph_at(&b->shaped, l->paragraph).base_level & 1u) != 0,
+        .logical_start = l->logical_start,
+        .logical_length = l->logical_length,
+        .block_start = pl->block_start,
+        .baseline = pl->baseline,
+        .block_end = pl->block_end,
+        .logical_inline_advance = m->logical_final_advance,
+        .optical_inline_advance = m->optical_advance,
+        .left_protrusion = m->left_protrusion,
+        .right_protrusion = m->right_protrusion,
+        .left_source = m->left_source,
+        .right_source = m->right_source,
+        .cluster_count = l->visual_cluster_count};
     TRY(line_offset(b, page, ci_line, &out.inline_origin));
     TRY(add(out.inline_origin, left, &out.inline_origin));
     size_t ordinal;
     const unsigned cap = line_cap(b, geometry_line, &ordinal);
-    if (ordinal && ordinal < cap && !(b->shaped.paragraphs[l->paragraph].base_level & 1u))
+    if (ordinal && ordinal < cap && !out.right_to_left)
     {
         /* A drop cap's next lines start after it (LANGUAGE §4); a right-to-left paragraph's
          * end short of it, at their measure's end, which it narrows. */
@@ -1193,7 +1195,7 @@ static litryn_result place_line(builder *b, size_t page, const litryn_pagination
              * side's, only a right-to-left one by the end side's. */
             const litryn_layout_unit *lines = paragraph->setup.line_indents;
             litryn_layout_unit shift = inset[0];
-            if (!(b->shaped.paragraphs[l->paragraph].base_level & 1u))
+            if (!out.right_to_left)
             {
                 shift = paragraph->setup.indent;
                 TRY(subtract(shift, inset[1], &shift));
@@ -1638,7 +1640,7 @@ static litryn_result cap_place(builder *b, const litryn_glyph_geometry_line *out
     const size_t ci_line = out->composition_line;
     const litryn_line_compose_line l = litryn_line_compose_line_at(&b->composed, ci_line);
     TRY(line_offset(b, out->page, ci_line, shift));
-    if (b->shaped.paragraphs[l.paragraph].base_level & 1u)
+    if (litryn_typesetting_paragraph_at(&b->shaped, l.paragraph).base_level & 1u)
     {
         TRY(add(*shift, litryn_tracking_line_at(&b->tracking, ci_line).final_advance, shift));
         TRY(subtract(*shift, l.max_inline_advance, shift));

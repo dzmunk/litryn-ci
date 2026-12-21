@@ -713,13 +713,15 @@ try {
                     transferMode: 'ReportEvents',
                 });
             }
-            const start = await b.evaluate(
+            const observerStart = await b.evaluate(
                 `(()=>{${tracing ? "performance.mark('litryn-journey-start');" : ''}const m=window.measurement;m.requests=[];m.events=[];m.droppedEvents=0;if(${frameEndpoints}){m.secondary=[];m.secondaryDropped=0;window.litrynInstallationObservations=[];}m.maximum=${liveBurst ? 256 : 128};m.armed=${detail !== 'low'};m.frames=[];if(${live}){let previous=performance.now();const tick=at=>{if(!m.armed)return;if(m.frames.length>=2048)throw Error('Frame observation bound');m.frames.push({at,gap:at-previous});previous=at;requestAnimationFrame(tick);};requestAnimationFrame(tick);}return performance.now();})()`,
             );
-            if (frameEndpoints && !sourceMode && !liveBurst)
-                await b.evaluate(
-                    `(${armUsableFrame.toString()})(${JSON.stringify({ document: before.document, beforeRevision: before.revision, source: expectedSource })})`,
-                );
+            const start =
+                frameEndpoints && !sourceMode && !liveBurst
+                    ? await b.evaluate(
+                          `(${armUsableFrame.toString()})(${JSON.stringify({ document: before.document, beforeRevision: before.revision, source: expectedSource })})`,
+                      )
+                    : observerStart;
             const deliveries = [];
             let lastInputDispatchAt = null;
             if (liveBurst) {
@@ -817,12 +819,14 @@ try {
             // A source-pane edit does not promise automatic visual selection. Measure
             // the real explicit reveal separately instead of fabricating a native caret.
             let revealStart;
+            let revealObserverStart;
             if (sourceMode) {
-                revealStart = await b.evaluate('performance.now()');
-                if (frameEndpoints)
-                    await b.evaluate(
-                        `(${armUsableFrame.toString()})(${JSON.stringify({ reveal: true, after: revealStart, document: before.document, revision: expected.revision, source: expectedSource })})`,
-                    );
+                revealObserverStart = await b.evaluate('performance.now()');
+                revealStart = frameEndpoints
+                    ? await b.evaluate(
+                          `(${armUsableFrame.toString()})(${JSON.stringify({ reveal: true, document: before.document, revision: expected.revision, source: expectedSource })})`,
+                      )
+                    : revealObserverStart;
                 await click(hook('selection.reveal-document'));
                 // The reveal's usable time is its first usable observation; the sample then
                 // waits for follow-up queries to drain, as its endpoints require.
@@ -898,6 +902,13 @@ try {
                 );
                 frameRecord = {
                     settled,
+                    observerStart: liveBurst ? null : (revealObserverStart ?? observerStart),
+                    observerSetupMs: liveBurst
+                        ? null
+                        : (revealStart ?? start) - (revealObserverStart ?? observerStart),
+                    includingObserverMs: liveBurst
+                        ? null
+                        : usable.at - (revealObserverStart ?? observerStart),
                     usable: liveBurst ? null : usable,
                     acknowledgedAt: ack?.end ?? null,
                     previewAt: preview?.adopted ?? null,

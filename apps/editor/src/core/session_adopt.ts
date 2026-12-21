@@ -4,7 +4,7 @@
 import { fault, say } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import { type Session, disconnect } from './session_state';
-import { base64Bytes } from '../edits/base64';
+import { snapshotRange } from '../source_delta';
 import type { SourceAtoms } from './source_atoms';
 import { carrySourceTail, nativePatch } from './source_queue';
 
@@ -71,16 +71,9 @@ function present({ state, deps }: Session, next: Snapshot) {
     } else publication.retire(deps.input.onPage && next.committed);
 }
 
-/** A snapshot's atoms, its bytes read once a box needs them. */
+/** An atom box needs only the spelling of that atom. */
 function sourceAtoms(next: Snapshot): SourceAtoms {
-    let bytes: Uint8Array | null = null;
-    return {
-        atoms: next.atoms,
-        bytes(from: number, length: number) {
-            bytes ??= base64Bytes(next.source);
-            return bytes.subarray(from, from + length);
-        },
-    };
+    return { atoms: next.atoms, bytes: (from, length) => snapshotRange(next, from, length) };
 }
 
 /** The selection a history step names, the atoms and the problems, once the source is settled. */

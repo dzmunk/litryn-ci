@@ -171,6 +171,11 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
                    const litryn_font_expansion_view *e, const litryn_margin_protrusion_view *v)
 {
     CHECK(v->line_count == c->line_count);
+    litryn_linebreak_view lb;
+    litryn_typesetting_view shape_view;
+    CHECK(litryn_linebreak_get(c->linebreak, &lb) == LITRYN_OK);
+    CHECK(litryn_typesetting_get(lb.typesetting, &shape_view) == LITRYN_OK);
+    size_t aligned = 0;
     for (size_t li = 0; li < c->line_count; ++li)
     {
         const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
@@ -196,12 +201,24 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
             }
         }
         const litryn_margin_protrusion_line *o = &v->lines[li];
+        CHECK(o->first_aligned == aligned);
+        const bool rtl =
+            (litryn_typesetting_paragraph_at(&shape_view, l->paragraph).base_level & 1u) != 0;
+        for (size_t i = 0; i < o->adjustment_count; ++i)
+        {
+            const litryn_margin_protrusion_adjustment a =
+                litryn_margin_protrusion_adjustment_at(v, o->first_adjustment + i);
+            aligned += a.amount && (j->lines[li].optical_justify ||
+                                    rtl == (a.side == LITRYN_MARGIN_PROTRUSION_RIGHT));
+        }
+        CHECK(o->first_aligned + o->aligned == aligned);
         CHECK(o->left_cluster == left && o->right_cluster == right);
         CHECK(o->logical_final_advance == e->lines[li].final_advance);
         CHECK(o->optical_advance ==
               o->logical_final_advance - o->left_protrusion - o->right_protrusion);
         CHECK(o->opportunity_count == (left == SIZE_MAX ? 0U : 2U));
     }
+    CHECK(v->aligned_count == aligned);
     for (size_t i = 0; i < v->opportunity_count; ++i)
     {
         const litryn_margin_protrusion_opportunity read = opportunity_of(v, i);

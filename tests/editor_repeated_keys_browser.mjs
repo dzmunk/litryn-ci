@@ -72,14 +72,20 @@ try {
             else assert.equal(pages, 1);
         };
         await shown(blank);
-        await b.repeat('Enter', presses, 32);
-        await shown(full);
-        await b.repeat('Backspace', presses + 1, 32);
-        await shown(blank);
-        await b.key('z', ['Control']);
-        await shown(full);
-        await b.key('y', ['Control']);
-        await shown(blank);
+        for (const immediate of [false, true]) {
+            // The first pass checks the last page before reversing. The faster
+            // pass reverses while Enter can still be queued and holds Backspace
+            // past the start. Undo exposes the exact high-water mark in both.
+            const interval = immediate ? 16 : 32;
+            await b.repeat('Enter', presses, interval);
+            if (!immediate) await shown(full);
+            await b.repeat('Backspace', presses + (immediate ? 4 : 1), interval);
+            await shown(blank);
+            await b.key('z', ['Control']);
+            await shown(full);
+            await b.key('y', ['Control']);
+            await shown(blank);
+        }
         await b.type('Z');
         await shown(inStory('Z'));
         await b.key('z', ['Control']);

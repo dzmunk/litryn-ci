@@ -36,7 +36,7 @@ litryn_result litryn_prose_hyphen(void *user, const litryn_line_discretionary_po
                                   litryn_line_discretionary_transform *out, bool *is_available)
 {
     (void)user;
-    *is_available = available(q->trigger, q->left_run, q->right_run);
+    *is_available = available(q->trigger, q->left_run.record, q->right_run.record);
     *out = *is_available
                ? hyphen_transform(q->trigger, q->boundary, q->trigger_start, q->trigger_length)
                : (litryn_line_discretionary_transform){0};
@@ -52,7 +52,7 @@ litryn_result litryn_prose_hyphen_intrinsic(void *user,
      * scalar replaced) depend only on the supplied boundary, trigger and run facts, never line
      * start or incoming-prefix floor. Font coverage, shaping and splice safety remain ordinary
      * preparation/replay obligations. */
-    const bool is_available = available(q->trigger, q->left_run, q->right_run);
+    const bool is_available = available(q->trigger, q->left_run.record, q->right_run.record);
     *out = (litryn_discretionary_intrinsic_certificate){
         .kind = is_available ? LITRYN_DISCRETIONARY_CERTIFIED_TRANSFORM
                              : LITRYN_DISCRETIONARY_CERTIFIED_UNAVAILABLE,

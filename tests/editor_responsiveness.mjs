@@ -6,6 +6,8 @@ import {
     queueFields,
     validateSamples,
     visualSummary,
+    armUsableFrame,
+    validateFrameEndpoints,
     nativeReflow,
 } from './editor_responsiveness_observation.mjs';
 // The poll can run later than the usable frame. Only the frame is the caret endpoint.
@@ -15,6 +17,42 @@ const frames = [21, 12, 14].map((usable) => ({
     frameEndpoints: { latencyMs: { usable } },
 }));
 assert.deepEqual(visualSummary(frames).caret, { medianMs: 14, p95Ms: 21 });
+// A large expected document crosses the driver boundary before the input
+// clock starts. Retain the setup-inclusive measurement for comparison.
+const owner = { document: '2', revision: '3', publication: '5', generation: '6' };
+for (const reveal of [false, true]) {
+    const measurement = {};
+    let scheduled = false;
+    const ready = runInNewContext(`(${armUsableFrame.toString()})({reveal})`, {
+        window: { measurement },
+        reveal,
+        requestAnimationFrame: () => {
+            scheduled = true;
+        },
+        performance: { now: () => (scheduled ? 12 : 4) },
+    });
+    assert.equal(ready, 12);
+    if (reveal) assert.equal(measurement.usableArmed.after, ready);
+    const frameEndpoints = {
+        usable: { at: 21, identity: owner },
+        observerStart: 4,
+        observerSetupMs: 8,
+        includingObserverMs: 17,
+        latencyMs: reveal ? { reveal: 9 } : { usable: 9 },
+    };
+    const timed = {
+        start: reveal ? 0 : ready,
+        revealStart: reveal ? ready : undefined,
+        frameEndpoints,
+    };
+    validateFrameEndpoints(timed, owner);
+    assert.throws(() =>
+        validateFrameEndpoints(
+            { ...timed, frameEndpoints: { ...frameEndpoints, observerSetupMs: 0 } },
+            owner,
+        ),
+    );
+}
 assert.throws(() => visualSummary([{ frameEndpoints: { latencyMs: {} } }]), /frame latency/);
 const expected = {
     document: '2',

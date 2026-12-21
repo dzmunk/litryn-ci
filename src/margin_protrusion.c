@@ -1,7 +1,7 @@
 #include "margin_protrusion.h"
 #include "fragment_measure.h"
 #include "integer_ratio.h"
-#include <litryn/vector.h>
+#include "margin_protrusion_internal.h"
 #define TRY(call) \
     do \
     { \
@@ -11,27 +11,6 @@
             return status_; \
         } \
     } while (0)
-
-struct litryn_margin_protrusion_result
-{
-    litryn_allocator allocator;
-    const litryn_tracking_result *tracking;
-    /* The records it holds, numbered as its view numbers them, and the view's pieces: of these
-     * and of the results it takes records from, each holding a reference. Its opportunities are
-     * counted, not held: their own lines' (`held`) and the view's (`count`). */
-    litryn_vector lines, adjustments, pieces;
-    size_t held;
-    size_t count[LITRYN_MARGIN_PROTRUSION_KINDS]; /* The view's records of each kind. */
-    size_t references;
-    litryn_u64 origin; /* Its composition's (litryn_line_compose_patch), zero for none. */
-};
-
-/* A piece another result holds: this one holds a reference to it. */
-static bool foreign(const litryn_margin_protrusion_result *r,
-                    const litryn_margin_protrusion_piece *p)
-{
-    return p->holder != r;
-}
 
 typedef struct builder
 {
@@ -44,6 +23,8 @@ typedef struct builder
     litryn_justification_view spacing;
     litryn_justification_reader spacing_reader;
     litryn_line_compose_view composed;
+    litryn_line_compose_line_reader lines;
+    litryn_typesetting_view shaped;
     litryn_line_compose_patch patch;
     litryn_margin_protrusion_result *previous; /* When the patch is from its composition. */
     litryn_margin_protrusion_view was;         /* The previous result's, when there is one. */
@@ -270,11 +251,6 @@ static litryn_result opportunity(builder *b, size_t li, size_t ci,
     return LITRYN_OK;
 }
 
-static void retain(litryn_margin_protrusion_result *r)
-{
-    ++r->references;
-}
-
 litryn_result litryn_margin_protrusion_opportunity_at(const litryn_margin_protrusion_view *v,
                                                       size_t i,
                                                       litryn_margin_protrusion_opportunity *out)
@@ -330,36 +306,31 @@ litryn_result litryn_margin_protrusion_opportunity_at(const litryn_margin_protru
 }
 
 /* Open a piece at the view's current counts, unless the last one continues into it. */
-static litryn_result open_piece(builder *b, const litryn_margin_protrusion_piece *next)
+/* The optical margin count includes only nonzero hangs on aligned sides. */
+static unsigned char aligned_edges(builder *b, size_t li, const litryn_margin_protrusion_line *line)
 {
-    litryn_margin_protrusion_result *r = b->result;
-    if (r->pieces.length)
+    if (!line->adjustment_count)
     {
-        const litryn_margin_protrusion_piece *last =
-            &((const litryn_margin_protrusion_piece *)r->pieces.data)[r->pieces.length - 1];
-        bool continues = last->holder == next->holder && last->clusters == next->clusters;
-        for (unsigned k = 0; continues && k < LITRYN_MARGIN_PROTRUSION_KINDS; ++k)
-        {
-            continues = last->move[k] == next->move[k] &&
-                        last->at[k] + (r->count[k] - last->start[k]) == next->at[k];
-        }
-        if (continues)
-        {
-            return LITRYN_OK;
-        }
+        return 0;
     }
-    litryn_margin_protrusion_piece p = *next;
-    for (unsigned k = 0; k < LITRYN_MARGIN_PROTRUSION_KINDS; ++k)
+    const size_t paragraph = litryn_line_compose_read_paragraph(&b->lines, li);
+    const bool rtl = (litryn_typesetting_paragraph_at(&b->shaped, paragraph).base_level & 1u) != 0;
+    const bool both = litryn_justification_line_at(&b->spacing_reader, li).optical_justify;
+    return (unsigned char)(((both || !rtl) && line->left_protrusion) +
+                           ((both || rtl) && line->right_protrusion));
+}
+
+/* A composition patch certifies the clusters. The plan splice certifies the
+ * final spacing. Take only the intersection, at the same displacement. */
+static size_t certified(const builder *b, size_t li, size_t from, size_t most)
+{
+    if (li == from && li < b->request->kept_front)
     {
-        p.start[k] = r->count[k];
+        const size_t left = b->request->kept_front - li;
+        return left < most ? left : most;
     }
-    TRY(litryn_vector_append(&r->pieces, &p, 1));
-    if (foreign(r, &p))
-    {
-        /* Its holder is the previous result or one that result holds a reference to: alive. */
-        retain((litryn_margin_protrusion_result *)p.holder);
-    }
-    return LITRYN_OK;
+    const size_t left = b->composed.line_count - li;
+    return left == b->was.line_count - from && left <= b->request->kept_back ? most : 0;
 }
 
 /* Lines from li's records from the previous result, as many as the patch kept with it from one of
@@ -402,13 +373,23 @@ static litryn_result carry(builder *b, size_t li, size_t *carried)
     const litryn_margin_protrusion_line *old = q->lines + q->at[LITRYN_MARGIN_PROTRUSION_LINES] +
                                                (from - q->start[LITRYN_MARGIN_PROTRUSION_LINES]);
     size_t n = 0;
-    size_t opportunities = 0;
-    size_t adjustments = 0;
-    while (n < most && old[n].logical_final_advance ==
-                           litryn_tracking_line_at(&b->tracking, li + n).final_advance)
+    while (n < most)
     {
-        opportunities += old[n].opportunity_count;
-        adjustments += old[n].adjustment_count;
+        const size_t span = certified(b, li + n, from + n, most - n);
+        if (span)
+        {
+            b->report.work.certified_lines += span;
+            n += span;
+            continue;
+        }
+        ++b->report.work.advance_checks;
+        b->report.work.adjustments_checked += old[n].adjustment_count;
+        if (old[n].logical_final_advance !=
+                litryn_tracking_line_at(&b->tracking, li + n).final_advance ||
+            old[n].aligned != aligned_edges(b, li + n, &old[n]))
+        {
+            break;
+        }
         ++n;
     }
     if (!n)
@@ -421,16 +402,22 @@ static litryn_result carry(builder *b, size_t li, size_t *carried)
     /* The old view's numbers of the first line's records become this view's. */
     const size_t was[LITRYN_MARGIN_PROTRUSION_KINDS] = {
         from, old->first_opportunity + q->move[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES],
-        old->first_adjustment + q->move[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS]};
+        old->first_adjustment + q->move[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS],
+        old->first_aligned + q->move[LITRYN_MARGIN_PROTRUSION_ALIGNED]};
     for (unsigned k = 0; k < LITRYN_MARGIN_PROTRUSION_KINDS; ++k)
     {
         next.at[k] = q->at[k] + (was[k] - q->start[k]);
         next.move[k] = q->move[k] + (r->count[k] - was[k]);
     }
-    TRY(open_piece(b, &next));
+    TRY(litryn_protrusion_open_piece(r, &next));
     r->count[LITRYN_MARGIN_PROTRUSION_LINES] += n;
-    r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES] += opportunities;
-    r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS] += adjustments;
+    const litryn_margin_protrusion_line *last = &old[n - 1];
+    r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES] +=
+        last->first_opportunity - old->first_opportunity + last->opportunity_count;
+    r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS] +=
+        last->first_adjustment - old->first_adjustment + last->adjustment_count;
+    r->count[LITRYN_MARGIN_PROTRUSION_ALIGNED] +=
+        last->first_aligned - old->first_aligned + last->aligned;
     b->report.work.carried_lines += n;
     *carried = n;
     return LITRYN_OK;
@@ -445,7 +432,7 @@ static litryn_result build(builder *b)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_margin_protrusion_result *r = b->result;
-    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
+    b->lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t li = 0; li < b->composed.line_count; ++li)
     {
         if (b->previous)
@@ -459,8 +446,8 @@ static litryn_result build(builder *b)
                 continue;
             }
         }
-        const size_t paragraph = litryn_line_compose_read_paragraph(&lines, li);
-        if (!li || litryn_line_compose_read_paragraph(&lines, li - 1) != paragraph)
+        const size_t paragraph = litryn_line_compose_read_paragraph(&b->lines, li);
+        if (!li || litryn_line_compose_read_paragraph(&b->lines, li - 1) != paragraph)
         {
             b->line_in_paragraph = 0;
         }
@@ -473,7 +460,7 @@ static litryn_result build(builder *b)
             /* After carried lines, counted back to its paragraph's first: rare, as a patch keeps
              * whole paragraphs. */
             size_t first = li;
-            while (first && litryn_line_compose_read_paragraph(&lines, first - 1) == paragraph)
+            while (first && litryn_line_compose_read_paragraph(&b->lines, first - 1) == paragraph)
             {
                 --first;
             }
@@ -481,8 +468,8 @@ static litryn_result build(builder *b)
         }
         /* Its own records, which it numbers as its view does. */
         const litryn_margin_protrusion_piece own = {
-            .holder = r, .at = {r->lines.length, r->held, r->adjustments.length}};
-        TRY(open_piece(b, &own));
+            .holder = r, .at = {r->lines.length, r->held, r->adjustments.length, r->held_aligned}};
+        TRY(litryn_protrusion_open_piece(r, &own));
         litryn_margin_protrusion_line l = {
             .input_line = li,
             .logical_final_advance = litryn_tracking_line_at(&b->tracking, li).final_advance,
@@ -534,88 +521,16 @@ static litryn_result build(builder *b)
         l.opportunity_count =
             r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES] - l.first_opportunity;
         l.adjustment_count = r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS] - l.first_adjustment;
+        l.aligned = aligned_edges(b, li, &l);
+        l.first_aligned = r->count[LITRYN_MARGIN_PROTRUSION_ALIGNED];
+        r->count[LITRYN_MARGIN_PROTRUSION_ALIGNED] += l.aligned;
+        r->held_aligned += l.aligned;
         TRY(litryn_vector_append(&r->lines, &l, 1));
         ++r->count[LITRYN_MARGIN_PROTRUSION_LINES];
         ++b->report.work.lines;
         b->report.work.nonempty_lines += l.has_left;
     }
     return LITRYN_OK;
-}
-
-/* Its own pieces read its arrays, which are final once it is built. */
-static void seal(litryn_margin_protrusion_result *r)
-{
-    litryn_margin_protrusion_piece *p = r->pieces.data;
-    for (size_t i = 0; i < r->pieces.length; ++i)
-    {
-        if (!foreign(r, &p[i]))
-        {
-            p[i].lines = r->lines.data;
-            p[i].adjustments = r->adjustments.data;
-        }
-    }
-}
-
-/* More than this many pieces: the records are copied into the result, which then holds them all. */
-#define PIECE_LIMIT 64
-
-static litryn_result flatten(builder *b)
-{
-    litryn_margin_protrusion_result *r = b->result;
-    litryn_margin_protrusion_view v;
-    TRY(litryn_margin_protrusion_get(r, &v));
-    litryn_vector lines = {0};
-    litryn_vector adjustments = {0};
-    litryn_result s =
-        litryn_vector_init(&lines, r->allocator, sizeof(litryn_margin_protrusion_line),
-                           _Alignof(litryn_margin_protrusion_line));
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_init(&adjustments, r->allocator,
-                               sizeof(litryn_margin_protrusion_adjustment),
-                               _Alignof(litryn_margin_protrusion_adjustment));
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_reserve_exact(&lines, v.line_count);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_vector_reserve_exact(&adjustments, v.adjustment_count);
-    }
-    for (size_t i = 0; s == LITRYN_OK && i < v.line_count; ++i)
-    {
-        const litryn_margin_protrusion_line l = litryn_margin_protrusion_line_at(&v, i);
-        s = litryn_vector_append(&lines, &l, 1);
-    }
-    for (size_t i = 0; s == LITRYN_OK && i < v.adjustment_count; ++i)
-    {
-        const litryn_margin_protrusion_adjustment a = litryn_margin_protrusion_adjustment_at(&v, i);
-        s = litryn_vector_append(&adjustments, &a, 1);
-    }
-    if (s != LITRYN_OK)
-    {
-        litryn_vector_destroy(&adjustments);
-        litryn_vector_destroy(&lines);
-        return s;
-    }
-    const litryn_margin_protrusion_piece *p = r->pieces.data;
-    for (size_t i = 0; i < r->pieces.length; ++i)
-    {
-        if (foreign(r, &p[i]))
-        {
-            litryn_margin_protrusion_destroy((litryn_margin_protrusion_result *)p[i].holder);
-        }
-    }
-    litryn_vector_destroy(&r->lines);
-    litryn_vector_destroy(&r->adjustments);
-    r->lines = lines;
-    r->adjustments = adjustments;
-    r->held = v.opportunity_count;
-    r->pieces.length = 0;
-    const litryn_margin_protrusion_piece all = {
-        .lines = lines.data, .adjustments = adjustments.data, .holder = r};
-    return litryn_vector_append(&r->pieces, &all, 1);
 }
 
 litryn_result litryn_margin_protrusion_build(litryn_allocator allocator,
@@ -633,6 +548,9 @@ litryn_result litryn_margin_protrusion_build(litryn_allocator allocator,
     TRY(litryn_justification_get(b.expansion.justification, &b.spacing));
     b.spacing_reader = (litryn_justification_reader){.view = &b.spacing};
     TRY(litryn_line_compose_get(b.spacing.composition, &b.composed));
+    litryn_linebreak_view lb;
+    TRY(litryn_linebreak_get(b.composed.linebreak, &lb));
+    TRY(litryn_typesetting_get(lb.typesetting, &b.shaped));
     TRY(litryn_line_compose_patch_get(b.spacing.composition, &b.patch));
     b.previous =
         request->previous && b.patch.from && request->previous->origin == b.patch.from_origin
@@ -667,14 +585,9 @@ litryn_result litryn_margin_protrusion_build(litryn_allocator allocator,
     {
         status = build(&b);
     }
-    if (status == LITRYN_OK)
+    if (status == LITRYN_OK && b.report.outcome == LITRYN_MARGIN_PROTRUSION_READY)
     {
-        seal(b.result);
-    }
-    if (status == LITRYN_OK && b.report.outcome == LITRYN_MARGIN_PROTRUSION_READY &&
-        b.result->pieces.length > PIECE_LIMIT)
-    {
-        status = flatten(&b);
+        status = litryn_protrusion_seal(b.result);
     }
     if (status != LITRYN_OK || b.report.outcome != LITRYN_MARGIN_PROTRUSION_READY)
     {
@@ -689,145 +602,4 @@ litryn_result litryn_margin_protrusion_build(litryn_allocator allocator,
         *out = b.report;
     }
     return status;
-}
-
-void litryn_margin_protrusion_destroy(litryn_margin_protrusion_result *r)
-{
-    if (!r || --r->references)
-    {
-        return;
-    }
-    const litryn_margin_protrusion_piece *p = r->pieces.data;
-    for (size_t i = 0; i < r->pieces.length; ++i)
-    {
-        if (foreign(r, &p[i]))
-        {
-            litryn_margin_protrusion_destroy((litryn_margin_protrusion_result *)p[i].holder);
-        }
-    }
-    litryn_vector_destroy(&r->pieces);
-    litryn_vector_destroy(&r->adjustments);
-    litryn_vector_destroy(&r->lines);
-    litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_margin_protrusion_result));
-}
-
-litryn_result litryn_margin_protrusion_get(const litryn_margin_protrusion_result *r,
-                                           litryn_margin_protrusion_view *out)
-{
-    if (!r || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_margin_protrusion_piece *p = r->pieces.data;
-    /* One piece of its own records, numbered as they are: they are the view's arrays. */
-    const bool flat = r->pieces.length == 0 ||
-                      (r->pieces.length == 1 && !foreign(r, p) && !p->at[0] && !p->at[1] &&
-                       !p->at[2] && !p->move[0] && !p->move[1] && !p->move[2]);
-    *out = (litryn_margin_protrusion_view){
-        .result = r,
-        .tracking = r->tracking,
-        .line_count = r->count[LITRYN_MARGIN_PROTRUSION_LINES],
-        .opportunity_count = r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES],
-        .adjustment_count = r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS],
-        .pieces = p,
-        .piece_count = r->pieces.length,
-        .lines = flat ? r->lines.data : NULL,
-        .adjustments = flat ? r->adjustments.data : NULL};
-    return LITRYN_OK;
-}
-
-static bool same_script(litryn_typesetting_script a, litryn_typesetting_script c)
-{
-    return a.tag[0] == c.tag[0] && a.tag[1] == c.tag[1] && a.tag[2] == c.tag[2] &&
-           a.tag[3] == c.tag[3];
-}
-
-static bool same_rational(litryn_quantity_rational a, litryn_quantity_rational c)
-{
-    return a.numerator == c.numerator && a.denominator == c.denominator && a.negative == c.negative;
-}
-
-static bool same_key(const litryn_typesetting_key *a, const litryn_typesetting_key *c)
-{
-    return a->family.offset == c->family.offset && a->family.length == c->family.length &&
-           a->language.offset == c->language.offset && a->language.length == c->language.length &&
-           same_rational(a->size.absolute, c->size.absolute) &&
-           same_rational(a->size.em, c->size.em) && a->weight == c->weight &&
-           a->width == c->width && a->style == c->style && litryn_typesetting_same_features(a, c) &&
-           litryn_typesetting_same_tracking(a, c) && litryn_typesetting_same_position(a, c) &&
-           litryn_typesetting_same_transform(a, c);
-}
-
-static bool same_opportunity(const litryn_margin_protrusion_opportunity *x,
-                             const litryn_margin_protrusion_opportunity *y)
-{
-    const litryn_margin_protrusion_geometry *g = &x->geometry;
-    const litryn_margin_protrusion_geometry *h = &y->geometry;
-    return x->line == y->line && x->cluster == y->cluster && x->display_start == y->display_start &&
-           x->display_length == y->display_length && x->enabled == y->enabled &&
-           x->amount == y->amount && x->source == y->source && g->side == h->side &&
-           g->left_glyph == h->left_glyph && g->right_glyph == h->right_glyph &&
-           g->logical_start == h->logical_start && g->logical_length == h->logical_length &&
-           g->affinity == h->affinity && same_key(&g->key, &h->key) &&
-           g->face.value == h->face.value && same_script(g->script, h->script) &&
-           g->shaping_direction == h->shaping_direction &&
-           g->final_direction == h->final_direction && g->final_level == h->final_level &&
-           g->units_per_em == h->units_per_em && g->design_advance == h->design_advance &&
-           g->natural_advance == h->natural_advance && g->scale_numerator == h->scale_numerator &&
-           g->scale_denominator == h->scale_denominator &&
-           g->expanded_advance == h->expanded_advance && g->origin_mask == h->origin_mask;
-}
-
-bool litryn_margin_protrusion_equal(const litryn_margin_protrusion_result *x,
-                                    const litryn_margin_protrusion_result *y)
-{
-    litryn_margin_protrusion_view xv;
-    litryn_margin_protrusion_view yv;
-    if (!x || !y || litryn_margin_protrusion_get(x, &xv) != LITRYN_OK ||
-        litryn_margin_protrusion_get(y, &yv) != LITRYN_OK || xv.line_count != yv.line_count ||
-        xv.opportunity_count != yv.opportunity_count || xv.adjustment_count != yv.adjustment_count)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < xv.line_count; ++i)
-    {
-        const litryn_margin_protrusion_line a = litryn_margin_protrusion_line_at(&xv, i);
-        const litryn_margin_protrusion_line c = litryn_margin_protrusion_line_at(&yv, i);
-        if (a.input_line != c.input_line || a.logical_final_advance != c.logical_final_advance ||
-            a.left_protrusion != c.left_protrusion || a.right_protrusion != c.right_protrusion ||
-            a.optical_advance != c.optical_advance || a.has_left != c.has_left ||
-            a.has_right != c.has_right || a.left_enabled != c.left_enabled ||
-            a.right_enabled != c.right_enabled || a.left_source != c.left_source ||
-            a.right_source != c.right_source || a.left_cluster != c.left_cluster ||
-            a.right_cluster != c.right_cluster || a.first_opportunity != c.first_opportunity ||
-            a.opportunity_count != c.opportunity_count ||
-            a.first_adjustment != c.first_adjustment || a.adjustment_count != c.adjustment_count)
-        {
-            return false;
-        }
-    }
-    for (size_t i = 0; i < xv.opportunity_count; ++i)
-    {
-        litryn_margin_protrusion_opportunity a;
-        litryn_margin_protrusion_opportunity c;
-        if (litryn_margin_protrusion_opportunity_at(&xv, i, &a) != LITRYN_OK ||
-            litryn_margin_protrusion_opportunity_at(&yv, i, &c) != LITRYN_OK ||
-            !same_opportunity(&a, &c))
-        {
-            return false;
-        }
-    }
-    for (size_t i = 0; i < xv.adjustment_count; ++i)
-    {
-        const litryn_margin_protrusion_adjustment a =
-            litryn_margin_protrusion_adjustment_at(&xv, i);
-        const litryn_margin_protrusion_adjustment c =
-            litryn_margin_protrusion_adjustment_at(&yv, i);
-        if (a.line != c.line || a.opportunity != c.opportunity || a.cluster != c.cluster ||
-            a.side != c.side || a.amount != c.amount)
-        {
-            return false;
-        }
-    }
-    return true;
 }

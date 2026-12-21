@@ -880,6 +880,35 @@ static bool dependencies_invalidate(void)
     return true;
 }
 
+/* Changing the only side break clears both the opening and the inserted
+ * blank, preserving the marks of the following paginate. */
+static bool side_marks_follow_breaks(void)
+{
+    static const char text[] = "\\document(binding:left,header:(first:{Chapter},rest:{Running}))\n"
+                               "\\paginate(a){First.\n\n\\block(break-before:none){Second.}}\n"
+                               "\\paginate(b){Third.\n\n\\block(break-before:page){Fourth.}}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    const size_t at = offset_of(t.s, "break-before:none") + strlen("break-before:");
+    const char *breaks[] = {"none", "right", "none", "page", "right", "none"};
+    const size_t pages[] = {3, 5, 3, 4, 5, 3};
+    for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); ++i)
+    {
+        if (i)
+        {
+            CHECK(session_edit(&t, at, at + strlen(breaks[i - 1]), breaks[i]));
+        }
+        litryn_live_snapshot snap;
+        litryn_native_edit_view view;
+        CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK &&
+              view.pages == pages[i]);
+    }
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    return true;
+}
+
 /* Each instance reads its own margin text. Changing the header shifts the footer
  * and the body in source, and changes no glyph or target in either of them. */
 static bool margin_text_readers(void)
@@ -7792,6 +7821,9 @@ static bool declared_inputs_equal_cold(void)
                 fprintf(stderr, "renumbered marks, protrusion %d, edit %zu: %zu composed\n",
                         protrude, e, plans[1]);
             CHECK(plans[1] == composed[protrude][e]);
+            /* Nine marks change, including 9 to 10 or back. Their two
+             * surrounding runs each keep their shaper output. */
+            CHECK(t[0].report.shaper_calls > 0 && t[0].report.shaper_calls <= (e ? 18u : 22u));
         }
         CHECK(close_three(t));
     }
@@ -9693,10 +9725,11 @@ int main(int argc, char **argv)
     int result = 0;
     if (argc == 2 && !strcmp(argv[1], "--exact-set"))
     {
-        result = stopped_object_read() && exact_pages_are_a_set() && captured_stop_intervals() &&
-                         relocation_reads_its_page(8) && relocation_reads_its_page(64) &&
-                         a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
-                         source_pages_by_reach() && an_asked_page_of_several_stories_is_exact() &&
+        result = side_marks_follow_breaks() && stopped_object_read() && exact_pages_are_a_set() &&
+                         captured_stop_intervals() && relocation_reads_its_page(8) &&
+                         relocation_reads_its_page(64) && a_selection_makes_its_ends_exact() &&
+                         last_lines_take_the_next_page() && source_pages_by_reach() &&
+                         an_asked_page_of_several_stories_is_exact() &&
                          a_reveal_at_a_story_end_asks_its_page() &&
                          a_reveal_of_a_structural_place_finds_its_page()
                      ? 0
@@ -9737,14 +9770,14 @@ int main(int argc, char **argv)
     else
         result =
             unrelated_growth() && long_editing_keeps_memory() && dependencies_invalidate() &&
-                    margin_text_readers() && repeated_text_and_transforms() &&
-                    retained_problems() && retained_blank_keeps_marker() &&
-                    shared_values_invalidate() && value_functions_invalidate() &&
-                    lua_arguments_read_values() && resources_invalidate() && cache_off() &&
-                    retained_story_edits() && sections_refer_to_retained_units() &&
-                    unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
-                    moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    letters_by_notes_take_the_realization() &&
+                    margin_text_readers() && side_marks_follow_breaks() &&
+                    repeated_text_and_transforms() && retained_problems() &&
+                    retained_blank_keeps_marker() && shared_values_invalidate() &&
+                    value_functions_invalidate() && lua_arguments_read_values() &&
+                    resources_invalidate() && cache_off() && retained_story_edits() &&
+                    sections_refer_to_retained_units() && unit_read_encodes_its_page() &&
+                    an_edit_collects_its_paragraphs() && moved_lines_keep_their_paint_units() &&
+                    notes_keep_their_lines() && letters_by_notes_take_the_realization() &&
                     letters_by_maths_take_the_realization() &&
                     letters_by_contents_take_the_realization() &&
                     letters_by_pictures_take_the_realization() &&

@@ -57,7 +57,7 @@ static bool mapping(void)
     test_allocator_state state = {0};
     litryn_source_projection *p = NULL;
     CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, sizeof(bytes) - 1, 7,
-                                          SIZE_MAX, &p) == LITRYN_OK);
+                                          SIZE_MAX, LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
     const litryn_source_projection_info info = litryn_source_projection_get(p);
     CHECK(info.bom && info.first_eol == LITRYN_SOURCE_EOL_CRLF && info.utf16_length == 11);
     CHECK(info.text_bytes == sizeof(projected) - 1 &&
@@ -82,8 +82,9 @@ static bool mapping(void)
     for (size_t limit = info.storage_bytes - 1; limit <= info.storage_bytes + 1; ++limit)
     {
         p = NULL;
-        const litryn_result r = litryn_source_projection_create(test_allocator_make(&state), bytes,
-                                                                sizeof(bytes) - 1, 1, limit, &p);
+        const litryn_result r =
+            litryn_source_projection_create(test_allocator_make(&state), bytes, sizeof(bytes) - 1,
+                                            1, limit, LITRYN_PROJECTION_COPY, &p);
         CHECK(r == (limit < info.storage_bytes ? LITRYN_ERROR_LIMIT : LITRYN_OK));
         litryn_source_projection_destroy(p);
     }
@@ -177,7 +178,8 @@ static bool atoms(void)
         test_allocator_state state = {0};
         litryn_source_projection *p = NULL;
         CHECK(litryn_source_projection_create(test_allocator_make(&state), rows[row].bytes,
-                                              rows[row].length, 3, SIZE_MAX, &p) == LITRYN_OK);
+                                              rows[row].length, 3, SIZE_MAX, LITRYN_PROJECTION_COPY,
+                                              &p) == LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
         CHECK(info.atoms == rows[row].count && info.utf16_length == rows[row].units);
         CHECK(info.text_bytes == strlen(rows[row].text) &&
@@ -218,8 +220,8 @@ static bool long_run(void)
     CHECK(litryn_allocate(litryn_allocator_system(), n, 1, &raw) == LITRYN_OK);
     memset(raw, 0x80, n);
     litryn_source_projection *p = NULL;
-    CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, n, 1, SIZE_MAX, &p) ==
-          LITRYN_OK);
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, n, 1, SIZE_MAX,
+                                          LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
     const litryn_source_projection_info info = litryn_source_projection_get(p);
     test_atom table[2];
     CHECK(info.atoms == 2 && info.utf16_length == 2 && table_atoms(p, 1, raw, table, 2) == 2);
@@ -254,7 +256,7 @@ static bool atom_fuzz(void)
         test_allocator_state state = {0};
         litryn_source_projection *p = NULL;
         CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 1,
-                                              SIZE_MAX, &p) == LITRYN_OK);
+                                              SIZE_MAX, LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
         total_atoms += info.atoms;
         test_atom table[sizeof(bytes)];
@@ -319,7 +321,7 @@ static bool atom_fuzz(void)
         /* The same bytes: no patch; one byte changed: a patch over it. */
         litryn_source_projection *q = NULL;
         CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 2,
-                                              SIZE_MAX, &q) == LITRYN_OK);
+                                              SIZE_MAX, LITRYN_PROJECTION_COPY, &q) == LITRYN_OK);
         litryn_source_projection_patch patch;
         CHECK(litryn_source_projection_difference(p, bytes, q, bytes, &patch) == LITRYN_OK &&
               patch.from == patch.to && !patch.inserted);
@@ -333,7 +335,8 @@ static bool atom_fuzz(void)
             const unsigned char was = bytes[changed];
             bytes[changed] = alphabet[(random >> 16) % sizeof(alphabet)];
             CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 2,
-                                                  SIZE_MAX, &q) == LITRYN_OK);
+                                                  SIZE_MAX, LITRYN_PROJECTION_COPY,
+                                                  &q) == LITRYN_OK);
             CHECK(litryn_source_projection_difference(p, original, q, bytes, &patch) == LITRYN_OK);
             /* Shown alike, line endings aside, exactly when text and atoms are equal. */
             const litryn_source_projection_info other = litryn_source_projection_get(q);
@@ -376,22 +379,22 @@ static bool failures(void)
         for (size_t fail = 1; fail <= inputs[input].allocations; ++fail)
         {
             state = (test_allocator_state){.fail_on_attempt = fail};
-            CHECK(litryn_source_projection_create(test_allocator_make(&state), inputs[input].bytes,
-                                                  inputs[input].length, 1, SIZE_MAX,
-                                                  &p) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(litryn_source_projection_create(
+                      test_allocator_make(&state), inputs[input].bytes, inputs[input].length, 1,
+                      SIZE_MAX, LITRYN_PROJECTION_COPY, &p) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(!p && !state.live_count && !state.metadata_error);
             state.fail_on_attempt = 0;
             CHECK(litryn_source_projection_create(test_allocator_make(&state), inputs[input].bytes,
                                                   inputs[input].length, 1, SIZE_MAX,
-                                                  &p) == LITRYN_OK);
+                                                  LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
             CHECK(state.attempts == inputs[input].allocations + fail);
             litryn_source_projection_destroy(p);
             p = NULL;
             CHECK(!state.live_count && !state.metadata_error);
         }
     }
-    CHECK(litryn_source_projection_create(test_allocator_make(&state), NULL, 0, 1, SIZE_MAX, &p) ==
-          LITRYN_OK);
+    CHECK(litryn_source_projection_create(test_allocator_make(&state), NULL, 0, 1, SIZE_MAX,
+                                          LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
     size_t byte = 1;
     CHECK(litryn_source_projection_to_byte(p, 1, 0, &byte) == LITRYN_OK && byte == 0);
     litryn_source_projection_destroy(p);
@@ -438,7 +441,7 @@ static bool insertion(void)
                                               &length) == LITRYN_OK);
         litryn_source_projection *p = NULL;
         CHECK(litryn_source_projection_create(litryn_allocator_system(), out, length, 1, SIZE_MAX,
-                                              &p) == LITRYN_OK &&
+                                              LITRYN_PROJECTION_COPY, &p) == LITRYN_OK &&
               !litryn_source_projection_get(p).atoms);
         litryn_source_projection_destroy(p);
         litryn_deallocate(litryn_allocator_system(), out, length, 1);
@@ -502,9 +505,10 @@ static bool projection_patches(void)
         litryn_source_projection *b = NULL;
         CHECK(litryn_source_projection_create(test_allocator_make(&memory), rows[i].before,
                                               strlen(rows[i].before), 1, SIZE_MAX,
-                                              &a) == LITRYN_OK);
+                                              LITRYN_PROJECTION_COPY, &a) == LITRYN_OK);
         CHECK(litryn_source_projection_create(test_allocator_make(&memory), rows[i].after,
-                                              strlen(rows[i].after), 2, SIZE_MAX, &b) == LITRYN_OK);
+                                              strlen(rows[i].after), 2, SIZE_MAX,
+                                              LITRYN_PROJECTION_COPY, &b) == LITRYN_OK);
         const size_t allocations = memory.attempts;
         litryn_source_projection_patch patch;
         CHECK(litryn_source_projection_difference(a, rows[i].before, b, rows[i].after, &patch) ==
@@ -576,7 +580,7 @@ static bool generated_boundary_oracle(void)
     units[1024] = total_units;
     litryn_source_projection *p = NULL;
     CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, raw_length, 17, SIZE_MAX,
-                                          &p) == LITRYN_OK);
+                                          LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
     const litryn_source_projection_info info = litryn_source_projection_get(p);
     CHECK(info.text_bytes == shown_length && !memcmp(info.text, shown, shown_length));
     for (size_t i = 0; i <= 1024; ++i)
@@ -634,8 +638,8 @@ static bool projection_scaling(void)
             ((unsigned char *)raw)[i] = 0xe9;
         }
         litryn_source_projection *p = NULL;
-        CHECK(litryn_source_projection_create(allocator, raw, n, 1, 24u * 1024u * 1024u, &p) ==
-              LITRYN_OK);
+        CHECK(litryn_source_projection_create(allocator, raw, n, 1, 24u * 1024u * 1024u,
+                                              LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
         CHECK(info.utf16_length == n && info.boundaries == n + 1 &&
               info.atoms == (atoms ? n / 2 : 0) && info.text_bytes == (atoms ? 2 * n : n));
@@ -665,8 +669,8 @@ static bool projection_scaling(void)
         for (size_t limit = info.storage_bytes - 1; limit <= info.storage_bytes + 1; ++limit)
         {
             p = NULL;
-            const litryn_result r =
-                litryn_source_projection_create(allocator, raw, n, 1, limit, &p);
+            const litryn_result r = litryn_source_projection_create(allocator, raw, n, 1, limit,
+                                                                    LITRYN_PROJECTION_COPY, &p);
             CHECK(limit < info.storage_bytes ? r == LITRYN_ERROR_LIMIT && !p : r == LITRYN_OK);
             litryn_source_projection_destroy(p);
         }
@@ -713,7 +717,7 @@ static bool script_storage(void)
         }
         litryn_source_projection *p = NULL;
         CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, length, 1, SIZE_MAX,
-                                              &p) == LITRYN_OK);
+                                              LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
         /* Every boundary maps both ways, and a byte inside a scalar maps to none. */
         size_t at = 0, units = 0, checked = 0;
@@ -774,7 +778,9 @@ static bool derived_projections(void)
     size_t edits = 0;
     for (size_t round = 0; round < 1200; ++round)
     {
-        unsigned char bytes[96], next[96];
+        unsigned char buffer[2][96];
+        unsigned char *bytes = buffer[0];
+        unsigned char *next = buffer[1];
         random = random * 1664525u + 1013904223u;
         size_t length = (random >> 8) % 64;
         /* Plain rounds, BOM rounds, rounds of every form and of two-byte steps. */
@@ -798,11 +804,12 @@ static bool derived_projections(void)
         {
             memcpy(bytes, "\xef\xbb\xbf", 3);
         }
+        bytes[length] = 0;
         test_allocator_state state = {0};
         const litryn_allocator allocator = test_allocator_make(&state);
         litryn_source_projection *p = NULL;
-        CHECK(litryn_source_projection_create(allocator, bytes, length, 1, SIZE_MAX, &p) ==
-              LITRYN_OK);
+        CHECK(litryn_source_projection_create(allocator, bytes, length, 1, SIZE_MAX,
+                                              LITRYN_PROJECTION_SNAPSHOT, &p) == LITRYN_OK);
         for (litryn_u64 step = 2; step < 10; ++step)
         {
             random = random * 1664525u + 1013904223u;
@@ -825,15 +832,16 @@ static bool derived_projections(void)
             }
             memcpy(next + from + inserted, bytes + to, length - to);
             const size_t after = length - (to - from) + inserted;
+            next[after] = 0;
             litryn_source_projection *whole = NULL, *derived = NULL;
-            CHECK(litryn_source_projection_create(allocator, next, after, step, SIZE_MAX, &whole) ==
-                  LITRYN_OK);
+            CHECK(litryn_source_projection_create(allocator, next, after, step, SIZE_MAX,
+                                                  LITRYN_PROJECTION_COPY, &whole) == LITRYN_OK);
             litryn_source_projection_patch expected, patch;
             CHECK(litryn_source_projection_difference(p, bytes, whole, next, &expected) ==
                   LITRYN_OK);
-            CHECK(litryn_source_projection_derive(allocator, p, bytes, next, after, from, to,
-                                                  from + inserted, step, SIZE_MAX, &derived,
-                                                  &patch) == LITRYN_OK);
+            CHECK(litryn_source_projection_derive(
+                      allocator, p, bytes, next, after, from, to, from + inserted, step, SIZE_MAX,
+                      LITRYN_PROJECTION_SNAPSHOT, &derived, &patch) == LITRYN_OK);
             if (!litryn_source_projection_equal(derived, whole) || patch.from != expected.from ||
                 patch.to != expected.to || patch.inserted != expected.inserted)
             {
@@ -841,12 +849,18 @@ static bool derived_projections(void)
                         (unsigned long long)step, from, to, inserted, length);
             }
             CHECK(litryn_source_projection_equal(derived, whole));
+            const litryn_source_projection_info view = litryn_source_projection_get(derived);
+            const bool exact = !view.atoms && !memchr(next, '\r', after);
+            CHECK(view.copied_bytes <= view.text_bytes && (!exact || !view.copied_bytes));
+            CHECK((view.text == next + (view.bom ? 3 : 0)) == exact);
             CHECK(patch.from == expected.from && patch.to == expected.to &&
                   patch.inserted == expected.inserted);
             litryn_source_projection_destroy(whole);
             litryn_source_projection_destroy(p);
             p = derived;
-            memcpy(bytes, next, after);
+            unsigned char *released = bytes;
+            bytes = next;
+            next = released;
             length = after;
             ++edits;
         }
@@ -861,7 +875,7 @@ static bool derived_projections(void)
     };
 
     void *memory = NULL;
-    CHECK(litryn_allocate(litryn_allocator_system(), 2 * LONG + 1, 1, &memory) == LITRYN_OK);
+    CHECK(litryn_allocate(litryn_allocator_system(), 2 * LONG + 2, 1, &memory) == LITRYN_OK);
     unsigned char *text = memory, *typed = text + LONG;
     for (size_t i = 0; i < LONG; ++i)
     {
@@ -870,20 +884,29 @@ static bool derived_projections(void)
     memcpy(typed, text, LONG / 2);
     typed[LONG / 2] = 'x';
     memcpy(typed + LONG / 2 + 1, text + LONG / 2, LONG / 2);
+    typed[LONG + 1] = 0;
     litryn_source_projection *p = NULL, *derived = NULL, *whole = NULL;
-    CHECK(litryn_source_projection_create(litryn_allocator_system(), text, LONG, 1, SIZE_MAX, &p) ==
-          LITRYN_OK);
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), text, LONG, 1, SIZE_MAX,
+                                          LITRYN_PROJECTION_COPY, &p) == LITRYN_OK);
     litryn_source_projection_patch patch;
-    CHECK(litryn_source_projection_derive(litryn_allocator_system(), p, text, typed, LONG + 1,
-                                          LONG / 2, LONG / 2, LONG / 2 + 1, 2, SIZE_MAX, &derived,
-                                          &patch) == LITRYN_OK);
+    CHECK(litryn_source_projection_derive(
+              litryn_allocator_system(), p, text, typed, LONG + 1, LONG / 2, LONG / 2, LONG / 2 + 1,
+              2, SIZE_MAX, LITRYN_PROJECTION_SNAPSHOT, &derived, &patch) == LITRYN_OK);
     CHECK(litryn_source_projection_create(litryn_allocator_system(), typed, LONG + 1, 2, SIZE_MAX,
-                                          &whole) == LITRYN_OK);
+                                          LITRYN_PROJECTION_COPY, &whole) == LITRYN_OK);
     const litryn_source_projection_info info = litryn_source_projection_get(derived);
-    CHECK(litryn_source_projection_equal(derived, whole) && info.visited_bytes <= 16 &&
+    CHECK(info.text == typed && !info.copied_bytes &&
+          litryn_source_projection_equal(derived, whole) && info.visited_bytes <= 16 &&
           patch.from == LONG / 2 && patch.to == LONG / 2 && patch.inserted == 1 &&
           patch.visited_bytes <= 64);
     litryn_source_projection_destroy(whole);
+    /* A buffer without the promised terminator cannot become a snapshot. */
+    unsigned char bad[] = {'a', 'b'};
+    litryn_source_projection *invalid = NULL;
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), bad, 1, 1, SIZE_MAX,
+                                          LITRYN_PROJECTION_SNAPSHOT,
+                                          &invalid) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !invalid);
     /* Each allocation of the derivation failed in turn: out of memory, the outputs untouched. */
     size_t sites = 0;
     for (size_t fail = 1;; ++fail)
@@ -894,7 +917,7 @@ static bool derived_projections(void)
         litryn_source_projection_patch untouched = {7, 7, 7, 7}, got = untouched;
         const litryn_result r = litryn_source_projection_derive(
             test_allocator_make(&state), p, text, typed, LONG + 1, LONG / 2, LONG / 2, LONG / 2 + 1,
-            2, SIZE_MAX, &out, &got);
+            2, SIZE_MAX, LITRYN_PROJECTION_COPY, &out, &got);
         if (r == LITRYN_OK)
         {
             CHECK(litryn_source_projection_equal(out, derived));
@@ -907,8 +930,19 @@ static bool derived_projections(void)
         ++sites;
     }
     litryn_source_projection_destroy(derived);
+    /* The same edit with normalized text needs the preserved prefix and suffix. */
+    litryn_source_projection *normalized = NULL;
+    typed[LONG / 2] = '\r';
+    CHECK(litryn_source_projection_derive(
+              litryn_allocator_system(), p, text, typed, LONG + 1, LONG / 2, LONG / 2, LONG / 2 + 1,
+              2, SIZE_MAX, LITRYN_PROJECTION_SNAPSHOT, &normalized, &patch) == LITRYN_OK);
+    const litryn_source_projection_info copied = litryn_source_projection_get(normalized);
+    CHECK(copied.text != typed && copied.copied_bytes >= LONG - 8 && copied.copied_bytes < LONG &&
+          copied.text[LONG / 2] == '\n');
+    litryn_source_projection_destroy(normalized);
+    typed[LONG / 2] = 'x';
     litryn_source_projection_destroy(p);
-    litryn_deallocate(litryn_allocator_system(), memory, 2 * LONG + 1, 1);
+    litryn_deallocate(litryn_allocator_system(), memory, 2 * LONG + 2, 1);
     printf("projection derivations=%zu equal to whole; a letter in %d bytes visits %zu, "
            "%zu allocation sites\n",
            edits, LONG, info.visited_bytes, sites);

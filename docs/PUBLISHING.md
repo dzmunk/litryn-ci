@@ -1380,8 +1380,10 @@ paragraph takes the paragraph-local edit again.
   an edit map states its runs); line breaks and hyphenation keep the other paragraphs' records,
   hyphenation adding the paragraphs whose provider key changed to the runs, and the plan store
   takes the other paragraphs' plans by place.
-  A record is read through its piece, which past a few pieces an index by record number finds
-  without a search. Records are never copied into another chunk, so whatever holds a chunk holds
+  A record is read through its piece. Paragraphs and runs use the last piece starting
+  at or before their number. For scalars, graphemes, glyphs and clusters an additional
+  index by record number shortens the search past a few pieces.
+  These records stay in their original chunks, so whatever holds a chunk holds
   only the records shaped with it, the paragraphs a change replaced among them. A
   built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
   records equal what its shaping records make of them (checked when it is built) reads them there,
@@ -1391,31 +1393,66 @@ paragraph takes the paragraph-local edit again.
   compares them for a paragraph whose chunk the last itemization's is: one chunk at one place is
   equal, and another chunk's part is signed from its records when compared. The shaping
   holds the identity of the typography store its signatures were made against
-  (`litryn_typography_store_identity`). A realization that takes the last one for an edited
-  paragraph keeps its store, and against the same store a paragraph whose signature holds the chunk
+  (`litryn_typography_store_identity`). With shared records, the evaluated driver's
+  unchanged prefix and suffix go straight to shaping as ranges. The session's input stamp
+  must identify the exact capture the driver took from. Within either end every chunk keeps
+  its paragraph, objects, supplier values and relative positions, even across a split or join.
+  The byte and item offsets each change by a constant within that end. Rebinding clears the
+  stamp. A different pass, a missing stamp, drop caps or styled first lines require comparison.
+  Shaping still matches from both ends inside the changed interval.
+  Against the same store a paragraph whose signature holds the chunk
   now at its place, at the same offsets in it, with the same contexts by number and the same plan
   inputs, is equal without being signed; one with a drop cap, a first-line style or objects is
-  always signed. An equal paragraph found otherwise takes its new signature in place of the old,
+  signed when compared. An equal paragraph found otherwise takes its new signature in place of the old,
   which then holds its chunk even when that is not keepable (made with the shaping's allocator):
   such a chunk is made again by every full realization, so only a paragraph kept from the last
-  one's holds it, and a failed build leaves no chunk alive. So the first letter after a full
-  realization signs its paragraphs whose chunks are not keepable once, and a letter after that the
-  paragraphs it touched. Against another store every paragraph is signed again, its
+  one's holds it, and a failed build leaves no chunk alive. Without shared records
+  every paragraph is signed again, its
   contexts, objects and plan inputs by value; a values record is signed once a shaping, and every
   context pointing at it copies those bytes. Signatures are patched in place: the new ones'
   bytes are appended, and those no signature holds any longer are given back once they are half of
-  them. Paragraph and run records are patched in place: those before the first paragraph shaped
-  stay as they are, the shaped paragraphs' are written, and the other kept ones move where they now
-  are, renumbered. A run's
-  key names strings by offset, which the store's content determines: the shaping keeps its store's
+  them. While matching paragraphs, shaping groups adjacent matches moved by the same
+  byte and item offsets. Suppressed items in a gap can change an item offset alone.
+  Each group takes its intersections with the old pieces in order
+  (`typesetting_segments.c`), carrying the relative links of styled paragraphs.
+  Newly shaped ranges enter the same sequence. Each shaping chunk owns its paragraph
+  records. A piece supplies their current paragraph, byte, run, scalar and grapheme
+  numbers. The last styled paragraph in a piece finds the next through the pieces'
+  first styled paragraphs, so a deleted paragraph cannot remain on the list.
+  Each piece holds its run block by reference. A run view pairs an immutable record
+  with the current paragraph, byte, context, glyph and cluster positions. Even a
+  change of all five leaves the run in its block. If the typography strings change,
+  the result stages the kept runs with fresh keys in a separate block. The old
+  pieces and their blocks remain valid until the entire join succeeds.
+  When sealing a run block, shaping counts from each run to the next change of
+  face or tracking sign (negative, zero or positive). Readers clip those lengths
+  at piece boundaries. Flow discovers tracking and `text_layout_faces.c` gathers
+  space and margin metrics by group, keeping the previous order of face queries.
+  A run's key names strings by offset, which the store's content determines: the shaping keeps its store's
   strings (`litryn_typography_store_strings`), and a kept run's key is read again from the new
-  store only where that store's strings differ. Stores end when fonts change. Line-break and
+  store only where that store's strings differ. Stores end when fonts change.
+  In a paragraph made again, `typesetting_runs.c` checks whether the only text changes
+  are within nonempty ASCII numbers. A matching run entirely before or after those changes
+  can replay its glyphs in order, even when the number grows or shrinks
+  ([TYPESETTING](TYPESETTING.md#a-runs-context)). This needs the same strings, relative range
+  from the matching end, full paragraph context, face, key, level, script and direction.
+  Both fresh and replayed glyphs go through normal cluster publication at the current positions.
+  The paragraph still goes through character analysis, font resolution and break discovery.
+  To locate marks, frame layout reads the first logical byte per supplier in each
+  ordered chunk, using the current supplier bindings. It reads mappings directly for
+  chunks without ordered, representable starts. One mark can span suppliers. A flat
+  mapping walk checks the identities, order and positions under verification.
+  The footnote renumbering test checks fresh publication and bounds shaper calls at 22 for an
+  added note and 18 for its removal, with and without protrusion. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from. A paragraph's line-break
-  opportunities are an immutable reference-counted chunk relative to the paragraph's start; a later
-  analysis holds a kept paragraph's chunk and writes only its descriptor (its logical start and the
-  number of its first opportunity), so a letter copies no other paragraph's opportunities. Hyphenation
-  spans and candidates are held the same way, a paragraph's chunk with its key.
+  opportunities are an immutable reference-counted chunk relative to the paragraph's start.
+  The persistent sequence holds the descriptors of unchanged ranges. Its sums give the logical
+  and opportunity offsets of each block view. A different allocator copies the descriptors,
+  keeping the chunks. A missing dictionary requires reanalysis of the affected paragraphs.
+  Hyphenation shares ranges in the same sequence structure when the provider keys match.
+  A uniform key is derived once from the policy and pack generation when no paragraph changes
+  the policy or its word rules. Verification still reads each paragraph independently.
 - **Plans and composition.** Each stored paragraph has a stable identity, numbered in its store's own
   range. Paragraphs the shaping kept take their key and candidates from the stored entry, and when
   the key and placement equal the entry's the plan is restored without hashing. The store's retained
@@ -1447,10 +1484,18 @@ paragraph takes the paragraph-local edit again.
   scaling records again from the held plans, and checks only the edited paragraphs' lines against
   them, every other line being the last build's, which its build checked (all of them under verify).
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
-  reference in the same way, protrusion taking each run of kept lines that one of the last result's
-  pieces holds at once, after comparing their final advances; the word spaces justification moved
-  and the fragments expansion scaled are counted with each paragraph's records, so a layout's
-  counts add up its paragraphs'. Line
+  reference. When the composition patch names the retained spacing's composition and maps the
+  same line interval, justification moves the first cluster and measurement fragment by the
+  patch's offsets. Otherwise it reads the first run. Verification checks these bases even in
+  paragraphs without adjustments.
+  Protrusion takes each run of kept lines that one of the last result's
+  pieces holds at once. Where the composition patch and the plan splice both kept the same
+  lines from the same generation, their final advances and alignment are known. Elsewhere
+  each advance and count of aligned edges is compared. Each piece counts opportunities,
+  adjustments and aligned nonzero hangs by differences of line prefixes. Verification also
+  counts the hangs directly from the adjustments, paragraph directions and justification.
+  The word spaces justification moved and the fragments expansion scaled are counted with
+  each paragraph's records. Line
   geometry is a stage of the chunk driver: a sequence of one chunk per paragraph counting its lines,
   its fragments and itself, each chunk's record the paragraph's records in a reference-counted chunk
   of the build that made them, numbered as that build numbered them. A paragraph's numbers now are
@@ -1470,7 +1515,10 @@ paragraph takes the paragraph-local edit again.
   reference. Its readers read
   paragraphs, lines and fragments through a reader that keeps its paragraph and a cursor in the
   sequence, stepping to the next paragraphs in constant time and finding any other in time
-  logarithmic in the paragraphs; a build that made every paragraph is also read as arrays. The frame flow records its
+  logarithmic in the paragraphs; a build that made every paragraph is also read as arrays. Frame flow reads
+  selected line positions and keep floors directly from the plan during placement.
+  The position reader maps a note line to its area after the thread and adds the gap once.
+  The frame flow records its
   cursor at each paragraph's entry (region, line, height used and virtual height, lines placed, the
   region's first line and line count, the note regions). Under that proof, from a last flow kept
   with the store's generation, it takes the placement of the paragraphs before the edited ones and
@@ -1496,7 +1544,11 @@ paragraph takes the paragraph-local edit again.
 - **Pages.** Each page has an exact signature (each line's paragraph identity, line number,
   page-relative placement and boxes, the page box, colour and decoration runs) and a semantic
   signature (`litryn_page_semantics`: items, mappings, targets, authorities and origins over its bytes,
-  relative to the page). A story can have no lines on most of the paper. In the page index its
+  relative to the page). For plans in input order the signer reads each identity and first
+  line directly from the selected paragraph, also during continuation. Publishing and
+  rewinding paragraphs maintain the order check. Verify compares the selected ranges with
+  every replayed line's input paragraph. A paragraph without lines supplies no first line.
+  A story can have no lines on most of the paper. In the page index its
   first exact page without lines stands for byte-identical signatures. A new page without lines
   can take that signature after comparing the full page box, cluster count, block extent, blank
   and overfull flags. Different paper still goes through ordinary matching. Verification signs
@@ -1683,8 +1735,11 @@ reconstruction. The stage must compare all inputs before taking a candidate. The
 walk stops making at the first of a keep group that is handed the cursor the last generation's
 paragraph there was, and takes every later chunk as it stood, by reference (under verify each taken
 plan is compared with the plan the same request built whole sets there: the lines, numbers and
-places it set, not the regions its placement was made from); the result's lines
-are still restored from the taken plans, numbered on; where no later region absorbs the change, every paragraph to
+places it set, independently of the regions its placement was made from). Staging holds the
+prior sequence once. Ranges in it interleave with a dense vector of fresh plans. A rewind
+returns the discarded lines and key bytes to the quota and shortens the ranges. The result's
+lines are still restored from the taken plans and numbered on. Where no later region absorbs
+the change, every paragraph to
 the text's end is placed so (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
 the paragraphs placed from the edit on). A flow with regions added or taken away past those both
 have equal (a page more or fewer, as the page counts a paragraph's lines move are tried) is spliced
@@ -1904,7 +1959,13 @@ breaks moved onto markers and column-edge objects. A table hands its after-space
 next row. The second walk combines those inputs with shaping, producing the composer's
 setup, placement fields and strut together. A marker hands its line extents to the next
 paragraph. Both walks stop propagating at an equal prefix. Flags folded over the sequence
-locate features and refusals without scanning all records. A quarter-turned cell's learnt
+locate features and refusals without scanning all records. Page marks depend on breaks
+after those moves. A flow with no qualifying break replaces its old marks with an empty
+run. Otherwise a single line walk records page occupancy and the first occurrence of
+each break. A side break marks its preceding page blank only if that page has no lines.
+The same input rows flag block figures and paragraph boxes. The inline object inventory
+also participates in deciding whether to visit the display for figures.
+A quarter-turned cell's learnt
 width replaces its probe records through another walk. Under verification a single-window
 rebuild also checks the results across edit boundaries, independently of the retained rows.
 
@@ -1945,7 +2006,14 @@ runs' and the paragraphs reading them (each holding the break, `first`, kept bef
 layout places, a break moved onto a list marker or an object at a column's edge as it is made, so
 no layout copies or moves them), and the editing targets the
 runs' chunks, every paragraph between the runs taken from the last capture, moved; none reads the
-paragraphs between the first run and the last. No capture keeps its paragraphs' placements (the
+paragraphs between the first run and the last.
+
+Layout input rows also summarize each paragraph's own composition, hyphenation settings,
+drop cap, styled first line and placement. The driver's bitwise OR over the rows lets layout
+decide which features are needed with the current story defaults. An unindexed layout
+folds the paragraphs directly. Verify repeats that fold and checks the summary before use.
+
+No capture keeps its paragraphs' placements (the
 composer's floor, keep and break before each, and the authored bytes it holds): an explanation makes
 them when asked, from the layout's records the capture holds and its view's mappings. A table's cells are paragraphs, so chunks, of their own;
 its tables, rows, cells and widths, and the gradients its text colours and lines name, are its
@@ -2443,7 +2511,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   digest (`apps/editor/host/sections.mjs`).
 - **Transport.** An update GET ends in `update.bin`; the response names destination document, revision
   and publication, exact length and an artifact digest (SHA-256 of header, directory and each unit's
-  SHA-256, so a retained unit is hashed once). The browser names in `X-Litryn-Base` the newest
+  SHA-256, so a retained unit is hashed once). The host hashes arriving units as it resolves
+  the directory. WebCrypto computes the artifact digest once over the resolved root. The
+  protocol stream keeps the request pending through that read and discards a late result
+  after close. The browser independently verifies the same root. The browser names in `X-Litryn-Base` the newest
   publication it holds verified; when the host delivered it (the last four), it may answer
   `application/vnd.litryn.sections-delta-v1` (`LITRYND1`), copying base ranges whose unit digests
   match and carrying the rest. The browser accepts rebuilt sections only when their digest matches;
@@ -2476,8 +2547,11 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   `apps/editor/host/source_delta.mjs`) the reply carries `sourceDelta`: base, a byte range and its
   bytes, a UTF-16 range and its projection, both lengths, and the atoms (EDITOR_APP "Source
   projection") between the ones kept of the base's at each end, the end's moved by the change in
-  units and bytes. The transport (`apps/editor/src/source_delta.ts`) rebuilds all three and refuses a delta against a
-  base it did not send; replays, the state route and the service worker get whole source. Arbitrary
+  units and bytes. The transport (`apps/editor/src/source_delta.ts`) reconstructs all three
+  and refuses a delta against a base it did not send. The page uses the host's bounded piece
+  sequence for the source bytes. Atom boxes read their spelling by range. Reading a snapshot's
+  complete `source` joins and encodes its bytes once, shared with replies keeping those pieces.
+  Replays, the state route and the service worker get whole source. Arbitrary
   bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
   `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.
 

@@ -380,10 +380,13 @@ static void paragraph_clusters(const litryn_typesetting_view *t,
     *first = *count = 0;
     if (p->run_count)
     {
-        const litryn_typesetting_run *a = &t->runs[p->first_run];
-        const litryn_typesetting_run *z = &t->runs[p->first_run + p->run_count - 1];
+        const litryn_typesetting_run_view a_at = litryn_typesetting_run_at(t, p->first_run);
+        const litryn_typesetting_run_view *a = &a_at;
+        const litryn_typesetting_run_view z_at =
+            litryn_typesetting_run_at(t, p->first_run + p->run_count - 1);
+        const litryn_typesetting_run_view *z = &z_at;
         *first = a->first_cluster;
-        *count = z->first_cluster + z->cluster_count - a->first_cluster;
+        *count = z->first_cluster + z->record->cluster_count - a->first_cluster;
     }
 }
 
@@ -393,10 +396,13 @@ static void paragraph_glyphs(const litryn_typesetting_view *t,
     *first = *count = 0;
     if (p->run_count)
     {
-        const litryn_typesetting_run *a = &t->runs[p->first_run];
-        const litryn_typesetting_run *z = &t->runs[p->first_run + p->run_count - 1];
+        const litryn_typesetting_run_view a_at = litryn_typesetting_run_at(t, p->first_run);
+        const litryn_typesetting_run_view *a = &a_at;
+        const litryn_typesetting_run_view z_at =
+            litryn_typesetting_run_at(t, p->first_run + p->run_count - 1);
+        const litryn_typesetting_run_view *z = &z_at;
         *first = a->first_glyph;
-        *count = z->first_glyph + z->glyph_count - a->first_glyph;
+        *count = z->first_glyph + z->record->glyph_count - a->first_glyph;
     }
 }
 
@@ -406,7 +412,8 @@ static litryn_result text_of(const builder *b, size_t pi, litryn_vector *pieces,
                              litryn_vector *runs, held_text *out)
 {
     const litryn_typesetting_view *t = &b->text;
-    const litryn_typesetting_paragraph *p = &t->paragraphs[pi];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(t, pi);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     size_t base[LITRYN_TYPESETTING_KINDS] = {p->first_scalar, p->first_grapheme, 0, 0};
     size_t count[LITRYN_TYPESETTING_KINDS] = {p->scalar_count, p->grapheme_count, 0, 0};
     paragraph_glyphs(t, p, &base[LITRYN_TYPESETTING_GLYPHS], &count[LITRYN_TYPESETTING_GLYPHS]);
@@ -442,26 +449,27 @@ static litryn_result text_of(const builder *b, size_t pi, litryn_vector *pieces,
     litryn_vector_clear(runs);
     for (size_t i = 0; i < p->run_count; ++i)
     {
-        const litryn_typesetting_run *r = &t->runs[p->first_run + i];
+        const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(t, p->first_run + i);
+        const litryn_typesetting_run_view *r = &r_at;
         const kept_run k = {.logical_start = r->logical_start - p->logical_start,
-                            .end = r->logical_start + r->logical_length - p->logical_start,
+                            .end = r->logical_start + r->record->logical_length - p->logical_start,
                             .context_start = r->context_start - p->logical_start,
                             .first_glyph = r->first_glyph - base[LITRYN_TYPESETTING_GLYPHS],
                             .first_cluster = r->first_cluster - base[LITRYN_TYPESETTING_CLUSTERS],
-                            .face = r->face,
-                            .level = r->level,
-                            .direction = r->direction,
-                            .script = r->script,
-                            .units_per_em = r->units_per_em,
-                            .capabilities = r->capabilities,
-                            .joins_next = r->joins_next};
+                            .face = r->record->face,
+                            .level = r->record->level,
+                            .direction = r->record->direction,
+                            .script = r->record->script,
+                            .units_per_em = r->record->units_per_em,
+                            .capabilities = r->record->capabilities,
+                            .joins_next = r->record->joins_next};
         TRY(litryn_vector_append(runs, &k, 1));
     }
     *out = (held_text){.pieces = pieces->data,
                        .piece_count = pieces->length,
                        .runs = runs->data,
                        .run_count = runs->length,
-                       .breaks = b->breaks.paragraphs[pi],
+                       .breaks = litryn_linebreak_paragraph_at(&b->breaks, pi),
                        .length = p->logical_length};
     out->view = (litryn_typesetting_view){.pieces = out->pieces,
                                           .piece_count = out->piece_count,
@@ -470,9 +478,9 @@ static litryn_result text_of(const builder *b, size_t pi, litryn_vector *pieces,
                                           .glyph_count = count[LITRYN_TYPESETTING_GLYPHS],
                                           .cluster_count = count[LITRYN_TYPESETTING_CLUSTERS]};
     out->breaks.input_paragraph = out->breaks.logical_start = out->breaks.first_opportunity = 0;
-    if (pi < b->hyphens.paragraph_count && b->hyphens.paragraphs[pi].chunk)
+    if (pi < b->hyphens.paragraph_count)
     {
-        out->hyphens = b->hyphens.paragraphs[pi];
+        out->hyphens = litryn_hyphenation_paragraph_at(&b->hyphens, pi);
         out->hyphens.paragraph = out->hyphens.logical_start = out->hyphens.first_scalar = 0;
         out->hyphens.first_grapheme = out->hyphens.first_span = out->hyphens.first_candidate = 0;
     }
@@ -871,17 +879,18 @@ static litryn_result inputs(builder *b, size_t pi, const state *summary, bool re
         b->options.complete_traversal || b->first_end != SIZE_MAX || b->cap_lines ||
         b->split_lanes || b->unbroken || b->span_measure ||
         (pi < b->hyphens.paragraph_count &&
-         b->hyphen_base != b->hyphens.paragraphs[pi].first_candidate))
+         b->hyphen_base != litryn_hyphenation_first_candidate(&b->hyphens, pi)))
     {
         return LITRYN_OK;
     }
     /* An inline object's box, maths' notation and face and a tab's stops are the resume key's
      * (litryn_paragraph_resume_key), what each of their runs holds following from them and the
      * fonts; a drop cap's lines are the exact search's. */
-    const litryn_typesetting_paragraph *p = &b->text.paragraphs[pi];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&b->text, pi);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     for (size_t i = 0; i < p->run_count; ++i)
     {
-        if (b->text.runs[p->first_run + i].drop_cap)
+        if (litryn_typesetting_run_at(&b->text, p->first_run + i).record->drop_cap)
         {
             return LITRYN_OK;
         }
@@ -3529,13 +3538,17 @@ litryn_result litryn_optimizer_resume_found(builder *b, const litryn_optimizer_r
             /* The tail's selection's lines from the convergence on, moved, as one run: the
              * convergence proved them its lines. */
             const size_t count = lines_set(b, n, p);
-            litryn_optimizer_found f = {x->tail_plan, s->lines - x->offset.lines - x->base - count,
-                                        count};
-            if (!resumed || s->lines < x->offset.lines + x->base + count || !s->record_count ||
-                !stands(b, x, f, line, lines, count, x->shift.bytes,
-                        &s->records[minimum(s->record_count, 2) - 1].selected))
+            litryn_optimizer_found f = {SIZE_MAX, SIZE_MAX, count};
+            /* The line displacement can be negative, represented modulo SIZE_MAX + 1. */
+            if (resumed && s->record_count && s->lines >= x->offset.lines + x->base + count)
             {
-                f = (litryn_optimizer_found){SIZE_MAX, SIZE_MAX, count};
+                f.plan = x->tail_plan;
+                f.line = s->lines - x->offset.lines - x->base - count;
+                if (!stands(b, x, f, line, lines, count, x->shift.bytes,
+                            &s->records[minimum(s->record_count, 2) - 1].selected))
+                {
+                    f.plan = f.line = SIZE_MAX;
+                }
             }
             TRY(litryn_vector_append(&b->found, &f, 1));
             line += count;

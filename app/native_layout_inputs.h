@@ -37,6 +37,9 @@ enum input_flag
     INPUT_KEEPS,
     INPUT_SIDES,
     INPUT_STOOD,
+    INPUT_MARKS,
+    INPUT_FIGURES,
+    INPUT_BOXES,
     INPUT_FLAGS
 };
 
@@ -85,6 +88,9 @@ litryn_result litryn_input_table_place_of(const litryn_text_itemization_view *iv
 bool litryn_input_same_cell(const table_place *a, const table_place *b);
 bool litryn_input_same_row(const table_place *a, const table_place *b);
 bool litryn_input_same_table(const table_place *a, const table_place *b);
+litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_presentation *p,
+                                            const litryn_document_result *document,
+                                            const litryn_publishing *publishing);
 litryn_result litryn_input_figure_nudge(const litryn_quantity_length nudge[2],
                                         litryn_layout_unit out[2]);
 bool litryn_input_footnote_body(const litryn_text_itemization_view *items, size_t paragraph);

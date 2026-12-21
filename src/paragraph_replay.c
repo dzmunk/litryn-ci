@@ -28,7 +28,7 @@ static litryn_result check_spacing(litryn_optimizer_builder *b, litryn_justifica
         const litryn_justification_line *actual = &actual_line;
         const litryn_paragraph_optimizer_line *expected = &lines[i];
         b->report.interactive.fitting_verifications +=
-            b->request->fitting && ((const bool *)b->result->fast_lines.data)[i];
+            b->request->fitting && expected->fast_selection;
         if (actual->natural_advance != expected->natural_advance ||
             actual->target_advance != expected->fitting_target ||
             actual->optical_left != expected->optical_left ||
@@ -94,15 +94,11 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
 {
     /* Each composed line names its origin as the selection set it. */
     const litryn_paragraph_optimizer_line *selected_lines = b->result->lines.data;
-    if (b->result->lines.length != b->result->plan.length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     litryn_line_plan plan = {.linebreak = b->request->linebreak,
-                             .lines = b->result->plan.data,
-                             .line_count = b->result->plan.length,
-                             .origins = selected_lines ? &selected_lines[0].origin : NULL,
-                             .origin_stride = sizeof(litryn_paragraph_optimizer_line)};
+                             .lines = selected_lines,
+                             .line_count = b->result->lines.length,
+                             .stride = sizeof *selected_lines,
+                             .origin_offset = offsetof(litryn_paragraph_optimizer_line, origin)};
     TRY(litryn_optimizer_prepared_verify(b));
     litryn_line_compose_report composed;
     /* Paragraphs whose plan identity the story's retained composition holds are copied from it. */
@@ -126,9 +122,8 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        read.lines += first;
         read.line_count = past - first;
-        read.origins = plan.origins ? &selected_lines[first].origin : NULL;
+        read.lines = read.line_count ? selected_lines + first : NULL;
     }
     const litryn_result built = litryn_line_compose_build_plan(litryn_optimizer_reuse_allocator(b),
                                                                &compose, &read, &composed);
@@ -209,6 +204,7 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         }
     }
     TRY(spaced);
+    b->report.certified_spacing_lines = justified.work.certified_lines;
     b->report.kept_spacing_lines = justified.outcome == LITRYN_JUSTIFICATION_READY && q.reuse
                                        ? litryn_justification_kept_lines(justified.result)
                                        : 0;

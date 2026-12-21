@@ -80,8 +80,8 @@ static bool persistent_empty_layout(void)
         {
             if (pattern[i] != 'E')
                 continue;
-            CHECK(!s.tv.paragraphs[i].logical_length && !s.tv.paragraphs[i].run_count &&
-                  !s.tv.paragraphs[i].scalar_count);
+            const litryn_typesetting_paragraph shaped = litryn_typesetting_paragraph_at(&s.tv, i);
+            CHECK(!shaped.logical_length && !shaped.run_count && !shaped.scalar_count);
             CHECK(!litryn_line_compose_line_at(&cv, i).run_count &&
                   !litryn_line_compose_line_at(&cv, i).logical_length &&
                   !litryn_line_compose_line_at(&cv, i).display_length);

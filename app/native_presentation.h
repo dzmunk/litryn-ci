@@ -99,8 +99,8 @@ typedef struct litryn_live_native_policy
     litryn_u64 authored_lineage;
     /* Called once with the laid-out display before a layout-only capture releases it, with each
      * paragraph's inputs, which state its break before it (litryn_paragraph_inputs.break_before;
-     * NULL: none), and whether a page that break opens is a `first` page: a `break-before:`'s,
-     * not a `\\break`'s alone (LANGUAGE §7). */
+     * NULL: no break can mark a page), and whether a page that break opens is a `first` page: a
+     * `break-before:`'s, not a `\\break`'s alone (LANGUAGE §7). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
                                const litryn_text_layout_frames *inputs);
     void *on_layout_user;

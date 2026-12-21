@@ -273,15 +273,20 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = 0;
-    const void *arrays[] = {s->text.utf8, s->tv.runs};
-    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs)};
-    for (size_t i = 0; i < 2; ++i)
-        for (size_t j = 0; j < sizes[i]; ++j)
-            h = hash(h, ((const unsigned char *)arrays[i])[j]);
+    for (size_t i = 0; i < s->text.utf8_length; ++i)
+        h = hash(h, s->text.utf8[i]);
+    for (size_t i = 0; i < s->tv.run_count; ++i)
+    {
+        const litryn_typesetting_run_view run = litryn_typesetting_run_at(&s->tv, i);
+        const unsigned char *data = (const unsigned char *)run.record;
+        for (size_t j = 0; j < sizeof(*run.record); ++j)
+            h = hash(h, data[j]);
+    }
     /* Each paragraph's line-break opportunities, in its chunk. */
     for (size_t i = 0; i < s->bv.paragraph_count; ++i)
     {
-        const litryn_linebreak_paragraph *p = &s->bv.paragraphs[i];
+        const litryn_linebreak_paragraph p_value = litryn_linebreak_paragraph_at(&s->bv, i);
+        const litryn_linebreak_paragraph *p = &p_value;
         for (size_t j = 0; j < p->opportunity_count * sizeof(*p->chunk->records); ++j)
             h = hash(h, ((const unsigned char *)p->chunk->records)[j]);
     }
@@ -426,8 +431,8 @@ static bool logical_words(void)
             CHECK(!memcmp(p.emissions[j], c->emissions[j], sizeof(p.emissions[j])));
             bool base = false;
             for (size_t k = 0; k < s.bv.opportunity_count; ++k)
-                if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, k).logical_boundary ==
-                    c->emissions[j][2])
+                if (litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, k)
+                        .logical_boundary == c->emissions[j][2])
                     base = true;
             if (base)
             {
@@ -614,7 +619,8 @@ static bool optimize_authored_word(void)
           litryn_hyphenation_candidate_at(&hv, &(size_t){0}, 0).word_length == 13);
     size_t authored = SIZE_MAX;
     for (size_t i = 0; i < s.bv.opportunity_count; ++i)
-        if (litryn_linebreak_opportunity_at(&s.bv, &(size_t){0}, i).logical_boundary == 4)
+        if (litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, i)
+                .logical_boundary == 4)
             authored = i;
     CHECK(authored != SIZE_MAX);
     uint64_t before = snapshot(&s);

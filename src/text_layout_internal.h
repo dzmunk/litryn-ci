@@ -4,6 +4,68 @@
 #include "driver_rows.h"
 #include "text_layout.h"
 
+litryn_result litryn_layout_face_spaces(litryn_allocator a, const litryn_text_layout_request *q,
+                                        const litryn_typesetting_view *shaped,
+                                        litryn_prose_face_space **out, size_t *count,
+                                        size_t *capacity);
+litryn_result litryn_layout_face_margins(litryn_allocator a, const litryn_text_layout_request *q,
+                                         const litryn_typesetting_view *shaped,
+                                         litryn_prose_face_margins **out, size_t *count,
+                                         size_t *capacity);
+
+litryn_result litryn_layout_first_footnote(const litryn_text_layout_request *q, size_t *out);
+
+static inline bool spine_fitting(const litryn_composition_spec *p)
+{
+    return p->protrusion && (p->placement == LITRYN_COMPOSITION_PLACE_INSIDE ||
+                             p->placement == LITRYN_COMPOSITION_PLACE_OUTSIDE);
+}
+
+/* A paragraph's `hyphenate-limit` (LANGUAGE §6): its own, else 3, InDesign's; 0 for none. */
+static inline litryn_u32 paragraph_hyphen_limit(const litryn_publishing_paragraph *d)
+{
+    return (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_LIMIT)) ? d->hyphenate_limit : 3;
+}
+
+enum
+{
+    LITRYN_LAYOUT_INHERITED = 1u,
+    LITRYN_LAYOUT_SCOPED = 1u << 1,
+    LITRYN_LAYOUT_HYPHEN_SCOPE = 1u << 2,
+    LITRYN_LAYOUT_FITTING = 1u << 3,
+    LITRYN_LAYOUT_JUSTIFY = 1u << 4,
+    LITRYN_LAYOUT_HYPHENATE = 1u << 5,
+    LITRYN_LAYOUT_SCALES = 1u << 6,
+    LITRYN_LAYOUT_SPACES = 1u << 7,
+    LITRYN_LAYOUT_DESIRED = 1u << 8,
+    LITRYN_LAYOUT_LETTERS = 1u << 9,
+    LITRYN_LAYOUT_PROTRUSION = 1u << 10,
+    LITRYN_LAYOUT_FIRST_LINE = 1u << 11,
+    LITRYN_LAYOUT_CAP = 1u << 12,
+    LITRYN_LAYOUT_PLACEMENT = 1u << 13,
+    LITRYN_LAYOUT_INVALID = 1u << 14,
+    LITRYN_LAYOUT_WORD_RULES = 1u << 15
+};
+
+void litryn_layout_regional_origins(const litryn_text_itemization_view *,
+                                    const litryn_typesetting_view *, litryn_text_layout_report *);
+litryn_authored_origin litryn_layout_text_origin(const litryn_text_itemization_view *, size_t start,
+                                                 size_t end);
+#ifdef LITRYN_TEXT_OPTIMIZER
+litryn_result litryn_layout_display_signer(
+    litryn_allocator a, const litryn_text_layout_request *q,
+    const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
+    const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
+    bool has_notes, litryn_u64 plan_was, litryn_paragraph_reuse_splice across,
+    litryn_text_display_local *local, litryn_text_display_request *dq,
+    litryn_text_display_signer **signer);
+litryn_result litryn_layout_paragraph_diagnostics(const litryn_text_layout_request *q,
+                                                  const litryn_text_itemization_view *items,
+                                                  const litryn_paragraph_optimizer_view *view,
+                                                  const litryn_hyphenation_report *hyphens,
+                                                  litryn_text_layout_report *r);
+#endif
+
 /* A paragraph whose aligned edge can affect fitting takes its page sides
  * from the last placement, by line start in that paragraph. Only changes
  * from the preceding line's side need to be recorded. */
@@ -61,10 +123,11 @@ static inline void cap_runs(const composition_context *c, size_t pi, size_t *fir
     {
         return;
     }
-    const litryn_typesetting_paragraph *p = &c->shaped.paragraphs[pi];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&c->shaped, pi);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     for (size_t r = p->first_run; r < p->first_run + p->run_count; ++r)
     {
-        if (c->shaped.runs[r].drop_cap)
+        if (litryn_typesetting_run_at(&c->shaped, r).record->drop_cap)
         {
             *first = *end ? *first : r;
             *end = r + 1;
@@ -86,11 +149,11 @@ static inline bool cap_fragment(const composition_context *c, size_t pi,
     cap_runs(c, pi, &first, &end);
     for (size_t r = first; r < end; ++r)
     {
-        const litryn_typesetting_key *x = &c->shaped.runs[r].key;
-        if (c->shaped.runs[r].face.value == face.value && x->family.offset == k->family.offset &&
-            x->family.length == k->family.length && x->language.offset == k->language.offset &&
-            x->language.length == k->language.length && x->weight == k->weight &&
-            x->width == k->width && x->style == k->style &&
+        const litryn_typesetting_key *x = &litryn_typesetting_run_at(&c->shaped, r).record->key;
+        if (litryn_typesetting_run_at(&c->shaped, r).record->face.value == face.value &&
+            x->family.offset == k->family.offset && x->family.length == k->family.length &&
+            x->language.offset == k->language.offset && x->language.length == k->language.length &&
+            x->weight == k->weight && x->width == k->width && x->style == k->style &&
             litryn_typesetting_same_features(x, k) && litryn_typesetting_same_tracking(x, k) &&
             litryn_typesetting_same_position(x, k) && litryn_typesetting_same_transform(x, k) &&
             x->size.absolute.numerator == k->size.absolute.numerator &&
@@ -143,9 +206,7 @@ typedef struct frame_composition
     const litryn_text_layout_request *request;
     const litryn_linebreak_result *linebreak;
     litryn_paragraph_flow flow;
-    litryn_publishing_flow_position *positions;
-    size_t *start_regions;
-    size_t paragraphs, position_count, storage;
+    size_t paragraphs, storage;
     bool line_oriented;
     bool *start_aligned, *fitting, *justify_last;
     litryn_paragraph_scoring *scoring;
@@ -222,6 +283,22 @@ typedef struct frame_composition
     litryn_paragraph_flow composed;
 } frame_composition;
 
+/* Selected positions are borrowed only during flow placement and its oracle. */
+typedef struct litryn_frame_selection
+{
+    const litryn_paragraph_optimizer_line *lines;
+    size_t thread, areas;
+    litryn_layout_unit note_gap;
+    bool notes;
+} litryn_frame_selection;
+
+litryn_result litryn_layout_flow_plan(frame_composition *frames,
+                                      const litryn_text_layout_request *q,
+                                      const litryn_paragraph_optimizer_view *selected,
+                                      litryn_text_layout_report *report,
+                                      litryn_frame_selection *selection,
+                                      litryn_publishing_flow_plan *plan);
+
 /* What text set without what it cannot take leaves of the request (LANGUAGE "Problems and their
  * stand-ins"): the request with its frames' paragraph inputs copied (count of them), in storage
  * this layout owns, each such paragraph's lanes, span, break or table cleared, and its wraps
@@ -258,6 +335,8 @@ litryn_result litryn_paragraph_set_build(frame_composition *f,
 const litryn_line_geometry_strut *litryn_frame_strut_at(frame_composition *f, size_t i);
 litryn_result litryn_frame_spacing(void *user, const litryn_block_layout_spacing_request *q,
                                    litryn_block_layout_spacing *out);
+litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_view *shaped,
+                                 litryn_layout_unit narrowest);
 litryn_result litryn_frame_notes_plan(frame_composition *f,
                                       const litryn_paragraph_optimizer_view *selected);
 litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_result *breaks,

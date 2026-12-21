@@ -11,6 +11,44 @@
             return status_; \
     } while (0)
 
+/* Both a restored plan and a new placement publish one paragraph. Preserve
+ * carries until final placement: a retried keep group may undo an overflow. */
+litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *out,
+                                                const litryn_paragraph_optimizer_paragraph *p)
+{
+    const size_t index = out->paragraphs.length;
+    TRY(litryn_vector_append(&out->paragraphs, p, 1));
+    litryn_paragraph_totals *t = &out->totals;
+    t->out_of_order += p->input_paragraph != index;
+    t->overflow_carries += p->overflow > UINT64_MAX - t->overflow;
+    t->overflow += p->overflow;
+    t->automatic_hyphens += p->automatic_hyphens;
+    if (p->beyond_tolerance)
+    {
+        if (t->beyond_tolerance < LITRYN_COMPOSITION_DIAGNOSTIC_LINES)
+        {
+            t->first_beyond[t->beyond_tolerance] = index;
+        }
+        ++t->beyond_tolerance;
+    }
+    return LITRYN_OK;
+}
+
+void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *out, size_t keep)
+{
+    litryn_paragraph_totals *t = &out->totals;
+    const litryn_paragraph_optimizer_paragraph *ps = out->paragraphs.data;
+    while (out->paragraphs.length > keep)
+    {
+        const litryn_paragraph_optimizer_paragraph *p = &ps[--out->paragraphs.length];
+        t->out_of_order -= p->input_paragraph != out->paragraphs.length;
+        t->overflow_carries -= t->overflow < p->overflow;
+        t->overflow -= p->overflow;
+        t->automatic_hyphens -= p->automatic_hyphens;
+        t->beyond_tolerance -= p->beyond_tolerance != 0;
+    }
+}
+
 /* Room in the result for `lines` more lines and `paragraphs` more paragraphs. */
 litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *b, size_t lines,
                                               size_t paragraphs)
@@ -18,10 +56,7 @@ litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *b, size_
     litryn_paragraph_optimizer_result *out = b->result;
     const bool expands = b->request->expansion_policy != NULL;
     const bool tracks = b->request->tracking_policy != NULL;
-    litryn_vector *const per_line[] = {&out->lines,
-                                       &out->plan,
-                                       &out->fast_lines,
-                                       expands ? &out->expansion_lines : NULL,
+    litryn_vector *const per_line[] = {&out->lines, expands ? &out->expansion_lines : NULL,
                                        expands ? &out->expansion_ranges : NULL,
                                        tracks ? &out->tracking_lines : NULL};
     for (size_t i = 0; i < sizeof per_line / sizeof *per_line; ++i)
@@ -52,12 +87,16 @@ static litryn_paragraph_flow_line line_at(litryn_paragraph_flow_line l,
 static bool story_source(const litryn_optimizer_builder *b, size_t paragraph,
                          litryn_line_plan_break_source s, size_t own, size_t *out)
 {
+    if (paragraph != b->break_range.input_paragraph)
+    {
+        return false;
+    }
     const size_t base = s == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION
                             ? b->hyphen_base
-                            : b->breaks.paragraphs[paragraph].first_opportunity;
+                            : b->break_range.first_opportunity;
     const size_t count = s == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION
                              ? b->hyphen_count
-                             : b->breaks.paragraphs[paragraph].opportunity_count;
+                             : b->break_range.opportunity_count;
     *out = base + own;
     return own < count;
 }
@@ -69,7 +108,11 @@ static litryn_result in_story(const litryn_optimizer_builder *b, size_t paragrap
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t start = b->text.paragraphs[paragraph].logical_start;
+    const size_t start = b->break_range.logical_start;
+    if (l->logical_start > l->consumed_boundary || l->consumed_boundary > SIZE_MAX - start)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     l->paragraph = paragraph;
     l->logical_start += start;
     l->visible_end += start;
@@ -115,18 +158,19 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
      * and the incoming cursor intact for the exact search. */
     litryn_optimizer_cursor cursor = *at;
     litryn_paragraph_optimizer_line *values = out->lines.data;
-    litryn_line_plan_line *plan = (litryn_line_plan_line *)out->plan.data + out->plan.length;
     for (size_t i = 0; i < count; ++i)
     {
         litryn_paragraph_optimizer_line *l = &values[first + i];
         *l = ls[i].value;
+        l->fast_selection = false;
+        TRY(in_story(b, paragraph, &l->selected));
         if (placed)
         {
             const litryn_paragraph_flow_line *was = &ls[i].value.flow;
             const litryn_paragraph_vertical v = {
                 .above = was->above, .below = was->below, .ascent = was->ascent};
             bool fits = false;
-            TRY(litryn_optimizer_place_kept_line(b, paragraph, i, v, &ls[i].value.selected, &cursor,
+            TRY(litryn_optimizer_place_kept_line(b, paragraph, i, v, &l->selected, &cursor,
                                                  &l->flow, &fits));
             if (!fits)
             {
@@ -138,10 +182,7 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
         {
             l->flow = line_at(l->flow, at);
         }
-        TRY(in_story(b, paragraph, &l->selected));
-        plan[i] = l->selected;
     }
-    memset((bool *)out->fast_lines.data + out->fast_lines.length, 0, count * sizeof(bool));
     if (b->request->expansion_policy)
     {
         litryn_paragraph_expansion_line *x =
@@ -169,8 +210,6 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
         out->tracking_lines.length += count;
     }
     out->lines.length += count;
-    out->plan.length += count;
-    out->fast_lines.length += count;
     if (placed)
     {
         *at = cursor;

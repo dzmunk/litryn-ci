@@ -179,6 +179,11 @@ export function armUsableFrame(armed) {
         requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
+    // The full expected document is already in the page. Only the input
+    // dispatch follows this clock read, with no more observer setup.
+    const ready = performance.now();
+    if (armed.reveal) armed.after = ready;
+    return ready;
 }
 
 const sameOwner = (a, b) =>
@@ -286,6 +291,17 @@ export function validateFrameEndpoints(sample, settled) {
     if (f.usable) {
         assert(Number.isFinite(f.usable.at) && f.usable.at >= sample.start, 'usable frame time');
         assert(sameOwner(f.usable.identity, settled), 'Usable frame observed the settled owner');
+    }
+    if (f.usable) {
+        const input = sample.revealStart ?? sample.start;
+        assert(Number.isFinite(f.observerStart) && f.observerStart <= input, 'Observer setup');
+        assert.equal(input - f.observerStart, f.observerSetupMs);
+        assert.equal(f.usable.at - f.observerStart, f.includingObserverMs);
+        assert(f.usable.at >= input, 'Frame follows input');
+        assert.equal(
+            f.usable.at - input,
+            sample.revealStart == null ? f.latencyMs.usable : f.latencyMs.reveal,
+        );
     }
     if (f.partition?.partitioned) {
         const sum = f.partition.intervals.reduce((n, x) => n + x.ms, 0);

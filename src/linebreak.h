@@ -90,8 +90,11 @@ typedef struct litryn_linebreak_work
     size_t paragraphs, scalars, dependency_boundaries;
     size_t optional, mandatory, egc_restricted, shape_safe, requires_reshape;
     size_t clusters_advanced, peak_temporary_scalars;
-    size_t kept_paragraphs;   /* Held from `previous`, not analyzed (nor counted above). */
-    size_t dictionary_breaks; /* Opportunities a dictionary added inside its runs. */
+    size_t copied_paragraphs;     /* Kept descriptors copied across incompatible allocators. */
+    size_t shared_ranges;         /* Descriptor ranges taken by reference. */
+    size_t kept_paragraphs;       /* Held from `previous`, not analyzed (nor counted above). */
+    size_t undivided_comparisons; /* Prior unsegmented runs tested for reuse. */
+    size_t dictionary_breaks;     /* Opportunities a dictionary added inside its runs. */
     litryn_line_dictionary_work dictionary;
 } litryn_linebreak_work;
 
@@ -107,7 +110,7 @@ typedef struct litryn_linebreak_view
 {
     const litryn_typesetting_result *typesetting;
     /* Its paragraphs in order: read their opportunities through the accessors below. */
-    const litryn_linebreak_paragraph *paragraphs;
+    const struct litryn_blocks *paragraphs;
     size_t paragraph_count;
     size_t opportunity_count;                    /* Of all its paragraphs. */
     const litryn_linebreak_undivided *undivided; /* In logical order. */
@@ -165,54 +168,25 @@ litryn_linebreak_paragraph_opportunity(const litryn_linebreak_paragraph *p, size
                                           .separator_from = r->separator_from};
 }
 
-/* The paragraph holding opportunity `i` (< v->opportunity_count). *at is a paragraph cursor
- * (start it at zero, or at any paragraph): read at it or the next in a step, else found by a
- * binary search, and left at the answer. */
-static inline size_t litryn_linebreak_paragraph_of(const litryn_linebreak_view *v, size_t *at,
-                                                   size_t i)
+/* Cache one view's numbering while traversing paragraphs of an immutable analysis.
+ * Start zeroed. The analysis outlives the reader. */
+typedef struct litryn_linebreak_reader
 {
-    const litryn_linebreak_paragraph *p = v->paragraphs;
-    size_t k = *at;
-    if (k < v->paragraph_count && i >= p[k].first_opportunity)
-    {
-        if (i - p[k].first_opportunity < p[k].opportunity_count)
-        {
-            return k;
-        }
-        if (k + 1 < v->paragraph_count &&
-            i - p[k + 1].first_opportunity < p[k + 1].opportunity_count)
-        {
-            *at = k + 1;
-            return k + 1;
-        }
-    }
-    /* The last paragraph starting at or before i holds it (an empty one starts where the next
-     * does). */
-    size_t lo = 0;
-    size_t hi = v->paragraph_count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (p[mid].first_opportunity <= i)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    *at = lo;
-    return lo;
-}
+    const struct litryn_blocks *paragraphs;
+    const litryn_linebreak_paragraph *span;
+    size_t first, count, logical, opportunities;
+} litryn_linebreak_reader;
 
-/* Opportunity `i` of the analysis (< v->opportunity_count); *at as litryn_linebreak_paragraph_of.
- */
-static inline litryn_linebreak_opportunity
-litryn_linebreak_opportunity_at(const litryn_linebreak_view *v, size_t *at, size_t i)
-{
-    const litryn_linebreak_paragraph *p = &v->paragraphs[litryn_linebreak_paragraph_of(v, at, i)];
-    return litryn_linebreak_paragraph_opportunity(p, i - p->first_opportunity);
-}
+litryn_linebreak_paragraph litryn_linebreak_read(const litryn_linebreak_view *v,
+                                                 litryn_linebreak_reader *reader, size_t i);
+
+/* Absolute numbering derived from the containing block's current position. */
+litryn_linebreak_paragraph litryn_linebreak_paragraph_at(const litryn_linebreak_view *v, size_t i);
+
+/* Opportunity i. Start at zero or any paragraph of this analysis. The cursor holds
+ * that paragraph for repeated reads, and the block totals locate any other one. */
+litryn_linebreak_opportunity litryn_linebreak_opportunity_at(const litryn_linebreak_view *v,
+                                                             litryn_linebreak_paragraph *at,
+                                                             size_t i);
 
 #endif

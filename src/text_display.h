@@ -207,6 +207,14 @@ typedef struct litryn_text_display_local
     litryn_u64 plan_generation;
 } litryn_text_display_local;
 
+/* An input paragraph's recorded plan and first composition line. Zero
+ * identity gives no proof. A paragraph without lines has first_line SIZE_MAX. */
+typedef struct litryn_text_display_plan
+{
+    litryn_u64 identity;
+    size_t first_line;
+} litryn_text_display_plan;
+
 typedef struct litryn_text_display_request
 {
     const litryn_glyph_geometry_result *geometry;
@@ -238,7 +246,8 @@ typedef struct litryn_text_display_request
     const litryn_stop_table *stops;
     /* Optional, per input paragraph: litryn_paragraph_optimizer_paragraph.identity. A page whose
      * lines all have a nonzero identity has a signature (see the view). */
-    const litryn_u64 *paragraph_identities;
+    litryn_text_display_plan (*plan_at)(const void *user, size_t paragraph);
+    const void *plan_user;
     size_t paragraph_identity_count;
     /* Optional, borrowed for the call: the same story's last display, whose pages this one's are
      * matched to by signature. */
@@ -307,12 +316,11 @@ typedef struct litryn_text_display_request
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
  * request's reuse, with the signer as its user) and names a previous page with an equal
  * signature, whose clusters and glyphs the display then takes instead of geometry building them.
- * The request is everything but geometry and signer, borrowed until capture; first_lines holds
- * each paragraph's first composition line; flow is the frame flow, NULL for uniform pages. */
+ * The request is everything but geometry and signer, borrowed until capture.
+ * The flow is the frame flow, NULL for uniform pages. */
 typedef struct litryn_text_display_signer litryn_text_display_signer;
 litryn_result litryn_text_display_signer_create(litryn_allocator,
                                                 const litryn_text_display_request *,
-                                                const size_t *first_lines,
                                                 const litryn_publishing_flow_result *flow,
                                                 size_t pages, litryn_text_display_signer **);
 void litryn_text_display_signer_destroy(litryn_text_display_signer *);

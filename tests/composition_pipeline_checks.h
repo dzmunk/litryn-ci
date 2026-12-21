@@ -1124,8 +1124,23 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     q.composition = &policy;
     q.page_extent = 0;
     q.reuse = reuse;
-    q.verify_reuse = reuse != NULL;
+    /* The indexed fold must equal the flat one. A stale nonzero summary
+     * is detected before any optimized result can be adopted. */
+    litryn_text_itemization_view paragraphs;
+    CHECK(litryn_text_itemization_get(q.items, &paragraphs) == LITRYN_OK &&
+          paragraphs.paragraph_count == frames.input_count);
+    for (size_t i = 0; i < paragraphs.paragraph_count; ++i)
+    {
+        frames.features |= litryn_text_layout_features(&paragraphs.paragraphs[i]);
+    }
     litryn_text_layout_report report;
+    CHECK(frames.features != 0);
+    q.verify_reuse = true;
+    frames.features ^= UINT32_C(0x80000000);
+    CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &report) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    frames.features ^= UINT32_C(0x80000000);
+    q.verify_reuse = reuse != NULL;
     CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &report) == LITRYN_OK &&
           report.display && report.phase == LITRYN_TEXT_LAYOUT_READY);
     litryn_text_display_view view;
@@ -1144,7 +1159,8 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     *misses = report.reuse_misses;
     if (!reuse)
     {
-        /* The complete traversal places the same lines. */
+        /* The complete traversal folds the paragraphs itself. */
+        frames.features = 0;
         q.reference_search = true;
         litryn_text_layout_report reference;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &reference) == LITRYN_OK &&
@@ -4167,29 +4183,12 @@ static bool composition_pipeline(void)
     /* Independent exact search, with the same pinned inputs and versioned policy.
      * Compare selected boundaries and the final service's exact advances, not paint. */
     litryn_typesetting_report shape;
-    const litryn_typesetting_request sq = {q.items,
-                                           LITRYN_TYPESETTING_AUTO,
-                                           q.resolve_font,
-                                           q.font_user,
-                                           q.shape,
-                                           q.shape_user,
-                                           false,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           0};
+    const litryn_typesetting_request sq = {.itemization = q.items,
+                                           .direction = LITRYN_TYPESETTING_AUTO,
+                                           .resolve_font = q.resolve_font,
+                                           .font_user = q.font_user,
+                                           .shape = q.shape,
+                                           .shape_user = q.shape_user};
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &sq, &shape) == LITRYN_OK &&
           shape.result);
     litryn_linebreak_report breaks;
@@ -4359,29 +4358,12 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
 {
     const litryn_allocator allocator = litryn_allocator_system();
     litryn_typesetting_report shape;
-    const litryn_typesetting_request sq = {q->items,
-                                           LITRYN_TYPESETTING_AUTO,
-                                           q->resolve_font,
-                                           q->font_user,
-                                           q->shape,
-                                           q->shape_user,
-                                           false,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           0};
+    const litryn_typesetting_request sq = {.itemization = q->items,
+                                           .direction = LITRYN_TYPESETTING_AUTO,
+                                           .resolve_font = q->resolve_font,
+                                           .font_user = q->font_user,
+                                           .shape = q->shape,
+                                           .shape_user = q->shape_user};
     CHECK(litryn_typesetting_shape(allocator, &sq, &shape) == LITRYN_OK && shape.result);
     litryn_linebreak_report breaks;
     CHECK(litryn_linebreak_analyze(allocator, shape.result, NULL, &breaks) == LITRYN_OK);
@@ -4662,29 +4644,12 @@ static bool reconstruction_space_metrics(void)
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_typesetting_report shape;
-    const litryn_typesetting_request sq = {q.items,
-                                           LITRYN_TYPESETTING_AUTO,
-                                           q.resolve_font,
-                                           q.font_user,
-                                           q.shape,
-                                           q.shape_user,
-                                           false,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           0};
+    const litryn_typesetting_request sq = {.itemization = q.items,
+                                           .direction = LITRYN_TYPESETTING_AUTO,
+                                           .resolve_font = q.resolve_font,
+                                           .font_user = q.font_user,
+                                           .shape = q.shape,
+                                           .shape_user = q.shape_user};
     CHECK(litryn_typesetting_shape(test_allocator_make(&a), &sq, &shape) == LITRYN_OK &&
           shape.result);
     litryn_typesetting_view original;
@@ -4821,41 +4786,26 @@ static bool profiles_pipeline(bool automatic)
     policy.hyphenation = automatic;
     q.composition = &policy;
     litryn_typesetting_report shape;
-    const litryn_typesetting_request sq = {q.items,
-                                           LITRYN_TYPESETTING_AUTO,
-                                           q.resolve_font,
-                                           q.font_user,
-                                           q.shape,
-                                           q.shape_user,
-                                           false,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           NULL,
-                                           0,
-                                           NULL,
-                                           0};
+    const litryn_typesetting_request sq = {.itemization = q.items,
+                                           .direction = LITRYN_TYPESETTING_AUTO,
+                                           .resolve_font = q.resolve_font,
+                                           .font_user = q.font_user,
+                                           .shape = q.shape,
+                                           .shape_user = q.shape_user};
     CHECK(litryn_typesetting_shape(test_allocator_make(&a), &sq, &shape) == LITRYN_OK &&
           shape.result);
     /* Letter spacing's basis, as text layout builds it: each shaped face's own space. */
     litryn_typesetting_view shaped;
     CHECK(litryn_typesetting_get(shape.result, &shaped) == LITRYN_OK && shaped.run_count);
     litryn_typesetting_face_metrics face;
-    CHECK(litryn_font_opentype_face_metrics(fonts, shaped.runs[0].face, &face) == LITRYN_OK &&
+    CHECK(litryn_font_opentype_face_metrics(
+              fonts, litryn_typesetting_run_at(&shaped, 0).record->face, &face) == LITRYN_OK &&
           face.space_advance == 512 && face.units_per_em == 2048);
     for (size_t i = 0; i < shaped.run_count; ++i)
-        CHECK(shaped.runs[i].face.value == shaped.runs[0].face.value);
-    const litryn_prose_face_space spaces[] = {
-        {shaped.runs[0].face, face.units_per_em, face.space_advance}};
+        CHECK(litryn_typesetting_run_at(&shaped, i).record->face.value ==
+              litryn_typesetting_run_at(&shaped, 0).record->face.value);
+    const litryn_prose_face_space spaces[] = {{litryn_typesetting_run_at(&shaped, 0).record->face,
+                                               face.units_per_em, face.space_advance}};
     litryn_prose_letter_spacing letters = {&policy, spaces, 1};
     litryn_linebreak_report breaks;
     CHECK(litryn_linebreak_analyze(test_allocator_make(&a), shape.result, NULL, &breaks) ==

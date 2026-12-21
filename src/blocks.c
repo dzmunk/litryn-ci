@@ -1058,16 +1058,18 @@ void litryn_blocks_prefix(const litryn_blocks *blocks, size_t index,
     litryn_blocks_prefix_counted(blocks, index, prefix, NULL);
 }
 
-void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
-                                  size_t prefix[LITRYN_BLOCK_METRICS], litryn_blocks_work *work)
+static const litryn_block_view *view_prefix(const litryn_blocks *blocks, size_t index,
+                                            size_t *first, size_t prefix[LITRYN_BLOCK_METRICS],
+                                            litryn_blocks_work *work)
 {
+    const size_t at = index;
     const litryn_block_index *node = blocks->root;
     memset(prefix, 0, LITRYN_BLOCK_METRICS * sizeof(prefix[0]));
     assert(blocks->pending.length == 0 && index <= blocks->count);
     if (index == blocks->count)
     {
         memcpy(prefix, blocks->total, sizeof(blocks->total));
-        return;
+        return NULL;
     }
     while (node->kind == BLOCK_INDEX_INTERNAL)
     {
@@ -1096,8 +1098,8 @@ void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
             count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
             if (index < view->count)
             {
-                add_view_prefix(blocks, view, index, prefix, work);
-                return;
+                *first = at - index;
+                return view;
             }
             index -= view->count;
             for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
@@ -1107,6 +1109,27 @@ void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
         }
     }
     assert(false);
+    return NULL;
+}
+
+const void *litryn_blocks_span(const litryn_blocks *blocks, size_t index, size_t *first,
+                               size_t *count, size_t prefix[LITRYN_BLOCK_METRICS])
+{
+    assert(index < blocks->count);
+    const litryn_block_view *view = view_prefix(blocks, index, first, prefix, NULL);
+    *count = view->count;
+    return view->block->data + view->first * blocks->entry_size;
+}
+
+void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
+                                  size_t prefix[LITRYN_BLOCK_METRICS], litryn_blocks_work *work)
+{
+    size_t first;
+    const litryn_block_view *view = view_prefix(blocks, index, &first, prefix, work);
+    if (view)
+    {
+        add_view_prefix(blocks, view, index - first, prefix, work);
+    }
 }
 
 /* The entry of a view holding `unit` of a metric counted from the view's start (less than the

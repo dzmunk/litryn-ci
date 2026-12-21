@@ -401,6 +401,9 @@ typedef struct litryn_text_chunk_reach
 {
     int64_t start, empty_start, end;
     bool mapped, itemed;
+    /* In supplier order, the first mapping with logical bytes, relative to the chunk.
+     * UINT32_MAX means none. Read only when ordered_suppliers is set. */
+    litryn_u32 first_logical;
     int64_t written_end;
 } litryn_text_chunk_reach;
 
@@ -427,7 +430,8 @@ struct litryn_text_chunk
     /* Per supplier, when every record lies within the chunk and every mapping is into the document
      * itself with offsets a signed 64-bit one holds; NULL otherwise. */
     const litryn_text_chunk_reach *reaches;
-    bool unmapped_item; /* Some item has no mapping. */
+    bool ordered_suppliers; /* Nonempty logical mappings in supplier order, starts fit. */
+    bool unmapped_item;     /* Some item has no mapping. */
 };
 
 /* A chunk's item i and mapping i, as their records, and mapping i's supplier. */

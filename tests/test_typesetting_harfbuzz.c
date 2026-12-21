@@ -374,22 +374,27 @@ static bool run_context(void)
     shaped_text first = {0};
     for (char d = '0'; d <= '9'; ++d)
     {
-        const char text[] = {d, 'x', ' ', 'y', (char)('9' - (d - '0')), 0};
-        litryn_typesetting_shape_request q = {.utf8 = (const unsigned char *)text,
-                                              .logical_start = 1,
-                                              .logical_length = 3,
-                                              .context_length = 5,
-                                              .font_token = font,
-                                              .direction = LITRYN_TYPESETTING_LTR,
-                                              .script = {.tag = {'L', 'a', 't', 'n'}}};
-        shaped_text run = {0};
-        bool accepted = false;
-        CHECK(litryn_typesetting_harfbuzz_shape(&context, &q, keep, &run, &accepted) == LITRYN_OK &&
-              accepted);
-        CHECK(run.count == 3 && run.glyphs[0].glyph == x && run.glyphs[2].glyph == y);
-        if (d == '0')
-            first = run;
-        CHECK(!memcmp(run.glyphs, first.glyphs, run.count * sizeof(*run.glyphs)));
+        for (size_t digits = 1; digits <= 2; ++digits)
+        {
+            const char text[] = {'1', d, 'x', ' ', 'y', (char)('9' - (d - '0')), '0', 0};
+            litryn_typesetting_shape_request q = {.utf8 =
+                                                      (const unsigned char *)text + (2 - digits),
+                                                  .logical_start = digits,
+                                                  .logical_length = 3,
+                                                  .context_length = 3 + digits * 2,
+                                                  .font_token = font,
+                                                  .direction = LITRYN_TYPESETTING_LTR,
+                                                  .script = {.tag = {'L', 'a', 't', 'n'}}};
+            shaped_text run = {0};
+            bool accepted = false;
+            CHECK(litryn_typesetting_harfbuzz_shape(&context, &q, keep, &run, &accepted) ==
+                      LITRYN_OK &&
+                  accepted);
+            CHECK(run.count == 3 && run.glyphs[0].glyph == x && run.glyphs[2].glyph == y);
+            if (d == '0' && digits == 1)
+                first = run;
+            CHECK(!memcmp(run.glyphs, first.glyphs, run.count * sizeof(*run.glyphs)));
+        }
     }
     hb_font_destroy(font);
     hb_face_destroy(face);

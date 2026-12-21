@@ -1,3 +1,4 @@
+import { digest } from './digest.mjs';
 import { decodeResponse } from './protocol.mjs';
 import { RESPONSE_HEADER as HEADER, OP, VERSION, REQUEST_HEADER } from './protocol_constants.mjs';
 import { Buffer } from 'buffer';
@@ -5,7 +6,7 @@ import { resolveSections } from './sections.mjs';
 import { SOURCE_PIECES } from './source_delta.mjs';
 
 export class ProtocolWorker {
-    // `hash` (bytes to digest) makes sections carry unit digests and their artifact digest.
+    // `hash` computes SHA-256 on arriving units. WebCrypto hashes the complete root.
     constructor(write, shutdown, protocol = VERSION, hash = null) {
         if (protocol !== VERSION) throw Error('Unsupported worker protocol');
         this.hash = hash;
@@ -94,7 +95,7 @@ export class ProtocolWorker {
     receive(chunk) {
         let at = 0;
         while (at < chunk.length && !this.dead) {
-            if (!this.pending) {
+            if (!this.pending || this.pending.reading) {
                 this.fail('Unexpected worker output');
                 return;
             }
@@ -118,58 +119,62 @@ export class ProtocolWorker {
             at += n;
             this.used += n;
             if (this.used !== this.body.length) continue;
-            const received = performance.now();
-            try {
-                const reply = decodeResponse(this.body, {
-                    protocol: this.protocol,
-                    ...this.pending,
-                    base: this.lastSource,
+            this.pending.reading = true;
+            this.readReply(this.pending, performance.now());
+        }
+    }
+    // Keep ownership of the request while WebCrypto reads the root. A second
+    // response is unsolicited even when it follows in the same chunk.
+    async readReply(request, received) {
+        try {
+            const reply = decodeResponse(this.body, {
+                protocol: this.protocol,
+                ...request,
+                base: this.lastSource,
+            });
+            // The reply's own pieces, so the next reply's replacement names them
+            // (source_delta.mjs).
+            this.lastSource = reply[SOURCE_PIECES];
+            if (reply.sections) {
+                // Only the prepare-sections stream (and completing it) is a delta against the
+                // worker's last sections; a selected story's sections are complete and leave
+                // that base.
+                const stream = request.op === OP.prepare_sections || request.op === OP.complete;
+                const resolved = resolveSections(
+                    reply.sections,
+                    stream ? this.lastSections : null,
+                    this.hash,
+                );
+                if (stream) this.lastSections = resolved;
+                // The host reads the view; `sections` joins it for a caller that wants
+                // one buffer (tests and tools), only when asked.
+                reply.sectionView = resolved.view;
+                Object.defineProperty(reply, 'sections', {
+                    get: () => resolved.view.buffer(),
+                    enumerable: false, // A spread or serialization never joins it.
+                    configurable: true,
                 });
-                // The reply's own pieces, so the next reply's replacement names them
-                // (source_delta.mjs).
-                this.lastSource = reply[SOURCE_PIECES];
-                if (reply.sections) {
-                    // Only the prepare-sections stream (and completing it) is a delta against the
-                    // worker's last sections; a selected story's sections are complete and leave
-                    // that base.
-                    const stream =
-                        this.pending.op === OP.prepare_sections || this.pending.op === OP.complete;
-                    const resolved = resolveSections(
-                        reply.sections,
-                        stream ? this.lastSections : null,
-                        this.hash,
-                    );
-                    if (stream) this.lastSections = resolved;
-                    // The host reads the view; `sections` joins it for a caller that wants
-                    // one buffer (tests and tools), only when asked.
-                    reply.sectionView = resolved.view;
-                    Object.defineProperty(reply, 'sections', {
-                        get: () => resolved.view.buffer(),
-                        enumerable: false, // A spread or serialization never joins it.
-                        configurable: true,
-                    });
-                    // The units as objects only for a reader that lists them (tests).
-                    reply.sectionsResolved = resolved;
-                    Object.defineProperty(reply, 'sectionUnits', {
-                        get: () => resolved.units,
-                        enumerable: false,
-                        configurable: true,
-                    });
-                    reply.sectionReusedBytes = resolved.reused;
-                    if (this.hash)
-                        reply.sectionRoot = this.hash(resolved.rootInput()).toString('hex');
-                }
-                const { resolve, sent, first } = this.pending;
-                this.timing.push({ sent, first, received, read: performance.now() });
-                if (this.timing.length > 64) this.timing.shift();
-                this.pending = null;
-                this.body = null;
-                this.have = 0;
-                this.used = 0;
-                resolve(reply);
-            } catch (error) {
-                this.fail(`Malformed worker response: ${error.message}`);
+                // The units as objects only for a reader that lists them (tests).
+                reply.sectionsResolved = resolved;
+                Object.defineProperty(reply, 'sectionUnits', {
+                    get: () => resolved.units,
+                    enumerable: false,
+                    configurable: true,
+                });
+                reply.sectionReusedBytes = resolved.reused;
+                if (this.hash) reply.sectionRoot = await digest(resolved.rootInput());
             }
+            if (this.pending !== request) return; // Closed while reading.
+            const { resolve, sent, first } = request;
+            this.timing.push({ sent, first, received, read: performance.now() });
+            if (this.timing.length > 64) this.timing.shift();
+            this.pending = null;
+            this.body = null;
+            this.have = 0;
+            this.used = 0;
+            resolve(reply);
+        } catch (error) {
+            this.fail(`Malformed worker response: ${error.message}`);
         }
     }
 }

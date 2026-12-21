@@ -29,8 +29,11 @@ comparisons, the comparisons themselves, neighbours visited and runs taken by re
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
 can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
-graph each authored node it walks, the source projection the bytes it scans (made), copies and
-compares, the editing targets each made target and each chunk's held targets moved, and the page
+graph each authored node it walks, the source projection the bytes it scans (made), copies
+from the previous projection (zero for shared text) and compares in the patch, line breaks the
+descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
+visited for language warnings (walked), line geometry the adjustments checked for
+alignment outside matching plan ranges (walked), the editing targets each made target and each chunk's held targets moved, and the page
 semantics per line (its extent walked, its piece made or copied, its items compared). The
 inspection counts each line whose regions it builds and each visit of its capture; serialization
 each packet unit it encodes (the fixed head, a component, a page head, a line), each kept page's
@@ -43,13 +46,35 @@ for each kept justification and expansion line even where a segment shares its l
 It rises from 2,460 to 39,540 for the letter. Neither column measures elapsed time or bytes
 copied. Comparing plans in the note workload still grows with the story.
 
+For a letter near the start of plain prose, line breaking and hyphenation
+each share two descriptor ranges at all three sizes. The combined copy count
+is four in either publication scope. For a split or join with notes, the number
+of layout passes still varies. On the laptop, compared with flat descriptors
+on the same fixtures, sharing ranges raised the instruction count for the
+264-page prose split by 1.0% and the 1,545-paragraph note join by 0.8% with
+two pages in view. Less copying has yet to translate into faster layout.
+
+For a letter near the start of plain prose, shaping makes one paragraph,
+compares two and visits two kept pieces at each size, in either scope.
+It copies no paragraph or run records. Splits and joins still move signature
+marks. The margin count comes from the same pieces as the lines. For a letter,
+split or join in plain prose, line geometry stays within the constant-work test
+at all three sizes for both publication scopes. With notes, Enter and Backspace
+still exceed it.
+
+On the laptop, for the 264-page plain story with two pages in view, publication
+preparation took 61.7 million retired user instructions per letter in the middle,
+141.2 million on a split near the start and 81.5 million on a join there. Each is
+the median of the last four of five edits. These exclude command and browser work.
+
 In the largest note fixture the composer makes 360 records on Enter and 2,797 on
 Backspace, with either publication scope. A held line takes its note demand from its
 current text interval and uses the same fit decision as a new line. A separate measurement
 on the laptop counted retired user instructions in publication preparation on the 1,545
 paragraph fixture with a note every third paragraph. With two pages in view the median
-of the last four of five splits near the start was 270 million, and the corresponding
-join 434 million. With every page exact these were 1,367 and 1,027 million respectively.
+of the last four of five splits near the start was 252 million, and the corresponding
+join 424 million. The join took 0.9% more instructions than with flat shaping
+records. With every page exact the split and join took 1,349 and 1,017 million.
 Those measurements count the worker's preparation, excluding the command and browser.
 
 - Dependencies are classified by content and semantics, text metrics, region and flow geometry,
@@ -181,6 +206,15 @@ definitions are frozen: a changed definition is a new endpoint, frozen before it
 | Reveal usable caret | page time immediately before the Reveal click | first animation-frame callback with a usable caret for the revealed owner | 100 / 200 ms |
 | Sustained typing drain | final dispatch of 80 events at 125 ms cadence | queue drained with exact source/history and a current usable caret | 1,000 ms |
 | Rapid Undo drain | final of 10 Undo clicks, each at least 125 ms after the previous and once Undo is enabled | queue drained, exact original source/history, current publication | 1,000 ms |
+
+The frame observer receives the expected document before the input clock starts. Its last
+page-clock read immediately precedes the driver's key or Reveal dispatch. Driver delivery,
+engine work, adoption and the frame check all remain inside that interval. Each frame record
+also gives the time to install the observer (`observerSetupMs`) and the full interval from
+before that setup to the usable frame (`includingObserverMs`). The observer setup includes
+sending the expected document across the driver connection. Measurements on builds through
+`c339a1864` include that setup in the visual and Reveal times. Source acknowledgement and
+preview start at the key as before.
 
 "Exact current owner" means one animation-frame predicate evaluated in the page: the editor model
 equals the expected source, the active reader's revision differs from the pre-edit revision, the
@@ -471,21 +505,31 @@ CMYK output profiles are the app's.
 Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
 ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
 On 21 December 2026 the second machine ran two sessions per lane per build, one at a time
-with the [frozen schedule's setup](#frozen-schedule). Each lane ran `dae0b84b5`, `042a00a1c`,
-then the same pair in reverse order. All 16 sessions passed the source, history and caret
-checks. The one-minute load average at launch ranged from 1.05 to 2.56.
+with the [frozen schedule's setup](#frozen-schedule). Each lane ran the build sharing
+shaped paragraphs and runs (`2fb5b6a65`), its baseline (`f5c03bfad`) twice,
+then the sharing build again. All sixteen sessions passed the source, history and caret checks.
+One-minute load averages at launch ranged from 1.70 to 2.71.
 
-Times in ms pool the 20 visual samples per build per lane. Caret is median / nearest-rank
-p95 from key to usable frame. **Every lane misses both targets on `dae0b84b5`.** Its
-medians were slightly lower and its p95s higher. Two short sessions per build cannot
-establish a change in tail latency.
+Times in ms pool 20 visual samples per lane. Caret runs from dispatch, after the test has
+installed its observer with the expected source, to the usable frame. Setup measures that
+observer installation. Inclusive starts before setup. Each pair is median / nearest-rank p95
+over the individual samples. Separating setup changes the measurement alone.
+**All four medians miss their targets. Native and Wasm Firefox meet their p95 targets.**
+Native Chrome's median fell 4.5 ms while its p95 rose 2 ms. The other medians
+differed by at most 0.7 ms. Two short sessions cannot establish a lasting improvement.
 
-| Lane | Target | Caret, `042a00a1c` | Caret, `dae0b84b5` |
-| --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 30.3 / 41.7 | 29.3 / 44.1 |
-| Native, Firefox | 20 / 40 | 45.0 / 54.0 | 44.5 / 58.0 |
-| Wasm, Chrome | 25 / 50 | 38.6 / 64.8 | 38.5 / 65.6 |
-| Wasm, Firefox | 30 / 60 | 55.0 / 61.0 | 52.5 / 66.0 |
+| Lane | Target | Baseline caret | Shared caret | Setup | Inclusive |
+| --- | --- | --- | --- | --- | --- |
+| Native, Chrome | 16 / 33 | 25.5 / 34.5 | 21 / 36.5 | 7.7 / 8.7 | 28.7 / 43.6 |
+| Native, Firefox | 20 / 40 | 35.5 / 43 | 36 / 40 | 9 / 10 | 45 / 50 |
+| Wasm, Chrome | 25 / 50 | 31.9 / 54.2 | 31.2 / 57.8 | 6.8 / 7.8 | 38.1 / 65.6 |
+| Wasm, Firefox | 30 / 60 | 39 / 45 | 38.5 / 46 | 8 / 10 | 46 / 54 |
+
+A separate session per lane on `5704d39a2` measured ten Enter edits
+(`numbered-prose-1544`, visual split).
+All four passed the same checks. Dispatch to usable frame took 38.7 / 53 ms in native
+Chrome, 56.5 / 76 in native Firefox, 48.2 / 85.2 in Wasm Chrome and 80.5 / 94 in Wasm
+Firefox. With ten samples p95 is the slowest edit.
 
 The [caret search](EDITING.md#relocation) checks the source intervals of the existing
 segments. With all pages exact, typing in the middle of the eight-line pages in
@@ -498,9 +542,10 @@ with `a82bef37f` showed all four native first keys overlapping a render of the p
 revision there. With the destination viewport each key had a single render. All first
 keys count in the table.
 
-On `dae0b84b5` the median layout and capture interval was 9.1 ms in native Chrome,
-9.5 ms in native Firefox, 16.6 ms in Wasm Chrome and 20.5 ms in Wasm Firefox. Median
-staging took 3 to 5.5 ms. All 20 samples in each lane have a complete timing partition.
+With shared shaping records, median layout and capture took 8.7 ms in native Chrome,
+12.5 ms in native Firefox, 13.7 ms in Wasm Chrome and 16 ms in Wasm Firefox.
+Median staging took 3 to 6 ms.
+All 20 samples in each lane have a complete timing partition.
 The two browsers stage different amounts of the document as background pages become
 exact. The largest represented packet was 54.9 MB in Firefox and 2.9 MB in Chrome,
 counting reused bytes.
@@ -528,7 +573,7 @@ breaks (each adds the space between paragraphs, moving every later line). Its st
 | Sum | | 4.7 |
 
 **The 4.7 ms bound is unmet in all four lanes.** The same twenty visual keys per lane
-as in [Typing latency](#typing-latency) on `dae0b84b5` give these medians in ms. The
+as in [Typing latency](#typing-latency) on `31b31c400` give these medians in ms. The
 sum column takes the median of the per-key sums. The stage clocks begin after story
 evaluation and exclude the rest of the trip to the visible caret. Native builds use
 thread CPU time here. Wasm uses `clock()`, with coarse readings in Firefox, where a
@@ -536,10 +581,10 @@ zero does not establish that the stage did no work.
 
 | Lane | Semantic | Shape | Line breaks through replay | Geometry | Capture and inspection | Outlines and serialization | Sum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native, Chrome | 0.41 | 0.31 | 1.70 | 1.01 | 1.21 | 0.96 | 5.68 |
-| Native, Firefox | 0.39 | 0.32 | 1.69 | 1.01 | 1.41 | 1.37 | 6.33 |
-| Wasm, Chrome | 0.40 | 0.30 | 2.00 | 1.20 | 1.55 | 1.50 | 6.90 |
-| Wasm, Firefox | 0.00 | 1.00 | 2.00 | 2.00 | 2.00 | 2.50 | 9.00 |
+| Native, Chrome | 0.40 | 0.15 | 1.49 | 0.99 | 1.27 | 1.06 | 5.39 |
+| Native, Firefox | 0.41 | 0.19 | 1.49 | 0.97 | 1.39 | 1.33 | 5.99 |
+| Wasm, Chrome | 0.40 | 0.20 | 1.85 | 1.10 | 1.50 | 1.50 | 6.60 |
+| Wasm, Firefox | 0.00 | 0.50 | 2.00 | 1.00 | 2.00 | 3.00 | 9.00 |
 
 The compile builds one graph a keystroke, at the last counts, for the faces and the composition
 ([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)). Its thread CPU per typed character, from

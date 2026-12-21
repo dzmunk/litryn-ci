@@ -668,10 +668,13 @@ static bool inherited_context(void)
         litryn_line_discretionary_view v;
         CHECK(execute(&s, &b, &r, &v));
         const litryn_line_discretionary_run *run = &v.runs[v.patches[1].first_run];
-        const litryn_typesetting_run *old = &s.tv.runs[v.patches[1].original_run];
-        CHECK(run->level == old->level && memcmp(run->script.tag, old->script.tag, 4) == 0);
-        CHECK(run->key.weight == old->key.weight &&
-              run->key.family.length == old->key.family.length);
+        const litryn_typesetting_run_view old_at =
+            litryn_typesetting_run_at(&s.tv, v.patches[1].original_run);
+        const litryn_typesetting_run_view *old = &old_at;
+        CHECK(run->level == old->record->level &&
+              memcmp(run->script.tag, old->record->script.tag, 4) == 0);
+        CHECK(run->key.weight == old->record->key.weight &&
+              run->key.family.length == old->record->key.family.length);
         litryn_line_discretionary_destroy(r.result);
         cleanup(&s);
     }

@@ -94,7 +94,8 @@ joining type of the characters beside the run (Arabic and the other joining scri
 whether a mark that begins the run needs a dotted circle; no GSUB or GPOS lookup, in any face,
 matches a glyph outside the buffer. So a run's glyphs depend on its neighbours' text only through
 those joining types, which every ASCII digit has alike (U, non-joining): a number in a run of its
-own changes no other run's glyphs when its digits change
+own changes no other run's glyphs when its digits change. Adding or removing digits within
+a nonempty number also leaves a non-joining character on both edges
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)). The adapter test shapes the
 [digit context fixture](../tests/fonts/digit-context/README.md), whose `calt` substitutes x after a
 digit and y before one: in one buffer they fire, and with the digit outside the run, as context,

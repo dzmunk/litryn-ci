@@ -548,17 +548,20 @@ static bool neighbors(void)
         for (size_t j = 0; j < 2; ++j)
         {
             const litryn_line_reconstruct_patch *p = &v.patches[j];
-            const litryn_typesetting_run *old = &s.tv.runs[p->original_run];
+            const litryn_typesetting_run_view old_at =
+                litryn_typesetting_run_at(&s.tv, p->original_run);
+            const litryn_typesetting_run_view *old = &old_at;
             CHECK(p->logical_start >= old->logical_start &&
-                  p->logical_start + p->logical_length <= old->logical_start + old->logical_length);
+                  p->logical_start + p->logical_length <=
+                      old->logical_start + old->record->logical_length);
             for (size_t g = p->first_glyph + 1; g < p->first_glyph + p->glyph_count; ++g)
             {
                 size_t a = v.clusters[v.glyphs[g - 1].cluster].logical_start;
                 size_t c = v.clusters[v.glyphs[g].cluster].logical_start;
-                CHECK(old->direction == LITRYN_TYPESETTING_RTL ? a >= c : a <= c);
+                CHECK(old->record->direction == LITRYN_TYPESETTING_RTL ? a >= c : a <= c);
             }
-            CHECK(b.calls[j].level == old->level &&
-                  memcmp(b.calls[j].script.tag, old->script.tag, 4) == 0);
+            CHECK(b.calls[j].level == old->record->level &&
+                  memcmp(b.calls[j].script.tag, old->record->script.tag, 4) == 0);
         }
         if (i == 0 || i == 2 || i == 3)
             CHECK(v.patches[0].original_run != v.patches[1].original_run);
@@ -637,8 +640,9 @@ static bool admission(void)
     CHECK(prepare(&s, "a b c", &b, 0, 15));
     litryn_linebreak_view bv;
     CHECK(litryn_linebreak_get(s.breaks.result, &bv) == LITRYN_OK);
-    CHECK(litryn_linebreak_opportunity_at(&bv, &(size_t){0}, 1).logical_boundary == 4 &&
-          litryn_linebreak_opportunity_at(&bv, &(size_t){0}, 1).safety ==
+    CHECK(litryn_linebreak_opportunity_at(&bv, &(litryn_linebreak_paragraph){0}, 1)
+                  .logical_boundary == 4 &&
+          litryn_linebreak_opportunity_at(&bv, &(litryn_linebreak_paragraph){0}, 1).safety ==
               LITRYN_LINEBREAK_SHAPE_SAFE);
     cleanup(&s);
     return true;

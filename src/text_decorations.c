@@ -347,19 +347,29 @@ litryn_result litryn_text_cap_colors(litryn_allocator a, const litryn_text_itemi
     for (int pass = 0; pass < 2; ++pass)
     {
         size_t n = 0;
-        for (size_t p = 0; p < text.paragraph_count; ++p)
+        for (size_t p = text.first_styled; p < text.paragraph_count;
+             p = litryn_typesetting_next_styled(&text, p))
         {
-            const litryn_typesetting_paragraph *tp = &text.paragraphs[p];
+            const litryn_typesetting_paragraph tp_shaped =
+                litryn_typesetting_paragraph_at(&text, p);
+            const litryn_typesetting_paragraph *tp = &tp_shaped;
+            if (!tp->has_cap && tp->first_line == LITRYN_TYPESETTING_FIRST_LINE_NONE)
+            {
+                continue;
+            }
             const size_t cap_style =
                 v->paragraphs[tp->input_paragraph].paragraph_defaults->drop_cap_context;
             size_t start = SIZE_MAX;
             size_t end = 0;
             for (size_t r = tp->first_run; cap_style && r < tp->first_run + tp->run_count; ++r)
             {
-                if (text.runs[r].drop_cap)
+                if (litryn_typesetting_run_at(&text, r).record->drop_cap)
                 {
-                    start = start < text.runs[r].logical_start ? start : text.runs[r].logical_start;
-                    end = text.runs[r].logical_start + text.runs[r].logical_length;
+                    start = start < litryn_typesetting_run_at(&text, r).logical_start
+                                ? start
+                                : litryn_typesetting_run_at(&text, r).logical_start;
+                    end = litryn_typesetting_run_at(&text, r).logical_start +
+                          litryn_typesetting_run_at(&text, r).record->logical_length;
                 }
             }
             const size_t line_start = tp->logical_start;

@@ -29,6 +29,24 @@ typedef struct checkpoint
     litryn_u64 revision;
 } checkpoint;
 
+/* Immutable session bytes and their projection form one lifetime. Preparation
+ * owns both, even on failure, until finish transfers them to the session. */
+typedef struct litryn_editor_snapshot
+{
+    litryn_source_projection *projection;
+    unsigned char *bytes;
+    size_t length;
+    litryn_source_projection_patch patch;
+} litryn_editor_snapshot;
+
+litryn_result litryn_editor_snapshot_prepare(litryn_editor_session *s, const litryn_source *source,
+                                             const litryn_source_edit *edits, size_t count,
+                                             litryn_editor_snapshot *p);
+litryn_result litryn_editor_snapshot_open(litryn_editor_session *s, const void *bytes,
+                                          size_t length);
+void litryn_editor_snapshot_drop(litryn_allocator allocator, litryn_source_projection *projection,
+                                 unsigned char *bytes, size_t length);
+
 struct litryn_editor_session
 {
     litryn_allocator allocator;

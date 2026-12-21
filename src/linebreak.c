@@ -1,4 +1,5 @@
 #include "linebreak.h"
+#include "blocks.h"
 #include "litryn/vector.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -14,8 +15,8 @@ struct litryn_linebreak_result
     const litryn_typesetting_result *typesetting;
     litryn_u64 generation; /* Of typesetting, when analyzed. */
     /* Each paragraph holds one reference to its chunk. */
-    litryn_vector paragraphs, undivided;
-    size_t opportunity_count;
+    litryn_blocks paragraphs;
+    litryn_vector undivided;
 };
 
 typedef struct builder
@@ -30,28 +31,7 @@ typedef struct builder
     size_t cluster, start;
 } builder;
 
-void litryn_linebreak_chunk_hold(const litryn_linebreak_chunk *held)
-{
-    if (held)
-    {
-        ++((litryn_linebreak_chunk *)(void *)held)->references;
-    }
-}
-
-void litryn_linebreak_chunk_let_go(const litryn_linebreak_chunk *held)
-{
-    litryn_linebreak_chunk *c = (litryn_linebreak_chunk *)(void *)held;
-    if (c && !--c->references)
-    {
-        litryn_deallocate(c->allocator, c,
-                          offsetof(litryn_linebreak_chunk, records) +
-                              c->count * sizeof(*c->records),
-                          _Alignof(litryn_linebreak_chunk));
-    }
-}
-
-/* The records gathered become a chunk the result holds, at the end of its paragraphs (reserved:
- * the append cannot fail). */
+/* The block takes a reference on successful append. Drop the builder's on either outcome. */
 static litryn_result chunk_make(builder *b, litryn_linebreak_paragraph *record)
 {
     const size_t count = b->records.length;
@@ -76,7 +56,25 @@ static litryn_result chunk_make(builder *b, litryn_linebreak_paragraph *record)
         memcpy(c->records, b->records.data, count * sizeof(litryn_linebreak_record));
     }
     record->chunk = c;
-    return litryn_vector_append(&b->result->paragraphs, record, 1);
+    const litryn_result added = litryn_blocks_append(&b->result->paragraphs, record);
+    litryn_linebreak_chunk_let_go(c);
+    return added;
+}
+
+static litryn_block_metric measure(const void *entry)
+{
+    const litryn_linebreak_paragraph *p = entry;
+    return (litryn_block_metric){.sum = {p->logical_length, p->opportunity_count}};
+}
+
+static void hold(void *entry)
+{
+    litryn_linebreak_chunk_hold(((litryn_linebreak_paragraph *)entry)->chunk);
+}
+
+static void drop(void *entry)
+{
+    litryn_linebreak_chunk_let_go(((litryn_linebreak_paragraph *)entry)->chunk);
 }
 
 /* Both candidates and shaping clusters are in logical order, including RTL.
@@ -219,7 +217,8 @@ static litryn_typesetting_scalar scalar(const builder *b, const litryn_typesetti
  * each it cannot is recorded undivided. The run's edges keep UAX #14's answer. */
 static litryn_result dictionary_runs(builder *b, size_t index, char *breaks)
 {
-    const litryn_typesetting_paragraph *p = &b->input.paragraphs[index];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&b->input, index);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     for (size_t i = 0; i < p->scalar_count;)
     {
         const char *pack =
@@ -274,7 +273,8 @@ static litryn_result dictionary_runs(builder *b, size_t index, char *breaks)
             return status;
         }
         litryn_u32 *run = b->run.data;
-        size_t *starts = b->starts.data, graphemes = 0;
+        size_t *starts = b->starts.data;
+        size_t graphemes = 0;
         for (size_t k = 0; k < count; ++k)
         {
             run[k] = scalar(b, p, i + k).value;
@@ -306,11 +306,16 @@ static litryn_result dictionary_runs(builder *b, size_t index, char *breaks)
 
 static litryn_result paragraph(builder *b, size_t index)
 {
-    const litryn_typesetting_paragraph *p = &b->input.paragraphs[index];
+    const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&b->input, index);
+    const litryn_typesetting_paragraph *p = &p_shaped;
     litryn_linebreak_paragraph record = {.input_paragraph = index,
                                          .logical_start = p->logical_start,
                                          .logical_length = p->logical_length,
-                                         .first_opportunity = b->result->opportunity_count};
+                                         .first_opportunity = b->result->paragraphs.total[1]};
+    if (p->logical_start != b->result->paragraphs.total[0])
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     b->records.length = 0;
     b->start = p->logical_start;
     litryn_result status = litryn_vector_reserve(&b->scalars, p->scalar_count);
@@ -430,7 +435,6 @@ static litryn_result paragraph(builder *b, size_t index)
     {
         return status;
     }
-    b->result->opportunity_count += record.opportunity_count;
     ++b->work.paragraphs;
     b->work.scalars += p->scalar_count;
     b->work.dependency_boundaries += p->scalar_count;
@@ -441,44 +445,64 @@ static litryn_result paragraph(builder *b, size_t index)
     return LITRYN_OK;
 }
 
-/* Whether paragraph `from` of `old` has a run its word list was not there to divide. */
-static bool undivided_in(const litryn_linebreak_result *old, size_t from)
+/* The edit walk visits old paragraphs in order. The missing word list runs
+ * are also in order, even when a paragraph contains several. */
+static bool undivided_in(const litryn_linebreak_result *old, size_t from, size_t *at,
+                         size_t *comparisons)
 {
     const litryn_linebreak_undivided *runs = old->undivided.data;
-    for (size_t i = 0; i < old->undivided.length; ++i)
+    while (*at < old->undivided.length)
     {
-        if (runs[i].paragraph == from)
+        ++*comparisons;
+        if (runs[*at].paragraph >= from)
         {
-            return true;
+            return runs[*at].paragraph == from;
         }
+        ++*at;
     }
     return false;
 }
 
-/* Paragraph `from` of `old` as paragraph `at`: its chunk held, its bases this result's. Never one
- * with an undivided run (undivided_in). */
-static litryn_result keep_paragraph(builder *b, const litryn_linebreak_result *old, size_t from,
-                                    size_t at)
+/* Share up to the next changed paragraph or missing dictionary. An allocator
+ * with a different lifetime holds the same chunks in its own descriptors. */
+static litryn_result keep_range(builder *b, const litryn_linebreak_result *old, size_t from,
+                                size_t count)
 {
-    const litryn_linebreak_paragraph *was =
-        &((const litryn_linebreak_paragraph *)old->paragraphs.data)[from];
-    const litryn_typesetting_paragraph *p = &b->input.paragraphs[at];
-    if (was->logical_length != p->logical_length)
+    litryn_blocks *to = &b->result->paragraphs;
+    const size_t at = to->count;
+    if (from >= old->paragraphs.count || !count || count > old->paragraphs.count - from ||
+        litryn_typesetting_paragraph_at(&b->input, at).logical_start != to->total[0])
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_linebreak_paragraph record = {.input_paragraph = at,
-                                               .logical_start = p->logical_start,
-                                               .logical_length = p->logical_length,
-                                               .first_opportunity = b->result->opportunity_count,
-                                               .opportunity_count = was->opportunity_count,
-                                               .chunk = was->chunk};
-    /* Reserved: cannot fail. */
-    (void)litryn_vector_append(&b->result->paragraphs, &record, 1);
-    litryn_linebreak_chunk_hold(was->chunk);
-    b->result->opportunity_count += record.opportunity_count;
-    ++b->work.kept_paragraphs;
-    return LITRYN_OK;
+    litryn_result status = LITRYN_OK;
+    if (litryn_blocks_can_share(to, &old->paragraphs))
+    {
+        status = litryn_blocks_share(to, &old->paragraphs, from, count);
+        ++b->work.shared_ranges;
+    }
+    else
+    {
+        for (size_t j = 0; j < count && status == LITRYN_OK; ++j)
+        {
+            const litryn_linebreak_paragraph *old_p = litryn_blocks_get(&old->paragraphs, from + j);
+            litryn_linebreak_paragraph p = *old_p;
+            p.input_paragraph = at + j;
+            p.logical_start = to->total[0];
+            p.first_opportunity = to->total[1];
+            status = litryn_blocks_append(to, &p);
+        }
+        b->work.copied_paragraphs += count;
+    }
+    const litryn_typesetting_paragraph last_shaped =
+        litryn_typesetting_paragraph_at(&b->input, at + count - 1);
+    const litryn_typesetting_paragraph *last = &last_shaped;
+    if (status == LITRYN_OK && to->total[0] != last->logical_start + last->logical_length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    b->work.kept_paragraphs += count;
+    return status;
 }
 
 static litryn_result analyze(litryn_allocator allocator,
@@ -508,18 +532,18 @@ static litryn_result analyze(litryn_allocator allocator,
                                         .typesetting = typesetting,
                                         .generation = litryn_typesetting_generation(typesetting)};
     b.result = result;
-    litryn_vector *vectors[] = {&result->paragraphs, &b.records, &result->undivided, &b.scalars,
-                                &b.breaks,           &b.run,     &b.starts,          &b.marks};
-    const size_t sizes[] = {sizeof(litryn_linebreak_paragraph),
-                            sizeof(litryn_linebreak_record),
+    status = litryn_blocks_init_held(&result->paragraphs, allocator,
+                                     sizeof(litryn_linebreak_paragraph), measure, hold, drop);
+    litryn_vector *vectors[] = {&b.records, &result->undivided, &b.scalars, &b.breaks,
+                                &b.run,     &b.starts,          &b.marks};
+    const size_t sizes[] = {sizeof(litryn_linebreak_record),
                             sizeof(litryn_linebreak_undivided),
                             sizeof(utf32_t),
                             sizeof(char),
                             sizeof(litryn_u32),
                             sizeof(size_t),
                             1};
-    const size_t alignments[] = {_Alignof(litryn_linebreak_paragraph),
-                                 _Alignof(litryn_linebreak_record),
+    const size_t alignments[] = {_Alignof(litryn_linebreak_record),
                                  _Alignof(litryn_linebreak_undivided),
                                  _Alignof(utf32_t),
                                  _Alignof(char),
@@ -531,29 +555,40 @@ static litryn_result analyze(litryn_allocator allocator,
         status = litryn_vector_init(vectors[i], allocator, sizes[i], alignments[i]);
     }
     const size_t now = b.input.paragraph_count;
+    size_t undivided = 0;
     litryn_edit_walk walk =
         litryn_edit_walk_of(old ? shaped->changes : NULL, old ? shaped->change_count : 0);
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_reserve_exact(&result->paragraphs, now);
-    }
-    for (size_t i = 0; i < now && status == LITRYN_OK; ++i)
+    for (size_t i = 0; i < now && status == LITRYN_OK;)
     {
         /* A kept paragraph is held, unless a run of it went undivided: it is analyzed again,
          * since its word list may have come since. */
         const size_t from = old ? litryn_edit_walk_from(&walk, i) : SIZE_MAX;
-        if (from != SIZE_MAX && !undivided_in(old, from))
+        if (from != SIZE_MAX && !undivided_in(old, from, &undivided, &b.work.undivided_comparisons))
         {
-            status = keep_paragraph(&b, old, from, i);
+            size_t count = litryn_edit_walk_kept(&walk, from, now - i);
+            if (undivided < old->undivided.length)
+            {
+                const litryn_linebreak_undivided *runs = old->undivided.data;
+                const size_t until = runs[undivided].paragraph - from;
+                count = until < count ? until : count;
+            }
+            status = keep_range(&b, old, from, count);
+            i += count;
             continue;
         }
         /* The cluster cursor only ever lags: start it at the paragraph's own clusters. */
-        const litryn_typesetting_paragraph *p = &b.input.paragraphs[i];
+        const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&b.input, i);
+        const litryn_typesetting_paragraph *p = &p_shaped;
         if (old && p->run_count != 0)
         {
-            b.cluster = b.input.runs[p->first_run].first_cluster;
+            b.cluster = litryn_typesetting_run_at(&b.input, p->first_run).first_cluster;
         }
         status = paragraph(&b, i);
+        ++i;
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_blocks_finish(&result->paragraphs);
     }
     litryn_vector_destroy(&b.records);
     litryn_vector_destroy(&b.scalars);
@@ -588,7 +623,7 @@ litryn_result litryn_linebreak_analyze_kept(litryn_allocator allocator,
     const bool usable = shaped && previous && shaped->result == typesetting &&
                         shaped->work.kept_paragraphs && previous->typesetting == typesetting &&
                         previous->generation == shaped->previous_generation &&
-                        previous->paragraphs.length == shaped->was;
+                        previous->paragraphs.count == shaped->was;
     return analyze(allocator, typesetting, dictionaries, usable ? shaped : NULL,
                    usable ? previous : NULL, out);
 }
@@ -599,12 +634,7 @@ void litryn_linebreak_destroy(litryn_linebreak_result *result)
     {
         return;
     }
-    const litryn_linebreak_paragraph *paragraphs = result->paragraphs.data;
-    for (size_t i = 0; i < result->paragraphs.length; ++i)
-    {
-        litryn_linebreak_chunk_let_go(paragraphs[i].chunk);
-    }
-    litryn_vector_destroy(&result->paragraphs);
+    litryn_blocks_destroy(&result->paragraphs);
     litryn_vector_destroy(&result->undivided);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_linebreak_result));
@@ -618,61 +648,10 @@ litryn_result litryn_linebreak_get(const litryn_linebreak_result *result,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = (litryn_linebreak_view){.typesetting = result->typesetting,
-                                   .paragraphs = result->paragraphs.data,
-                                   .paragraph_count = result->paragraphs.length,
-                                   .opportunity_count = result->opportunity_count,
+                                   .paragraphs = &result->paragraphs,
+                                   .paragraph_count = result->paragraphs.count,
+                                   .opportunity_count = result->paragraphs.total[1],
                                    .undivided = result->undivided.data,
                                    .undivided_count = result->undivided.length};
     return LITRYN_OK;
-}
-
-bool litryn_linebreak_equal(const litryn_linebreak_result *a, const litryn_linebreak_result *c)
-{
-    if (!a || !c || a->paragraphs.length != c->paragraphs.length ||
-        a->opportunity_count != c->opportunity_count || a->undivided.length != c->undivided.length)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < a->undivided.length; ++i)
-    {
-        const litryn_linebreak_undivided *x =
-            &((const litryn_linebreak_undivided *)a->undivided.data)[i];
-        const litryn_linebreak_undivided *y =
-            &((const litryn_linebreak_undivided *)c->undivided.data)[i];
-        if (x->paragraph != y->paragraph || x->logical_start != y->logical_start ||
-            x->logical_end != y->logical_end || x->pack != y->pack)
-        {
-            return false;
-        }
-    }
-    for (size_t i = 0; i < a->paragraphs.length; ++i)
-    {
-        const litryn_linebreak_paragraph *p =
-            &((const litryn_linebreak_paragraph *)a->paragraphs.data)[i];
-        const litryn_linebreak_paragraph *q =
-            &((const litryn_linebreak_paragraph *)c->paragraphs.data)[i];
-        if (p->input_paragraph != q->input_paragraph || p->logical_start != q->logical_start ||
-            p->logical_length != q->logical_length ||
-            p->first_opportunity != q->first_opportunity ||
-            p->opportunity_count != q->opportunity_count ||
-            p->chunk->count != p->opportunity_count || q->chunk->count != q->opportunity_count)
-        {
-            return false;
-        }
-        for (size_t k = 0; k < p->opportunity_count; ++k)
-        {
-            const litryn_linebreak_opportunity x = litryn_linebreak_paragraph_opportunity(p, k);
-            const litryn_linebreak_opportunity y = litryn_linebreak_paragraph_opportunity(q, k);
-            if (x.paragraph != y.paragraph || x.logical_boundary != y.logical_boundary ||
-                x.kind != y.kind || x.safety != y.safety || x.uax_mandatory != y.uax_mandatory ||
-                x.separator_start != y.separator_start ||
-                x.separator_length != y.separator_length || x.hard_break != y.hard_break ||
-                x.terminal != y.terminal || x.mandatory_through != y.mandatory_through ||
-                x.separator_from != y.separator_from)
-            {
-                return false;
-            }
-        }
-    }
-    return true;
 }

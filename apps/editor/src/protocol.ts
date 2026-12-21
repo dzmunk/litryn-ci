@@ -1189,7 +1189,7 @@ function validAtoms(atoms: unknown, units: number): atoms is number[] {
     return true;
 }
 
-export function parseSnapshot(value: unknown): Snapshot {
+export function parseSnapshot(value: unknown, encodedSource?: () => string): Snapshot {
     if (!value || typeof value !== 'object') throw Error('Malformed editor snapshot');
     const item = value as Record<string, unknown>;
     if (item.proofPublication !== undefined && !decimalIdentity(item.proofPublication))
@@ -1252,7 +1252,16 @@ export function parseSnapshot(value: unknown): Snapshot {
         if (!Number.isSafeInteger(item[key]) || Number(item[key]) < 0)
             throw Error(`Invalid snapshot count: ${key}`);
     }
-    for (const key of ['projection', 'source', 'name', 'preview']) {
+    // A validated byte replacement supplies the exact source on demand.
+    // Whole replies always have to supply their own string.
+    if (encodedSource)
+        Object.defineProperty(item, 'source', {
+            enumerable: true,
+            configurable: true,
+            get: encodedSource,
+        });
+    else if (typeof item.source !== 'string') throw Error('Invalid snapshot text: source');
+    for (const key of ['projection', 'name', 'preview']) {
         if (typeof item[key] !== 'string') throw Error(`Invalid snapshot text: ${key}`);
     }
     if (!validAtoms(item.atoms, (item.projection as string).length))

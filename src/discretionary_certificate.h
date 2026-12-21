@@ -11,7 +11,7 @@ typedef struct litryn_discretionary_intrinsic_request
     const litryn_typesetting_view *text;
     const unsigned char *logical_utf8;
     size_t logical_length;
-    const litryn_typesetting_run *left_run, *right_run;
+    litryn_typesetting_run_view left_run, right_run;
     const char *left_language, *right_language;
 } litryn_discretionary_intrinsic_request;
 
