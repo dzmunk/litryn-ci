@@ -96,7 +96,13 @@ static uint64_t lower_snapshot(const litryn_line_compose_view *cv, const chain *
 {
     uint64_t h = hash(snapshot(cv, &c->jv), expansion_snapshot(&c->ev));
 #define S(v, f, n) h = bytes(h, (v).f, (v).n * sizeof(*(v).f))
-    S(c->tv, lines, line_count);
+    /* Unadjusted lines live in the expansion snapshot above. */
+    h = hash(h, c->tv.line_count);
+    h = hash(h, c->tv.overfull_lines);
+    if (c->tv.records)
+    {
+        S(c->tv, records, line_count);
+    }
     S(c->tv, opportunities, opportunity_count);
     S(c->tv, adjustments, adjustment_count);
     S(c->pv, lines, line_count);

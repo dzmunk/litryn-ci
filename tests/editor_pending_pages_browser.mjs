@@ -100,7 +100,7 @@ try {
             `(()=>{window.__whole=0;const original=window.fetch;window.fetch=async(...a)=>{try{if(String(a[0])==='render'&&JSON.parse(a[1].body).complete!==undefined)window.__whole++;}catch{}return original(...a)};})()`,
         );
         const wholeCompletions = () => b.evaluate('window.__whole');
-        // A move that asked for its own page alone: no whole completion since `from`, the last
+        // A move requested a destination without whole completion since `from`, the last
         // page exact and the pages between still pending.
         const askedAlone = async (from, label) => {
             const now = await sections();
@@ -108,7 +108,7 @@ try {
                 (await wholeCompletions()) === from &&
                     now.marked.length > 0 &&
                     !now.marked.includes(now.focusPage),
-                `${label} asks for its own page alone: ` +
+                `${label} leaves intervening pages pending: ` +
                     JSON.stringify([from, await wholeCompletions(), now]),
             );
         };
@@ -240,7 +240,7 @@ try {
             await ready();
         }
 
-        // Show on Page from Source at the story's last paragraph asks for its page alone.
+        // Show on Page from Source at the story's last paragraph also paints the landing view.
         opened = await openHeld();
         {
             const at = source.indexOf('Paragraph 79.') + 4;
@@ -257,6 +257,14 @@ try {
                 async () => JSON.stringify(await selection()) === JSON.stringify([at, at]),
             );
             await askedAlone(whole, 'Show on Page');
+            const missing = await b.evaluate(
+                `(()=>{const w=document.querySelector(${frame}).contentWindow;
+                return [...w.document.querySelectorAll('section[data-pending] svg.page')].some(svg=>{
+                    const r=svg.getBoundingClientRect();
+                    return r.bottom>0 && r.top<w.innerHeight;
+                });})()`,
+            );
+            assert.equal(missing, false, 'Show on Page leaves the view ready for typing');
             await b.evaluate('delete window.litrynCompletionHeld');
             await ready();
         }

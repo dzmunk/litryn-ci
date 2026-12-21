@@ -213,7 +213,8 @@ static litryn_result glue_capacities(const litryn_typesetting_glyph *glyphs, siz
         {
             continue;
         }
-        litryn_layout_unit x, y;
+        litryn_layout_unit x;
+        litryn_layout_unit y;
         TRY(litryn_layout_scale_design(glyphs[i].x_offset, size, grid, &x));
         TRY(litryn_layout_scale_design(glyphs[i].y_offset, size, grid, &y));
         if (x < 0 || y < 0)
@@ -248,7 +249,10 @@ litryn_result litryn_math_glue_shift(const litryn_typesetting_glyph *glyphs, siz
     {
         return LITRYN_OK;
     }
-    litryn_layout_unit stretch, shrink, before_stretch, before_shrink;
+    litryn_layout_unit stretch;
+    litryn_layout_unit shrink;
+    litryn_layout_unit before_stretch;
+    litryn_layout_unit before_shrink;
     TRY(glue_capacities(glyphs, count, size, units_per_em, &stretch, &shrink, SIZE_MAX));
     TRY(glue_capacities(glyphs, count, size, units_per_em, &before_stretch, &before_shrink,
                         segment));
@@ -260,7 +264,8 @@ litryn_result litryn_math_glue_shift(const litryn_typesetting_glyph *glyphs, siz
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_u64 quotient, remainder;
+    litryn_u64 quotient;
+    litryn_u64 remainder;
     TRY(litryn_integer_product_ratio(amount, before, available, &quotient, &remainder));
     *out = shrinking ? -(litryn_layout_unit)quotient : (litryn_layout_unit)quotient;
     return LITRYN_OK;
@@ -762,21 +767,23 @@ static void paragraph_firsts(const builder *b, size_t first, size_t end, size_t 
 }
 
 /* The earlier result's segment this paragraph keeps, or NULL. */
-static const litryn_justification_segment *kept(const builder *b, size_t paragraph, size_t lines,
-                                                size_t cluster, size_t fragment)
+static const litryn_justification_segment *kept(const builder *b, size_t *run, size_t paragraph,
+                                                size_t lines, size_t cluster, size_t fragment)
 {
     const litryn_justification_reuse *u = b->request->reuse;
-    if (!u || paragraph >= u->paragraph_count || u->map[paragraph] >= u->earlier_paragraphs)
+    const size_t was =
+        u ? litryn_line_compose_earlier(u->takes, u->take_count, run, paragraph) : SIZE_MAX;
+    if (!u || was >= u->earlier_paragraphs)
     {
         return NULL;
     }
-    const size_t k = u->segment_of[u->map[paragraph]];
+    const size_t k = u->segment_of[was];
     if (k == SIZE_MAX)
     {
         return NULL;
     }
     const litryn_justification_segment *g = &u->segments[k];
-    if (u->flags[u->map[paragraph]] != litryn_justification_flags(b->request, paragraph))
+    if (u->flags[was] != litryn_justification_flags(b->request, paragraph))
     {
         return NULL;
     }
@@ -837,6 +844,7 @@ static litryn_result build(builder *b)
     }
     size_t opportunities = 0;
     size_t adjustments = 0;
+    size_t run = 0;
     bool passed = false; /* Kept paragraphs, whose scalars the merge has not read. */
     litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->input);
     for (size_t li = 0; li < b->input.line_count;)
@@ -851,7 +859,8 @@ static litryn_result build(builder *b)
         size_t cluster;
         size_t fragment;
         paragraph_firsts(b, li, end, &cluster, &fragment);
-        const litryn_justification_segment *was = kept(b, paragraph, end - li, cluster, fragment);
+        const litryn_justification_segment *was =
+            kept(b, &run, paragraph, end - li, cluster, fragment);
         segment_part x = {0};
         if (was)
         {

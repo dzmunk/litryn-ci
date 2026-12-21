@@ -331,14 +331,14 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     }
     if (c->kind == LITRYN_EDITOR_PARAGRAPH_FIELDS)
     {
-        size += 8 * 15 + name_record_bytes(c->style) + c->property.length;
+        size += (size_t)8 * 15 + name_record_bytes(c->style) + c->property.length;
     }
     if (c->frame_create)
     {
         size += name_record_bytes(c->frame_create->id) + name_record_bytes(c->frame_create->page) +
                 name_record_bytes(c->frame_create->story) +
-                name_record_bytes(c->frame_create->after) + 48 * LITRYN_PUBLISHING_FRAME_LENGTHS +
-                16;
+                name_record_bytes(c->frame_create->after) +
+                (size_t)48 * LITRYN_PUBLISHING_FRAME_LENGTHS + 16;
     }
     if (c->kind == LITRYN_EDITOR_FRAME_THREAD)
     {

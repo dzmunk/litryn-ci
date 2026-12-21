@@ -207,6 +207,8 @@ declare global {
         /** The preview's viewport: its first page and its last plus one, 0 before a page is
          * shown (app/evaluated_preview.js). */
         litrynViewport?: () => readonly [number, number];
+        /** The pending destination and nearby pages a minimal scroll could expose. */
+        litrynRevealWindow?: (page: number) => [number, number] | null;
         /** Whether the view still owes the person their caret: each thing they do asks for it, a
          * scroll or zoom after that ends it (app/evaluated_preview.js). */
         litrynView?: {

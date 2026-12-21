@@ -106,7 +106,8 @@ static uint64_t fingerprint(const litryn_tracking_view *v, const litryn_tracking
     TH(v->adjustment_count);
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_tracking_line *l = &v->lines[i];
+        const litryn_tracking_line l_read = litryn_tracking_line_at(v, i);
+        const litryn_tracking_line *l = &l_read;
         TH(l->input_line);
         TH(l->first_opportunity);
         TH(l->opportunity_count);
@@ -217,13 +218,22 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
 {
     const litryn_tracking_view *v = &d->tv;
     CHECK(v->line_count == c->line_count);
+    size_t overfull = 0;
+    if (!policy)
+    {
+        CHECK(v->untracked && !v->records && !d->t.work.lines && d->allocator.attempts == 1);
+    }
     size_t oi = 0;
     for (size_t li = 0; li < c->line_count; ++li)
     {
         const litryn_line_compose_line l_at = litryn_line_compose_line_at(c, li);
         const litryn_line_compose_line *l = &l_at;
-        const litryn_tracking_line *t = &v->lines[li];
+        const litryn_tracking_line t_read = litryn_tracking_line_at(v, li);
+        const litryn_tracking_line *t = &t_read;
         CHECK(t->first_opportunity == oi);
+        CHECK(t->input_line == li &&
+              t->overfull == (t->final_advance > d->jv.lines[li].target_advance));
+        overfull += t->overfull;
         if (policy && l->end == LITRYN_LINEFLOW_SOFT_WRAP)
             for (size_t i = 1; i < l->visual_cluster_count; ++i)
             {
@@ -271,7 +281,7 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
             CHECK((delta < 0 ? -delta : delta) == (magnitude < available ? magnitude : available));
         }
     }
-    CHECK(oi == v->opportunity_count);
+    CHECK(oi == v->opportunity_count && v->overfull_lines == overfull);
     return true;
 }
 
@@ -323,7 +333,8 @@ static bool arithmetic(void)
         tracking_policy p = {.ratio = true};
         derived d = {0};
         CHECK(derive(c.result, 0, 0, &p, &d));
-        const litryn_tracking_line *l = &d.tv.lines[0];
+        const litryn_tracking_line l_read = litryn_tracking_line_at(&d.tv, 0);
+        const litryn_tracking_line *l = &l_read;
         CHECK(l->opportunity_count == 3 && l->total_stretch == 8 && l->total_shrink == 8);
         const int64_t applied[] = {5, -5, 8, -8, 0};
         CHECK(l->applied_tracking == applied[i]);
@@ -353,8 +364,9 @@ static bool arithmetic(void)
         CHECK(derive(c.result, 2, 100000, &p, &d));
         CHECK(d.jv.lines[0].applied_adjustment == (shrink ? -4 : 4));
         CHECK(d.ev.lines[0].applied_expansion == (shrink ? -5 : 5));
-        CHECK(d.tv.lines[0].requested_residual == (shrink ? -6 : 6));
-        CHECK(d.tv.lines[0].applied_tracking == (shrink ? -6 : 6) && !d.tv.lines[0].residual);
+        CHECK(litryn_tracking_line_at(&d.tv, 0).requested_residual == (shrink ? -6 : 6));
+        CHECK(litryn_tracking_line_at(&d.tv, 0).applied_tracking == (shrink ? -6 : 6) &&
+              !litryn_tracking_line_at(&d.tv, 0).residual);
         CHECK(d.tv.opportunities[0].right.display_utf8[0] == ' ');
         CHECK(d.tv.opportunities[0].right.natural_advance == 10);
         release(&d);
@@ -372,8 +384,8 @@ static bool arithmetic(void)
         derived d = {0};
         tracking_policy p = {.stretch = 100, .shrink = 100};
         CHECK(derive(c.result, 0, mode ? 500000 : 0, &p, &d));
-        CHECK(d.tv.lines[0].applied_tracking == (mode ? 0 : -19));
-        CHECK(d.tv.lines[0].final_advance == (mode ? 25 : 1));
+        CHECK(litryn_tracking_line_at(&d.tv, 0).applied_tracking == (mode ? 0 : -19));
+        CHECK(litryn_tracking_line_at(&d.tv, 0).final_advance == (mode ? 25 : 1));
         CHECK(mode ? !d.tv.adjustment_count : d.tv.adjustment_count == 1);
         release(&d);
         litryn_line_compose_destroy(c.result);
@@ -393,7 +405,8 @@ static bool arithmetic(void)
         tracking_policy p = {.stretch = side < 2 ? 0 : 2, .shrink = side < 2 ? 2 : 0};
         derived d = {0};
         CHECK(derive(c.result, 0, 0, &p, &d));
-        const litryn_tracking_line *l = &d.tv.lines[0];
+        const litryn_tracking_line l_read = litryn_tracking_line_at(&d.tv, 0);
+        const litryn_tracking_line *l = &l_read;
         const bool open = side == 1 || side == 2;
         CHECK(l->opportunity_count == 3 && l->total_stretch == (side < 2 ? 0 : 6) &&
               l->total_shrink == (side < 2 ? 6 : 0));
@@ -464,12 +477,12 @@ static bool matrix(void)
             CHECK(b.shapes == shapes && b.fonts == fonts);
             if (i < 2)
             {
-                CHECK(d.tv.lines[0].opportunity_count == (variation ? i : 0));
+                CHECK(litryn_tracking_line_at(&d.tv, 0).opportunity_count == (variation ? i : 0));
                 if (i == 1 && variation == 2)
                 {
                     CHECK(!d.tv.opportunities[0].left.natural_advance &&
                           !d.tv.opportunities[0].right.natural_advance);
-                    CHECK(d.tv.lines[0].applied_tracking == 3);
+                    CHECK(litryn_tracking_line_at(&d.tv, 0).applied_tracking == 3);
                 }
             }
             if (i == 4 && variation == 3)
@@ -477,7 +490,7 @@ static bool matrix(void)
                       d.tv.opportunities[0].right_cluster == 2);
             if (i == 9)
                 CHECK(cv.line_count == 2 && !litryn_line_compose_line_at(&cv, 1).logical_length &&
-                      !d.tv.lines[1].opportunity_count);
+                      !litryn_tracking_line_at(&d.tv, 1).opportunity_count);
             release(&d);
             CHECK(!d.allocator.live_count);
             litryn_line_compose_destroy(c.result);
@@ -573,8 +586,8 @@ static bool protrusion(const derived *d, uint64_t *hash_out)
     uint64_t h = 0;
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        CHECK(v.lines[i].logical_final_advance == d->tv.lines[i].final_advance);
-        CHECK(v.lines[i].optical_advance == d->tv.lines[i].final_advance -
+        CHECK(v.lines[i].logical_final_advance == litryn_tracking_line_at(&d->tv, i).final_advance);
+        CHECK(v.lines[i].optical_advance == litryn_tracking_line_at(&d->tv, i).final_advance -
                                                 v.lines[i].left_protrusion -
                                                 v.lines[i].right_protrusion);
         h = hash(h, (uint64_t)v.lines[i].logical_final_advance);
@@ -600,7 +613,7 @@ static bool protrusion(const derived *d, uint64_t *hash_out)
         }
     }
     CHECK(v.lines[v.line_count - 1].opportunity_count == 2);
-    CHECK(!d->tv.lines[v.line_count - 1].opportunity_count);
+    CHECK(!litryn_tracking_line_at(&d->tv, v.line_count - 1).opportunity_count);
     litryn_margin_protrusion_destroy(r.result);
     CHECK(before == fingerprint(&d->tv, &d->t.work));
     if (hash_out)
@@ -657,7 +670,7 @@ static bool locality_long(void)
         litryn_source_destroy(s.f.source);
         s.f.source = NULL;
         CHECK(derive(c.result, 2, 100000, &p, &d));
-        CHECK(d.tv.lines[0].applied_tracking == 12);
+        CHECK(litryn_tracking_line_at(&d.tv, 0).applied_tracking == 12);
         uint64_t h = fingerprint(&d.tv, &d.t.work);
         uint64_t ph = 0;
 #ifdef LITRYN_TEST_MARGIN_PROTRUSION
@@ -691,7 +704,7 @@ static bool locality_long(void)
     derived d = {0};
     tracking_policy p = {.stretch = 2, .shrink = 2};
     CHECK(derive(c.result, 0, 10000, &p, &d));
-    CHECK(d.tv.lines[0].opportunity_count == 2047 && p.calls == 2047);
+    CHECK(litryn_tracking_line_at(&d.tv, 0).opportunity_count == 2047 && p.calls == 2047);
     CHECK(d.t.work.visual_clusters_examined == 2049 && d.t.work.suppressed_clusters_skipped == 1);
     CHECK(d.t.work.glyphs_inspected == 2048 && d.t.work.mappings_inspected == 2048);
     printf("tracking long effective=2048 visual=%zu pairs=%zu policy=%zu glyphs=%zu mappings=%zu "
@@ -904,11 +917,13 @@ static bool visual_witnesses(void)
         derived d = {0};
         tracking_policy p = {.stretch = 3, .shrink = 3};
         CHECK(derive(c.result, 2, 0, &p, &d));
-        CHECK(d.tv.lines[0].opportunity_count == 2);
+        CHECK(litryn_tracking_line_at(&d.tv, 0).opportunity_count == 2);
         CHECK(d.tv.opportunities[0].right.display_utf8[0] == ' ' &&
               d.tv.opportunities[1].left.display_utf8[0] == ' ');
-        CHECK(d.jv.lines[0].applied_adjustment == 2 && d.tv.lines[0].applied_tracking == 6 &&
-              d.tv.lines[0].final_advance == 38 && d.tv.lines[0].residual == 2);
+        CHECK(d.jv.lines[0].applied_adjustment == 2 &&
+              litryn_tracking_line_at(&d.tv, 0).applied_tracking == 6 &&
+              litryn_tracking_line_at(&d.tv, 0).final_advance == 38 &&
+              litryn_tracking_line_at(&d.tv, 0).residual == 2);
         CHECK(d.tv.opportunities[0].right.natural_advance == 10);
         release(&d);
         litryn_line_compose_destroy(c.result);

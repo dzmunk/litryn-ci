@@ -35,7 +35,17 @@ static void record_drop(void *user, const void *at)
     }
 }
 
-static const litryn_driver_records held_records = {.hold = record_hold, .drop = record_drop};
+/* Force collisions. A record's full content still decides the match. */
+static bool record_key(void *user, const void *at, litryn_u64 *key)
+{
+    (void)user;
+    *key = ((const record *)at)->content % 5;
+    return true;
+}
+
+static const litryn_driver_records held_records = {.hold = record_hold,
+                                                   .drop = record_drop,
+                                                   .key = record_key};
 
 typedef struct item
 {
@@ -201,6 +211,22 @@ static const record *record_at(const litryn_driver_sequence *s, size_t i, litryn
 }
 
 /* The walk equals a full build of the model: chunk for chunk, each record's content the item's. */
+typedef struct search
+{
+    size_t at;
+    litryn_u64 content;
+    size_t seen;
+} search;
+
+static bool matches(void *user, size_t i, const void *at)
+{
+    search *q = user;
+    const litryn_u64 value = ((const record *)at)->content;
+    CHECK(value % 5 == q->content % 5);
+    ++q->seen;
+    return value == q->content && i == q->at;
+}
+
 static void runs_check(const runs_model *m, const litryn_driver_sequence *now)
 {
     CHECK(litryn_driver_sequence_count(now) == m->count);
@@ -208,6 +234,14 @@ static void runs_check(const runs_model *m, const litryn_driver_sequence *now)
     {
         litryn_driver_chunk c;
         CHECK(litryn_driver_sequence_chunk(now, i, &c) == LITRYN_OK);
+        search q = {.at = i, .content = m->items[i].content};
+        CHECK(litryn_driver_sequence_lookup(now, q.content % 5, matches, &q) == i);
+        size_t expected = 0;
+        for (size_t j = 0; j <= i; ++j)
+        {
+            expected += m->items[j].content % 5 == q.content % 5;
+        }
+        CHECK(q.seen == expected);
         CHECK(c.identity == m->items[i].identity && c.record &&
               ((const record *)c.record)->content == m->items[i].content);
     }

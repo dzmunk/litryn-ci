@@ -130,7 +130,8 @@ static uint64_t tracking_fingerprint(const litryn_paragraph_optimizer_view *v)
         HASH(t.adjustment_count);
         for (size_t i = 0; i < t.line_count; ++i)
         {
-            const litryn_tracking_line *r = &t.lines[i];
+            const litryn_tracking_line r_read = litryn_tracking_line_at(&t, i);
+            const litryn_tracking_line *r = &r_read;
             HASH(r->input_line);
             HASH(r->first_opportunity);
             HASH(r->opportunity_count);

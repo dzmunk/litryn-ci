@@ -111,7 +111,7 @@ control without plan stores reads every stop, as does verification alongside the
 A stopped control needs the index too, since pending pages have no stops. It needs unique exact endpoints and an admitted range; affinity ties, syntax-only locations
 and missing geometry refuse, with no nearest caret. A place on a page left
 [pending](PUBLISHING.md#pending-pages) refuses with `reveal_page` one more than that page, which the
-page then asks for alone (JSON `ask`) before it reveals again. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
+editor requests with the pages its scroll can expose (JSON `ask`, [Pending pages](PUBLISHING.md#pending-pages)) before it reveals again. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
 Undo or Redo of an object's step ("Undo and Redo of an object"); `reveal_epoch` to
 `reveal_focus` carry the native location (zero `reveal_epoch`: none). Only the Source pane receives
 source coordinates. Undo and Redo return the affected interval as a reveal fallback.
@@ -137,7 +137,7 @@ publishing record gives by number from their owners (the engine's refusal, outco
 blend enumerations, its property registry, the file's composition fields) into the constants and
 a type declaration (`protocol_constants.d.mts`) the page reads, so neither keeps a copy and
 `--check` fails when an owner changes until they are regenerated. Payload layouts are
-the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
+the worker's decoder's (`app/editor_worker.c`, `app/editor_request.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
@@ -750,7 +750,7 @@ from pages, so it is the same whichever pages are exact and does not change as m
 A match on exact pages is highlighted (`findHighlights`) from the stop nearest its start at or
 before it to the one nearest its end at or after it, on the lines its ends stand on: a match ending
 inside a ligature highlights the whole cluster. For a match one of whose ends stands on a page left
-pending the reply names that page, and Enter and Shift+Enter, reaching it, ask for that page alone
+pending the reply names that page, and Enter and Shift+Enter, reaching it, request the landing view
 and find again; a match in overset text, which no page shows, is selected in Source and the count
 reads "in overset text". The whole control without plan stores, and verify beside the route, read every
 stop instead: an end is held where a text cell's source span holds it (all of a cell whose source is

@@ -78,16 +78,28 @@ static inline const litryn_edit_range *litryn_edit_map_runs(const litryn_edit_ma
     return m ? m->space[s].range : NULL;
 }
 
+/* The read-only index of one space, also usable on the runs a stage already holds. */
+typedef struct litryn_edit_index
+{
+    const litryn_edit_range *range;
+    const size_t *moved;
+    size_t count;
+} litryn_edit_index;
+
+/* Check that the runs account for the two lengths. Borrow them and the caller's count
+ * offsets, one per change, and return the number of unchanged records. */
+litryn_result litryn_edit_index_build(const litryn_edit_range *range, size_t count, size_t before,
+                                      size_t after, size_t *offsets, litryn_edit_index *out,
+                                      size_t *kept);
+
+/* Previous number of now, or SIZE_MAX and (if asked) the index of the run that made it. */
+size_t litryn_edit_index_last(const litryn_edit_index *r, size_t now, size_t *changed);
+
 /* Where last number `at` of space `s` lies against the edit, and with BEFORE or AFTER, its number
  * now: a search of the runs. An empty run is an insertion: a number at it is after it. */
-static inline litryn_edit_side litryn_edit_map_side(const litryn_edit_map *m, litryn_edit_space s,
-                                                    size_t at, size_t *now)
+static inline litryn_edit_side litryn_edit_index_side(const litryn_edit_index *r, size_t at,
+                                                      size_t *now)
 {
-    if (!m || !(m->known & (1u << s)))
-    {
-        return LITRYN_EDIT_UNKNOWN;
-    }
-    const litryn_edit_runs *r = &m->space[s];
     /* The runs beginning at or before `at`: [0, lo). */
     size_t lo = 0;
     size_t hi = r->count;
@@ -118,16 +130,38 @@ static inline litryn_edit_side litryn_edit_map_side(const litryn_edit_map *m, li
     return LITRYN_EDIT_AFTER;
 }
 
-/* The growth of space `s`'s first `k` runs (k at most their count), modular. */
-static inline size_t litryn_edit_map_moved(const litryn_edit_map *m, litryn_edit_space s, size_t k)
+static inline litryn_edit_index litryn_edit_map_index(const litryn_edit_map *m, litryn_edit_space s)
 {
     const litryn_edit_runs *r = &m->space[s];
+    return (litryn_edit_index){r->range, r->moved, r->count};
+}
+
+static inline litryn_edit_side litryn_edit_map_side(const litryn_edit_map *m, litryn_edit_space s,
+                                                    size_t at, size_t *now)
+{
+    if (!m || !(m->known & (1u << s)))
+    {
+        return LITRYN_EDIT_UNKNOWN;
+    }
+    const litryn_edit_index index = litryn_edit_map_index(m, s);
+    return litryn_edit_index_side(&index, at, now);
+}
+
+/* The growth of space `s`'s first `k` runs (k at most their count), modular. */
+static inline size_t litryn_edit_index_moved(const litryn_edit_index *r, size_t k)
+{
     if (!k)
     {
         return 0;
     }
     const litryn_edit_range *last = &r->range[k - 1];
     return r->moved[k - 1] + (last->length - (last->end - last->start));
+}
+
+static inline size_t litryn_edit_map_moved(const litryn_edit_map *m, litryn_edit_space s, size_t k)
+{
+    const litryn_edit_index index = litryn_edit_map_index(m, s);
+    return litryn_edit_index_moved(&index, k);
 }
 
 /* Last number `at` of space `s` moved by the runs that end at or before it (a number inside a

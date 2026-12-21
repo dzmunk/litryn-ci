@@ -875,20 +875,19 @@ static bool kept_before(void)
         CHECK(litryn_justification_get(whole.result, &v) == LITRYN_OK &&
               v.segment_count == paragraphs);
         size_t places[257];
-        size_t map[257];
+        const litryn_line_compose_take take = {.count = before};
         unsigned char flags[257];
         for (size_t i = 0; i < paragraphs; ++i)
         {
-            places[i] = map[i] = i;
+            places[i] = i;
             flags[i] = litryn_justification_flags(&q, i);
         }
-        map[before] = SIZE_MAX;
         const litryn_justification_reuse reuse = {.segments = v.segments,
                                                   .segment_of = places,
                                                   .flags = flags,
                                                   .earlier_paragraphs = paragraphs,
-                                                  .map = map,
-                                                  .paragraph_count = paragraphs};
+                                                  .takes = &take,
+                                                  .take_count = 1};
         q.reuse = &reuse;
         litryn_justification_report again;
         CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
@@ -903,6 +902,25 @@ static bool kept_before(void)
               moved_spaces(again.result) == moved);
         CHECK(again.work.scalars && again.work.scalars < strlen(last));
         litryn_justification_destroy(again.result);
+        if (before >= 16)
+        {
+            /* The same two earlier paragraphs supply two runs at different positions.
+             * The gap and the paragraphs after them have to be justified afresh. */
+            const litryn_line_compose_take moved_runs[] = {
+                {.paragraph = 1, .earlier = 2, .count = 2},
+                {.paragraph = 5, .earlier = 2, .count = 2},
+                {.paragraph = before, .earlier = before, .count = 1}};
+            litryn_justification_reuse mixed = reuse;
+            mixed.takes = moved_runs;
+            mixed.take_count = 3;
+            q.reuse = &mixed;
+            CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
+                  again.result && litryn_justification_equal(whole.result, again.result));
+            CHECK(litryn_justification_kept_lines(again.result) ==
+                  2 * (v.segments[2].line_count + v.segments[3].line_count) +
+                      v.segments[before].line_count);
+            litryn_justification_destroy(again.result);
+        }
         litryn_justification_destroy(whole.result);
         litryn_line_compose_destroy(c.result);
         cleanup(&s);

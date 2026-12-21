@@ -944,6 +944,14 @@ static bool automatic(void)
     printf("optimizer automatic: lines=%zu score=%llu prefix=%zu\n", v.line_count,
            (unsigned long long)v.paragraphs[0].demerits, r.work.discretionaries);
     litryn_paragraph_optimizer_destroy(r.result);
+    /* Without regions no column can end here. An automatic hyphen still fits. */
+    CHECK(!q.flow);
+    q.scoring.across = 1;
+    CHECK(optimize(&q, &r, &v));
+    CHECK(v.line_count == 2 && v.paragraphs[0].automatic_hyphens == 1 &&
+          !r.work.across_recompositions);
+    litryn_paragraph_optimizer_destroy(r.result);
+    q.scoring.across = 0;
     b.failure = 7;
     CHECK(optimize(&q, &r, &v));
     CHECK(v.line_count == 1 && v.paragraphs[0].automatic_hyphens == 0 && r.work.refused_edges > 0);
@@ -1298,7 +1306,7 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
             const bool hyphenated = discretionary || hard;
             int64_t target = jv.lines[i].target_advance;
             {
-                int64_t final = q->tracking_policy    ? tv.lines[i].final_advance
+                int64_t final = q->tracking_policy ? litryn_tracking_line_at(&tv, i).final_advance
                                 : q->expansion_policy ? ev.lines[i].final_advance
                                                       : jv.lines[i].final_advance;
                 score.overflow += final > target ? (uint64_t)(final - target) : 0;
@@ -1326,7 +1334,8 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
             }
             if (q->tracking_policy && !ragged && !q->start_aligned)
             {
-                const litryn_tracking_line *t = &tv.lines[i];
+                const litryn_tracking_line t_read = litryn_tracking_line_at(&tv, i);
+                const litryn_tracking_line *t = &t_read;
                 uint64_t tc = (uint64_t)(demand < 0 ? t->total_shrink : t->total_stretch);
                 cap += tc;
                 const uint64_t spaced = wanted - scaled < spaces ? wanted - scaled : spaces;
@@ -1343,7 +1352,8 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                 /* The line's tolerance: overflowing 2; a soft (or justified last) line's stretch
                  * against what its ranges give, or a ragged one's shortfall against the rag zone
                  * (hyphenate-zone, else a quarter of the measure): within 0, within twice 1. */
-                const int64_t final = q->tracking_policy    ? tv.lines[i].final_advance
+                const int64_t final = q->tracking_policy
+                                          ? litryn_tracking_line_at(&tv, i).final_advance
                                       : q->expansion_policy ? ev.lines[i].final_advance
                                                             : jv.lines[i].final_advance;
                 unsigned level = final > target ? 2 : 0;

@@ -456,7 +456,8 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
     /* Formatting a deletion took away, written again around the typed text
      * (litryn_live_typing_style): the text stands between its headers and closers, and the run goes
      * on inside them. */
-    size_t open = 0, close = 0;
+    size_t open = 0;
+    size_t close = 0;
     litryn_live_kept_spelling(s->live, &open, &close);
     const unsigned char *insert = (const unsigned char *)edit->insert + open;
     const size_t inserted = edit->insert_length - open - close;
@@ -914,7 +915,8 @@ static litryn_result languages_key(const litryn_editor_session *s, litryn_vector
     size_t covered = 0;
     /* The newlines ending the line a `language` stands on and the next, kept while no newline
      * lies before the next one found: each byte is searched at most twice. */
-    size_t first = 0, second = 0;
+    size_t first = 0;
+    size_t second = 0;
     bool known = false;
     for (size_t at = 0; r == LITRYN_OK && at + n <= s->length; ++at)
     {
@@ -1928,7 +1930,8 @@ static bool source_place(const litryn_editor_session *s, litryn_u64 revision, si
                          size_t head, litryn_source_history_place *out)
 {
     const bool backward = head < anchor;
-    size_t start, end;
+    size_t start;
+    size_t end;
     if (litryn_source_projection_to_byte(s->projection, revision, backward ? head : anchor,
                                          &start) != LITRYN_OK ||
         litryn_source_projection_to_byte(s->projection, revision, backward ? anchor : head, &end) !=
@@ -2072,7 +2075,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         {
             receipt.repeated = litryn_live_repeated(s->live).repeats;
         }
-        size_t start = 0, length = 0, from = 0, to = 0;
+        size_t start = 0;
+        size_t length = 0;
+        size_t from = 0;
+        size_t to = 0;
         const litryn_live_edit_refusal refusal = litryn_live_edit_refused(s->live, &start, &length);
         const litryn_u64 revision = litryn_live_get(s->live).revision;
         /* Located in Source: the bytes the refused range held, between the two cells. */
@@ -2312,7 +2318,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         }
         /* Where the caret or selection stood beside the step, which Undo and Redo return to
          * (EDITING "Undo and Redo"); an object's step reveals its object instead. */
-        const size_t text_start = restore_start, text_length = restore_length;
+        const size_t text_start = restore_start;
+        const size_t text_length = restore_length;
         litryn_source_history_place place;
         const bool selected =
             receipt.status == LITRYN_OK && !object_step(command) &&
@@ -2382,7 +2389,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             from.backward = false;
         }
         const litryn_authored_edit_post_selection to = litryn_live_post(s->live);
-        litryn_source_history_place before = selection_place(&from), after = selection_place(&to);
+        litryn_source_history_place before = selection_place(&from);
+        litryn_source_history_place after = selection_place(&to);
         bool had = from.source_id.value && from.revision == state.revision;
         bool has = to.source_id.value && to.revision == receipt.update.revision;
         if (in_source)

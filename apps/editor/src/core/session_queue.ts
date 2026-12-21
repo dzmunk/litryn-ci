@@ -291,9 +291,13 @@ export async function settled(s: Session) {
  * print, save, Find, a page it goes to): waits for the session to settle, then asks for every
  * page, and resolves once that publication is shown with the session idle (`settled`), so an
  * action that awaits it never finds its own completion still installing. Refuses when the page
- * cannot show the current revision. With `page`, asks for that page alone (EDITOR_APP "Exact
- * source reveal"), as a reveal refused for a place on a pending page does. */
-export async function completePages(s: Session, page?: number) {
+ * cannot show the current revision. A key or press asks for the page it reaches.
+ * A reveal also asks for the nearby pages its scroll can expose. */
+export async function completePages(
+    s: Session,
+    page?: number,
+    purpose: 'reveal' | 'step' = 'reveal',
+) {
     const { state, deps } = s;
     let completed: string | null = null;
     for (;;) {
@@ -306,11 +310,15 @@ export async function completePages(s: Session, page?: number) {
             // asked for again.
             const shown = state.current.artifact?.publication ?? null;
             if (shown === completed) throw refusal('editor.still-updating');
-            await sendCompletion(
-                s,
-                page === undefined ? { complete: 0 } : { ask: [page, page + 1] },
-            );
-            if (page !== undefined) return settled(s);
+            if (page !== undefined) {
+                const destination =
+                    purpose === 'reveal'
+                        ? deps.publication.frame.contentWindow?.litrynRevealWindow?.(page)
+                        : null;
+                await sendCompletion(s, { ask: destination ?? [page, page + 1] });
+                return settled(s);
+            }
+            await sendCompletion(s, { complete: 0 });
             if (state.completion.failed) throw refusal('editor.still-updating');
             completed = state.current?.artifact?.publication ?? null;
             continue;

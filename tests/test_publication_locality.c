@@ -9256,6 +9256,31 @@ static bool stopped_object_read(void)
 
 #include "exact_pages_checks.h"
 
+/* Replacing and inserting text already in the story takes its existing plan. Compare
+ * every publication with verify and cache-off, including a new, then repeated, blank. */
+static bool repeated_paragraphs_find_their_plan(void)
+{
+    static const char text[] = "\\paginate(s){Hello.\n\nOne more.\n\nHello.\n\nDifferent.\n\nEnd.}";
+    static const char *const edits[][2] = {
+        {"Different.", "One more."},     {"End.", "One more.\n\nEnd."},
+        {"End.", "\\blankline\n\nEnd."}, {"End.", "\\blankline\n\nEnd."},
+        {"End.", "One more.\n\nEnd."},
+    };
+    session t[3];
+    CHECK(open_three(t, text, sizeof(text) - 1, true));
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        CHECK(edit_all(t, 3, edits[i][0], edits[i][1], "a paragraph repeated at a new place"));
+        size_t plans[6] = {0};
+        CHECK(reuse_tuple(t[0].s, "planReuse", plans, 6) == 6);
+        CHECK(plans[1] == (i == 2 ? 1u : 0u));
+        CHECK(plans[5] > 0);
+    }
+    CHECK(close_three(t));
+    puts("PASS repeated paragraphs find a matching plan at a different place");
+    return true;
+}
+
 /* A paragraph split moves every later one, and the ones a page boundary now falls inside, plans
  * found elsewhere, have their kept lines placed without their search (PARAGRAPH_OPTIMIZATION
  * "Plan reuse", `reuse_restacked`): equal to a cold open, the verifying session's too. */
@@ -9746,6 +9771,7 @@ int main(int argc, char **argv)
                     source_pages_by_reach() && taken_pages_stay_exact() &&
                     a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&
+                    repeated_paragraphs_find_their_plan() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && graph_text_chunks_follow_edits() &&

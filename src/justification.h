@@ -151,9 +151,8 @@ litryn_optical_fitting_unjustified(const litryn_optical_fitting_allowance *a, bo
 typedef litryn_result (*litryn_optical_fitting_fn)(void *, const litryn_optical_fitting_request *,
                                                    litryn_optical_fitting_allowance *);
 
-/* Segments of an earlier result to keep: paragraph p of this composition whose lines were copied
- * from paragraph map[p] of the earlier one (SIZE_MAX none) keeps that paragraph's segment,
- * segments[segment_of[map[p]]], when it has one and the same line and cluster counts. The request's
+/* Each paragraph taken from paragraph q of the earlier composition keeps its segment,
+ * segments[segment_of[q]], when it has one and the same line and cluster counts. The request's
  * policies must be the earlier build's (the caller's promise, as for the composition copy). */
 typedef struct litryn_justification_reuse
 {
@@ -162,8 +161,8 @@ typedef struct litryn_justification_reuse
     /* Per earlier paragraph, as that build read its request: litryn_justification_flags. */
     const unsigned char *flags;
     size_t earlier_paragraphs;
-    const size_t *map;
-    size_t paragraph_count;
+    const litryn_line_compose_take *takes;
+    size_t take_count;
 } litryn_justification_reuse;
 
 typedef struct litryn_justification_request

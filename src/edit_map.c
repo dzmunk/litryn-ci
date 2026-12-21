@@ -125,9 +125,56 @@ size_t litryn_edit_map_past(const litryn_edit_map *m, litryn_edit_space s, size_
 
 size_t litryn_edit_map_last(const litryn_edit_map *m, litryn_edit_space s, size_t now)
 {
-    size_t count = 0;
-    const litryn_edit_range *run = litryn_edit_map_runs(m, s, &count);
-    const size_t *moved = m ? m->space[s].moved : NULL;
+    if (!m || !(m->known & (1u << s)))
+    {
+        return now;
+    }
+    const litryn_edit_index index = litryn_edit_map_index(m, s);
+    return litryn_edit_index_last(&index, now, NULL);
+}
+
+litryn_result litryn_edit_index_build(const litryn_edit_range *range, size_t count, size_t before,
+                                      size_t after, size_t *offsets, litryn_edit_index *out,
+                                      size_t *kept)
+{
+    if (!out || !kept || (count && (!range || !offsets)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t old = 0;
+    size_t now = 0;
+    size_t unchanged = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_edit_range r = range[i];
+        if (r.start < old || r.end < r.start || r.end > before || r.start - old > after - now)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        offsets[i] = now - old; /* Modular, including after a deletion. */
+        unchanged += r.start - old;
+        now += r.start - old;
+        if (r.length > after - now)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        now += r.length;
+        old = r.end;
+    }
+    if (before - old != after - now)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *kept = unchanged + (before - old);
+    *out = (litryn_edit_index){range, offsets, count};
+    return LITRYN_OK;
+}
+
+size_t litryn_edit_index_last(const litryn_edit_index *r, size_t now, size_t *changed)
+{
+    const litryn_edit_range *run = r->range;
+    const size_t *moved = r->moved;
+    const size_t count = r->count;
     /* Where each run stands now does not decrease: those standing at or before `now` are
      * [0, lo). */
     size_t lo = 0;
@@ -146,7 +193,11 @@ size_t litryn_edit_map_last(const litryn_edit_map *m, litryn_edit_space s, size_
     }
     if (lo && now < run[lo - 1].start + moved[lo - 1] + run[lo - 1].length)
     {
+        if (changed)
+        {
+            *changed = lo - 1;
+        }
         return SIZE_MAX;
     }
-    return now - litryn_edit_map_moved(m, s, lo);
+    return now - litryn_edit_index_moved(r, lo);
 }

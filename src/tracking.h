@@ -95,13 +95,47 @@ typedef struct litryn_tracking_report
 typedef struct litryn_tracking_view
 {
     const litryn_font_expansion_result *expansion;
-    const litryn_tracking_line *lines;
+    /* With no policy, the expansion's segments already hold every value. */
+    const litryn_font_expansion_view *untracked;
+    const litryn_tracking_line *records;
+    size_t overfull_lines;
     size_t line_count;
     const litryn_tracking_opportunity *opportunities;
     size_t opportunity_count;
     const litryn_tracking_adjustment *adjustments;
     size_t adjustment_count;
 } litryn_tracking_view;
+
+/* A caller already reading the expansion may supply its line to avoid a second
+ * lookup. Expansion and tracking use the same target and eligibility for residuals. */
+static inline litryn_tracking_line litryn_tracking_read_line(const litryn_tracking_view *v,
+                                                             size_t i,
+                                                             const litryn_font_expansion_line *e)
+{
+    if (v->records)
+    {
+        return v->records[i];
+    }
+    litryn_font_expansion_line line;
+    if (!e)
+    {
+        litryn_font_expansion_reader reader = {.view = v->untracked};
+        line = litryn_font_expansion_line_at(&reader, i);
+        e = &line;
+    }
+    return (litryn_tracking_line){.input_line = e->input_line,
+                                  .expansion_final_advance = e->final_advance,
+                                  .requested_residual = e->residual,
+                                  .final_advance = e->final_advance,
+                                  .residual = e->residual,
+                                  .underfull = e->underfull,
+                                  .overfull = e->overfull};
+}
+
+static inline litryn_tracking_line litryn_tracking_line_at(const litryn_tracking_view *v, size_t i)
+{
+    return litryn_tracking_read_line(v, i, NULL);
+}
 
 /* Owns immutable records, borrows expansion/lower chain through destruction.
  * Only nonempty SOFT_WRAP lines have opportunities. Suppressed clusters break

@@ -1669,7 +1669,10 @@ the next paragraph is placed from (its region, the extent used, the footnote are
 owed, an open row; before a footnote body, the notes' area's top). The change names the range's
 chunks; each is made by placing from the cursor handed into it, the range searched and every later
 paragraph placed from its own plan (restored and moved where it stands inside one region, else set
-again from its kept lines), found by its place alone: the plan of the paragraph it stood for. The
+again from its kept lines). The walk first checks the plan at the previous place. A miss can
+use another paragraph's plan from the sequence's index of record keys. This index uses the
+same splice and label maintenance as the node and read indexes, and is verified against a flat
+reconstruction. The stage must compare all inputs before taking a candidate. The
 walk stops making at the first of a keep group that is handed the cursor the last generation's
 paragraph there was, and takes every later chunk as it stood, by reference (under verify each taken
 plan is compared with the plan the same request built whole sets there: the lines, numbers and
@@ -2163,9 +2166,11 @@ run, each a first line's origin and a count: a line's origin is its segment's pl
 it. A plan holds its segments by reference, and so does every later plan that keeps the paragraph,
 restored, moved, replayed or spliced: no keystroke copies them. Origins belong to a plan, not to the
 key its body is found by, so identical paragraphs keep their own. A build gives one plan's segments
-to one paragraph at most: the paragraph the shaping kept from it, or, where no paragraph was kept
-from it, the first to find it; another paragraph with an equal key (a twin) takes a new composition
-number, its lines known as the twin's. A plan found in the store's partner takes new numbers too.
+to one paragraph at most. In a local walk the old chunk belongs to the paragraph the walk
+matches to it. A match elsewhere by content alone supplies a plan, with fresh line numbers
+and no kept line reference to the other occurrence. In a whole build the paragraph that shaping
+kept takes its segments, or the first to find them if none was kept. Other equal paragraphs
+then get new numbers with references to the equal lines. A partner's plan gets new numbers too.
 So no two lines of a composition share an origin; verify proves it for every glyph run.
 
 The composition's lines carry their origins (`litryn_line_compose_line.origin`), the continuation
@@ -2564,7 +2569,13 @@ them. No read takes a page control or tool away while its graph is the current s
 control's change asked while the graph of its source is read waits for that read, never refused for
 it. Show on Page waits for the publication its place was found in to reach the page. Show on Page
 and going to a place on the page wait only for the revision; when the place is on a page still
-pending, they ask for the page the reply names and ask again. Saving reads no page and does not wait.
+pending, they request its page and retry the lookup against the new publication. The caret's
+position within the page is unknown until then. For a destination below the view, the least
+scroll that shows it may bring in up to one viewport of preceding pages. A destination above
+can expose following pages. The same request includes these neighbors, found by binary search
+on the displayed page bounds (`app/native_viewport.js`). This keeps a second request for visible
+pages out of the way of the next key. A waiting press or movement key asks only for its page.
+ Saving reads no page and does not wait.
 
 The exact pages are a set, and a key makes no other page exact. For a publication of one story
 (`exact_set`, which every sections publication the worker asks for has) they are:

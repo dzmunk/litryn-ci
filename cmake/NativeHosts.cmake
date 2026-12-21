@@ -28,7 +28,7 @@ if(LITRYN_BUILD_EDITOR)
     endif()
     target_link_libraries(litryn_live_session PRIVATE litryn::editing)
     # Private application wire service; the executable owns stdio/process policy.
-    add_library(litryn_editor_transport STATIC app/editor_response.c)
+    add_library(litryn_editor_transport STATIC app/editor_request.c app/editor_response.c)
     target_include_directories(litryn_editor_transport PRIVATE src)
     target_link_libraries(litryn_editor_transport PUBLIC litryn_editor_session)
     litryn_configure_target(litryn_editor_transport)

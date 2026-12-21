@@ -186,6 +186,20 @@ test('what reads every page completes them all first, then goes on', async () =>
     s.state.current = null;
 });
 
+test('a reveal asks for the landing view, a waiting key for its page only', async () => {
+    const { s, asked } = setup(100);
+    Object.assign(s.deps.publication.frame, {
+        contentWindow: { litrynRevealWindow: (page: number) => [page - 2, page + 1] },
+    });
+    await completePages(s, 80);
+    await completePages(s, 7, 'step');
+    assert.deepEqual(asked, [
+        [78, 81],
+        [7, 8],
+    ]);
+    s.state.current = null;
+});
+
 test('a page asked for alone is asked once, not every page, and a page none pending asks nothing', async () => {
     const { s, asked, shown } = setup(5);
     await completePages(s, 3);

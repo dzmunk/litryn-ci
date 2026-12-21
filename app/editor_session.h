@@ -141,7 +141,6 @@ typedef struct litryn_editor_command
 {
     litryn_u64 sequence;
     litryn_u64 revision;
-    litryn_editor_command_kind kind;
     /* SOURCE_EDIT, a VISUAL_EDIT inserting text and a format query, for text typed at its caret:
      * nonzero when it is typed, the client's name for the typing run it belongs to (a caret or
      * selection move, a focus change, a paste or a composition starts another); 0 for anything
@@ -152,7 +151,6 @@ typedef struct litryn_editor_command
     /* SOURCE_EDIT, optional: where the Source pane's caret or selection stood just before the
      * changes and just after them, the anchor and the head of each in that text's UTF-16 units
      * (EDITING "Undo and Redo"). */
-    bool source_places;
     size_t places[2][2];
     litryn_live_edit_target target;
     litryn_live_edit_action action;
@@ -162,13 +160,7 @@ typedef struct litryn_editor_command
     /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
      * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
     unsigned formats;
-    /* A VISUAL_EDIT deleting the selection the last key made over a call standing apart, or a
-     * TEXT_OBJECT_DELETE of the object it chose, nothing done since: it takes what that key chose
-     * (litryn_live_take_selected, litryn_live_taken). */
-    bool taking;
-    bool format_visual;
-    bool compact_source; /* Spelling of newly generated declarations only. */
-    bool reveal_component;
+    litryn_editor_command_kind kind;
     size_t from;
     size_t to;
     litryn_authored_wrapper_kind wrapper;
@@ -176,13 +168,11 @@ typedef struct litryn_editor_command
     litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
     unsigned level;
     litryn_u64 snapshot;
-    bool saved;
     litryn_composition_field composition_field;
     unsigned composition_value;
     /* SET_COMPOSITION, STYLE_COMPOSITION and PARAGRAPH_COMPOSITION: the field's value in the units
      * of litryn_composition_value_text, a range part's absolute and signed. */
     long composition_amount;
-    bool composition_inherit;
     /* COMPOSITION_RECORD and STYLE_CREATE: fields in those units, in the order they are written. */
     const litryn_composition_field *composition_fields;
     const long *composition_values;
@@ -210,21 +200,31 @@ typedef struct litryn_editor_command
     /* NON_PRINTING: document layers by index, bottom first from 0, each once, in any order. */
     const size_t *layers;
     size_t layer_count;
-    unsigned furniture_field;
     litryn_quantity_length furniture_length;
     litryn_publishing_property_change property;
     litryn_publishing_paragraph_field paragraph_field;
-    bool paragraph_inherit;
     unsigned paragraph_choice;
     litryn_quantity_length paragraph_length;
     unsigned frame_fields, frame_columns;
-    bool frame_balance; /* FRAME_PROPERTIES: `column-balance` on or off. */
     litryn_publishing_graphic_operation graphic_operation;
     litryn_publishing_image_operation image_operation;
     litryn_quantity_length frame_lengths[LITRYN_PUBLISHING_FRAME_LENGTHS];
     /* FRAME_FIT only, optional: commit this earlier plan rather than measuring now. */
     const litryn_frame_fit_plan *fit_plan;
     const litryn_publishing_tree_request *tree; /* PAGE_TREE only. */
+    unsigned furniture_field;
+    /* A VISUAL_EDIT deleting the selection the last key made over a call standing apart, or a
+     * TEXT_OBJECT_DELETE of the object it chose, nothing done since: it takes what that key chose
+     * (litryn_live_take_selected, litryn_live_taken). */
+    bool taking;
+    bool format_visual;
+    bool compact_source; /* Spelling of newly generated declarations only. */
+    bool reveal_component;
+    bool source_places;
+    bool saved;
+    bool composition_inherit;
+    bool paragraph_inherit;
+    bool frame_balance; /* FRAME_PROPERTIES: `column-balance` on or off. */
 } litryn_editor_command;
 
 typedef struct litryn_editor_composition_state

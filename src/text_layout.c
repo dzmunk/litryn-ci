@@ -3372,16 +3372,15 @@ shaping:
     litryn_tracking_view tracking_view;
     RUN(litryn_tracking_get(selected_tracking, &tracking_view));
     r.expanded_fragments = litryn_font_expansion_expanded_fragments(selected_expansion);
-    for (size_t i = 0; i < tracking_view.adjustment_count; ++i)
+    /* Tracking publishes only nonzero deltas. The untracked view borrows the
+     * expansion's line totals without visiting its lines again. */
+    r.tracked_pairs = tracking_view.adjustment_count;
+    r.overfull_lines = tracking_view.overfull_lines;
+    if (tracking_view.records)
     {
-        r.tracked_pairs += tracking_view.adjustments[i].advance_delta != 0;
+        r.work.stage[LITRYN_STAGE_COMPOSER].walked +=
+            tracking_view.adjustment_count + tracking_view.line_count;
     }
-    for (size_t i = 0; i < tracking_view.line_count; ++i)
-    {
-        r.overfull_lines += tracking_view.lines[i].overfull;
-    }
-    r.work.stage[LITRYN_STAGE_COMPOSER].walked +=
-        tracking_view.adjustment_count + tracking_view.line_count;
     const litryn_margin_protrusion_request pq = {.tracking = selected_tracking,
                                                  .policy =
                                                      policy.protrusion ? scoped_protrusion : NULL,
@@ -4088,7 +4087,9 @@ shaping:
         const litryn_justification_line j_line =
             litryn_justification_line_at(&spacing_reader, g->composition_line);
         const litryn_justification_line *j = &j_line;
-        const litryn_tracking_line *t = &tracking_view.lines[g->composition_line];
+        const litryn_tracking_line t_read =
+            litryn_tracking_line_at(&tracking_view, g->composition_line);
+        const litryn_tracking_line *t = &t_read;
         r.line_usage[i] = (litryn_composition_line_usage){
             .line = i,
             .page = g->page,

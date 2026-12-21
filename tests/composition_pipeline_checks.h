@@ -4987,7 +4987,8 @@ static bool profiles_pipeline(bool automatic)
             if (!policy.justify)
                 CHECK(!ej.lines[i].justified && !x.residual && !ej.lines[i].applied_adjustment &&
                       !x.optical_justify && x.final_advance == x.effective_natural_advance);
-            const litryn_layout_unit final = tr.lines   ? tr.lines[i].final_advance
+            const litryn_layout_unit final = tr.expansion
+                                                 ? litryn_tracking_line_at(&tr, i).final_advance
                                              : ex.lines ? ex.lines[i].final_advance
                                                         : ej.lines[i].final_advance;
             CHECK(litryn_text_display_line_placed(&display, i)->logical_inline_advance == final);

@@ -340,7 +340,9 @@ static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q
 #define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field)
     STORAGE(b->pages, pages, page_count);
     STORAGE(b->pages, lines, line_count);
-    STORAGE(b->tracking, lines, line_count);
+    REQUIRE(!n || b->tracking.records ||
+            (b->tracking.untracked && b->tracking.untracked->segments == b->expansion.segments &&
+             b->tracking.untracked->line_count == n));
     STORAGE(b->tracking, adjustments, adjustment_count);
     STORAGE(b->tracking, opportunities, opportunity_count);
     STORAGE(b->expansion, segments, line_count);
@@ -396,7 +398,8 @@ static litryn_result check_line(builder *b, size_t li, const line_starts *at, bo
     const litryn_font_expansion_line e_line =
         litryn_font_expansion_line_at(&b->expansion_reader, li);
     const litryn_font_expansion_line *e = &e_line;
-    const litryn_tracking_line *t = &b->tracking.lines[li];
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, li, e);
+    const litryn_tracking_line *t = &t_read;
     REQUIRE(j->input_line == li && e->input_line == li && t->input_line == li &&
             litryn_margin_protrusion_line_at(&b->protrusion, li).input_line == li);
     REQUIRE(j->first_adjustment == n.spacing &&
@@ -425,7 +428,8 @@ static litryn_result line_start(builder *b, size_t li, line_starts *at)
     const litryn_justification_line j = litryn_justification_line_at(&b->spacing_reader, li - 1);
     const litryn_font_expansion_line e =
         litryn_font_expansion_line_at(&b->expansion_reader, li - 1);
-    const litryn_tracking_line *t = &b->tracking.lines[li - 1];
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, li - 1, &e);
+    const litryn_tracking_line *t = &t_read;
     REQUIRE(
         range(l->first_run, l->run_count, b->composed.run_count) &&
         range(l->first_visual_cluster, l->visual_cluster_count, b->composed.visual_cluster_count) &&
@@ -548,7 +552,8 @@ static litryn_result topology(builder *b)
                     gl->optical_inline_advance == m->optical_advance &&
                     gl->left_protrusion == m->left_protrusion &&
                     gl->right_protrusion == m->right_protrusion);
-            REQUIRE(m->logical_final_advance == b->tracking.lines[li].final_advance);
+            REQUIRE(m->logical_final_advance ==
+                    litryn_tracking_line_at(&b->tracking, li).final_advance);
             REQUIRE(m->left_protrusion >= 0 && m->right_protrusion >= 0);
             TRY(subtract(m->logical_final_advance, m->left_protrusion, &translated));
             TRY(subtract(translated, m->right_protrusion, &translated));
@@ -708,7 +713,8 @@ static litryn_result line_facts(builder *b, size_t li)
             f->expansion = i;
         }
     }
-    const litryn_tracking_line *t = &b->tracking.lines[li];
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, li, e);
+    const litryn_tracking_line *t = &t_read;
     for (size_t i = t->first_adjustment; i < t->first_adjustment + t->adjustment_count; ++i)
     {
         const litryn_tracking_adjustment *a = &b->tracking.adjustments[i];
@@ -1634,7 +1640,7 @@ static litryn_result cap_place(builder *b, const litryn_glyph_geometry_line *out
     TRY(line_offset(b, out->page, ci_line, shift));
     if (b->shaped.paragraphs[l.paragraph].base_level & 1u)
     {
-        TRY(add(*shift, b->tracking.lines[ci_line].final_advance, shift));
+        TRY(add(*shift, litryn_tracking_line_at(&b->tracking, ci_line).final_advance, shift));
         TRY(subtract(*shift, l.max_inline_advance, shift));
     }
     const litryn_layout_unit pitch = record(b, l.paragraph)->setup.cap.pitch;
@@ -1813,7 +1819,8 @@ static litryn_result emit_line(builder *b, size_t li, size_t *glyph_count)
     const litryn_font_expansion_line e_line =
         litryn_font_expansion_line_at(&b->expansion_reader, ci_line);
     const litryn_font_expansion_line *e = &e_line;
-    const litryn_tracking_line *t = &b->tracking.lines[ci_line];
+    const litryn_tracking_line t_read = litryn_tracking_read_line(&b->tracking, ci_line, e);
+    const litryn_tracking_line *t = &t_read;
     int64_t justified;
     int64_t expanded;
     int64_t tracked;
@@ -3567,7 +3574,8 @@ static litryn_result thread_topology(builder *b)
                     gl->optical_inline_advance == m->optical_advance &&
                     gl->left_protrusion == m->left_protrusion &&
                     gl->right_protrusion == m->right_protrusion &&
-                    m->logical_final_advance == b->tracking.lines[next].final_advance &&
+                    m->logical_final_advance ==
+                        litryn_tracking_line_at(&b->tracking, next).final_advance &&
                     m->left_protrusion >= 0 && m->right_protrusion >= 0);
             int64_t optical;
             TRY(subtract(m->logical_final_advance, m->left_protrusion, &optical));

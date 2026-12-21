@@ -1,4 +1,5 @@
 #include "editor_protocol.h"
+#include "editor_request.h"
 #include "editor_response.h"
 #include "editor_session.h"
 #include "font_catalogue.h"
@@ -93,16 +94,6 @@ static void release(void *user, void *p, size_t size, size_t alignment)
         q->live -= size;
         litryn_deallocate(q->system, p, size, alignment);
     }
-}
-
-static litryn_u64 decode(const unsigned char *p, size_t n)
-{
-    litryn_u64 value = 0;
-    for (size_t i = 0; i < n; ++i)
-    {
-        value = (value << 8) | p[i];
-    }
-    return value;
 }
 
 /* A composition value word: two's complement, a range part's absolute signed value or any other
@@ -364,10 +355,14 @@ static bool frame_lengths(const unsigned char *bytes, unsigned fields, litryn_qu
 static litryn_result image_request(payload_reader *p, size_t count, litryn_editor_command *command,
                                    litryn_publishing_image *image)
 {
-    const char *id = NULL, *page = NULL;
-    const unsigned char *words = NULL;
-    if (count || !payload_name(p, true, &id) || !payload_name(p, true, &page) ||
-        !(words = payload_words(p, IMAGE_REQUEST_WORDS)))
+    const char *id = NULL;
+    const char *page = NULL;
+    if (count || !payload_name(p, true, &id) || !payload_name(p, true, &page))
+    {
+        return payload_refusal(p);
+    }
+    const unsigned char *words = payload_words(p, IMAGE_REQUEST_WORDS);
+    if (!words)
     {
         return payload_refusal(p);
     }
@@ -430,10 +425,14 @@ static litryn_result image_request(payload_reader *p, size_t count, litryn_edito
 static litryn_result graphic_request(payload_reader *p, size_t count,
                                      litryn_editor_command *command, litryn_publishing_graphic *g)
 {
-    const char *id = NULL, *page = NULL;
-    const unsigned char *words = NULL;
-    if (count || !payload_name(p, true, &id) || !payload_name(p, false, &page) ||
-        !(words = payload_words(p, 160)) || !payload_done(p))
+    const char *id = NULL;
+    const char *page = NULL;
+    if (count || !payload_name(p, true, &id) || !payload_name(p, false, &page))
+    {
+        return payload_refusal(p);
+    }
+    const unsigned char *words = payload_words(p, 160);
+    if (!words || !payload_done(p))
     {
         return payload_refusal(p);
     }
@@ -616,12 +615,15 @@ static litryn_result publishing_command(litryn_allocator allocator, litryn_u64 o
     {
         /* Its id, page, story and the frame it follows (none: the head), then six signed
          * lengths and a word: columns in bits 0 to 31, the lengths' typed unit in bits 32 to 39. */
-        const unsigned char *words = NULL;
-        const size_t lengths = 24 * LITRYN_PUBLISHING_FRAME_LENGTHS;
+        const size_t lengths = (size_t)24 * LITRYN_PUBLISHING_FRAME_LENGTHS;
         if (count || !payload_name(p, true, &create->id) ||
             !payload_name(p, false, &create->page) || !payload_name(p, true, &create->story) ||
-            !payload_name(p, true, &create->after) || !(words = payload_words(p, lengths + 8)) ||
-            !payload_done(p))
+            !payload_name(p, true, &create->after))
+        {
+            return payload_refusal(p);
+        }
+        const unsigned char *words = payload_words(p, lengths + 8);
+        if (!words || !payload_done(p))
         {
             return payload_refusal(p);
         }
@@ -676,7 +678,8 @@ static litryn_result publishing_command(litryn_allocator allocator, litryn_u64 o
     {
         /* The fields, and their typed unit in bits 8 to 15, then six signed lengths as an image's
          * are: x and y may be negative. */
-        const unsigned char *words = payload_words(p, 8 + 24 * LITRYN_PUBLISHING_FRAME_LENGTHS);
+        const unsigned char *words =
+            payload_words(p, 8 + (size_t)24 * LITRYN_PUBLISHING_FRAME_LENGTHS);
         if (count || !words || !payload_done(p))
         {
             return payload_refusal(p);
@@ -771,129 +774,6 @@ static litryn_result fonts(litryn_allocator allocator, char **argv,
 #endif
     return litryn_publication_fonts(allocator, argv[1], (const char *const *)argv + 2, &failed,
                                     &native->fonts);
-}
-
-/* `count` changes, then optionally the Source pane's two places (litryn_editor_command.places). */
-static litryn_result source_changes(litryn_allocator allocator, const unsigned char *data,
-                                    size_t length, size_t count, litryn_vector *out,
-                                    litryn_editor_command *command)
-{
-    litryn_vector changes = {0};
-    litryn_result r = litryn_vector_init(&changes, allocator, sizeof(litryn_editor_source_change),
-                                         _Alignof(litryn_editor_source_change));
-    /* Each change takes at least 24 bytes, so the payload bounds the count (DEVELOPMENT "No
-     * artificial limits"). */
-    if (r == LITRYN_OK && count > length / 24)
-    {
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_reserve(&changes, count);
-    }
-    size_t at = 0;
-    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
-    {
-        if (length - at < 24)
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        const litryn_u64 from = decode(data + at, 8);
-        const litryn_u64 to = decode(data + at + 8, 8);
-        const litryn_u64 size = decode(data + at + 16, 8);
-        at += 24;
-        if (from > SIZE_MAX || to > SIZE_MAX || size > length - at)
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        const litryn_editor_source_change c = {(size_t)from, (size_t)to, data + at, (size_t)size};
-        r = litryn_vector_append(&changes, &c, 1);
-        at += (size_t)size;
-    }
-    if (r == LITRYN_OK && length - at == 32)
-    {
-        command->source_places = true;
-        for (size_t i = 0; r == LITRYN_OK && i < 4; ++i, at += 8)
-        {
-            const litryn_u64 place = decode(data + at, 8);
-            command->places[i / 2][i % 2] = (size_t)place;
-            r = place > SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-        }
-    }
-    if (r == LITRYN_OK && at != length)
-    {
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_vector_destroy(&changes);
-        return r;
-    }
-    *out = changes;
-    return LITRYN_OK;
-}
-
-static litryn_result visual(const unsigned char *payload, size_t length, litryn_editor_command *c)
-{
-    if (length < 88)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_u64 v[11];
-    for (size_t i = 0; i < 11; ++i)
-    {
-        v[i] = decode(payload + i * 8, 8);
-    }
-    /* The action, the formats toggled at a caret above it for typed text, and bit 16: a deletion
-     * taking what the last key selected. Bits 24 to 27 offer additional keys. */
-    const litryn_u64 action = v[10] & 0xFF;
-    const litryn_u64 formats = (v[10] >> 8) & 0xFF;
-    const litryn_u64 taking = (v[10] >> 16) & 0xFF;
-    const litryn_u64 repeats = v[10] >> 24;
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || action > 3 ||
-        formats >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (formats && action) || taking > 1 ||
-        repeats > LITRYN_LIVE_MAX_REPEATS ||
-        (taking && (formats || action == 1 || (!action && length > 88))))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
-                                          v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    c->action = (litryn_live_edit_action)action;
-    c->formats = (unsigned)formats;
-    c->taking = taking != 0;
-    c->repeats = (unsigned)repeats;
-    c->text = payload + 88;
-    c->length = length - 88;
-    return LITRYN_OK;
-}
-
-static litryn_result format(const unsigned char *payload, size_t length, litryn_editor_command *c)
-{
-    if (length != 120)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_u64 v[15];
-    for (size_t i = 0; i < 15; ++i)
-    {
-        v[i] = decode(payload + i * 8, 8);
-    }
-    if (v[0] > 1 || v[1] > LITRYN_AUTHORED_WRAPPER_UNDERLINE || v[2] > 1 || v[3] > SIZE_MAX ||
-        v[4] > SIZE_MAX || v[12] > SIZE_MAX || v[13] > SIZE_MAX || v[14] > SIZE_MAX)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    c->format_visual = v[0] != 0;
-    c->wrapper = (litryn_authored_wrapper_kind)v[1];
-    c->wrapper_state = (litryn_authored_edit_wrapper_state)v[2];
-    c->from = (size_t)v[3];
-    c->to = (size_t)v[4];
-    c->target = (litryn_live_edit_target){
-        v[5], v[6], v[7], v[8], v[9], v[10], v[11], (size_t)v[12], (size_t)v[13], (size_t)v[14]};
-    return LITRYN_OK;
 }
 
 /* One bounded side-channel record after response encoding. Never binary stdout,
@@ -1023,17 +903,18 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     {
         ++request;
     }
-    const litryn_u64 version = decode(frame + 8 * LITRYN_APP_REQUEST_VERSION, 8);
-    const litryn_u64 op = decode(frame + 8 * LITRYN_APP_REQUEST_OPERATION, 8);
-    const litryn_u64 id = decode(frame + 8 * LITRYN_APP_REQUEST_DOCUMENT, 8);
-    const litryn_u64 sequence = decode(frame + 8 * LITRYN_APP_REQUEST_SEQUENCE, 8);
-    const litryn_u64 revision = decode(frame + 8 * LITRYN_APP_REQUEST_REVISION, 8);
-    const litryn_u64 count = decode(frame + 8 * LITRYN_APP_REQUEST_COUNT, 8);
-    const litryn_u64 source_format = decode(frame + 8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
+    const litryn_u64 version = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_VERSION, 8);
+    const litryn_u64 op = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_OPERATION, 8);
+    const litryn_u64 id = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_DOCUMENT, 8);
+    const litryn_u64 sequence = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_SEQUENCE, 8);
+    const litryn_u64 revision = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_REVISION, 8);
+    const litryn_u64 count = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_COUNT, 8);
+    const litryn_u64 source_format =
+        decode(frame + (size_t)8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
     /* A source or visual edit's typing run, 0 when it is not typed, and a format query's, the one
      * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
      * operation. */
-    const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
+    const litryn_u64 typing = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_TYPING, 8);
     w->viewport_start = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_VIEWPORT_START, 8);
     w->viewport_end = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_VIEWPORT_END, 8);
     w->ask_start = decode(frame + (size_t)8 * LITRYN_APP_REQUEST_ASK_START, 8);
@@ -1283,17 +1164,14 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          * identical bytes change nothing. Nothing is parsed as trust and no Lua runs. */
         const char *path = NULL;
         const litryn_u64 path_length = payload_length >= 8 ? decode(payload, 8) : UINT64_MAX;
-        if (count || sequence || path_length > payload_length - 8)
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else if ((r = litryn_held_text_hold(&names, payload + 8, (size_t)path_length, &path)) ==
-                     LITRYN_OK &&
-                 strlen(path) != path_length)
+        r = count || sequence || payload_length < 8 || path_length > payload_length - 8
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_held_text_hold(&names, payload + 8, (size_t)path_length, &path);
+        if (r == LITRYN_OK && strlen(path) != path_length)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT; /* A NUL within its path. */
         }
-        else if (r == LITRYN_OK)
+        if (r == LITRYN_OK)
         {
             r = litryn_editor_session_library_supply(session, path, payload + 8 + path_length,
                                                      payload_length - 8 - (size_t)path_length);
@@ -1316,7 +1194,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else
         {
             const size_t own_length = payload_length - 8 - (size_t)book_length;
-            const char *book = NULL, *own = NULL;
+            const char *book = NULL;
+            const char *own = NULL;
             r = litryn_held_text_hold(&names, payload + 8, (size_t)book_length, &book);
             r = r == LITRYN_OK
                     ? litryn_held_text_hold(&names, payload + 8 + book_length, own_length, &own)
@@ -1640,8 +1519,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         payload_reader body = payload_of(payload, payload_length, &names);
         if (op == LITRYN_APP_OP_SOURCE_EDIT)
         {
-            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes,
-                               &command);
+            r = litryn_editor_read_source_changes(allocator, payload, payload_length, (size_t)count,
+                                                  &changes, &command);
             command.changes = changes.data;
             command.count = changes.length;
         }
@@ -1683,9 +1562,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         {
             /* Frame ID, then 0 for Fit or 1 for Extend. */
             const char *subject = NULL;
-            const unsigned char *words = NULL;
-            if (count || !payload_name(&body, false, &subject) ||
-                !(words = payload_words(&body, 8)) || !payload_done(&body))
+            const unsigned char *words = count ? NULL : payload_named(&body, false, &subject, 8);
+            if (!words || !payload_done(&body))
             {
                 r = payload_refusal(&body);
             }
@@ -1707,9 +1585,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * the edges of its own `bleed:`, top to left, and the last its `size:`,
              * its columns word a named paper numbered from 1 or 0 for none. */
             const char *sequence_id = NULL;
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &sequence_id, 32)) ||
-                !payload_done(&body))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &sequence_id, 32);
+            if (!words || !payload_done(&body))
             {
                 r = payload_refusal(&body);
             }
@@ -2001,10 +1879,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         {
             /* The style's name, the field, inherit and the value; `protrusion-amounts` set to a
              * list then has its entries (litryn_protrusion_amounts_spell), its value word 0. */
-            const unsigned char *words = NULL;
             size_t text = 0;
             const unsigned char *entries = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 24)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &command.style, 24);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2097,11 +1976,10 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_STYLE_PARAGRAPH)
         {
             const char *style = NULL;
-            const unsigned char *words = NULL;
-            bool named = false;
             /* A first-line style (LANGUAGE §4) is named after the frame's words. */
-            if (count || !(words = payload_named(&body, false, &style, 40)) ||
-                ((named = body.at != body.end) && !payload_name(&body, false, &command.style)) ||
+            const unsigned char *words = count ? NULL : payload_named(&body, false, &style, 40);
+            const bool named = body.at != body.end;
+            if (!words || (named && !payload_name(&body, false, &command.style)) ||
                 !payload_done(&body))
             {
                 r = payload_refusal(&body);
@@ -2212,8 +2090,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             /* The graphic, the stroke's part (1 width to 7 end), or 8 its overprint and 9 its
              * paint as CMYK (LANGUAGE §5), 10 its wrap, 11 its wrap gap and 12 its wrap side,
              * then its value. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 8)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &command.style, 8);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2232,8 +2111,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * any), which (0, 1 first, 2 last) and show (0 label, 1 number, 2 title, 3
              * label-title), then the
              * artwork's text frame, none for its first. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 32)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &command.style, 32);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2262,8 +2142,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * top-left, top-right, bottom-right, bottom-left, and 37 + k of a style's box; 41 + k
              * side k of a style's box inset, top, right, bottom, left. An empty value takes the
              * box's own part away. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 8)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &command.style, 8);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2300,8 +2181,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         else if (op == LITRYN_APP_OP_PAGE_NUMBERING)
         {
             /* The page or paginate, the field, then the value. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &command.style, 8)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, false, &command.style, 8);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2316,8 +2198,9 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         {
             /* The page or paginate (empty: the document), the field and the slots' kinds, then
              * their texts. */
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, true, &command.style, 16)))
+            const unsigned char *words =
+                count ? NULL : payload_named(&body, true, &command.style, 16);
+            if (!words)
             {
                 r = payload_refusal(&body);
             }
@@ -2379,10 +2262,10 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.length = payload_length - 16;
             }
         }
-        else if (op == LITRYN_APP_OP_USE_INPUT)
+        else if (op == LITRYN_APP_OP_USE_INPUT || op == LITRYN_APP_OP_USE_PLACE)
         {
-            /* The use's node, `#N`, its artwork's input, then the value's expression: none for
-             * the input's default. */
+            /* Input: the use's node, its artwork's input and the value's expression (empty
+             * for the default). Place: the artwork's name, page id and input expressions. */
             if (count || !payload_name(&body, false, &command.style) ||
                 !payload_name(&body, false, &command.input))
             {
@@ -2418,7 +2301,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
              * heading's level: kind in bits 0 to 7, level in bits 8 to 15. */
             const litryn_u64 word = payload_length == 128 ? decode(payload + 120, 8) : 0;
             r = count || payload_length != 128 ? LITRYN_ERROR_INVALID_ARGUMENT
-                                               : format(payload, 120, &command);
+                                               : litryn_editor_read_format(payload, 120, &command);
             if (r == LITRYN_OK &&
                 (command.wrapper || command.wrapper_state || word >> 16 ||
                  (word & 0xFF) > LITRYN_LIVE_KIND_QUOTE ||
@@ -2427,8 +2310,11 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            command.paragraph_kind = (litryn_live_paragraph_kind)(word & 0xFF);
-            command.level = (unsigned)(word >> 8);
+            if (r == LITRYN_OK)
+            {
+                command.paragraph_kind = (litryn_live_paragraph_kind)(word & 0xFF);
+                command.level = (unsigned)(word >> 8);
+            }
         }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_MOVE)
         {
@@ -2487,20 +2373,6 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.length = payload_length - 8;
             }
         }
-        else if (op == LITRYN_APP_OP_USE_PLACE)
-        {
-            /* The artwork's name, the page's id, then the inputs the use gives: each an input's
-             * name and its expression, NUL-terminated. */
-            if (count || !payload_name(&body, false, &command.style) ||
-                !payload_name(&body, false, &command.input))
-            {
-                r = payload_refusal(&body);
-            }
-            else
-            {
-                command.text = payload_rest(&body, &command.length);
-            }
-        }
         else if (op == LITRYN_APP_OP_VALUE_SET)
         {
             /* The value's name, then its expression's bytes. */
@@ -2557,8 +2429,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         {
             /* The story, then a composition field, inherit and its value word, as a style's. */
             const char *story = NULL;
-            const unsigned char *words = NULL;
-            if (count || !(words = payload_named(&body, false, &story, 24)) || !payload_done(&body))
+            const unsigned char *words = count ? NULL : payload_named(&body, false, &story, 24);
+            if (!words || !payload_done(&body))
             {
                 r = payload_refusal(&body);
             }
@@ -2695,7 +2567,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                   op == LITRYN_APP_OP_REVEAL_SOURCE || op == LITRYN_APP_OP_REVEAL_COMPONENT) &&
                  !count && (op == LITRYN_APP_OP_SET_FORMAT || !sequence))
         {
-            r = format(payload, payload_length, &command);
+            r = litryn_editor_read_format(payload, payload_length, &command);
         }
         else if (count || (op != LITRYN_APP_OP_VISUAL_EDIT && payload_length != 0))
         {
@@ -2703,7 +2575,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_VISUAL_EDIT)
         {
-            r = visual(payload, payload_length, &command);
+            r = litryn_editor_read_visual(payload, payload_length, &command);
         }
         if (r == LITRYN_OK)
         {

@@ -17,6 +17,8 @@ struct litryn_tracking_result
     litryn_allocator allocator;
     const litryn_font_expansion_result *expansion;
     litryn_vector lines, opportunities, adjustments;
+    litryn_font_expansion_view untracked;
+    size_t overfull_lines;
 };
 
 typedef struct builder
@@ -252,11 +254,6 @@ static litryn_result distribute(builder *b, litryn_tracking_line *line)
 
 static litryn_result build(builder *b)
 {
-    if (b->expansion.line_count != b->spacing.line_count ||
-        b->expansion.line_count != b->composed.line_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     for (size_t li = 0; li < b->expansion.line_count; ++li)
     {
         const litryn_font_expansion_line e_line =
@@ -285,16 +282,12 @@ static litryn_result build(builder *b)
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             ++b->report.work.eligible_lines;
-            /* Without a policy every capacity is zero: no pair can move, so none is published. */
-            if (b->request->policy)
+            TRY(discover(b, &l));
+            if (b->report.outcome != LITRYN_TRACKING_READY)
             {
-                TRY(discover(b, &l));
-                if (b->report.outcome != LITRYN_TRACKING_READY)
-                {
-                    return LITRYN_OK;
-                }
-                TRY(distribute(b, &l));
+                return LITRYN_OK;
             }
+            TRY(distribute(b, &l));
         }
         TRY(add(l.expansion_final_advance, l.applied_tracking, &l.final_advance));
         if (l.final_advance < 0)
@@ -305,6 +298,7 @@ static litryn_result build(builder *b)
         l.tracked = l.applied_tracking != 0;
         l.underfull = eligible && l.residual > 0;
         l.overfull = l.final_advance > target;
+        b->result->overfull_lines += l.overfull;
         l.opportunity_count = b->result->opportunities.length - l.first_opportunity;
         l.adjustment_count = b->result->adjustments.length - l.first_adjustment;
         if (l.opportunity_count > b->report.work.peak_opportunities)
@@ -370,7 +364,7 @@ static litryn_result build_masked(litryn_allocator allocator,
                  .composed = *cv,
                  .spacing = *jv,
                  .report = {.line = SIZE_MAX, .opportunity = SIZE_MAX}};
-    if (!ev)
+    if (!ev || ev->line_count != jv->line_count || ev->line_count != cv->line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -386,6 +380,15 @@ static litryn_result build_masked(litryn_allocator allocator,
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_tracking_result),
                         (void **)&b.result));
     *b.result = (litryn_tracking_result){.allocator = allocator, .expansion = request->expansion};
+    if (!request->policy)
+    {
+        /* No boundary can move. Borrow the expansion's own records and totals. */
+        b.result->untracked = *ev;
+        b.result->overfull_lines = ev->overfull_lines;
+        b.report.result = b.result;
+        *out = b.report;
+        return LITRYN_OK;
+    }
     litryn_result status = litryn_vector_init(
         &b.result->lines, allocator, sizeof(litryn_tracking_line), _Alignof(litryn_tracking_line));
     if (status == LITRYN_OK)
@@ -438,8 +441,10 @@ litryn_result litryn_tracking_get(const litryn_tracking_result *r, litryn_tracki
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = (litryn_tracking_view){.expansion = r->expansion,
-                                  .lines = r->lines.data,
-                                  .line_count = r->lines.length,
+                                  .records = r->lines.data,
+                                  .untracked = r->untracked.justification ? &r->untracked : NULL,
+                                  .overfull_lines = r->overfull_lines,
+                                  .line_count = r->untracked.line_count + r->lines.length,
                                   .opportunities = r->opportunities.data,
                                   .opportunity_count = r->opportunities.length,
                                   .adjustments = r->adjustments.data,

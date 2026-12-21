@@ -467,7 +467,8 @@ static bool write_publishing(const litryn_publishing_report *graph,
          * 58 its first-baseline (litryn_publishing_vertical_align, _first_baseline);
          * bits 59 and 60 its `grow` (litryn_publishing_grow, 0 for a frame with its
          * height written), whose height (and with up its y) here are derived from its text. */
-        litryn_u64 shape = 0, named = 0;
+        litryn_u64 shape = 0;
+        litryn_u64 named = 0;
         if (frame->shaped && frame->shape < view->shape_count)
         {
             const litryn_publishing_shape *outline = &view->shapes[frame->shape];
@@ -798,7 +799,8 @@ static bool write_publishing(const litryn_publishing_report *graph,
             return false;
         }
     }
-    size_t unnamed_artworks = 0, instances = 0;
+    size_t unnamed_artworks = 0;
+    size_t instances = 0;
     for (size_t i = 0; i < view->owner_count; ++i)
     {
         const litryn_publishing_owner *owner = view->owners + i;
@@ -996,7 +998,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
             {
                 continue;
             }
-            unsigned char *at = record + 552 + 112 * which;
+            unsigned char *at = record + 552 + (size_t)112 * which;
             encode(at, 8, (litryn_u64)shade->rgb[0] << 16 | shade->rgb[1] << 8 | shade->rgb[2]);
             quantity(at + 8, shade->offset[0]);
             quantity(at + 32, shade->offset[1]);
@@ -1243,12 +1245,12 @@ static bool write_publishing(const litryn_publishing_report *graph,
     const char *fields[IDENTITY_FIELDS];
     size_t field_length[IDENTITY_FIELDS];
     identity_fields(view, fields, field_length);
-    memset(record, 0, 8 * IDENTITY_FIELDS);
+    memset(record, 0, (size_t)8 * IDENTITY_FIELDS);
     for (size_t i = 0; i < IDENTITY_FIELDS; ++i)
     {
         encode(record + i * 8, 8, field_length[i]);
     }
-    if (!write(user, record, 8 * IDENTITY_FIELDS))
+    if (!write(user, record, (size_t)8 * IDENTITY_FIELDS))
     {
         return false;
     }
@@ -1652,7 +1654,8 @@ static void kept_ends(const unsigned char *was, size_t was_length, const unsigne
  * ASCII bytes at a time. */
 static size_t utf16_units(const unsigned char *text, size_t length)
 {
-    size_t units = 0, i = 0;
+    size_t units = 0;
+    size_t i = 0;
     for (; i + 8 <= length; i += 8)
     {
         uint64_t word;
@@ -1869,7 +1872,7 @@ typedef struct copy_sink
 static bool copy_write(void *user, const void *bytes, size_t length)
 {
     copy_sink *c = user;
-    if (length > c->length - c->at)
+    if (!bytes || length > c->length - c->at)
     {
         return false;
     }
@@ -2531,7 +2534,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     /* Of the source and the projection, what lies between the parts kept from the last
      * response's (EDITOR_APP "Source replacements"). */
     const bool replaces = sources && sources->replaces && sources->held;
-    size_t source_start = 0, source_end = 0, text_start = 0, text_end = 0;
+    size_t source_start = 0;
+    size_t source_end = 0;
+    size_t text_start = 0;
+    size_t text_end = 0;
     if (replaces)
     {
         kept_ends(sources->source, sources->source_length, whole, whole_length, false,
@@ -2539,7 +2545,8 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         kept_ends(sources->projection, sources->projection_length, projection.text,
                   projection.text_bytes, true, &text_start, &text_end);
     }
-    size_t atoms_start = 0, atoms_end = 0;
+    size_t atoms_start = 0;
+    size_t atoms_end = 0;
     if (replaces)
     {
         kept_atoms(s, sources, projection.utf16_length, whole_length, &atoms_start, &atoms_end);

@@ -50,6 +50,7 @@ struct litryn_font_expansion_result
     size_t segment_count;
     bool flat; /* Every segment is this build's own, numbered as it is here. */
     size_t kept_lines;
+    size_t overfull_lines;
     size_t expanded_fragments; /* See litryn_font_expansion_expanded_fragments. */
 };
 
@@ -83,6 +84,7 @@ typedef struct builder
     const litryn_font_expansion_request *request;
     litryn_font_expansion_result *result;
     litryn_font_expansion_report report;
+    size_t overfull; /* In the fresh records of this build. */
     const bool *enabled;
     size_t enabled_count;
     litryn_justification_view spacing;
@@ -318,6 +320,7 @@ static litryn_result line_body(builder *b, size_t li)
     line.expanded = line.applied_expansion != 0;
     line.underfull = eligible && line.residual > 0;
     line.overfull = line.final_advance > input->target_advance;
+    b->overfull += line.overfull;
     line.opportunity_count = b->result->opportunities.length - line.first_opportunity;
     line.adjustment_count = b->result->adjustments.length - line.first_adjustment;
     if (line.opportunity_count > b->report.work.peak_opportunities)
@@ -331,18 +334,18 @@ static litryn_result line_body(builder *b, size_t li)
 
 /* The earlier result's segment this paragraph keeps, or NULL: its justification segment `spaced`
  * (this result's lines [li, end)) must be the earlier one's, taken by reference. */
-static const litryn_font_expansion_segment *kept(const builder *b, size_t paragraph,
+static const litryn_font_expansion_segment *kept(const builder *b, size_t *run, size_t paragraph,
                                                  const litryn_justification_segment *spaced,
                                                  size_t li, size_t end)
 {
     const litryn_font_expansion_reuse *u = b->request->reuse;
-    if (!u || b->enabled || paragraph >= u->paragraph_count ||
-        u->map[paragraph] >= u->earlier_paragraphs || spaced->first_line != li ||
+    const size_t was =
+        u ? litryn_line_compose_earlier(u->takes, u->take_count, run, paragraph) : SIZE_MAX;
+    if (!u || b->enabled || was >= u->earlier_paragraphs || spaced->first_line != li ||
         spaced->line_count != end - li)
     {
         return NULL;
     }
-    const size_t was = u->map[paragraph];
     const size_t k = u->segment_of[was];
     const size_t j = u->spacing_of[was];
     if (k == SIZE_MAX || j == SIZE_MAX)
@@ -376,6 +379,7 @@ static litryn_result build(builder *b)
     }
     size_t opportunities = 0;
     size_t adjustments = 0;
+    size_t run = 0;
     litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->composed);
     for (size_t li = 0; li < b->spacing.line_count;)
     {
@@ -388,7 +392,7 @@ static litryn_result build(builder *b)
         }
         const litryn_justification_segment *spaced =
             litryn_justification_seek(&b->spacing_reader, 0, li);
-        const litryn_font_expansion_segment *was = kept(b, paragraph, spaced, li, end);
+        const litryn_font_expansion_segment *was = kept(b, &run, paragraph, spaced, li, end);
         segment_part x = {0};
         if (was)
         {
@@ -407,6 +411,7 @@ static litryn_result build(builder *b)
         }
         else
         {
+            const size_t overfull = b->overfull;
             x.fresh = true;
             x.line_at = b->result->lines.length;
             x.opportunity_at = b->result->opportunities.length;
@@ -420,6 +425,7 @@ static litryn_result build(builder *b)
                 }
             }
             x.segment = (litryn_font_expansion_segment){
+                .overfull_lines = b->overfull - overfull,
                 .line_count = b->result->lines.length - x.line_at,
                 .opportunity_count = b->result->opportunities.length - x.opportunity_at,
                 .adjustment_count = b->result->adjustments.length - x.adjustment_at,
@@ -467,6 +473,7 @@ static void segments_add(litryn_font_expansion_result *r, size_t n,
                          const litryn_font_expansion_segment *g)
 {
     litryn_font_expansion_chunk_retain(g->chunk);
+    r->overfull_lines += g->overfull_lines;
     r->expanded_fragments += g->expanded_fragments;
     if (n == 1)
     {
@@ -487,6 +494,7 @@ static void segment_fresh(builder *b)
     if (r->lines.length)
     {
         const litryn_font_expansion_segment g = {
+            .overfull_lines = b->overfull,
             .lines = r->lines.data,
             .opportunities = r->opportunities.data,
             .adjustments = r->adjustments.data,
@@ -654,6 +662,7 @@ litryn_result litryn_font_expansion_get(const litryn_font_expansion_result *r,
     const litryn_font_expansion_segment *last = n ? &g[n - 1] : NULL;
     *out = (litryn_font_expansion_view){
         .justification = r->justification,
+        .overfull_lines = r->overfull_lines,
         .line_count = last ? last->first_line + last->line_count : 0,
         .opportunity_count = last ? last->first_opportunity + last->opportunity_count : 0,
         .adjustment_count = last ? last->first_adjustment + last->adjustment_count : 0,
@@ -760,7 +769,8 @@ bool litryn_font_expansion_equal(const litryn_font_expansion_result *x,
     litryn_font_expansion_view b;
     if (litryn_font_expansion_get(x, &a) != LITRYN_OK ||
         litryn_font_expansion_get(y, &b) != LITRYN_OK || a.line_count != b.line_count ||
-        a.opportunity_count != b.opportunity_count || a.adjustment_count != b.adjustment_count)
+        a.overfull_lines != b.overfull_lines || a.opportunity_count != b.opportunity_count ||
+        a.adjustment_count != b.adjustment_count)
     {
         return false;
     }

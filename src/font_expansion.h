@@ -36,8 +36,8 @@ typedef litryn_result (*litryn_font_expansion_policy_fn)(
 
 /* Segments of an earlier result to keep (PUBLISHING "Proportionate updates"): paragraph p
  * of this result whose justification segment is the earlier result's justification segment of
- * paragraph map[p], taken by reference (the same records), keeps that paragraph's expansion
- * segment, segments[segment_of[map[p]]], when it has one and the same line count. A justification
+ * paragraph q in the composition's runs, taken by reference (the same records), keeps that
+ * paragraph's expansion segment when it has one and the same line count. A justification
  * kept by reference is the same input to every line, so the records are the same, moved. The
  * policy must be the earlier build's (the caller's promise, as for the composition copy). */
 typedef struct litryn_font_expansion_reuse
@@ -48,8 +48,8 @@ typedef struct litryn_font_expansion_reuse
     const struct litryn_justification_segment *spacing;
     const size_t *spacing_of;
     size_t earlier_paragraphs;
-    const size_t *map;
-    size_t paragraph_count;
+    const litryn_line_compose_take *takes;
+    size_t take_count;
 } litryn_font_expansion_reuse;
 
 typedef struct litryn_font_expansion_request
@@ -135,6 +135,7 @@ typedef struct litryn_font_expansion_segment
     /* Of its adjustments, those that scale (a nonzero advance), counted when its records were
      * made. */
     size_t expanded_fragments;
+    size_t overfull_lines; /* Lines past their targets after expansion. */
 } litryn_font_expansion_segment;
 
 /* A segment's record k numbered as its result numbers it. Unsigned sums wrap to each number. */
@@ -173,6 +174,7 @@ typedef struct litryn_font_expansion_view
 {
     const litryn_justification_result *justification;
     size_t line_count, opportunity_count, adjustment_count;
+    size_t overfull_lines;
     /* The records by paragraph, in order: read them through a litryn_font_expansion_reader. */
     const litryn_font_expansion_segment *segments;
     size_t segment_count;

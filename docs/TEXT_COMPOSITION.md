@@ -656,6 +656,12 @@ share kept as `math_glue_delta` (split by `litryn_math_glue_shift`). Under `full
 line and lines before a `\newline` take the ranges and, unfillable, stay at the start; elsewhere they
 keep the desired values.
 
+When a story has no adjustable letter spacing, tracking borrows the expansion segments.
+They already hold each line's final advance, residual and overflow, with the same rule for
+a justified final line. No pair moves. With a spacing policy the tracking records carry
+the adjusted values. Both forms use the same line reader. Layout reports the count of
+nonzero adjustments and the total of overfull lines held by the result.
+
 ### Fixed tracking
 
 `tracking` (−0.1em to 1em) is round(size × em) per run, following each cluster LANGUAGE "Tracking"

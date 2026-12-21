@@ -598,16 +598,33 @@ and 32 MiB bounds). A store may still carry explicit bounds
 (`litryn_paragraph_reuse_create_bounded`), and its replacement generation inherits them. Vector capacity and growth overlap
 are charged to the caller allocator inside its existing quota. Key saturation stops
 further key generation; unsupported oversized stores use uncached search. Exact
-comparison has no byte cap of its own (DEVELOPMENT "No artificial limits"). A build that looks a key up indexes the
-generation's ready plans by key hash (open addressing, at least twice as many slots as plans) and
-probes that index (equal keys are equal inputs, so the order cannot change what is reused):
-constant expected work per paragraph, with no probe ceiling after which later paragraphs would
-stop reusing. The walk of a paragraph-local edit looks a paragraph's key up only in the plan of the
-paragraph it stood for and makes no index; a paragraph moved or repeated elsewhere is searched
-again (the content-keyed index of ROADMAP's one incremental design closes this).
+comparison has no byte cap of its own (DEVELOPMENT "No artificial limits").
+
+The composer borrows the ordered paragraph changes from shaping and hyphenation. One
+offset per changed run maps old paragraph numbers to new ones and back through the
+[edit map](../src/edit_map.h). A single change stores its offset in the builder. The
+index checks the old and new counts before borrowing any plan. A split or join uses
+both ends of the replaced run to find the previous searches it can resume. Looking up
+an old paragraph takes at most a binary search of the changes, even for Replace All.
+
+The generation indexes each ready plan with a nonempty key by its input hash in the
+[driver's sequence](PUBLISHING.md#realization-by-chunk). The index uses order labels, so a
+splice changes the entries of the plans replaced or relabelled. The index supplies candidates
+in paragraph order. A hash match never authorizes reuse. The entire input key must match,
+and restoring in place requires the same placement. A whole build prefers a matching placement
+among equal keys, otherwise it replays the first equal plan. A local walk tries the paragraph's
+old place first. If that misses, the first equal plan in the index suffices, replaying its
+selected lines where placement differs. A new copy of a paragraph therefore need not search
+again. Index lookup visits no unrelated keys and checks all collisions when necessary.
 There is no historical document or VM per entry and no process-global cache. Search
 failure destroys staging and preserves the prior valid store. Downstream failure
 may retain a valid value-only search result but never interaction authority.
+
+Composition supplies one ordered list of runs of paragraphs taken from the previous result.
+Justification and font expansion each step through those same runs in order, even when two
+runs use the same earlier paragraph. Each checks its own inputs and takes no segment in a
+gap. The builder owns the runs until both stages finish. The counted composition walk
+includes the runs validated by composition. The stages still visit the lines they set.
 
 On a hit, collection is still performed. Physical counters retain their meaning;
 separate reuse counters expose hits, misses, probes and key/comparison bytes. The ordinary final replay runs on every hit unless the store retains a composition
@@ -2257,7 +2274,9 @@ fitting, expansion and tracking. Its demerits are not compared, since they read 
 it and set nothing.
 
 A replayed plan whose lines are the plan's it replayed (it keeps that plan's identity: equal
-inputs, breaks and measures) keeps their origins, compared line by line under `reuse_verify`. Its
+inputs, breaks and measures) keeps their origins where it owns them, compared line by line
+under `reuse_verify`. In a local walk a plan found at another occurrence supplies breaks
+and measures only ([PUBLISHING](PUBLISHING.md#line-origins)). Its
 other lines, and the lines of the runs a kept stretch only partly covers, take one new origin for
 the paragraph (`litryn_optimizer_reuse_origins`). Under `reuse_verify` a line found kept but set
 otherwise refuses the build. A search from the paragraph's start that resumed nothing keeps no

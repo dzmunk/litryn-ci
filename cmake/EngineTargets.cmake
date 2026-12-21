@@ -2,7 +2,7 @@ configure_file(src/build_config.h.in generated/litryn_build_config.h @ONLY)
 
 add_library(litryn_core STATIC
     src/result.c src/allocator.c src/arena.c src/handle.c src/vector.c src/version.c
-    src/source_id.c src/change.c src/blocks.c src/chunk_driver.c src/driver_rows.c src/chunk_key_index.c src/edit_map.c src/source_tree.c src/source.c
+    src/source_id.c src/change.c src/blocks.c src/chunk_driver.c src/chunk_driver_index.c src/driver_rows.c src/chunk_key_index.c src/edit_map.c src/source_tree.c src/source.c
     src/source_projection.c src/source_history.c
     # Lossless frontend and publication evidence.
     src/token_store.c src/lexer.c src/syntax.c src/syntax_evidence.c src/parser_cursor.c src/parser.c
@@ -149,7 +149,7 @@ if(LITRYN_BUILD_MARGIN_PROTRUSION)
 endif()
 
 if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-    add_library(litryn_paragraph_optimizer STATIC src/paragraph_optimizer.c src/paragraph_optimizer_internal.c src/paragraph_balance.c src/paragraph_bands.c src/paragraph_notes.c src/paragraph_anchors.c src/paragraph_score.c src/paragraph_optimizer_fast.c src/paragraph_reuse.c src/paragraph_resume.c)
+    add_library(litryn_paragraph_optimizer STATIC src/paragraph_optimizer.c src/paragraph_optimizer_internal.c src/paragraph_balance.c src/paragraph_replay.c src/paragraph_bands.c src/paragraph_notes.c src/paragraph_anchors.c src/paragraph_score.c src/paragraph_optimizer_fast.c src/paragraph_reuse.c src/paragraph_resume.c)
     add_library(litryn::paragraph_optimizer ALIAS litryn_paragraph_optimizer)
     target_link_libraries(litryn_paragraph_optimizer PUBLIC litryn::hyphenation litryn::tracking)
     litryn_configure_target(litryn_paragraph_optimizer)

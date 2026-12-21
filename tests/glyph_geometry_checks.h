@@ -231,7 +231,8 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
             CHECK(out->inline_end == pen);
             ++cluster_count;
         }
-        CHECK(pen == t->lines[li].final_advance && pen == line->logical_inline_advance);
+        CHECK(pen == litryn_tracking_line_at(t, li).final_advance &&
+              pen == line->logical_inline_advance);
     }
     CHECK(cluster_count == v->cluster_count && glyph_count == v->glyph_count);
     for (size_t p = 0; p < v->page_count; ++p)

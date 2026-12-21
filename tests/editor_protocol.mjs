@@ -2093,6 +2093,14 @@ try {
             assert.equal(r.steps, 0);
             assert.equal(r.revision, '1');
             assert(!r.trusted);
+            // A truncated path length cannot reach the name reader, even one byte short.
+            for (let size = 0; size < 8; ++size) {
+                r = await worker.request(OP.library_supply, 15, 0, 1, Buffer.alloc(size));
+                assert.notEqual(r.status, 0);
+                assert.equal(r.filesGeneration, 0);
+                assert.equal(r.source, created);
+                assert.equal(r.revision, '1');
+            }
             r = await worker.request(OP.library_supply, 15, 0, 1, supply(file, png));
             assert.equal(r.status, 0);
             assert.equal(r.filesGeneration, 1);

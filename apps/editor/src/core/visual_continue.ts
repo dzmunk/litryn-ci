@@ -164,7 +164,7 @@ export async function afterCompletion(v: VisualInput, intention: Intention) {
     }
     state.askedPage = asked;
     try {
-        await deps.session.askPage(ask!);
+        await deps.session.askPage(ask!, 'step');
     } catch (error) {
         interrupt(v, 'pages-pending');
         deps.message(shown(error));

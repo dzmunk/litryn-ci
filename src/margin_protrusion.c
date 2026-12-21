@@ -404,7 +404,8 @@ static litryn_result carry(builder *b, size_t li, size_t *carried)
     size_t n = 0;
     size_t opportunities = 0;
     size_t adjustments = 0;
-    while (n < most && old[n].logical_final_advance == b->tracking.lines[li + n].final_advance)
+    while (n < most && old[n].logical_final_advance ==
+                           litryn_tracking_line_at(&b->tracking, li + n).final_advance)
     {
         opportunities += old[n].opportunity_count;
         adjustments += old[n].adjustment_count;
@@ -484,7 +485,7 @@ static litryn_result build(builder *b)
         TRY(open_piece(b, &own));
         litryn_margin_protrusion_line l = {
             .input_line = li,
-            .logical_final_advance = b->tracking.lines[li].final_advance,
+            .logical_final_advance = litryn_tracking_line_at(&b->tracking, li).final_advance,
             .first_opportunity = r->count[LITRYN_MARGIN_PROTRUSION_OPPORTUNITIES],
             .first_adjustment = r->count[LITRYN_MARGIN_PROTRUSION_ADJUSTMENTS]};
         if (l.logical_final_advance < 0)
@@ -563,7 +564,8 @@ static litryn_result flatten(builder *b)
     litryn_margin_protrusion_result *r = b->result;
     litryn_margin_protrusion_view v;
     TRY(litryn_margin_protrusion_get(r, &v));
-    litryn_vector lines = {0}, adjustments = {0};
+    litryn_vector lines = {0};
+    litryn_vector adjustments = {0};
     litryn_result s =
         litryn_vector_init(&lines, r->allocator, sizeof(litryn_margin_protrusion_line),
                            _Alignof(litryn_margin_protrusion_line));

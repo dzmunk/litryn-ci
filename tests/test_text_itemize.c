@@ -1402,6 +1402,44 @@ static bool hash_slots(void)
 /* The edit map: a number before the range stays, one inside it is the edit's, one at or past its
  * end moves by the growth (modular, shrinking too); an empty range is an insertion, a number at it
  * after it; an unstated space says nothing. */
+static bool edit_indices(void)
+{
+    /* A deletion and an insertion at its end start at the same new number. */
+    const litryn_edit_range runs[] = {{2, 5, 0}, {5, 5, 2}, {7, 8, 3}, {10, 11, 0}};
+    size_t offsets[4], kept;
+    litryn_edit_index index;
+    CHECK(litryn_edit_index_build(runs, 4, 12, 12, offsets, &index, &kept) == LITRYN_OK);
+    CHECK(kept == 7);
+    litryn_edit_walk walk = litryn_edit_walk_of(runs, 4);
+    for (size_t now = 0; now < 12; ++now)
+    {
+        const size_t old = litryn_edit_walk_from(&walk, now);
+        size_t run = SIZE_MAX, back = SIZE_MAX;
+        CHECK(litryn_edit_index_last(&index, now, &run) == old);
+        if (old == SIZE_MAX)
+        {
+            CHECK(run == (now < 4 ? 1u : 2u));
+        }
+        else
+        {
+            CHECK(litryn_edit_index_side(&index, old, &back) != LITRYN_EDIT_INSIDE && back == now);
+        }
+    }
+    CHECK(litryn_edit_index_build(runs, 4, 12, 11, offsets, &index, &kept) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_edit_index_build(runs, 4, 10, 12, offsets, &index, &kept) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    const litryn_edit_range overlap[] = {{1, 4, 1}, {3, 6, 2}};
+    CHECK(litryn_edit_index_build(overlap, 2, 6, 4, offsets, &index, &kept) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    const litryn_edit_range huge = {1, 1, SIZE_MAX};
+    CHECK(litryn_edit_index_build(&huge, 1, 1, SIZE_MAX, offsets, &index, &kept) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_edit_index_build(NULL, 0, SIZE_MAX, SIZE_MAX, NULL, &index, &kept) == LITRYN_OK);
+    CHECK(kept == SIZE_MAX && litryn_edit_index_last(&index, SIZE_MAX - 1, NULL) == SIZE_MAX - 1);
+    return true;
+}
+
 static bool edit_maps(void)
 {
     test_allocator_state state = {0};
@@ -1497,7 +1535,7 @@ int main(void)
     if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
         !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() ||
         !source_index_outlives() || !work() || !full_body_failures() || !depth_and_partial() ||
-        !document_defaults() || !packed_records() || !edit_maps())
+        !document_defaults() || !packed_records() || !edit_indices() || !edit_maps())
     {
         return 1;
     }

@@ -143,6 +143,49 @@ console.log(
     console.log(`PASS the page passes every argument of ${Object.keys(wrapped).length} calls on`);
 }
 
+// The destination view with different page heights, gaps and fractional zoom.
+// Compare to a linear intersection, counting geometry reads only in the page.
+{
+    let reads = 0,
+        scroll = 0,
+        top = 0;
+    const rects = Array.from({ length: 4096 }, (_, i) => {
+        const height = 50 + (i % 7) * 11.25;
+        const rect = { top, bottom: top + height };
+        top += height + 5;
+        return rect;
+    });
+    const pages = rects.map((rect) => ({
+        svg: {
+            getBoundingClientRect() {
+                reads++;
+                return { top: rect.top - scroll, bottom: rect.bottom - scroll };
+            },
+        },
+    }));
+    const w = { innerHeight: 350, addEventListener() {} };
+    vm.runInNewContext(fs.readFileSync('app/native_viewport.js', 'utf8'), {
+        window: w,
+        litrynCurrentPaint: { pages },
+    });
+    for (const page of [0, 1, 2001, 4095]) {
+        const rect = rects[page];
+        for (const offset of [-5000, -350, -349, 0, rect.bottom - rect.top, 5000]) {
+            scroll = rect.top + offset;
+            const start = scroll + w.innerHeight <= rect.top ? rect.top - w.innerHeight : rect.top;
+            const end = scroll >= rect.bottom ? rect.bottom + w.innerHeight : rect.bottom;
+            const first = rects.findIndex((r) => r.bottom > start);
+            const last = rects.findLastIndex((r) => r.top < end);
+            reads = 0;
+            assert.deepEqual([...w.litrynRevealWindow(page)], [first, last + 1]);
+            assert.ok(reads <= 28);
+        }
+    }
+    for (const page of [-1, 0.1, NaN, 4096]) assert.equal(w.litrynRevealWindow(page), null);
+    w.innerHeight = 0;
+    assert.equal(w.litrynRevealWindow(0), null);
+}
+
 // The page view's asking (app/evaluated_preview.js `litrynView`): what the person does asks for the
 // caret, and only a scroll of theirs after it ends that. A browser reports a scroll at its next
 // frame, so one heard in the frame the asking began was made before it, or by it; and a frame that

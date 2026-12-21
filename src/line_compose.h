@@ -28,6 +28,28 @@ typedef struct litryn_line_compose_take
     size_t paragraph, earlier, count;
 } litryn_line_compose_take;
 
+/* Read the composition's validated runs in paragraph order. A gap means the paragraph
+ * was composed anew. A later run may read the same earlier paragraph again. */
+static inline size_t litryn_line_compose_earlier(const litryn_line_compose_take *takes,
+                                                 size_t count, size_t *at, size_t paragraph)
+{
+    while (*at < count)
+    {
+        const litryn_line_compose_take *run = &takes[*at];
+        if (paragraph < run->paragraph)
+        {
+            break;
+        }
+        const size_t offset = paragraph - run->paragraph;
+        if (offset < run->count)
+        {
+            return run->earlier + offset;
+        }
+        ++*at;
+    }
+    return SIZE_MAX;
+}
+
 /* Taking paragraphs from an earlier composition of the same story built from a plan
  * (litryn_line_compose_build_plan): runs of input paragraphs whose plans are the earlier
  * composition's paragraphs' (equal plan identities), every other paragraph composed. A taken

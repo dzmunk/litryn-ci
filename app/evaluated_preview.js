@@ -2634,64 +2634,6 @@ window.litrynPreviewReady.catch((error) => {
         inspector.textContent = 'Native preview unavailable: ' + String(error).slice(0, 512);
 });
 
-// Where the page looks (EDITOR_APP "Protocol"): the viewport's first page and its last plus
-// one, [0, 0] before a page is shown. The editor states them with each request, so the worker
-// composes those pages exactly. Measured once a frame after a scroll, a resize, a change of
-// scale or an installation, never while a request is made.
-let litrynViewportValue = [0, 0],
-    litrynViewportMeasuring = 0;
-const litrynViewportMeasure = () => {
-    litrynViewportMeasuring = 0;
-    const pages = document.querySelectorAll('svg.page'),
-        bottom = window.innerHeight;
-    // Pages stand in order down the document: the first whose `edge` passes `beyond`.
-    const first = (edge, beyond) => {
-        let low = 0,
-            high = pages.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (beyond(pages[middle].getBoundingClientRect()[edge])) high = middle;
-            else low = middle + 1;
-        }
-        return low;
-    };
-    const end = first('top', (top) => top >= bottom);
-    litrynViewportValue = [
-        Math.min(
-            first('bottom', (b) => b > 0),
-            end,
-        ),
-        end,
-    ];
-};
-// Whether the view, still a frame after it was measured, holds a page left pending (PUBLISHING
-// "Pending pages"): the person sees that page and may press it, so the editor asks for it at once
-// rather than once the session has been quiet a while. Told after each installation and each
-// still view; a view still moving is told once it stops.
-let litrynViewportSettling = 0;
-const litrynViewportSettled = () => {
-    litrynViewportSettling = 0;
-    if (litrynViewportMeasuring) return;
-    const host =
-        document.documentElement.dataset.litrynEditor === 'true' && window.parent !== window
-            ? window.parent.litrynEditorFrame
-            : null;
-    host?.viewed?.(window, !!window.litrynPreview?.pendingAmong?.(...litrynViewportValue));
-};
-const litrynViewportChanged = () => {
-    if (!litrynViewportMeasuring)
-        litrynViewportMeasuring = requestAnimationFrame(() => {
-            litrynViewportMeasure();
-            cancelAnimationFrame(litrynViewportSettling);
-            litrynViewportSettling = requestAnimationFrame(litrynViewportSettled);
-        });
-};
-window.addEventListener('scroll', litrynViewportChanged, { capture: true, passive: true });
-window.addEventListener('resize', litrynViewportChanged);
-window.addEventListener('litryn-view', litrynViewportChanged);
-window.addEventListener('load', litrynViewportChanged);
-window.litrynViewport = () => litrynViewportValue;
-
 // One immutable current paint key and at most one candidate. The app still owns
 // URL/revision adoption and source queues; this shell owns only presentation.
 let litrynCurrentPaint = null,

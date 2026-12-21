@@ -127,7 +127,13 @@ static uint64_t lower_snapshot(const litryn_line_compose_view *c, const derived 
 {
     uint64_t h = hash(snapshot(c, &d->jv), expansion_snapshot(&d->ev));
 #define S(v, field, count) h = bytes(h, (v).field, (v).count * sizeof(*(v).field))
-    S(d->tv, lines, line_count);
+    /* Unadjusted lines live in the expansion snapshot above. */
+    h = hash(h, d->tv.line_count);
+    h = hash(h, d->tv.overfull_lines);
+    if (d->tv.records)
+    {
+        S(d->tv, records, line_count);
+    }
     S(d->tv, opportunities, opportunity_count);
     S(d->tv, adjustments, adjustment_count);
     S(d->pv, lines, line_count);
@@ -1070,7 +1076,7 @@ static bool horizontal_independence(void)
     CHECK(derive(c.result, true, &adjusted));
     CHECK(adjusted.jv.lines[0].applied_adjustment != 0 &&
           adjusted.ev.lines[0].applied_expansion != 0 &&
-          adjusted.tv.lines[0].applied_tracking != 0);
+          litryn_tracking_line_at(&adjusted.tv, 0).applied_tracking != 0);
     CHECK(adjusted.pv.lines[0].left_protrusion > 0);
     metrics_state m = {.above = 5, .below = 2};
     litryn_line_geometry_request q = {.protrusion = plain.p.result,

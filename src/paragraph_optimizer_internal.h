@@ -171,24 +171,20 @@ typedef struct litryn_optimizer_builder
      * one of reuse_replayed_from's entries: the request's store or its partner. */
     size_t reuse_replayed;
     const litryn_paragraph_reuse *reuse_replayed_from;
-    /* The final composition's copy map (paragraph to the held composition's, from
-     * litryn_optimizer_reuse_composition), kept for the expansion; the build frees it. */
-    size_t *kept_map;
+    /* The runs shared by composition, justification and expansion until the next build. */
+    litryn_vector kept_takes;
     /* Every paragraph outside the runs reuse_changes states has the signature of the one it was of
      * the store's last generation's reuse_was (reuse_keep), and so its plan inputs. Regions from
      * reuse_regions_from on equal the last generation's (SIZE_MAX: none known); with as many
      * regions as it had or not, the first reuse_regions_same of both are equal. */
-    const litryn_edit_range *reuse_changes;
-    size_t reuse_change_count, reuse_was, reuse_regions_from, reuse_regions_same;
-    /* With reuse_keep, per paragraph the one of reuse_was it was, SIZE_MAX for one made again. */
-    litryn_vector reuse_from;
-    /* The index by key of the store's and its partner's last generation, made when first looked
-     * up (paragraph_reuse.c index_build). */
-    litryn_vector reuse_index[2];
+    litryn_edit_index reuse_changes;
+    size_t reuse_was, reuse_regions_from, reuse_regions_same;
+    /* One offset for each changed run. A single splice needs no allocation. */
+    size_t reuse_offset;
+    litryn_vector reuse_offsets;
     bool interactive;
     bool reuse_keep;
     bool candidates_ready;
-    bool reuse_indexed[2];
     /* Where the build last read the store's and its partner's last generation (paragraph_reuse.c
      * read_plan), so that reads in paragraph order step on rather than search. */
     litryn_driver_cursor reuse_reader[2];
@@ -696,24 +692,21 @@ litryn_result litryn_optimizer_reuse_origins(litryn_optimizer_builder *, size_t 
 /* What the composition is allocated with: the store's allocator when a store may retain it, since
  * it then outlives the render (and whatever owns the render's allocator); else the result's. */
 litryn_allocator litryn_optimizer_reuse_allocator(const litryn_optimizer_builder *);
+/* The final composition, spacing, expansion and tracking, checked against the selected plan. */
+litryn_result litryn_optimizer_replay(litryn_optimizer_builder *);
+
 /* A stamp for the composition this build makes (litryn_line_compose_request.stamp), or zero. */
 litryn_u64 litryn_optimizer_reuse_stamp(litryn_optimizer_builder *);
 /* The story's retained composition (this store's or its partner's) and the runs of input
  * paragraphs whose plans are its paragraphs' (equal plan identities and first lines' origins), in
- * `takes` (initialized, the caller's): after a walk those it took and, of those it placed, each
- * that kept its plan, its plan lines (out->plan_from, plan_to) the only ones the composition reads;
- * else every paragraph found by identity. *map (paragraph_count entries, the result's allocator):
- * each input paragraph's earlier one or SIZE_MAX, the caller's to free when set. None retained or
- * none taken: out->previous NULL. */
-litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *, litryn_vector *takes,
-                                                 litryn_line_compose_reuse *out, size_t **map);
-/* The held justification's segments for the paragraphs `map` (from reuse_composition) copies,
- * borrowed until the store's next generation; none: out->map NULL. */
-void litryn_optimizer_reuse_justification(const litryn_optimizer_builder *, const size_t *map,
+ * the builder's kept_takes. The walk supplies the runs it took. A full build finds each
+ * paragraph by identity. No runs taken leaves out->previous NULL. */
+litryn_result litryn_optimizer_reuse_composition(litryn_optimizer_builder *,
+                                                 litryn_line_compose_reuse *out);
+/* Both stages borrow those same runs. The earlier segments are retained by the store. */
+void litryn_optimizer_reuse_justification(const litryn_optimizer_builder *,
                                           litryn_justification_reuse *out);
-/* The held expansion's segments for the paragraphs whose justification segment the new
- * justification keeps, borrowed as the justification's; none: out->map NULL. */
-void litryn_optimizer_reuse_expansion(const litryn_optimizer_builder *, const size_t *map,
+void litryn_optimizer_reuse_expansion(const litryn_optimizer_builder *,
                                       litryn_font_expansion_reuse *out);
 /* The final justification's request of this search (composition as given). */
 litryn_justification_request litryn_optimizer_spacing_request(const litryn_optimizer_builder *,

@@ -551,7 +551,7 @@ static bool signed_fixtures(void)
         CHECK(derive(cr.result, true, &c));
         if (mode == 9)
             CHECK(c.jv.lines[0].applied_adjustment < 0 && c.ev.lines[0].applied_expansion < 0 &&
-                  c.tv.lines[0].applied_tracking < 0);
+                  litryn_tracking_line_at(&c.tv, 0).applied_tracking < 0);
         CHECK(inspect_geometry(&c, &cv));
         if (mode == 6)
         {

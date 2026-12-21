@@ -37,6 +37,12 @@ each packet unit it encodes (the fixed head, a component, a page head, a line), 
 bindings it compares and each page or line it reads past; HTML each sections directory entry it
 writes and each page whose entries are the last sections'.
 
+The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
+plain prose this is 2, 3 and 3 at each size, in both views. The copy column still charges a line
+for each kept justification and expansion line even where a segment shares its line storage.
+It rises from 2,460 to 39,540 for the letter. Neither column measures elapsed time or bytes
+copied. Comparing plans in the note workload still grows with the story.
+
 - Dependencies are classified by content and semantics, text metrics, region and flow geometry,
   paint and effects, resources and fonts, and page-dependent generated fields. A local edit
   reflows its story from the right point until a proved convergence boundary; nothing assumes
@@ -455,38 +461,40 @@ CMYK output profiles are the app's.
 
 Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
 ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
-On 20 December 2026 the second machine ran two sessions per lane per build, one at a time
-with the [frozen schedule's setup](#frozen-schedule). Each lane ran `87b60f49d`, `681792885`,
+On 21 December 2026 the second machine ran two sessions per lane per build, one at a time
+with the [frozen schedule's setup](#frozen-schedule). Each lane ran `2d511fb12`, `042a00a1c`,
 then the same pair in reverse order. All 16 sessions passed the source, history and caret
-checks. The one-minute load average at launch ranged from 0.50 to 2.60.
+checks. The one-minute load average at launch ranged from 0.20 to 3.08.
 
 Times in ms pool the 20 visual samples per build per lane. Caret is median / nearest-rank
-p95 from key to usable frame. **Every lane misses both caret targets.**
+p95 from key to usable frame. **Every lane misses the median.** Only Wasm Firefox met
+its p95 target. Native Chrome's median rose by 6.3 ms. In that lane the median interval
+from adoption to the usable caret rose from 1.6 to 6.1 ms. The two short sessions per build
+do not establish the cause.
 
-| Lane | Target | Caret, `87b60f49d` | Caret, `681792885` |
+| Lane | Target | Caret, `2d511fb12` | Caret, `042a00a1c` |
 | --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 30.6 / 153.3 | 34.0 / 135.9 |
-| Native, Firefox | 20 / 40 | 45.0 / 221.0 | 46.0 / 156.0 |
-| Wasm, Chrome | 25 / 50 | 38.4 / 67.3 | 37.8 / 62.7 |
-| Wasm, Firefox | 30 / 60 | 52.5 / 70.0 | 53.5 / 63.0 |
+| Native, Chrome | 16 / 33 | 34.0 / 41.2 | 40.3 / 41.6 |
+| Native, Firefox | 20 / 40 | 46.0 / 53.0 | 43.5 / 58.0 |
+| Wasm, Chrome | 25 / 50 | 38.7 / 67.2 | 38.6 / 60.7 |
+| Wasm, Firefox | 30 / 60 | 53.5 / 60.0 | 50.5 / 58.0 |
 
 The [caret search](EDITING.md#relocation) checks the source intervals of the existing
 segments. With all pages exact, typing in the middle of the eight-line pages in
 `relocation_reads_its_page` checks 146 positions and Undo checks 144, on both 8 and 64 pages.
 The search checks 13 and 15 segment records respectively, including binary search.
 
-The [viewport request](PUBLISHING.md#pending-pages) loads the visible pages without
-doubling the prefix of exact pages in the same request. The first key in each native
-session still met a render of the previous revision. These keys remain in the caret figures
-and set p95. On `681792885` the first command left 96 to 102 ms after the key in Chrome
-and 117 to 123 ms in Firefox. Its own render took 7 to 12 ms.
+With a [destination viewport](PUBLISHING.md#pending-pages), Show on Page requests the
+sheets its scroll may expose in the same request as the target page. A separate comparison
+with `a82bef37f` showed all four native first keys overlapping a render of the previous
+revision there. With the destination viewport each key had a single render. All first
+keys count in the table.
 
-The render round trip on `681792885` took 9.6 ms in native Chrome and 10 in native Firefox,
-16 and 20.5 in Wasm. Staging took 3 to 6 ms across the four lanes. Each stage median uses
-only samples with a complete partition (18 of 20 on each native build and browser, all 20
-in Wasm). The two browsers stage different amounts of the document as background pages
-become exact. The largest represented packet was 54.9 MB in Firefox and 2.4 MB in Chrome,
-counting reused bytes.
+On `042a00a1c` the median layout and capture interval was about 10 ms in each native
+browser, 16.6 ms in Wasm Chrome and 20 ms in Wasm Firefox. Median staging took 3 to
+5.5 ms. All 20 samples in each lane have a complete timing partition. The two browsers
+stage different amounts of the document as background pages become exact. The largest
+represented packet was 54.9 MB in Firefox and 2.9 MB in Chrome, counting reused bytes.
 
 A typed command is one exchange carrying its reply, its render and the render's update, streamed as
 each is ready ([EDITOR_APP](EDITOR_APP.md#rendering-ahead)). The rest of the caret is the page's.
