@@ -2026,7 +2026,10 @@ holding a title a reference shows is not made again alone: a title's text is ite
 log a paragraph is made again from, as it may set maths and a label's tab. A named chunk none of whose records reach
 the edited bytes is the last one's. If replaying the fragments does not account for
 every edited byte, the driver resumes from the enclosing items and checks their contexts
-and reads. The view checks an empty paragraph against its occurrence, owner and origin
+and reads. The initial prefix records the boundaries produced by entering the story
+itself. Resuming at its first item retains those boundaries even at logical offset zero.
+Any preceding chunks replayed to reach an edit must have the same context and boundary
+counts as the chunks retained by the driver. The view checks an empty paragraph against its occurrence, owner and origin
 as it does in a whole build. The driver compares each chunk it made with the one it
 replaced and, past it, what it hands on (the absolute numberings' sums) with what the last sequence
 handed on there; every other chunk is the last one's, its records held, its numbers at the derived

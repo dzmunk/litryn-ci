@@ -1725,6 +1725,7 @@ typedef struct resume_state
         before_gap;
     unsigned generated_lines;
     size_t paragraph_scope;
+    size_t initial_boundaries; /* Only the story's initial prefix, before its first item. */
     litryn_typography_numbered numbered;
 } resume_state;
 
@@ -1935,7 +1936,8 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
         {
             /* The text entered: what its first chunk is handed, a walk from the text's start
              * reading the gap before its first item again (litryn_assembly_request.resume). */
-            const pause_point first = {.state = resume_here(b), .at = positions_now(b)};
+            pause_point first = {.state = resume_here(b), .at = positions_now(b)};
+            first.state.initial_boundaries = first.at.boundaries;
             TRY(litryn_vector_append(&b->handed, &first, 1));
         }
     }
@@ -3619,6 +3621,19 @@ static bool old_base_of(const drive *d, size_t j, old_base *out)
                       .mapping = p->mapping,
                       .supplier = p->supplier,
                       .boundary = chunk.base[LITRYN_CONTENT_CHUNK_BOUNDARIES]};
+    if (!j)
+    {
+        /* Entering the story can establish a scope boundary. The first
+         * chunk counts it, but a resumed walk starts after that entry. */
+        const void *prefix = litryn_driver_sequence_prefix(d->last->chunks);
+        if (!prefix)
+        {
+            return false;
+        }
+        resume_state initial;
+        memcpy(&initial, prefix, sizeof(initial));
+        out->boundary = initial.initial_boundaries;
+    }
     size_t o = SIZE_MAX;
     for (size_t k = 0; o == SIZE_MAX && k < p->chunk->supplier_count; ++k)
     {
@@ -4264,10 +4279,16 @@ static litryn_result walked(resumed *rd, litryn_driver_build *build, size_t at, 
             rd->refused = true;
             return LITRYN_OK;
         }
+        const positions before = rd->declared;
         bool declared = false;
         DRIVE_TRY(declare_chunk(b, again ? NULL : build, k, cut, &rd->met, &rd->declared, &rd->read,
                                 &declared));
-        if (!declared)
+        /* A replayed prefix keeps its old chunk in the driver. Its counts
+         * must still name the same cuts in the records we just rebuilt. */
+        if (!declared || (again && (rd->declared.boundaries - before.boundaries !=
+                                        was.count[LITRYN_CONTENT_CHUNK_BOUNDARIES] ||
+                                    rd->declared.contexts - before.contexts !=
+                                        was.count[LITRYN_CONTENT_CHUNK_CONTEXTS])))
         {
             rd->refused = true;
             return LITRYN_OK;
