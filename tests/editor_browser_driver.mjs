@@ -326,27 +326,25 @@ export async function commitChoice(browser, selector) {
 // ime_platform_driver.mjs, throttledCommand).
 // A key held down `count` presses long, one every `interval` ms, as a keyboard's autorepeat
 // sends it (each press after the first a repeat), then let go: WebDriver BiDi's actions.
-const repeatBidi = (call, context, value, count, interval) => {
+const repeatBidi = async (call, context, value, count, interval) => {
     const code = { Backspace: '\uE003', Delete: '\uE017', Enter: '\uE007' }[value] ?? value;
-    const presses = [];
-    for (let i = 0; i < count; i++) {
-        if (i) presses.push({ type: 'pause', duration: interval });
-        presses.push({ type: 'keyDown', value: code });
+    // BiDi pauses start after dispatch. Bound each command independently so
+    // dispatch delays on thousands of presses cannot exhaust one deadline.
+    // The device stays down across commands, including the intervening pause.
+    for (let start = 0; start < count; start += 128) {
+        const end = Math.min(start + 128, count);
+        const actions = [];
+        for (let i = start; i < end; i++) {
+            if (i) actions.push({ type: 'pause', duration: interval });
+            actions.push({ type: 'keyDown', value: code });
+        }
+        if (end === count) actions.push({ type: 'keyUp', value: code });
+        await call(
+            'input.performActions',
+            { context, actions: [{ type: 'key', id: 'keyboard', actions }] },
+            30000 + (end - start) * interval,
+        );
     }
-    return call(
-        'input.performActions',
-        {
-            context,
-            actions: [
-                {
-                    type: 'key',
-                    id: 'keyboard',
-                    actions: [...presses, { type: 'keyUp', value: code }],
-                },
-            ],
-        },
-        30000 + count * interval,
-    );
 };
 
 // Every page keeps a ring of its last 64 requests to the worker (transport.ts `litrynRequestRing`),
