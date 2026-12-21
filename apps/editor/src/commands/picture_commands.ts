@@ -1,7 +1,7 @@
 // Insert's pictures in text share the same source edit and history path as other structures.
 import * as p from '../edits/picture_source';
 import { refusal } from '../messages/say';
-import type { Made, Maker } from './text_commands';
+import type { Made, Maker } from './text_place';
 
 function figure(source: string, from: number, to: number): Made {
     const files = p.imageFiles(source);

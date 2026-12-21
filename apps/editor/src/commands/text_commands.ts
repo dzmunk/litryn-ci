@@ -1,67 +1,17 @@
 // What the text commands do: structure, code and headings inserted at the caret on the page or
 // in Source as one edit each, and formats made or removed at the selection by the native
 // planner.
-import type { ChangeSpec } from '@codemirror/state';
 import { WRAPPERS } from '../../host/protocol_constants.mjs';
 import { codeChanges } from '../edits/code_source';
 import { headingStepChanges } from '../edits/heading_source';
 import * as v from '../edits/vocabulary_source';
-import { breakChanges } from '../edits/break_source';
 import type { CommandContext } from './registry';
 import { loadPart } from '../state/code_parts';
 import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
 import { say, shown } from '../messages/say';
 import { settle } from './settle';
-import { caretBack, editAt, textPlace } from './text_place';
-
-export type Made = { changes: ChangeSpec; caret?: number } | null;
-export type Maker = (source: string, from: number, to: number) => Made;
-
-const plain =
-    (make: (source: string, from: number, to: number) => ChangeSpec): Maker =>
-    (source, from, to) => ({ changes: make(source, from, to) });
-
-/** Asks the person for a value; null when they cancel. */
-const asked = (question: string, value?: string) => window.prompt(question, value);
-
-const prompted =
-    (question: string, value: string | undefined, make: typeof v.tableChanges): Maker =>
-    (source, from, to) => {
-        const answer = asked(question, value);
-        return answer === null ? null : { changes: make(source, from, to, answer) };
-    };
-
-const contents = (kind: 'headings' | 'tables' | 'figures') =>
-    plain((source, from, to) => v.contentsChanges(source, from, to, kind));
-
-/** Each structure the Insert menu adds, by its name. */
-const STRUCTURES: Record<string, Maker> = {
-    footnote: v.footnoteChanges,
-    endnote: v.endnoteChanges,
-    math: v.mathChanges,
-    equation: v.equationChanges,
-    endnotes: plain(v.endnotesChanges),
-    contents: contents('headings'),
-    'table-contents': contents('tables'),
-    'figure-contents': contents('figures'),
-    link: prompted(
-        'Link address, or the id of a heading, page, frame or story',
-        undefined,
-        v.linkChanges,
-    ),
-    tab: plain(v.tabChanges),
-    table: prompted('Columns x rows', '3 x 3', v.tableChanges),
-    'cell-rotation': prompted(
-        'Turn the cell by 0, 90, 180 or 270 degrees, counter-clockwise',
-        '90',
-        v.cellRotationChanges,
-    ),
-    'discretionary-hyphen': plain(v.discretionaryHyphenChanges),
-    'page-break': (source, from, to) => breakChanges(source, from, to, 'page'),
-    'column-break': (source, from, to) => breakChanges(source, from, to, 'column'),
-    'frame-break': (source, from, to) => breakChanges(source, from, to, 'frame'),
-};
+import { caretBack, editAt, type Maker, plain, textPlace } from './text_place';
 
 /** One edit at the caret the person works at, on the page or in Source, made by `make` from
  * the source text and the caret's range; it waits for typed input to land first. */
@@ -97,17 +47,12 @@ export async function mergeCells(context: CommandContext) {
 export async function insertStructure(context: CommandContext, name: string) {
     if (name === 'list' || name === 'numbered-list' || name === 'quote')
         return paragraphKind(context, name);
-    const make = STRUCTURES[name];
-    if (make) return editHere(context, make, 'input.vocabulary');
     const { session } = context.services;
     const document = session.current?.document;
-    const insert =
-        name === 'title'
-            ? (await loadPart(() => import('../edits/title_source'))).titleChanges
-            : (await loadPart(() => import('./picture_commands'))).pictures[name]!;
+    const { structures } = await loadPart(() => import('./structure_commands'));
     if (session.current?.document !== document)
         return context.notify(say('editor.changed-meanwhile'));
-    return editHere(context, insert, 'input.vocabulary');
+    return editHere(context, structures[name]!, 'input.vocabulary');
 }
 
 /** Marks the selected text as code: inline \verb, or a \verbatim of whole lines. */

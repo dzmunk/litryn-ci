@@ -8,6 +8,13 @@ import type { CommandContext } from './registry';
 import { settle } from './settle';
 import { shellHoldsKeyboard } from '../core/shell_keyboard';
 
+export type Made = { changes: ChangeSpec; caret?: number } | null;
+export type Maker = (source: string, from: number, to: number) => Made;
+
+export const plain =
+    (make: (source: string, from: number, to: number) => ChangeSpec): Maker =>
+    (source, from, to) => ({ changes: make(source, from, to) });
+
 /** A source range (UTF-16) and whether the page held it. */
 interface Place {
     from: number;

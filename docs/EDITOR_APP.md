@@ -1555,11 +1555,11 @@ while the engine starts; an engine that cannot start (a damaged release) is the 
 its code has loaded, as its session's refusal in the shown shell, and the mark says only what keeps
 the app's code from loading. A part a first view does not show loads when first opened (the Examples
 and New lists, the gallery, Edit Style, Dependencies, Export, Properties' sections for an unseen scope,
-Insert's picture commands, the page's match and replacement code on the first query
+Insert's structure commands (including pictures, breaks and titles), the page's match and replacement code on the first query
 (the page and Source build their Find controls synchronously on first use, with the shared
 styles in the shell so the first keystroke reaches a visible field),
 the page object handles on first Select, the completion list on Ctrl+Space or the first character that requests suggestions,
-the Header and footer section’s fields until first opened (Find reads the labels and opens the section), Insert’s Title, Date…, Page Number, Header and Footer until first chosen, Layers and the Outline until their tabs show (Layers too at the Object menu's first verb, its part
+the Header and footer section’s fields until first opened (Find reads the labels and opens the section), Insert’s Date…, Page Number, Header and Footer until first chosen, Layers and the Outline until their tabs show (Layers too at the Object menu's first verb, its part
 inert until then; the Outline too at a figure first clicked on the page, which it then shows in
 Source; no outline is read before), the Crop tool until first chosen, Repair image and Convert to
 PNG until first offered (placing a file the engine reads never loads them), the objects in text,
