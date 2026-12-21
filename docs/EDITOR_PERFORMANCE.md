@@ -54,15 +54,20 @@ on the same fixtures, sharing ranges raised the instruction count for the
 264-page prose split by 1.0% and the 1,545-paragraph note join by 0.8% with
 two pages in view. Less copying has yet to translate into faster layout.
 
-For a letter near the start of plain prose, shaping makes one paragraph,
-compares two and visits two kept pieces at each size, in either scope.
-It copies no paragraph or run records. Splits and joins still move signature
-marks. The margin count comes from the same pieces as the lines. For a letter,
+For a letter, split and join near the start of plain prose, shaping makes
+1, 2 and 1 paragraphs, compares 1, 2 and 2 and visits 2, 6 and 8 pieces at
+each size in either scope. No paragraph, run or signature records move.
+Matching stamps and shared typography also let shaping skip the paragraphs
+between separate changes. On Backspace in the note story it compares 373,
+4 and 4 paragraphs across the three sizes. A new store can still require
+comparisons throughout the story.
+
+The margin count comes from the same pieces as the lines. For a letter,
 split or join in plain prose, line geometry stays within the constant-work test
 at all three sizes for both publication scopes. With notes, Enter and Backspace
 still exceed it.
 
-On the laptop, for the 264-page plain story with two pages in view, publication
+On the laptop at `2fb5b6a65`, for the 264-page plain story with two pages in view, publication
 preparation took 61.7 million retired user instructions per letter in the middle,
 141.2 million on a split near the start and 81.5 million on a join there. Each is
 the median of the last four of five edits. These exclude command and browser work.
@@ -70,7 +75,7 @@ the median of the last four of five edits. These exclude command and browser wor
 In the largest note fixture the composer makes 360 records on Enter and 2,797 on
 Backspace, with either publication scope. A held line takes its note demand from its
 current text interval and uses the same fit decision as a new line. A separate measurement
-on the laptop counted retired user instructions in publication preparation on the 1,545
+on the laptop at `2fb5b6a65` counted retired user instructions in publication preparation on the 1,545
 paragraph fixture with a note every third paragraph. With two pages in view the median
 of the last four of five splits near the start was 252 million, and the corresponding
 join 424 million. The join took 0.9% more instructions than with flat shaping

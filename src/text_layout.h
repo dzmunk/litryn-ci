@@ -70,9 +70,9 @@ typedef struct litryn_text_layout_frames
     litryn_u64 inputs, inputs_from;
     const litryn_edit_range *remade;
     size_t remade_count;
-    /* The evaluated driver's unchanged paragraph ends against inputs_from,
-     * when known. A layout row alone cannot establish text identity. */
-    size_t text_prefix, text_suffix;
+    /* The evaluated driver's text changes. A layout row alone cannot
+     * establish text identity. */
+    litryn_typesetting_source text;
     litryn_u32 features; /* litryn_text_layout_features over all paragraphs, zero if absent. */
     /* Optional: each input paragraph's layout inputs, input_count of them (the materialized
      * paragraph inventory), or NULL with none, every value then zero. inputs_has states which of

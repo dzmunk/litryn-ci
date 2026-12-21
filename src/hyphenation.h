@@ -228,11 +228,4 @@ static inline size_t litryn_hyphenation_candidates_from(const litryn_hyphenation
                ? p->first_candidate + p->candidate_count - from
                : 0;
 }
-
-/* Read a span or candidate with its current numbering. The containing paragraph is
- * returned in *at. */
-litryn_hyphenation_span litryn_hyphenation_span_at(const litryn_hyphenation_view *v, size_t *at,
-                                                   size_t i);
-litryn_hyphenation_candidate litryn_hyphenation_candidate_at(const litryn_hyphenation_view *v,
-                                                             size_t *at, size_t i);
 #endif

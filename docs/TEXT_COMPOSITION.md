@@ -467,7 +467,7 @@ chunk, numbered from the paragraph (logical offsets from its start, scalars, gra
 candidates from its first), and the discovery's paragraphs are descriptors holding the chunk, the
 key and those bases. A span's language is not stored: it is its first scalar's
 (`litryn_hyphenation_span_language`), so a kept span reads the current itemization's pool. Readers
-use `litryn_hyphenation_span_at` and `litryn_hyphenation_candidate_at` or the paragraph accessors.
+read spans and candidates from their paragraph with its current bases.
 The block sequence shares adjacent matches from the same shaping patch and allocator. The
 provider key includes the word rules and generation of available packs. When all paragraphs
 inherit one key in both analyses, matching that key covers the entire retained range. Otherwise

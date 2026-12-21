@@ -1394,12 +1394,14 @@ paragraph takes the paragraph-local edit again.
   equal, and another chunk's part is signed from its records when compared. The shaping
   holds the identity of the typography store its signatures were made against
   (`litryn_typography_store_identity`). With shared records, the evaluated driver's
-  unchanged prefix and suffix go straight to shaping as ranges. The session's input stamp
-  must identify the exact capture the driver took from. Within either end every chunk keeps
-  its paragraph, objects, supplier values and relative positions, even across a split or join.
-  The byte and item offsets each change by a constant within that end. Rebinding clears the
-  stamp. A different pass, a missing stamp, drop caps or styled first lines require comparison.
-  Shaping still matches from both ends inside the changed interval.
+  paragraph changes go straight to shaping as ranges. The session's input stamp
+  must identify the exact capture the driver took from, and the changes must
+  account for both paragraph counts. Between changes every chunk keeps its
+  paragraph, objects, supplier values and relative positions, even across a split
+  or join. The byte and item offsets each change by a constant in that range.
+  Rebinding clears the stamp. A different pass, a missing stamp, drop caps
+  or styled first lines require comparison. Shaping matches both ends and
+  aligns the middle of each changed interval independently.
   Against the same store a paragraph whose signature holds the chunk
   now at its place, at the same offsets in it, with the same contexts by number and the same plan
   inputs, is equal without being signed; one with a drop cap, a first-line style or objects is
@@ -1409,9 +1411,12 @@ paragraph takes the paragraph-local edit again.
   one's holds it, and a failed build leaves no chunk alive. Without shared records
   every paragraph is signed again, its
   contexts, objects and plan inputs by value; a values record is signed once a shaping, and every
-  context pointing at it copies those bytes. Signatures are patched in place: the new ones'
-  bytes are appended, and those no signature holds any longer are given back once they are half of
-  them. While matching paragraphs, shaping groups adjacent matches moved by the same
+  context pointing at it copies those bytes. A shaping owns its signature slots and orders them with the same
+  persistent block index as breaks and hyphenation. Changing the paragraph count
+  splices slot numbers. A removed slot releases its text chunk at commit and
+  can be reused on the next edit. First-item positions come from the shaping
+  pieces. New signature bytes are appended and compacted when more than half
+  are unused, including bytes signed for probes. While matching paragraphs, shaping groups adjacent matches moved by the same
   byte and item offsets. Suppressed items in a gap can change an item offset alone.
   Each group takes its intersections with the old pieces in order
   (`typesetting_segments.c`), carrying the relative links of styled paragraphs.

@@ -30,7 +30,6 @@ prose letter whole html 0,0,0,741,31 0,0,0,928,203 0,0,0,1418,525
 prose enter view realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 prose enter view view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
 prose enter view graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
-prose enter view shaping 2,238,2,0,6 2,1536,2,0,6 2,3946,2,0,6
 prose enter view composer 97,2460,8,0,3 97,15440,8,0,3 97,39540,8,0,3
 prose enter view pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter view glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
@@ -42,7 +41,6 @@ prose enter view html 0,0,0,742,31 0,0,0,929,205 0,0,0,1418,525
 prose enter whole realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 prose enter whole view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
 prose enter whole graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
-prose enter whole shaping 2,238,2,0,6 2,1536,2,0,6 2,3946,2,0,6
 prose enter whole composer 97,2460,8,0,3 97,15440,8,0,3 97,39540,8,0,3
 prose enter whole pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter whole glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
@@ -55,7 +53,6 @@ prose enter whole html 0,0,0,742,31 0,0,0,929,205 0,0,0,1418,525
 prose backspace view realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 prose backspace view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
 prose backspace view graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
-prose backspace view shaping 1,468,2,0,8 1,3064,2,0,8 1,7884,2,0,8
 prose backspace view composer 248,2447,4,0,3 248,15427,4,0,3 248,39527,4,0,3
 prose backspace view pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace view glyph-geometry 100,16,13,0,2 100,103,13,0,2 100,263,13,0,2
@@ -67,7 +64,6 @@ prose backspace view html 0,0,0,738,31 0,0,0,925,205 0,0,0,1414,525
 prose backspace whole realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 prose backspace whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
 prose backspace whole graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
-prose backspace whole shaping 1,468,2,0,8 1,3064,2,0,8 1,7884,2,0,8
 prose backspace whole composer 248,2447,4,0,3 248,15427,4,0,3 248,39527,4,0,3
 prose backspace whole pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace whole glyph-geometry 100,16,13,0,2 100,103,13,0,2 100,263,13,0,2
@@ -82,7 +78,7 @@ prose replace-all view view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
 prose replace-all view graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
 prose replace-all view projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 prose replace-all view layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
-prose replace-all view shaping 199,0,246,0,48 200,0,1538,0,207 200,0,3936,0,208
+prose replace-all view shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
 prose replace-all view line-breaks 398,96,0,0,0 400,400,0,0,0 400,400,0,0,0
 prose replace-all view composer 14156,468,248,0,48 13401,13450,1546,0,200 13401,37550,3956,0,201
 prose replace-all view line-geometry 2223,0,1188,0,2 13851,0,1540,0,9 35433,0,3938,0,21
@@ -100,7 +96,7 @@ prose replace-all whole view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
 prose replace-all whole graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
 prose replace-all whole projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 prose replace-all whole layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
-prose replace-all whole shaping 199,0,246,0,48 200,0,1538,0,207 200,0,3936,0,208
+prose replace-all whole shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
 prose replace-all whole line-breaks 398,96,0,0,0 400,400,0,0,0 400,400,0,0,0
 prose replace-all whole composer 14156,468,248,0,48 13401,13450,1546,0,200 13401,37550,3956,0,201
 prose replace-all whole line-geometry 2223,0,1188,0,2 13851,0,1540,0,9 35433,0,3938,0,21
@@ -141,7 +137,7 @@ notes enter view realization 10,10730,0,0,0 2,12934,0,0,0 2,33094,0,0,0
 notes enter view view 10,1850,1850,0,0 2,2230,2230,0,0 2,5706,5706,0,0
 notes enter view graph 0,0,0,0,3440 0,0,0,0,4952 0,0,0,0,12599
 notes enter view layout-inputs 6,0,34,0,30 2,0,6,0,6 2,0,6,0,6
-notes enter view shaping 2,360,1486,0,34 2,2220,2,0,6 2,5696,2,0,6
+notes enter view shaping 2,0,1486,0,34 2,0,2,0,6 2,0,2,0,6
 notes enter view line-breaks 4,12,0,0,0 4,4,0,0,0 4,4,0,0,0
 notes enter view composer 1870,6482,2514,0,73 199,12792,2324,0,105 360,32682,5961,0,266
 notes enter view line-geometry 11428,0,1546,0,48 11868,0,3016,0,15 30705,0,7899,0,8
@@ -158,7 +154,7 @@ notes enter whole realization 10,10730,0,0,0 2,12934,0,0,0 2,33094,0,0,0
 notes enter whole view 10,1850,1850,0,0 2,2230,2230,0,0 2,5706,5706,0,0
 notes enter whole graph 0,0,0,0,3440 0,0,0,0,4952 0,0,0,0,12599
 notes enter whole layout-inputs 6,0,34,0,30 2,0,6,0,6 2,0,6,0,6
-notes enter whole shaping 2,360,1486,0,34 2,2220,2,0,6 2,5696,2,0,6
+notes enter whole shaping 2,0,1486,0,34 2,0,2,0,6 2,0,2,0,6
 notes enter whole line-breaks 4,12,0,0,0 4,4,0,0,0 4,4,0,0,0
 notes enter whole composer 1870,6482,2514,0,73 199,12792,2324,0,105 360,32682,5961,0,266
 notes enter whole line-geometry 11428,0,1546,0,48 11868,0,3016,0,15 30705,0,7899,0,8
@@ -175,7 +171,7 @@ notes backspace view realization 6,4254,4,0,0 3,12915,2,0,0 3,33075,2,0,0
 notes backspace view view 6,734,734,0,0 3,2227,2227,0,0 3,5703,5703,0,0
 notes backspace view graph 0,0,0,0,1748 0,0,0,0,4966 0,0,0,0,12613
 notes backspace view layout-inputs 0,0,32,0,22 0,0,16,0,11 0,0,16,0,11
-notes backspace view shaping 1,712,589,0,17 1,4432,1336,0,8 1,11384,3422,0,8
+notes backspace view shaping 1,0,373,0,17 1,0,4,0,8 1,0,4,0,8
 notes backspace view line-breaks 2,6,0,0,0 2,4,0,0,0 2,4,0,0,0
 notes backspace view composer 876,3105,1064,0,33 1246,11029,3222,0,102 2797,28139,8249,0,263
 notes backspace view line-geometry 4704,0,799,0,39 14616,0,3043,0,22 37560,0,7910,0,22
@@ -192,7 +188,7 @@ notes backspace whole realization 6,4254,4,0,0 3,12915,2,0,0 3,33075,2,0,0
 notes backspace whole view 6,734,734,0,0 3,2227,2227,0,0 3,5703,5703,0,0
 notes backspace whole graph 0,0,0,0,1748 0,0,0,0,4966 0,0,0,0,12613
 notes backspace whole layout-inputs 0,0,32,0,22 0,0,16,0,11 0,0,16,0,11
-notes backspace whole shaping 1,712,589,0,17 1,4432,1336,0,8 1,11384,3422,0,8
+notes backspace whole shaping 1,0,373,0,17 1,0,4,0,8 1,0,4,0,8
 notes backspace whole line-breaks 2,6,0,0,0 2,4,0,0,0 2,4,0,0,0
 notes backspace whole composer 876,3105,1064,0,33 1246,11029,3222,0,102 2797,28139,8249,0,263
 notes backspace whole line-geometry 4704,0,799,0,39 14616,0,3043,0,22 37560,0,7910,0,22
@@ -210,7 +206,7 @@ notes replace-all view view 328,42,42,0,0 200,2030,2030,0,0 200,5506,5506,0,0
 notes replace-all view graph 0,0,0,0,874 0,0,0,0,4966 0,0,0,0,12613
 notes replace-all view projection 108556,0,10,0,0 657508,0,10,0,0 1686732,0,10,0,0
 notes replace-all view layout-inputs 0,0,738,0,42 0,0,1198,0,799 0,0,1198,0,799
-notes replace-all view shaping 199,0,369,0,22 200,0,1331,0,207 200,0,3406,0,208
+notes replace-all view shaping 199,0,327,0,22 200,0,200,0,207 200,0,200,0,208
 notes replace-all view line-breaks 398,44,0,0,0 400,400,0,0,0 400,400,0,0,0
 notes replace-all view composer 15476,794,532,0,21 15010,14398,3222,0,257 16408,39870,8249,0,416
 notes replace-all view line-geometry 2439,0,0,0,0 14715,0,0,0,0 37659,0,0,0,0
@@ -228,7 +224,7 @@ notes replace-all whole view 328,42,42,0,0 200,2030,2030,0,0 200,5506,5506,0,0
 notes replace-all whole graph 0,0,0,0,874 0,0,0,0,4966 0,0,0,0,12613
 notes replace-all whole projection 108556,0,10,0,0 657508,0,10,0,0 1686732,0,10,0,0
 notes replace-all whole layout-inputs 0,0,738,0,42 0,0,1198,0,799 0,0,1198,0,799
-notes replace-all whole shaping 199,0,369,0,22 200,0,1331,0,207 200,0,3406,0,208
+notes replace-all whole shaping 199,0,327,0,22 200,0,200,0,207 200,0,200,0,208
 notes replace-all whole line-breaks 398,44,0,0,0 400,400,0,0,0 400,400,0,0,0
 notes replace-all whole composer 15476,794,532,0,21 15010,14398,3222,0,257 16408,39870,8249,0,416
 notes replace-all whole line-geometry 2439,0,0,0,0 14715,0,0,0,0 37659,0,0,0,0
@@ -244,7 +240,7 @@ notes replace-all whole html 0,0,0,2983,0 0,0,0,17751,0 0,0,0,45122,3
 contents letter view realization 1,821,0,0,0 1,5105,0,0,0 1,13055,0,0,0
 contents letter view view 1,273,273,0,0 1,1701,1701,0,0 1,4351,4351,0,0
 contents letter view graph 0,0,0,0,615 0,0,0,0,3601 0,0,0,0,9141
-contents letter view shaping 1,0,2,0,4 1,0,2,0,3 1,0,2,0,3
+contents letter view shaping 1,0,1,0,4 1,0,1,0,3 1,0,1,0,3
 contents letter view composer 67,2564,1,0,2 71,16064,2,0,2 67,41124,1,0,2
 contents letter view pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
 contents letter view glyph-geometry 45,17,6,0,2 49,109,6,0,2 45,281,6,0,2
@@ -258,7 +254,7 @@ contents letter view html 0,0,0,745,33 0,0,0,1006,218 0,0,0,1316,562
 contents letter whole realization 1,821,0,0,0 1,5105,0,0,0 1,13055,0,0,0
 contents letter whole view 1,273,273,0,0 1,1701,1701,0,0 1,4351,4351,0,0
 contents letter whole graph 0,0,0,0,615 0,0,0,0,3601 0,0,0,0,9141
-contents letter whole shaping 1,0,2,0,4 1,0,2,0,3 1,0,2,0,3
+contents letter whole shaping 1,0,1,0,4 1,0,1,0,3 1,0,1,0,3
 contents letter whole composer 67,2564,1,0,2 71,16064,2,0,2 67,41124,1,0,2
 contents letter whole pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
 contents letter whole glyph-geometry 45,17,6,0,2 49,109,6,0,2 45,281,6,0,2
@@ -273,7 +269,7 @@ contents enter view realization 21,4089,13,0,0 86,25444,78,0,0 206,65074,198,0,0
 contents enter view view 21,807,807,0,0 86,5026,5026,0,0 206,12856,12856,0,0
 contents enter view graph 0,0,0,0,3115 0,0,0,0,18045 0,0,0,0,45745
 contents enter view layout-inputs 3,0,61,0,13 3,0,256,0,13 3,0,616,0,13
-contents enter view shaping 26,250,322,0,15 158,1613,1881,0,13 398,4143,4771,0,13
+contents enter view shaping 26,0,292,0,15 158,0,1785,0,13 398,0,4555,0,13
 contents enter view line-breaks 52,10,0,0,0 316,6,0,0,0 796,6,0,0,0
 contents enter view composer 179,5018,558,0,11 635,31518,3408,0,5 1560,80196,8788,0,85
 contents enter view line-geometry 3656,0,858,0,114 601,0,7677,0,3318 73212,0,63408,0,46
@@ -290,7 +286,7 @@ contents enter whole realization 21,4089,13,0,0 86,25444,78,0,0 206,65074,198,0,
 contents enter whole view 21,807,807,0,0 86,5026,5026,0,0 206,12856,12856,0,0
 contents enter whole graph 0,0,0,0,3115 0,0,0,0,18045 0,0,0,0,45745
 contents enter whole layout-inputs 3,0,61,0,13 3,0,256,0,13 3,0,616,0,13
-contents enter whole shaping 26,250,322,0,15 158,1613,1881,0,13 398,4143,4771,0,13
+contents enter whole shaping 26,0,292,0,15 158,0,1785,0,13 398,0,4555,0,13
 contents enter whole line-breaks 52,10,0,0,0 316,6,0,0,0 796,6,0,0,0
 contents enter whole composer 179,5018,558,0,11 635,31518,3408,0,5 1560,80196,8788,0,85
 contents enter whole line-geometry 3656,0,858,0,114 601,0,7677,0,3318 73212,0,63408,0,46
@@ -307,7 +303,7 @@ contents backspace view realization 18,4074,13,0,0 83,25429,78,0,0 203,65059,198
 contents backspace view view 18,804,804,0,0 83,5023,5023,0,0 203,12853,12853,0,0
 contents backspace view graph 0,0,0,0,3135 0,0,0,0,18065 0,0,0,0,45765
 contents backspace view layout-inputs 0,0,60,0,13 0,0,255,0,13 0,0,615,0,13
-contents backspace view shaping 25,492,326,0,19 157,3218,1885,0,17 397,8278,4775,0,17
+contents backspace view shaping 25,0,290,0,19 157,0,1783,0,17 397,0,4553,0,17
 contents backspace view line-breaks 50,10,0,0,0 314,6,0,0,0 794,6,0,0,0
 contents backspace view composer 331,4997,556,0,13 787,31497,3406,0,7 1714,80171,8788,0,87
 contents backspace view line-geometry 3656,0,763,0,114 792,0,7687,0,3274 73212,0,63313,0,46
@@ -324,7 +320,7 @@ contents backspace whole realization 18,4074,13,0,0 83,25429,78,0,0 203,65059,19
 contents backspace whole view 18,804,804,0,0 83,5023,5023,0,0 203,12853,12853,0,0
 contents backspace whole graph 0,0,0,0,3135 0,0,0,0,18065 0,0,0,0,45765
 contents backspace whole layout-inputs 0,0,60,0,13 0,0,255,0,13 0,0,615,0,13
-contents backspace whole shaping 25,492,326,0,19 157,3218,1885,0,17 397,8278,4775,0,17
+contents backspace whole shaping 25,0,290,0,19 157,0,1783,0,17 397,0,4553,0,17
 contents backspace whole line-breaks 50,10,0,0,0 314,6,0,0,0 794,6,0,0,0
 contents backspace whole composer 331,4997,556,0,13 787,31497,3406,0,7 1714,80171,8788,0,87
 contents backspace whole line-geometry 3656,0,763,0,114 792,0,7687,0,3274 73212,0,63313,0,46
@@ -340,7 +336,6 @@ contents backspace whole html 0,0,0,796,32 0,0,0,1092,218 0,0,0,1410,560
 contents heading view realization 2,820,2,0,0 2,5104,2,0,0 2,13054,2,0,0
 contents heading view view 2,272,272,0,0 2,1700,1700,0,0 2,4350,4350,0,0
 contents heading view graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
-contents heading view shaping 2,0,34,0,12 2,0,99,0,12 2,0,219,0,12
 contents heading view composer 18,2546,278,0,7 15,16060,1703,0,5 57,40880,4394,0,44
 contents heading view line-geometry 1828,0,235,0,57 427,0,103,0,1631 36604,0,4721,0,24
 contents heading view pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
@@ -355,7 +350,6 @@ contents heading view html 0,0,0,840,32 0,0,0,1179,217 0,0,0,1680,555
 contents heading whole realization 2,820,2,0,0 2,5104,2,0,0 2,13054,2,0,0
 contents heading whole view 2,272,272,0,0 2,1700,1700,0,0 2,4350,4350,0,0
 contents heading whole graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
-contents heading whole shaping 2,0,34,0,12 2,0,99,0,12 2,0,219,0,12
 contents heading whole composer 18,2546,278,0,7 15,16060,1703,0,5 57,40880,4394,0,44
 contents heading whole line-geometry 1828,0,235,0,57 427,0,103,0,1631 36604,0,4721,0,24
 contents heading whole pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
@@ -372,7 +366,7 @@ contents replace-all view view 223,51,51,0,0 200,1502,1502,0,0 200,4152,4152,0,0
 contents replace-all view graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
 contents replace-all view projection 116420,0,10,0,0 728448,0,10,0,0 1867458,0,10,0,0
 contents replace-all view layout-inputs 0,0,546,0,50 0,0,1200,0,802 0,0,1200,0,802
-contents replace-all view shaping 199,0,272,0,60 200,0,1614,0,213 200,0,4132,0,213
+contents replace-all view shaping 199,0,223,0,60 200,0,200,0,213 200,0,200,0,213
 contents replace-all view line-breaks 398,114,0,0,0 400,402,0,0,0 400,402,0,0,0
 contents replace-all view composer 14163,558,278,0,54 13402,14068,1703,0,202 13446,38892,4394,0,236
 contents replace-all view line-geometry 2273,0,1228,0,8 14080,0,1618,0,33 36022,0,4136,0,83
@@ -390,7 +384,7 @@ contents replace-all whole view 223,51,51,0,0 200,1502,1502,0,0 200,4152,4152,0,
 contents replace-all whole graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
 contents replace-all whole projection 116420,0,10,0,0 728448,0,10,0,0 1867458,0,10,0,0
 contents replace-all whole layout-inputs 0,0,546,0,50 0,0,1200,0,802 0,0,1200,0,802
-contents replace-all whole shaping 199,0,272,0,60 200,0,1614,0,213 200,0,4132,0,213
+contents replace-all whole shaping 199,0,223,0,60 200,0,200,0,213 200,0,200,0,213
 contents replace-all whole line-breaks 398,114,0,0,0 400,402,0,0,0 400,402,0,0,0
 contents replace-all whole composer 14163,558,278,0,54 13402,14068,1703,0,202 13446,38892,4394,0,236
 contents replace-all whole line-geometry 2273,0,1228,0,8 14080,0,1618,0,33 36022,0,4136,0,83
@@ -429,7 +423,6 @@ overset letter whole html 0,0,0,728,29 0,0,0,905,197 0,0,0,1284,509
 overset enter view realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 overset enter view view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
 overset enter view graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
-overset enter view shaping 2,238,2,0,6 2,1536,2,0,6 2,3946,2,0,6
 overset enter view composer 97,2460,7,0,3 97,15440,7,0,3 97,39540,7,0,3
 overset enter view pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter view glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
@@ -441,7 +434,6 @@ overset enter view html 0,0,0,729,29 0,0,0,907,197 0,0,0,1286,509
 overset enter whole realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 overset enter whole view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
 overset enter whole graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
-overset enter whole shaping 2,238,2,0,6 2,1536,2,0,6 2,3946,2,0,6
 overset enter whole composer 97,2460,7,0,3 97,15440,7,0,3 97,39540,7,0,3
 overset enter whole pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter whole glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
@@ -454,7 +446,6 @@ overset enter whole html 0,0,0,729,29 0,0,0,907,197 0,0,0,1286,509
 overset backspace view realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 overset backspace view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
 overset backspace view graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
-overset backspace view shaping 1,468,2,0,8 1,3064,2,0,8 1,7884,2,0,8
 overset backspace view composer 135,2178,235,0,2 135,13662,1533,0,2 135,34986,3943,0,2
 overset backspace view line-geometry 23,0,4,0,472 23,0,4,0,3068 23,0,4,0,7888
 overset backspace view pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
@@ -468,7 +459,6 @@ overset backspace view html 0,0,0,813,28 0,0,0,997,196 0,0,0,1376,508
 overset backspace whole realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 overset backspace whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
 overset backspace whole graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
-overset backspace whole shaping 1,468,2,0,8 1,3064,2,0,8 1,7884,2,0,8
 overset backspace whole composer 135,2178,235,0,2 135,13662,1533,0,2 135,34986,3943,0,2
 overset backspace whole line-geometry 23,0,4,0,472 23,0,4,0,3068 23,0,4,0,7888
 overset backspace whole pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
@@ -485,7 +475,7 @@ overset replace-all view view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
 overset replace-all view graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
 overset replace-all view projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 overset replace-all view layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
-overset replace-all view shaping 199,0,246,0,48 200,0,1538,0,207 200,0,3936,0,208
+overset replace-all view shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
 overset replace-all view line-breaks 398,96,0,0,0 400,400,0,0,0 400,400,0,0,0
 overset replace-all view composer 16885,468,247,0,48 13933,13450,1545,0,200 13646,37550,3955,0,200
 overset replace-all view line-geometry 2217,0,16857,0,3 13845,0,126731,0,16 35427,0,160849,0,40
@@ -503,7 +493,7 @@ overset replace-all whole view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
 overset replace-all whole graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
 overset replace-all whole projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 overset replace-all whole layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
-overset replace-all whole shaping 199,0,246,0,48 200,0,1538,0,207 200,0,3936,0,208
+overset replace-all whole shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
 overset replace-all whole line-breaks 398,96,0,0,0 400,400,0,0,0 400,400,0,0,0
 overset replace-all whole composer 16885,468,247,0,48 13933,13450,1545,0,200 13646,37550,3955,0,200
 overset replace-all whole line-geometry 2217,0,16857,0,3 13845,0,126731,0,16 35427,0,160849,0,40
@@ -545,7 +535,6 @@ table letter whole html 0,0,0,876,35 0,0,0,1060,207 0,0,0,1550,529
 table enter view realization 2,2626,0,0,0 2,9116,0,0,0 2,21166,0,0,0
 table enter view view 2,428,428,0,0 2,1726,1726,0,0 2,4136,4136,0,0
 table enter view graph 0,0,0,0,1145 0,0,0,0,3741 0,0,0,0,8561
-table enter view shaping 2,418,2,0,6 2,1716,2,0,6 2,4126,2,0,6
 table enter view composer 117,3148,435,0,6 117,16128,1733,0,6 117,40228,4143,0,6
 table enter view line-geometry 474,0,301,0,369 474,0,301,0,1667 474,0,301,0,4077
 table enter view pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
@@ -559,7 +548,6 @@ table enter view html 0,0,0,1102,34 0,0,0,1286,206 0,0,0,1776,528
 table enter whole realization 2,2626,0,0,0 2,9116,0,0,0 2,21166,0,0,0
 table enter whole view 2,428,428,0,0 2,1726,1726,0,0 2,4136,4136,0,0
 table enter whole graph 0,0,0,0,1145 0,0,0,0,3741 0,0,0,0,8561
-table enter whole shaping 2,418,2,0,6 2,1716,2,0,6 2,4126,2,0,6
 table enter whole composer 117,3148,435,0,6 117,16128,1733,0,6 117,40228,4143,0,6
 table enter whole line-geometry 474,0,301,0,369 474,0,301,0,1667 474,0,301,0,4077
 table enter whole pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
@@ -573,7 +561,6 @@ table enter whole html 0,0,0,1357,31 0,0,0,1541,203 0,0,0,2031,525
 table backspace view realization 181,1235,0,0,0 181,7725,0,0,0 181,19775,0,0,0
 table backspace view view 181,247,247,0,0 181,1545,1545,0,0 181,3955,3955,0,0
 table backspace view graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
-table backspace view shaping 1,468,182,0,9 1,3064,182,0,9 1,7884,182,0,9
 table backspace view composer 255,3165,433,0,4 255,16145,1731,0,4 255,40245,4141,0,4
 table backspace view line-geometry 519,0,208,0,364 519,0,208,0,1662 519,0,208,0,4072
 table backspace view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
@@ -587,7 +574,6 @@ table backspace view html 0,0,0,775,36 0,0,0,959,208 0,0,0,1449,530
 table backspace whole realization 181,1235,0,0,0 181,7725,0,0,0 181,19775,0,0,0
 table backspace whole view 181,247,247,0,0 181,1545,1545,0,0 181,3955,3955,0,0
 table backspace whole graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
-table backspace whole shaping 1,468,182,0,9 1,3064,182,0,9 1,7884,182,0,9
 table backspace whole composer 255,3165,433,0,4 255,16145,1731,0,4 255,40245,4141,0,4
 table backspace whole line-geometry 519,0,208,0,364 519,0,208,0,1662 519,0,208,0,4072
 table backspace whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
@@ -603,7 +589,7 @@ table replace-all view view 379,49,49,0,0 200,1526,1526,0,0 200,3936,3936,0,0
 table replace-all view graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
 table replace-all view projection 121498,0,10,0,0 729814,0,10,0,0 1861670,0,10,0,0
 table replace-all view layout-inputs 0,0,854,0,48 0,0,1198,0,799 0,0,1198,0,799
-table replace-all view shaping 199,0,426,0,49 200,0,1718,0,208 200,0,4116,0,209
+table replace-all view shaping 199,0,383,0,49 200,0,200,0,208 200,0,200,0,209
 table replace-all view line-breaks 398,98,0,0,0 400,400,0,0,0 400,400,0,0,0
 table replace-all view composer 14160,1184,433,0,51 13408,14172,1731,0,202 13408,38272,4141,0,202
 table replace-all view line-geometry 2763,0,1368,0,2 14391,0,1720,0,9 35973,0,4118,0,21
@@ -621,7 +607,7 @@ table replace-all whole view 379,49,49,0,0 200,1526,1526,0,0 200,3936,3936,0,0
 table replace-all whole graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
 table replace-all whole projection 121498,0,10,0,0 729814,0,10,0,0 1861670,0,10,0,0
 table replace-all whole layout-inputs 0,0,854,0,48 0,0,1198,0,799 0,0,1198,0,799
-table replace-all whole shaping 199,0,426,0,49 200,0,1718,0,208 200,0,4116,0,209
+table replace-all whole shaping 199,0,383,0,49 200,0,200,0,208 200,0,200,0,209
 table replace-all whole line-breaks 398,98,0,0,0 400,400,0,0,0 400,400,0,0,0
 table replace-all whole composer 14160,1184,433,0,51 13408,14172,1731,0,202 13408,38272,4141,0,202
 table replace-all whole line-geometry 2763,0,1368,0,2 14391,0,1720,0,9 35973,0,4118,0,21
@@ -727,7 +713,6 @@ list letter whole html 0,0,0,836,31 0,0,0,989,209 0,0,0,1571,541
 list enter view realization 2,1688,0,0,0 2,10420,0,0,0 2,26645,0,0,0
 list enter view view 2,328,328,0,0 2,2026,2026,0,0 2,5181,5181,0,0
 list enter view graph 0,0,0,0,784 0,0,0,0,4543 0,0,0,0,11528
-list enter view shaping 2,314,2,0,6 2,2012,2,0,6 2,5167,2,0,6
 list enter view composer 108,2670,334,0,5 124,16746,2048,0,5 154,42896,5233,0,5
 list enter view line-geometry 63,0,18,0,393 63,0,18,0,1970 63,0,18,0,4900
 list enter view pagination 329,0,0,0,0 2027,0,0,0,0 5182,0,0,0,0
@@ -741,7 +726,6 @@ list enter view html 0,0,0,838,33 0,0,0,2800,211 0,0,0,6501,541
 list enter whole realization 2,1688,0,0,0 2,10420,0,0,0 2,26645,0,0,0
 list enter whole view 2,328,328,0,0 2,2026,2026,0,0 2,5181,5181,0,0
 list enter whole graph 0,0,0,0,784 0,0,0,0,4543 0,0,0,0,11528
-list enter whole shaping 2,314,2,0,6 2,2012,2,0,6 2,5167,2,0,6
 list enter whole composer 108,2670,334,0,5 124,16746,2048,0,5 154,42896,5233,0,5
 list enter whole line-geometry 63,0,18,0,393 63,0,18,0,1970 63,0,18,0,4900
 list enter whole pagination 329,0,0,0,0 2027,0,0,0,0 5182,0,0,0,0
@@ -755,7 +739,6 @@ list enter whole html 0,0,0,838,33 0,0,0,2800,211 0,0,0,6501,541
 list backspace view realization 5,1661,0,0,0 5,10393,0,0,0 5,26618,0,0,0
 list backspace view view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
 list backspace view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
-list backspace view shaping 1,612,6,0,9 1,4008,6,0,9 1,10318,6,0,9
 list backspace view composer 265,2663,333,0,5 281,16739,2047,0,5 311,42889,5232,0,5
 list backspace view line-geometry 166,0,28,0,370 166,0,28,0,1947 166,0,28,0,4877
 list backspace view pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0
@@ -769,7 +752,6 @@ list backspace view html 0,0,0,925,32 0,0,0,2887,210 0,0,0,6588,540
 list backspace whole realization 5,1661,0,0,0 5,10393,0,0,0 5,26618,0,0,0
 list backspace whole view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
 list backspace whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
-list backspace whole shaping 1,612,6,0,9 1,4008,6,0,9 1,10318,6,0,9
 list backspace whole composer 265,2663,333,0,5 281,16739,2047,0,5 311,42889,5232,0,5
 list backspace whole line-geometry 166,0,28,0,370 166,0,28,0,1947 166,0,28,0,4877
 list backspace whole pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0
@@ -786,7 +768,7 @@ list replace-all view view 270,58,58,0,0 200,1826,1826,0,0 200,4981,4981,0,0
 list replace-all view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
 list replace-all view projection 111002,0,10,0,0 694488,0,10,0,0 1781556,0,10,0,0
 list replace-all view layout-inputs 0,0,626,0,55 0,0,1240,0,820 0,0,1238,0,819
-list replace-all view shaping 198,0,322,0,51 200,0,2014,0,208 200,0,5158,0,209
+list replace-all view shaping 198,0,270,0,51 200,0,200,0,208 200,0,200,0,209
 list replace-all view line-breaks 396,100,0,0,0 400,400,0,0,0 400,400,0,0,0
 list replace-all view composer 14087,702,333,0,50 13422,14758,2047,0,202 13452,40908,5232,0,202
 list replace-all view line-geometry 2355,0,1200,0,6 14679,0,2016,0,12 37575,0,5160,0,23
@@ -804,7 +786,7 @@ list replace-all whole view 270,58,58,0,0 200,1826,1826,0,0 200,4981,4981,0,0
 list replace-all whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
 list replace-all whole projection 111002,0,10,0,0 694488,0,10,0,0 1781556,0,10,0,0
 list replace-all whole layout-inputs 0,0,626,0,55 0,0,1240,0,820 0,0,1238,0,819
-list replace-all whole shaping 198,0,322,0,51 200,0,2014,0,208 200,0,5158,0,209
+list replace-all whole shaping 198,0,270,0,51 200,0,200,0,208 200,0,200,0,209
 list replace-all whole line-breaks 396,100,0,0,0 400,400,0,0,0 400,400,0,0,0
 list replace-all whole composer 14087,702,333,0,50 13422,14758,2047,0,202 13452,40908,5232,0,202
 list replace-all whole line-geometry 2355,0,1200,0,6 14679,0,2016,0,12 37575,0,5160,0,23
@@ -820,7 +802,7 @@ list replace-all whole html 0,0,0,3008,1 0,0,0,18561,1 0,0,0,40950,72
 list marker view realization 5,1661,0,0,3 5,10393,0,0,3 5,26618,0,0,3
 list marker view view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
 list marker view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
-list marker view shaping 1,0,6,0,101 1,0,6,0,408 1,0,6,0,409
+list marker view shaping 1,0,5,0,101 1,0,5,0,408 1,0,5,0,409
 list marker view composer 9,2678,333,0,4 25,16754,2047,0,4 55,42904,5232,0,4
 list marker view line-geometry 174,0,34,0,300 174,0,34,0,1932 174,0,34,0,4869
 list marker view pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0
@@ -835,7 +817,7 @@ list marker view html 0,0,0,1216,20 0,0,0,5860,109 0,0,0,14009,274
 list marker whole realization 5,1661,0,0,3 5,10393,0,0,3 5,26618,0,0,3
 list marker whole view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
 list marker whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
-list marker whole shaping 1,0,6,0,101 1,0,6,0,408 1,0,6,0,409
+list marker whole shaping 1,0,5,0,101 1,0,5,0,408 1,0,5,0,409
 list marker whole composer 9,2678,333,0,4 25,16754,2047,0,4 55,42904,5232,0,4
 list marker whole line-geometry 174,0,34,0,300 174,0,34,0,1932 174,0,34,0,4869
 list marker whole pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0

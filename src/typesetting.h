@@ -411,15 +411,17 @@ typedef litryn_result (*litryn_typesetting_first_line_fn)(void *user, size_t par
                                                           litryn_u64 *words, size_t *word_count,
                                                           size_t *styled);
 
-/* The driver's retained ends. Each stamp names one exact itemization in the
- * lifetime of the reuse store. Against 'from' these paragraphs kept their
- * chunks, relative positions, plan inputs, objects and supplier values.
- * Byte and item displacements are constant within each end. Layout-dependent
+/* Each stamp names one exact itemization in the lifetime of the reuse
+ * store. Outside the changes against 'from', paragraphs kept their chunks,
+ * relative positions, plan inputs, objects and supplier values. Byte and
+ * item displacements are constant between changes. Layout-dependent
  * inputs (cap struts and first-line requests) require normal comparison. */
 typedef struct litryn_typesetting_source
 {
     litryn_u64 stamp, from;
-    size_t prefix, suffix;
+    const void *ranges;
+    size_t count;
+    litryn_edit_range (*change)(const void *ranges, size_t i);
 } litryn_typesetting_source;
 
 typedef struct litryn_typesetting_request
@@ -475,7 +477,7 @@ typedef struct litryn_typesetting_request
 
 typedef struct litryn_typesetting_paragraph
 {
-    size_t input_paragraph, logical_start, logical_length;
+    size_t input_paragraph, logical_start, logical_length, first_item;
     litryn_typesetting_direction policy;
     unsigned char base_level;
     size_t first_scalar, scalar_count, first_grapheme, grapheme_count, first_run, run_count;
@@ -588,7 +590,7 @@ typedef struct litryn_typesetting_work
     size_t signed_paragraphs;
     size_t first_line_probes; /* Shaped as first-line probes (litryn_typesetting_request). */
     size_t joined_notes;      /* Runs shaped in one buffer with the margin notes they join. */
-    /* Matching paragraphs compared, marks moved and runs rekeyed (copied),
+    /* Matching paragraphs compared, runs rekeyed (copied),
      * and pieces or styled paragraphs visited (walked). */
     litryn_stage_count counted;
 } litryn_typesetting_work;
@@ -695,6 +697,7 @@ litryn_typesetting_paragraph_at(const litryn_typesetting_view *view, size_t i)
     litryn_typesetting_paragraph p = piece->paragraphs[i - piece->paragraph_delta];
     p.input_paragraph = i;
     p.logical_start += piece->logical;
+    p.first_item += piece->items;
     p.first_run += piece->runs;
     p.first_scalar += piece->delta[LITRYN_TYPESETTING_SCALARS];
     p.first_grapheme += piece->delta[LITRYN_TYPESETTING_GRAPHEMES];

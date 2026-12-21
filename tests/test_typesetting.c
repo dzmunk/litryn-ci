@@ -5,6 +5,7 @@
 #include "test.h"
 #include "text_itemize.h"
 #include "typesetting.h"
+#include "typesetting_marks.h"
 #include "typesetting_pairs.h"
 #include "utf8.h"
 #ifdef LITRYN_TEST_LUAJIT
@@ -1835,6 +1836,12 @@ static bool chunks_held(const litryn_text_itemization_view *view, size_t count)
     return true;
 }
 
+static litryn_edit_range input_change(const void *ranges, size_t i)
+{
+    const litryn_edit_range *changes = ranges;
+    return changes[i];
+}
+
 /* Against the typography store its retained result was signed against, a shaping signs no
  * paragraph whose chunk, place and contexts are the same, and signs again, and keeps by its
  * records, one of the same text in another chunk, whose mark then replaces the last one; the
@@ -1891,12 +1898,15 @@ static bool same_store(void)
     }
     /* Stamp the last set of chunks. Only its direct successor can skip
      * the two ends. An intervening pass or a rebind loses that proof. */
-    for (unsigned round = 0; round < 4; ++round)
+    const litryn_edit_range changes[] = {{0, 1, 1}, {4, 5, 1}};
+    const litryn_edit_range invalid[] = {{0, 1, 1}, {4, 6, 2}};
+    for (unsigned round = 0; round < 5; ++round)
     {
         litryn_typesetting_request q = shaping(s.input.result, &b);
         q.retain = true;
         q.previous = result;
-        q.source = (litryn_typesetting_source){round + 1, round == 2 ? 1 : round, 2, 2};
+        q.source = (litryn_typesetting_source){round + 1, round == 2 ? 1 : round,
+                                               round == 4 ? invalid : changes, 2, input_change};
         if (round == 3)
         {
             litryn_typesetting_rebind(result, s.input.result);
@@ -1904,7 +1914,7 @@ static bool same_store(void)
         litryn_typesetting_report next;
         CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &next) == LITRYN_OK &&
               next.outcome == LITRYN_TYPESETTING_SHAPED && next.result == result);
-        CHECK(next.work.counted.compared == (round == 1 ? 1 : paragraphs));
+        CHECK(next.work.counted.compared == (round == 1 ? 2 : paragraphs));
         CHECK(litryn_typesetting_equal(result, cold.result));
     }
     litryn_typesetting_destroy(result);
@@ -1954,6 +1964,11 @@ static bool same_store(void)
             litryn_typesetting_request q = shaping(mine[to].result, &b);
             q.retain = true;
             q.previous = kept.result;
+            q.source.stamp = path + 1;
+            if (path == 1)
+            {
+                q.source = (litryn_typesetting_source){2, 1, changes, 2, input_change};
+            }
             litryn_typesetting_report r;
             const litryn_result status = litryn_typesetting_shape(a, &q, &r);
             state.fail_on_attempt = 0;
@@ -1984,6 +1999,116 @@ static bool same_store(void)
     return true;
 }
 
+/* Independent flat order for edits crossing several blocks. The mark,
+ * its signature bytes and its optional form byte must always agree. */
+static bool mark_batch(litryn_shape_marks *batch, litryn_allocator allocator, size_t count,
+                       size_t base)
+{
+    CHECK(litryn_vector_init(&batch->slots, allocator, sizeof(litryn_shape_mark),
+                             _Alignof(litryn_shape_mark)) == LITRYN_OK);
+    CHECK(litryn_vector_init(&batch->signatures, allocator, 1, 1) == LITRYN_OK);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t id = base + i;
+        const litryn_shape_mark m = {.sample = (litryn_u32)id,
+                                     .start = 2 * i,
+                                     .end = 2 * i + 2,
+                                     .form = id % 2 ? 2 * i + 1 : SIZE_MAX};
+        const unsigned char bytes[2] = {(unsigned char)id, (unsigned char)(id >> 8)};
+        CHECK(litryn_vector_append(&batch->slots, &m, 1) == LITRYN_OK);
+        CHECK(litryn_vector_append(&batch->signatures, bytes, 2) == LITRYN_OK);
+    }
+    return true;
+}
+
+static bool check_order(const litryn_shape_marks *m, const size_t *want, size_t n)
+{
+    CHECK(m->order.count == n && litryn_blocks_check(&m->order) == LITRYN_OK);
+    CHECK(m->signatures.length == n * 2 + m->garbage && m->garbage <= n * 2);
+    const unsigned char *bytes = m->signatures.data;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const litryn_shape_mark *at = litryn_shape_mark_at(m, i);
+        CHECK(at->sample == want[i] && at->end == at->start + 2 && at->end <= m->signatures.length);
+        CHECK(at->form == (want[i] % 2 ? at->start + 1 : SIZE_MAX));
+        CHECK(bytes[at->start] == (unsigned char)want[i] &&
+              bytes[at->start + 1] == (unsigned char)(want[i] >> 8));
+    }
+    size_t unused = 0;
+    for (size_t slot = m->free_slot; slot;
+         slot = ((const litryn_shape_mark *)m->slots.data)[slot - 1].start)
+    {
+        CHECK(slot <= m->slots.length && ++unused <= m->slots.length - n);
+    }
+    CHECK(m->slots.length == n + unused);
+    return true;
+}
+
+static bool signature_order(void)
+{
+    enum
+    {
+        N = 301
+    };
+
+    size_t flat[N + 4];
+    for (size_t i = 0; i < N; ++i)
+        flat[i] = i;
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    litryn_shape_marks m = {0};
+    CHECK(mark_batch(&m, allocator, N, 0));
+    CHECK(litryn_shape_marks_seal(&m) == LITRYN_OK);
+    CHECK(check_order(&m, flat, N));
+    for (size_t step = 0; step < 110; ++step)
+    {
+        const size_t n = N + step % 2;
+        const size_t base = 1000 + step * 8;
+        litryn_edit_range ranges[2] = {{2, 3 + step % 2, 2 - step % 2}, {255, 256, 1}};
+        litryn_vector changes = {.data = ranges, .length = 2};
+        litryn_shape_marks made = {0};
+        const size_t count = ranges[0].length + 1;
+        CHECK(mark_batch(&made, allocator, count + 1, base));
+        litryn_shape_probe probe = {.at = 127,
+                                    .mark = ((const litryn_shape_mark *)made.slots.data)[count]};
+        litryn_vector replaced = {.data = &probe, .length = 1};
+        made.slots.length = count;
+        const uintptr_t kept = (uintptr_t)litryn_blocks_get(&m.order, n - 1);
+        for (size_t fail = 1;; ++fail)
+        {
+            litryn_shape_patch patch = {0};
+            if (step < 4 || m.garbage + 8 > 2 * n)
+                state.fail_on_attempt = state.attempts + fail;
+            const litryn_result status =
+                litryn_shape_prepare_marks(&m, &made, &replaced, &changes, &patch);
+            state.fail_on_attempt = 0;
+            if (status == LITRYN_OK)
+            {
+                litryn_shape_apply_marks(&m, &made, &replaced, &changes, &patch);
+                litryn_shape_patch_destroy(&patch);
+                break;
+            }
+            litryn_shape_patch_destroy(&patch);
+            CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && check_order(&m, flat, n));
+        }
+        litryn_shape_marks_destroy(&made);
+        flat[255] = base + count - 1;
+        memmove(flat + 2 + ranges[0].length, flat + ranges[0].end,
+                (n - ranges[0].end) * sizeof(*flat));
+        for (size_t i = 0; i < ranges[0].length; ++i)
+            flat[2 + i] = base + i;
+        flat[127] = base + count;
+        const size_t after = N + 1 - step % 2;
+        CHECK(m.slots.length == N + 1 && check_order(&m, flat, after));
+        CHECK(kept == (uintptr_t)litryn_blocks_get(&m.order, after - 1));
+    }
+    litryn_shape_marks_destroy(&m);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    puts("PASS: shape signature order shares ranges, recycles released slots and survives failed "
+         "edits");
+    return true;
+}
+
 int main(void)
 {
 #ifdef LITRYN_TEST_LUAJIT
@@ -1993,7 +2118,7 @@ int main(void)
     if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
         !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
         !groups_and_growth() || !document_defaults() || !paragraph_pairs() || !retained_patch() ||
-        !retained_pieces() || !kept_chunks() || !same_store())
+        !retained_pieces() || !signature_order() || !kept_chunks() || !same_store())
         return 1;
     puts("PASS: generic Unicode/fallback/shaping service");
     return 0;

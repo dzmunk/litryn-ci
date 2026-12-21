@@ -36,6 +36,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 #include "font_expansion.h"
 #endif
 #include "authored_reuse.h"
+#include "hyphenation_records.h"
 #include "line_compose_internal.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
@@ -1160,12 +1161,12 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
         litryn_line_plan_line c = {0};
         if (hyphen < hv.candidate_count &&
             (base == s->bv.opportunity_count ||
-             litryn_hyphenation_candidate_at(&hv, &(size_t){0}, hyphen).logical_boundary <
+             test_candidate_at(&hv, &(size_t){0}, hyphen).logical_boundary <
                  litryn_linebreak_opportunity_at(&s->bv, &(litryn_linebreak_paragraph){0}, base)
                      .logical_boundary))
         {
             const litryn_hyphenation_candidate h_value =
-                litryn_hyphenation_candidate_at(&hv, &(size_t){0}, hyphen);
+                test_candidate_at(&hv, &(size_t){0}, hyphen);
             const litryn_hyphenation_candidate *h = &h_value;
             c.source = LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
             c.source_index = hyphen++;
@@ -5576,7 +5577,7 @@ static bool first_line_breaks(unsigned variant)
                 for (size_t c = 0; c < hv.candidate_count; ++c)
                 {
                     const litryn_hyphenation_candidate hc_value =
-                        litryn_hyphenation_candidate_at(&hv, &(size_t){0}, c);
+                        test_candidate_at(&hv, &(size_t){0}, c);
                     const litryn_hyphenation_candidate *hc = &hc_value;
                     if (hc->paragraph != pi || hc->logical_boundary >= boundaries[count - 1])
                         continue;

@@ -1609,6 +1609,13 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
 
 /* Whether two runs of `count` stand-ins are the same, field by field: a stand-in's padding is
  * never written, so its bytes may differ where every field is equal. */
+static litryn_edit_range text_change(const void *ranges, size_t i)
+{
+    const litryn_evaluated_run *runs = ranges;
+    const litryn_evaluated_run run = runs[i];
+    return (litryn_edit_range){run.was_first, run.was_first + run.was_count, run.count};
+}
+
 static bool same_stand_ins(const litryn_text_layout_stand_in *a,
                            const litryn_text_layout_stand_in *z, size_t count)
 {
@@ -2053,11 +2060,13 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * this very capture (assemble or take_to). A resumed realization
              * relocates context numbers and keeps their values. Its byte and
              * item bases move together up to the next range made again. */
+            frames.text.stamp = in->stamp;
             if (was && view.paragraph_count == iv.paragraph_count)
             {
-                const litryn_evaluated_run *last = &runs[run_count - 1];
-                frames.text_prefix = runs[0].first;
-                frames.text_suffix = iv.paragraph_count - (last->first + last->count);
+                frames.text.from = was->stamp;
+                frames.text.ranges = runs;
+                frames.text.count = run_count;
+                frames.text.change = text_change;
             }
         }
         /* A paginate starts on a new page (LANGUAGE §7), like an explicit page break. */

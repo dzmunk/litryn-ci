@@ -5,6 +5,7 @@
 #ifdef LITRYN_TEST_OPTIMIZER
 #include "paragraph_optimizer.h"
 #endif
+#include "hyphenation_records.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
@@ -213,7 +214,7 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
     H(v->candidate_count);
     for (size_t i = 0; i < v->span_count; ++i)
     {
-        const litryn_hyphenation_span s_value = litryn_hyphenation_span_at(v, &(size_t){0}, i);
+        const litryn_hyphenation_span s_value = test_span_at(v, &(size_t){0}, i);
         const litryn_hyphenation_span *s = &s_value;
         litryn_typography_text language = {0};
         (void)litryn_hyphenation_span_language(v, s, &language);
@@ -231,8 +232,7 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
     }
     for (size_t i = 0; i < v->candidate_count; ++i)
     {
-        const litryn_hyphenation_candidate c_value =
-            litryn_hyphenation_candidate_at(v, &(size_t){0}, i);
+        const litryn_hyphenation_candidate c_value = test_candidate_at(v, &(size_t){0}, i);
         const litryn_hyphenation_candidate *c = &c_value;
         H(c->paragraph);
         H(c->span);
@@ -347,13 +347,11 @@ static bool real_words(void)
         litryn_hyphenation_view v;
         CHECK(discover(&s, litryn_allocator_system(), &p, &r, &v));
         CHECK(v.candidate_count == c->count && v.span_count == 1 &&
-              litryn_hyphenation_span_at(&v, &(size_t){0}, 0).available);
+              test_span_at(&v, &(size_t){0}, 0).available);
         for (size_t j = 0; j < c->count; ++j)
-            CHECK(litryn_hyphenation_candidate_at(&v, &(size_t){0}, j).logical_boundary ==
-                      c->breaks[j] &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, j).word_start == 0 &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, j).word_length ==
-                      strlen(c->word));
+            CHECK(test_candidate_at(&v, &(size_t){0}, j).logical_boundary == c->breaks[j] &&
+                  test_candidate_at(&v, &(size_t){0}, j).word_start == 0 &&
+                  test_candidate_at(&v, &(size_t){0}, j).word_length == strlen(c->word));
         if (!strcmp(c->word, "associate"))
             CHECK(p.work.exception_hits == 1);
         suite = hash(suite, fingerprint(&v, &r.work, &p.work));
@@ -441,7 +439,7 @@ static bool logical_words(void)
             }
             CHECK(kept < v.candidate_count);
             const litryn_hyphenation_candidate candidate_value =
-                litryn_hyphenation_candidate_at(&v, &(size_t){0}, kept++);
+                test_candidate_at(&v, &(size_t){0}, kept++);
             const litryn_hyphenation_candidate *candidate = &candidate_value;
             CHECK(candidate->word_start == c->emissions[j][0] &&
                   candidate->word_length == c->emissions[j][1] &&
@@ -477,9 +475,9 @@ static bool transparency(void)
             litryn_hyphenation_view v;
             CHECK(discover(&s, litryn_allocator_system(), &p, &r, &v));
             CHECK(v.span_count == 1 && v.candidate_count == 3);
-            CHECK(litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).logical_boundary == 2 &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 1).logical_boundary == 5 &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 2).logical_boundary == 7);
+            CHECK(test_candidate_at(&v, &(size_t){0}, 0).logical_boundary == 2 &&
+                  test_candidate_at(&v, &(size_t){0}, 1).logical_boundary == 5 &&
+                  test_candidate_at(&v, &(size_t){0}, 2).logical_boundary == 7);
             suite = hash(suite, fingerprint(&v, &r.work, &p.work));
             litryn_hyphenation_destroy(r.result);
             cleanup(&s);
@@ -523,9 +521,9 @@ static bool boundaries(void)
         if (i == 7)
         {
             CHECK(r.work.base_duplicates == 1);
-            CHECK(litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).logical_boundary == 8 &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).word_start == 0 &&
-                  litryn_hyphenation_candidate_at(&v, &(size_t){0}, 0).word_length == 13);
+            CHECK(test_candidate_at(&v, &(size_t){0}, 0).logical_boundary == 8 &&
+                  test_candidate_at(&v, &(size_t){0}, 0).word_start == 0 &&
+                  test_candidate_at(&v, &(size_t){0}, 0).word_length == 13);
         }
         suite = hash(suite, fingerprint(&v, &r.work, &p.work));
         litryn_hyphenation_destroy(r.result);
@@ -615,8 +613,8 @@ static bool optimize_authored_word(void)
     litryn_hyphenation_view hv;
     CHECK(discover(&s, litryn_allocator_system(), &p, &hr, &hv));
     CHECK(hr.work.base_duplicates == 1 && hv.candidate_count == 1 &&
-          litryn_hyphenation_candidate_at(&hv, &(size_t){0}, 0).logical_boundary == 8 &&
-          litryn_hyphenation_candidate_at(&hv, &(size_t){0}, 0).word_length == 13);
+          test_candidate_at(&hv, &(size_t){0}, 0).logical_boundary == 8 &&
+          test_candidate_at(&hv, &(size_t){0}, 0).word_length == 13);
     size_t authored = SIZE_MAX;
     for (size_t i = 0; i < s.bv.opportunity_count; ++i)
         if (litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, i)
@@ -845,7 +843,7 @@ static bool word_breaks(const char *word, litryn_hyphenation_liang_rules rules,
         fprintf(stderr, "%s: %zu breaks, expected %zu\n", word, v.candidate_count, count);
     CHECK(v.candidate_count == count);
     for (size_t j = 0; j < count; ++j)
-        CHECK(litryn_hyphenation_candidate_at(&v, &(size_t){0}, j).logical_boundary == breaks[j]);
+        CHECK(test_candidate_at(&v, &(size_t){0}, j).logical_boundary == breaks[j]);
     litryn_hyphenation_destroy(r.result);
     cleanup(&s);
     return true;
@@ -1039,8 +1037,7 @@ static bool pack_breaks(litryn_hyphenation_liang_registry *g, const char *langua
     {
         litryn_hyphenation_view v;
         CHECK(litryn_hyphenation_get(r.result, &v) == LITRYN_OK && v.span_count == 1);
-        *count = litryn_hyphenation_span_at(&v, &(size_t){0}, 0).available ? v.candidate_count
-                                                                           : SIZE_MAX;
+        *count = test_span_at(&v, &(size_t){0}, 0).available ? v.candidate_count : SIZE_MAX;
         litryn_hyphenation_destroy(r.result);
     }
     cleanup(&s);

@@ -1323,6 +1323,8 @@ def module_check() -> None:
             "typesetting_shape.c",
             "typesetting_runs.c",
             "typesetting_segments.c",
+            "typesetting_marks.c",
+            "typesetting_marks.h",
             "justification.c",
             "line_compose.c",
             "paragraph_optimizer_internal.c",
@@ -1387,10 +1389,18 @@ def module_check() -> None:
     allowed = {
         typesetting,
         ROOT / "src/typesetting_pairs.h",
+        ROOT / "src/typesetting_marks.h",
         ROOT / "src/typesetting_shape.h",
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }
+    marks = ROOT / "src/typesetting_marks.h"
+    if dependencies(marks) != {
+        ROOT / "src/blocks.h",
+        ROOT / "src/edit_map.h",
+        itemize_header,
+    } or dependencies(ROOT / "src/typesetting_marks.c") != {marks}:
+        raise SystemExit("signature ranges acquired unrelated authority")
     if dependencies(ROOT / "src/typesetting_pairs.h") != {
         ROOT / "include/litryn/allocator.h"
     } or dependencies(ROOT / "src/typesetting_pairs.c") != {
