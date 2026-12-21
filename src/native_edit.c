@@ -1,4 +1,5 @@
 #include "native_edit.h"
+#include "native_edit_order.h"
 #include "turn_map.h"
 #include <stdint.h>
 #include <string.h>
@@ -69,6 +70,8 @@ struct litryn_native_edit
     size_t leaves, storage, construction;
     box *tree;
     ordinal *order;
+    litryn_edit_slice *slices;
+    size_t slice_count;
     size_t *targets;
     size_t *range_order; /* Cell IDs followed by per-group prefix maximum ends. */
     placement *visual;
@@ -584,49 +587,19 @@ static size_t target_first(const litryn_native_edit *v, size_t t)
     {
         return v->targets[t];
     }
-    /* The first segment reaching target t, then its first cell of target t or later. */
-    size_t lo = 0;
-    size_t hi = v->data.segment_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        const litryn_native_edit_segment *g = &v->segments[mid];
-        if (g->target + g->extent.max_target < t)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    if (lo == v->data.segment_count)
-    {
-        return v->data.count;
-    }
-    const litryn_native_edit_segment *g = &v->segments[lo];
-    size_t a = 0;
-    size_t b = g->count;
-    while (a < b)
-    {
-        const size_t mid = a + (b - a) / 2;
-        if (g->target + g->cells[mid].target < t)
-        {
-            a = mid + 1;
-        }
-        else
-        {
-            b = mid;
-        }
-    }
-    return g->first_cell + a;
+    return litryn_edit_slice_target(v->slices, v->slices ? v->slice_count : v->data.segment_count,
+                                    v->segments, t, v->data.count);
 }
 
 /* The cell at position i of the target order, of the range order, and the largest end of the
  * range order's cells up to i in its group. The orders can both be the identity
- * (cells_in_order), or share one permutation of whole segments (segment_order). */
+ * (cells_in_order), or share one permutation of ordered slices. */
 static size_t order_at(const litryn_native_edit *v, size_t i)
 {
+    if (v->slices)
+    {
+        return litryn_edit_slice_cell(v->slices, v->slice_count, v->segments, i);
+    }
     return v->order ? v->order[i] : i;
 }
 
@@ -1161,155 +1134,6 @@ static bool cells_in_order(const litryn_native_edit_cell *c, size_t n)
     return true;
 }
 
-typedef bool (*before_fn)(const void *context, const void *x, const void *y);
-
-static size_t run_end(const unsigned char *p, size_t i, size_t n, size_t width, before_fn before,
-                      const void *context)
-{
-    size_t j = i + 1;
-    while (j < n && !before(context, p + j * width, p + (j - 1) * width))
-    {
-        ++j;
-    }
-    return j;
-}
-
-/* Whether run x's head comes before run y's. */
-static bool head_before(const unsigned char *src, const size_t *at, size_t width, before_fn before,
-                        const void *context, size_t x, size_t y)
-{
-    return before(context, src + at[x] * width, src + at[y] * width);
-}
-
-static void heap_down(const unsigned char *src, const size_t *at, size_t width, before_fn before,
-                      const void *context, size_t *heap, size_t count, size_t i)
-{
-    for (;;)
-    {
-        size_t least = i;
-        const size_t l = 2 * i + 1;
-        const size_t r = l + 1;
-        if (l < count && head_before(src, at, width, before, context, heap[l], heap[least]))
-        {
-            least = l;
-        }
-        if (r < count && head_before(src, at, width, before, context, heap[r], heap[least]))
-        {
-            least = r;
-        }
-        if (least == i)
-        {
-            return;
-        }
-        const size_t t = heap[i];
-        heap[i] = heap[least];
-        heap[least] = t;
-        i = least;
-    }
-}
-
-/* Stable natural merge sort. Every order here is total (each ends in an index tie-break), so
- * any correct sort gives the one sorted arrangement; this one merges the runs capture already
- * emits, so nearly ordered input costs about one pass instead of a heapsort. The runs merge at
- * once, by their heads: the least run gives every element before the next least head as one
- * block, found by galloping, so runs that interleave in a few long blocks (a page holding
- * footnotes emits its text and then its notes, every page's of each in order) cost a copy and a
- * few comparisons per block rather than a pass per doubling. */
-static litryn_result run_sort(litryn_allocator a, void *base, size_t n, size_t width, size_t align,
-                              before_fn before, const void *context)
-{
-    unsigned char *src = base;
-    size_t runs = 0;
-    for (size_t i = 0; i < n; i = run_end(src, i, n, width, before, context))
-    {
-        ++runs;
-    }
-    if (runs <= 1)
-    {
-        return LITRYN_OK;
-    }
-    if (runs > SIZE_MAX / (3 * sizeof(size_t)))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    void *memory = NULL;
-    size_t *at = NULL; /* Per run its next element, its end, and the heap of runs by head. */
-    TRY(litryn_allocate(a, n * width, align, &memory));
-    const litryn_result s =
-        litryn_allocate(a, 3 * runs * sizeof(size_t), _Alignof(size_t), (void **)&at);
-    if (s != LITRYN_OK)
-    {
-        litryn_deallocate(a, memory, n * width, align);
-        return s;
-    }
-    size_t *end = at + runs;
-    size_t *heap = end + runs;
-    size_t k = 0;
-    for (size_t i = 0; i < n; ++k)
-    {
-        at[k] = i;
-        i = end[k] = run_end(src, i, n, width, before, context);
-        heap[k] = k;
-    }
-    for (size_t i = runs / 2; i-- > 0;)
-    {
-        heap_down(src, at, width, before, context, heap, runs, i);
-    }
-    unsigned char *dst = memory;
-    size_t o = 0;
-    size_t count = runs;
-    while (count)
-    {
-        const size_t x = heap[0];
-        size_t to = end[x];
-        if (count > 1)
-        {
-            /* The next least head: run x's elements before it go now. */
-            size_t y = heap[1];
-            if (count > 2 && head_before(src, at, width, before, context, heap[2], y))
-            {
-                y = heap[2];
-            }
-            const unsigned char *next = src + at[y] * width;
-            size_t lo = at[x] + 1; /* Its head is before next. */
-            size_t step = 1;
-            size_t hi = lo;
-            while (hi < end[x] && before(context, src + hi * width, next))
-            {
-                lo = hi + 1;
-                hi = step < end[x] - hi ? hi + step : end[x];
-                step *= 2;
-            }
-            /* The first in [lo, hi) not before next (hi when none is). */
-            while (lo < hi)
-            {
-                const size_t mid = lo + (hi - lo) / 2;
-                if (before(context, src + mid * width, next))
-                {
-                    lo = mid + 1;
-                }
-                else
-                {
-                    hi = mid;
-                }
-            }
-            to = lo;
-        }
-        memcpy(dst + o * width, src + at[x] * width, (to - at[x]) * width);
-        o += to - at[x];
-        at[x] = to;
-        if (at[x] == end[x])
-        {
-            heap[0] = heap[--count];
-        }
-        heap_down(src, at, width, before, context, heap, count, 0);
-    }
-    memcpy(base, dst, n * width);
-    litryn_deallocate(a, at, 3 * runs * sizeof(size_t), _Alignof(size_t));
-    litryn_deallocate(a, memory, n * width, align);
-    return LITRYN_OK;
-}
-
 typedef struct cell_order
 {
     const litryn_native_edit_cell *cells;
@@ -1339,14 +1163,14 @@ static litryn_result cell_sort(litryn_allocator a, const litryn_native_edit_cell
                                size_t n)
 {
     const cell_order o = {c, false};
-    return run_sort(a, order, n, sizeof(*order), _Alignof(ordinal), cell_before, &o);
+    return litryn_edit_run_sort(a, order, n, sizeof(*order), _Alignof(ordinal), cell_before, &o);
 }
 
 static litryn_result range_sort(litryn_allocator a, const litryn_native_edit_cell *c, size_t *order,
                                 size_t n)
 {
     const cell_order o = {c, true};
-    return run_sort(a, order, n, sizeof(*order), _Alignof(size_t), range_before, &o);
+    return litryn_edit_run_sort(a, order, n, sizeof(*order), _Alignof(size_t), range_before, &o);
 }
 
 /* Lines use native reading order (paint order in uniform prose); within each
@@ -1446,7 +1270,7 @@ static litryn_result visual_sort(litryn_allocator a, const litryn_native_edit_de
                                  placement *p, size_t n, bool group)
 {
     const visual_order o = {d, group};
-    return run_sort(a, p, n, sizeof(*p), _Alignof(placement), visual_before, &o);
+    return litryn_edit_run_sort(a, p, n, sizeof(*p), _Alignof(placement), visual_before, &o);
 }
 
 static litryn_result allocate(litryn_native_edit *v, size_t n, size_t width, size_t align, void **p)
@@ -1519,6 +1343,10 @@ static void queries_free(litryn_native_edit *v)
                       _Alignof(size_t));
     litryn_deallocate(v->allocator, v->targets, (v->data.targets + 1) * sizeof(size_t),
                       _Alignof(size_t));
+    litryn_deallocate(v->allocator, v->slices, v->slice_count * sizeof(*v->slices),
+                      _Alignof(litryn_edit_slice));
+    v->slices = NULL;
+    v->slice_count = 0;
     v->order = NULL;
     v->range_order = v->targets = NULL;
 }
@@ -2533,53 +2361,6 @@ litryn_result litryn_native_edit_adopt(litryn_allocator a, const litryn_native_e
 
 /* Whether cell a, numbered before cell b, comes before it in the target order and in the range
  * order, with ends increasing in a group: less and range_less with a's number the smaller. */
-static bool pair_in_order(const litryn_native_edit_cell *a, const litryn_native_edit_cell *b)
-{
-    /* A broken formula's continuations and its own cell, at one start, are put in order by
-     * sorting (less): read the general way. */
-    if (a->target == b->target && a->start == b->start && (a->continuation || b->continuation))
-    {
-        return false;
-    }
-    const bool by_target =
-        a->target == b->target && a->start == b->start && (a->length == 0) != (b->length == 0)
-            ? a->length == 0
-            : a->target < b->target || (a->target == b->target && a->start <= b->start);
-    bool by_range = true;
-    if (a->navigation_group != b->navigation_group)
-    {
-        by_range = a->navigation_group < b->navigation_group;
-    }
-    else if (a->start != b->start)
-    {
-        by_range = a->start < b->start;
-    }
-    else if ((a->length == 0) != (b->length == 0))
-    {
-        by_range = a->length == 0;
-    }
-    else if (a->line != b->line)
-    {
-        by_range = a->line < b->line;
-    }
-    return by_target && by_range &&
-           (a->navigation_group != b->navigation_group ||
-            b->start + b->length >= a->start + a->length);
-}
-
-/* Consecutive cells of one target in the target order: what create_with requires of them. */
-static bool pair_in_target(const litryn_native_edit_cell *p, const litryn_native_edit_cell *c)
-{
-    const bool pk = p->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
-                    p->kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK ||
-                    p->kind == LITRYN_NATIVE_EDIT_HARDLINE;
-    const bool ck = c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
-                    c->kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK ||
-                    c->kind == LITRYN_NATIVE_EDIT_HARDLINE;
-    return pk && ck && c->start >= p->start + p->length &&
-           c->navigation_group == p->navigation_group;
-}
-
 /* Every segment's cells read into one array, for assembly the general way. */
 static litryn_result assemble_flat(litryn_allocator a, const litryn_native_edit_descriptors *d,
                                    const litryn_native_edit_segment *segments, size_t count,
@@ -2623,121 +2404,78 @@ static litryn_result assemble_flat(litryn_allocator a, const litryn_native_edit_
     return s;
 }
 
-/* A page interleaves its body with running text. Their segments may already be in both
- * orders internally, with the body's next segment continuing the last one's target.
- * Sort the segments by first target, keeping paint order on a tie. */
-static bool segment_before(const void *context, const void *x, const void *y)
+/* Check that the selected run directory covers precisely the runs touching this range. */
+static bool runs_cover(const litryn_native_edit_segment *s)
 {
-    const litryn_native_edit_segment *segments = context;
-    const size_t a = *(const size_t *)x;
-    const size_t b = *(const size_t *)y;
-    const size_t first = segments[a].target + segments[a].cells->target;
-    const size_t second = segments[b].target + segments[b].cells->target;
-    return first < second || (first == second && a < b);
+    const litryn_native_edit_chunk *ch = s->chunk;
+    const size_t first = s->extent.first_run;
+    const size_t n = s->extent.runs;
+    if (!s->extent.ordered || !n || first >= ch->target_runs || n > ch->target_runs - first)
+    {
+        return false;
+    }
+    const size_t offset = (size_t)(s->cells - chunk_cells(ch));
+    const size_t end = offset + s->count;
+    const target_run *runs = chunk_runs(ch) + first;
+    return runs[0].first <= offset && (n == 1 || runs[1].first > offset) &&
+           runs[n - 1].first < end && (first + n == ch->target_runs || runs[n].first >= end);
 }
 
-/* Check the new seams. Only disjoint targets AND groups can pass one another:
- * ties still use the original cell numbers, each target's first cell is still
- * its first in paint order, and ends are still increasing within each group. */
-/* Each target's first cell in segment g, where no earlier segment gave one: its run's first, or
- * the segment's first for the run holding it. */
-static void segment_targets(litryn_native_edit *v, const litryn_native_edit_segment *g)
+/* The target runs of an ordered segment are strictly increasing. Only a
+ * gap between targets can hold a target from a different segment. Split
+ * there, using the chunk's directory even for a slice of a target run. */
+static size_t slices_of(const litryn_native_edit_segment *s, size_t segment, litryn_edit_slice *out)
 {
-    const litryn_native_edit_chunk *ch = g->chunk;
-    const litryn_native_edit_extent e = g->extent;
-    if (e.ordered)
+    const litryn_native_edit_chunk *ch = s->chunk;
+    const target_run *runs = chunk_runs(ch) + s->extent.first_run;
+    const size_t n = s->extent.runs;
+    const size_t offset = (size_t)(s->cells - chunk_cells(ch));
+    size_t count = 0;
+    size_t first = 0;
+    for (size_t r = 1; r <= n; ++r)
     {
-        const target_run *runs = chunk_runs(ch);
-        const size_t offset = (size_t)(g->cells - chunk_cells(ch));
-        for (size_t r = e.first_run; r < e.first_run + e.runs && r < ch->target_runs; ++r)
+        if (r < n && runs[r].target - runs[r - 1].target == 1)
         {
-            const size_t t = g->target + runs[r].target;
-            if (v->targets[t] == SIZE_MAX)
-            {
-                v->targets[t] =
-                    g->first_cell + (runs[r].first > offset ? runs[r].first - offset : 0);
-            }
+            continue;
         }
-        return;
+        const size_t end = r < n ? runs[r].first - offset : s->count;
+        if (out)
+        {
+            out[count] = (litryn_edit_slice){.segment = segment, .first = first, .end = end};
+        }
+        ++count;
+        first = end;
     }
-    for (size_t i = 0; i < g->count; ++i)
-    {
-        const size_t t = g->target + g->cells[i].target;
-        if (v->targets[t] == SIZE_MAX)
-        {
-            v->targets[t] = g->first_cell + i;
-        }
-    }
-}
-
-static litryn_result segment_order(litryn_native_edit *v,
-                                   const litryn_native_edit_segment *segments, const size_t *order,
-                                   size_t count, bool *ordered)
-{
-    litryn_native_edit_cell last = {0};
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_native_edit_segment *s = &segments[order[i]];
-        const litryn_native_edit_cell first = litryn_native_edit_segment_cell(s, 0);
-        if (i && (!pair_in_order(&last, &first) ||
-                  (order[i - 1] > order[i] && (last.target == first.target ||
-                                               last.navigation_group == first.navigation_group)) ||
-                  (last.target == first.target && !pair_in_target(&last, &first))))
-        {
-            *ordered = false;
-            return LITRYN_OK;
-        }
-        last = litryn_native_edit_segment_cell(s, s->count - 1);
-    }
-    REQUIRE(v->data.count);
-    TRY(allocate(v, v->data.count, sizeof(ordinal), _Alignof(ordinal), (void **)&v->order));
-    size_t at = 0;
-    size_t assigned = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_native_edit_segment *s = &segments[order[i]];
-        const size_t first = s->target + s->cells[0].target;
-        const size_t end = s->target + s->cells[s->count - 1].target + 1;
-        /* Move each first position once. A target shared across a seam was
-         * assigned by the first segment holding it. */
-        for (size_t t = first > assigned ? first : assigned; t < end; ++t)
-        {
-            if (v->targets[t] != SIZE_MAX)
-            {
-                v->targets[t] = at + (v->targets[t] - s->first_cell);
-            }
-        }
-        assigned = end;
-        for (size_t k = 0; k < s->count; ++k)
-        {
-            v->order[at++] = (ordinal)(s->first_cell + k);
-        }
-    }
-    return LITRYN_OK;
+    return count;
 }
 
 static litryn_result arrange_segments(litryn_native_edit *v,
                                       const litryn_native_edit_segment *segments, size_t count,
                                       bool *ordered)
 {
-    size_t *order = NULL;
-    if (count > SIZE_MAX / sizeof(*order))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_allocate(v->allocator, count * sizeof(*order), _Alignof(size_t), (void **)&order));
+    size_t n = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        order[i] = i;
+        const litryn_native_edit_segment *s = &segments[i];
+        if (!runs_cover(s))
+        {
+            *ordered = false;
+            return LITRYN_OK;
+        }
+        n += slices_of(s, i, NULL);
     }
-    litryn_result r = run_sort(v->allocator, order, count, sizeof(*order), _Alignof(size_t),
-                               segment_before, segments);
-    if (r == LITRYN_OK)
+    if (!n)
     {
-        r = segment_order(v, segments, order, count, ordered);
+        return LITRYN_OK;
     }
-    litryn_deallocate(v->allocator, order, count * sizeof(*order), _Alignof(size_t));
-    return r;
+    TRY(allocate(v, n, sizeof(*v->slices), _Alignof(litryn_edit_slice), (void **)&v->slices));
+    v->slice_count = n;
+    size_t at = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        at += slices_of(&segments[i], i, v->slices + at);
+    }
+    return litryn_edit_slice_order(v->allocator, segments, v->slices, n, ordered);
 }
 
 litryn_result
@@ -2929,13 +2667,13 @@ litryn_native_edit_assemble_pages(litryn_allocator a, const litryn_native_edit_d
                                : at ? &last
                                     : NULL,
                                &k);
-                if (s == LITRYN_OK && i && !pair_in_order(&fresh[i - 1], &fresh[i]))
+                if (s == LITRYN_OK && i && !litryn_edit_pair_in_order(&fresh[i - 1], &fresh[i]))
                 {
                     ordered = false;
                 }
                 /* In order, consecutive cells are consecutive in the target order. */
                 if (s == LITRYN_OK && ordered && i && fresh[i].target == fresh[i - 1].target &&
-                    !pair_in_target(&fresh[i - 1], &fresh[i]))
+                    !litryn_edit_pair_in_target(&fresh[i - 1], &fresh[i]))
                 {
                     s = LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -2944,11 +2682,12 @@ litryn_native_edit_assemble_pages(litryn_allocator a, const litryn_native_edit_d
         if (s == LITRYN_OK && at)
         {
             /* Across the seam, both orders and a target's consecutive cells. */
-            if (!pair_in_order(&last, &first))
+            if (!litryn_edit_pair_in_order(&last, &first))
             {
                 interleaved = true;
             }
-            else if (ordered && first.target == last.target && !pair_in_target(&last, &first))
+            else if (ordered && first.target == last.target &&
+                     !litryn_edit_pair_in_target(&last, &first))
             {
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -2960,20 +2699,6 @@ litryn_native_edit_assemble_pages(litryn_allocator a, const litryn_native_edit_d
     if (s == LITRYN_OK && ordered && at != d->count)
     {
         s = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* In order, a target's first cell is found in the segments (target_first); in one
-     * permutation of them, kept in a table. */
-    if (s == LITRYN_OK && ordered && interleaved)
-    {
-        s = allocate(v, d->targets + 1, sizeof(size_t), _Alignof(size_t), (void **)&v->targets);
-        for (size_t t = 0; s == LITRYN_OK && t <= d->targets; ++t)
-        {
-            v->targets[t] = SIZE_MAX;
-        }
-        for (size_t g = 0; s == LITRYN_OK && g < segment_count; ++g)
-        {
-            segment_targets(v, &segments[g]);
-        }
     }
     if (s == LITRYN_OK && ordered && interleaved)
     {
@@ -3000,18 +2725,6 @@ litryn_native_edit_assemble_pages(litryn_allocator a, const litryn_native_edit_d
     v->data.blanks = k.blanks;
     v->data.gaps = k.gaps;
     v->data.box_walks += k.box_walks;
-    /* A target with no cell starts where the next target with one does. */
-    if (v->targets)
-    {
-        v->targets[d->targets] = d->count;
-        for (size_t t = d->targets; t-- > 0;)
-        {
-            if (v->targets[t] == SIZE_MAX)
-            {
-                v->targets[t] = v->targets[t + 1];
-            }
-        }
-    }
     s = install(v, NULL, NULL, d->count, segments, segment_count);
     if (s != LITRYN_OK)
     {
@@ -3079,7 +2792,9 @@ void litryn_native_edit_page_cells(const litryn_native_edit *v, size_t page, siz
                                    size_t *count, size_t *visited)
 {
     const size_t n = v ? v->data.segment_count : 0;
-    size_t lo = 0, hi = n, read = 0;
+    size_t lo = 0;
+    size_t hi = n;
+    size_t read = 0;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;

@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "edit_fixture.h"
 #include "hyphenation.h"
 #include "hyphenation_records.h"
 #include "litryn/lexer.h"
@@ -895,6 +896,8 @@ static bool kept_discovery(void)
          "\n\nthird paragraph words\n\nfourth zz\\format(language: \"zz\"){none}"),
         "international\n\nthird paragraph words\n\nfourth zz\\format(language: \"zz\"){none}",
     };
+    static const litryn_edit_range changes[] = {{2, 3, 1}, {0, 1, 1}, {1, 1, 1}, {1, 2, 0}};
+    CHECK(sizeof(changes) / sizeof(*changes) == sizeof(edits) / sizeof(*edits));
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
     {
         /* Per-paragraph keys with and without a changed key, then a common
@@ -911,6 +914,7 @@ static bool kept_discovery(void)
                                             .shape = shape,
                                             .shape_user = &b,
                                             .retain = true};
+            q.source.stamp = 1;
             litryn_typesetting_report kept;
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
                   kept.result);
@@ -928,6 +932,8 @@ static bool kept_discovery(void)
                       LITRYN_OK &&
                   first.result);
             q.itemization = after.input.result;
+            q.source = (litryn_edit_source){
+                .stamp = 2, .from = 1, .ranges = &changes[e], .count = 1, .change = fixture_change};
             q.previous = kept.result;
             litryn_typesetting_report patched;
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&

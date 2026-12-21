@@ -1,8 +1,39 @@
 #include "typesetting_shape.h"
 
-static bool digit(litryn_u32 value)
+#include "typesetting_joining.h"
+
+enum
 {
-    return value >= '0' && value <= '9';
+    TRANSPARENT = 6
+};
+
+/* A provider may observe joining classes in context. The first
+ * nontransparent neighbour ends the search on that side. */
+static unsigned joining(litryn_u32 value)
+{
+    if (value < joining_ranges[0].first)
+    {
+        return 0;
+    }
+    size_t lo = 0;
+    size_t hi = sizeof(joining_ranges) / sizeof(*joining_ranges);
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (value > joining_ranges[mid].last)
+        {
+            lo = mid + 1;
+        }
+        else if (value < joining_ranges[mid].first)
+        {
+            hi = mid;
+        }
+        else
+        {
+            return joining_ranges[mid].kind;
+        }
+    }
+    return 0;
 }
 
 static litryn_typesetting_scalar scalar(litryn_typesetting_reader *r, size_t i)
@@ -10,10 +41,33 @@ static litryn_typesetting_scalar scalar(litryn_typesetting_reader *r, size_t i)
     return litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(r, i), i);
 }
 
-/* Context outside a run affects shaping only through joining. A nonempty
- * sequence of ASCII digits always presents a non-joining neighbour on either
- * side. Keep the two unchanged ends, including when a number gains a digit.
- * Read the previous result's scalars, never the previous itemization. */
+/* Compare outward in lockstep. A provider with bounded context may see
+ * fewer characters, so transparent characters count even when skipped. */
+static bool same_neighbour(litryn_typesetting_reader *reader, size_t i, size_t old_limit,
+                           const litryn_typesetting_scalar *scalars, size_t j, size_t limit,
+                           bool reverse)
+{
+    while (i != old_limit && j != limit)
+    {
+        const litryn_typesetting_scalar x = scalar(reader, reverse ? --i : i++);
+        const litryn_typesetting_scalar y = scalars[reverse ? --j : j++];
+        const unsigned a = joining(x.value);
+        if (x.kind == LITRYN_TEXT_ITEM_OBJECT || y.kind == LITRYN_TEXT_ITEM_OBJECT ||
+            a != joining(y.value))
+        {
+            return false;
+        }
+        if (a != TRANSPARENT)
+        {
+            return true;
+        }
+    }
+    return i == old_limit && j == limit;
+}
+
+/* Find unchanged text at each end of the paragraph. When the neighbour
+ * changed, exclude text up through the nearest stopping character too.
+ * The old result owns the scalars even after its itemization is gone. */
 litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *view, size_t previous,
                                              const litryn_typesetting_paragraph *now,
                                              const litryn_typesetting_scalar *scalars)
@@ -24,7 +78,7 @@ litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *view
     }
     const litryn_typesetting_paragraph was_shaped = litryn_typesetting_paragraph_at(view, previous);
     const litryn_typesetting_paragraph *was = &was_shaped;
-    if (was->run_count < 2 || was->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
+    if (!was->run_count || was->has_cap || was->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE)
     {
         return (litryn_shape_context){0};
     }
@@ -41,53 +95,57 @@ litryn_shape_context litryn_shape_context_of(const litryn_typesetting_view *view
     {
         const litryn_typesetting_scalar x = scalar(&reader, i);
         const litryn_typesetting_scalar y = scalars[j];
-        if (x.kind != y.kind || x.kind == LITRYN_TEXT_ITEM_OBJECT)
+        if (x.kind != y.kind || x.value != y.value || x.kind == LITRYN_TEXT_ITEM_OBJECT)
         {
-            return (litryn_shape_context){0};
+            break;
         }
-        if (digit(x.value) && digit(y.value))
+        ++i;
+        ++j;
+    }
+    c.changed = j == new_end ? c.start + c.length : scalars[j].logical_start;
+    if (j != now->first_scalar && !same_neighbour(&reader, i, old_end, scalars, j, new_end, false))
+    {
+        /* Only the common text at a mismatched edge needs class
+         * lookups. Keep the stopping character in the reshaped part. */
+        for (size_t k = j; k > now->first_scalar;)
         {
-            const size_t first = j;
-            bool differs = false;
-            while (i < old_end && digit(scalar(&reader, i).value))
+            const litryn_typesetting_scalar *edge = &scalars[--k];
+            c.changed = edge->logical_start;
+            if (joining(edge->value) != TRANSPARENT)
             {
-                if (j < new_end && digit(scalars[j].value))
-                {
-                    differs |= scalar(&reader, i).value != scalars[j].value;
-                    ++j;
-                }
-                else
-                {
-                    differs = true;
-                }
-                ++i;
+                break;
             }
-            while (j < new_end && digit(scalars[j].value))
-            {
-                differs = true;
-                ++j;
-            }
-            if (differs)
-            {
-                if (!c.view)
-                {
-                    c.view = view;
-                    c.changed = scalars[first].logical_start;
-                }
-                c.end = scalars[j - 1].logical_start + 1;
-            }
-        }
-        else
-        {
-            if (x.value != y.value)
-            {
-                return (litryn_shape_context){0};
-            }
-            ++i;
-            ++j;
         }
     }
-    return i == old_end && j == new_end ? c : (litryn_shape_context){0};
+    size_t a = old_end;
+    size_t z = new_end;
+    while (a > i && z > j)
+    {
+        const litryn_typesetting_scalar x = scalar(&reader, a - 1);
+        const litryn_typesetting_scalar y = scalars[z - 1];
+        if (x.kind != y.kind || x.value != y.value || x.kind == LITRYN_TEXT_ITEM_OBJECT)
+        {
+            break;
+        }
+        --a;
+        --z;
+    }
+    c.end = z == new_end ? c.start + c.length : scalars[z].logical_start;
+    if (z != new_end &&
+        !same_neighbour(&reader, a, was->first_scalar, scalars, z, now->first_scalar, true))
+    {
+        for (size_t k = z; k < new_end; ++k)
+        {
+            const litryn_typesetting_scalar *edge = &scalars[k];
+            c.end = edge->logical_start + edge->logical_length;
+            if (joining(edge->value) != TRANSPARENT)
+            {
+                break;
+            }
+        }
+    }
+    c.view = view;
+    return c;
 }
 
 /* Match by relative byte range in order. The caller also checks the key
@@ -102,7 +160,8 @@ litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
     }
     /* Require the full paragraph as context on both sides. A hard
      * break or a transformed request needs its own context proof. */
-    if (q->context_start != c->start || q->context_length != c->length)
+    if (q->context_start != c->start || q->context_length != c->length || q->pre_context_count ||
+        q->post_context_count)
     {
         return (litryn_typesetting_run_view){0};
     }
@@ -125,7 +184,11 @@ litryn_typesetting_run_view litryn_shape_context_run(litryn_shape_context *c,
             r->record->context_length == c->was.logical_length &&
             q->face.value == r->record->face.value && q->level == r->record->level &&
             q->direction == r->record->direction && !r->record->drop_cap && !r->record->object &&
-            !r->record->joins_next)
+            !r->record->joins_next &&
+            (c->next == c->was.first_run + 1 ||
+             !litryn_typesetting_run_at(c->view, c->next - 2).record->joins_next) &&
+            q->beginning == (at == 0) &&
+            q->ending == (at + q->logical_length == c->was.logical_length))
         {
             return *r;
         }

@@ -1688,6 +1688,30 @@ bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_ev
                                     .made_count = v->made.length,
                                     .runs = v->taken_runs.data,
                                     .run_count = v->taken_runs.length,
-                                    .moved = v->taken_moved};
+                                    .moved = v->taken_moved,
+                                    .before = last->chunks,
+                                    .after = v->chunks};
     return true;
+}
+
+size_t litryn_evaluated_previous_paragraph(const void *taken, size_t now)
+{
+    const litryn_evaluated_taken *t = taken;
+    litryn_driver_chunk chunk;
+    if (litryn_driver_sequence_chunk(t->after, now, &chunk) != LITRYN_OK || !chunk.identity)
+    {
+        return SIZE_MAX;
+    }
+    const size_t first = litryn_driver_sequence_named(t->after, chunk.identity);
+    const size_t prior = litryn_driver_sequence_named(t->before, chunk.identity);
+    if (first > now || prior == SIZE_MAX || now - first > SIZE_MAX - prior)
+    {
+        return SIZE_MAX;
+    }
+    const size_t at = prior + (now - first);
+    litryn_driver_chunk old;
+    return litryn_driver_sequence_chunk(t->before, at, &old) == LITRYN_OK &&
+                   old.identity == chunk.identity
+               ? at
+               : SIZE_MAX;
 }

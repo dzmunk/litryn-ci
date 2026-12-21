@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "edit_fixture.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "realization_checks.h"
@@ -6,7 +7,6 @@
 #include "text_itemize.h"
 #include "typesetting.h"
 #include "typesetting_marks.h"
-#include "typesetting_pairs.h"
 #include "utf8.h"
 #ifdef LITRYN_TEST_LUAJIT
 #include "document_examples.h"
@@ -1177,119 +1177,48 @@ static bool lua_realized_shaping(void)
 }
 #endif
 
-static bool shape_retained(setup *s, backend *b, litryn_allocator a,
-                           litryn_typesetting_result *previous, litryn_typesetting_report *out)
+/* Fixture splices, stated by the edit that created the new input.
+ * The full independent shape below checks the retained gaps too. */
+static bool shape_edit(setup *s, backend *b, litryn_allocator a,
+                       litryn_typesetting_result *previous, litryn_typesetting_report *out,
+                       litryn_edit_source source)
 {
     litryn_typesetting_request q = shaping(s->input.result, b);
     q.retain = true;
     q.previous = previous;
+    q.source = source;
     CHECK(litryn_typesetting_shape(a, &q, out) == LITRYN_OK &&
           out->outcome == LITRYN_TYPESETTING_SHAPED && out->result);
     return true;
 }
 
-/* Binary words name two repeated paragraphs. The full edit table gives the
- * longest possible ordered match, independently of the bounded search. */
-typedef struct pair_case
+static litryn_edit_source forward(const litryn_edit_range *changes, size_t count, litryn_u64 from)
 {
-    unsigned before, after;
-    size_t old_min, now_min, kept, compared, order;
-    bool collide;
-} pair_case;
-
-static litryn_result pair_compare(void *user, size_t old, size_t now,
-                                  litryn_typesetting_comparison *out)
-{
-    pair_case *p = user;
-    ++p->compared;
-    const unsigned a = (p->before >> old) & 1u;
-    const unsigned b = (p->after >> now) & 1u;
-    out->before = p->collide ? 0 : a;
-    out->after = p->collide ? 0 : b;
-    out->proof = (unsigned char)(a == b ? 1u + a : 0u);
-    return LITRYN_OK;
+    return (litryn_edit_source){from + 1, from, changes, count, fixture_change, NULL, NULL};
 }
 
-static litryn_result pair_keep(void *user, size_t old, size_t now, unsigned char proof)
+static litryn_edit_source backward(const litryn_edit_range *changes, size_t count,
+                                   litryn_edit_range *inverse)
 {
-    pair_case *p = user;
-    if (old < p->old_min || now < p->now_min || proof != 1u + ((p->before >> old) & 1u) ||
-        proof != 1u + ((p->after >> now) & 1u))
+    size_t moved = 0;
+    for (size_t i = 0; i < count; ++i)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        const size_t start = changes[i].start + moved;
+        inverse[i] = (litryn_edit_range){start, start + changes[i].length,
+                                         changes[i].end - changes[i].start};
+        moved += changes[i].length - inverse[i].length;
     }
-    p->order = p->order * 64 + 8 * old + now;
-    p->old_min = old + 1;
-    p->now_min = now + 1;
-    ++p->kept;
-    return LITRYN_OK;
+    return forward(inverse, count, 2);
 }
 
-static bool pair_words(size_t n, size_t m, unsigned before, unsigned after)
+static bool shape_retained(setup *s, backend *b, litryn_allocator a,
+                           litryn_typesetting_result *previous, litryn_typesetting_report *out)
 {
-    if ((before & 1u) == (after & 1u) || (before >> (n - 1)) == (after >> (m - 1)))
-    {
-        return true; /* The caller peels common ends first. */
-    }
-    size_t longest[7][7] = {0};
-    for (size_t i = 0; i < n; ++i)
-    {
-        for (size_t j = 0; j < m; ++j)
-        {
-            const size_t a = longest[i + 1][j];
-            const size_t b = longest[i][j + 1];
-            longest[i + 1][j + 1] =
-                ((before >> i) & 1u) == ((after >> j) & 1u) ? longest[i][j] + 1 : (a > b ? a : b);
-        }
-    }
-    pair_case c = {.before = before, .after = after};
-    const litryn_typesetting_pairs p = {
-        .user = &c, .before = n, .after = m, .compare = pair_compare, .keep = pair_keep};
-    CHECK(litryn_typesetting_pair_runs(&p, litryn_allocator_system()) == LITRYN_OK);
-    CHECK(c.old_min <= n && c.now_min <= m && c.kept <= longest[n][m] && c.compared <= 5 * (n + m));
-    /* Colliding keys may cause more comparisons. Every selected pair must still be exact. */
-    const size_t order = c.order;
-    const size_t count = c.kept;
-    c = (pair_case){.before = before, .after = after, .collide = true};
-    CHECK(litryn_typesetting_pair_runs(&p, litryn_allocator_system()) == LITRYN_OK);
-    CHECK(c.order == order && c.kept == count && c.compared <= 5 * (n + m));
-    /* Short scripts fit in the linear budget. Even a dense edit keeps at least
-     * the best alignment switching once from the first end to the last. */
-    CHECK(n + m - 2 * longest[n][m] > 2 || c.kept == longest[n][m]);
-    const size_t shorter = n < m ? n : m;
-    for (size_t split = 0; split <= shorter; ++split)
-    {
-        size_t kept = 0;
-        for (size_t k = 0; k < shorter; ++k)
-        {
-            const size_t i = k < split ? k : n - shorter + k;
-            const size_t j = k < split ? k : m - shorter + k;
-            kept += ((before >> i) & 1u) == ((after >> j) & 1u);
-        }
-        CHECK(c.kept >= kept);
-    }
-    return true;
+    return shape_edit(s, b, a, previous, out, (litryn_edit_source){0});
 }
 
-static bool paragraph_pairs(void)
-{
-    for (size_t n = 1; n <= 6; ++n)
-    {
-        for (size_t m = 1; m <= 6; ++m)
-        {
-            for (unsigned x = 0; x < (1u << n); ++x)
-            {
-                for (unsigned y = 0; y < (1u << m); ++y)
-                {
-                    CHECK(pair_words(n, m, x, y));
-                }
-            }
-        }
-    }
-    return true;
-}
-
-static bool failed_patch(const char *base, const char *text, size_t kept_count)
+static bool failed_patch(const char *base, const char *text, size_t kept_count,
+                         const litryn_edit_range *changes, size_t count)
 {
     /* Failure injection on the patch: the error leaves `previous` unchanged and still usable. */
     setup before;
@@ -1300,14 +1229,16 @@ static bool failed_patch(const char *base, const char *text, size_t kept_count)
     const litryn_allocator a = test_allocator_make(&state);
     litryn_typesetting_report kept;
     litryn_typesetting_report reference;
-    CHECK(shape_retained(&before, &b, a, NULL, &kept));
+    CHECK(shape_edit(&before, &b, a, NULL, &kept, (litryn_edit_source){.stamp = 1}));
     CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &reference));
     const size_t start = state.attempts;
     litryn_typesetting_report patched;
-    CHECK(shape_retained(&after, &b, a, kept.result, &patched));
+    CHECK(shape_edit(&after, &b, a, kept.result, &patched, forward(changes, count, 1)));
     CHECK(state.attempts > start && patched.work.kept_paragraphs == kept_count);
     /* Back to the base text for the next round. */
-    CHECK(shape_retained(&before, &b, a, patched.result, &kept));
+    litryn_edit_range inverse[3];
+    CHECK(count <= 3 &&
+          shape_edit(&before, &b, a, patched.result, &kept, backward(changes, count, inverse)));
     CHECK(litryn_typesetting_equal(kept.result, reference.result));
     const size_t live = state.live_count;
     /* Each allocation in turn, until none is left to fail. */
@@ -1318,6 +1249,7 @@ static bool failed_patch(const char *base, const char *text, size_t kept_count)
         litryn_typesetting_request q = shaping(after.input.result, &b);
         q.retain = true;
         q.previous = kept.result;
+        q.source = forward(changes, count, 3);
         litryn_typesetting_report r;
         const litryn_result status = litryn_typesetting_shape(a, &q, &r);
         state.fail_on_attempt = 0;
@@ -1344,8 +1276,8 @@ static bool failed_patch(const char *base, const char *text, size_t kept_count)
     return true;
 }
 
-/* Replacing digits in their own run leaves its neighbours' shaping inputs
- * alone. A changed letter, a different key or text within a run does not. */
+/* Reuse follows equal glyph inputs and joining context. This backend
+ * does not certify cuts inside a run. */
 static bool run_context(const char *base, const char *edited, size_t reused)
 {
     setup before;
@@ -1445,45 +1377,76 @@ static bool retained_patch(void)
     {
         const char *text;
         size_t kept, runs;
+        litryn_edit_range changes[3];
     } edits[] = {
-        {base, 6, 0},
+        {base, 6, 0, {{0, 0, 0}}},
         {"one alpha\n\ntwo b\\format{e}ta\n\nthree gaXmma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zeta",
-         5, 1},
+         5,
+         1,
+         {{2, 3, 1}}},
         {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zeta",
-         5, 1},
+         5,
+         1,
+         {{0, 1, 1}}},
         {"one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zetaX",
-         5, 1},
+         5,
+         1,
+         {{5, 6, 1}}},
         {"one alpha\n\ntwo b\\format{e}ta\n\nnew\n\nthree gamma\n\nfour אב delta\n\nfive "
          "epsilon\n\n"
          "six zeta",
-         6, 1},
-        {"one alpha\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5, 1},
-        {"one alpha\n\ntwo beta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta", 5, 1},
+         6,
+         1,
+         {{2, 2, 1}}},
+        {"one alpha\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zeta",
+         5,
+         1,
+         {{2, 3, 0}}},
+        {"one alpha\n\ntwo beta\n\nthree gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta",
+         5,
+         1,
+         {{1, 2, 1}}},
         {"one alpha\n\ntwo b\\format{e}ta three gamma\n\nfour אב delta\n\nfive epsilon\n\nsix zeta",
-         4, 1},
-        {"x", 0, 0},
-        {"one alpha\n\nfive epsilon\n\nsix zeta", 3, 1},
+         4,
+         1,
+         {{1, 3, 1}}},
+        {"x", 0, 0, {{0, 6, 1}}},
+        {"one alpha\n\nfive epsilon\n\nsix zeta", 3, 1, {{1, 4, 0}}},
         /* Paragraphs changed apart: those between them are kept too. */
         {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב deltaX\n\nfive epsilon\n\nsix "
          "zeta",
-         4, 2},
+         4,
+         2,
+         {{0, 1, 1}, {3, 4, 1}}},
         {"oneX alpha\n\ntwo b\\format{e}ta\n\nthree gammaX\n\nfour אב delta\n\nfive epsilon\n\nsix "
          "zetaX",
-         3, 3},
+         3,
+         3,
+         {{0, 1, 1}, {2, 3, 1}, {5, 6, 1}}},
         {"one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nfive "
          "epsilonX\n\nsix zeta",
-         5, 2},
-        {"one alphaX\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zetaX", 3, 3},
+         5,
+         2,
+         {{1, 1, 1}, {4, 5, 1}}},
+        {"one alphaX\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zetaX",
+         3,
+         3,
+         {{0, 1, 1}, {2, 3, 0}, {5, 6, 1}}},
         /* Insert before the second paragraph and remove the fifth. The count is unchanged,
          * but three retained paragraphs between the edits move by one in both directions. */
-        {"one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nsix zeta", 5,
-         2},
-        {insertions, 6, 2},
+        {"one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nsix zeta",
+         5,
+         2,
+         {{1, 1, 1}, {4, 5, 0}}},
+        {insertions, 6, 2, {{1, 1, 1}, {4, 4, 1}}},
         /* A larger gap on each side of the same retained run. */
-        {"one alpha\n\nnew\n\nmore\n\nthree gamma\n\nfour אב delta\n\nsix zeta", 4, 2},
+        {"one alpha\n\nnew\n\nmore\n\nthree gamma\n\nfour אב delta\n\nsix zeta",
+         4,
+         2,
+         {{1, 2, 2}, {4, 5, 0}}},
     };
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
@@ -1497,9 +1460,11 @@ static bool retained_patch(void)
             litryn_typesetting_report kept;
             litryn_typesetting_report patched;
             litryn_typesetting_report cold;
-            CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &kept));
+            CHECK(shape_edit(&before, &b, litryn_allocator_system(), NULL, &kept,
+                             (litryn_edit_source){.stamp = 1}));
             CHECK(kept.work.kept_paragraphs == 0 && styled_index(kept.result));
-            CHECK(shape_retained(&after, &b, litryn_allocator_system(), kept.result, &patched));
+            CHECK(shape_edit(&after, &b, litryn_allocator_system(), kept.result, &patched,
+                             forward(edits[e].changes, edits[e].runs, 1)));
             CHECK(
                 execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
             CHECK(styled_index(patched.result));
@@ -1511,7 +1476,9 @@ static bool retained_patch(void)
             /* And back again: the patched result is itself retained. */
             litryn_typesetting_report back;
             litryn_typesetting_report original;
-            CHECK(shape_retained(&before, &b, litryn_allocator_system(), patched.result, &back));
+            litryn_edit_range inverse[3];
+            CHECK(shape_edit(&before, &b, litryn_allocator_system(), patched.result, &back,
+                             backward(edits[e].changes, edits[e].runs, inverse)));
             CHECK(execute(&before, &b, LITRYN_TYPESETTING_AUTO, &original,
                           &(litryn_typesetting_view){0}));
             CHECK(styled_index(back.result));
@@ -1526,15 +1493,24 @@ static bool retained_patch(void)
     CHECK(run_context("fi\\strong{9}xy", "fi\\strong{10}xy", 2));
     CHECK(run_context("fi\\strong{10}xy", "fi\\strong{1}xy", 2));
     CHECK(run_context("אב\\strong{19}גד", "אב\\strong{20}גד", 2));
-    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{2}xz", 0));
-    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{12}x", 0));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{2}xz", 1));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{12}x", 1));
     CHECK(run_context("fi\\strong{1}xy", "fi\\strong{2}xy", 2));
-    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{x}xy", 0));
+    CHECK(run_context("fi\\strong{1}xy", "fi\\strong{x}xy", 2));
     CHECK(run_context("fi\\strong{1}xy", "\\emph{fi}\\strong{2}xy", 1));
+    CHECK(run_context("fi\\strong{alpha}xy", "fi\\strong{other words}xy", 2));
+    CHECK(run_context("fi\\strong{café}xy", "fi\\strong{the}xy", 2));
+    CHECK(run_context("fi\\strong{first}xy", "fi\\strong{word}xz", 1));
     CHECK(run_context("fi1xy", "fi2xy", 0));
-    CHECK(failed_patch("fi\\strong{1}xy", "fi\\strong{2}xy", 0));
-    CHECK(failed_patch(base, edits[1].text, 5));
-    CHECK(failed_patch(base, insertions, 6));
+    /* Dual-joining on both sides, then right-joining, then a
+     * transparent mark between the new letter and the final run. */
+    CHECK(run_context("بت\\strong{ب}بت", "بت\\strong{ت}بت", 2));
+    CHECK(run_context("بت\\strong{ب}بت", "بت\\strong{د}بت", 0));
+    CHECK(run_context("بت\\strong{ب\u064e}بت", "بت\\strong{د\u064e}بت", 0));
+    CHECK(run_context("بت\\strong{ب\u064e}بت", "بت\\strong{ت\u064e}بت", 2));
+    CHECK(failed_patch("fi\\strong{1}xy", "fi\\strong{2}xy", 0, NULL, 0));
+    CHECK(failed_patch(base, edits[1].text, 5, edits[1].changes, 1));
+    CHECK(failed_patch(base, insertions, 6, edits[15].changes, 2));
     puts("PASS: a retained shaping result patched for changed, inserted and removed paragraphs "
          "equals cold shaping; a failed patch leaves it unchanged");
     return true;
@@ -1836,12 +1812,6 @@ static bool chunks_held(const litryn_text_itemization_view *view, size_t count)
     return true;
 }
 
-static litryn_edit_range input_change(const void *ranges, size_t i)
-{
-    const litryn_edit_range *changes = ranges;
-    return changes[i];
-}
-
 /* Against the typography store its retained result was signed against, a shaping signs no
  * paragraph whose chunk, place and contexts are the same, and signs again, and keeps by its
  * records, one of the same text in another chunk, whose mark then replaces the last one; the
@@ -1896,8 +1866,8 @@ static bool same_store(void)
         CHECK(chunks_held(round % 2 ? &s.text : &other_text, 2) &&
               chunks_held(round % 2 ? &other_text : &s.text, 1));
     }
-    /* Stamp the last set of chunks. Only its direct successor can skip
-     * the two ends. An intervening pass or a rebind loses that proof. */
+    /* Stamp the last set of chunks. Both a direct successor and two passes
+     * from the same capture can skip the middle. Rebinding loses the proof. */
     const litryn_edit_range changes[] = {{0, 1, 1}, {4, 5, 1}};
     const litryn_edit_range invalid[] = {{0, 1, 1}, {4, 6, 2}};
     for (unsigned round = 0; round < 5; ++round)
@@ -1905,8 +1875,10 @@ static bool same_store(void)
         litryn_typesetting_request q = shaping(s.input.result, &b);
         q.retain = true;
         q.previous = result;
-        q.source = (litryn_typesetting_source){round + 1, round == 2 ? 1 : round,
-                                               round == 4 ? invalid : changes, 2, input_change};
+        q.source =
+            (litryn_edit_source){round + 1, round == 2 ? 1 : round, round == 4 ? invalid : changes,
+                                 2,         fixture_change,         NULL,
+                                 NULL};
         if (round == 3)
         {
             litryn_typesetting_rebind(result, s.input.result);
@@ -1914,7 +1886,7 @@ static bool same_store(void)
         litryn_typesetting_report next;
         CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &next) == LITRYN_OK &&
               next.outcome == LITRYN_TYPESETTING_SHAPED && next.result == result);
-        CHECK(next.work.counted.compared == (round == 1 ? 2 : paragraphs));
+        CHECK(next.work.counted.compared == (round == 1 || round == 2 ? 2 : paragraphs));
         CHECK(litryn_typesetting_equal(result, cold.result));
     }
     litryn_typesetting_destroy(result);
@@ -1967,7 +1939,7 @@ static bool same_store(void)
             q.source.stamp = path + 1;
             if (path == 1)
             {
-                q.source = (litryn_typesetting_source){2, 1, changes, 2, input_change};
+                q.source = (litryn_edit_source){2, 1, changes, 2, fixture_change, NULL, NULL};
             }
             litryn_typesetting_report r;
             const litryn_result status = litryn_typesetting_shape(a, &q, &r);
@@ -2010,10 +1982,8 @@ static bool mark_batch(litryn_shape_marks *batch, litryn_allocator allocator, si
     for (size_t i = 0; i < count; ++i)
     {
         const size_t id = base + i;
-        const litryn_shape_mark m = {.sample = (litryn_u32)id,
-                                     .start = 2 * i,
-                                     .end = 2 * i + 2,
-                                     .form = id % 2 ? 2 * i + 1 : SIZE_MAX};
+        const litryn_shape_mark m = {
+            .epoch = id, .start = 2 * i, .end = 2 * i + 2, .form = id % 2 ? 2 * i + 1 : SIZE_MAX};
         const unsigned char bytes[2] = {(unsigned char)id, (unsigned char)(id >> 8)};
         CHECK(litryn_vector_append(&batch->slots, &m, 1) == LITRYN_OK);
         CHECK(litryn_vector_append(&batch->signatures, bytes, 2) == LITRYN_OK);
@@ -2029,7 +1999,7 @@ static bool check_order(const litryn_shape_marks *m, const size_t *want, size_t 
     for (size_t i = 0; i < n; ++i)
     {
         const litryn_shape_mark *at = litryn_shape_mark_at(m, i);
-        CHECK(at->sample == want[i] && at->end == at->start + 2 && at->end <= m->signatures.length);
+        CHECK(at->epoch == want[i] && at->end == at->start + 2 && at->end <= m->signatures.length);
         CHECK(at->form == (want[i] % 2 ? at->start + 1 : SIZE_MAX));
         CHECK(bytes[at->start] == (unsigned char)want[i] &&
               bytes[at->start + 1] == (unsigned char)(want[i] >> 8));
@@ -2117,8 +2087,8 @@ int main(void)
 #endif
     if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
         !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
-        !groups_and_growth() || !document_defaults() || !paragraph_pairs() || !retained_patch() ||
-        !retained_pieces() || !signature_order() || !kept_chunks() || !same_store())
+        !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces() ||
+        !signature_order() || !kept_chunks() || !same_store())
         return 1;
     puts("PASS: generic Unicode/fallback/shaping service");
     return 0;

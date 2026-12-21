@@ -72,9 +72,9 @@ typedef struct litryn_driver_records
     void *user;
     void (*hold)(void *user, const void *record);
     void (*drop)(void *user, const void *record);
-    /* Optional immutable content key for finding candidates. Equal keys alone cannot prove
-     * equality. False leaves a record out of the index. */
-    bool (*key)(void *user, const void *record, litryn_u64 *key);
+    /* Optional immutable candidate keys. Enumerate from zero to the first false.
+     * Equal keys alone cannot prove equality. */
+    bool (*key)(void *user, const void *record, size_t i, litryn_u64 *key);
 } litryn_driver_records;
 
 typedef struct litryn_driver_sequence litryn_driver_sequence;
@@ -157,10 +157,12 @@ size_t litryn_driver_sequence_find(const litryn_driver_sequence *s, size_t space
 /* The first chunk made from node `identity` (its own or a further one), found in the sequence's
  * index in time logarithmic in its chunks; SIZE_MAX for none. */
 size_t litryn_driver_sequence_named(const litryn_driver_sequence *s, litryn_u64 identity);
-/* Visit the records indexed under key, in sequence order, until accept returns true. The
+/* Visit records indexed under key until accept returns true. Try preferred first if it is
+ * among them (SIZE_MAX for none), then the others in sequence order, each once. The
  * caller checks the full inputs, including any placement it needs. No allocation or scan of
  * unrelated chunks. Returns the accepted index or SIZE_MAX. */
 size_t litryn_driver_sequence_lookup(const litryn_driver_sequence *s, litryn_u64 key,
+                                     size_t preferred,
                                      bool (*accept)(void *user, size_t i, const void *record),
                                      void *user);
 /* The chunks reading a name in [low, high), ascending, each once, appended to `chunks` (a vector

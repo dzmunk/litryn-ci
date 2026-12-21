@@ -1396,7 +1396,6 @@ def module_check() -> None:
         raise SystemExit("typesetting interfaces acquired backend/upward dependencies")
     allowed = {
         typesetting,
-        ROOT / "src/typesetting_pairs.h",
         ROOT / "src/typesetting_marks.h",
         ROOT / "src/typesetting_shape.h",
         ROOT / "src/utf8.h",
@@ -1409,13 +1408,6 @@ def module_check() -> None:
         itemize_header,
     } or dependencies(ROOT / "src/typesetting_marks.c") != {marks}:
         raise SystemExit("signature ranges acquired unrelated authority")
-    if dependencies(ROOT / "src/typesetting_pairs.h") != {
-        ROOT / "include/litryn/allocator.h"
-    } or dependencies(ROOT / "src/typesetting_pairs.c") != {
-        ROOT / "src/typesetting_pairs.h",
-        ROOT / "include/litryn/vector.h",
-    }:
-        raise SystemExit("paragraph pairing acquired a shaping or runtime dependency")
     if dependencies(ROOT / "src/typesetting.c") - allowed:
         raise SystemExit("generic typesetting acquired non-core dependencies")
     # `kerning: optical` (TEXT_COMPOSITION "Optical kerning"): the adapter reads outlines into the
@@ -1817,7 +1809,11 @@ def module_check() -> None:
         raise SystemExit("reconstruction acquired unrelated authority")
     if dependencies(ROOT / "src/typesetting_segments.c") != {shape}:
         raise SystemExit("shaping segments acquired unrelated authority")
-    if dependencies(ROOT / "src/typesetting_runs.c") != {shape}:
+    joining = ROOT / "src/typesetting_joining.h"
+    run([sys.executable, str(ROOT / "tools/generate_joining.py"), "--check"])
+    if dependencies(joining) != {ROOT / "include/litryn/types.h"} or dependencies(
+        ROOT / "src/typesetting_runs.c"
+    ) != {shape, joining}:
         raise SystemExit("retained runs acquired unrelated authority")
     if dependencies(shape) != {typesetting, ROOT / "include/litryn/vector.h"} or dependencies(
         ROOT / "src/typesetting_shape.c"
@@ -2850,7 +2846,9 @@ def module_check() -> None:
         "native_edit.h": {"native_inspection.h", "page_line_boxes.h"},
         # turn_map.h: a turned cell's caret and hits go through the arithmetic that placed its
         # glyphs, header-only so the inspection module links no geometry.
-        "native_edit.c": {"native_edit.h", "turn_map.h"},
+        "native_edit.c": {"native_edit.h", "native_edit_order.h", "turn_map.h"},
+        "native_edit_order.h": {"native_edit.h"},
+        "native_edit_order.c": {"native_edit_order.h"},
         "native_edit_capture.h": {"inspection_capture.h", "native_edit.h"},
         "native_edit_sources.c": {"native_edit_sources.h"},
         "native_edit_sources.h": {"native_edit_capture.h", "stage_work.h"},

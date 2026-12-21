@@ -1018,7 +1018,7 @@ int main(int argc, char **argv)
         litryn_native_edit_destroy(full);
         CHECK(!t.live_count);
     }
-    for (unsigned sorted = 0; sorted < 4; ++sorted)
+    for (unsigned sorted = 0; sorted < 5; ++sorted)
     {
         /* From page chunks alone (litryn_native_edit_assemble_pages): every page kept from an
          * index, the first made anew, and none kept; each answers as the full index does, in
@@ -1033,7 +1033,22 @@ int main(int argc, char **argv)
         {
             e.cells = in_order;
         }
-        if (sorted >= 2)
+        if (sorted == 4)
+        {
+            /* The body on each page precedes its notes in paint order.
+             * The two bodies and two notes are one logical group with an
+             * absent target between the body and note targets. */
+            e.targets = 5;
+            const size_t targets[] = {0, 0, 3, 1, 4};
+            const size_t starts[] = {0, 2, 6, 4, 8};
+            for (size_t i = 0; i < 5; ++i)
+            {
+                in_order[i].target = targets[i];
+                in_order[i].start = starts[i];
+                in_order[i].navigation_group = 0;
+            }
+        }
+        else if (sorted >= 2)
         {
             /* The first page's story follows the second's two targets, with
              * one empty target between. If only target order reverses, the
@@ -1072,7 +1087,7 @@ int main(int argc, char **argv)
                                                     &u) == LITRYN_OK);
             litryn_native_edit_view view;
             CHECK(litryn_native_edit_get(u, &view) == LITRYN_OK);
-            if (sorted == 2)
+            if (sorted == 2 || sorted == 4)
             {
                 CHECK(view.checked_cells == (f == 0 ? 0u : f == 1 ? 3u : 5u));
             }

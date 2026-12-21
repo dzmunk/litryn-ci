@@ -1,8 +1,9 @@
 #include "test.h"
-/* The editing index's natural merge sort (run_sort), file-local, against a reference: runs that
+/* The editing index's natural merge sort against a reference: runs that
  * interleave in long blocks, as a footnoted page's text and notes do, and in single elements,
  * random runs, a one-element tail, and every allocation failure. */
-#include "../src/native_edit.c"
+#include "native_edit_order.h"
+#include <string.h>
 
 static bool value_before(const void *context, const void *x, const void *y)
 {
@@ -89,10 +90,10 @@ int main(void)
         for (size_t i = 0; i < n; ++i)
             small[i] = (litryn_u32)values[i];
         memcpy(copy, values, n * sizeof(*values));
-        CHECK(run_sort(test_allocator_make(&memory), values, n, sizeof(*values), _Alignof(size_t),
-                       value_before, NULL) == LITRYN_OK);
-        CHECK(run_sort(test_allocator_make(&memory), small, n, sizeof(*small), _Alignof(litryn_u32),
-                       small_before, NULL) == LITRYN_OK);
+        CHECK(litryn_edit_run_sort(test_allocator_make(&memory), values, n, sizeof(*values),
+                                   _Alignof(size_t), value_before, NULL) == LITRYN_OK);
+        CHECK(litryn_edit_run_sort(test_allocator_make(&memory), small, n, sizeof(*small),
+                                   _Alignof(litryn_u32), small_before, NULL) == LITRYN_OK);
         for (size_t i = 0; i < n; ++i)
             CHECK(values[i] == i && small[i] == i);
         CHECK(!memory.live_count && !memory.metadata_error);
@@ -104,8 +105,8 @@ int main(void)
                 memcpy(values, copy, n * sizeof(*values));
                 memory.fail_on_attempt = memory.attempts + fail;
                 const litryn_result r =
-                    run_sort(test_allocator_make(&memory), values, n, sizeof(*values),
-                             _Alignof(size_t), value_before, NULL);
+                    litryn_edit_run_sort(test_allocator_make(&memory), values, n, sizeof(*values),
+                                         _Alignof(size_t), value_before, NULL);
                 memory.fail_on_attempt = 0;
                 CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY || r == LITRYN_OK);
                 if (r != LITRYN_OK)

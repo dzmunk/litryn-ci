@@ -282,8 +282,8 @@ typedef struct litryn_typesetting_shape_request
     /* Contiguous available text in utf8. A provider reads context outside the run only as the
      * joining types of its characters (TYPESETTING "A run's context"): never as input to a
      * substitution or positioning lookup, so a run's glyphs follow from its own text, those types
-     * and the request's other fields. A nonempty string of ASCII digits in
-     * surrounding text always presents the same non-joining neighbour. */
+     * and the request's other fields. On each side only the sequence through
+     * the first nontransparent neighbour can matter. */
     size_t context_start, context_length;
     /* Additional context outside context_start/length, in text order. Borrowed
      * valid UTF-8 slices let transformed input preserve context without flattening it. */
@@ -411,19 +411,6 @@ typedef litryn_result (*litryn_typesetting_first_line_fn)(void *user, size_t par
                                                           litryn_u64 *words, size_t *word_count,
                                                           size_t *styled);
 
-/* Each stamp names one exact itemization in the lifetime of the reuse
- * store. Outside the changes against 'from', paragraphs kept their chunks,
- * relative positions, plan inputs, objects and supplier values. Byte and
- * item displacements are constant between changes. Layout-dependent
- * inputs (cap struts and first-line requests) require normal comparison. */
-typedef struct litryn_typesetting_source
-{
-    litryn_u64 stamp, from;
-    const void *ranges;
-    size_t count;
-    litryn_edit_range (*change)(const void *ranges, size_t i);
-} litryn_typesetting_source;
-
 typedef struct litryn_typesetting_request
 {
     const litryn_text_itemization *itemization;
@@ -436,9 +423,10 @@ typedef struct litryn_typesetting_request
     bool retain;
     /* Optional: a retaining result of an earlier call with the same allocator, direction and font
      * callbacks and resources (immutable since). Consumed unless the call returns an error, which
-     * leaves it unchanged and the caller's. Equal paragraphs are kept in order across changed
-     * intervals. An unmatched paragraph can still replay outer runs around
-     * changed digits with exact keys and context. The records equal a cold call's.
+     * leaves it unchanged and the caller's. The source supplies retained gaps and
+     * may nominate moved records within replacements. Each candidate must match
+     * completely. A changed paragraph may replay equal runs in the corresponding
+     * slot with exact keys and context. The records equal a cold call's.
      * Between calls the itemization and run keys may refer to a realization already gone.
      * Read a retained result only as `previous` until a call has patched it. */
     litryn_typesetting_result *previous;
@@ -472,7 +460,12 @@ typedef struct litryn_typesetting_request
      * retained under other bytes keeps nothing. */
     const unsigned char *environment;
     size_t environment_length;
-    litryn_typesetting_source source;
+    /* Each stamp names one exact itemization in the lifetime of the reuse
+     * store. Outside the changes against 'from', paragraphs kept their chunks,
+     * relative positions, plan inputs, objects and supplier values. Byte and
+     * item displacements are constant between changes. Layout-dependent
+     * inputs (cap struts and first-line requests) require normal comparison. */
+    litryn_edit_source source;
 } litryn_typesetting_request;
 
 typedef struct litryn_typesetting_paragraph

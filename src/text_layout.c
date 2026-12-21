@@ -2404,9 +2404,9 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
         }
         sq.retain = true;
         sq.previous = held.shaping;
-        if (q->frames && !any_lined && !any_caps)
+        if (!any_lined && !any_caps)
         {
-            sq.source = q->frames->text;
+            sq.source = q->text;
         }
         /* Taken before the store gives up its shaping, so it counts above that one too. */
         sq.first_generation = first_generation;

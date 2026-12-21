@@ -1,4 +1,5 @@
 #include "authored_reuse.h"
+#include "edit_fixture.h"
 #include "line_dictionary.h"
 #include "linebreak.h"
 #include "litryn/lexer.h"
@@ -638,6 +639,9 @@ static bool kept_analysis(void)
         "Xone alpha, beta\n\ntwo gamma-delta\n\nthree (epsilon)\n\nfour אב zeta\n\nfive eta",
         "one alpha, beta\n\ntwo gamma-delta\n\nthree (epsilon)\n\nfour אב zeta\n\nfive eta!",
     };
+    static const litryn_edit_range changes[] = {
+        {2, 3, 1}, {1, 1, 1}, {1, 2, 0}, {0, 1, 1}, {4, 5, 1}};
+    CHECK(sizeof(changes) / sizeof(*changes) == sizeof(edits) / sizeof(*edits));
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
     {
         for (unsigned unsafe = 0; unsafe < 2; ++unsafe)
@@ -652,6 +656,7 @@ static bool kept_analysis(void)
                                             .shape = shape,
                                             .shape_user = &b,
                                             .retain = true};
+            q.source.stamp = 1;
             litryn_typesetting_report kept;
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
                   kept.result);
@@ -659,6 +664,8 @@ static bool kept_analysis(void)
             CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, NULL, &first) ==
                   LITRYN_OK);
             q.itemization = after.input.result;
+            q.source = (litryn_edit_source){
+                .stamp = 2, .from = 1, .ranges = &changes[e], .count = 1, .change = fixture_change};
             q.previous = kept.result;
             litryn_typesetting_report patched;
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
@@ -1048,6 +1055,7 @@ static bool dictionary_breaks(void)
                                         .shape = shape,
                                         .shape_user = &b,
                                         .retain = true};
+        q.source.stamp = 1;
         litryn_typesetting_report kept;
         CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
               kept.result);
@@ -1059,6 +1067,9 @@ static bool dictionary_breaks(void)
         litryn_linebreak_view v;
         CHECK(litryn_linebreak_get(first.result, &v) == LITRYN_OK && v.undivided_count == 3);
         q.itemization = after.input.result;
+        const litryn_edit_range change = {0, 1, 2};
+        q.source = (litryn_edit_source){
+            .stamp = 2, .from = 1, .ranges = &change, .count = 1, .change = fixture_change};
         q.previous = kept.result;
         litryn_typesetting_report patched;
         CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&

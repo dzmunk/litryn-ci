@@ -9313,6 +9313,38 @@ static bool repeated_paragraphs_find_their_plan(void)
     return true;
 }
 
+/* Repeated text has many matching keys but only one previous position.
+ * Each search may try that position and an equal plan from either store.
+ * A new placement must not scan all copies for a matching cursor. */
+static bool repeated_plans_have_bounded_probes(void)
+{
+    static const char *const units[] = {"\\blankline\n\n", "The same text.\n\n"};
+    for (size_t u = 0; u < sizeof(units) / sizeof(*units); ++u)
+    {
+        char text[8192] = "\\paginate(s){";
+        char added[512] = "";
+        const size_t inserted = 16;
+        for (size_t i = 0; i < 256; ++i)
+        {
+            strcat(text, units[u]);
+            if (i < inserted)
+                strcat(added, units[u]);
+        }
+        strcat(text, "End.}");
+        strcat(added, "End.}");
+        session t[3];
+        CHECK(open_three(t, text, strlen(text), true));
+        CHECK(edit_all(t, 3, "End.}", added, "repeated paragraphs placed again"));
+        size_t plans[6] = {0};
+        CHECK(reuse_tuple(t[0].s, "planReuse", plans, 6) == 6);
+        CHECK(plans[0] && plans[4] && plans[4] <= 4 * (inserted + 1));
+        CHECK(edit_all(t, 3, added, "End.}", "remove repeated paragraphs"));
+        CHECK(close_three(t));
+    }
+    puts("PASS repeated paragraphs find an equal plan without scanning all placements");
+    return true;
+}
+
 /* A split and join move later paragraphs, with and without two-line footnotes. Plans
  * found elsewhere, have their kept lines placed without their search (PARAGRAPH_OPTIMIZATION
  * "Plan reuse", `reuse_restacked`): equal to a cold open, the verifying session's too. */
@@ -9811,7 +9843,7 @@ int main(int argc, char **argv)
                     source_pages_by_reach() && taken_pages_stay_exact() &&
                     a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&
-                    repeated_paragraphs_find_their_plan() &&
+                    repeated_paragraphs_find_their_plan() && repeated_plans_have_bounded_probes() &&
                     plans_found_elsewhere_are_placed_without_their_search(false) &&
                     plans_found_elsewhere_are_placed_without_their_search(true) &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&

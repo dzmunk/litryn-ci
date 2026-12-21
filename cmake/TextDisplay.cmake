@@ -1,5 +1,5 @@
 if(LITRYN_BUILD_TEXT_DISPLAY)
-    add_library(litryn_native_inspection STATIC src/native_inspection.c src/native_inspection_packet.c src/native_edit.c src/page_line_boxes.c)
+    add_library(litryn_native_inspection STATIC src/native_inspection.c src/native_inspection_packet.c src/native_edit.c src/native_edit_order.c src/page_line_boxes.c)
     add_library(litryn::native_inspection ALIAS litryn_native_inspection)
     target_link_libraries(litryn_native_inspection PUBLIC litryn::core)
     litryn_configure_target(litryn_native_inspection)

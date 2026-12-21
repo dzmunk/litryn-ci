@@ -619,15 +619,14 @@ index checks the old and new counts before borrowing any plan. A split or join u
 both ends of the replaced run to find the previous searches it can resume. Looking up
 an old paragraph takes at most a binary search of the changes, even for Replace All.
 
-The generation indexes each ready plan with a nonempty key by its input hash in the
-[driver's sequence](PUBLISHING.md#realization-by-chunk). The index uses order labels, so a
-splice changes the entries of the plans replaced or relabelled. The index supplies candidates
-in paragraph order. A hash match never authorizes reuse. The entire input key must match,
-and restoring in place requires the same placement. A whole build prefers a matching placement
-among equal keys, otherwise it replays the first equal plan. A local walk tries the paragraph's
-old place first. If that misses, the first equal plan in the index suffices, replaying its
-selected lines where placement differs. A new copy of a paragraph therefore need not search
-again. Index lookup visits no unrelated keys and checks all collisions when necessary.
+The [driver's sequence](PUBLISHING.md#realization-by-chunk) indexes each ready plan
+with a nonempty key by its input hash and, where placement matters, by a second hash of
+the input and placement together. A splice updates both entries of replaced or relabelled
+plans. An exact-placement lookup therefore skips equal paragraphs at other positions.
+If neither generation supplies the same placement, an input match can still supply the
+selected lines for replay. Each lookup tries the previous occurrence first on a local
+walk, then other candidates in paragraph order. The composer compares complete inputs
+and, for in-place restoration, complete placement bytes even when hashes agree.
 There is no historical document or VM per entry and no process-global cache. Search
 failure destroys staging and preserves the prior valid store. Downstream failure
 may retain a valid value-only search result but never interaction authority.

@@ -93,9 +93,18 @@ context (`litryn_typesetting_shape_request`). HarfBuzz 14.5.0 reads that context
 joining type of the characters beside the run (Arabic and the other joining scripts) and to decide
 whether a mark that begins the run needs a dotted circle; no GSUB or GPOS lookup, in any face,
 matches a glyph outside the buffer. So a run's glyphs depend on its neighbours' text only through
-those joining types, which every ASCII digit has alike (U, non-joining): a number in a run of its
-own changes no other run's glyphs when its digits change. Adding or removing digits within
-a nonempty number also leaves a non-joining character on both edges
+those joining types, including whether the context is empty. On each side the adapter
+can see the joining types through the first nontransparent character. Compare in order,
+including each transparent character, since the buffer holds bounded context. When the
+types differ, exclude text through the nearest nontransparent character on that side
+from complete-run reuse. The adapter test uses Amiri to check that the beh after a
+fatha changes form when the preceding letter changes its joining type. The pinned
+table and Unicode category defaults produce the same classes in provider-free builds
+(`tools/generate_joining.py`). A provider must observe this context contract. Replaying a
+complete run needs no certificate for a cut inside it.
+
+Every ASCII digit is non-joining. Adding or removing digits within a nonempty number
+therefore leaves a non-joining character on both edges
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)). The adapter test shapes the
 [digit context fixture](../tests/fonts/digit-context/README.md), whose `calt` substitutes x after a
 digit and y before one: in one buffer they fire, and with the digit outside the run, as context,

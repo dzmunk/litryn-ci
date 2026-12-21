@@ -16,7 +16,7 @@ typedef struct litryn_shape_mark
      * held and no drop cap, inline object or first-line style, so that within one store its
      * identity part and plan inputs being the same make its signature the same (same_identity). */
     bool simple;
-    litryn_u32 sample; /* Rejection key for pairing, not part of equality. */
+    litryn_u64 epoch; /* Addresses in identity are valid only in this record pool. */
     /* Its chunk, held while the mark is, so that a chunk compared by address (same_signature,
      * same_identity) is never another's; NULL where the mark may not hold it (holdable). When
      * keepable its chunk part is not among the bytes but read from the chunk again when asked

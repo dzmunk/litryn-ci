@@ -1,7 +1,6 @@
 #include "typesetting.h"
 #include "litryn/vector.h"
 #include "typesetting_marks.h"
-#include "typesetting_pairs.h"
 #include "typesetting_shape.h"
 #include "utf8.h"
 
@@ -45,7 +44,8 @@ struct litryn_typesetting_result
     litryn_tab_table tab_lists;
     litryn_typesetting_direction direction;
     litryn_u64 generation;
-    litryn_u64 input_stamp;
+    litryn_u64 epoch;
+    litryn_edit_lineage lineage;
     bool retained;
 };
 
@@ -107,6 +107,7 @@ typedef struct builder
     /* Whether `previous` was signed against a store sharing this one's records, which then holds
      * its strings at their offsets (litryn_typography_identity_shares). */
     bool shares;
+    bool sparse; /* Keep marks outside the changes even across record pools. */
     /* The store's contexts, which sign_identity reads by index. */
     const litryn_typography_context *contexts;
     size_t context_count;
@@ -2034,7 +2035,8 @@ static void index_styled(litryn_typesetting_result *r, size_t i)
     r->last_styled = i;
 }
 
-static litryn_result shape_range(builder *b, size_t from, size_t to, size_t prior)
+static litryn_result shape_range(builder *b, size_t from, size_t to, size_t prior,
+                                 size_t prior_count)
 {
     for (size_t i = from; i < to; ++i)
     {
@@ -2052,7 +2054,7 @@ static litryn_result shape_range(builder *b, size_t from, size_t to, size_t prio
         TRY(decode(b, input, &paragraph));
         TRY(analyze(b, &paragraph));
         b->context = (litryn_shape_context){0};
-        if (b->prior && prior != SIZE_MAX && !first_lined(b, i) && !capped(input))
+        if (b->prior && i - from < prior_count && !first_lined(b, i) && !capped(input))
         {
             b->context = litryn_shape_context_of(b->prior, prior + (i - from), &paragraph,
                                                  b->result->scalars.data);
@@ -2646,18 +2648,6 @@ static bool holdable(const builder *b, const litryn_text_chunk *c)
             c->allocator.deallocate == a.deallocate);
 }
 
-/* A filter for the alignment search. Compute it once when signing a
- * paragraph. A match still requires the complete shaping inputs. */
-static litryn_u32 text_key(const unsigned char *text, size_t n)
-{
-    litryn_u32 value = (litryn_u32)n;
-    for (size_t i = 0; i < n; ++i)
-    {
-        value = (value * 16777619u) ^ text[i];
-    }
-    return value;
-}
-
 /* Paragraph i's signature, appended to `bytes`, which `*out` marks (its chunk not yet held). A
  * keepable paragraph's chunk part is its chunk, which its mark holds once kept; another's is
  * signed among its bytes, and its mark holds the chunk too when it may (holdable), which a
@@ -2668,6 +2658,7 @@ static litryn_result sign_one(builder *b, size_t i, litryn_vector *bytes, paragr
     const litryn_text_chunk_place *place = &b->input.chunks[i];
     const litryn_text_paragraph *input = &b->input.paragraphs[i];
     paragraph_mark mark = {.start = bytes->length,
+                           .epoch = b->result->epoch,
                            .chunk = holdable(b, place->chunk) ? place->chunk : NULL,
                            .keepable = place->chunk->keepable,
                            .chunk_logical = input->logical_start - place->logical,
@@ -2688,9 +2679,6 @@ static litryn_result sign_one(builder *b, size_t i, litryn_vector *bytes, paragr
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    mark.sample = mark.logical_length
-                      ? text_key(place->chunk->bytes + mark.chunk_logical, mark.logical_length)
-                      : 0;
     mark.records = bytes->length - mark.start;
     if (mark.simple)
     {
@@ -2739,7 +2727,8 @@ static litryn_result same_identity(const builder *b, const litryn_typesetting_re
     const litryn_text_chunk_place *place = &b->input.chunks[i];
     const litryn_text_paragraph *input = &b->input.paragraphs[i];
     *same = false;
-    if (!m->simple || m->chunk != place->chunk || i + 1 >= b->input.chunk_count ||
+    if (!b->shares || m->epoch != previous->epoch || !m->simple || m->chunk != place->chunk ||
+        i + 1 >= b->input.chunk_count ||
         m->chunk_logical != input->logical_start - place->logical ||
         m->chunk_item != input->first_item - place->item ||
         m->logical_length != input->logical_length || m->item_count != input->item_count ||
@@ -2829,10 +2818,8 @@ enum
     SAME_SIGNATURE
 };
 
-/* How paragraph i compares with `previous`'s paragraph j. Against a store sharing the records of
- * the one `previous` was signed against: by identity, which signs nothing, else signed into `r`'s
- * bytes as `slot` (once, whichever paragraph it is compared with) and compared. Against another, by
- * the marks of `r`, which has every paragraph's. */
+/* Check the one candidate at this position. A changed input is signed
+ * once. A matching identity needs no new signature. */
 static litryn_result same_pair(builder *b, const litryn_typesetting_result *previous, size_t j,
                                litryn_typesetting_result *r, size_t i, probe *slot,
                                litryn_vector scratch[2], unsigned char *how)
@@ -2841,7 +2828,7 @@ static litryn_result same_pair(builder *b, const litryn_typesetting_result *prev
     bool same = false;
     *how = CHANGED;
     ++b->report.work.counted.compared;
-    if (!b->shares)
+    if (!b->sparse)
     {
         PUT(same_signature(previous, was, r, (const paragraph_mark *)r->inputs.slots.data + i,
                            scratch, &same));
@@ -2854,9 +2841,8 @@ static litryn_result same_pair(builder *b, const litryn_typesetting_result *prev
         *how = SAME_IDENTITY;
         return LITRYN_OK;
     }
-    if (slot->at != i)
     {
-        b->kept = true;
+        b->kept = b->shares;
         const litryn_result signed_one = sign_one(b, i, &r->inputs.signatures, &slot->mark);
         b->kept = false;
         PUT(signed_one);
@@ -2871,12 +2857,11 @@ typedef litryn_shape_segment segment;
 
 /* Collect the displacement with the proof of equality. Even when the
  * shaping inputs match, suppressed items between adjacent paragraphs
- * can move the two by different amounts. The suffix is paired backwards. */
+ * can move the two by different amounts. */
 static litryn_typesetting_view view_of(const litryn_typesetting_result *r);
 
 static litryn_result kept_segment(const builder *b, const litryn_typesetting_result *previous,
-                                  size_t old, size_t now, size_t count, bool reverse,
-                                  litryn_vector *segments)
+                                  size_t old, size_t now, size_t count, litryn_vector *segments)
 {
     const litryn_text_paragraph *input = &b->input.paragraphs[now];
     const litryn_typesetting_view view = view_of(previous);
@@ -2887,14 +2872,8 @@ static litryn_result kept_segment(const builder *b, const litryn_typesetting_res
     {
         segment *last = (segment *)segments->data + segments->length - 1;
         if (!last->made && last->byte == byte && last->item == item &&
-            (reverse ? old + count == last->from && now + count == last->at
-                     : last->from + last->count == old && last->at + last->count == now))
+            last->from + last->count == old && last->at + last->count == now)
         {
-            if (reverse)
-            {
-                last->from = old;
-                last->at = now;
-            }
             last->count += count;
             return LITRYN_OK;
         }
@@ -2903,283 +2882,120 @@ static litryn_result kept_segment(const builder *b, const litryn_typesetting_res
     return litryn_vector_append(segments, &kept, 1);
 }
 
-/* Only equal pairs are emitted. The gaps between them are exactly the runs to
- * make again. Probes cache the signature of a paragraph at its new position. */
-typedef struct pairing
+/* Finish a gap between kept chunks. The old and new sides may
+ * have independent lengths, including zero on either side. */
+static litryn_result changed_segment(litryn_vector *runs, litryn_vector *segments, size_t old,
+                                     size_t end, size_t first, size_t length, size_t *made)
 {
-    builder *b;
-    const litryn_typesetting_result *previous;
-    litryn_typesetting_result *result;
-    litryn_vector *scratch, *runs, *replaced, *segments;
-    size_t made;
-    probe *slots;
-    size_t old_first, new_first, old, now;
-    size_t old_count, now_count;
-} pairing;
-
-static litryn_result compare_pair(void *user, size_t old, size_t now,
-                                  litryn_typesetting_comparison *out)
-{
-    pairing *p = user;
-    const size_t j = p->old_first + old;
-    const size_t i = p->new_first + now;
-    /* Both end pairs failed in the outer scan. Their marks are already available. */
-    out->proof = CHANGED;
-    if ((old || now) && (old + 1 != p->old_count || now + 1 != p->now_count))
+    if (length)
     {
-        PUT(same_pair(p->b, p->previous, j, p->result, i, &p->slots[now], p->scratch, &out->proof));
+        const segment fresh = {.from = *made, .at = first, .count = length, .made = true};
+        PUT(litryn_vector_append(segments, &fresh, 1));
+        *made += length;
     }
-    const paragraph_mark *after = p->result->inputs.slots.data;
-    out->before = litryn_shape_mark_at(&p->previous->inputs, j)->sample;
-    out->after = out->proof     ? out->before
-                 : p->b->shares ? p->slots[now].mark.sample
-                                : after[i].sample;
+    if (length || old != end)
+    {
+        const litryn_edit_range range = {old, end, length};
+        PUT(litryn_vector_append(runs, &range, 1));
+    }
     return LITRYN_OK;
 }
 
-static litryn_result gap(pairing *p, size_t old, size_t now)
+/* Within a replacement, check at most one candidate per paragraph.
+ * A driver nomination names a slot in its own predecessor only. */
+static litryn_result replace_range(builder *b, const litryn_typesetting_result *previous,
+                                   litryn_typesetting_result *r, litryn_edit_range change,
+                                   size_t first, size_t *made, litryn_vector *runs,
+                                   litryn_vector *replaced, litryn_vector *segments,
+                                   litryn_vector scratch[2])
 {
-    if (old < p->old || now < p->now)
+    const litryn_edit_source *source = &b->request->source;
+    const bool direct = r->lineage.from && r->lineage.from == previous->lineage.stamp;
+    const bool aligned = change.length == change.end - change.start;
+    size_t before = change.start;
+    size_t after = first;
+    for (size_t k = 0; k < change.length; ++k)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (old == p->old && now == p->now)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_edit_range change = {p->old_first + p->old, p->old_first + old, now - p->now};
-    if (change.length)
-    {
-        const segment fresh = {
-            .from = p->made, .at = p->new_first + p->now, .count = change.length, .made = true};
-        PUT(litryn_vector_append(p->segments, &fresh, 1));
-        p->made += change.length;
-    }
-    return litryn_vector_append(p->runs, &change, 1);
-}
-
-static litryn_result keep_pair(void *user, size_t old, size_t now, unsigned char proof)
-{
-    pairing *p = user;
-    PUT(gap(p, old, now));
-    PUT(kept_segment(p->b, p->previous, p->old_first + old, p->new_first + now, 1, false,
-                     p->segments));
-    if (proof == SAME_SIGNATURE && p->b->shares)
-    {
-        PUT(litryn_vector_append(p->replaced, &p->slots[now], 1));
-    }
-    p->old = old + 1;
-    p->now = now + 1;
-    return LITRYN_OK;
-}
-
-/* Keep common ends, align the middle and record each changed interval. Against a store
- * sharing its records a kept paragraph signed to be compared is listed in replaced.
- * Only paragraphs made again need marks in r. */
-static litryn_result pair_window(pairing *base, size_t before, size_t after, size_t was, size_t now)
-{
-    builder *b = base->b;
-    const litryn_typesetting_result *previous = base->previous;
-    litryn_typesetting_result *r = base->result;
-    litryn_vector *scratch = base->scratch;
-    litryn_vector *runs = base->runs;
-    litryn_vector *replaced = base->replaced;
-    litryn_vector *segments = base->segments;
-    const size_t run_start = runs->length;
-    const size_t most = was < now ? was : now;
-    probe ends[2] = {{.at = SIZE_MAX}, {.at = SIZE_MAX}};
-    unsigned char how = SAME_IDENTITY;
-    size_t front = 0;
-    while (front < most)
-    {
-        PUT(same_pair(b, previous, before + front, r, after + front, &ends[0], scratch, &how));
-        if (how == CHANGED)
+        const size_t now = first + k;
+        const size_t old = aligned                      ? change.start + k
+                           : direct && source->previous ? source->previous(source->records, now)
+                                                        : SIZE_MAX;
+        probe slot = {.at = SIZE_MAX};
+        unsigned char how = CHANGED;
+        /* A resized interval has no slot correspondence. Split it
+         * only for actual moves named by the driver. Splitting around
+         * unmoved slots would fragment the result at each edit and
+         * leave extra pieces for every subsequent join to walk. */
+        if (old >= before && old < change.end && (aligned || old - change.start != k))
         {
-            break;
+            PUT(same_pair(b, previous, old, r, now, &slot, scratch, &how));
         }
-        if (how == SAME_SIGNATURE && b->shares)
+        if (how != CHANGED)
         {
-            PUT(litryn_vector_append(replaced, &ends[0], 1));
-        }
-        PUT(kept_segment(b, previous, before + front, after + front, 1, false, segments));
-        ++front;
-    }
-    /* The back's kept by signature, last first, listed in `replaced` after the others. The
-     * paragraph the front stopped at, met again, is compared as it was signed there. */
-    litryn_vector behind = {0};
-    PUT(litryn_vector_init(&behind, r->allocator, sizeof(probe), _Alignof(probe)));
-    size_t back = 0;
-    litryn_vector suffix = {0};
-    litryn_result s = litryn_vector_init(&suffix, r->allocator, sizeof(segment), _Alignof(segment));
-    while (s == LITRYN_OK && back < most - front)
-    {
-        /* Do not retry the very pair that stopped the forward scan. */
-        if (was == now && back + front + 1 == most)
-        {
-            break;
-        }
-        probe *end = ends[0].at == after + now - 1 - back ? &ends[0] : &ends[1];
-        s = same_pair(b, previous, before + was - 1 - back, r, after + now - 1 - back, end, scratch,
-                      &how);
-        if (s != LITRYN_OK || how == CHANGED)
-        {
-            break;
-        }
-        if (how == SAME_SIGNATURE && b->shares)
-        {
-            s = litryn_vector_append(&behind, end, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = kept_segment(b, previous, before + was - 1 - back, after + now - 1 - back, 1, true,
-                             &suffix);
-        }
-        ++back;
-    }
-    const size_t old_count = was - back - front;
-    const size_t now_count = now - back - front;
-    litryn_vector slots = {0};
-    s = s == LITRYN_OK ? litryn_vector_init(&slots, r->allocator, sizeof(probe), _Alignof(probe))
-                       : s;
-    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&slots, now_count) : s;
-    probe *slot = slots.data;
-    for (size_t k = 0; s == LITRYN_OK && k < now_count; ++k)
-    {
-        const size_t i = after + front + k;
-        slot[k] = ends[0].at == i ? ends[0] : ends[1].at == i ? ends[1] : (probe){.at = SIZE_MAX};
-    }
-    pairing pairs = *base;
-    pairs.slots = slot;
-    pairs.old_first = before + front;
-    pairs.new_first = after + front;
-    pairs.old_count = old_count;
-    pairs.now_count = now_count;
-    const litryn_typesetting_pairs middle = {.user = &pairs,
-                                             .before = old_count,
-                                             .after = now_count,
-                                             .compare = compare_pair,
-                                             .keep = keep_pair};
-    if (s == LITRYN_OK)
-    {
-        s = litryn_typesetting_pair_runs(&middle, r->allocator);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = gap(&pairs, old_count, now_count);
-        base->made = pairs.made;
-    }
-    for (size_t k = suffix.length; s == LITRYN_OK && k-- > 0;)
-    {
-        s = litryn_vector_append(segments, (const segment *)suffix.data + k, 1);
-    }
-    litryn_vector_destroy(&suffix);
-    for (size_t k = behind.length; s == LITRYN_OK && k-- > 0;)
-    {
-        s = litryn_vector_append(replaced, (const probe *)behind.data + k, 1);
-    }
-    /* Against a store sharing its records, the marks of the paragraphs made again: each signed
-     * while compared holds only a keepable chunk (holdable), and the others are signed now. */
-    const litryn_edit_range *run = runs->data;
-    size_t moved = after - before;
-    for (size_t k = run_start; s == LITRYN_OK && b->shares && k < runs->length; ++k)
-    {
-        const size_t first = run[k].start + moved;
-        s = litryn_vector_reserve(&r->inputs.slots, r->inputs.slots.length + run[k].length);
-        for (size_t i = first; s == LITRYN_OK && i < first + run[k].length; ++i)
-        {
-            paragraph_mark mark;
-            const probe *x =
-                i >= after + front && i < after + now - back ? &slot[i - after - front] : NULL;
-            if (x && x->at == i)
+            PUT(changed_segment(runs, segments, before, old, after, now - after, made));
+            PUT(kept_segment(b, previous, old, now, 1, segments));
+            if (how == SAME_SIGNATURE && b->sparse)
             {
-                mark = x->mark;
-                if (!mark.keepable)
-                {
-                    mark.chunk = NULL;
-                    mark.simple = false;
-                }
+                PUT(litryn_vector_append(replaced, &slot, 1));
             }
-            else
-            {
-                s = sign_one(b, i, &r->inputs.signatures, &mark);
-            }
-            if (s == LITRYN_OK)
-            {
-                (void)litryn_vector_append(&r->inputs.slots, &mark, 1); /* Reserved. */
-                litryn_text_chunk_hold(mark.chunk);
-            }
+            before = old + 1;
+            after = now + 1;
         }
-        moved += run[k].length - (run[k].end - run[k].start);
-    }
-    r->retained = r->retained || b->shares;
-    litryn_vector_destroy(&behind);
-    litryn_vector_destroy(&slots);
-    return s;
-}
-
-/* Runs are relative to the exact capture named by the source. Validate both
- * coordinate spaces before accepting any range. A missing proof, an
- * intervening pass or a stale store uses the same matcher on the full input. */
-static bool fits_source(const litryn_typesetting_source *source, size_t was, size_t now)
-{
-    if (!source->change || !source->count)
-    {
-        return false;
-    }
-    size_t first = 0;
-    size_t left = now;
-    for (size_t i = 0; i < source->count; ++i)
-    {
-        const litryn_edit_range r = source->change(source->ranges, i);
-        if (r.start < first || (i && r.start == first) || r.start > r.end || r.end > was ||
-            r.start - first > left || r.length > left - (r.start - first))
+        else if (b->sparse)
         {
-            return false;
+            if (slot.at == SIZE_MAX)
+            {
+                PUT(sign_one(b, now, &r->inputs.signatures, &slot.mark));
+            }
+            else if (!slot.mark.keepable)
+            {
+                slot.mark.chunk = NULL;
+                slot.mark.simple = false;
+            }
+            PUT(litryn_vector_append(&r->inputs.slots, &slot.mark, 1));
+            litryn_text_chunk_hold(slot.mark.chunk);
         }
-        left -= r.start - first + r.length;
-        first = r.end;
     }
-    return was - first == left;
+    return changed_segment(runs, segments, before, change.end, after, first + change.length - after,
+                           made);
 }
 
-static litryn_result pair_paragraphs(builder *b, const litryn_typesetting_result *previous,
-                                     litryn_typesetting_result *r, litryn_vector *runs,
-                                     litryn_vector *replaced, litryn_vector *segments,
-                                     litryn_vector scratch[2])
+static litryn_result shape_changes(builder *b, const litryn_typesetting_result *previous,
+                                   litryn_typesetting_result *r, litryn_vector *runs,
+                                   litryn_vector *replaced, litryn_vector *segments,
+                                   litryn_vector scratch[2])
 {
     const size_t now = b->input.paragraph_count;
     const size_t was = previous->inputs.order.count;
-    pairing base = {.b = b,
-                    .previous = previous,
-                    .result = r,
-                    .scratch = scratch,
-                    .runs = runs,
-                    .replaced = replaced,
-                    .segments = segments};
-    const litryn_typesetting_source *source = &b->request->source;
-    if (!b->shares || !source->stamp || !source->from || source->from != previous->input_stamp ||
-        !fits_source(source, was, now))
-    {
-        return pair_window(&base, 0, 0, was, now);
-    }
+    /* Without a certified change the entire input must be validated. */
+    const litryn_edit_range all = {0, was, now};
+    litryn_edit_walk left =
+        !r->lineage.from || r->lineage.from == previous->lineage.stamp
+            ? litryn_edit_walk_of(NULL, 0)
+            : litryn_edit_walk_of(previous->lineage.ranges, previous->lineage.count);
+    litryn_edit_walk right = r->lineage.from
+                                 ? litryn_edit_walk_of(r->lineage.ranges, r->lineage.count)
+                                 : litryn_edit_walk_of(&all, 1);
+    r->retained = true;
+    size_t made = 0;
     size_t before = 0;
     size_t after = 0;
-    for (size_t i = 0; i < source->count; ++i)
+    litryn_edit_range change;
+    while (litryn_edit_between(&left, &right, &change))
     {
-        const litryn_edit_range change = source->change(source->ranges, i);
         const size_t count = change.start - before;
         if (count)
         {
-            PUT(kept_segment(b, previous, before, after, count, false, segments));
+            PUT(kept_segment(b, previous, before, after, count, segments));
         }
         after += count;
-        PUT(pair_window(&base, change.start, after, change.end - change.start, change.length));
+        PUT(replace_range(b, previous, r, change, after, &made, runs, replaced, segments, scratch));
         before = change.end;
         after += change.length;
     }
     if (before < was)
     {
-        PUT(kept_segment(b, previous, before, after, was - before, false, segments));
+        PUT(kept_segment(b, previous, before, after, was - before, segments));
     }
     return LITRYN_OK;
 }
@@ -3543,6 +3359,14 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     const size_t now = b->input.paragraph_count;
     segment *g = segments->data;
     const size_t n = segments->length;
+    /* A sizing pass may have the same records at the same bases.
+     * Keep the whole directory and its indexes in place. */
+    if (b->same_strings && n == 1 && !g->made && !g->from && !g->at && !g->byte && !g->item &&
+        g->count == now && now == old->paragraph_count)
+    {
+        old->itemization = b->request->itemization;
+        return LITRYN_OK;
+    }
     /* Per segment its records' counts before it where they are read, after it there, and before
      * it now. */
     litryn_vector numbers = {0};
@@ -3706,7 +3530,7 @@ void litryn_typesetting_rebind(litryn_typesetting_result *r,
     if (r && itemization)
     {
         r->itemization = itemization;
-        r->input_stamp = 0; /* Equivalent content need not share the driver's records. */
+        r->lineage.stamp = 0; /* Equivalent content need not share the driver's records. */
     }
 }
 
@@ -3877,12 +3701,22 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
      * identity it holds (litryn_typography_identity_shares), a paragraph of the same chunk, place
      * and contexts' records keeps its signature unsigned (same_identity): only the paragraphs
      * shaped and the kept ones not kept so are signed, and the marks of the others stay where
-     * they are. Against another store every paragraph is signed. */
+     * they are. Across pools, the driver still certifies the unchanged
+     * gaps. Comparisons in replacements use values in that case. */
     const bool by_identity = previous && litryn_typography_identity_shares(previous->store, store);
     /* The strings `previous` holds are this store's only if it is the same store. */
     const bool same_store =
         by_identity && previous->store == litryn_typography_store_identity(store);
     b.shares = by_identity;
+    if (status == LITRYN_OK && previous)
+    {
+        status = litryn_edit_successor(allocator, &request->source, &previous->lineage,
+                                       previous->inputs.order.count, now, &result->lineage);
+        /* Shared signatures describe values. Their optional pointer
+         * comparison expires when the old record pool goes away. */
+        result->epoch = previous->epoch + (by_identity ? 0u : 1u);
+    }
+    b.sparse = by_identity || (result->lineage.from && result->epoch);
     b.contexts = store ? litryn_typography_store_contexts(store, &b.context_count) : NULL;
     context_memo memo = {.allocator = allocator};
     b.memo = &memo;
@@ -3890,14 +3724,14 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     {
         status = litryn_vector_init(&memo.bytes, allocator, 1, 1);
     }
-    if (status == LITRYN_OK && request->retain && previous && !by_identity)
+    if (status == LITRYN_OK && request->retain && previous && !b.sparse)
     {
         /* About the last signatures' size, so signing does not grow them by copying. */
         const size_t last = previous->inputs.signatures.length - previous->inputs.garbage;
         status = litryn_vector_reserve_exact(&result->inputs.signatures,
                                              last > SIZE_MAX - last / 64 ? last : last + last / 64);
     }
-    if (status == LITRYN_OK && request->retain && !by_identity)
+    if (status == LITRYN_OK && request->retain && !b.sparse)
     {
         status = sign_range(&b, result, 0, now);
         /* Signed whole, they are kept as they are while later shapings keep them by identity: no
@@ -3912,7 +3746,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     /* The paragraphs kept, and the runs made again between them. */
     if (status == LITRYN_OK && previous)
     {
-        status = pair_paragraphs(&b, previous, result, &runs, &replaced, &segments, scratch);
+        status = shape_changes(&b, previous, result, &runs, &replaced, &segments, scratch);
     }
     size_t made = 0; /* Of the paragraphs now, made again. */
     const litryn_edit_range *run = runs.data;
@@ -3966,7 +3800,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     b.tab_lists = previous ? &previous->tab_lists : &result->tab_lists;
     if (status == LITRYN_OK && !previous)
     {
-        status = shape_range(&b, 0, now, prior.paragraph_count == now ? 0 : SIZE_MAX);
+        status = shape_range(&b, 0, now, 0, prior.paragraph_count);
     }
     /* Each run made again, its marks the result's in order against a store sharing its records. */
     size_t moved = 0;
@@ -3974,9 +3808,9 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     for (size_t k = 0; status == LITRYN_OK && previous && k < runs.length; ++k)
     {
         const size_t first = run[k].start + moved;
-        b.signed_from = by_identity ? first - shaped : 0;
-        status = shape_range(&b, first, first + run[k].length,
-                             run[k].length == run[k].end - run[k].start ? run[k].start : SIZE_MAX);
+        b.signed_from = b.sparse ? first - shaped : 0;
+        status =
+            shape_range(&b, first, first + run[k].length, run[k].start, run[k].end - run[k].start);
         shaped += run[k].length;
         moved += run[k].length - (run[k].end - run[k].start);
     }
@@ -3989,7 +3823,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         status = publish(result);
         /* A shared store can still replace every paragraph. Only a
          * join into the old result can reuse its slot order. */
-        if (status == LITRYN_OK && request->retain && (!previous || !by_identity))
+        if (status == LITRYN_OK && request->retain && (!previous || !b.sparse))
         {
             status = litryn_shape_marks_seal(&result->inputs);
         }
@@ -4000,7 +3834,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         b.report.was = previous->paragraph_count;
         b.report.previous_generation = previous->generation;
         litryn_shape_patch patch = {0};
-        if (by_identity)
+        if (b.sparse)
         {
             status = litryn_shape_prepare_marks(&previous->inputs, &result->inputs, &replaced,
                                                 &runs, &patch);
@@ -4009,7 +3843,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         {
             status = join(&b, previous, result, &segments);
         }
-        if (status == LITRYN_OK && by_identity)
+        if (status == LITRYN_OK && b.sparse)
         {
             litryn_shape_apply_marks(&previous->inputs, &result->inputs, &replaced, &runs, &patch);
         }
@@ -4037,6 +3871,10 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
                 previous->strings = result->strings;
                 result->strings = swap;
             }
+            const litryn_edit_lineage old = previous->lineage;
+            previous->lineage = result->lineage;
+            result->lineage = old;
+            previous->epoch = result->epoch;
             litryn_typesetting_destroy(result);
             result = previous;
             ++result->generation;
@@ -4053,7 +3891,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         {
             given->store = NULL;
         }
-        result->input_stamp = request->source.stamp;
+        result->lineage.stamp = request->source.stamp;
         result->store = litryn_typography_identity_take(allocator, store, own, spare);
         spare = NULL;
     }
@@ -4107,6 +3945,7 @@ void litryn_typesetting_destroy(litryn_typesetting_result *result)
     litryn_vector_destroy(&result->environment);
     litryn_vector_destroy(&result->strings);
     litryn_vector_destroy(&result->changes);
+    litryn_edit_lineage_destroy(result->allocator, &result->lineage);
     litryn_typography_identity_drop(result->store);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_typesetting_result));

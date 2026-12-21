@@ -1,6 +1,7 @@
 #ifndef LITRYN_PARAGRAPH_PLAN_REUSE_CHECKS_H
 #define LITRYN_PARAGRAPH_PLAN_REUSE_CHECKS_H
 #ifdef LITRYN_TEXT_OPTIMIZER
+#include "edit_fixture.h"
 #include "paragraph_plan_stage.h"
 
 /* Rewinding from a fresh paragraph, the middle of a borrowed run, and its
@@ -640,6 +641,18 @@ static bool plan_reuse_composition(void)
         q.composition = &policy;
         q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
         q.reuse = store;
+        /* Supply the same edit information as a framed story. No
+         * comparison of repeated text may choose the insertion site. */
+        const litryn_edit_range changed =
+            t == 3 ? (litryn_edit_range){1, 1, 1} : (litryn_edit_range){2, 3, 0};
+        q.text.stamp = t + 1;
+        if (t == 3 || t == 4)
+        {
+            q.text.from = t;
+            q.text.ranges = &changed;
+            q.text.count = 1;
+            q.text.change = fixture_change;
+        }
         /* Every kept shaping, analysis and justification is compared with a full one. */
         q.verify_reuse = true;
         litryn_text_layout_report warm = {0};
@@ -1026,6 +1039,21 @@ static bool plan_reuse_splice(void)
         q.local_paragraph = stale ? 1 : edits[t].paragraph;
         q.local_count = stale ? 1 : edits[t].count;
         q.local_was = stale ? 1 : edits[t].was;
+        /* The split and join are explicit source changes. The stale
+         * store has no such certificate and must refuse the splice. */
+        const litryn_edit_range changed = {q.local_paragraph, q.local_paragraph + q.local_was,
+                                           q.local_count};
+        if (!stale && t >= 2)
+        {
+            q.text.stamp = t;
+            if (q.local_count != q.local_was)
+            {
+                q.text.from = t - 1;
+                q.text.ranges = &changed;
+                q.text.count = 1;
+                q.text.change = fixture_change;
+            }
+        }
         /* The last generation's plans, each held by it alone, and their lines. */
         const void *plans[8] = {0};
         const void *bodies[8] = {0};

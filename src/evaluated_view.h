@@ -226,7 +226,13 @@ typedef struct litryn_evaluated_taken
     const litryn_evaluated_run *runs;
     size_t run_count;
     bool moved;
+    const litryn_driver_sequence *before;
+    const litryn_driver_sequence *after;
 } litryn_evaluated_taken;
+
+/* A previous paragraph nominated by the authored owner of this chunk,
+ * including its offset when the owner spans several paragraphs. */
+size_t litryn_evaluated_previous_paragraph(const void *taken, size_t now);
 
 /* Whether `view` took `last`'s records but for the chunks it made again
  * (litryn_evaluated_request.last), and what it made. */

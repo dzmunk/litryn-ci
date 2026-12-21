@@ -987,8 +987,13 @@ target. Only trusted noncomposing arrows are handled, sending no edit: plain, Sh
 (Option on macOS) by word or paragraph; other modified arrows do nothing. Moves use no browser
 geometry, source, Lua or layout; vertical queries cost O(log stops-on-line + inspected records). The
 index keeps cells in page chunks (`litryn_native_edit_reader`, `litryn_native_edit_adopt`,
-`litryn_native_edit_assemble`), reusing a matched page's chunk only when every cell equals it. The
-worker builds its owners `without_movement` and `without_points`
+`litryn_native_edit_assemble`), reusing a matched page's chunk only when every cell equals it.
+Where paint order interleaves logical ranges, as with body text and notes on successive pages,
+the index splits ordered segments at gaps in their target numbers using the chunk's target
+directory. It sorts these slices and checks both target and range order at each new seam.
+Queries translate logical ranks to cells through the same slices. Where a single order cannot
+be certified, assembly checks the cells and constructs the full indexes.
+The worker builds its owners `without_movement` and `without_points`
 (`litryn_live_native_policy.queries_elsewhere`), where moves refuse; the inspection module builds
 those indexes.
 

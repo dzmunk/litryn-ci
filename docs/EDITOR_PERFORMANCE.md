@@ -60,12 +60,12 @@ on the same fixtures, sharing ranges raised the instruction count for the
 two pages in view. Less copying has yet to translate into faster layout.
 
 For a letter, split and join near the start of plain prose, shaping makes
-1, 2 and 1 paragraphs, compares 1, 2 and 2 and visits 2, 6 and 8 pieces at
-each size in either scope. No paragraph, run or signature records move.
-Matching stamps and shared typography also let shaping skip the paragraphs
-between separate changes. On Backspace in the note story it compares 373,
-4 and 4 paragraphs across the three sizes. A new store can still require
-comparisons throughout the story.
+1, 2 and 1 paragraphs and visits 2, 6 and 8 pieces at each size in either
+scope. Matching stamps let shaping skip the paragraphs between changes.
+The edit map also relates sizing passes derived from a common capture.
+On Backspace in the note story shaping compares 5, 2 and 2 paragraphs
+across the three sizes. Without a compatible predecessor or common capture
+the whole input still needs validation.
 
 The composer reads retained lines from the plans. For a letter near the start of plain
 prose it copies or holds 250, 1,548 and 3,958 records at the three sizes in both scopes.

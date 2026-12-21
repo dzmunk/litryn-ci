@@ -43,7 +43,7 @@ typedef struct litryn_shape_output
     litryn_u32 units_per_em, capabilities;
 } litryn_shape_output;
 
-/* A paragraph changed only within ASCII numbers. Only
+/* Unchanged ends with equal joining context outside the changed text. Only
  * consulted during a patch while the previous result is still immutable. */
 typedef struct litryn_shape_context
 {

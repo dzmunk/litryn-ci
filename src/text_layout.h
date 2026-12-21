@@ -70,9 +70,6 @@ typedef struct litryn_text_layout_frames
     litryn_u64 inputs, inputs_from;
     const litryn_edit_range *remade;
     size_t remade_count;
-    /* The evaluated driver's text changes. A layout row alone cannot
-     * establish text identity. */
-    litryn_typesetting_source text;
     litryn_u32 features; /* litryn_text_layout_features over all paragraphs, zero if absent. */
     /* Optional: each input paragraph's layout inputs, input_count of them (the materialized
      * paragraph inventory), or NULL with none, every value then zero. inputs_has states which of
@@ -259,6 +256,9 @@ struct litryn_text_layout_report;
 typedef struct litryn_text_layout_request
 {
     const litryn_text_itemization *items;
+    /* The evaluated driver's text changes. A layout row alone cannot
+     * establish text identity. */
+    litryn_edit_source text;
     /* Only immutable native font/backend resources + pure built-in prose policy.
      * Caller owns the cache; arbitrary/effectful callbacks must leave this NULL. */
     litryn_paragraph_reuse *reuse;

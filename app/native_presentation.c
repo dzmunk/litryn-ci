@@ -1607,8 +1607,6 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     return s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
 }
 
-/* Whether two runs of `count` stand-ins are the same, field by field: a stand-in's padding is
- * never written, so its bytes may differ where every field is equal. */
 static litryn_edit_range text_change(const void *ranges, size_t i)
 {
     const litryn_evaluated_run *runs = ranges;
@@ -1616,6 +1614,8 @@ static litryn_edit_range text_change(const void *ranges, size_t i)
     return (litryn_edit_range){run.was_first, run.was_first + run.was_count, run.count};
 }
 
+/* Whether two runs of `count` stand-ins are the same, field by field: a stand-in's padding is
+ * never written, so its bytes may differ where every field is equal. */
 static bool same_stand_ins(const litryn_text_layout_stand_in *a,
                            const litryn_text_layout_stand_in *z, size_t count)
 {
@@ -1824,6 +1824,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         s = litryn_document_composition(document, &composition);
     }
+    litryn_edit_source text_source = {0};
     litryn_text_layout_frames frames = {.publishing = policy->publishing, .story = policy->story};
     litryn_layout_unit measure = policy->measure;
     litryn_layout_unit page_extent = policy->page_extent;
@@ -2060,13 +2061,15 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * this very capture (assemble or take_to). A resumed realization
              * relocates context numbers and keeps their values. Its byte and
              * item bases move together up to the next range made again. */
-            frames.text.stamp = in->stamp;
+            text_source.stamp = in->stamp;
             if (was && view.paragraph_count == iv.paragraph_count)
             {
-                frames.text.from = was->stamp;
-                frames.text.ranges = runs;
-                frames.text.count = run_count;
-                frames.text.change = text_change;
+                text_source.from = was->stamp;
+                text_source.ranges = runs;
+                text_source.count = run_count;
+                text_source.change = text_change;
+                text_source.records = &view_kept;
+                text_source.previous = litryn_evaluated_previous_paragraph;
             }
         }
         /* A paginate starts on a new page (LANGUAGE §7), like an explicit page break. */
@@ -2088,6 +2091,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         report->phase = LITRYN_NATIVE_LAYOUT;
         litryn_text_layout_request request = {
+            .text = text_source,
             .reuse = policy->reuse,
             .observe_optimizer = policy->profile_optimizer ? optimizer_stage : NULL,
             .observe_optimizer_user = &optimizer_timer,
@@ -2143,11 +2147,17 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
 #ifdef LITRYN_TEXT_OPTIMIZER
         request.reference_search = policy->reference_search;
         request.verify_reuse = policy->verify_pages;
-        /* The proof's first part holds every other paragraph's records the last capture's. */
-        request.local_edit = edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
-        request.local_paragraph = edit.paragraph;
-        request.local_count = edit.count;
-        request.local_was = edit.was_count;
+        /* The capture checks whether placement can be local (including
+         * dependencies outside the range). Only the driver identifies
+         * the occurrence replaced among equivalent paragraphs. */
+        if (edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN && text_source.from && run_count == 1 &&
+            runs[0].count && runs[0].was_count)
+        {
+            request.local_edit = true;
+            request.local_paragraph = runs[0].first;
+            request.local_count = runs[0].count;
+            request.local_was = runs[0].was_count;
+        }
         request.hold = policy->hold_lines;
         request.hold_paragraphs = edit.held;
         request.hold_count = edit.held_count;

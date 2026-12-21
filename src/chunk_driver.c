@@ -1055,10 +1055,17 @@ static bool same_keys(const litryn_driver_records *records, const litryn_driver_
     {
         litryn_u64 a = 0;
         litryn_u64 b = 0;
-        const bool indexed = record_key(records, x->record, &a);
-        if (indexed != record_key(records, y->record, &b) || (indexed && a != b))
+        for (size_t i = 0;; ++i)
         {
-            return false;
+            const bool indexed = record_key(records, x->record, i, &a);
+            if (indexed != record_key(records, y->record, i, &b) || (indexed && a != b))
+            {
+                return false;
+            }
+            if (!indexed)
+            {
+                break;
+            }
         }
     }
     if (x->identity != y->identity || x->identity_count != y->identity_count ||

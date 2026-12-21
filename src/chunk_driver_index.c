@@ -19,7 +19,7 @@ static litryn_result chunk_ops(const entry *e, litryn_u64 label, bool insert,
     TRY(litryn_vector_append(&ops[NODES], &own, 1));
     const extra *x = e->extra;
     litryn_u64 key = 0;
-    if (x && record_key(x->owner->records, x->record, &key))
+    for (size_t i = 0; x && record_key(x->owner->records, x->record, i, &key); ++i)
     {
         const litryn_key_op o = {.pair = {.key = key, .label = label}, .insert = insert};
         TRY(litryn_vector_append(&ops[RECORDS], &o, 1));
@@ -361,12 +361,30 @@ size_t litryn_driver_sequence_named(const litryn_driver_sequence *s, litryn_u64 
 }
 
 size_t litryn_driver_sequence_lookup(const litryn_driver_sequence *s, litryn_u64 key,
+                                     size_t preferred,
                                      bool (*accept)(void *user, size_t i, const void *record),
                                      void *user)
 {
     if (!s || !accept)
     {
         return SIZE_MAX;
+    }
+    if (preferred < s->chunks.count)
+    {
+        const entry *e = litryn_blocks_get(&s->chunks, preferred);
+        const extra *x = e->extra;
+        litryn_u64 value;
+        for (size_t i = 0; x && record_key(x->owner->records, x->record, i, &value); ++i)
+        {
+            if (value == key)
+            {
+                if (accept(user, preferred, x->record))
+                {
+                    return preferred;
+                }
+                break;
+            }
+        }
     }
     litryn_key_cursor c;
     litryn_key_cursor_seek(s->index.tree[RECORDS], (litryn_key_pair){.key = key}, &c);
@@ -375,7 +393,7 @@ size_t litryn_driver_sequence_lookup(const litryn_driver_sequence *s, litryn_u64
     {
         const size_t i = labelled(s, p->label);
         const entry *e = litryn_blocks_get(&s->chunks, i);
-        if (e && e->extra && accept(user, i, e->extra->record))
+        if (i != preferred && e && e->extra && accept(user, i, e->extra->record))
         {
             return i;
         }

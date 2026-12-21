@@ -1363,19 +1363,17 @@ paragraph takes the paragraph-local edit again.
   ([Realization by chunk](#realization-by-chunk)). The evaluated view and the snapshot hold the same
   chunks, unit i being chunk i.
 - **Shaping** is one retained result per story, patched in place: Open shapes the story into one
-  reference-counted chunk, and after a change every paragraph whose signature equals the one its
-  paragraph had stays a piece of the chunk that shaped it, wherever it lies; only the others are
-  shaped, into a new chunk. Pairing keeps the common ends, then finds an ordered subsequence
-  of equal paragraphs between them. Comparing the two end alignments also supplies short
-  keys of the text, saved when signing a paragraph. Different keys rule out pairs in the
-  search, while equal keys still need an exact comparison. The edit graph in
-  `typesetting_pairs.c` records the furthest reach at each number of insertions and deletions. The first path to the far corner
-  keeps as many pairs as possible. Each kept pair carries the result of its exact comparison.
-  A search spends at most four times the combined paragraph count on positions and comparisons.
-  For denser changes it chooses the best single transition between the two end alignments,
-  comparing at most twice the shorter count. Both yield the same list format of changed
-  intervals. A mark added or removed early renumbers the later marks
-  and shapes their paragraphs (and the notes' bodies) again, keeping every paragraph between them.
+  reference-counted chunk. On an edit the driver's changes name the replacements.
+  Every paragraph in the certified gaps keeps its records by reference. In a
+  replacement of equal length each slot has a single candidate at the same offset.
+  For an unequal replacement, the evaluated view nominates moves by authored
+  node and offset within the owner's paragraphs. Only a change of position
+  within the replacement can split it, to keep the new records together.
+  Candidates must be ordered, in range and match in full. An unchanged
+  result at unchanged bases retains its whole piece directory. A new
+  paragraph can also replay runs from the corresponding slot in the replaced
+  interval with equal text, keys and context. Neither operation searches for
+  another alignment. Numbering changes can affect both marks and note bodies.
   The result states the runs of paragraphs it made again (`litryn_typesetting_report.changes`, as
   an edit map states its runs); line breaks and hyphenation keep the other paragraphs' records,
   hyphenation adding the paragraphs whose provider key changed to the runs, and the plan store
@@ -1393,15 +1391,16 @@ paragraph takes the paragraph-local edit again.
   compares them for a paragraph whose chunk the last itemization's is: one chunk at one place is
   equal, and another chunk's part is signed from its records when compared. The shaping
   holds the identity of the typography store its signatures were made against
-  (`litryn_typography_store_identity`). With shared records, the evaluated driver's
-  paragraph changes go straight to shaping as ranges. The session's input stamp
-  must identify the exact capture the driver took from, and the changes must
-  account for both paragraph counts. Between changes every chunk keeps its
-  paragraph, objects, supplier values and relative positions, even across a split
-  or join. The byte and item offsets each change by a constant in that range.
-  Rebinding clears the stamp. A different pass, a missing stamp, drop caps
-  or styled first lines require comparison. Shaping matches both ends and
-  aligns the middle of each changed interval independently.
+  (`litryn_typography_store_identity`). The input stamp names the itemization.
+  The shared edit map checks the changes against both paragraph counts and keeps
+  the transition with the result. Across two passes derived from one capture,
+  `litryn_edit_between` combines their replacements in that capture's numbering.
+  Only gaps retained by both passes survive. These retain all shaping inputs,
+  including supplier values and objects. Byte and item displacements are constant
+  within each gap. Rebinding clears the stamp. Missing evidence, drop caps and
+  styled first lines require validation of the whole input, using the same
+  replacement rule. Across typography stores without a shared pool the address
+  comparison expires, including for marks kept from an earlier pass.
   Against the same store a paragraph whose signature holds the chunk
   now at its place, at the same offsets in it, with the same contexts by number and the same plan
   inputs, is equal without being signed; one with a drop cap, a first-line style or objects is
@@ -1409,7 +1408,7 @@ paragraph takes the paragraph-local edit again.
   which then holds its chunk even when that is not keepable (made with the shaping's allocator):
   such a chunk is made again by every full realization, so only a paragraph kept from the last
   one's holds it, and a failed build leaves no chunk alive. Without shared records
-  every paragraph is signed again, its
+  a paragraph needing comparison is signed again, its
   contexts, objects and plan inputs by value; a values record is signed once a shaping, and every
   context pointing at it copies those bytes. A shaping owns its signature slots and orders them with the same
   persistent block index as breaks and hyphenation. Changing the paragraph count
@@ -1436,9 +1435,9 @@ paragraph takes the paragraph-local edit again.
   A run's key names strings by offset, which the store's content determines: the shaping keeps its store's
   strings (`litryn_typography_store_strings`), and a kept run's key is read again from the new
   store only where that store's strings differ. Stores end when fonts change.
-  In a paragraph made again, `typesetting_runs.c` checks whether the only text changes
-  are within nonempty ASCII numbers. A matching run entirely before or after those changes
-  can replay its glyphs in order, even when the number grows or shrinks
+  In a paragraph made again, `typesetting_runs.c` finds equal scalars at each end and
+  checks the surrounding joining context. A matching complete run in either part
+  can replay its glyphs in order, even when the changed text grows or shrinks
   ([TYPESETTING](TYPESETTING.md#a-runs-context)). This needs the same strings, relative range
   from the matching end, full paragraph context, face, key, level, script and direction.
   Both fresh and replayed glyphs go through normal cluster publication at the current positions.
@@ -1748,8 +1747,9 @@ the next paragraph is placed from (its region, the extent used, the footnote are
 owed, an open row; before a footnote body, the notes' area's top). The change names the range's
 chunks; each is made by placing from the cursor handed into it, the range searched and every later
 paragraph placed from its own plan (restored and moved where it stands inside one region, else set
-again from its kept lines). The walk first checks the plan at the previous place. A miss can
-use another paragraph's plan from the sequence's index of record keys. This index uses the
+again from its kept lines). Each lookup prefers the previous occurrence. A record may
+supply several keys. Plans use one for inputs with placement and one for the inputs alone,
+so a placement miss can still find breaks to replay. All keys use the
 same splice and label maintenance as the node and read indexes, and is verified against a flat
 reconstruction. The stage must compare all inputs before taking a candidate. The
 walk stops making at the first of a keep group that is handed the cursor the last generation's

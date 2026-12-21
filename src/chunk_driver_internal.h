@@ -91,10 +91,10 @@ static inline const litryn_driver_read *extra_reads(const extra *x)
     return (const litryn_driver_read *)(const void *)(extra_identities(x) + x->identity_count);
 }
 
-static inline bool record_key(const litryn_driver_records *records, const void *record,
+static inline bool record_key(const litryn_driver_records *records, const void *record, size_t i,
                               litryn_u64 *key)
 {
-    return record && records && records->key && records->key(records->user, record, key);
+    return record && records && records->key && records->key(records->user, record, i, key);
 }
 
 static inline litryn_u64 label_of(const litryn_blocks *chunks, size_t chunk)

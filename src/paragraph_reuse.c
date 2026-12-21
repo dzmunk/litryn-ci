@@ -554,15 +554,27 @@ static void plan_drop(void *user, const void *record)
     plan_release((reuse_plan *)(void *)record);
 }
 
-static bool plan_hash(void *user, const void *record, litryn_u64 *hash)
+static litryn_u64 append_hash(litryn_u64 hash, const unsigned char *data, size_t length)
+{
+    for (size_t i = 0; i < length; ++i)
+    {
+        hash ^= data[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+/* Index exact placement as well as the position-independent key. Both
+ * belong to the same immutable plan, held and removed together. */
+static bool plan_hash(void *user, const void *record, size_t i, litryn_u64 *hash)
 {
     (void)user;
     const reuse_plan *e = record;
-    if (!e->ready || !e->body->length)
+    if (!e->ready || !e->body->length || i > 1 || (i && !e->placement_length))
     {
         return false;
     }
-    *hash = e->body->hash;
+    *hash = i ? append_hash(e->body->hash, e->placement, e->placement_length) : e->body->hash;
     return true;
 }
 
@@ -1628,59 +1640,32 @@ static bool own_lines(const litryn_optimizer_builder *b, const litryn_paragraph_
     return !b->walking || i == (in == b->request->reuse ? walk_was(b, pi) : pi);
 }
 
-/* Whether plan x, paragraph i of its generation, holds the key just staged: placed where this
- * paragraph is (*hit, true), else the first equal key placed elsewhere (*equal). */
-static bool probe_plan(litryn_optimizer_builder *b, const reuse_plan *x, size_t i,
-                       const reuse_body *e, const unsigned char *data, size_t placement_length,
-                       bool free, size_t *hit, size_t *equal)
-{
-    ++b->report.reuse_probes;
-    if (!x || !x->ready || x->body->hash != e->hash || x->body->length != e->length)
-    {
-        return false;
-    }
-    /* Placement first: equal keys placed elsewhere are compared only if none restores. */
-    if (free && (x->placement_length != placement_length ||
-                 memcmp(data + e->length, x->placement, placement_length)))
-    {
-        if (*equal == SIZE_MAX)
-        {
-            b->report.reuse_compare_bytes += e->length;
-            if (!memcmp(data, plan_key(x), e->length))
-            {
-                *equal = i;
-            }
-        }
-        return false;
-    }
-    b->report.reuse_compare_bytes += e->length;
-    if (!memcmp(data, plan_key(x), e->length))
-    {
-        *hit = i;
-        return true;
-    }
-    return false;
-}
-
 typedef struct plan_lookup
 {
     litryn_optimizer_builder *builder;
     const reuse_body *key;
     const unsigned char *data;
-    size_t placement_length;
-    bool free;
-    size_t hit, equal;
+    size_t placement;
+    bool exact;
 } plan_lookup;
 
-/* A content hash names candidates only. Compare the entire key and the placement. In a
- * local walk, once the old place has been tried a replayable plan suffices. Searching every
- * occurrence of a repeated paragraph would make a local edit read the whole story. */
+/* Both index keys nominate candidates. Check placement for in-place
+ * restoration and the full input for either restoration or replay. */
 static bool candidate(void *user, size_t i, const void *record)
 {
-    plan_lookup *q = user;
-    return probe_plan(q->builder, record, i, q->key, q->data, q->placement_length, q->free, &q->hit,
-                      &q->equal) ||
-           (q->builder->walking && q->equal != SIZE_MAX);
+    (void)i;
+    const plan_lookup *q = user;
+    const reuse_plan *x = record;
+    ++q->builder->report.reuse_probes;
+    if (x->body->hash != q->key->hash || x->body->length != q->key->length ||
+        (q->exact &&
+         (x->placement_length != q->placement ||
+          (q->placement && memcmp(x->placement, q->data + q->key->length, q->placement)))))
+    {
+        return false;
+    }
+    q->builder->report.reuse_compare_bytes += q->key->length;
+    return !memcmp(q->data, plan_key(x), q->key->length);
 }
 
 /* The last generation's entry for a paragraph the shaping kept from it, when it has a plan. */
@@ -2002,38 +1987,23 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         *hit = true;
         return LITRYN_OK;
     }
-    k.hash = UINT64_C(14695981039346656037);
-    for (size_t i = 0; !same && i < k.length; ++i)
-    {
-        k.hash ^= data[i];
-        k.hash *= UINT64_C(1099511628211);
-    }
-    k.hash = same && k.length ? kept->body->hash : k.hash;
+    k.hash = same && k.length ? kept->body->hash
+                              : append_hash(UINT64_C(14695981039346656037), data, k.length);
     /* The store's last generation, then its partner's: keys are exact inputs, so an equal key in
      * either is the same plan. */
     const litryn_paragraph_reuse *stores[2] = {b->request->reuse, b->request->reuse->partner};
     const litryn_paragraph_reuse *equal_in = NULL;
     size_t equal = SIZE_MAX;
-    for (size_t at = 0; at < 2 && stores[at]; ++at)
+    plan_lookup lookup = {.builder = b, .key = &k, .data = data, .placement = e.placement_length};
+    const litryn_u64 exact = free && e.placement_length
+                                 ? append_hash(k.hash, data + k.length, e.placement_length)
+                                 : k.hash;
+    for (size_t at = 0; k.length && at < 2 && stores[at]; ++at)
     {
-        plan_lookup lookup = {.builder = b,
-                              .key = &k,
-                              .data = data,
-                              .placement_length = e.placement_length,
-                              .free = free,
-                              .hit = SIZE_MAX,
-                              .equal = equal_in ? equal : SIZE_MAX};
         const size_t own = b->walking ? (at ? pi : walk_was(b, pi)) : SIZE_MAX;
-        if (k.length && own < last_count(stores[at]))
-        {
-            (void)candidate(&lookup, own, read_plan(b, stores[at], own));
-        }
-        if (k.length && lookup.hit == SIZE_MAX && (!b->walking || lookup.equal == SIZE_MAX))
-        {
-            (void)litryn_driver_sequence_lookup(stores[at]->plans, k.hash, candidate, &lookup);
-        }
-        const size_t taken = lookup.hit;
-        const size_t found = lookup.equal;
+        lookup.exact = free;
+        const size_t taken =
+            litryn_driver_sequence_lookup(stores[at]->plans, exact, own, candidate, &lookup);
         if (taken != SIZE_MAX)
         {
             const reuse_plan *x = read_plan(b, stores[at], taken);
@@ -2047,10 +2017,15 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
             *hit = true;
             return LITRYN_OK;
         }
-        if (!equal_in && found != SIZE_MAX)
+        if (free && !equal_in)
         {
-            equal_in = stores[at];
-            equal = found;
+            lookup.exact = false;
+            equal =
+                litryn_driver_sequence_lookup(stores[at]->plans, k.hash, own, candidate, &lookup);
+            if (equal != SIZE_MAX)
+            {
+                equal_in = stores[at];
+            }
         }
     }
     k.identity = r->identities + 1 < r->identity_end ? ++r->identities : 0;

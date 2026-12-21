@@ -352,6 +352,43 @@ static bool optical_kerning_face(void)
     return true;
 }
 
+/* The letter before the run, past the transparent fatha, controls
+ * whether the beh takes a joining form. A dual-joining replacement
+ * preserves it, a right-joining one changes it. */
+static bool joining_context(void)
+{
+    hb_blob_t *blob = hb_blob_create_from_file_or_fail(
+        LITRYN_TEST_FONT_ROOT "/dependencies/harfbuzz/perf/fonts/Amiri-Regular.ttf");
+    CHECK(blob != NULL);
+    hb_face_t *face = hb_face_create(blob, 0);
+    hb_font_t *font = hb_font_create(face);
+    litryn_typesetting_harfbuzz_context context = {.allocator = litryn_allocator_system()};
+    const char *texts[] = {"ب\u064eب", "ت\u064eب", "د\u064eب"};
+    litryn_u64 glyphs[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_typesetting_shape_request q = {.utf8 = (const unsigned char *)texts[i],
+                                                    .logical_start = strlen(texts[i]) - strlen("ب"),
+                                                    .logical_length = strlen("ب"),
+                                                    .context_length = strlen(texts[i]),
+                                                    .font_token = font,
+                                                    .direction = LITRYN_TYPESETTING_RTL,
+                                                    .level = 1,
+                                                    .ending = true,
+                                                    .script = {.tag = {'A', 'r', 'a', 'b'}}};
+        shaped_text run = {0};
+        bool accepted = false;
+        CHECK(litryn_typesetting_harfbuzz_shape(&context, &q, keep, &run, &accepted) == LITRYN_OK &&
+              accepted && run.count == 1);
+        glyphs[i] = run.glyphs[0].glyph;
+    }
+    CHECK(glyphs[0] && glyphs[2] && glyphs[0] == glyphs[1] && glyphs[1] != glyphs[2]);
+    hb_font_destroy(font);
+    hb_face_destroy(face);
+    hb_blob_destroy(blob);
+    return true;
+}
+
 /* A run's context (TYPESETTING "A run's context"): the digit context fixture's `calt` turns x
  * after a digit into X and y before one into Y. Shaped in one buffer they fire; with each digit
  * outside the run, given as context before and after it, they do not, and the run's glyphs are the
@@ -521,7 +558,7 @@ int main(void)
     if (!plumbing())
         return 1;
 #ifdef LITRYN_TEST_FONT_ROOT
-    if (!optical_kerning_face() || !shaping_cache() || !run_context())
+    if (!optical_kerning_face() || !shaping_cache() || !run_context() || !joining_context())
         return 1;
 #endif
     puts("PASS: exact-version HarfBuzz design-unit/cluster adapter");

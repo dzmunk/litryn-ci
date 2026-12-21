@@ -32,6 +32,37 @@ typedef struct litryn_edit_range
     size_t start, end, length;
 } litryn_edit_range;
 
+/* Each nonzero stamp names a single sequence in the owner's lifetime.
+ * A range names records replaced from that sequence. The caller certifies
+ * that every gap keeps the same records with constant displacements. */
+typedef struct litryn_edit_source
+{
+    uint64_t stamp, from;
+    const void *ranges;
+    size_t count;
+    litryn_edit_range (*change)(const void *ranges, size_t i);
+    /* Optional nomination within a replacement, in the coordinates of
+     * from. It grants no reuse without comparing the complete inputs. */
+    const void *records;
+    size_t (*previous)(const void *records, size_t now);
+} litryn_edit_source;
+
+/* Last transition held by a consumer. It may read several successors
+ * of one input, e.g. successive passes that lay out a single edit. */
+typedef struct litryn_edit_lineage
+{
+    uint64_t stamp, from;
+    size_t before, count;
+    litryn_edit_range *ranges;
+} litryn_edit_lineage;
+
+/* Stage a succession without modifying the previous lineage. Incompatible
+ * or missing evidence leaves only the new stamp, no certified gaps. */
+litryn_result litryn_edit_successor(litryn_allocator, const litryn_edit_source *,
+                                    const litryn_edit_lineage *, size_t was, size_t now,
+                                    litryn_edit_lineage *);
+void litryn_edit_lineage_destroy(litryn_allocator, litryn_edit_lineage *);
+
 /* A space's runs, in order and apart, and before each the growth of those before it. */
 typedef struct litryn_edit_runs
 {
@@ -223,4 +254,10 @@ static inline size_t litryn_edit_map_growth(const litryn_edit_map *m, litryn_edi
 {
     return litryn_edit_map_moved(m, s, m->space[s].count);
 }
+
+/* Two validated change lists from one common sequence to two successors.
+ * Walk the changes from the first successor to the second. A record is
+ * retained only if both kept it from the common sequence. */
+bool litryn_edit_between(litryn_edit_walk *from, litryn_edit_walk *to, litryn_edit_range *out);
+
 #endif

@@ -201,3 +201,106 @@ size_t litryn_edit_index_last(const litryn_edit_index *r, size_t now, size_t *ch
     }
     return now - litryn_edit_index_moved(r, lo);
 }
+
+void litryn_edit_lineage_destroy(litryn_allocator a, litryn_edit_lineage *lineage)
+{
+    litryn_deallocate(a, lineage->ranges, lineage->count * sizeof(*lineage->ranges),
+                      alignof(litryn_edit_range));
+    *lineage = (litryn_edit_lineage){0};
+}
+
+litryn_result litryn_edit_successor(litryn_allocator a, const litryn_edit_source *source,
+                                    const litryn_edit_lineage *previous, size_t was, size_t now,
+                                    litryn_edit_lineage *out)
+{
+    *out = (litryn_edit_lineage){.stamp = source->stamp};
+    if (!source->stamp || !source->from || !source->change || !source->count || !previous ||
+        !previous->stamp)
+    {
+        return LITRYN_OK;
+    }
+    const bool direct = source->from == previous->stamp;
+    if (!direct && source->from != previous->from)
+    {
+        return LITRYN_OK;
+    }
+    const size_t count = direct ? was : previous->before;
+    if (source->count > SIZE_MAX / sizeof(litryn_edit_range))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_edit_range *ranges = NULL;
+    const size_t bytes = source->count * sizeof(*ranges);
+    const litryn_result result =
+        litryn_allocate(a, bytes, alignof(litryn_edit_range), (void **)&ranges);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    size_t first = 0;
+    size_t left = now;
+    for (size_t i = 0; i < source->count; ++i)
+    {
+        const litryn_edit_range r = source->change(source->ranges, i);
+        if (r.start < first || (i && r.start == first) || r.start > r.end || r.end > count ||
+            r.start - first > left || r.length > left - (r.start - first))
+        {
+            litryn_deallocate(a, ranges, bytes, alignof(litryn_edit_range));
+            return LITRYN_OK;
+        }
+        ranges[i] = r;
+        left -= r.start - first + r.length;
+        first = r.end;
+    }
+    if (count - first != left)
+    {
+        litryn_deallocate(a, ranges, bytes, alignof(litryn_edit_range));
+        return LITRYN_OK;
+    }
+    out->from = source->from;
+    out->before = count;
+    out->count = source->count;
+    out->ranges = ranges;
+    return LITRYN_OK;
+}
+
+/* Merge connected replacements in the common numbering. At their two
+ * ends each walk gives the displacement into its own successor. */
+bool litryn_edit_between(litryn_edit_walk *from, litryn_edit_walk *to, litryn_edit_range *out)
+{
+    size_t start = 0;
+    size_t end = 0;
+    const size_t was = from->moved;
+    const size_t now = to->moved;
+    bool any = false;
+    while (from->k < from->count || to->k < to->count)
+    {
+        litryn_edit_walk *walk =
+            to->k == to->count ||
+                    (from->k < from->count && from->runs[from->k].start <= to->runs[to->k].start)
+                ? from
+                : to;
+        const litryn_edit_range r = walk->runs[walk->k];
+        if (any && r.start > end)
+        {
+            break;
+        }
+        if (!any)
+        {
+            start = r.start;
+            any = true;
+        }
+        if (r.end > end)
+        {
+            end = r.end;
+        }
+        walk->moved += r.length - (r.end - r.start);
+        ++walk->k;
+    }
+    if (any)
+    {
+        *out =
+            (litryn_edit_range){start + was, end + from->moved, (end + to->moved) - (start + now)};
+    }
+    return any;
+}

@@ -1440,11 +1440,101 @@ static bool hash_slots(void)
     return true;
 }
 
+/* Each of five records is kept, deleted or replaced by two fresh
+ * records. Materialize the origin of each output independently. */
+typedef struct successor
+{
+    litryn_edit_range runs[5];
+    size_t records[10];
+    size_t count, length;
+} successor;
+
+static successor make_successor(unsigned code)
+{
+    successor s = {0};
+    for (size_t i = 0; i < 5; ++i, code /= 3)
+    {
+        const unsigned action = code % 3;
+        if (!action)
+        {
+            s.records[s.length++] = i;
+        }
+        else
+        {
+            const size_t length = action == 1 ? 0 : 2;
+            s.runs[s.count++] = (litryn_edit_range){i, i + 1, length};
+            for (size_t j = 0; j < length; ++j)
+            {
+                s.records[s.length++] = SIZE_MAX;
+            }
+        }
+    }
+    return s;
+}
+
+static bool successive_edits(void)
+{
+    for (unsigned i = 0; i < 243; ++i)
+    {
+        const successor x = make_successor(i);
+        for (unsigned j = 0; j < 243; ++j)
+        {
+            const successor y = make_successor(j);
+            litryn_edit_walk left = litryn_edit_walk_of(x.runs, x.count);
+            litryn_edit_walk right = litryn_edit_walk_of(y.runs, y.count);
+            litryn_edit_range ranges[10];
+            size_t count = 0;
+            while (count < 10 && litryn_edit_between(&left, &right, &ranges[count]))
+            {
+                ++count;
+            }
+            size_t offsets[10];
+            size_t kept;
+            litryn_edit_index index;
+            CHECK(litryn_edit_index_build(ranges, count, x.length, y.length, offsets, &index,
+                                          &kept) == LITRYN_OK);
+            size_t matches = 0;
+            for (size_t at = 0; at < y.length; ++at)
+            {
+                size_t expected = SIZE_MAX;
+                for (size_t k = 0; y.records[at] != SIZE_MAX && k < x.length; ++k)
+                {
+                    if (y.records[at] == x.records[k])
+                    {
+                        expected = k;
+                        ++matches;
+                    }
+                }
+                CHECK(litryn_edit_index_last(&index, at, NULL) == expected);
+            }
+            CHECK(kept == matches);
+        }
+    }
+    return true;
+}
+
 /* The edit map: a number before the range stays, one inside it is the edit's, one at or past its
  * end moves by the growth (modular, shrinking too); an empty range is an insertion, a number at it
  * after it; an unstated space says nothing. */
 static bool edit_indices(void)
 {
+    CHECK(successive_edits());
+    /* Different edits of one sequence. The first removes records the
+     * second replaces, then their distinct insertions shift the tail. */
+    const litryn_edit_range left[] = {{1, 4, 0}, {6, 6, 2}, {10, 11, 0}};
+    const litryn_edit_range right[] = {{2, 5, 2}, {8, 8, 1}, {10, 11, 0}};
+    litryn_edit_walk a = litryn_edit_walk_of(left, 3);
+    litryn_edit_walk b = litryn_edit_walk_of(right, 3);
+    litryn_edit_range delta;
+    CHECK(litryn_edit_between(&a, &b, &delta) && delta.start == 1 && delta.end == 2 &&
+          delta.length == 3);
+    CHECK(litryn_edit_between(&a, &b, &delta) && delta.start == 3 && delta.end == 5 &&
+          !delta.length);
+    CHECK(litryn_edit_between(&a, &b, &delta) && delta.start == 7 && delta.end == 7 &&
+          delta.length == 1);
+    CHECK(litryn_edit_between(&a, &b, &delta) && delta.start == 9 && delta.end == 9 &&
+          !delta.length);
+    CHECK(!litryn_edit_between(&a, &b, &delta));
     /* A deletion and an insertion at its end start at the same new number. */
     const litryn_edit_range runs[] = {{2, 5, 0}, {5, 5, 2}, {7, 8, 3}, {10, 11, 0}};
     size_t offsets[4], kept;

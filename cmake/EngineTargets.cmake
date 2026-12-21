@@ -40,7 +40,7 @@ if(LITRYN_BUILD_EDITING)
 endif()
 
 if(LITRYN_BUILD_TYPESETTING)
-    add_library(litryn_typesetting STATIC src/typesetting.c src/typesetting_marks.c src/typesetting_pairs.c src/typesetting_runs.c src/typesetting_segments.c src/typesetting_shape.c src/optical_kerning.c)
+    add_library(litryn_typesetting STATIC src/typesetting.c src/typesetting_marks.c src/typesetting_runs.c src/typesetting_segments.c src/typesetting_shape.c src/optical_kerning.c)
     add_library(litryn::typesetting ALIAS litryn_typesetting)
     target_link_libraries(litryn_typesetting PUBLIC litryn::core PRIVATE litryn_utf8proc litryn_sheenbidi)
     litryn_configure_target(litryn_typesetting)
