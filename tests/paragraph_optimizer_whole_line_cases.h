@@ -432,7 +432,8 @@ static bool whole_line_text(hb_font_t *font, const char *name, const char *text,
     size_t glyphs = 0;
     size_t hyphenated = 0;
     for (size_t i = 0; i < cv.line_count; ++i)
-        hyphenated += v.lines[i].discretionary && i + 2 < cv.line_count;
+        hyphenated +=
+            litryn_paragraph_optimizer_line_at(v.result, i).discretionary && i + 2 < cv.line_count;
     /* Hyphenated lines stand mid-paragraph, each followed by its word's rest. */
     CHECK(hyphenated != 0 || !hyphens);
     /* The text's own lines, which a run from resource 0 checks (the others share them): each

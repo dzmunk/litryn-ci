@@ -2063,15 +2063,17 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
     const litryn_line_compose_line *was =
         (const litryn_line_compose_line *)src.chunk->lines.data + from.lines;
     if (count > plan->line_count - at ||
-        (at + count < plan->line_count && litryn_line_plan_at(plan, at + count)->paragraph == pi) ||
-        (count && (litryn_line_plan_at(plan, at)->paragraph != pi ||
-                   litryn_line_plan_at(plan, at + count - 1)->paragraph != pi)))
+        (at + count < plan->line_count &&
+         litryn_line_plan_at(plan, at + count).line.paragraph == pi) ||
+        (count && (litryn_line_plan_at(plan, at).line.paragraph != pi ||
+                   litryn_line_plan_at(plan, at + count - 1).line.paragraph != pi)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     for (size_t k = 0; b->request->reuse->verify && k < count; ++k)
     {
-        const litryn_line_plan_line *l = litryn_line_plan_at(plan, at + k);
+        const litryn_line_selection selection = litryn_line_plan_at(plan, at + k);
+        const litryn_line_plan_line *l = &selection.line;
         const litryn_line_compose_line *x = &was[k];
         if (l->paragraph != pi || l->logical_start < start || x->logical_start < from.logical ||
             l->consumed_boundary < start || x->consumed_boundary < from.logical ||
@@ -2079,7 +2081,7 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
             l->consumed_boundary - start != x->consumed_boundary - from.logical ||
             l->end != x->end ||
             x->max_inline_advance != (l->measure ? l->measure : b->request->max_inline_advance) ||
-            !litryn_line_origin_equal(x->origin, litryn_line_plan_origin(plan, at + k)))
+            !litryn_line_origin_equal(x->origin, selection.origin))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2120,10 +2122,10 @@ static litryn_result run_lines(const builder *b, const litryn_line_compose_resul
     {
         const size_t end = run->paragraph + run->count;
         if (count > plan->line_count - *at ||
-            (count && (litryn_line_plan_at(plan, *at)->paragraph < run->paragraph ||
-                       litryn_line_plan_at(plan, *at + count - 1)->paragraph >= end)) ||
+            (count && (litryn_line_plan_at(plan, *at).line.paragraph < run->paragraph ||
+                       litryn_line_plan_at(plan, *at + count - 1).line.paragraph >= end)) ||
             (*at + count < plan->line_count &&
-             litryn_line_plan_at(plan, *at + count)->paragraph < end))
+             litryn_line_plan_at(plan, *at + count).line.paragraph < end))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2182,7 +2184,7 @@ static litryn_result copy_paragraph(builder *b, const litryn_line_plan *plan, si
         x->first_mapping = CMOVE(x->first_mapping, mappings);
         x->first_bidi_run = CMOVE(x->first_bidi_run, bidi);
         x->first_visual_cluster = CMOVE(x->first_visual_cluster, visual);
-        x->origin = litryn_line_plan_origin(plan, *at + k);
+        x->origin = litryn_line_plan_at(plan, *at + k).origin;
     }
     litryn_line_compose_mapping *maps;
     SLICE(&b->result->mappings, c->mappings.data, cf.mappings, ct.mappings,
@@ -2686,7 +2688,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
         const paragraph_base base =
             base_now(b, litryn_typesetting_paragraph_at(&b->text, pi).logical_start);
         TRY(litryn_vector_append(&b->result->bases, &base, 1));
-        if (mixed && (at == plan->line_count || litryn_line_plan_at(plan, at)->paragraph > pi))
+        if (mixed && (at == plan->line_count || litryn_line_plan_at(plan, at).line.paragraph > pi))
         {
             b->planned = false;
             TRY(build_paragraph(b, pi));
@@ -2706,7 +2708,8 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_line_plan_line *l = litryn_line_plan_at(plan, at++);
+            const litryn_line_selection selection = litryn_line_plan_at(plan, at++);
+            const litryn_line_plan_line *l = &selection.line;
             if (l->paragraph != pi || l->logical_start != start || l->continuation)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2725,21 +2728,21 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             size_t before = b->result->lines.length;
-            litryn_layout_unit following =
-                at < plan->line_count && litryn_line_plan_at(plan, at)->continuation
-                    ? litryn_line_plan_at(plan, at)->measure
-                    : 0;
+            const litryn_line_selection next =
+                at < plan->line_count ? litryn_line_plan_at(plan, at) : (litryn_line_selection){0};
+            const litryn_layout_unit following = next.line.continuation ? next.line.measure : 0;
             TRY(selected_line(b, l, following));
             litryn_line_compose_line *made = (litryn_line_compose_line *)b->result->lines.data;
-            made[before].origin = litryn_line_plan_origin(plan, at - 1);
+            made[before].origin = selection.origin;
             if (b->result->lines.length - before == 2)
             {
                 if (at == plan->line_count)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
-                made[before + 1].origin = litryn_line_plan_origin(plan, at);
-                const litryn_line_plan_line *extra = litryn_line_plan_at(plan, at++);
+                made[before + 1].origin = next.origin;
+                const litryn_line_plan_line *extra = &next.line;
+                ++at;
                 if (!extra->continuation || extra->paragraph != pi ||
                     extra->logical_start != l->consumed_boundary ||
                     extra->visible_end != l->consumed_boundary ||

@@ -193,6 +193,132 @@ static litryn_text_display_plan test_plan_at(const void *user, size_t paragraph)
     return ((const litryn_text_display_plan *)user)[paragraph];
 }
 
+/* An allocation failure while deciding a pending page must leave the
+ * signer retryable, including when earlier pages are already decided. */
+static bool retry_page_signatures(litryn_text_display_request q,
+                                  const litryn_text_display_view *direct)
+{
+    litryn_glyph_geometry_view g;
+    CHECK(litryn_glyph_geometry_get(q.geometry, &g) == LITRYN_OK);
+    size_t attempts = 0;
+    for (size_t fail = 0; fail <= attempts; ++fail)
+    {
+        test_allocator_state memory = {0};
+        const litryn_allocator a = test_allocator_make(&memory);
+        litryn_text_display_signer *signer = NULL;
+        CHECK(litryn_text_display_signer_create(a, &q, NULL, g.page_count, &signer) == LITRYN_OK);
+        q.signer = signer;
+        for (size_t p = 0; p < g.page_count; ++p)
+        {
+            CHECK(litryn_text_display_defer_page(signer, p, &g.pages[p],
+                                                 g.lines + g.pages[p].first_line) == LITRYN_OK);
+        }
+        const size_t before = memory.attempts;
+        if (fail)
+        {
+            memory.fail_on_attempt = before + fail;
+            CHECK(litryn_text_display_sign_built(signer, q.geometry) == LITRYN_ERROR_OUT_OF_MEMORY);
+            memory.fail_on_attempt = 0;
+        }
+        CHECK(litryn_text_display_sign_built(signer, q.geometry) == LITRYN_OK);
+        if (!fail)
+        {
+            attempts = memory.attempts - before;
+        }
+        litryn_text_display *retry = NULL;
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_capture(a, &q, &retry) == LITRYN_OK &&
+              litryn_text_display_get(retry, &v) == LITRYN_OK && !v.undecided_pages &&
+              v.storage_bytes == direct->storage_bytes && v.line_count == direct->line_count);
+        litryn_text_display_signer_destroy(signer);
+        q.signer = NULL;
+        for (size_t l = 0; l < v.line_count; ++l)
+        {
+            CHECK(litryn_text_display_same_signature(&v, l, direct, l) ==
+                  litryn_text_display_same_signature(direct, l, direct, l));
+        }
+        litryn_text_display_destroy(retry);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* Two captures outlive their signer. With a distinct allocator the same
+ * blocks must be copied at the same exact charge. */
+static bool line_signatures_lifetime(const litryn_pagination_result *pagination,
+                                     litryn_text_display_request q, size_t pages)
+{
+    test_allocator_state memory = {0};
+    const litryn_allocator a = test_allocator_make(&memory);
+    litryn_record_ids ids = {0};
+    q.ids = &ids;
+    litryn_text_display_signer *signer = NULL;
+    CHECK(litryn_text_display_signer_create(a, &q, NULL, pages, &signer) == LITRYN_OK);
+    q.signer = signer;
+    const litryn_glyph_geometry_request g = {
+        .pagination = pagination, .reuse = litryn_text_display_sign_page, .reuse_user = signer};
+    litryn_glyph_geometry_report geometry = {0};
+    CHECK(litryn_glyph_geometry_build(litryn_allocator_system(), &g, &geometry) == LITRYN_OK);
+    q.geometry = geometry.result;
+    const size_t attempts = memory.attempts;
+    litryn_text_display *first = NULL, *second = NULL, *tight = NULL;
+    litryn_text_display_view x, y, z;
+    CHECK(litryn_text_display_capture(a, &q, &first) == LITRYN_OK &&
+          litryn_text_display_get(first, &x) == LITRYN_OK && x.line_count && x.signatures);
+    CHECK(retry_page_signatures(q, &x));
+    q.limits.storage_bytes = x.storage_bytes;
+    test_allocator_state scratch = {0};
+    q.records = a;
+    CHECK(litryn_text_display_capture(test_allocator_make(&scratch), &q, &second) == LITRYN_OK &&
+          litryn_text_display_get(second, &y) == LITRYN_OK && x.storage_bytes == y.storage_bytes);
+    q.records = (litryn_allocator){0};
+    test_allocator_state separate = {0};
+    CHECK(litryn_text_display_capture(test_allocator_make(&separate), &q, &tight) == LITRYN_OK &&
+          litryn_text_display_get(tight, &z) == LITRYN_OK && z.storage_bytes == x.storage_bytes &&
+          z.line_count == y.line_count && z.counted.copied == y.counted.copied + y.line_count);
+    for (size_t p = 0; p < pages; ++p)
+    {
+        CHECK(x.signatures[p] && x.signatures[p] == y.signatures[p] &&
+              x.signatures[p] != z.signatures[p]);
+    }
+    --q.limits.storage_bytes;
+    litryn_text_display *refused = first;
+    CHECK(litryn_text_display_capture(a, &q, &refused) == LITRYN_ERROR_LIMIT && refused == first);
+    litryn_text_display_signer_destroy(signer);
+    litryn_text_display_destroy(first);
+    for (size_t l = 0; l < y.line_count; ++l)
+    {
+        CHECK(litryn_text_display_same_signature(&y, l, &z, l) ==
+              litryn_text_display_same_signature(&y, l, &y, l));
+    }
+    litryn_text_display_destroy(tight);
+    CHECK(!separate.live_count && !separate.metadata_error);
+    litryn_text_display_destroy(second);
+    CHECK(!scratch.live_count && !scratch.metadata_error);
+    litryn_glyph_geometry_destroy(geometry.result);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    q.signer = NULL;
+    q.geometry = NULL;
+    for (size_t i = 1; i <= attempts; ++i)
+    {
+        memory.fail_on_attempt = memory.attempts + i;
+        signer = NULL;
+        litryn_result s = litryn_text_display_signer_create(a, &q, NULL, pages, &signer);
+        if (s == LITRYN_OK)
+        {
+            const litryn_glyph_geometry_request retry = {.pagination = pagination,
+                                                         .reuse = litryn_text_display_sign_page,
+                                                         .reuse_user = signer};
+            geometry = (litryn_glyph_geometry_report){0};
+            s = litryn_glyph_geometry_build(litryn_allocator_system(), &retry, &geometry);
+            litryn_glyph_geometry_destroy(geometry.result);
+        }
+        litryn_text_display_signer_destroy(signer);
+        CHECK(s == LITRYN_ERROR_OUT_OF_MEMORY && !memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
 /* A display captured from geometry built with a signer for request q. */
 static litryn_result signed_display(const litryn_pagination_result *pagination,
                                     litryn_text_display_request *q, size_t pages,
@@ -400,11 +526,14 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
         litryn_text_display *first = NULL;
         litryn_text_display *second = NULL;
         litryn_text_display *third = NULL;
+        CHECK(line_signatures_lifetime(pagination, signed_q, v.page_count));
+        signed_q.records = test_allocator_make(&a);
+        signed_q.plan_generation = 7;
         CHECK(signed_display(pagination, &signed_q, v.page_count, test_allocator_make(&a),
                              &built[0], &first) == LITRYN_OK);
         litryn_text_display_view fv;
-        CHECK(litryn_text_display_get(first, &fv) == LITRYN_OK && fv.signature_ends &&
-              !fv.matches && !fv.matched_pages);
+        CHECK(litryn_text_display_get(first, &fv) == LITRYN_OK && fv.signatures && !fv.matches &&
+              !fv.matched_pages);
         for (size_t p = 0; p < fv.page_count; ++p)
         {
             CHECK(!fv.page_lines[p].chunk ||
@@ -412,6 +541,9 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
         }
         const litryn_u64 first_ids = ids.next;
         signed_q.previous = first;
+        const litryn_text_display_local local = {.paragraph = paragraphs,
+                                                 .plan_generation = signed_q.plan_generation};
+        signed_q.local = &local;
         CHECK(signed_display(pagination, &signed_q, v.page_count, test_allocator_make(&a),
                              &built[1], &second) == LITRYN_OK);
         litryn_text_display_view sv;
@@ -428,10 +560,44 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
             CHECK(!sv.page_lines[p].chunk ||
                   sv.page_lines[p].chunk->id == fv.page_lines[sv.matches[p]].chunk->id);
         }
+        for (size_t p = 0; p < sv.page_count; ++p)
+        {
+            CHECK(litryn_text_display_same_page_lines(&fv, &sv, p) ==
+                  (sv.page_lines[p].chunk != NULL));
+        }
+        CHECK(!litryn_text_display_same_page_lines(&fv, &sv, sv.page_count));
+        signed_q.local = NULL;
         CHECK(sv.draw_style_count == v.draw_style_count && sv.rule_count == v.rule_count);
         bool equal = false;
         CHECK(litryn_text_display_pages_equal(second, sv.page_count, first, 0, &equal) ==
               LITRYN_ERROR_INVALID_ARGUMENT);
+        /* Line inputs still match after the paper alone changes. No
+         * complete page can match, even with the same body and lines. */
+        litryn_page_box wider = fv.page_boxes[0];
+        litryn_pagination_view paper;
+        CHECK(litryn_pagination_get(pagination, &paper) == LITRYN_OK);
+        wider.source_page = true;
+        wider.paper_height = paper.page_block_extent;
+        wider.body_bottom = paper.page_block_extent;
+        ++wider.paper_width;
+        signed_q.page = &wider;
+        CHECK(signed_display(pagination, &signed_q, v.page_count, test_allocator_make(&a),
+                             &built[2], &third) == LITRYN_OK);
+        litryn_text_display_view resized;
+        CHECK(litryn_text_display_get(third, &resized) == LITRYN_OK && resized.matches &&
+              !resized.matched_pages && resized.line_count == fv.line_count);
+        for (size_t p = 0; p < resized.page_count; ++p)
+        {
+            CHECK(!litryn_text_display_same_page_lines(&fv, &resized, p));
+        }
+        for (size_t l = 0; l < resized.line_count; ++l)
+        {
+            CHECK(litryn_text_display_same_signature(&resized, l, &fv, l));
+        }
+        signed_q.page = NULL;
+        litryn_text_display_destroy(third);
+        litryn_glyph_geometry_destroy(built[2].result);
+        third = NULL;
         plans[0].identity = 99;
         const size_t kept = a.live_count;
         const size_t started = a.attempts;
@@ -448,7 +614,9 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
                          litryn_text_display_page_at(&tv, p).line_count;
                  ++l)
             {
-                first_paragraph |= litryn_text_display_line_paragraph(&tv, l) == 0;
+                const bool changed = litryn_text_display_line_paragraph(&tv, l) == 0;
+                CHECK(litryn_text_display_same_signature(&tv, l, &fv, l) == !changed);
+                first_paragraph |= changed;
             }
             CHECK(!tv.page_lines[p].chunk ||
                   (first_paragraph

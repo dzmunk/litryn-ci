@@ -1048,7 +1048,7 @@ static bool tracking_choice(void)
         CHECK(optimize(&q, &r, &v));
         CHECK(exhaustive(&s, &q, &v));
         CHECK(tracking_compare(&s, &q, &o, false, NULL));
-        first[mode] = v.lines[0].selected.consumed_boundary;
+        first[mode] = litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary;
         counts[mode] = v.line_count;
         scores[mode] = (unsigned long long)v.paragraphs[0].demerits;
         CHECK(v.paragraphs[0].pass == 1 && !v.paragraphs[0].beyond_tolerance);

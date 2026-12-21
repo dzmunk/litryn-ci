@@ -112,46 +112,80 @@ typedef struct litryn_forward_targets
 
 /* How many targets a capture has: they are numbered from zero. */
 size_t litryn_forward_target_count(const litryn_forward_targets *);
-/* Target `id` (below the count), absolute: litryn_forward_target_at. */
-litryn_forward_target litryn_forward_target_find(const litryn_forward_targets *, size_t *hint,
-                                                 size_t id);
 
-/* A held chunk's target, relative, made absolute. */
-static inline litryn_forward_target litryn_forward_target_absolute(const litryn_forward_held *h,
-                                                                   litryn_forward_target x)
+/* Only a binding's interval and authority are published. Project them
+ * directly from the same immutable record as its private source evidence. */
+typedef struct litryn_forward_interval
 {
-    x.occurrence += h->occurrence; /* Modular: exact either way. */
-    x.logical_start += h->logical;
+    size_t authority, logical_start, logical_length;
+} litryn_forward_interval;
+
+typedef struct litryn_forward_reference
+{
+    const litryn_forward_target *record;
+    size_t occurrence, logical;
+    litryn_u64 source;
+} litryn_forward_reference;
+
+litryn_forward_reference litryn_forward_target_find(const litryn_forward_targets *, size_t *hint,
+                                                    size_t id);
+
+static inline litryn_forward_reference litryn_forward_reference_at(const litryn_forward_targets *t,
+                                                                   size_t *hint, size_t id)
+{
+    if (id >= t->held_targets)
+    {
+        const litryn_forward_target *extras = t->extras.data;
+        return (litryn_forward_reference){.record = &extras[id - t->held_targets]};
+    }
+    for (size_t k = hint ? *hint : SIZE_MAX; k < t->spine->count && k - *hint < 4; ++k)
+    {
+        const litryn_forward_held *h = &t->spine->held[k];
+        const size_t j = id - h->target;
+        if (j < h->count)
+        {
+            *hint = k;
+            return (litryn_forward_reference){.record = &h->targets[j],
+                                              .occurrence = h->occurrence,
+                                              .logical = h->logical,
+                                              .source = h->source};
+        }
+    }
+    return litryn_forward_target_find(t, hint, id);
+}
+
+static inline litryn_forward_interval litryn_forward_interval_at(const litryn_forward_targets *t,
+                                                                 size_t *hint, size_t id)
+{
+    const litryn_forward_reference ref = litryn_forward_reference_at(t, hint, id);
+    return (litryn_forward_interval){ref.record->authority, ref.record->logical_start + ref.logical,
+                                     ref.record->logical_length};
+}
+
+static inline litryn_forward_target litryn_forward_target_absolute(litryn_forward_reference ref)
+{
+    litryn_forward_target x = *ref.record;
+    x.occurrence += ref.occurrence;
+    x.logical_start += ref.logical;
     if (x.kind == LITRYN_FORWARD_TARGET_OBJECT && !x.marker_origin.source_entry)
     {
-        x.marker_origin.start += (size_t)h->source;
+        x.marker_origin.start += (size_t)ref.source;
     }
     return x;
 }
 
-/* Target `id` (below the count), absolute. `hint` (optional) is a chunk a reader keeps between
- * reads of near targets: read from and set to the chunk holding it, which is read in place. */
 static inline litryn_forward_target litryn_forward_target_at(const litryn_forward_targets *t,
                                                              size_t *hint, size_t id)
 {
-    /* The hint's chunk or the next few (a chunk often holds one target, or none). */
-    for (size_t k = hint ? *hint : SIZE_MAX;
-         id < t->held_targets && k < t->spine->count && k - *hint < 4; ++k)
-    {
-        const litryn_forward_held *h = &t->spine->held[k];
-        if (id - h->target < h->count) /* Modular: below its first is past its count. */
-        {
-            *hint = k;
-            return litryn_forward_target_absolute(h, h->targets[id - h->target]);
-        }
-    }
-    return litryn_forward_target_find(t, hint, id);
+    return litryn_forward_target_absolute(litryn_forward_reference_at(t, hint, id));
 }
 
 /* The target mapping `mapping` of the view holds, SIZE_MAX for none; `hint` as above. */
 size_t litryn_forward_mapping_target(const litryn_forward_targets *, size_t *hint, size_t mapping);
 /* The blank line's or empty story's target of paragraph `paragraph`, SIZE_MAX for none. */
 size_t litryn_forward_paragraph_target(const litryn_forward_targets *, size_t paragraph);
+size_t litryn_forward_chunk_count(const litryn_forward_targets *);
+size_t litryn_forward_target_chunk(const litryn_forward_targets *, size_t id);
 /* The first target made at chunk `chunk`'s mappings (the view's chunks, `chunk` up to their
  * count, which gives the targets made at mappings): when the capture is `chunked`. */
 size_t litryn_forward_chunk_first(const litryn_forward_targets *, size_t chunk);

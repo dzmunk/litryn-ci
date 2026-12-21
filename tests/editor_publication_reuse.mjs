@@ -27,6 +27,9 @@ const nameBytes = (name) => {
 };
 const snapshotWindow = {};
 vm.runInNewContext(fs.readFileSync('app/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+vm.runInNewContext(fs.readFileSync('app/native_snapshot_parts.js', 'utf8'), {
+    window: snapshotWindow,
+});
 const paintWindow = {};
 vm.runInNewContext(fs.readFileSync('app/native_presentation_reuse.js', 'utf8'), {
     window: paintWindow,
@@ -220,11 +223,11 @@ function pointerAnswers(module, generation) {
     }
     return answers;
 }
-// The frame's own matching of lines to the base's (app/native_geometry.js).
+// The frame's own matching of lines to the base's (app/native_packet.js).
 const geometry = {};
 {
-    const source = fs.readFileSync('app/native_geometry.js', 'utf8');
-    vm.runInNewContext(source.slice(0, source.indexOf('// Geometry adapter')), {
+    const source = fs.readFileSync('app/native_packet.js', 'utf8');
+    vm.runInNewContext(source, {
         window: geometry,
     });
 }
@@ -254,6 +257,18 @@ function changedPageReader(module) {
                     .slice(page.head + 1, page.head + 1 + page.lines)
                     .map((u) => createHash('sha256').update(u).digest('hex')),
             );
+        const packet = geometry.litrynDecodedPages({
+            packetLength: units.reduce((total, u) => total + u.length, 0),
+            packetUnits: units.map((bytes) => ({
+                bytes,
+                key: createHash('sha256').update(bytes).digest('hex'),
+            })),
+        });
+        assert.deepEqual([...packet.layout.keys], keys);
+        assert.deepEqual(
+            [...packet.layout.heads],
+            layout.map((p) => p.head),
+        );
         let [at, size] = put(decoded);
         assert.equal(module._litryn_inspection_load(at, size), 0, 'Complete reader load');
         module._free(at);
@@ -270,6 +285,9 @@ function changedPageReader(module) {
             for (let k = 0; k < page.lines; k++, line++)
                 if (reused[line] === 0xffffffff) sent.push(decoded[page.head + 1 + k]);
         }
+        const projection = geometry.litrynChangedPacket(packet, base.keys);
+        assert.equal(projection.units.length, sent.length);
+        for (let i = 0; i < sent.length; ++i) assert.equal(projection.units[i], sent[i]);
         // As the editor does once an edit commits: the shown publication retires before the next
         // one loads, answering no query, and stays only as the base of that load.
         module._litryn_inspection_retire(base.generation);

@@ -1273,6 +1273,10 @@ typedef enum litryn_paragraph_keep_reason
 
 typedef struct litryn_paragraph_optimizer_paragraph
 {
+    /* When selected lines come from a held range, the range owns this plan.
+     * These are the current paragraph's bases in its story. */
+    const struct litryn_optimizer_plan *plan;
+    size_t logical_start, first_opportunity, first_candidate;
     size_t input_paragraph, first_line, line_count;
     size_t start_region_floor; /* Resolved keep floor before before-spacing. */
     /* Why the group's floor rose, as the composer found it; only on the group's first
@@ -1366,7 +1370,7 @@ typedef struct litryn_paragraph_optimizer_report
     size_t certified_spacing_lines; /* Kept without reading the first composed run. */
     size_t kept_spacing_lines;      /* Justified lines kept from the store's last search. */
     size_t shared_expansion_ranges, shared_expansion_lines;
-    size_t held_score_lines;
+    size_t held_selection_lines;
     size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */
     size_t copied_paragraphs;
@@ -1395,12 +1399,11 @@ typedef struct litryn_paragraph_optimizer_view
     const litryn_paragraph_optimizer_paragraph *paragraphs;
     size_t paragraph_count;
     const litryn_paragraph_totals *totals;
-    const litryn_paragraph_optimizer_line *lines;
     size_t line_count;
     const litryn_line_compose_result *composition;
     const litryn_justification_result *justification;
     const litryn_font_expansion_result *expansion;
-    const litryn_paragraph_optimizer_result *result; /* Owner of the selected scores. */
+    const litryn_paragraph_optimizer_result *result; /* Owner of the selected lines and scores. */
     size_t expansion_line_count;
     const litryn_tracking_result *tracking;
     size_t tracking_line_count;
@@ -1415,6 +1418,27 @@ typedef struct litryn_paragraph_optimizer_view
     const litryn_paragraph_note_area *areas;
     size_t area_count;
 } litryn_paragraph_optimizer_view;
+
+/* Placement and consumed bytes of a selected line. A monotone walk
+ * through a result advances within its paragraphs. Start at paragraph zero. */
+typedef struct litryn_paragraph_line_reader
+{
+    const litryn_paragraph_optimizer_result *result;
+    size_t paragraph;
+} litryn_paragraph_line_reader;
+
+typedef struct litryn_paragraph_line_position
+{
+    litryn_paragraph_flow_line flow;
+    size_t logical_start, consumed_boundary;
+} litryn_paragraph_line_position;
+
+litryn_paragraph_line_position litryn_paragraph_position_read(litryn_paragraph_line_reader *,
+                                                              size_t);
+
+/* A selected line in this result's story coordinates, within line_count. */
+litryn_paragraph_optimizer_line
+litryn_paragraph_optimizer_line_at(const litryn_paragraph_optimizer_result *, size_t);
 
 /* Read a score by current line number, within the matching view count.
  * A retained line takes its score from the same plan as its selected break. */

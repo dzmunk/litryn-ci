@@ -646,13 +646,20 @@ result releases every acquired reference. A reader uses the raw rows up to the e
 the piece, searching by stream position when it crosses a boundary or seeks elsewhere.
 
 The optimizer result and the plan store use the same range index. The store
-indexes paragraphs. The result indexes lines in the previous sequence, so changes
-to the number of earlier lines move the scores with their plans. Each holds its
-source once. Expansion and tracking scores outside those ranges occupy dense slots
-in the result. A lookup subtracts the number of earlier retained lines for a fresh
-slot or finds the old line in its owning plan and supplies the current line number.
-Rewinding a placement truncates the ranges and the fresh slots together. The
-result can still read its scores after the store commits the next sequence.
+indexes paragraphs and the result indexes lines. Each holds its source sequence once.
+A retained paragraph borrows its plan from that sequence and supplies current bases
+for bytes, break opportunities and automatic candidates. Fresh selections, expansion
+and tracking scores occupy dense arrays. A rewind truncates all three arrays and
+the ranges together. The preceding line of a keep group can fall in a retained range,
+so the region check reads it through the result.
+
+The result reader (`src/paragraph_plan_read.c`) projects a retained break and origin
+together. It takes placement relative to the paragraph's starting cursor, with final
+note positions supplied by the note areas. The selected line and its scores use
+the same plan and current line number. Sequential placement readers can advance by
+paragraph without loading demerits or origins. These reads remain valid after the store
+has moved on or been destroyed, while the result and its inputs are live. The whole
+replay checks the same selections against a fresh composition under verify.
 
 The plan store retains the immutable justification and expansion results beside their
 composition, provided the records are shareable and use its allocator. Each justification

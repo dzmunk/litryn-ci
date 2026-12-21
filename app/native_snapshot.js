@@ -30,14 +30,20 @@
     // a list not ending with null is already absolute and is returned as it is.
     window.litrynSnapshotEdits = (edits) => {
         if (!Array.isArray(edits) || edits.at(-1) !== null) return edits;
+        const targets = [];
         let end = 0;
-        return snapshotUnits(edits).map((t) => {
-            if (!Array.isArray(t) || !Number.isSafeInteger(t[0]) || !Number.isSafeInteger(t[1]))
-                snapshotFail();
-            const start = end + t[0];
-            end = start + t[1];
-            return [start, ...t.slice(1)];
-        });
+        for (let i = 0; i + 1 < edits.length; ++i) {
+            const unit = edits[i];
+            if (!Array.isArray(unit) || !unit.length) snapshotFail();
+            for (const t of unit) {
+                if (!Array.isArray(t) || !Number.isSafeInteger(t[0]) || !Number.isSafeInteger(t[1]))
+                    snapshotFail();
+                const start = end + t[0];
+                end = start + t[1];
+                targets.push(t.length === 4 ? [start, t[1], t[2], t[3]] : [start, ...t.slice(1)]);
+            }
+        }
+        return targets;
     };
     window.litrynExpandSnapshot = (data) => {
         if (!data || data.version !== 6) return data;
@@ -403,73 +409,4 @@ window.litrynSnapshotHead = (raw) => {
     if (targets !== input.native.edits.length) fail();
     const { sourceChunks: _sourceChunks, stories: _stories, ...kept } = input;
     return { ...kept, version: 3, stories, components, calls };
-};
-// A sectioned publication's snapshot from its parts (the producer's units, each one whole JSON
-// value with its separating comma, between literal text): the skeleton is parsed with each unit
-// a numbered placeholder, the edit targets and the stories' components and calls are parsed now
-// (litrynSnapshotHead reads them), and the bindings, chunks, contexts and source chunks by
-// complete(), when first asked. Every
-// unit is used exactly once. Anything else is parsed whole.
-window.litrynSnapshotParts = (parts) => {
-    const fail = () => {
-        throw Error('Invalid publication snapshot');
-    };
-    if (!Array.isArray(parts) || parts.some((p) => typeof p?.text !== 'string')) fail();
-    const whole = () => {
-        const data = JSON.parse(parts.map((p) => p.text).join(''));
-        return { data, complete: () => data };
-    };
-    const units = [];
-    const skeleton = parts
-        .map((p) => {
-            if (!p.unit || !p.text) return p.text;
-            const comma = p.text.endsWith(',');
-            units.push(comma ? p.text.slice(0, -1) : p.text);
-            return String(units.length - 1) + (comma ? ',' : '');
-        })
-        .join('');
-    let data;
-    try {
-        data = JSON.parse(skeleton);
-    } catch {
-        return whole();
-    }
-    if (!units.length) return { data, complete: () => data };
-    if (
-        data?.version !== 6 ||
-        !Array.isArray(data.stories) ||
-        !Array.isArray(data.sourceChunks) ||
-        !Array.isArray(data.native?.edits)
-    )
-        return whole();
-    const used = new Set();
-    const value = (x) => {
-        if (typeof x !== 'number') return x;
-        if (!Number.isSafeInteger(x) || x < 0 || x >= units.length || used.has(x)) fail();
-        used.add(x);
-        return JSON.parse(units[x]);
-    };
-    data.native.edits = data.native.edits.map((x) => (x === null ? null : value(x)));
-    for (const story of data.stories) {
-        if (!story) fail();
-        story.components = value(story.components);
-        story.calls = value(story.calls);
-    }
-    let done = false;
-    const complete = () => {
-        if (done) return data;
-        for (const story of data.stories) {
-            if (!Array.isArray(story.chunks)) fail();
-            if (!Array.isArray(story.bindings)) fail();
-            story.bindings = story.bindings.map((x) => (x === null ? null : value(x)));
-            story.chunks = story.chunks.map((x) => (x === null ? null : value(x)));
-            if (!Array.isArray(story.contexts)) fail();
-            story.contexts = story.contexts.map((x) => (x === null ? null : value(x)));
-        }
-        data.sourceChunks = data.sourceChunks.map((x) => (x === null ? null : value(x)));
-        if (used.size !== units.length) fail();
-        done = true;
-        return data;
-    };
-    return { data, complete };
 };

@@ -320,14 +320,18 @@ litryn_result litryn_frame_notes_plan(frame_composition *f,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* Each mark's line: the text line whose bytes hold it. */
+    litryn_paragraph_line_reader reader = {.result = selected->result};
     size_t line = 0;
     for (size_t k = 0; k < count; ++k)
     {
         const size_t mark = f->flow.note_marks[k];
-        while (line < f->note_starts[0] &&
-               !(selected->lines[line].selected.logical_start <= mark &&
-                 mark < selected->lines[line].selected.consumed_boundary))
+        while (line < f->note_starts[0])
         {
+            const litryn_paragraph_line_position l = litryn_paragraph_position_read(&reader, line);
+            if (l.logical_start <= mark && mark < l.consumed_boundary)
+            {
+                break;
+            }
             ++line;
         }
         if (line == f->note_starts[0])

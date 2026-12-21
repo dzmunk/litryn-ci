@@ -16,6 +16,8 @@ typedef struct litryn_section_unit
     litryn_allocator allocator;
     size_t references, length;
     unsigned char *bytes;
+    size_t key_length;
+    unsigned char key[]; /* Private exact comparison bytes, never wire bytes. */
 } litryn_section_unit;
 
 static inline const unsigned char *litryn_section_unit_bytes(const litryn_section_unit *u)
@@ -23,6 +25,9 @@ static inline const unsigned char *litryn_section_unit_bytes(const litryn_sectio
     return u->bytes;
 }
 
+litryn_result litryn_section_unit_create_keyed(litryn_allocator, const unsigned char *bytes,
+                                               size_t length, const void *key, size_t size,
+                                               litryn_section_unit **);
 /* A unit holding a copy of length bytes, with one reference. */
 litryn_result litryn_section_unit_create(litryn_allocator, const unsigned char *bytes,
                                          size_t length, litryn_section_unit **);

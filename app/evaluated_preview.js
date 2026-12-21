@@ -2914,23 +2914,14 @@ window.litrynPreviewInstallation = Object.freeze({
                 snapshotData.native?.packet !== null ||
                 snapshotData.native.packetEncoding !== 'base64-v1' ||
                 !Number.isSafeInteger(html.packetLength) ||
-                (units
-                    ? !Array.isArray(units) ||
-                      units.some(
-                          (u) =>
-                              typeof u?.key !== 'string' ||
-                              !ArrayBuffer.isView(u.bytes) ||
-                              u.bytes.BYTES_PER_ELEMENT !== 1,
-                      ) ||
-                      units.reduce((n, u) => n + u.bytes.length, 0) !== html.packetLength
-                    : !ArrayBuffer.isView(html.packet) ||
-                      html.packet.BYTES_PER_ELEMENT !== 1 ||
-                      html.packet.length !== html.packetLength)
+                (!units &&
+                    (!ArrayBuffer.isView(html.packet) ||
+                        html.packet.BYTES_PER_ELEMENT !== 1 ||
+                        html.packet.length !== html.packetLength))
             )
                 throw Error('Native packet section mismatch');
             snapshotData.native.packetEncoding = 'bytes-v1';
-            snapshotData.native.packet = units ? null : html.packet;
-            snapshotData.native.packetUnits = units;
+            snapshotData.native.packet = units ? window.litrynDecodedPages(html) : html.packet;
         }
         const resourceIdentity = snapshotData.native?.resources;
         const sameResources = !!previous && resourceIdentity === previous.resourceIdentity;

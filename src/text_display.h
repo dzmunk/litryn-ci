@@ -256,9 +256,9 @@ typedef struct litryn_text_display_request
      * signatures and matches, and fills each page geometry reused (glyph_geometry_view.reused)
      * from the previous display's matched page. */
     struct litryn_text_display_signer *signer;
-    /* Allocates the page chunks, which a later display may share: a matched page whose records
-     * equal the previous display's page references its chunk. It must outlive every display that
-     * may reference them. Zero: the capture's allocator, and no chunk is shared. */
+    /* Allocates page chunks and signature blocks for reuse in later displays: a matched page whose
+     * records equal the previous display's page references its chunk. It must outlive every display
+     * that may reference them. Zero: the capture's allocator, and no chunk is shared. */
     litryn_allocator records;
     /* Optional additional allocator known to outlive this display. The composition and source
      * index may be held when made with it, independently of the page chunks. */
@@ -337,7 +337,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
 /* The geometry request's take, with the same signer: with the request's `local`, a page holding no
  * line of the edited paragraphs, with the counts and box of the plan generation's page at its
  * index, is that page (exact or pending there, signed or left unsigned): its lines are taken from
- * there, its records named as reuse would name them, and its signatures copied unsigned in page
+ * there, its records named as reuse would name them, and its signatures held unsigned in page
  * order (litryn_text_display_took_page). With `verify` its lines and the page it would take are
  * named, for geometry to compare with those it places and for the stop, and it is signed as any
  * page. Asked ahead of the pages signed. */
@@ -352,7 +352,7 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
  * decoration, colour or rule may have changed), so every page is decided, signed in order, before
  * the stop. */
 bool litryn_text_display_signer_defers(const litryn_text_display_signer *);
-/* The geometry request's took: the signatures of the page take named, copied in page order. */
+/* The geometry request's took: the signatures of the page take named, held in page order. */
 litryn_result litryn_text_display_took_page(void *user, size_t page,
                                             const litryn_glyph_geometry_page *,
                                             const litryn_glyph_geometry_line *);
@@ -611,13 +611,10 @@ typedef struct litryn_text_display_view
     bool framed, overset;
     /* Some line is set in a lane of its column (litryn_text_display_line_column). */
     bool lanes;
-    /* Each page's signature, bytes [signature_ends[i-1], signature_ends[i]) (from zero for the
-     * first): what its records follow from, every position relative to the page. Two pages with
-     * equal signatures, in displays of equal inline measure, framing and resources, have equal
-     * records after subtracting their pages' bases (litryn_text_display_pages_equal). An empty
-     * signature is a page that matches nothing. */
-    const unsigned char *signatures;
-    const size_t *signature_ends;
+    /* Signatures of each page and its lines, held together. Equal nonempty
+     * page signatures under equal inline measure, framing and resources give
+     * equal records relative to the page (litryn_text_display_pages_equal). */
+    struct litryn_display_signatures *const *signatures;
     /* With a previous display: for each page, a previous page whose signature is equal, or
      * SIZE_MAX. The numbers name that display's pages only while it lives. */
     const size_t *matches;
@@ -626,13 +623,8 @@ typedef struct litryn_text_display_view
     /* Pending pages left undecided and unsigned (litryn_text_display_defer_page). */
     size_t undecided_pages;
     litryn_u64 plan_generation; /* The request's. */
-    /* Each line's signature, bytes [line_signature_ends[i-1], line_signature_ends[i]): what its
-     * records follow from apart from its position, so a line moved to another place or page
-     * signs the same. Lines built, on pages that matched none of the previous display's pages,
-     * whose records equal taking the line glyph geometry took their glyph run from:
-     * matched_lines. */
-    const unsigned char *line_signatures;
-    const size_t *line_signature_ends;
+    /* Lines built on pages that matched no previous page, whose records
+     * equal taking the line glyph geometry took their glyph run from. */
     size_t matched_lines;
     /* Some flow's lines are not placed in its composition order from page to page: a search by
      * composition line reads every page (litryn_text_display_composition_page). */
@@ -647,8 +639,8 @@ typedef struct litryn_text_display_view
      * nor taken from an earlier display. */
     size_t unbuilt_lines;
     /* What its capture did with records (stage_work.h): lines built and signed (made), pages'
-     * entries and page and line signatures copied (copied), the page directory and line blocks
-     * written (walked). */
+     * entries and signature blocks held, individual signatures copied (copied), the page directory
+     * and line blocks written (walked). */
     litryn_stage_count counted;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
      * draws [0, exact_draws) have records, but those of a page `pending` marks (NULL: none); a
@@ -1472,6 +1464,15 @@ litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_v
 litryn_result litryn_text_display_capture(litryn_allocator, const litryn_text_display_request *,
                                           litryn_text_display **);
 void litryn_text_display_destroy(litryn_text_display *);
+/* Shared placement and complete line signatures, at the same line indices.
+ * The caller still checks paragraph bases and publication identity. */
+bool litryn_text_display_same_page_lines(const litryn_text_display_view *,
+                                         const litryn_text_display_view *, size_t page);
+
+/* Equal nonempty signatures prove equal line inputs apart from placement. */
+bool litryn_text_display_same_signature(const litryn_text_display_view *, size_t,
+                                        const litryn_text_display_view *, size_t);
+
 litryn_result litryn_text_display_get(const litryn_text_display *, litryn_text_display_view *);
 /* The stamp of the composition the display was captured from (litryn_line_compose_request.stamp),
  * zero for none: a later layout's composition reaches it (litryn_line_compose_request.reach). */

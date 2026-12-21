@@ -143,12 +143,17 @@ static bool differential(const litryn_paragraph_optimizer_request *q, bool index
             CHECK(a.line_count == z.line_count);
             for (size_t i = 0; i < a.line_count; ++i)
             {
-                const litryn_paragraph_flow_line *left = &a.lines[i].flow;
-                const litryn_paragraph_flow_line *right = &z.lines[i].flow;
+                const litryn_paragraph_flow_line read_left =
+                    litryn_paragraph_optimizer_line_at(a.result, i).flow;
+                const litryn_paragraph_flow_line *left = &read_left;
+                const litryn_paragraph_flow_line read_right =
+                    litryn_paragraph_optimizer_line_at(z.result, i).flow;
+                const litryn_paragraph_flow_line *right = &read_right;
                 CHECK(left->region == right->region && left->block_start == right->block_start &&
                       left->above == right->above && left->below == right->below &&
                       left->lane == right->lane && left->area == right->area &&
-                      a.lines[i].selected.measure == z.lines[i].selected.measure);
+                      litryn_paragraph_optimizer_line_at(a.result, i).selected.measure ==
+                          litryn_paragraph_optimizer_line_at(z.result, i).selected.measure);
             }
         }
         if (expect_safe)
@@ -444,7 +449,7 @@ static bool fast_failures(void)
                 litryn_paragraph_optimizer_view v;
                 CHECK(litryn_paragraph_optimizer_get(selected.result, &v) == LITRYN_OK);
                 for (size_t li = 0; li < v.line_count; ++li)
-                    shown |= v.lines[li].stretch > 0;
+                    shown |= litryn_paragraph_optimizer_line_at(v.result, li).stretch > 0;
                 litryn_paragraph_optimizer_destroy(selected.result);
             }
             CHECK(shown && !a.live_count);
@@ -897,13 +902,14 @@ static bool suppressed_policy_regression(void)
     CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &q, &good) == LITRYN_OK &&
           good.result);
     CHECK(litryn_paragraph_optimizer_get(good.result, &a) == LITRYN_OK);
-    CHECK(a.lines[0].selected.consumed_boundary == 8);
+    CHECK(litryn_paragraph_optimizer_line_at(a.result, 0).selected.consumed_boundary == 8);
     litryn_paragraph_optimizer_destroy(good.result);
     p.invalid = true;
     CHECK(litryn_paragraph_optimizer_build(litryn_allocator_system(), &q, &exact) == LITRYN_OK &&
           exact.result);
     CHECK(litryn_paragraph_optimizer_get(exact.result, &a) == LITRYN_OK);
-    CHECK(a.lines[0].selected.consumed_boundary != 8 && exact.work.refused_edges && p.bad_calls);
+    CHECK(litryn_paragraph_optimizer_line_at(a.result, 0).selected.consumed_boundary != 8 &&
+          exact.work.refused_edges && p.bad_calls);
     CHECK(litryn_paragraph_optimizer_build_interactive(
               litryn_allocator_system(), &q,
               &(litryn_paragraph_interactive_options){.spacing_intrinsic = certified_intrinsic,

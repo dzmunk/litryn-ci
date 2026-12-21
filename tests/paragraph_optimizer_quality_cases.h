@@ -23,13 +23,20 @@ static bool quality_reuse(const litryn_paragraph_optimizer_request *request_valu
         CHECK(view.paragraphs[0].overflow == expected->paragraphs[0].overflow);
         for (size_t i = 0; i < view.line_count; ++i)
         {
-            CHECK(view.lines[i].overflow == expected->lines[i].overflow &&
-                  view.lines[i].cumulative_overflow == expected->lines[i].cumulative_overflow &&
-                  view.lines[i].selected.measure == expected->lines[i].selected.measure &&
-                  view.lines[i].flow.region == expected->lines[i].flow.region &&
-                  view.lines[i].flow.block_start == expected->lines[i].flow.block_start &&
-                  view.lines[i].flow.above == expected->lines[i].flow.above &&
-                  view.lines[i].flow.below == expected->lines[i].flow.below);
+            CHECK(litryn_paragraph_optimizer_line_at(view.result, i).overflow ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).overflow &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).cumulative_overflow ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).cumulative_overflow &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).selected.measure ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).selected.measure &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).flow.region ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).flow.region &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).flow.block_start ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).flow.block_start &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).flow.above ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).flow.above &&
+                  litryn_paragraph_optimizer_line_at(view.result, i).flow.below ==
+                      litryn_paragraph_optimizer_line_at(expected->result, i).flow.below);
         }
         if (warm)
         {
@@ -82,9 +89,12 @@ static bool quality_matrix(void)
                 CHECK(ev.paragraphs[0].overflow == fv.paragraphs[0].overflow);
                 for (size_t i = 0; i < ev.line_count; ++i)
                 {
-                    CHECK(ev.lines[i].overflow == fv.lines[i].overflow);
-                    CHECK(ev.lines[i].final_advance == fv.lines[i].final_advance);
-                    CHECK(ev.lines[i].cumulative_overflow == fv.lines[i].cumulative_overflow);
+                    CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).overflow ==
+                          litryn_paragraph_optimizer_line_at(fv.result, i).overflow);
+                    CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).final_advance ==
+                          litryn_paragraph_optimizer_line_at(fv.result, i).final_advance);
+                    CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).cumulative_overflow ==
+                          litryn_paragraph_optimizer_line_at(fv.result, i).cumulative_overflow);
                 }
                 CHECK(quality_reuse(&q, &options, &ev));
                 if (text == 0 && measure >= 30)
@@ -179,10 +189,12 @@ static bool start_fitting(void)
         bool edge = false;
         for (size_t i = 0; i < v.line_count; ++i)
         {
-            CHECK(!v.lines[i].optical_justify &&
-                  v.lines[i].fitting_target ==
-                      35 + (rtl ? v.lines[i].optical_right : v.lines[i].optical_left));
-            edge |= (rtl ? v.lines[i].optical_right : v.lines[i].optical_left) != 0;
+            CHECK(!litryn_paragraph_optimizer_line_at(v.result, i).optical_justify &&
+                  litryn_paragraph_optimizer_line_at(v.result, i).fitting_target ==
+                      35 + (rtl ? litryn_paragraph_optimizer_line_at(v.result, i).optical_right
+                                : litryn_paragraph_optimizer_line_at(v.result, i).optical_left));
+            edge |= (rtl ? litryn_paragraph_optimizer_line_at(v.result, i).optical_right
+                         : litryn_paragraph_optimizer_line_at(v.result, i).optical_left) != 0;
         }
         CHECK(edge && quality_reuse(&q, &options, &v));
         litryn_paragraph_optimizer_destroy(fast.result);

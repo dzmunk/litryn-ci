@@ -293,7 +293,8 @@ typedef struct setup
     litryn_linebreak_view bv;
 } setup;
 
-static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
+static bool finish_shaping(setup *s, backend *b, litryn_typesetting_direction direction,
+                           bool retain, litryn_typesetting_result *previous)
 {
     CHECK(itemize(&s->f, s->typography, &s->input, &s->text));
     litryn_typesetting_request q = {.itemization = s->input.result,
@@ -301,6 +302,8 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
                                     .font_user = b,
                                     .shape = shape,
                                     .shape_user = b,
+                                    .retain = retain,
+                                    .previous = previous,
                                     .direction = direction};
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s->shaped) == LITRYN_OK);
     if (s->shaped.outcome != LITRYN_TYPESETTING_SHAPED)
@@ -311,6 +314,11 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s->breaks.result, &s->bv) == LITRYN_OK);
     return true;
+}
+
+static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
+{
+    return finish_shaping(s, b, direction, false, NULL);
 }
 
 static bool prepare(setup *s, const char *text, unsigned mode, backend *b,
@@ -785,7 +793,9 @@ static uint64_t fingerprint(const litryn_paragraph_optimizer_view *v,
     }
     for (size_t i = 0; i < v->line_count; ++i)
     {
-        const litryn_paragraph_optimizer_line *x = &v->lines[i];
+        const litryn_paragraph_optimizer_line read_x =
+            litryn_paragraph_optimizer_line_at(v->result, i);
+        const litryn_paragraph_optimizer_line *x = &read_x;
         const litryn_line_plan_line *p = &x->selected;
         H(p->paragraph);
         H(p->logical_start);
@@ -926,10 +936,15 @@ static bool global(void)
     litryn_paragraph_optimizer_report r;
     litryn_paragraph_optimizer_view v;
     CHECK(optimize(&q, &r, &v));
-    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 8);
-    CHECK(v.lines[0].natural_advance == 80 && v.lines[0].effective_natural_advance == 70 &&
-          v.lines[0].stretch == 20 && v.lines[0].badness == 1 && v.lines[0].line_demerits == 121 &&
-          v.lines[1].badness == 0 && v.paragraphs[0].demerits == 221);
+    CHECK(v.line_count == 2 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 8);
+    CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance == 80 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).effective_natural_advance == 70 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).stretch == 20 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).badness == 1 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).line_demerits == 121 &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).badness == 0 &&
+          v.paragraphs[0].demerits == 221);
     CHECK(!b.fonts && !b.shapes && !b.policies);
     litryn_line_compose_request greedy = {.linebreak = s.breaks.result, .max_inline_advance = 75};
     litryn_line_compose_report gr;
@@ -961,9 +976,12 @@ static bool automatic(void)
     litryn_paragraph_optimizer_view v;
     CHECK(optimize(&q, &r, &v));
     CHECK(v.line_count == 2 &&
-          v.lines[0].selected.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
-          v.lines[0].selected.source_index == 0 && v.lines[0].selected.word_length == 8 &&
-          v.paragraphs[0].automatic_hyphens == 1 && v.lines[0].natural_advance == 45);
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.source ==
+              LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.source_index == 0 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.word_length == 8 &&
+          v.paragraphs[0].automatic_hyphens == 1 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance == 45);
     litryn_line_compose_view c;
     CHECK(litryn_line_compose_get(v.composition, &c) == LITRYN_OK);
     CHECK(c.display_length == 11 && memcmp(c.display_utf8, "abcd‐efgh", 11) == 0);
@@ -1146,8 +1164,8 @@ static bool zone_barred_line(const litryn_paragraph_optimizer_request *q,
     return true;
 }
 
-static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
-                       const litryn_paragraph_optimizer_view *actual)
+static bool exhaustive_from(setup *s, const litryn_paragraph_optimizer_request *q,
+                            const litryn_paragraph_optimizer_view *actual, size_t region_base)
 {
     litryn_hyphenation_view hv;
     CHECK(litryn_hyphenation_get(q->hyphenation, &hv) == LITRYN_OK);
@@ -1524,30 +1542,43 @@ static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
           best.lines == p->line_count);
     if (q->line_oriented)
         for (size_t i = 0; i < actual->line_count; ++i)
-            CHECK(actual->lines[i].selected.consumed_boundary == best_ends[i]);
+            CHECK(
+                litryn_paragraph_optimizer_line_at(actual->result, i).selected.consumed_boundary ==
+                best_ends[i]);
     /* A ragged paragraph's equal best plans: the one whose last line starts latest, the lines
      * before it having set the most (PARAGRAPH_OPTIMIZATION "Ragged lines"). Placement ranks
      * first in a flow. */
     if (q->start_aligned && !q->line_oriented && !q->flow && actual->line_count >= 2)
-        CHECK(actual->lines[actual->line_count - 2].selected.consumed_boundary == latest_start);
+        CHECK(litryn_paragraph_optimizer_line_at(actual->result, actual->line_count - 2)
+                  .selected.consumed_boundary == latest_start);
     if (q->flow)
     {
         CHECK(actual->line_count <= 16);
         litryn_line_plan_line lines[16];
         litryn_paragraph_flow_line positions[16];
         for (size_t i = 0; i < actual->line_count; ++i)
-            lines[i] = actual->lines[i].selected;
+            lines[i] = litryn_paragraph_optimizer_line_at(actual->result, i).selected;
         bool usable;
         CHECK(path_regions(q, lines, actual->line_count, positions, &usable) && usable);
         for (size_t i = 0; i < actual->line_count; ++i)
         {
-            const litryn_paragraph_flow_line *a = &actual->lines[i].flow;
-            CHECK(lines[i].measure == actual->lines[i].selected.measure &&
-                  positions[i].region == a->region && positions[i].block_start == a->block_start &&
-                  positions[i].above == a->above && positions[i].below == a->below);
+            const litryn_paragraph_flow_line read_a =
+                litryn_paragraph_optimizer_line_at(actual->result, i).flow;
+            const litryn_paragraph_flow_line *a = &read_a;
+            CHECK(lines[i].measure ==
+                      litryn_paragraph_optimizer_line_at(actual->result, i).selected.measure &&
+                  a->region >= region_base && positions[i].region == a->region - region_base &&
+                  positions[i].block_start == a->block_start && positions[i].above == a->above &&
+                  positions[i].below == a->below);
         }
     }
     return true;
+}
+
+static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
+                       const litryn_paragraph_optimizer_view *actual)
+{
+    return exhaustive_from(s, q, actual, 0);
 }
 
 static bool oracle_matrix(void)
@@ -1638,15 +1669,18 @@ static bool penalties(void)
             CHECK(!v.paragraphs[0].overflow && !v.paragraphs[0].beyond_tolerance);
             if (kind == 0)
                 CHECK(v.line_count == 3 &&
-                      v.lines[1].selected.consumed_boundary == (high ? 17 : 14));
+                      litryn_paragraph_optimizer_line_at(v.result, 1).selected.consumed_boundary ==
+                          (high ? 17 : 14));
             if (kind == 1)
                 CHECK(v.line_count == 2 &&
-                      v.lines[0].selected.consumed_boundary == (high ? 15 : 20));
+                      litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary ==
+                          (high ? 15 : 20));
             if (kind == 2)
-                CHECK(v.lines[0].selected.consumed_boundary == (high ? 10 : 8));
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary ==
+                      (high ? 10 : 8));
             printf("optimizer penalty=%u high=%u first=%zu lines=%zu score=%llu\n", kind, high,
-                   v.lines[0].selected.consumed_boundary, v.line_count,
-                   (unsigned long long)v.paragraphs[0].demerits);
+                   litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary,
+                   v.line_count, (unsigned long long)v.paragraphs[0].demerits);
             suite = hash_value(suite, fingerprint(&v, &r.work));
             litryn_paragraph_optimizer_destroy(r.result);
         }
@@ -1683,13 +1717,17 @@ static bool patches(void)
         CHECK(optimize(&q, &r, &v));
         CHECK(exhaustive(&s, &q, &v));
         if (scenario == 0)
-            CHECK(v.line_count == 2 && v.lines[0].natural_advance == 22 &&
-                  v.lines[1].natural_advance == 12 && r.work.reconstructions);
+            CHECK(v.line_count == 2 &&
+                  litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance == 22 &&
+                  litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 12 &&
+                  r.work.reconstructions);
         if (scenario == 1)
             CHECK(v.line_count == 1 && r.work.reconstructions);
         if (scenario == 2)
-            CHECK(v.line_count == 5 && v.lines[0].selected.consumed_boundary == 3 &&
-                  v.lines[1].natural_advance == 40 && v.lines[1].stretch == 20);
+            CHECK(v.line_count == 5 &&
+                  litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 3 &&
+                  litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 40 &&
+                  litryn_paragraph_optimizer_line_at(v.result, 1).stretch == 20);
         suite = hash_value(suite, fingerprint(&v, &r.work));
         printf("optimizer patch=%u lines=%zu states=%zu merges=%zu fingerprint=%016llx\n", scenario,
                v.line_count, r.work.states, r.work.merged_states,
@@ -1766,7 +1804,8 @@ static bool equal_score_tie(void)
     /* "a a" stretched by its one space's 10 and "a a a" shrunk by its two spaces' 10 both cost
      * (10 + 100)², each followed by a last line of 10²: no overflow, equal demerits, two lines.
      * The earlier-created predecessor at boundary 4 wins the final tie. */
-    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 4 &&
+    CHECK(v.line_count == 2 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 4 &&
           v.paragraphs[0].demerits == 12200 && v.paragraphs[0].pass == 1);
     CHECK(exhaustive(&s, &q, &v));
     suite = hash_value(suite, fingerprint(&v, &r.work));
@@ -1793,8 +1832,11 @@ static bool fitness_penalty(void)
         litryn_paragraph_optimizer_view v;
         CHECK(optimize(&q, &r, &v));
         CHECK(exhaustive(&s, &q, &v));
-        CHECK(v.line_count == 3 && v.lines[0].selected.consumed_boundary == (high ? 17 : 13));
-        CHECK(v.lines[2].badness == 0 && v.lines[2].fitness == LITRYN_PARAGRAPH_DECENT);
+        CHECK(v.line_count == 3 &&
+              litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary ==
+                  (high ? 17 : 13));
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, 2).badness == 0 &&
+              litryn_paragraph_optimizer_line_at(v.result, 2).fitness == LITRYN_PARAGRAPH_DECENT);
         suite = hash_value(suite, fingerprint(&v, &r.work));
         litryn_paragraph_optimizer_destroy(r.result);
     }
@@ -1816,14 +1858,17 @@ static bool terminal_and_plan_validation(void)
     litryn_paragraph_optimizer_report r;
     litryn_paragraph_optimizer_view v;
     CHECK(optimize(&q, &r, &v));
-    CHECK(v.line_count == 2 && v.lines[1].selected.continuation &&
-          v.lines[1].selected.logical_start == 4 && v.lines[1].natural_advance == 5);
+    CHECK(v.line_count == 2 &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).selected.continuation &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).selected.logical_start == 4 &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 5);
     litryn_line_compose_view cv;
     CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);
     CHECK(litryn_line_compose_line_at(&cv, 1).logical_length == 0 &&
           litryn_line_compose_line_at(&cv, 1).display_length == 3);
     suite = hash_value(suite, fingerprint(&v, &r.work));
-    litryn_line_plan_line lines[2] = {v.lines[0].selected, v.lines[1].selected};
+    litryn_line_plan_line lines[2] = {litryn_paragraph_optimizer_line_at(v.result, 0).selected,
+                                      litryn_paragraph_optimizer_line_at(v.result, 1).selected};
     litryn_line_plan plan = {.linebreak = s.breaks.result, .lines = lines, .line_count = 2};
     litryn_line_compose_request cq = {.linebreak = s.breaks.result,
                                       .max_inline_advance = 20,
@@ -1854,8 +1899,8 @@ static bool terminal_and_plan_validation(void)
     litryn_line_compose_destroy(cr.result);
     for (unsigned bad = 0; bad < 6; ++bad)
     {
-        lines[0] = v.lines[0].selected;
-        lines[1] = v.lines[1].selected;
+        lines[0] = litryn_paragraph_optimizer_line_at(v.result, 0).selected;
+        lines[1] = litryn_paragraph_optimizer_line_at(v.result, 1).selected;
         plan.line_count = 2;
         if (bad == 0)
             lines[0].source_index = SIZE_MAX;
@@ -2240,7 +2285,8 @@ static bool harfbuzz_optimizer(void)
         CHECK(optimize(&q, &r, &v));
         CHECK(scenario == 3 || (v.line_count == 2 && litryn_test_hb_trace.calls >= 4));
         CHECK(scenario == 3 ||
-              (v.lines[0].natural_advance == 30 && v.lines[1].natural_advance == 20));
+              (litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance == 30 &&
+               litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 20));
         bool bot = false, eot = false;
         for (size_t i = 0; i < litryn_test_hb_trace.calls && i < 32; ++i)
         {
@@ -2328,8 +2374,8 @@ static bool long_keep_with_next(void)
         litryn_paragraph_optimizer_report r;
         litryn_paragraph_optimizer_view v;
         CHECK(optimize(&q, &r, &v) && v.line_count == 13);
-        CHECK(v.lines[0].flow.region == (k < 2 ? 1u : 0u) &&
-              v.lines[4].flow.region == (k < 2 ? 1u : 0u));
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).flow.region == (k < 2 ? 1u : 0u) &&
+              litryn_paragraph_optimizer_line_at(v.result, 4).flow.region == (k < 2 ? 1u : 0u));
         litryn_paragraph_optimizer_destroy(r.result);
     }
     litryn_hyphenation_destroy(h);
@@ -2370,57 +2416,7 @@ static litryn_result refused_region_height(void *user, const litryn_line_compose
     return LITRYN_OK;
 }
 
-/* A change of measure on the second line refuses the entire trial. A retry in
- * the same reserved space must publish both lines without another allocation. */
-static bool kept_line_trial(void)
-{
-    test_allocator_state memory = {0};
-    const litryn_allocator allocator = test_allocator_make(&memory);
-    const litryn_paragraph_region region = {50, 80};
-    const litryn_paragraph_flow flow = {
-        .regions = &region, .region_count = 1, .vertical = region_height};
-    const litryn_paragraph_optimizer_request request = {.flow = &flow};
-    litryn_paragraph_optimizer_result out = {.allocator = allocator};
-    const litryn_linebreak_paragraph breaks = {
-        .logical_start = 40, .first_opportunity = 7, .opportunity_count = 2};
-    litryn_optimizer_builder b = {.request = &request,
-                                  .result = &out,
-                                  .break_range = breaks,
-                                  .breaks = {.paragraph_count = 1}};
-    CHECK(litryn_vector_init(&out.lines, allocator, sizeof(litryn_paragraph_optimizer_line),
-                             _Alignof(litryn_paragraph_optimizer_line)) == LITRYN_OK);
-    CHECK(litryn_vector_init(&out.paragraphs, allocator,
-                             sizeof(litryn_paragraph_optimizer_paragraph),
-                             _Alignof(litryn_paragraph_optimizer_paragraph)) == LITRYN_OK);
-    litryn_optimizer_plan_line lines[2] = {0};
-    for (size_t i = 0; i < 2; ++i)
-    {
-        lines[i].value.fast_selection = true;
-        lines[i].value.selected = (litryn_line_plan_line){.logical_start = i,
-                                                          .visible_end = i + 1,
-                                                          .consumed_boundary = i + 1,
-                                                          .measure = i ? 30 : 50,
-                                                          .source_index = i};
-        lines[i].value.flow = (litryn_paragraph_flow_line){.above = 7, .below = 3, .ascent = 7};
-    }
-    litryn_optimizer_cursor cursor = {.used = 10};
-    bool placed = true;
-    CHECK(litryn_optimizer_output_lines(&b, 0, lines, 2, &cursor, &placed) == LITRYN_OK);
-    CHECK(!placed && !out.lines.length && cursor.used == 10 && !cursor.region);
-    const size_t attempts = memory.attempts;
-    lines[1].value.selected.measure = 50;
-    CHECK(litryn_optimizer_output_lines(&b, 0, lines, 2, &cursor, &placed) == LITRYN_OK);
-    CHECK(placed && out.lines.length == 2 && cursor.used == 30 && !cursor.region &&
-          memory.attempts == attempts);
-    const litryn_paragraph_optimizer_line *set = out.lines.data;
-    CHECK(set[0].selected.logical_start == 40 && set[1].selected.consumed_boundary == 42 &&
-          set[0].selected.source_index == 7 && set[1].selected.source_index == 8);
-    CHECK(!set[0].fast_selection && !set[1].fast_selection);
-    litryn_vector_destroy(&out.lines);
-    litryn_vector_destroy(&out.paragraphs);
-    CHECK(!memory.live_count && !memory.metadata_error);
-    return true;
-}
+#include "paragraph_optimizer_selection_cases.h"
 
 static bool region_state_admission(void)
 {
@@ -2452,26 +2448,6 @@ static bool region_state_admission(void)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     return true;
-}
-
-/* Per-paragraph metric environment can change independently of source text. */
-typedef struct region_reuse_metrics
-{
-    litryn_u64 words[3];
-    bool fail;
-} region_reuse_metrics;
-
-static litryn_result region_reuse_height(void *user, const litryn_line_compose_view *v, size_t line,
-                                         litryn_paragraph_vertical *out)
-{
-    const region_reuse_metrics *metrics = user;
-    if (metrics->fail)
-        return LITRYN_ERROR_OUT_OF_MEMORY;
-    if (line >= v->line_count || litryn_line_compose_line_at(v, line).paragraph >= 3)
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    *out = (litryn_paragraph_vertical){
-        (litryn_layout_unit)metrics->words[litryn_line_compose_line_at(v, line).paragraph], 8, 0};
-    return LITRYN_OK;
 }
 
 /* Lines of many heights, as inline objects of many sizes give, in a flow with no region: each line
@@ -2532,119 +2508,6 @@ static bool unplaced_lines_of_many_heights(void)
     return true;
 }
 
-static bool region_reuse(void)
-{
-    setup s = {0};
-    backend b = {0};
-    language l = {0};
-    spacing p = {0};
-    CHECK(prepare(&s, "a\n\nb\n\nc", 0, &b, LITRYN_TYPESETTING_AUTO));
-    litryn_hyphenation_result *h;
-    CHECK(hyphenate(&s, &l, &h));
-    test_allocator_state memory = {0};
-    litryn_paragraph_reuse *reuse;
-    CHECK(litryn_paragraph_reuse_create(test_allocator_make(&memory), &reuse) == LITRYN_OK);
-    litryn_paragraph_region regions[] = {{100, 25}, {75, 25}, {50, 25}};
-    litryn_paragraph_block_space spaces[3] = {{0}};
-    region_reuse_metrics metrics = {.words = {12, 12, 12}};
-    litryn_paragraph_flow flow = {.regions = regions,
-                                  .region_count = 3,
-                                  .spacing = spaces,
-                                  .spacing_count = 3,
-                                  .vertical = region_reuse_height,
-                                  .vertical_user = &metrics,
-                                  .paragraph_identity = metrics.words,
-                                  .identity_count = 3,
-                                  .identity_words = 1};
-    const unsigned char identity[] = {1};
-    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 55);
-    q.flow = &flow;
-    q.reuse_identity = identity;
-    q.reuse_identity_length = sizeof(identity);
-    for (unsigned scenario = 0; scenario < 10; ++scenario)
-    {
-        if (scenario == 1)
-            spaces[0].after = 1;
-        if (scenario == 2)
-            metrics.words[0] = 13;
-        if (scenario == 3)
-            regions[0].measure = 90;
-        if (scenario == 4)
-            regions[0].extent = 26;
-        if (scenario == 5)
-            flow.region_count = 0;
-        if (scenario == 6)
-            q.max_inline_advance = 60;
-        if (scenario >= 7)
-            q.line_oriented = scenario != 8;
-        q.reuse = NULL;
-        litryn_paragraph_optimizer_report cold;
-        litryn_paragraph_optimizer_view expected;
-        CHECK(optimize(&q, &cold, &expected) && expected.line_count == 3);
-        q.reuse = reuse;
-        for (unsigned warm = 0; warm < 2; ++warm)
-        {
-            litryn_paragraph_optimizer_report r;
-            CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q,
-                                                               NULL, &r) == LITRYN_OK &&
-                  r.result);
-            litryn_paragraph_optimizer_view v;
-            CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK &&
-                  value_fingerprint(&v) == value_fingerprint(&expected));
-            for (size_t i = 0; i < v.line_count; ++i)
-                CHECK(v.lines[i].flow.region == expected.lines[i].flow.region &&
-                      v.lines[i].flow.block_start == expected.lines[i].flow.block_start &&
-                      v.lines[i].flow.above == expected.lines[i].flow.above &&
-                      v.lines[i].flow.below == expected.lines[i].flow.below &&
-                      v.lines[i].selected.measure == expected.lines[i].selected.measure);
-            if (warm)
-                CHECK(r.reuse_hits == 3 && !r.work.edges);
-            else if (scenario && scenario < 5)
-                CHECK(r.reuse_hits == 1 && v.paragraphs[2].mode == LITRYN_PARAGRAPH_REUSED_PLAN);
-            else
-                CHECK(!r.reuse_hits);
-            litryn_paragraph_optimizer_destroy(r.result);
-        }
-        litryn_paragraph_optimizer_destroy(cold.result);
-    }
-    /* A failed ordinary replay or allocation must not replace the previous store. */
-    litryn_paragraph_optimizer_report marker;
-    memset(&marker, 0x5a, sizeof(marker));
-    litryn_paragraph_optimizer_report r = marker;
-    const size_t retained = memory.live_count;
-    metrics.fail = true;
-    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, NULL,
-                                                       &r) == LITRYN_ERROR_OUT_OF_MEMORY &&
-          !memcmp(&r, &marker, sizeof(r)) && memory.live_count == retained);
-    metrics.fail = false;
-    const size_t before = memory.attempts;
-    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, NULL,
-                                                       &r) == LITRYN_OK &&
-          r.reuse_hits == 3);
-    const size_t attempts = memory.attempts - before;
-    litryn_paragraph_optimizer_destroy(r.result);
-    for (size_t fail = 1; fail <= attempts; ++fail)
-    {
-        memory.fail_on_attempt = memory.attempts + fail;
-        r = marker;
-        CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, NULL,
-                                                           &r) == LITRYN_ERROR_OUT_OF_MEMORY &&
-              !memcmp(&r, &marker, sizeof(r)) && memory.live_count == retained &&
-              !memory.metadata_error);
-    }
-    memory.fail_on_attempt = 0;
-    CHECK(litryn_paragraph_optimizer_build_interactive(test_allocator_make(&memory), &q, NULL,
-                                                       &r) == LITRYN_OK &&
-          r.reuse_hits == 3);
-    litryn_paragraph_optimizer_destroy(r.result);
-    litryn_paragraph_reuse_destroy(reuse);
-    CHECK(!memory.live_count && !memory.metadata_error);
-    litryn_hyphenation_destroy(h);
-    cleanup(&s);
-    puts("PASS exact flow-plan reuse, outgoing cursor, convergence, overset and failure atomicity");
-    return true;
-}
-
 static bool region_boundaries(void)
 {
     const char *texts[] = {"ab­", "a\n\nb"};
@@ -2672,16 +2535,20 @@ static bool region_boundaries(void)
         CHECK(optimize(&q, &r, &v) && v.line_count == 2);
         /* The after-space is cut at the first region's end and the before-space dropped at the
          * second's top (LANGUAGE §7). */
-        CHECK(v.lines[0].flow.region == 0 && v.lines[0].flow.block_start == 0 &&
-              v.lines[1].flow.region == 1 && v.lines[1].flow.block_start == 0 &&
-              v.lines[1].selected.measure == (text ? 75 : 3));
-        CHECK(text || (v.lines[1].selected.continuation && v.paragraphs[0].overflow == 2));
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).flow.region == 0 &&
+              litryn_paragraph_optimizer_line_at(v.result, 0).flow.block_start == 0 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).flow.region == 1 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).flow.block_start == 0 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).selected.measure == (text ? 75 : 3));
+        CHECK(text || (litryn_paragraph_optimizer_line_at(v.result, 1).selected.continuation &&
+                       v.paragraphs[0].overflow == 2));
         CHECK(differential(&q, true, false, NULL));
         litryn_paragraph_optimizer_destroy(r.result);
         flow.region_count = 0;
         CHECK(optimize(&q, &r, &v));
         for (size_t i = 0; i < v.line_count; ++i)
-            CHECK(v.lines[i].flow.region == 0 && v.lines[i].selected.measure == 55);
+            CHECK(litryn_paragraph_optimizer_line_at(v.result, i).flow.region == 0 &&
+                  litryn_paragraph_optimizer_line_at(v.result, i).selected.measure == 55);
         litryn_paragraph_optimizer_destroy(r.result);
         flow.region_count = 2;
         if (!text)
@@ -2935,10 +2802,12 @@ static bool continuing_region_transitions(void)
               actual.line_count == 4);
         for (size_t i = 0; i < 4; ++i)
         {
-            CHECK(actual.lines[i].flow.region == expected[kind - 1][i]);
+            CHECK(litryn_paragraph_optimizer_line_at(actual.result, i).flow.region ==
+                  expected[kind - 1][i]);
             /* Column and frame breaks start at a region's top, which drops the before-space; the
              * page break keeps it, and the virtual suffix has no top (LANGUAGE §7). */
-            CHECK(actual.lines[i].flow.block_start == starts_at[kind - 1][i]);
+            CHECK(litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start ==
+                  starts_at[kind - 1][i]);
         }
         CHECK(differential(&q, true, false, NULL));
         q.reuse = reuse;
@@ -2953,8 +2822,10 @@ static bool continuing_region_transitions(void)
                   value_fingerprint(&v) == value_fingerprint(&actual));
             for (size_t i = 0; i < 4; ++i)
             {
-                CHECK(v.lines[i].flow.region == actual.lines[i].flow.region &&
-                      v.lines[i].flow.block_start == actual.lines[i].flow.block_start);
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, i).flow.region ==
+                          litryn_paragraph_optimizer_line_at(actual.result, i).flow.region &&
+                      litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start ==
+                          litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start);
             }
             CHECK(r.reuse_hits == (warm ? 4u : kind == 1 ? 0u : 1u));
             litryn_paragraph_optimizer_destroy(r.result);
@@ -2997,8 +2868,12 @@ static bool same_placement(const litryn_paragraph_optimizer_view *x,
     CHECK(x->line_count == y->line_count && x->paragraph_count == y->paragraph_count);
     for (size_t i = 0; i < x->line_count; ++i)
     {
-        const litryn_paragraph_optimizer_line *a = &x->lines[i];
-        const litryn_paragraph_optimizer_line *z = &y->lines[i];
+        const litryn_paragraph_optimizer_line read_a =
+            litryn_paragraph_optimizer_line_at(x->result, i);
+        const litryn_paragraph_optimizer_line *a = &read_a;
+        const litryn_paragraph_optimizer_line read_z =
+            litryn_paragraph_optimizer_line_at(y->result, i);
+        const litryn_paragraph_optimizer_line *z = &read_z;
         CHECK(a->flow.region == z->flow.region && a->flow.block_start == z->flow.block_start &&
               a->flow.above == z->flow.above && a->flow.below == z->flow.below &&
               a->flow.lane == z->flow.lane && a->flow.area == z->flow.area &&
@@ -3350,13 +3225,16 @@ static bool column_balance(void)
         {
             const size_t first = cases[k].first, end = first + cases[k].count;
             size_t first_line = plain.line_count;
-            while (first_line > 0 && plain.lines[first_line - 1].flow.region >= first)
+            while (first_line > 0 &&
+                   litryn_paragraph_optimizer_line_at(plain.result, first_line - 1).flow.region >=
+                       first)
                 --first_line;
             /* Fewer than one trial per line and column without keeps or spacing. */
             CHECK(keeping || spaced ||
                   balanced_report.balance_trials <=
                       cases[k].count * (plain.line_count - first_line));
-            CHECK(balanced.lines[plain.line_count - 1].flow.region < end);
+            CHECK(litryn_paragraph_optimizer_line_at(balanced.result, plain.line_count - 1)
+                      .flow.region < end);
             litryn_layout_unit least = 0;
             for (litryn_layout_unit extent = 1; extent <= cases[k].regions[first].extent; ++extent)
             {
@@ -3382,13 +3260,19 @@ static bool column_balance(void)
                 bool inside = v.line_count == plain.line_count;
                 for (size_t i = 0; inside && i < v.line_count; ++i)
                 {
-                    const litryn_paragraph_flow_line *at = &v.lines[i].flow;
-                    const litryn_paragraph_flow_line *was = &plain.lines[i].flow;
+                    const litryn_paragraph_flow_line read_at =
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow;
+                    const litryn_paragraph_flow_line *at = &read_at;
+                    const litryn_paragraph_flow_line read_was =
+                        litryn_paragraph_optimizer_line_at(plain.result, i).flow;
+                    const litryn_paragraph_flow_line *was = &read_was;
                     inside = i < first_line
                                  ? at->region == was->region && at->block_start == was->block_start
                                  : at->region >= first && at->region < end &&
-                                       v.lines[i].selected.consumed_boundary ==
-                                           plain.lines[i].selected.consumed_boundary;
+                                       litryn_paragraph_optimizer_line_at(v.result, i)
+                                               .selected.consumed_boundary ==
+                                           litryn_paragraph_optimizer_line_at(plain.result, i)
+                                               .selected.consumed_boundary;
                 }
                 if (inside)
                 {
@@ -3505,7 +3389,8 @@ static bool keep_groups_keep_their_uniform_breaks(void)
     CHECK(litryn_paragraph_optimizer_get(kept.result, &x) == LITRYN_OK &&
           litryn_paragraph_optimizer_get(verified.result, &y) == LITRYN_OK &&
           same_placement(&x, &y));
-    CHECK(x.line_count == 5 && x.lines[3].flow.region == 1 && x.lines[4].flow.region == 1);
+    CHECK(x.line_count == 5 && litryn_paragraph_optimizer_line_at(x.result, 3).flow.region == 1 &&
+          litryn_paragraph_optimizer_line_at(x.result, 4).flow.region == 1);
     q.reuse_verify = false;
     CHECK(differential(&q, true, false, NULL)); /* As the exact build places them. */
     CHECK(kept.work.widow_cuts == 1 && kept.work.uniform_breaks_kept == 1 &&
@@ -3547,21 +3432,22 @@ static litryn_layout_unit brute_band(const litryn_layout_unit *heights, size_t c
 
 /* A split paragraph's lines in one region from `top`: each lane takes lines while their heights
  * fit in `band`, from the first; every line is in its lane at its place. */
-static bool lanes_hold(const litryn_paragraph_optimizer_line *ls, size_t first, size_t end,
+static bool lanes_hold(const litryn_paragraph_optimizer_result *result, size_t first, size_t end,
                        litryn_layout_unit top, litryn_layout_unit band)
 {
     size_t lane = 0;
     litryn_layout_unit used = 0;
     for (size_t i = first; i < end; ++i)
     {
-        const litryn_layout_unit height = ls[i].flow.above + ls[i].flow.below;
+        const litryn_paragraph_flow_line l = litryn_paragraph_optimizer_line_at(result, i).flow;
+        const litryn_layout_unit height = l.above + l.below;
         if (used + height > band)
         {
             ++lane;
             used = 0;
         }
-        CHECK(ls[i].flow.lane == lane && ls[i].flow.block_start == top + used &&
-              ls[i].flow.region == ls[first].flow.region);
+        CHECK(l.lane == lane && l.block_start == top + used &&
+              l.region == litryn_paragraph_optimizer_line_at(result, first).flow.region);
         used += height;
     }
     return true;
@@ -3754,45 +3640,53 @@ static bool split_lanes(void)
         const size_t first = v.paragraphs[1].first_line, end = first + v.paragraphs[1].line_count;
         /* Its lines have the lane's measure; the others the column's. */
         for (size_t i = 0; i < v.line_count; ++i)
-            CHECK(v.lines[i].selected.measure ==
+            CHECK(litryn_paragraph_optimizer_line_at(v.result, i).selected.measure ==
                   (i >= first && i < end
                        ? 20
                        : cases[k]
-                             .regions[v.lines[i].flow.region < cases[k].region_count
-                                          ? v.lines[i].flow.region
+                             .regions[litryn_paragraph_optimizer_line_at(v.result, i).flow.region <
+                                              cases[k].region_count
+                                          ? litryn_paragraph_optimizer_line_at(v.result, i)
+                                                .flow.region
                                           : cases[k].region_count - 1]
                              .measure));
         for (size_t i = first; i < end; ++i)
-            CHECK(!v.lines[i].overflow);
-        CHECK(v.lines[first].flow.block_start == cases[k].band_top);
+            CHECK(!litryn_paragraph_optimizer_line_at(v.result, i).overflow);
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, first).flow.block_start ==
+              cases[k].band_top);
         size_t parts = 0;
         for (size_t at = first; at < end;)
         {
             size_t next = at;
             litryn_layout_unit heights[16];
-            while (next < end && v.lines[next].flow.region == v.lines[at].flow.region)
+            while (next < end && litryn_paragraph_optimizer_line_at(v.result, next).flow.region ==
+                                     litryn_paragraph_optimizer_line_at(v.result, at).flow.region)
             {
-                heights[next - at] = v.lines[next].flow.above + v.lines[next].flow.below;
+                heights[next - at] = litryn_paragraph_optimizer_line_at(v.result, next).flow.above +
+                                     litryn_paragraph_optimizer_line_at(v.result, next).flow.below;
                 ++next;
             }
-            const size_t region = v.lines[at].flow.region;
-            const litryn_layout_unit top = v.lines[at].flow.block_start;
+            const size_t region = litryn_paragraph_optimizer_line_at(v.result, at).flow.region;
+            const litryn_layout_unit top =
+                litryn_paragraph_optimizer_line_at(v.result, at).flow.block_start;
             ++parts;
             if (next == end)
             {
                 /* Its last part: the least band, then the next paragraph below it. */
                 const litryn_layout_unit band = brute_band(heights, next - at, cases[k].lanes);
-                CHECK(lanes_hold(v.lines, at, next, top, band));
+                CHECK(lanes_hold(v.result, at, next, top, band));
                 litryn_layout_unit bottom = 0;
                 for (size_t i = at; i < next; ++i)
                 {
                     const litryn_layout_unit e =
-                        v.lines[i].flow.block_start + v.lines[i].flow.above + v.lines[i].flow.below;
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start +
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow.above +
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow.below;
                     bottom = e > bottom ? e : bottom;
                 }
                 CHECK(bottom == top + band);
-                CHECK(v.lines[end].flow.region == region &&
-                      v.lines[end].flow.block_start ==
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, end).flow.region == region &&
+                      litryn_paragraph_optimizer_line_at(v.result, end).flow.block_start ==
                           top + band + cases[k].after + cases[k].before);
             }
             else
@@ -3800,15 +3694,19 @@ static bool split_lanes(void)
                 /* Not the last: the lanes run to the region's end, and the next line, the last
                  * lane's next, does not fit there. */
                 const litryn_layout_unit band = cases[k].regions[region].extent - top;
-                CHECK(lanes_hold(v.lines, at, next, top, band));
-                CHECK(v.lines[next - 1].flow.lane == cases[k].lanes - 1u &&
+                CHECK(lanes_hold(v.result, at, next, top, band));
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, next - 1).flow.lane ==
+                          cases[k].lanes - 1u &&
                       brute_band(heights, next - at, cases[k].lanes) <= band);
-                CHECK(v.lines[next].flow.region == region + 1 &&
-                      v.lines[next].flow.block_start == 0);
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, next).flow.region ==
+                          region + 1 &&
+                      litryn_paragraph_optimizer_line_at(v.result, next).flow.block_start == 0);
             }
             at = next;
         }
-        CHECK(parts == cases[k].parts && v.lines[end].flow.block_start == cases[k].next_start);
+        CHECK(parts == cases[k].parts &&
+              litryn_paragraph_optimizer_line_at(v.result, end).flow.block_start ==
+                  cases[k].next_start);
         CHECK(differential(&q, true, false, NULL));
         if (cases[k].balance[0])
         {
@@ -3830,7 +3728,7 @@ static bool split_lanes(void)
                 litryn_paragraph_optimizer_report report;
                 litryn_paragraph_optimizer_view w;
                 CHECK(optimize(&o, &report, &w));
-                if (w.lines[w.line_count - 1].flow.region < 2)
+                if (litryn_paragraph_optimizer_line_at(w.result, w.line_count - 1).flow.region < 2)
                 {
                     least = extent;
                     CHECK(same_placement(&w, &balanced));
@@ -4232,7 +4130,8 @@ static bool footnote_areas(void)
         for (size_t n = 0; n < cases[k].notes; ++n)
         {
             bodies[n + 1] = (unsigned)(n + 1);
-            marks[n] = v.lines[cases[k].marks[n]].selected.logical_start +
+            marks[n] = litryn_paragraph_optimizer_line_at(v.result, cases[k].marks[n])
+                           .selected.logical_start +
                        (n && cases[k].marks[n] == cases[k].marks[n - 1]);
         }
         litryn_paragraph_flow flow = plain;
@@ -4261,7 +4160,9 @@ static bool footnote_areas(void)
         CHECK(w.line_count <= 32);
         for (size_t i = 0; i < w.line_count; ++i)
         {
-            const litryn_layout_unit height = w.lines[i].flow.above + w.lines[i].flow.below;
+            const litryn_layout_unit height =
+                litryn_paragraph_optimizer_line_at(w.result, i).flow.above +
+                litryn_paragraph_optimizer_line_at(w.result, i).flow.below;
             if (i < text_lines)
                 text[i] = height;
             else
@@ -4292,7 +4193,9 @@ static bool footnote_areas(void)
         bool all = true;
         for (size_t i = 0; i < w.line_count; ++i)
         {
-            const litryn_paragraph_flow_line *line = &w.lines[i].flow;
+            const litryn_paragraph_flow_line read_line =
+                litryn_paragraph_optimizer_line_at(w.result, i).flow;
+            const litryn_paragraph_flow_line *line = &read_line;
             if (i < text_lines)
             {
                 CHECK(line->region == text_region[i] && line->block_start == text_start[i] &&
@@ -4316,9 +4219,11 @@ static bool footnote_areas(void)
             /* A cap's lines stand in one region; two deep, they moved b, their mark's line, on. */
             const litryn_paragraph_optimizer_paragraph *body = &w.paragraphs[cases[k].cap];
             for (size_t n = 1; n < body->line_count && n < cases[k].depth; ++n)
-                CHECK(w.lines[body->first_line + n].flow.region ==
-                      w.lines[body->first_line].flow.region);
-            CHECK(cases[k].depth != 2 || w.lines[1].flow.region == 1);
+                CHECK(litryn_paragraph_optimizer_line_at(w.result, body->first_line + n)
+                          .flow.region ==
+                      litryn_paragraph_optimizer_line_at(w.result, body->first_line).flow.region);
+            CHECK(cases[k].depth != 2 ||
+                  litryn_paragraph_optimizer_line_at(w.result, 1).flow.region == 1);
         }
         for (size_t a = 0; a < w.area_count; ++a)
             CHECK(w.areas[a].region == o.area_region[a] && w.areas[a].height == o.area_height[a]);
@@ -4571,7 +4476,8 @@ static bool footnote_balance(void)
         for (size_t n = 0; n < cases[k].notes; ++n)
         {
             bodies[n + 1] = (unsigned)(n + 1);
-            marks[n] = v.lines[cases[k].marks[n]].selected.logical_start;
+            marks[n] = litryn_paragraph_optimizer_line_at(v.result, cases[k].marks[n])
+                           .selected.logical_start;
         }
         litryn_paragraph_flow flow = plain;
         flow.note_bodies = bodies;
@@ -4598,7 +4504,7 @@ static bool footnote_balance(void)
             CHECK(optimize(&o, &report, &w));
             bool in = true;
             for (size_t i = 0; i < w.line_count; ++i)
-                in &= w.lines[i].flow.region < 2;
+                in &= litryn_paragraph_optimizer_line_at(w.result, i).flow.region < 2;
             if (in)
             {
                 least = extent;
@@ -4817,13 +4723,17 @@ static bool grid_lines(void)
                         ++region;
                         used = 0;
                     }
-                    if (v.lines[line].flow.region != region ||
-                        v.lines[line].flow.block_start != used)
+                    if (litryn_paragraph_optimizer_line_at(v.result, line).flow.region != region ||
+                        litryn_paragraph_optimizer_line_at(v.result, line).flow.block_start != used)
                         fprintf(stderr, "grid line %zu: %zu at %lld, expected %zu at %lld\n", line,
-                                v.lines[line].flow.region,
-                                (long long)v.lines[line].flow.block_start, region, (long long)used);
-                    CHECK(v.lines[line].flow.region == region &&
-                          v.lines[line].flow.block_start == used);
+                                litryn_paragraph_optimizer_line_at(v.result, line).flow.region,
+                                (long long)litryn_paragraph_optimizer_line_at(v.result, line)
+                                    .flow.block_start,
+                                region, (long long)used);
+                    CHECK(litryn_paragraph_optimizer_line_at(v.result, line).flow.region ==
+                              region &&
+                          litryn_paragraph_optimizer_line_at(v.result, line).flow.block_start ==
+                              used);
                     used += 20;
                 }
                 used +=
@@ -4834,20 +4744,24 @@ static bool grid_lines(void)
         {
             /* Balanced: every aligned line still on the grid, the frame's columns even. */
             if (v.balance.region_count != 2 || v.balance.extent >= extent ||
-                v.lines[9].flow.region != 1)
+                litryn_paragraph_optimizer_line_at(v.result, 9).flow.region != 1)
             {
                 fprintf(stderr, "grid balance: %zu regions, extent %lld, last in %zu\n",
                         v.balance.region_count, (long long)v.balance.extent,
-                        v.lines[9].flow.region);
+                        litryn_paragraph_optimizer_line_at(v.result, 9).flow.region);
                 for (size_t i = 0; i < v.line_count; ++i)
-                    fprintf(stderr, "  line %zu: %zu at %lld\n", i, v.lines[i].flow.region,
-                            (long long)v.lines[i].flow.block_start);
+                    fprintf(stderr, "  line %zu: %zu at %lld\n", i,
+                            litryn_paragraph_optimizer_line_at(v.result, i).flow.region,
+                            (long long)litryn_paragraph_optimizer_line_at(v.result, i)
+                                .flow.block_start);
             }
             CHECK(v.balance.region_count == 2 && v.balance.extent < extent &&
-                  v.lines[9].flow.region == 1);
+                  litryn_paragraph_optimizer_line_at(v.result, 9).flow.region == 1);
             for (size_t i = 0; i < v.line_count; ++i)
-                CHECK(!align[v.lines[i].selected.paragraph] ||
-                      (v.lines[i].flow.block_start + 12 - 5) % 30 == 0);
+                CHECK(!align[litryn_paragraph_optimizer_line_at(v.result, i).selected.paragraph] ||
+                      (litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start + 12 - 5) %
+                              30 ==
+                          0);
         }
         CHECK(differential(&q, true, false, NULL));
         litryn_paragraph_optimizer_report complete;
@@ -5133,9 +5047,13 @@ static bool span_bands(void)
         }
         for (size_t i = 0; same && i < v.line_count; ++i)
         {
-            same = v.lines[i].flow.region == cases[k].line_regions[i] &&
-                   v.lines[i].flow.block_start == cases[k].line_starts[i] &&
-                   v.lines[i].selected.measure == v.regions[v.lines[i].flow.region].measure;
+            same =
+                litryn_paragraph_optimizer_line_at(v.result, i).flow.region ==
+                    cases[k].line_regions[i] &&
+                litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start ==
+                    cases[k].line_starts[i] &&
+                litryn_paragraph_optimizer_line_at(v.result, i).selected.measure ==
+                    v.regions[litryn_paragraph_optimizer_line_at(v.result, i).flow.region].measure;
         }
         if (!same)
         {
@@ -5145,8 +5063,10 @@ static bool span_bands(void)
                         v.bands[i].frame, v.bands[i].first_column, v.bands[i].columns,
                         (long long)v.bands[i].top, (long long)v.regions[i].extent);
             for (size_t i = 0; i < v.line_count; ++i)
-                fprintf(stderr, "  line %zu: region %zu at %lld\n", i, v.lines[i].flow.region,
-                        (long long)v.lines[i].flow.block_start);
+                fprintf(
+                    stderr, "  line %zu: region %zu at %lld\n", i,
+                    litryn_paragraph_optimizer_line_at(v.result, i).flow.region,
+                    (long long)litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start);
         }
         CHECK(same);
         CHECK(v.balance.region_count == (cases[k].balanced_first ? 2u : 0u) &&
@@ -5172,12 +5092,15 @@ static bool span_bands(void)
                 litryn_paragraph_optimizer_report r;
                 litryn_paragraph_optimizer_view w;
                 CHECK(optimize(&oq, &r, &w));
-                if (w.lines[w.line_count - 1].flow.region < columns)
+                if (litryn_paragraph_optimizer_line_at(w.result, w.line_count - 1).flow.region <
+                    columns)
                 {
                     least = extent;
                     for (size_t i = 0; i < w.line_count; ++i)
-                        CHECK(w.lines[i].flow.region == v.lines[i].flow.region &&
-                              w.lines[i].flow.block_start == v.lines[i].flow.block_start);
+                        CHECK(litryn_paragraph_optimizer_line_at(w.result, i).flow.region ==
+                                  litryn_paragraph_optimizer_line_at(v.result, i).flow.region &&
+                              litryn_paragraph_optimizer_line_at(w.result, i).flow.block_start ==
+                                  litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start);
                 }
                 litryn_paragraph_optimizer_destroy(r.result);
             }
@@ -5236,8 +5159,10 @@ static bool span_bands(void)
             litryn_paragraph_optimizer_view ov, pv;
             CHECK(optimize(&oq, &or, &ov) && optimize(&pq, &pr, &pv));
             for (size_t i = 0; i < ov.line_count; ++i)
-                CHECK(ov.lines[i].flow.region == pv.lines[i].flow.region &&
-                      ov.lines[i].flow.block_start == pv.lines[i].flow.block_start);
+                CHECK(litryn_paragraph_optimizer_line_at(ov.result, i).flow.region ==
+                          litryn_paragraph_optimizer_line_at(pv.result, i).flow.region &&
+                      litryn_paragraph_optimizer_line_at(ov.result, i).flow.block_start ==
+                          litryn_paragraph_optimizer_line_at(pv.result, i).flow.block_start);
             litryn_paragraph_optimizer_destroy(or.result);
             litryn_paragraph_optimizer_destroy(pr.result);
             /* Refused: a span with lanes, no measure, no frame starts, the caller's floors. */
@@ -5383,12 +5308,18 @@ static bool region_top_spacing(void)
         CHECK(optimize(&q, &cold, &actual) && actual.line_count == 3);
         for (size_t i = 0; i < 3; ++i)
         {
-            if (actual.lines[i].flow.region != cases[k].region[i] ||
-                actual.lines[i].flow.block_start != cases[k].start[i])
+            if (litryn_paragraph_optimizer_line_at(actual.result, i).flow.region !=
+                    cases[k].region[i] ||
+                litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start !=
+                    cases[k].start[i])
                 fprintf(stderr, "region top case %zu line %zu: region %zu at %lld\n", k, i,
-                        actual.lines[i].flow.region, (long long)actual.lines[i].flow.block_start);
-            CHECK(actual.lines[i].flow.region == cases[k].region[i] &&
-                  actual.lines[i].flow.block_start == cases[k].start[i]);
+                        litryn_paragraph_optimizer_line_at(actual.result, i).flow.region,
+                        (long long)litryn_paragraph_optimizer_line_at(actual.result, i)
+                            .flow.block_start);
+            CHECK(litryn_paragraph_optimizer_line_at(actual.result, i).flow.region ==
+                      cases[k].region[i] &&
+                  litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start ==
+                      cases[k].start[i]);
         }
         CHECK(differential(&q, true, false, NULL));
         /* One store across every case: a plan kept at another cursor is never placed wrongly. */
@@ -5403,8 +5334,10 @@ static bool region_top_spacing(void)
             CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK &&
                   value_fingerprint(&v) == value_fingerprint(&actual) && v.line_count == 3);
             for (size_t i = 0; i < 3; ++i)
-                CHECK(v.lines[i].flow.region == actual.lines[i].flow.region &&
-                      v.lines[i].flow.block_start == actual.lines[i].flow.block_start);
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, i).flow.region ==
+                          litryn_paragraph_optimizer_line_at(actual.result, i).flow.region &&
+                      litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start ==
+                          litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start);
             CHECK(!warm || r.reuse_hits == 3);
             litryn_paragraph_optimizer_destroy(r.result);
         }
@@ -5528,8 +5461,9 @@ static bool first_line_breaks(unsigned variant)
                     litryn_paragraph_optimizer_report r;
                     litryn_paragraph_optimizer_view v;
                     CHECK(optimize(&forced, &r, &v));
-                    const litryn_paragraph_optimizer_line *line =
-                        &v.lines[v.paragraphs[pi].first_line];
+                    const litryn_paragraph_optimizer_line read_line =
+                        litryn_paragraph_optimizer_line_at(v.result, v.paragraphs[pi].first_line);
+                    const litryn_paragraph_optimizer_line *line = &read_line;
                     CHECK(line->selected.consumed_boundary == boundaries[k]);
                     ++forced_lines;
                     if (!line->overflow)
@@ -5600,8 +5534,9 @@ static bool first_line_breaks(unsigned variant)
                     litryn_paragraph_optimizer_report r;
                     litryn_paragraph_optimizer_view v;
                     CHECK(optimize(&forced, &r, &v));
-                    const litryn_paragraph_optimizer_line *line =
-                        &v.lines[v.paragraphs[pi].first_line];
+                    const litryn_paragraph_optimizer_line read_line =
+                        litryn_paragraph_optimizer_line_at(v.result, v.paragraphs[pi].first_line);
+                    const litryn_paragraph_optimizer_line *line = &read_line;
                     CHECK(line->selected.consumed_boundary == boundaries[k]);
                     if (!line->overflow)
                     {
@@ -5627,8 +5562,8 @@ static bool first_line_breaks(unsigned variant)
             litryn_paragraph_optimizer_view v;
             CHECK(optimize(&q, &cold, &v));
             for (size_t pi = 0; pi < 2; ++pi)
-                CHECK(v.lines[v.paragraphs[pi].first_line].selected.consumed_boundary ==
-                      chosen[pi]);
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, v.paragraphs[pi].first_line)
+                          .selected.consumed_boundary == chosen[pi]);
             CHECK(differential(&q, true, false, NULL));
             litryn_paragraph_optimizer_report complete;
             CHECK(litryn_paragraph_optimizer_build_interactive(
@@ -5734,7 +5669,9 @@ static bool first_line_indents(void)
             CHECK(para->line_count > 1);
             for (size_t k = 0; k < para->line_count; ++k)
             {
-                const litryn_paragraph_optimizer_line *line = &v.lines[para->first_line + k];
+                const litryn_paragraph_optimizer_line read_line =
+                    litryn_paragraph_optimizer_line_at(v.result, para->first_line + k);
+                const litryn_paragraph_optimizer_line *line = &read_line;
                 const litryn_layout_unit expected =
                     regions[line->flow.region].measure - indents[pi] - (k ? 0 : lines[2 * pi]);
                 if (line->selected.measure != expected)
@@ -5891,7 +5828,7 @@ static bool explicit_region_transitions(void)
             litryn_paragraph_optimizer_view actual;
             CHECK(optimize(&q, &r, &actual) && actual.line_count && actual.line_count <= 16);
             const size_t first = destination[scenario];
-            CHECK(actual.lines[0].flow.region >= first);
+            CHECK(litryn_paragraph_optimizer_line_at(actual.result, 0).flow.region >= first);
             litryn_paragraph_flow reference = flow;
             reference.regions = first < 4 ? regions + first : NULL;
             reference.region_count = 4 - first;
@@ -5906,16 +5843,7 @@ static bool explicit_region_transitions(void)
             oracle.flow = &reference;
             if (first == 4)
                 oracle.max_inline_advance = regions[3].measure;
-            litryn_paragraph_optimizer_line adjusted[16];
-            memcpy(adjusted, actual.lines, actual.line_count * sizeof(*adjusted));
-            for (size_t i = 0; i < actual.line_count; ++i)
-            {
-                CHECK(adjusted[i].flow.region >= first);
-                adjusted[i].flow.region -= first;
-            }
-            litryn_paragraph_optimizer_view relative = actual;
-            relative.lines = adjusted;
-            CHECK(exhaustive(&s, &oracle, &relative));
+            CHECK(exhaustive_from(&s, &oracle, &actual, first));
             CHECK(differential(&q, true, false, NULL));
             q.reuse = reuse;
             for (unsigned warm = 0; warm < 2; ++warm)
@@ -5929,8 +5857,11 @@ static bool explicit_region_transitions(void)
                       value_fingerprint(&v) == value_fingerprint(&actual));
                 for (size_t i = 0; i < v.line_count; ++i)
                 {
-                    CHECK(v.lines[i].flow.region == actual.lines[i].flow.region &&
-                          v.lines[i].flow.block_start == actual.lines[i].flow.block_start);
+                    CHECK(
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow.region ==
+                            litryn_paragraph_optimizer_line_at(actual.result, i).flow.region &&
+                        litryn_paragraph_optimizer_line_at(v.result, i).flow.block_start ==
+                            litryn_paragraph_optimizer_line_at(actual.result, i).flow.block_start);
                 }
                 CHECK(hit.reuse_hits == (warm ? 1u : 0u));
                 litryn_paragraph_optimizer_destroy(hit.result);
@@ -6045,9 +5976,11 @@ static bool kept_regions(void)
             for (size_t n = 0; n < v.line_count; ++n)
             {
                 const size_t region = expected[scenario].region[n];
-                CHECK(v.lines[n].flow.region == region &&
-                      v.lines[n].flow.block_start == expected[scenario].top[n] &&
-                      v.lines[n].selected.measure == regions[region].measure);
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, n).flow.region == region &&
+                      litryn_paragraph_optimizer_line_at(v.result, n).flow.block_start ==
+                          expected[scenario].top[n] &&
+                      litryn_paragraph_optimizer_line_at(v.result, n).selected.measure ==
+                          regions[region].measure);
             }
             CHECK(differential(&q, true, false, NULL));
             {
@@ -6084,7 +6017,8 @@ static bool kept_regions(void)
                                                                    NULL, &changed) == LITRYN_OK &&
                       changed.result);
                 CHECK(litryn_paragraph_optimizer_get(changed.result, &changed_view) == LITRYN_OK &&
-                      changed_view.lines[0].flow.region == (scenario == 4 ? 1u : 0u) &&
+                      litryn_paragraph_optimizer_line_at(changed_view.result, 0).flow.region ==
+                          (scenario == 4 ? 1u : 0u) &&
                       changed_view.paragraphs[0].start_region_floor == 0);
                 q.reuse = NULL;
                 litryn_paragraph_optimizer_report fresh;
@@ -6190,7 +6124,7 @@ static bool region_search(void)
     }
     puts("PASS finite-region exhaustive objective and complete-plan placement oracle");
     return region_boundaries() && mixed_height_paths() && uniform_region_flow() &&
-           region_state_admission() && kept_line_trial() && region_reuse() &&
+           region_state_admission() && kept_line_trial() && held_selections() && region_reuse() &&
            unplaced_lines_of_many_heights();
 }
 
@@ -6342,8 +6276,12 @@ static bool paragraph_composers(void)
                       ap->automatic_hyphens == ep->automatic_hyphens);
                 for (size_t j = 0; j < ap->line_count; ++j)
                 {
-                    const litryn_paragraph_optimizer_line *al = &actual.lines[ap->first_line + j];
-                    const litryn_paragraph_optimizer_line *el = &ev->lines[ep->first_line + j];
+                    const litryn_paragraph_optimizer_line read_al =
+                        litryn_paragraph_optimizer_line_at(actual.result, ap->first_line + j);
+                    const litryn_paragraph_optimizer_line *al = &read_al;
+                    const litryn_paragraph_optimizer_line read_el =
+                        litryn_paragraph_optimizer_line_at(ev->result, ep->first_line + j);
+                    const litryn_paragraph_optimizer_line *el = &read_el;
                     CHECK(al->selected.visible_end == el->selected.visible_end &&
                           al->selected.consumed_boundary == el->selected.consumed_boundary &&
                           al->natural_advance == el->natural_advance && al->flow.region == 0);
@@ -6361,8 +6299,11 @@ static bool paragraph_composers(void)
                 CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK &&
                       value_fingerprint(&v) == value_fingerprint(&actual));
                 for (size_t j = 0; j < v.line_count; ++j)
-                    CHECK(v.lines[j].flow.block_start == actual.lines[j].flow.block_start &&
-                          v.lines[j].flow.region == actual.lines[j].flow.region);
+                    CHECK(
+                        litryn_paragraph_optimizer_line_at(v.result, j).flow.block_start ==
+                            litryn_paragraph_optimizer_line_at(actual.result, j).flow.block_start &&
+                        litryn_paragraph_optimizer_line_at(v.result, j).flow.region ==
+                            litryn_paragraph_optimizer_line_at(actual.result, j).flow.region);
                 if (warm)
                     CHECK(r.reuse_hits == 2 && !r.work.edges);
                 else if (variant == 1 || variant == 3)
@@ -6395,9 +6336,15 @@ static bool paragraph_composers(void)
                 CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK &&
                       value_fingerprint(&v) == value_fingerprint(&expected_flow));
                 for (size_t j = 0; j < v.line_count; ++j)
-                    CHECK(v.lines[j].flow.region == expected_flow.lines[j].flow.region &&
-                          v.lines[j].flow.block_start == expected_flow.lines[j].flow.block_start &&
-                          v.lines[j].selected.measure == expected_flow.lines[j].selected.measure);
+                    CHECK(litryn_paragraph_optimizer_line_at(v.result, j).flow.region ==
+                              litryn_paragraph_optimizer_line_at(expected_flow.result, j)
+                                  .flow.region &&
+                          litryn_paragraph_optimizer_line_at(v.result, j).flow.block_start ==
+                              litryn_paragraph_optimizer_line_at(expected_flow.result, j)
+                                  .flow.block_start &&
+                          litryn_paragraph_optimizer_line_at(v.result, j).selected.measure ==
+                              litryn_paragraph_optimizer_line_at(expected_flow.result, j)
+                                  .selected.measure);
                 if (warm)
                     CHECK(r.reuse_hits == 2 && !r.work.edges);
                 litryn_paragraph_optimizer_destroy(r.result);
@@ -6502,9 +6449,12 @@ static bool measured_refinement(void)
     {
         q.line_oriented = composer != 0;
         CHECK(optimize(&q, &r, &v));
-        CHECK(v.line_count == 2 && v.lines[1].selected.continuation &&
-              v.lines[0].selected.measure == 30 && v.lines[1].selected.measure == 3 &&
-              v.lines[1].natural_advance == 5 && v.paragraphs[0].overflow == 2);
+        CHECK(v.line_count == 2 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).selected.continuation &&
+              litryn_paragraph_optimizer_line_at(v.result, 0).selected.measure == 30 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).selected.measure == 3 &&
+              litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 5 &&
+              v.paragraphs[0].overflow == 2);
         CHECK(quality_reuse(&q, NULL, &v) && differential(&q, true, false, NULL));
         litryn_paragraph_optimizer_destroy(r.result);
     }
@@ -6688,10 +6638,12 @@ static bool whole_runs(const litryn_paragraph_optimizer_view *v)
 {
     for (size_t i = 0; i < v->line_count;)
     {
-        const litryn_line_origin o = v->lines[i].origin;
+        const litryn_line_origin o = litryn_paragraph_optimizer_line_at(v->result, i).origin;
         size_t end = i + 1;
-        while (end < v->line_count && v->lines[end].origin.making == o.making &&
-               v->lines[end].origin.index == o.index + (end - i))
+        while (end < v->line_count &&
+               litryn_paragraph_optimizer_line_at(v->result, end).origin.making == o.making &&
+               litryn_paragraph_optimizer_line_at(v->result, end).origin.index ==
+                   o.index + (end - i))
             ++end;
         litryn_u32 first = 0, run_end = 0;
         CHECK(o.making && o.index < o.lines);
@@ -6772,7 +6724,7 @@ static bool kept_line_origins(void)
               expected.line_count > 4 * LITRYN_RUN_LINES);
         /* Without ids no line has an origin. */
         for (size_t i = 0; i < expected.line_count; ++i)
-            CHECK(!expected.lines[i].origin.making);
+            CHECK(!litryn_paragraph_optimizer_line_at(expected.result, i).origin.making);
         q.reuse = reuse;
         q.reuse_identity = identity;
         q.reuse_identity_length = sizeof(identity);
@@ -6790,7 +6742,9 @@ static bool kept_line_origins(void)
         size_t made = 0;
         for (size_t i = 0; i < v.line_count; ++i)
         {
-            const litryn_line_origin *x = &v.lines[i].origin;
+            const litryn_line_origin read_x =
+                litryn_paragraph_optimizer_line_at(v.result, i).origin;
+            const litryn_line_origin *x = &read_x;
             if (x->making > before)
             {
                 CHECK(x->making == before + 1 && x->index == made++);
@@ -6802,12 +6756,15 @@ static bool kept_line_origins(void)
                    (was[j].origin.making != x->making || was[j].origin.index != x->index))
                 ++j;
             CHECK(j < was_count && was[j].origin.lines == x->lines);
-            const litryn_line_plan_line *a = &v.lines[i].selected;
+            const litryn_line_plan_line read_a =
+                litryn_paragraph_optimizer_line_at(v.result, i).selected;
+            const litryn_line_plan_line *a = &read_a;
             const litryn_line_plan_line *z = &was[j].selected;
             CHECK(a->consumed_boundary - a->logical_start ==
                       z->consumed_boundary - z->logical_start &&
-                  v.lines[i].natural_advance == was[j].natural_advance &&
-                  v.lines[i].badness == was[j].badness);
+                  litryn_paragraph_optimizer_line_at(v.result, i).natural_advance ==
+                      was[j].natural_advance &&
+                  litryn_paragraph_optimizer_line_at(v.result, i).badness == was[j].badness);
         }
         /* A number for each run of the new lines. */
         CHECK(ids.next - before == (made + LITRYN_RUN_LINES - 1) / LITRYN_RUN_LINES);
@@ -6817,11 +6774,13 @@ static bool kept_line_origins(void)
               composed.line_count == v.line_count);
         for (size_t i = 0; i < v.line_count; ++i)
             CHECK(litryn_line_origin_equal(litryn_line_compose_line_at(&composed, i).origin,
-                                           v.lines[i].origin));
+                                           litryn_paragraph_optimizer_line_at(v.result, i).origin));
         /* A line made again only because its run was partly kept is known as the line it was. */
         for (size_t i = 0; i < v.line_count; ++i)
         {
-            const litryn_line_origin *x = &v.lines[i].origin;
+            const litryn_line_origin read_x =
+                litryn_paragraph_optimizer_line_at(v.result, i).origin;
+            const litryn_line_origin *x = &read_x;
             if (!x->kept_making)
                 continue;
             size_t j = 0;
@@ -6829,7 +6788,8 @@ static bool kept_line_origins(void)
                    (was[j].origin.making != x->kept_making || was[j].origin.index != x->kept_index))
                 ++j;
             CHECK(j < was_count && was[j].origin.lines == x->kept_lines &&
-                  v.lines[i].natural_advance == was[j].natural_advance);
+                  litryn_paragraph_optimizer_line_at(v.result, i).natural_advance ==
+                      was[j].natural_advance);
         }
         if (e == 0)
             CHECK(made == v.line_count);
@@ -6838,13 +6798,18 @@ static bool kept_line_origins(void)
             /* The edited lines and at most a run on either side of them. */
             CHECK(made > 0 && made <= 2 * LITRYN_RUN_LINES + 8);
             /* Lines before the edit's run and after its convergence's are kept. */
-            CHECK((edits[e].at_percent < 10 || v.lines[0].origin.making <= before) &&
-                  v.lines[v.line_count - 1].origin.making <= before);
+            CHECK((edits[e].at_percent < 10 ||
+                   litryn_paragraph_optimizer_line_at(v.result, 0).origin.making <= before) &&
+                  litryn_paragraph_optimizer_line_at(v.result, v.line_count - 1).origin.making <=
+                      before);
         }
         free(was);
         was = malloc(v.line_count * sizeof(*was));
         CHECK(was);
-        memcpy(was, v.lines, v.line_count * sizeof(*was));
+        for (size_t i = 0; i < v.line_count; ++i)
+        {
+            was[i] = litryn_paragraph_optimizer_line_at(v.result, i);
+        }
         was_count = v.line_count;
         litryn_paragraph_optimizer_destroy(r.result);
         litryn_paragraph_optimizer_destroy(cold.result);
@@ -6934,9 +6899,11 @@ static bool origin_churn(void)
         size_t made = 0;
         for (size_t i = 0; i < v.line_count; ++i)
         {
-            const litryn_u64 id = litryn_line_origin_run_id(v.lines[i].origin);
-            runs += !i || id != litryn_line_origin_run_id(v.lines[i - 1].origin);
-            made += v.lines[i].origin.making > before;
+            const litryn_u64 id =
+                litryn_line_origin_run_id(litryn_paragraph_optimizer_line_at(v.result, i).origin);
+            runs += !i || id != litryn_line_origin_run_id(
+                                    litryn_paragraph_optimizer_line_at(v.result, i - 1).origin);
+            made += litryn_paragraph_optimizer_line_at(v.result, i).origin.making > before;
         }
         CHECK(runs <= (v.line_count + 31) / 32);
         CHECK(!e || made <= 2 * LITRYN_RUN_LINES + 8);
@@ -7235,7 +7202,8 @@ static bool measured_reuse_scope(void)
         CHECK(litryn_line_compose_get(v.composition, &composed) == LITRYN_OK);
         for (size_t i = 0; i < v.line_count; ++i)
         {
-            CHECK(v.lines[i].selected.measure == expected.lines[i].selected.measure &&
+            CHECK(litryn_paragraph_optimizer_line_at(v.result, i).selected.measure ==
+                      litryn_paragraph_optimizer_line_at(expected.result, i).selected.measure &&
                   litryn_line_compose_line_at(&composed, i).max_inline_advance ==
                       (i < q.line_measure_count ? widths[i] : 55));
         }
@@ -7283,7 +7251,8 @@ static bool measured_search(void)
             for (size_t i = 0; i < v.line_count; ++i)
             {
                 const litryn_layout_unit expected = i < 4 ? widths[shape][i] : 55;
-                CHECK(v.lines[i].selected.measure == expected &&
+                CHECK(litryn_paragraph_optimizer_line_at(v.result, i).selected.measure ==
+                          expected &&
                       litryn_line_compose_line_at(&composed, i).max_inline_advance == expected);
             }
             CHECK(quality_reuse(&q, NULL, &v));
@@ -7753,7 +7722,8 @@ static bool hyphenate_limits(void)
                 size_t run = 0, longest = 0;
                 for (size_t i = 0; i < v.line_count; ++i)
                 {
-                    run = v.lines[i].selected.source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION
+                    run = litryn_paragraph_optimizer_line_at(v.result, i).selected.source ==
+                                  LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION
                               ? run + 1
                               : 0;
                     longest = run > longest ? run : longest;
@@ -7763,14 +7733,16 @@ static bool hyphenate_limits(void)
                 {
                     unlimited_count = v.line_count;
                     for (size_t i = 0; i < v.line_count && i < 16; ++i)
-                        unlimited[i] = v.lines[i].selected.consumed_boundary;
+                        unlimited[i] = litryn_paragraph_optimizer_line_at(v.result, i)
+                                           .selected.consumed_boundary;
                     binding += longest > 1;
                 }
                 if ((limit == 1 || !limit) && (limit || zi))
                 {
                     bool same = v.line_count == unlimited_count;
                     for (size_t i = 0; same && i < v.line_count && i < 16; ++i)
-                        same = unlimited[i] == v.lines[i].selected.consumed_boundary;
+                        same = unlimited[i] == litryn_paragraph_optimizer_line_at(v.result, i)
+                                                   .selected.consumed_boundary;
                     moved += !same && !zi;
                     zoned += !same && !limit;
                 }
@@ -7796,8 +7768,10 @@ static bool hyphenate_limits(void)
                           zv.paragraphs[0].demerits == v.paragraphs[0].demerits &&
                           zv.paragraphs[0].overflow == v.paragraphs[0].overflow);
                     for (size_t i = 0; i < v.line_count; ++i)
-                        CHECK(zv.lines[i].selected.consumed_boundary ==
-                              v.lines[i].selected.consumed_boundary);
+                        CHECK(litryn_paragraph_optimizer_line_at(zv.result, i)
+                                  .selected.consumed_boundary ==
+                              litryn_paragraph_optimizer_line_at(v.result, i)
+                                  .selected.consumed_boundary);
                     litryn_paragraph_optimizer_destroy(z.result);
                 }
                 litryn_paragraph_optimizer_destroy(r.result);
@@ -7859,8 +7833,10 @@ static bool justified_last_lines(void)
                 CHECK(exhaustive(&s, &q, &v));
                 bool same = v.line_count == ragged.line_count;
                 for (size_t i = 0; same && i < v.line_count; ++i)
-                    same = v.lines[i].selected.consumed_boundary ==
-                           ragged.lines[i].selected.consumed_boundary;
+                    same = litryn_paragraph_optimizer_line_at(v.result, i)
+                               .selected.consumed_boundary ==
+                           litryn_paragraph_optimizer_line_at(ragged.result, i)
+                               .selected.consumed_boundary;
                 moved += !same;
                 litryn_justification_view jv;
                 CHECK(litryn_justification_get(v.justification, &jv) == LITRYN_OK &&
@@ -7895,8 +7871,10 @@ static bool justified_last_lines(void)
                           zv.paragraphs[0].demerits == v.paragraphs[0].demerits &&
                           zv.paragraphs[0].overflow == v.paragraphs[0].overflow);
                     for (size_t i = 0; i < v.line_count; ++i)
-                        CHECK(zv.lines[i].selected.consumed_boundary ==
-                              v.lines[i].selected.consumed_boundary);
+                        CHECK(litryn_paragraph_optimizer_line_at(zv.result, i)
+                                  .selected.consumed_boundary ==
+                              litryn_paragraph_optimizer_line_at(v.result, i)
+                                  .selected.consumed_boundary);
                     litryn_paragraph_optimizer_destroy(z.result);
                 }
                 litryn_paragraph_optimizer_destroy(r.result);

@@ -565,9 +565,12 @@ static bool optimize(setup *s, litryn_hyphenation_result *h, backend *b, uint64_
           r.result);
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
     CHECK(v.paragraphs[0].automatic_hyphens == 1 && v.line_count == 2);
-    CHECK(v.lines[0].selected.consumed_boundary == 6 && v.lines[0].selected.source_index == 1);
-    CHECK(v.lines[0].selected.word_start == 0 && v.lines[0].selected.word_length == 11);
-    CHECK(v.lines[0].natural_advance == 70 && v.lines[1].natural_advance == 50);
+    CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 6 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.source_index == 1);
+    CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.word_start == 0 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.word_length == 11);
+    CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance == 70 &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).natural_advance == 50);
     litryn_line_compose_view cv;
     CHECK(litryn_line_compose_get(v.composition, &cv) == LITRYN_OK);
     bool insertion = false;
@@ -581,9 +584,9 @@ static bool optimize(setup *s, litryn_hyphenation_result *h, backend *b, uint64_
     uint64_t f = 0;
     for (size_t i = 0; i < v.line_count; ++i)
     {
-        f = hash(f, v.lines[i].selected.consumed_boundary);
-        f = hash(f, v.lines[i].selected.source);
-        f = hash(f, v.lines[i].line_demerits);
+        f = hash(f, litryn_paragraph_optimizer_line_at(v.result, i).selected.consumed_boundary);
+        f = hash(f, litryn_paragraph_optimizer_line_at(v.result, i).selected.source);
+        f = hash(f, litryn_paragraph_optimizer_line_at(v.result, i).line_demerits);
     }
     for (size_t i = 0; i < cv.display_length; ++i)
         f = hash(f, cv.display_utf8[i]);
@@ -640,12 +643,17 @@ static bool optimize_authored_word(void)
               r.result);
         CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
         printf("Liang SHY optimizer measure=%lld lines=%zu first=%zu source=%d width=%lld\n",
-               (long long)measures[i], v.line_count, v.lines[0].selected.consumed_boundary,
-               v.lines[0].selected.source, (long long)v.lines[0].natural_advance);
-        CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == (i ? 8 : 4));
-        CHECK(v.lines[0].selected.source ==
+               (long long)measures[i], v.line_count,
+               litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary,
+               litryn_paragraph_optimizer_line_at(v.result, 0).selected.source,
+               (long long)litryn_paragraph_optimizer_line_at(v.result, 0).natural_advance);
+        CHECK(v.line_count == 2 &&
+              litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary ==
+                  (i ? 8 : 4));
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.source ==
               (i ? LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION : LITRYN_LINE_PLAN_BASE_OPPORTUNITY));
-        CHECK(v.lines[0].selected.source_index == (i ? 0 : authored));
+        CHECK(litryn_paragraph_optimizer_line_at(v.result, 0).selected.source_index ==
+              (i ? 0 : authored));
         CHECK(v.paragraphs[0].automatic_hyphens == i &&
               v.paragraphs[0].authored_discretionaries == 1 - i);
         litryn_line_compose_view cv;
@@ -668,9 +676,10 @@ static bool optimize_authored_word(void)
         CHECK(mapped && snapshot(&s) == before);
         for (size_t k = 0; k < v.line_count; ++k)
         {
-            suite = hash(suite, v.lines[k].selected.consumed_boundary);
-            suite = hash(suite, v.lines[k].selected.source);
-            suite = hash(suite, v.lines[k].line_demerits);
+            suite = hash(
+                suite, litryn_paragraph_optimizer_line_at(v.result, k).selected.consumed_boundary);
+            suite = hash(suite, litryn_paragraph_optimizer_line_at(v.result, k).selected.source);
+            suite = hash(suite, litryn_paragraph_optimizer_line_at(v.result, k).line_demerits);
             suite = hash(suite, (uint64_t)jv.lines[k].final_advance);
         }
         for (size_t k = 0; k < cv.display_length; ++k)

@@ -523,7 +523,7 @@ litryn_result litryn_optimizer_table_open(builder *b, size_t pi,
         }
         b->row_top = b->row_bottom = b->cursor;
         b->row_first = pi;
-        b->row_line = b->result->lines.length;
+        b->row_line = b->result->line_count;
         if ((cell & LITRYN_FLOW_TABLE_OPENS) || (row_role(f, pi) == LITRYN_FLOW_ROW_FOOTER &&
                                                  row_role(f, pi - 1) != LITRYN_FLOW_ROW_FOOTER))
         {
@@ -542,7 +542,7 @@ litryn_result litryn_optimizer_table_open(builder *b, size_t pi,
     {
         b->turning = true;
         b->turn_top = b->cursor;
-        b->turn_line = b->result->lines.length;
+        b->turn_line = b->result->line_count;
         b->turn_inset = litryn_paragraph_flow_spacing(f, pi).before;
         b->cursor = (litryn_optimizer_cursor){.region = f->region_count, .used = b->cursor.used};
     }
@@ -570,7 +570,7 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
          * no higher, as an upright cell's end does, in its region above the region's footnote
          * area; the next cell, or the row's end, goes on from the row's top. */
         litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-        for (size_t i = b->turn_line; i < b->result->lines.length; ++i)
+        for (size_t i = b->turn_line; i < b->result->line_count; ++i)
         {
             ls[i].flow.region = b->turn_top.region;
             ls[i].flow.area = 0;
@@ -616,10 +616,11 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
         if (p->line_count)
         {
             const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-            const litryn_paragraph_flow_line *last = &ls[p->first_line + p->line_count - 1].flow;
+            const size_t first = litryn_optimizer_active_index(b->result, p->first_line);
+            const litryn_paragraph_flow_line *last = &ls[first + p->line_count - 1].flow;
             /* Its lowest line in that region: a split paragraph's longest lane's last. */
             litryn_layout_unit end = 0;
-            for (size_t i = p->first_line; i < p->first_line + p->line_count; ++i)
+            for (size_t i = first; i < first + p->line_count; ++i)
             {
                 const litryn_paragraph_flow_line *l = &ls[i].flow;
                 const litryn_layout_unit bottom = l->block_start + l->above + l->below;
@@ -684,7 +685,7 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
             }
         }
         const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-        const size_t lines = b->result->lines.length;
+        const size_t lines = b->result->line_count;
         if (f->note_count && b->note_rows == SIZE_MAX)
         {
             b->note_rows = b->row_line;

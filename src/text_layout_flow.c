@@ -13,7 +13,8 @@
 static litryn_publishing_flow_position position_at(const void *user, size_t i)
 {
     const litryn_frame_selection *s = user;
-    const litryn_paragraph_flow_line *line = &s->lines[i].flow;
+    const litryn_paragraph_flow_line flow = litryn_paragraph_optimizer_line_at(s->result, i).flow;
+    const litryn_paragraph_flow_line *line = &flow;
     size_t column = line->region;
     if (s->notes)
     {
@@ -45,7 +46,7 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
                                       litryn_frame_selection *selection,
                                       litryn_publishing_flow_plan *plan)
 {
-    *selection = (litryn_frame_selection){.lines = selected->lines,
+    *selection = (litryn_frame_selection){.result = selected->result,
                                           .thread = selected->bands ? selected->region_count
                                                                     : frames->flow.region_count,
                                           .areas = selected->area_count,
@@ -85,10 +86,12 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
             size_t at = SIZE_MAX;
             for (size_t i = 0; i < selected->line_count && at == SIZE_MAX; ++i)
             {
-                const litryn_paragraph_flow_line *line = &selected->lines[i].flow;
+                const litryn_paragraph_optimizer_line chosen =
+                    litryn_paragraph_optimizer_line_at(selected->result, i);
+                const litryn_paragraph_flow_line *line = &chosen.flow;
                 if (line->area == k + 1 && line->above + line->below > 0)
                 {
-                    at = selected->lines[i].selected.logical_start;
+                    at = chosen.selected.logical_start;
                 }
             }
             report->refusal = LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES;

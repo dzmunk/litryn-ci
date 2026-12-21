@@ -4417,15 +4417,24 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
     CHECK(ev.paragraphs[0].automatic_hyphens == 1 && fv.paragraphs[0].automatic_hyphens == 1);
     for (size_t i = 0; i < 2; ++i)
     {
-        CHECK(ev.lines[i].selected.consumed_boundary == fv.lines[i].selected.consumed_boundary &&
-              ev.lines[i].line_demerits == fv.lines[i].line_demerits &&
-              ev.lines[i].cumulative_demerits == fv.lines[i].cumulative_demerits &&
-              ev.lines[i].badness == fv.lines[i].badness &&
-              ev.lines[i].fitness == fv.lines[i].fitness &&
-              ev.lines[i].residual == fv.lines[i].residual &&
-              ev.lines[i].cumulative_overflow == fv.lines[i].cumulative_overflow &&
-              ev.lines[i].fitting_target == fv.lines[i].fitting_target &&
-              ev.lines[i].optical_right == fv.lines[i].optical_right);
+        CHECK(litryn_paragraph_optimizer_line_at(ev.result, i).selected.consumed_boundary ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).selected.consumed_boundary &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).line_demerits ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).line_demerits &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).cumulative_demerits ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).cumulative_demerits &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).badness ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).badness &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).fitness ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).fitness &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).residual ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).residual &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).cumulative_overflow ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).cumulative_overflow &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).fitting_target ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).fitting_target &&
+              litryn_paragraph_optimizer_line_at(ev.result, i).optical_right ==
+                  litryn_paragraph_optimizer_line_at(fv.result, i).optical_right);
         CHECK(ej.lines[i].final_advance == fj.lines[i].final_advance &&
               ej.lines[i].final_advance ==
                   litryn_text_display_line_placed(display, i)->logical_inline_advance);
@@ -4923,8 +4932,10 @@ static bool profiles_pipeline(bool automatic)
             CHECK(litryn_tracking_get(ev.tracking, &tr) == LITRYN_OK);
         for (size_t i = 0; i < ev.line_count; ++i)
         {
-            const litryn_paragraph_optimizer_line x = ev.lines[i];
-            const litryn_paragraph_optimizer_line y = fv.lines[i];
+            const litryn_paragraph_optimizer_line x =
+                litryn_paragraph_optimizer_line_at(ev.result, i);
+            const litryn_paragraph_optimizer_line y =
+                litryn_paragraph_optimizer_line_at(fv.result, i);
             CHECK(x.overflow == y.overflow && x.final_advance == y.final_advance &&
                   x.selected.consumed_boundary == y.selected.consumed_boundary &&
                   x.line_demerits == y.line_demerits &&
@@ -4979,12 +4990,20 @@ static bool profiles_pipeline(bool automatic)
                     CHECK(litryn_paragraph_optimizer_get(result.result, &view) == LITRYN_OK);
                     CHECK(view.line_count == ev.line_count && result.interactive.fitting_fallbacks);
                     for (size_t i = 0; i < view.line_count; ++i)
-                        CHECK(
-                            view.lines[i].selected.consumed_boundary ==
-                                ev.lines[i].selected.consumed_boundary &&
-                            view.lines[i].cumulative_overflow == ev.lines[i].cumulative_overflow &&
-                            view.lines[i].cumulative_demerits == ev.lines[i].cumulative_demerits &&
-                            view.lines[i].fitting_target == ev.lines[i].fitting_target);
+                        CHECK(litryn_paragraph_optimizer_line_at(view.result, i)
+                                      .selected.consumed_boundary ==
+                                  litryn_paragraph_optimizer_line_at(ev.result, i)
+                                      .selected.consumed_boundary &&
+                              litryn_paragraph_optimizer_line_at(view.result, i)
+                                      .cumulative_overflow ==
+                                  litryn_paragraph_optimizer_line_at(ev.result, i)
+                                      .cumulative_overflow &&
+                              litryn_paragraph_optimizer_line_at(view.result, i)
+                                      .cumulative_demerits ==
+                                  litryn_paragraph_optimizer_line_at(ev.result, i)
+                                      .cumulative_demerits &&
+                              litryn_paragraph_optimizer_line_at(view.result, i).fitting_target ==
+                                  litryn_paragraph_optimizer_line_at(ev.result, i).fitting_target);
                     litryn_paragraph_optimizer_destroy(result.result);
                 }
                 else

@@ -484,6 +484,12 @@ static bool reads_shaping(void)
     return true;
 }
 
+static litryn_line_selection selected_at(const void *user, size_t line)
+{
+    const litryn_line_selection *selected = user;
+    return selected[line];
+}
+
 static bool measured_plan(void)
 {
     setup s = {0};
@@ -542,21 +548,16 @@ static bool measured_plan(void)
     }
     memory.fail_on_attempt = 0;
 
-    struct record
-    {
-        litryn_line_plan_line line;
-        size_t padding;
-        litryn_line_origin origin;
-    } records[3];
-
+    litryn_line_selection records[4] = {0};
     for (size_t i = 0; i < 3; ++i)
     {
-        records[i] = (struct record){.line = lines[i],
-                                     .origin = {.making = 4, .index = (litryn_u32)i, .lines = 3}};
+        records[i + 1] = (litryn_line_selection){
+            .line = lines[i], .origin = {.making = 4, .index = (litryn_u32)i, .lines = 3}};
     }
-    plan.lines = records;
-    plan.stride = sizeof *records;
-    plan.origin_offset = offsetof(struct record, origin);
+    plan.lines = NULL;
+    plan.read = selected_at;
+    plan.user = records;
+    plan.first = 1;
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
               LITRYN_OK &&
           r.result);
@@ -564,19 +565,23 @@ static bool measured_plan(void)
     for (size_t i = 0; i < 3; ++i)
     {
         const litryn_line_compose_line l = litryn_line_compose_line_at(&v, i);
-        CHECK(litryn_line_origin_equal(l.origin, records[i].origin) &&
+        CHECK(litryn_line_origin_equal(l.origin, records[i + 1].origin) &&
               l.natural_advance == natural[i]);
     }
     litryn_line_compose_destroy(r.result);
-    plan.origin_offset = sizeof *records;
+    plan.lines = lines;
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
-    plan.origin_offset = 0;
-    plan.stride = 1;
+    plan.lines = NULL;
+    plan.user = NULL;
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
-    plan.stride = sizeof *records;
-    plan.line_count = SIZE_MAX / sizeof *records + 1;
+    plan.user = records;
+    plan.first = SIZE_MAX - 2;
+    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    plan = (litryn_line_plan){
+        .linebreak = q.linebreak, .lines = lines, .line_count = SIZE_MAX / sizeof *lines + 1};
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memory.live_count && !memory.metadata_error);

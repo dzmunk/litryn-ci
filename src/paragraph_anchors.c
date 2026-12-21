@@ -38,7 +38,7 @@ static litryn_result block_at(const builder *b, size_t first, size_t end, litryn
 {
     const litryn_paragraph_flow *f = b->request->flow;
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     const unsigned char edge = edge_of(b, &ls[first]);
     size_t last = first;
     while (last + 1 < end && edge_of(b, &ls[last + 1]) == edge)
@@ -70,7 +70,8 @@ static litryn_result finish_region(builder *b, size_t first, size_t end, size_t 
     litryn_paragraph_optimizer_line *ls = b->result->lines.data;
     const litryn_layout_unit extent = litryn_optimizer_region_extent(b, region);
     /* The blocks' slots, all of the top's and all of the bottom's. */
-    litryn_layout_unit tops = 0, bottoms = 0;
+    litryn_layout_unit tops = 0;
+    litryn_layout_unit bottoms = 0;
     for (size_t i = first; i < end;)
     {
         const unsigned char edge = edge_of(b, &ls[i]);
@@ -98,7 +99,8 @@ static litryn_result finish_region(builder *b, size_t first, size_t end, size_t 
     {
         return LITRYN_OK;
     }
-    litryn_layout_unit tops_before = 0, bottoms_before = 0;
+    litryn_layout_unit tops_before = 0;
+    litryn_layout_unit bottoms_before = 0;
     for (size_t i = first; i < end;)
     {
         const unsigned char edge = edge_of(b, &ls[i]);
@@ -188,7 +190,7 @@ litryn_result litryn_optimizer_anchors_finish(builder *b)
         return LITRYN_OK;
     }
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     for (size_t i = 0; i < lines;)
     {
         const size_t region = ls[i].flow.region;

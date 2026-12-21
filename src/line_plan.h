@@ -25,42 +25,38 @@ typedef struct litryn_line_plan_line
     litryn_layout_unit measure;
 } litryn_line_plan_line;
 
+/* A selected break and the identity of the very same line. */
+typedef struct litryn_line_selection
+{
+    litryn_line_plan_line line;
+    litryn_line_origin origin;
+} litryn_line_selection;
+
 typedef struct litryn_line_plan
 {
     const litryn_linebreak_result *linebreak;
-    /* Each record begins with its selected line. Zero stride denotes a packed
-     * array of lines. A nonzero origin_offset names the record's origin. */
-    const void *lines;
-    size_t line_count, stride, origin_offset;
+    /* Plain plans supply a packed array. An optimizer supplies a borrowed
+     * reader over [first,first+line_count) in its current result. */
+    const litryn_line_plan_line *lines;
+    size_t line_count;
+    litryn_line_selection (*read)(const void *, size_t);
+    const void *user;
+    size_t first;
 } litryn_line_plan;
 
 static inline bool litryn_line_plan_valid(const litryn_line_plan *plan)
 {
-    const size_t stride = plan->stride ? plan->stride : sizeof(litryn_line_plan_line);
-    const size_t offset = plan->origin_offset;
-    return (!plan->line_count || plan->lines) && stride >= sizeof(litryn_line_plan_line) &&
-           !(stride % _Alignof(litryn_line_plan_line)) && plan->line_count <= SIZE_MAX / stride &&
-           (!offset ||
-            (offset >= sizeof(litryn_line_plan_line) && offset <= stride &&
-             sizeof(litryn_line_origin) <= stride - offset &&
-             !(offset % _Alignof(litryn_line_origin)) && !(stride % _Alignof(litryn_line_origin))));
+    if (plan->read)
+    {
+        return !plan->lines && plan->user && plan->line_count <= SIZE_MAX - plan->first;
+    }
+    return !plan->user && !plan->first && (!plan->line_count || plan->lines) &&
+           plan->line_count <= SIZE_MAX / sizeof(*plan->lines);
 }
 
-/* Borrowed records, checked at entry. The caller supplies an aligned array. */
-static inline const litryn_line_plan_line *litryn_line_plan_at(const litryn_line_plan *plan,
-                                                               size_t k)
+static inline litryn_line_selection litryn_line_plan_at(const litryn_line_plan *plan, size_t k)
 {
-    const size_t stride = plan->stride ? plan->stride : sizeof(litryn_line_plan_line);
-    const unsigned char *records = plan->lines;
-    return (const litryn_line_plan_line *)(const void *)(records + k * stride);
-}
-
-static inline litryn_line_origin litryn_line_plan_origin(const litryn_line_plan *plan, size_t k)
-{
-    const unsigned char *records = plan->lines;
-    return plan->origin_offset
-               ? *(const litryn_line_origin *)(const void *)(records + k * plan->stride +
-                                                             plan->origin_offset)
-               : (litryn_line_origin){0};
+    return plan->read ? plan->read(plan->user, plan->first + k)
+                      : (litryn_line_selection){.line = plan->lines[k]};
 }
 #endif

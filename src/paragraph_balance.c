@@ -45,7 +45,8 @@ static litryn_result place_line(builder *b, size_t paragraph, size_t ordinal,
 {
     litryn_paragraph_flow_line *line = &selected->flow;
     const litryn_layout_unit height = line->above + line->below; /* Checked by the loop. */
-    size_t first = 0, last = 0;
+    size_t first = 0;
+    size_t last = 0;
     litryn_layout_unit demand = 0;
     litryn_optimizer_cut_cursor(b, paragraph, ordinal, &b->cursor);
     for (;;)
@@ -96,7 +97,7 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
     const size_t count =
         b->notes_from < b->result->paragraphs.length ? b->notes_from : b->result->paragraphs.length;
     const size_t lines =
-        count < b->result->paragraphs.length ? ps[count].first_line : b->result->lines.length;
+        count < b->result->paragraphs.length ? ps[count].first_line : b->result->line_count;
     *fits = false;
     for (size_t pi = t->group; pi < count; ++pi)
     {
@@ -239,7 +240,7 @@ static litryn_result scan(builder *b, balance_frame *t, litryn_layout_unit lowes
                           litryn_layout_unit extent, litryn_layout_unit *out)
 {
     litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     b->limited = true;
     b->limit_first = t->first;
     b->limit_end = t->end;
@@ -286,7 +287,7 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
 litryn_result litryn_optimizer_balance(builder *b)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     if (!f || !f->balance || !lines || !b->entries.length)
     {
         return LITRYN_OK;
@@ -339,14 +340,14 @@ litryn_result litryn_optimizer_balance_band(builder *b, size_t first, size_t end
                                             litryn_layout_unit *extent)
 {
     *extent = 0;
-    return b->result->lines.length && b->entries.length ? balance_regions(b, first, end, extent)
-                                                        : LITRYN_OK;
+    return b->result->line_count && b->entries.length ? balance_regions(b, first, end, extent)
+                                                      : LITRYN_OK;
 }
 
 static litryn_result balance_regions(builder *b, size_t first, size_t end, litryn_layout_unit *out)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
     balance_frame t = {.first = first, .end = end};
     *out = 0;
@@ -407,7 +408,9 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
     }
     /* No fewer columns' worth than the lines' total, and none shorter than the tallest line. A
      * split paragraph's lines stand side by side: each counts its share of its lanes. */
-    litryn_layout_unit total = 0, tallest = 0, rise = 0;
+    litryn_layout_unit total = 0;
+    litryn_layout_unit tallest = 0;
+    litryn_layout_unit rise = 0;
     for (size_t i = t.first_line; i < text; ++i)
     {
         const litryn_layout_unit height = ls[i].flow.above + ls[i].flow.below;

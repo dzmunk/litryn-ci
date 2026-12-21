@@ -176,6 +176,9 @@ litryn_result litryn_optimizer_notes_begin(builder *b)
                            _Alignof(litryn_layout_unit)));
     TRY(litryn_vector_init(&b->note_first, b->result->allocator, sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&b->note_joins, b->result->allocator, 1, 1));
+    TRY(litryn_vector_init(&b->result->note_positions, b->result->allocator,
+                           sizeof(litryn_paragraph_flow_line),
+                           _Alignof(litryn_paragraph_flow_line)));
     return litryn_vector_init(&b->result->areas, b->result->allocator,
                               sizeof(litryn_paragraph_note_area),
                               _Alignof(litryn_paragraph_note_area));
@@ -395,16 +398,11 @@ void litryn_optimizer_next_region(builder *b, cursor *c)
     }
 }
 
-/* One note line's place: its area (plus one) and its offset from the area's top. */
-typedef struct place
-{
-    size_t area;
-    litryn_layout_unit offset;
-} place;
-
+/* Stage positions in the result itself. The reader sees them only once
+ * every area, lane and overset position has been checked. */
 /* Records the lines a cursor placed in its region since `from`, and the area when it closes. */
-static litryn_result record(builder *b, const cursor *c, size_t from, place *places,
-                            litryn_layout_unit *filled)
+static litryn_result record(builder *b, const cursor *c, size_t from,
+                            litryn_paragraph_flow_line *places, litryn_layout_unit *filled)
 {
     const litryn_paragraph_flow *f = flow_of(b);
     if (from == c->pending || c->region >= f->region_count)
@@ -421,7 +419,8 @@ static litryn_result record(builder *b, const cursor *c, size_t from, place *pla
     }
     for (size_t line = from; line < c->pending; ++line)
     {
-        places[line] = (place){.area = b->result->areas.length, .offset = *filled};
+        places[line].area = b->result->areas.length;
+        places[line].block_start = *filled;
         *filled += note_height(b, line);
     }
     ((litryn_paragraph_note_area *)b->result->areas.data)[b->result->areas.length - 1].height =
@@ -483,7 +482,7 @@ litryn_result litryn_optimizer_notes_band_height(builder *b, size_t first, size_
     }
     /* The rule over the text placed so far, as litryn_optimizer_notes_finish runs it. */
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     cursor c = {.region = 0};
     follow(b, &c);
     litryn_layout_unit bottom = 0; /* The text's in c.region. */
@@ -538,17 +537,21 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
     }
     const litryn_paragraph_flow *f = flow_of(b);
     const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
-    litryn_paragraph_optimizer_line *ls = b->result->lines.data;
+    litryn_vector *positions = &b->result->note_positions;
+    positions->length = 0;
+    litryn_paragraph_line_reader reader = {.result = b->result, .paragraph = b->notes_from};
     if (b->result->paragraphs.length != b->breaks.paragraph_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t text_lines = ps[b->notes_from].first_line;
     const size_t total = note_lines(b);
-    if (b->result->lines.length - text_lines != total)
+    if (b->result->line_count - text_lines != total)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* The bodies compose as their heights were given. */
     }
+    TRY(litryn_vector_reserve(positions, total));
+    litryn_paragraph_flow_line *places = positions->data;
     for (size_t i = b->notes_from, j = 0; i < b->result->paragraphs.length; ++i)
     {
         size_t joined;
@@ -560,7 +563,9 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
                        &band));
         for (size_t n = 0; n < ps[i].line_count; ++n, ++j)
         {
-            const litryn_paragraph_flow_line *line = &ls[text_lines + j].flow;
+            litryn_paragraph_flow_line *line = &places[j];
+            *line = litryn_paragraph_position_read(&reader, text_lines + j).flow;
+            line->area = 0;
             const bool last = n + 1 == ps[i].line_count;
             const litryn_layout_unit height = lanes  ? (last ? band : 0)
                                               : last ? line->above + line->below + missing
@@ -571,13 +576,6 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
             }
         }
     }
-    place *places = NULL;
-    TRY(litryn_allocate(b->result->allocator, total * sizeof(place), _Alignof(place),
-                        (void **)&places));
-    for (size_t j = 0; j < total; ++j)
-    {
-        places[j] = (place){0};
-    }
     litryn_result status = LITRYN_OK;
     b->result->areas.length = 0;
     cursor c = {.region = 0};
@@ -586,7 +584,8 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
     follow(b, &c);
     for (size_t i = 0; status == LITRYN_OK && i < text_lines && !overset; ++i)
     {
-        const litryn_paragraph_flow_line *line = &ls[i].flow;
+        const litryn_paragraph_line_position chosen = litryn_paragraph_position_read(&reader, i);
+        const litryn_paragraph_flow_line *line = &chosen.flow;
         if (line->region >= f->region_count)
         {
             overset = true; /* Main text overset: no note line is placed. */
@@ -609,11 +608,14 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         }
         /* The lines placed as one: a table's row (its cells side by side) or a split paragraph's
          * part in one region (its lanes); else the line. */
-        const size_t end = litryn_optimizer_note_unit(b, i, text_lines);
+        const size_t end =
+            f->cell_count || f->split_count ? litryn_optimizer_note_unit(b, i, text_lines) : i + 1;
         c.used = 0;
         for (size_t k = i; k < end; ++k)
         {
-            const litryn_paragraph_flow_line *unit = &ls[k].flow;
+            const litryn_paragraph_flow_line value =
+                k == i ? chosen.flow : litryn_paragraph_position_read(&reader, k).flow;
+            const litryn_paragraph_flow_line *unit = &value;
             const litryn_layout_unit bottom = unit->block_start + unit->above + unit->below;
             if (unit->region != c.region)
             {
@@ -625,9 +627,11 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         size_t last;
         litryn_layout_unit demand;
         if (status == LITRYN_OK &&
-            !litryn_optimizer_note_demand(b, &c, ls[i].selected.logical_start,
-                                          ls[end - 1].selected.consumed_boundary, &first, &last,
-                                          &demand))
+            !litryn_optimizer_note_demand(
+                b, &c, chosen.logical_start,
+                end == i + 1 ? chosen.consumed_boundary
+                             : litryn_paragraph_position_read(&reader, end - 1).consumed_boundary,
+                &first, &last, &demand))
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT; /* The search never placed a waiting line. */
         }
@@ -665,7 +669,7 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
         size_t paragraph_end = text_lines;
         for (size_t j = 0; status == LITRYN_OK && j < total; ++j)
         {
-            litryn_paragraph_flow_line *line = &ls[text_lines + j].flow;
+            litryn_paragraph_flow_line *line = &places[j];
             while (status == LITRYN_OK && text_lines + j == paragraph_end &&
                    paragraph < b->result->paragraphs.length)
             {
@@ -686,14 +690,13 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
                 ++lane;
                 lane_used = 0;
             }
-            if (!overset && places[j].area)
+            if (!overset && line->area)
             {
                 line->region =
-                    ((const litryn_paragraph_note_area *)b->result->areas.data)[places[j].area - 1]
+                    ((const litryn_paragraph_note_area *)b->result->areas.data)[line->area - 1]
                         .region;
-                line->block_start = places[j].offset + (lanes ? lane_used : 0);
+                line->block_start += lanes ? lane_used : 0;
                 line->lane = lanes ? lane : 0;
-                line->area = places[j].area;
             }
             else
             {
@@ -712,6 +715,9 @@ litryn_result litryn_optimizer_notes_finish(builder *b)
             lane_used += height;
         }
     }
-    litryn_deallocate(b->result->allocator, places, total * sizeof(place), _Alignof(place));
+    if (status == LITRYN_OK)
+    {
+        positions->length = total;
+    }
     return status;
 }

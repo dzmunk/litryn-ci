@@ -100,9 +100,10 @@ static bool prefix_chain(void)
                                                        &r) == LITRYN_OK &&
           r.result);
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-    CHECK(v.line_count == 4 && v.lines[0].selected.consumed_boundary == 8 &&
-          v.lines[1].selected.consumed_boundary == 16 &&
-          v.lines[2].selected.consumed_boundary == 24);
+    CHECK(v.line_count == 4 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 8 &&
+          litryn_paragraph_optimizer_line_at(v.result, 1).selected.consumed_boundary == 16 &&
+          litryn_paragraph_optimizer_line_at(v.result, 2).selected.consumed_boundary == 24);
     CHECK(r.interactive.selected_certificate_verifications == 3);
     CHECK(exhaustive(&s, &q, &v));
     printf(

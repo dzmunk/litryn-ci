@@ -13,19 +13,20 @@
 static litryn_layout_unit scaled_first(void *user, size_t line)
 {
     const litryn_paragraph_optimizer_result *r = user;
-    return line < r->lines.length ? litryn_paragraph_optimizer_expansion_at(r, line).applied : 0;
+    return line < r->line_count ? litryn_paragraph_optimizer_expansion_at(r, line).applied : 0;
 }
 
 /* Lines [from, end)'s spacing against their plans. */
 static litryn_result check_spacing(litryn_optimizer_builder *b, litryn_justification_reader *vr,
                                    size_t from, size_t end)
 {
-    const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     for (size_t i = from; i < end; ++i)
     {
         const litryn_justification_line actual_line = litryn_justification_line_at(vr, i);
         const litryn_justification_line *actual = &actual_line;
-        const litryn_paragraph_optimizer_line *expected = &lines[i];
+        litryn_paragraph_optimizer_line scratch;
+        const litryn_paragraph_optimizer_line *expected =
+            litryn_optimizer_read_line(b->result, i, &scratch);
         b->report.interactive.fitting_verifications +=
             b->request->fitting && expected->fast_selection;
         if (actual->natural_advance != expected->natural_advance ||
@@ -87,17 +88,22 @@ static bool checked_run(const litryn_optimizer_builder *b, bool local, size_t li
     return *end <= line_count && *from <= *end;
 }
 
+static litryn_line_selection read_selection(const void *user, size_t i)
+{
+    litryn_paragraph_optimizer_line scratch;
+    const litryn_paragraph_optimizer_line *l = litryn_optimizer_read_line(user, i, &scratch);
+    return (litryn_line_selection){.line = l->selected, .origin = l->origin};
+}
+
 /* Turn the selected lines into the final composition. Each stage compares its
  * result with the values chosen by the search before the builder publishes it. */
 litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
 {
     /* Each composed line names its origin as the selection set it. */
-    const litryn_paragraph_optimizer_line *selected_lines = b->result->lines.data;
     litryn_line_plan plan = {.linebreak = b->request->linebreak,
-                             .lines = selected_lines,
-                             .line_count = b->result->lines.length,
-                             .stride = sizeof *selected_lines,
-                             .origin_offset = offsetof(litryn_paragraph_optimizer_line, origin)};
+                             .line_count = b->result->line_count,
+                             .read = read_selection,
+                             .user = b->result};
     TRY(litryn_optimizer_prepared_verify(b));
     litryn_line_compose_report composed;
     /* Paragraphs whose plan identity the story's retained composition holds are copied from it. */
@@ -122,7 +128,7 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         read.line_count = past - first;
-        read.lines = read.line_count ? selected_lines + first : NULL;
+        read.first = first;
     }
     const litryn_result built = litryn_line_compose_build_plan(litryn_optimizer_reuse_allocator(b),
                                                                &compose, &read, &composed);
@@ -219,11 +225,10 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
     litryn_justification_view v;
     TRY(litryn_justification_get(justified.result, &v));
     litryn_justification_reader vr = {.view = &v};
-    if (v.line_count != b->result->lines.length)
+    if (v.line_count != b->result->line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     /* Each line's composition, spacing, scaling and final advance against its plan: with a local
      * edit, the lines of the paragraphs from the edited one on that this build composed, every
      * other line being restored from a plan whose build checked it, its records kept or made
@@ -251,7 +256,10 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
             litryn_paragraph_vertical vertical = {0};
             TRY(b->request->flow->vertical(b->request->flow->vertical_user, &physical, i,
                                            &vertical));
-            if (vertical.above != lines[i].flow.above || vertical.below != lines[i].flow.below)
+            litryn_paragraph_optimizer_line scratch;
+            const litryn_paragraph_optimizer_line *planned =
+                litryn_optimizer_read_line(b->result, i, &scratch);
+            if (vertical.above != planned->flow.above || vertical.below != planned->flow.below)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -329,10 +337,13 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 const litryn_justification_line vi = litryn_justification_line_at(&vr, i);
-                if (vi.justified && (vi.residual != lines[i].residual ||
+                litryn_paragraph_optimizer_line scratch;
+                const litryn_paragraph_optimizer_line *planned =
+                    litryn_optimizer_read_line(b->result, i, &scratch);
+                if (vi.justified && (vi.residual != planned->residual ||
                                      vi.applied_adjustment !=
-                                         vi.target_advance - lines[i].effective_natural_advance -
-                                             lines[i].residual))
+                                         vi.target_advance - planned->effective_natural_advance -
+                                             planned->residual))
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
@@ -418,7 +429,10 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
                         : vi.final_advance;
                 litryn_layout_unit target = vi.target_advance;
                 litryn_u64 overflow = actual > target ? (litryn_u64)(actual - target) : 0;
-                if (actual != lines[i].final_advance || overflow != lines[i].overflow)
+                litryn_paragraph_optimizer_line scratch;
+                const litryn_paragraph_optimizer_line *planned =
+                    litryn_optimizer_read_line(b->result, i, &scratch);
+                if (actual != planned->final_advance || overflow != planned->overflow)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }

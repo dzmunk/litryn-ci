@@ -2858,7 +2858,7 @@ litryn_result litryn_optimizer_fast_select(builder *b, const state *s)
     }
     if (s->fast_records && b->request->expansion_policy)
     {
-        const expansion_selection x = {.line = b->result->lines.length - 1,
+        const expansion_selection x = {.line = b->result->line_count - 1,
                                        .range = s->expansion_range};
         TRY(litryn_vector_append(&b->fast->expansion_selections, &x, 1));
     }
@@ -2879,7 +2879,7 @@ litryn_result litryn_optimizer_fast_select(builder *b, const state *s)
     if (boundary)
     {
         prepared_selection selected = {
-            .line = b->result->lines.length - 1, .boundary = boundary, .use = s->prepared_use};
+            .line = b->result->line_count - 1, .boundary = boundary, .use = s->prepared_use};
         TRY(litryn_vector_append(&b->fast->selected, &selected, 1));
     }
     return LITRYN_OK;
@@ -2896,7 +2896,7 @@ void litryn_optimizer_fast_rewind(builder *b, size_t selected)
     {
         litryn_vector *ranges = &b->fast->expansion_selections;
         const expansion_selection *entries = ranges->data;
-        while (ranges->length && entries[ranges->length - 1].line >= b->result->lines.length)
+        while (ranges->length && entries[ranges->length - 1].line >= b->result->line_count)
         {
             --ranges->length;
         }
@@ -2917,20 +2917,21 @@ litryn_result litryn_optimizer_prepared_verify(builder *b)
     b->report.interactive.expansion_selected_lines = b->fast->expansion_selections.length;
     TRY(points_release(b)); /* The search is over: what the checks read stays. */
     const prepared_selection *selected = b->fast->selected.data;
-    const litryn_paragraph_optimizer_line *plan = b->result->lines.data;
     for (size_t i = 0; i < b->fast->selected.length; ++i)
     {
         bool matches = false;
         litryn_compose_prepared_facts facts;
         litryn_compose_prepared_get(selected[i].boundary, &facts);
+        const litryn_paragraph_optimizer_line planned =
+            litryn_paragraph_optimizer_line_at(b->result, selected[i].line);
         if (facts.reconstruction)
         {
             ++b->report.interactive.reconstruction_verifications;
         }
         ++b->report.interactive.selected_certificate_verifications;
-        TRY(litryn_compose_prepared_verify(
-            b->evaluator, selected[i].boundary, &plan[selected[i].line].selected, selected[i].use,
-            b->request->discretionary_policy, b->request->discretionary_user, &matches));
+        TRY(litryn_compose_prepared_verify(b->evaluator, selected[i].boundary, &planned.selected,
+                                           selected[i].use, b->request->discretionary_policy,
+                                           b->request->discretionary_user, &matches));
         if (!matches)
         {
             ++b->report.interactive.certificate_mismatches;
@@ -2986,6 +2987,14 @@ static litryn_result verify_line(builder *b, const litryn_line_compose_view *com
     return LITRYN_OK;
 }
 
+/* A held selection was verified when first searched. */
+static bool fast_selected(const litryn_paragraph_optimizer_result *r, size_t line)
+{
+    size_t index;
+    const litryn_paragraph_optimizer_line *ls = r->lines.data;
+    return !litryn_plan_ranges_index(&r->selections, line, &index) && ls[index].fast_selection;
+}
+
 litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v,
                                            size_t first_line, size_t end_line)
 {
@@ -2994,17 +3003,16 @@ litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justificatio
         return LITRYN_OK;
     }
     TRY(points_release(b));
-    if (end_line > v->line_count || end_line > b->result->lines.length)
+    if (end_line > v->line_count || end_line > b->result->line_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_line_compose_view composed;
     TRY(litryn_line_compose_get(b->result->composition, &composed));
-    const litryn_paragraph_optimizer_line *selected = b->result->lines.data;
     litryn_justification_reader reader = {.view = v};
     for (size_t line = first_line; line < end_line; ++line)
     {
-        if (!selected[line].fast_selection)
+        if (!fast_selected(b->result, line))
         {
             continue;
         }
@@ -5499,7 +5507,6 @@ litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_ex
     }
     litryn_line_compose_view composed;
     TRY(litryn_line_compose_get(b->result->composition, &composed));
-    const litryn_paragraph_optimizer_line *selected = b->result->lines.data;
     const expansion_selection *ranges = b->fast->expansion_selections.data;
     const size_t count = b->fast->expansion_selections.length;
     size_t at = 0;
@@ -5527,7 +5534,7 @@ litryn_result litryn_optimizer_expansion_verify(builder *b, const litryn_font_ex
         const litryn_font_expansion_opportunity opportunity =
             litryn_font_expansion_opportunity_at(&reader, i);
         const litryn_font_expansion_opportunity *o = &opportunity;
-        if (!selected[o->line].fast_selection || o->origin_mask != LITRYN_FONT_EXPANSION_ORIGINAL)
+        if (!fast_selected(b->result, o->line) || o->origin_mask != LITRYN_FONT_EXPANSION_ORIGINAL)
         {
             continue;
         }
@@ -5574,13 +5581,12 @@ litryn_result litryn_optimizer_tracking_verify(builder *b, const litryn_tracking
     {
         return LITRYN_OK;
     }
-    const litryn_paragraph_optimizer_line *selected = b->result->lines.data;
     litryn_line_compose_view composed;
     TRY(litryn_line_compose_get(b->result->composition, &composed));
     for (size_t i = 0; i < v->opportunity_count; ++i)
     {
         const litryn_tracking_opportunity *o = &v->opportunities[i];
-        if (!selected[o->line].fast_selection)
+        if (!fast_selected(b->result, o->line))
         {
             continue;
         }

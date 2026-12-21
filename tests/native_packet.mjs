@@ -52,7 +52,10 @@ for (const bad of [
     good.replace('/>', ' extra="0"/>'),
 ])
     assert.throws(() => decodeDraw(bad));
-const source = await fs.readFile('app/native_geometry.js', 'utf8');
+const source =
+    (await fs.readFile('app/native_packet.js', 'utf8')) +
+    '\n' +
+    (await fs.readFile('app/native_geometry.js', 'utf8'));
 const end = source.indexOf('// Geometry adapter');
 assert(end > 0);
 let allocations = 0;
@@ -123,6 +126,57 @@ const decode = window.litrynDecodePacket;
     assert.equal(made.pages[0], first);
     assert.equal(made.pages[1], second);
     assert.throws(() => window.litrynDecodedPages({ ...native, packetLength: 6 }));
+    assert.equal(made.layout, null);
+    assert.throws(
+        () => window.litrynReaderPacket({ ...native, packet: { ...made } }),
+        /Invalid native packet encoding/,
+    );
+    const bound = { ...native, packet: made };
+    assert.equal(window.litrynReaderPacket(bound), made);
+    assert.throws(() => window.litrynReaderPacket({ ...bound, packetLength: 6 }));
+    for (const bad of [{ bytes: first }, { key: 'a', bytes: new Uint16Array(3) }, null]) {
+        assert.throws(() =>
+            window.litrynDecodedPages({ ...native, packetUnits: [bad, native.packetUnits[1]] }),
+        );
+    }
+}
+// Keep all page heads, including an empty middle page. A changed line is
+// the only payload the base does not supply.
+{
+    const head = Buffer.alloc(152);
+    head.writeBigUInt64LE(3n, 64);
+    const page = (lines) => {
+        const bytes = Buffer.alloc(68);
+        bytes.writeUInt32LE(lines, 64);
+        return bytes;
+    };
+    const bytes = [
+        head,
+        Buffer.alloc(0),
+        page(2),
+        Buffer.from('x'),
+        Buffer.from('y'),
+        page(0),
+        page(1),
+        Buffer.from('z'),
+    ];
+    const native = {
+        packetUnits: bytes.map((bytes, i) => ({ key: String(i), bytes })),
+        packetLength: bytes.reduce((sum, b) => sum + b.length, 0),
+    };
+    const load = () => window.litrynDecodedPages(native);
+    const packet = load();
+    assert.deepEqual([...packet.layout.heads], [2, 5, 6]);
+    assert.deepEqual([...packet.layout.keys], ['3', '4', '7']);
+    const { units, reused } = window.litrynChangedPacket(packet, ['3', '7']);
+    assert.deepEqual([...reused], [0, 0xffffffff, 1]);
+    assert.deepEqual([...units], [bytes[0], bytes[1], bytes[2], bytes[4], bytes[5], bytes[6]]);
+    for (const n of [0, 2, 0xffffffff]) {
+        bytes[6].writeUInt32LE(n, 64);
+        assert.equal(load().layout, null);
+    }
+    head.writeBigUInt64LE(0xffffffffffffffffn, 64);
+    assert.equal(load().layout, null);
 }
 for (const length of [1, 2, 3, 127, 128, 129, 256, 65536, 16000000]) {
     const expected = Buffer.alloc(length);

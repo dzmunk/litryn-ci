@@ -25,6 +25,9 @@ console.log(
 // read-only transcript; native target ranges and the packet are never rebased.
 const snapshotWindow = {};
 vm.runInNewContext(await fs.readFile('app/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+vm.runInNewContext(await fs.readFile('app/native_snapshot_parts.js', 'utf8'), {
+    window: snapshotWindow,
+});
 const normalize = snapshotWindow.litrynSnapshot;
 const plain = { version: 2 };
 assert.equal(normalize(plain), plain);
@@ -70,6 +73,50 @@ const original = JSON.stringify(scoped),
     flat = normalize(scoped);
 const local = (value) => JSON.parse(JSON.stringify(value));
 assert.equal(JSON.stringify(scoped), original, 'Immutable transport input');
+// A copied relative target unit keeps its parse across edits. Its absolute
+// positions, including a backwards step at a story boundary, are fresh.
+{
+    const first = { unit: true, text: '[[0,5,null,"61"]],' };
+    const tail = { unit: true, text: '[[1,2,null,"62"],[-8,4,0,"63"]],' };
+    const parts = [
+        { text: '{"version":6,"sourceChunks":[null],"stories":[],"native":{"edits":[' },
+        first,
+        tail,
+        { text: 'null]}}' },
+    ];
+    const read = () => {
+        const parsed = snapshotWindow.litrynSnapshotParts(parts);
+        const data = parsed.complete();
+        assert.deepEqual(local(data), JSON.parse(parts.map((p) => p.text).join('')));
+        return data.native.edits;
+    };
+    const previous = read();
+    const absolute = snapshotWindow.litrynSnapshotEdits;
+    assert.deepEqual(
+        local(absolute(previous)).map((t) => t[0]),
+        [0, 6, 0],
+    );
+    assert.throws(() => {
+        previous[1][0][0] = 42;
+    }, TypeError);
+    first.text = '[[0,9,null,"61"]],';
+    const current = read();
+    assert.equal(current[1], previous[1]);
+    assert.notEqual(current[0], previous[0]);
+    const moved = absolute(current);
+    assert.deepEqual(
+        local(moved).map((t) => t[0]),
+        [0, 10, 4],
+    );
+    moved[1][0] = 77;
+    assert.equal(absolute(current)[1][0], 10);
+    assert.equal(absolute(previous)[1][0], 6);
+    tail.text = '[[1,2,null,"zz"],';
+    assert.throws(read, /JSON|unexpected/i);
+    assert.throws(() => absolute([[], null]), /Invalid publication snapshot/);
+    assert.throws(() => absolute([[[0, '1']], null]), /Invalid publication snapshot/);
+}
+
 assert.equal(flat.native, scoped.native, 'Native packet and target logical offsets untouched');
 assert.equal(flat.source, scoped.source);
 assert.equal(flat.text, '4142');

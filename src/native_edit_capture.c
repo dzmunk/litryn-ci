@@ -528,28 +528,8 @@ static bool sparse_edges(const litryn_evaluated_snapshot *s, const litryn_forwar
                          size_t cells)
 {
     return s->records.chunk_count && s->records.chunk_count == s->paragraph_count + 1 &&
-           targets->chunked && targets->spine->count == s->records.chunk_count &&
+           targets->chunked && litryn_forward_chunk_count(targets) == s->records.chunk_count &&
            cells < (litryn_forward_target_count(targets) + s->mapping_count) / 4;
-}
-
-/* The chunk whose mappings made target `id`: the last whose first target is at or before it. */
-static size_t target_chunk(const litryn_forward_targets *targets, size_t id)
-{
-    size_t lo = 0;
-    size_t hi = targets->spine->count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (litryn_forward_chunk_first(targets, mid) <= id)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return lo;
 }
 
 /* The first target starting at or after `at`: targets run in the order of the mappings that made
@@ -823,7 +803,9 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 litryn_forward_target_at(targets, &hint, state->target);
             const size_t end = own.logical_start + own.logical_length;
             size_t mapped = 0;
-            for (size_t i = snapshot->records.chunks[target_chunk(targets, state->target)].mapping;
+            for (size_t i =
+                     snapshot->records.chunks[litryn_forward_target_chunk(targets, state->target)]
+                         .mapping;
                  i < snapshot->mapping_count; ++i)
             {
                 if (++work.visits >= visit_limit)
@@ -3783,22 +3765,6 @@ static bool top_moved(const litryn_text_display_view *d, size_t li,
            by;
 }
 
-/* Whether line li of d and line ml of o have equal signatures (what their records follow from
- * apart from their positions). */
-static bool same_signature(const litryn_text_display_view *d, size_t li,
-                           const litryn_text_display_view *o, size_t ml)
-{
-    if (!d->line_signature_ends || !o->line_signature_ends)
-    {
-        return false;
-    }
-    const size_t a = li ? d->line_signature_ends[li - 1] : 0;
-    const size_t b = ml ? o->line_signature_ends[ml - 1] : 0;
-    const size_t n = d->line_signature_ends[li] - a;
-    return n && n == o->line_signature_ends[ml] - b &&
-           !memcmp(d->line_signatures + a, o->line_signatures + b, n);
-}
-
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
 static litryn_line_move
 prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
@@ -3932,7 +3898,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
             {
                 continue;
             }
-            if (k && !same_signature(&d, li, &o, ml))
+            if (k && !litryn_text_display_same_signature(&d, li, &o, ml))
             {
                 continue;
             }

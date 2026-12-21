@@ -215,16 +215,23 @@ rebinding by these rules independently of the producer.
 
 ### Changed-page loads
 
+The frame accepts packet units from verified sections once at installation. It keeps
+their byte views and derives page boundaries and line keys together. Only that reader's
+packet object may supply keys for reuse. A complete packet or unrecognized unit layout
+takes the full import.
+
 A frame loads by changed pages (`litryn_inspection_load_changed`,
 `litryn_native_inspection_decode_changed`) when the module holds the last generation it loaded, live
 or retired, and its page units are laid out as its page heads count them. A page whose lines are all one base page's
 in order, with the same box, line geometry and counts and its bindings moved alike, is that base
-page, its chunks taken with moved bases; a line whose unit the base had is the base line's records
+page. The reader checks the line heads in place, keeps the checked boxes and takes the chunks
+with moved bases. If a line fails the page check the reader replaces every staged box for that
+page. A line whose unit the base had is the base line's records
 moved; every other line is flattened and checked as the flat decoder does. A page whose stories
 moved apart is changed; any refusal loads the complete packet. The result equals the complete decode
 field for field (`changed_page_checks`, `tests/editor_publication_reuse.mjs`). The frame finds the base
 line each line's unit came from by its key, first in step with the last line found and then within
-64 lines of it (`litrynReusedLines`, `app/native_geometry.js`): lines an edit inserted or removed
+64 lines of it (`litrynReusedLines`, `app/native_packet.js`): lines an edit inserted or removed
 move the rest alike, so a typed character's load indexes nothing, and only past 64 lines not found
 so is every base line indexed by key. `#reader-verify=1` on
 a fresh launch URL imports each changed load completely as another generation and refuses any

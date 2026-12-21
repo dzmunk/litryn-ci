@@ -2922,7 +2922,7 @@ shaping:
         r.shared_expansion_ranges = optimized.shared_expansion_ranges;
         r.expansion_selected_lines = optimized.interactive.expansion_selected_lines;
         r.shared_expansion_lines = optimized.shared_expansion_lines;
-        r.held_score_lines = optimized.held_score_lines;
+        r.held_selection_lines = optimized.held_selection_lines;
         r.kept_expansion_lines = optimized.kept_expansion_lines;
         r.copied_paragraphs = optimized.copied_paragraphs;
         r.splice = optimized.splice;

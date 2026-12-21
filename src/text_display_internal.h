@@ -54,16 +54,46 @@ litryn_result litryn_text_display_frame_line_box(const litryn_publishing_flow_vi
                                                  const litryn_glyph_geometry_line *line,
                                                  litryn_line_box *out, litryn_line_box *column_out);
 
-struct litryn_text_display_signer
+/* One immutable block for a page. Its line ends index the bytes after the
+ * last end, followed by the page signature (empty while undecided). */
+typedef struct litryn_display_signatures
 {
     litryn_allocator allocator;
+    size_t references, count, line_bytes, page_bytes;
+    bool complete;
+    size_t ends[];
+} litryn_display_signatures;
+
+static inline const unsigned char *litryn_signature_lines(const litryn_display_signatures *s)
+{
+    return (const unsigned char *)(s->ends + s->count);
+}
+
+static inline const unsigned char *litryn_signature_page(const litryn_display_signatures *s)
+{
+    return litryn_signature_lines(s) + s->line_bytes;
+}
+
+litryn_result litryn_signatures_pack(litryn_allocator, const size_t *, size_t, const void *, size_t,
+                                     bool, const void *, size_t, litryn_display_signatures **);
+litryn_result litryn_signatures_hold(litryn_allocator, litryn_display_signatures *,
+                                     litryn_display_signatures **, litryn_stage_count *);
+void litryn_signatures_drop(litryn_display_signatures *);
+void litryn_signatures_clear(litryn_allocator, litryn_display_signatures *const *, size_t);
+litryn_result litryn_signatures_adopt(litryn_allocator, litryn_allocator,
+                                      litryn_text_display_view *,
+                                      const litryn_text_display_signer *, size_t);
+
+struct litryn_text_display_signer
+{
+    litryn_allocator allocator, records;
     const litryn_text_display_request *q;
     bool framed;
     litryn_publishing_flow_view flow;
     litryn_publishing_view model;
     unsigned char *bytes;
     size_t length, capacity;
-    size_t *ends, *matches;
+    size_t *matches;
     /* Per page, the previous display's page whose lines were named for it (taken or reused), or
      * SIZE_MAX: the display then holds that page's line chunk (litryn_text_display_line_chunk). */
     size_t *lines_from;
@@ -71,8 +101,10 @@ struct litryn_text_display_signer
     size_t *table; /* Over the previous display's signatures: page + 1, zero empty. */
     size_t slots;
     size_t empty; /* First indexed page without lines, plus one. */
-    /* Each line's signature, in line order as pages are signed. */
+    /* Scratch for one page and the completed pages in order. */
     litryn_vector line_bytes, line_ends;
+    litryn_display_signatures **signatures;
+    size_t signed_lines;
     size_t taken; /* Pages taken unsigned by the request's `local`. */
     /* Per page, whether it was left unsigned (litryn_text_display_defer_page): its lines are
      * signed, and it is signed when it is decided (litryn_text_display_sign_deferred). */

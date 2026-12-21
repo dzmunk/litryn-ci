@@ -152,7 +152,8 @@ static bool expansion_compare(setup *s, litryn_paragraph_optimizer_request *q,
     size_t searched = 0;
     for (size_t i = 0; i < zv.line_count; ++i)
     {
-        searched += zv.lines[i].fast_selection && q->expansion_policy;
+        searched +=
+            litryn_paragraph_optimizer_line_at(zv.result, i).fast_selection && q->expansion_policy;
     }
     CHECK(z.interactive.expansion_selected_lines == searched);
     if (oracle)
@@ -403,14 +404,16 @@ static bool expansion_choice(void)
             CHECK(optimize(&q, &r, &v));
             CHECK(exhaustive(&s, &q, &v));
             CHECK(v.line_count == 2 && v.paragraphs[0].pass == 1 &&
-                  !v.paragraphs[0].beyond_tolerance && v.lines[0].selected.consumed_boundary == 12);
+                  !v.paragraphs[0].beyond_tolerance &&
+                  litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 12);
             CHECK(v.paragraphs[0].demerits == (mode == 0 ? 12200 : mode == 1 ? 500 : 75000500));
             litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
                                                       .spacing_intrinsic_user = &p,
                                                       .expansion_intrinsic = expand_intrinsic,
                                                       .expansion_intrinsic_user = &e};
             CHECK(expansion_compare(&s, &q, &o, false, NULL));
-            printf(" mode%u=%zu/%zu/%llu", mode, v.lines[0].selected.consumed_boundary,
+            printf(" mode%u=%zu/%zu/%llu", mode,
+                   litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary,
                    v.line_count, (unsigned long long)v.paragraphs[0].demerits);
             litryn_paragraph_optimizer_destroy(r.result);
         }

@@ -1,119 +1,4 @@
 'use strict';
-// The packet's bytes: base64 text in a complete page, or the bytes themselves from sections.
-window.litrynDecodePacket = (native) => {
-    const fail = () => {
-        throw Error('Invalid native packet encoding');
-    };
-    if (
-        !native ||
-        !['base64-v1', 'bytes-v1'].includes(native.packetEncoding) ||
-        !Number.isSafeInteger(native.packetLength) ||
-        native.packetLength <= 0
-    )
-        fail();
-    const text = native.packet,
-        size = native.packetLength;
-    if (native.packetEncoding === 'bytes-v1') {
-        if (
-            !ArrayBuffer.isView(text) ||
-            Object.prototype.toString.call(text) !== '[object Uint8Array]' ||
-            text.length !== size
-        )
-            fail();
-        return text;
-    }
-    if (typeof text !== 'string' || !text.length || text.length % 4) fail();
-    const digit = (c) =>
-        c >= 65 && c <= 90
-            ? c - 65
-            : c >= 97 && c <= 122
-              ? c - 71
-              : c >= 48 && c <= 57
-                ? c + 4
-                : c === 43
-                  ? 62
-                  : c === 47
-                    ? 63
-                    : -1;
-    const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
-    const meaningful = text.length - padding;
-    if (/[^A-Za-z0-9+/]/.test(text.slice(0, meaningful))) fail();
-    if (padding && digit(text.charCodeAt(meaningful - 1)) & (padding === 2 ? 15 : 3)) fail();
-    // The declared size is checked against the text before anything is decoded or allocated.
-    if ((text.length / 4) * 3 - padding !== size) fail();
-    let binary;
-    try {
-        binary = atob(text);
-    } catch {
-        fail();
-    }
-    if (binary.length !== size) fail();
-    const out = new Uint8Array(size);
-    for (let i = 0; i < size; i++) out[i] = binary.charCodeAt(i);
-    return out;
-};
-// The pages of a publication's packet, as the units that carried them: bytes only, never a
-// reader, owner or authority. A fresh reader still imports the complete packet.
-window.litrynDecodedPages = (native) => {
-    const pages = native.packetUnits.map(({ bytes }) => bytes),
-        size = pages.reduce((n, page) => n + page.length, 0);
-    if (size !== native.packetLength) throw Error('Invalid native packet encoding');
-    return { pages, size };
-};
-// The pages of a publication packet's units (packet v19): its head, components, then per page its
-// head unit (its line count at byte 64) and a unit per line. Each page's head unit and line count,
-// or null when the units are not laid out so.
-const litrynPacketPages = (units) => {
-    if (units.length < 2 || units[0].length < 152) return null;
-    const counts = new DataView(units[0].buffer, units[0].byteOffset, units[0].byteLength),
-        pages = Number(counts.getBigUint64(64, true)),
-        out = [];
-    let unit = 2;
-    for (let i = 0; i < pages; i++) {
-        const head = units[unit];
-        if (!head || head.length < 68) return null;
-        const lines = new DataView(head.buffer, head.byteOffset, head.byteLength).getUint32(
-            64,
-            true,
-        );
-        out.push({ head: unit, lines });
-        unit += 1 + lines;
-    }
-    return unit === units.length ? out : null;
-};
-// For each line's unit key, the base line whose unit had it, or 0xffffffff. Lines are looked for
-// where the last one was found, one line on (the lines an edit inserted or removed move the rest
-// alike), then within a few lines of it; only when many are not found so is every base line
-// indexed by key, and the lines not found before looked for again. A typed character's lines are found in step: nothing is indexed.
-window.litrynReusedLines = (keys, baseKeys) => {
-    const reused = new Uint32Array(keys.length),
-        near = 64;
-    const missed = [];
-    let shift = 0,
-        index = null;
-    for (let i = 0; i < keys.length; i++) {
-        const key = keys[i];
-        let j = i + shift;
-        if (baseKeys[j] !== key) {
-            j = -1;
-            if (index) j = index.get(key) ?? -1;
-            else {
-                for (let d = 1; d <= near && j < 0; d++)
-                    if (baseKeys[i + shift + d] === key) j = i + shift + d;
-                    else if (baseKeys[i + shift - d] === key) j = i + shift - d;
-                if (j < 0 && missed.push(i) > near) {
-                    index = new Map();
-                    baseKeys.forEach((k, b) => index.has(k) || index.set(k, b));
-                    for (const m of missed) reused[m] = index.get(keys[m]) ?? 0xffffffff;
-                    j = index.get(key) ?? -1;
-                }
-            }
-            if (j >= 0) shift = j - i;
-        }
-        reused[i] = j < 0 ? 0xffffffff : j;
-    }
-    return reused;
-};
 // Places in a publication's text that outlast it (EDITOR_APP "One keyboard owner"): where a press
 // made while typing lands stands, as its story, its offset there and the side of the caret it lies
 // on, followed from publication to publication. An edit at the caret moves nothing before it, and
@@ -278,12 +163,7 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             typeof engine._litryn_edit_frame_pointer !== 'function'
         )
             throw Error('Inspection engine version mismatch');
-        const decoded = data.native.packetUnits
-            ? window.litrynDecodedPages(data.native)
-            : (() => {
-                  const packet = window.litrynDecodePacket(data.native);
-                  return { pages: [packet], size: packet.length };
-              })();
+        const decoded = window.litrynReaderPacket(data.native);
         performance.mark('litryn-geometry-bytes');
         // Copies units into the module and loads them: every page, or (with a base generation of
         // this module) the packet's head, components and only the pages whose units changed.
@@ -316,32 +196,12 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                 if (map) engine._free(map);
             }
         };
-        // The units are the packet's: its head, components (empty without any), then per page its
-        // head unit and a unit per line.
-        const layout = data.native.packetUnits ? litrynPacketPages(decoded.pages) : null,
-            base = window.litrynReaderBase,
-            incremental = layout && base && base.module === module;
-        let keys;
-        if (layout) {
-            keys = new Array(layout.reduce((n, page) => n + page.lines, 0));
-            let line = 0;
-            for (const page of layout)
-                for (let k = 0; k < page.lines; k++)
-                    keys[line++] = data.native.packetUnits[page.head + 1 + k].key;
-        }
+        const keys = decoded.layout?.keys,
+            base = window.litrynReaderBase;
         let status = 1,
             changed = false;
-        if (incremental) {
-            // A line whose unit has a digest the base had is that line of the base: the reader
-            // moves its records to the new head's place. Every head unit is loaded.
-            const reused = window.litrynReusedLines(keys, base.keys);
-            const units = [decoded.pages[0], decoded.pages[1]];
-            let line = 0;
-            for (const page of layout) {
-                units.push(decoded.pages[page.head]);
-                for (let k = 0; k < page.lines; k++, line++)
-                    if (reused[line] === 0xffffffff) units.push(decoded.pages[page.head + 1 + k]);
-            }
+        if (keys && base && base.module === module) {
+            const { units, reused } = window.litrynChangedPacket(decoded, base.keys);
             status = load(units, reused);
             changed = !status;
         }

@@ -1471,10 +1471,10 @@ static bool plan_reuse_moved_lines(unsigned flags)
             if (t)
             {
                 CHECK(warm.shared_spacing_ranges == 1 && warm.shared_spacing_lines >= 7);
+                CHECK(warm.held_selection_lines == warm.shared_spacing_lines);
                 if (scaling)
                 {
                     CHECK(warm.expansion_selected_lines <= 1);
-                    CHECK(warm.held_score_lines == warm.shared_spacing_lines);
                     CHECK(warm.shared_expansion_ranges == 1 &&
                           warm.shared_expansion_lines == warm.shared_spacing_lines);
                 }

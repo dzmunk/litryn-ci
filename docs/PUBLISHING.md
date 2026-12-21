@@ -1484,9 +1484,9 @@ paragraph takes the paragraph-local edit again.
   paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). A plan also holds its
   paragraph's kept record by reference, the searches of its making in reference-counted chunks, so
   the record goes wherever the plan goes and a paragraph's next search resumes from it
-  (PARAGRAPH_OPTIMIZATION "Resumed search"). A local edit still writes each line's
-  plan and placement into the optimizer's result. The result reads expansion and tracking
-  scores in retained ranges directly from the immutable plans, using the current line numbers.
+  (PARAGRAPH_OPTIMIZATION "Resumed search"). A local edit stores the selected lines it sets.
+  Elsewhere the result reads lines, placement and scores from held plans. Each paragraph
+  supplies its current bases and the final note placement supplies note positions.
   Replay checks the edited paragraphs against the search and checks all lines under verify.
   Justification, font expansion and margin protrusion keep per-paragraph or per-line records by
   reference. When the composition patch names the retained spacing's composition and maps the
@@ -1562,11 +1562,20 @@ paragraph takes the paragraph-local edit again.
   each page independently, builds the full index and checks the match against it.
   Under a paragraph-local edit's proof, a page holding no line of the edited paragraphs, with the
   line counts and box of the plan generation's page at its index, is neither placed nor signed: its
-  placed lines are taken from that generation with their numbers made this layout's, its page and
-  line signatures copied, and its records named as a match names them (exact there) or built
+  placed lines are taken from that generation with their numbers made this layout's, its signature
+  block retained, and its records named as a match names them (exact there) or built
   (pending there). Under verify it is placed and signed as any page and its lines compared with
   those it took. Without that proof nothing takes a page: the composition alone does not hold its
   decorations, colours and rules.
+  Each signed page owns one immutable block containing line ends, line signatures and placement.
+  The offsets are local to the page. Matching the page requires equal placement and equal line
+  signatures in order, including their boundaries. Placement supplies the page box, line origins,
+  baselines, relative indices and frame boxes. The line signatures already include extents about
+  the baseline, plan identity, advances, sources and decorations. A capture holds a reference per page and charges
+  each block's full size against storage. A different records allocator requires an exact copy.
+  Signing a pending page replaces only its block, after allocation succeeds. Earlier captures
+  retain the unsigned version. The paragraph check and native edit capture use the same test for
+  equal nonempty line signatures, even when comparing lines on different pages.
   A page matching the story's last display is not built: its records are taken,
   rebased, each glyph checked against the new shaping, or carried unread where the composition's
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
@@ -1726,7 +1735,11 @@ keep their count and places. Two exact proofs; when either fails the full build 
    range's pages, and on a page the display did not take whole at its index (one holding footnote
    bodies of marks before the range, whose logical places moved where the text's did not), is
    built from the last line at its index, with its signature and place; a line of a pending page,
-   which holds no records, has that line's signature and place.
+   which holds no records, has that line's signature and place. Outside the edited pages,
+   a pending page proves this for all its lines together when the displays hold the same
+   placement chunk at the same line index and the same complete signature block. All its
+   paragraphs must carry the expected shift. A page crossing a change of shift still checks
+   individual lines, as verification does for every pending page (`app/native_line_edit.c`).
 
 The composer takes the statement before the placement proof, whatever the range's lines, as the
 one driver's walk (`src/chunk_driver.h`) over its plan store's last generation, a sequence of one
@@ -2429,13 +2442,18 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   the last presentation's unit at the same place and the one as far from the end, and an equal one
   keeps its written bytes, which the snapshot refers to unread. A story's write keeps each bindings
   and edit targets unit it wrote, with the values it wrote them from, relative as written
-  (`litryn_snapshot_written`, which the story's next capture holds); the next write compares each
-  of its units' values with the unit at the same place and the one as far from the end, refers to
+  (`litryn_snapshot_written`, which the story's next capture holds). Each unit owns its comparison
+  values alongside its header. They stay private when the bytes are transmitted. Holding a unit
+  also holds its values. The writer reads the target intervals and authorities as it groups
+  them. The next write compares each unit's values with the unit at the same place and the one as far from the end, refers to
   an equal one unread and writes only the others, so a letter writes the units of its own
   paragraph and the bindings unit after it. One walk over a story's chunks finds every unit's cuts
   and bases, a chunk's records ending where the next chunk's begin, so no chunk is read for them. A
   unit holding a forwarded input's target is always written. A unit kept so is the same unit in
   the reply's segments, so the host is sent it by reference ([Retained pages](#update-transport)).
+  The browser reader holds parsed relative target tuples in a weak map keyed by the verified
+  unit object. A hit requires identical text. Shared tuples are frozen and contain only primitive
+  values. Each publication computes fresh absolute offsets from its own preceding targets.
   The reader rebinds it to version 3 first (`litrynExpandSnapshot`), and
   `LITRYN_SNAPSHOT_SEGMENTS=off` emits version 3 as the same-build control. A page's section tag
   never names the publication, so a

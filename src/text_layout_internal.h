@@ -286,7 +286,7 @@ typedef struct frame_composition
 /* Selected positions are borrowed only during flow placement and its oracle. */
 typedef struct litryn_frame_selection
 {
-    const litryn_paragraph_optimizer_line *lines;
+    const litryn_paragraph_optimizer_result *result;
     size_t thread, areas;
     litryn_layout_unit note_gap;
     bool notes;

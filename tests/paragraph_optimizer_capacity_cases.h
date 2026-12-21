@@ -105,8 +105,12 @@ static bool capacity_same(const litryn_paragraph_optimizer_view *a,
     CHECK(value_fingerprint(a) == value_fingerprint(z) && a->line_count == z->line_count);
     for (size_t i = 0; i < a->line_count; ++i)
     {
-        const litryn_paragraph_optimizer_line *x = &a->lines[i];
-        const litryn_paragraph_optimizer_line *y = &z->lines[i];
+        const litryn_paragraph_optimizer_line read_x =
+            litryn_paragraph_optimizer_line_at(a->result, i);
+        const litryn_paragraph_optimizer_line *x = &read_x;
+        const litryn_paragraph_optimizer_line read_y =
+            litryn_paragraph_optimizer_line_at(z->result, i);
+        const litryn_paragraph_optimizer_line *y = &read_y;
         CHECK(x->selected.logical_start == y->selected.logical_start &&
               x->selected.consumed_boundary == y->selected.consumed_boundary &&
               x->selected.source == y->selected.source &&
@@ -336,8 +340,9 @@ static bool capacity_case(litryn_u32 seed, unsigned kind, bool hyphens, bool sta
                   litryn_paragraph_optimizer_get(unzoned.result, &uv) == LITRYN_OK);
             bool same = zv.line_count == uv.line_count;
             for (size_t i = 0; same && i < zv.line_count; ++i)
-                same = zv.lines[i].selected.consumed_boundary ==
-                       uv.lines[i].selected.consumed_boundary;
+                same =
+                    litryn_paragraph_optimizer_line_at(zv.result, i).selected.consumed_boundary ==
+                    litryn_paragraph_optimizer_line_at(uv.result, i).selected.consumed_boundary;
             totals->zoned += !same;
             litryn_paragraph_optimizer_destroy(unzoned.result);
         }
@@ -485,11 +490,13 @@ static bool capacity_join_bound(void)
     litryn_paragraph_optimizer_view v;
     litryn_paragraph_optimizer_report r;
     CHECK(capacity_join_case("aaaaaaa b cccc", 60, 0, 40, &v, &r));
-    CHECK(v.line_count == 2 && v.lines[0].selected.consumed_boundary == 10 &&
+    CHECK(v.line_count == 2 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 10 &&
           !v.paragraphs[0].overflow);
     litryn_paragraph_optimizer_destroy(r.result);
     CHECK(capacity_join_case("a a a a a bbbbbbbbbb cc", 60, 15, 1, &v, &r));
-    CHECK(v.line_count == 3 && v.lines[0].selected.consumed_boundary == 6 &&
+    CHECK(v.line_count == 3 &&
+          litryn_paragraph_optimizer_line_at(v.result, 0).selected.consumed_boundary == 6 &&
           v.paragraphs[0].pass == 1 && capacity_join_unreached);
     litryn_paragraph_optimizer_destroy(r.result);
     return true;

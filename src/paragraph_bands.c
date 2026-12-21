@@ -175,7 +175,7 @@ static litryn_layout_unit band_height(builder *b, size_t first, size_t end)
 {
     const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
     litryn_layout_unit height = 0;
-    for (size_t i = b->result->lines.length; i > 0 && ls[i - 1].flow.region >= first; --i)
+    for (size_t i = b->result->line_count; i > 0 && ls[i - 1].flow.region >= first; --i)
     {
         const litryn_paragraph_flow_line *l = &ls[i - 1].flow;
         if (l->region < end && l->block_start + l->above + l->below > height)

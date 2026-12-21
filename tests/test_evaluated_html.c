@@ -3,6 +3,43 @@
 #include "evaluated_html.h"
 #include <stdio.h>
 
+/* The immutable comparison key outlives a release and restore of the
+ * section's bytes. Refusing either allocation leaves no unit. */
+static bool unit_key(void)
+{
+    test_allocator_state a = {0};
+    const litryn_allocator allocator = test_allocator_make(&a);
+    const unsigned char bytes[] = {0, 255, 1};
+    unsigned char key[] = {1, 0, 3, 7};
+    litryn_section_unit *unit = NULL;
+    CHECK(litryn_section_unit_create_keyed(allocator, bytes, sizeof(bytes), key, SIZE_MAX, &unit) ==
+          LITRYN_ERROR_OVERFLOW);
+    CHECK(litryn_section_unit_create_keyed(allocator, bytes, sizeof(bytes), NULL, 1, &unit) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    for (size_t fail = 1; fail <= 2; ++fail)
+    {
+        a.fail_on_attempt = a.attempts + fail;
+        CHECK(litryn_section_unit_create_keyed(allocator, bytes, sizeof(bytes), key, sizeof(key),
+                                               &unit) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(!unit && !a.live_count && !a.metadata_error);
+    }
+    a.fail_on_attempt = 0;
+    CHECK(litryn_section_unit_create_keyed(allocator, bytes, sizeof(bytes), key, sizeof(key),
+                                           &unit) == LITRYN_OK);
+    CHECK(unit->length == sizeof(bytes) && unit->key_length == sizeof(key) &&
+          !memcmp(unit->key, key, sizeof(key)));
+    key[2] = 0;
+    litryn_section_unit_hold(unit);
+    litryn_section_unit_release(unit);
+    litryn_section_unit_drop(unit);
+    CHECK(!unit->bytes && unit->key[2] == 3);
+    CHECK(litryn_section_unit_restore(unit, bytes, sizeof(bytes)) == LITRYN_OK);
+    CHECK(!memcmp(unit->bytes, bytes, sizeof(bytes)) && unit->key[2] == 3);
+    litryn_section_unit_drop(unit);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
 static bool html_publication(void)
 {
     fixture f;
@@ -212,5 +249,5 @@ static bool html_publication(void)
 
 int main(void)
 {
-    return html_publication() ? 0 : 1;
+    return unit_key() && html_publication() ? 0 : 1;
 }

@@ -178,171 +178,6 @@ static void refer(writer *w, const unsigned char *bytes, size_t length, size_t b
     }
 }
 
-litryn_result litryn_section_unit_create(litryn_allocator a, const unsigned char *bytes,
-                                         size_t length, litryn_section_unit **out)
-{
-    litryn_section_unit *u = NULL;
-    litryn_result made = litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
-    if (made != LITRYN_OK)
-    {
-        return made;
-    }
-    *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
-    made = litryn_section_unit_restore(u, bytes, length);
-    if (made != LITRYN_OK)
-    {
-        litryn_deallocate(a, u, sizeof(*u), _Alignof(litryn_section_unit));
-        return made;
-    }
-    *out = u;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_section_unit_create_released(litryn_allocator a, size_t length,
-                                                  litryn_section_unit **out)
-{
-    litryn_section_unit *u = NULL;
-    const litryn_result made =
-        litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
-    if (made == LITRYN_OK)
-    {
-        *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
-        *out = u;
-    }
-    return made;
-}
-
-litryn_result litryn_section_unit_restore(litryn_section_unit *u, const unsigned char *bytes,
-                                          size_t length)
-{
-    if (u->bytes || length != u->length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (!length) /* None is no storage: an empty unit's bytes are a place holding none. */
-    {
-        static const unsigned char none[1];
-        u->bytes = (unsigned char *)none;
-        return LITRYN_OK;
-    }
-    void *storage = NULL;
-    const litryn_result made = litryn_allocate(u->allocator, length, 1, &storage);
-    if (made == LITRYN_OK)
-    {
-        memcpy(storage, bytes, length);
-        u->bytes = storage;
-    }
-    return made;
-}
-
-void litryn_section_unit_release(litryn_section_unit *u)
-{
-    if (u && u->bytes && u->length)
-    {
-        litryn_deallocate(u->allocator, u->bytes, u->length, 1);
-        u->bytes = NULL;
-    }
-}
-
-void litryn_section_unit_hold(litryn_section_unit *u)
-{
-    ++u->references;
-}
-
-void litryn_section_unit_drop(litryn_section_unit *u)
-{
-    if (u && !--u->references)
-    {
-        litryn_section_unit_release(u);
-        litryn_deallocate(u->allocator, u, sizeof(*u), _Alignof(litryn_section_unit));
-    }
-}
-
-litryn_u64 litryn_section_segment_hash(const litryn_section_entry *entries, size_t count,
-                                       const unsigned char *bytes)
-{
-    litryn_u64 h = 0;
-    for (size_t k = 0; k < count; ++k)
-    {
-        h = litryn_section_entry_hash(h, &entries[k], bytes);
-    }
-    return litryn_section_hash_mix(h, count);
-}
-
-litryn_result litryn_section_segment_create(litryn_allocator a, const litryn_section_entry *entries,
-                                            size_t count, const unsigned char *bytes, size_t own,
-                                            litryn_section_segment **out)
-{
-    if (count > (SIZE_MAX - sizeof(litryn_section_segment)) / sizeof(litryn_section_entry) ||
-        own > SIZE_MAX - sizeof(litryn_section_segment) - count * sizeof(litryn_section_entry))
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    size_t length = 0;
-    for (size_t k = 0; k < count; ++k)
-    {
-        const litryn_section_entry *e = &entries[k];
-        const size_t room = e->unit ? e->unit->length : own;
-        if (e->offset > room || e->length > room - e->offset || e->length > SIZE_MAX - length)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        length += e->length;
-    }
-    const size_t size = sizeof(litryn_section_segment) + count * sizeof(litryn_section_entry) + own;
-    litryn_section_segment *s = NULL;
-    const litryn_result made =
-        litryn_allocate(a, size, _Alignof(litryn_section_segment), (void **)&s);
-    if (made != LITRYN_OK)
-    {
-        return made;
-    }
-    *s = (litryn_section_segment){.allocator = a,
-                                  .references = 1,
-                                  .count = count,
-                                  .length = length,
-                                  .own = own,
-                                  .hash = litryn_section_segment_hash(entries, count, bytes)};
-    if (count)
-    {
-        memcpy(s->entries, entries, count * sizeof(*entries));
-    }
-    if (own)
-    {
-        memcpy(s->entries + count, bytes, own);
-    }
-    for (size_t k = 0; k < count; ++k)
-    {
-        if (entries[k].unit)
-        {
-            litryn_section_unit_hold(entries[k].unit);
-        }
-    }
-    *out = s;
-    return LITRYN_OK;
-}
-
-void litryn_section_segment_hold(litryn_section_segment *s)
-{
-    ++s->references;
-}
-
-void litryn_section_segment_drop(litryn_section_segment *s)
-{
-    if (!s || --s->references)
-    {
-        return;
-    }
-    for (size_t k = 0; k < s->count; ++k)
-    {
-        litryn_section_unit_drop(s->entries[k].unit);
-    }
-    litryn_deallocate(s->allocator, s,
-                      sizeof(litryn_section_segment) + s->count * sizeof(litryn_section_entry) +
-                          s->own,
-                      _Alignof(litryn_section_segment));
-}
-
 /* Sections: a unit's bytes, which outlive the output, stand here as a piece of `kind` the output
  * holds a reference for, instead of a copy. */
 static void refer_unit(writer *w, litryn_section_unit *u, unsigned kind)
@@ -423,14 +258,6 @@ static void run_write(writer *w, litryn_section_segment *s, litryn_vector *range
     unit_end(w);
 }
 
-/* A unit of a story's write as litryn_snapshot_written keeps it: the unit (NULL: never referred
- * to) and its values, [first, first + count) of the record's values of its kind. */
-typedef struct written_unit
-{
-    litryn_section_unit *unit;
-    size_t first, count;
-} written_unit;
-
 /* A chunk's bindings as written, each base less the chunk before's: a sign and a magnitude, so
  * equal values write equal bytes. No padding: values compare as bytes. */
 typedef struct binding_value
@@ -460,15 +287,15 @@ struct litryn_snapshot_written
     litryn_allocator allocator;
     size_t references;
     bool failed; /* While being made: something could not be kept, so nothing will be. */
-    litryn_vector bindings, binding_values, targets, target_values;
+    litryn_vector bindings, targets; /* Unit pointers in order, NULL for an unshareable unit. */
 };
 
 static void written_units_drop(litryn_vector *units)
 {
-    const written_unit *u = units->data;
+    litryn_section_unit *const *u = units->data;
     for (size_t i = 0; i < units->length; ++i)
     {
-        litryn_section_unit_drop(u[i].unit);
+        litryn_section_unit_drop(u[i]);
     }
     litryn_vector_destroy(units);
 }
@@ -484,8 +311,6 @@ void litryn_snapshot_written_drop(litryn_snapshot_written *s)
     {
         written_units_drop(&s->bindings);
         written_units_drop(&s->targets);
-        litryn_vector_destroy(&s->binding_values);
-        litryn_vector_destroy(&s->target_values);
         litryn_deallocate(s->allocator, s, sizeof(*s), _Alignof(litryn_snapshot_written));
     }
 }
@@ -500,16 +325,13 @@ static litryn_result written_create(litryn_allocator a, litryn_snapshot_written 
         return r;
     }
     *s = (litryn_snapshot_written){.allocator = a, .references = 1};
-    r = litryn_vector_init(&s->bindings, a, sizeof(written_unit), _Alignof(written_unit));
-    r = r == LITRYN_OK ? litryn_vector_init(&s->binding_values, a, sizeof(binding_value),
-                                            _Alignof(binding_value))
-                       : r;
-    r = r == LITRYN_OK
-            ? litryn_vector_init(&s->targets, a, sizeof(written_unit), _Alignof(written_unit))
-            : r;
-    r = r == LITRYN_OK
-            ? litryn_vector_init(&s->target_values, a, sizeof(target_value), _Alignof(target_value))
-            : r;
+    r = litryn_vector_init(&s->bindings, a, sizeof(litryn_section_unit *),
+                           _Alignof(litryn_section_unit *));
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&s->targets, a, sizeof(litryn_section_unit *),
+                               _Alignof(litryn_section_unit *));
+    }
     if (r != LITRYN_OK)
     {
         litryn_snapshot_written_drop(s);
@@ -519,27 +341,21 @@ static litryn_result written_create(litryn_allocator a, litryn_snapshot_written 
     return LITRYN_OK;
 }
 
-/* The unit of last's `units` that unit k of this write's n would be, when its values (count of
- * them at `values`) are that unit's: the unit as many from the start, then as many from the end,
- * so an edit's units between leave the others found. NULL: none. */
-static litryn_section_unit *written_find(const litryn_vector *units, const litryn_vector *values,
-                                         size_t k, size_t n, const void *now, size_t count)
+/* Compare at the same distance from either end. Every byte of the key
+ * must match. A retained unit owns its key for all subsequent writes. */
+static litryn_section_unit *written_find(const litryn_vector *units, size_t k, size_t n,
+                                         const void *now, size_t size)
 {
-    const written_unit *u = units->data;
+    litryn_section_unit *const *u = units->data;
     const size_t m = units->length;
     const size_t candidates[2] = {k < m ? k : SIZE_MAX, n - k <= m ? m - (n - k) : SIZE_MAX};
     for (size_t c = 0; c < 2; ++c)
     {
         const size_t j = candidates[c];
-        if (j == SIZE_MAX || !u[j].unit || u[j].count != count)
+        if (j != SIZE_MAX && (!c || j != k) && u[j] && u[j]->key_length == size &&
+            (!size || !memcmp(u[j]->key, now, size)))
         {
-            continue;
-        }
-        const unsigned char *was = (const unsigned char *)values->data;
-        if (!count ||
-            !memcmp(was + u[j].first * values->element_size, now, count * values->element_size))
-        {
-            return u[j].unit;
+            return u[j];
         }
     }
     return NULL;
@@ -770,14 +586,14 @@ static void packet_text(writer *w, const litryn_native_html_parts *native, bool 
                     (native->packet_reuse[unit].bytes || native->packet_reuse[unit].external)
                 ? &native->packet_reuse[unit]
                 : NULL;
-        const unsigned char *data = kept ? kept->bytes : bytes + i - absent;
+        const unsigned char *data = kept ? kept->bytes : bytes + (i - absent);
         const size_t count = kept ? kept->length : end - i;
         if (kept && kept->absent)
         {
             absent += end - i;
         }
         /* Released bytes stand only as a piece, or where nothing is written. */
-        if (!data && count && (!binary || (!w->skip && !(w->pieces && kept->external))))
+        if (!data && count && (!binary || (!w->skip && !(w->pieces && kept && kept->external))))
         {
             w->status = w->status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : w->status;
             break;
@@ -1582,40 +1398,39 @@ typedef struct story_write
     litryn_vector values; /* Scratch: a targets unit's values. */
 } story_write;
 
-/* Keeps the unit at [start, at(w)) in next's `units`, with its count values: `same` (last's unit
- * it referred to) held, else a unit made of the bytes written there, or none when `keepable` is
- * false. Any failure keeps nothing of the write, never failing it. */
-static void unit_keep(writer *w, story_write *s, litryn_vector *units, litryn_vector *values,
-                      litryn_section_unit *same, bool keepable, size_t start, const void *now,
-                      size_t count)
+/* Keeps the unit at [start, at(w)) in next's `units`, with its exact comparisons: `same` (last's
+ * unit it referred to) held, else a unit made of the bytes written there, or none when `keepable`
+ * is false. Any failure keeps nothing of the write, never failing it. */
+static void unit_keep(writer *w, story_write *s, litryn_vector *units, litryn_section_unit *same,
+                      bool keepable, size_t start, const void *now, size_t size)
 {
     litryn_snapshot_written *next = s->next;
     if (!next || next->failed || w->status != LITRYN_OK)
     {
         return;
     }
-    written_unit kept = {NULL, values->length, count};
-    bool failed = litryn_vector_append(values, now, count) != LITRYN_OK;
-    if (!failed && same)
+    litryn_section_unit *kept = NULL;
+    bool failed = false;
+    if (same)
     {
         litryn_section_unit_hold(same);
-        kept.unit = same;
+        kept = same;
     }
-    else if (!failed && keepable)
+    else if (keepable)
     {
         /* Written whole into the buffer since start: nothing it refers to stands inside. */
         const size_t from = start - w->external;
-        failed =
-            start < w->external || from > w->bytes.length ||
-            litryn_section_unit_create(next->allocator, (const unsigned char *)w->bytes.data + from,
-                                       w->bytes.length - from, &kept.unit) != LITRYN_OK;
-        const litryn_snapshot_made made = {start, kept.unit};
+        failed = start < w->external || from > w->bytes.length ||
+                 litryn_section_unit_create_keyed(
+                     next->allocator, (const unsigned char *)w->bytes.data + from,
+                     w->bytes.length - from, now, size, &kept) != LITRYN_OK;
+        const litryn_snapshot_made made = {start, kept};
         failed = failed || litryn_vector_append(s->made, &made, 1) != LITRYN_OK;
     }
     failed = failed || litryn_vector_append(units, &kept, 1) != LITRYN_OK;
     if (failed)
     {
-        litryn_section_unit_drop(kept.unit);
+        litryn_section_unit_drop(kept);
         next->failed = true;
     }
 }
@@ -2482,10 +2297,10 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
         {
             values[c - i] = binding_of(o, c);
         }
-        litryn_section_unit *same = keep && s->last
-                                        ? written_find(&s->last->bindings, &s->last->binding_values,
-                                                       k, units, values, end - i)
-                                        : NULL;
+        litryn_section_unit *same =
+            keep && s->last
+                ? written_find(&s->last->bindings, k, units, values, (end - i) * sizeof(*values))
+                : NULL;
         const size_t start = at(w);
         unit_begin(w);
         if (same)
@@ -2513,8 +2328,8 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
         unit_end(w);
         if (keep && s->next)
         {
-            unit_keep(w, s, &s->next->bindings, &s->next->binding_values, same, true, start, values,
-                      end - i);
+            unit_keep(w, s, &s->next->bindings, same, true, start, values,
+                      (end - i) * sizeof(*values));
         }
         i = end;
     }
@@ -2659,7 +2474,7 @@ static void source_chunks(writer *w, const unsigned char *source, size_t length,
 /* One edit target: [start, length, component, field], start relative to `base` when chunked
  * (the previous target's end), else absolute. */
 static void target_entry(writer *w, const litryn_evaluated_snapshot *v,
-                         const litryn_forward_targets *edits, const litryn_forward_target *t,
+                         const litryn_forward_targets *edits, const litryn_forward_interval *t,
                          size_t component_base, size_t base)
 {
     const litryn_visual_authority authority =
@@ -2700,7 +2515,7 @@ static void target_data(writer *w, const litryn_evaluated_snapshot *v,
             raw(w, ",");
         }
         *first = false;
-        const litryn_forward_target target = litryn_forward_target_at(edits, &hint, i);
+        const litryn_forward_interval target = litryn_forward_interval_at(edits, &hint, i);
         target_entry(w, v, edits, &target, component_base, 0);
     }
 }
@@ -2735,7 +2550,7 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
     for (size_t i = 0; i < count; ++i)
     {
         units += targets_pass(v, o, &paragraph,
-                              litryn_forward_target_at(edits, &hint, i).logical_start) ||
+                              litryn_forward_interval_at(edits, &hint, i).logical_start) ||
                  !i;
     }
     const bool keep = w->units && w->pieces;
@@ -2743,24 +2558,27 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
     if (count)
     {
         (void)targets_pass(v, o, &paragraph,
-                           litryn_forward_target_at(edits, &hint, 0).logical_start);
+                           litryn_forward_interval_at(edits, &hint, 0).logical_start);
     }
     for (size_t i = 0, k = 0; i < count && w->status == LITRYN_OK; ++k)
     {
-        size_t next = i + 1;
-        while (next < count &&
-               !targets_pass(v, o, &paragraph,
-                             litryn_forward_target_at(edits, &hint, next).logical_start))
-        {
-            ++next;
-        }
-        /* The unit [i, next): its values, which a forwarded input's target keeps from reuse. */
+        /* Read the unit's values while finding its end. Rewinding from
+         * the following paragraph for every unit would lose the reader's hint. */
         s->values.length = 0;
         bool keepable = keep;
         size_t was = *end;
-        for (size_t t = i; t < next && keepable; ++t)
+        size_t next = i;
+        for (; next < count; ++next)
         {
-            const litryn_forward_target target = litryn_forward_target_at(edits, &hint, t);
+            const litryn_forward_interval target = litryn_forward_interval_at(edits, &hint, next);
+            if (next != i && targets_pass(v, o, &paragraph, target.logical_start))
+            {
+                break;
+            }
+            if (!keepable)
+            {
+                continue;
+            }
             const litryn_visual_authority a = authorities[target.authority];
             const size_t start = target.logical_start;
             const target_value value = {
@@ -2773,8 +2591,8 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
             was = start + target.logical_length;
         }
         litryn_section_unit *same = keepable && s->last
-                                        ? written_find(&s->last->targets, &s->last->target_values,
-                                                       k, units, s->values.data, next - i)
+                                        ? written_find(&s->last->targets, k, units, s->values.data,
+                                                       s->values.length * sizeof(target_value))
                                         : NULL;
         const size_t start = at(w);
         unit_begin(w);
@@ -2789,7 +2607,7 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
             for (size_t t = i; t < next; ++t)
             {
                 raw(w, t > i ? "," : "");
-                const litryn_forward_target target = litryn_forward_target_at(edits, &hint, t);
+                const litryn_forward_interval target = litryn_forward_interval_at(edits, &hint, t);
                 target_entry(w, v, edits, &target, component_base, *end);
                 *end = target.logical_start + target.logical_length;
             }
@@ -2798,8 +2616,8 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
         unit_end(w);
         if (keep && s->next)
         {
-            unit_keep(w, s, &s->next->targets, &s->next->target_values, same, keepable, start,
-                      s->values.data, keepable ? next - i : 0);
+            unit_keep(w, s, &s->next->targets, same, keepable, start, s->values.data,
+                      s->values.length * sizeof(target_value));
         }
         i = next;
     }
@@ -3398,7 +3216,7 @@ static litryn_result html(litryn_allocator allocator, const litryn_evaluated_vie
     }
     writer w = {.cap = output_cap, .status = LITRYN_OK};
     status = litryn_vector_init(&w.bytes, allocator, 1, 1);
-    if (status == LITRYN_OK && native && native->expected_length)
+    if (status == LITRYN_OK && native->expected_length)
     {
         /* The last output's size and a margin: an edit that adds a few bytes would otherwise grow
          * the whole buffer by half, copying it, at the end of the write. */
@@ -3654,7 +3472,7 @@ static litryn_result target_check(const litryn_evaluated_view *v,
         size_t hint = 0;
         for (size_t i = 0; i < litryn_forward_target_count(t); ++i)
         {
-            const litryn_forward_target target = litryn_forward_target_at(t, &hint, i);
+            const litryn_forward_interval target = litryn_forward_interval_at(t, &hint, i);
             if (target.authority >= t->authorities.length ||
                 target.logical_start > snapshot.text_length ||
                 target.logical_length > snapshot.text_length - target.logical_start)

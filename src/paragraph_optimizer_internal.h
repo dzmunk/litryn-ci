@@ -24,7 +24,8 @@ struct litryn_paragraph_optimizer_result
     const litryn_linebreak_result *linebreak;
     const litryn_hyphenation_result *hyphenation;
     litryn_vector paragraphs, lines, expansion_lines;
-    litryn_plan_ranges scores; /* Lines whose selected scores are in immutable plans. */
+    size_t line_count;             /* Current numbering, including the held ranges. */
+    litryn_plan_ranges selections; /* Selected lines and scores held by plan ranges. */
     litryn_paragraph_totals totals;
     litryn_line_compose_result *composition;
     litryn_justification_result *justification;
@@ -35,8 +36,17 @@ struct litryn_paragraph_optimizer_result
     /* With spans: the regions as composition made them, and their bands (view.regions). */
     litryn_vector regions, bands;
     /* With footnotes: each region's area holding note lines (view.areas). */
-    litryn_vector areas;
+    litryn_vector areas, note_positions;
 };
+
+/* A search writes only after the last held range. Its group, including
+ * any trial lines, is contiguous in the fresh array. Earlier groups and
+ * the complete result are read through the selection directory. */
+static inline size_t litryn_optimizer_active_index(const litryn_paragraph_optimizer_result *r,
+                                                   size_t line)
+{
+    return line - r->selections.held;
+}
 
 typedef struct litryn_optimizer_candidate
 {
@@ -677,8 +687,17 @@ typedef struct litryn_optimizer_plan_line
     litryn_paragraph_tracking_line tracking;
 } litryn_optimizer_plan_line;
 
-const litryn_optimizer_plan_line *
-litryn_optimizer_held_score(const litryn_paragraph_optimizer_result *, size_t line, size_t *slot);
+/* Borrow a materialized line directly, or project a retained one into
+ * the caller's scratch. No mutation of the result while the line is read. */
+const litryn_paragraph_optimizer_line *
+litryn_optimizer_read_line(const litryn_paragraph_optimizer_result *, size_t,
+                           litryn_paragraph_optimizer_line *);
+const litryn_optimizer_plan_line *litryn_optimizer_plan_record(const struct litryn_optimizer_plan *,
+                                                               size_t,
+                                                               const litryn_optimizer_cursor **);
+litryn_line_origin litryn_optimizer_plan_origin(const struct litryn_optimizer_plan *, size_t);
+litryn_paragraph_flow_line litryn_optimizer_line_position(litryn_paragraph_flow_line,
+                                                          const litryn_optimizer_cursor *);
 
 litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *,
                                                 const litryn_paragraph_optimizer_paragraph *);

@@ -24,7 +24,6 @@ struct litryn_text_display
     litryn_text_display_view view;
     litryn_stop_table stops; /* The lists its gradients' stops are held in (view.stops). */
     const litryn_text_itemization *input; /* Live frame-construction association. */
-    size_t signature_bytes, line_signature_bytes;
     /* While capturing: a chunk's records as they are made, and a line's as verify builds them. */
     run_scratch made, check;
     /* While capturing: a page's lines' chunks and differences (page_pieces), its pieces and its
@@ -606,11 +605,7 @@ void litryn_text_display_destroy(litryn_text_display *r)
     FREE(rule_store, rule_count, litryn_text_rule);
     FREE(gradients, gradient_count, litryn_gradient);
     litryn_stop_table_destroy(&r->stops);
-    litryn_deallocate(r->allocator, (void *)r->view.signatures, r->signature_bytes, 1);
-    if (r->view.signature_ends)
-    {
-        FREE(signature_ends, page_count, size_t);
-    }
+    litryn_signatures_clear(r->allocator, r->view.signatures, r->view.page_count);
     if (r->view.matches)
     {
         FREE(matches, page_count, size_t);
@@ -618,11 +613,6 @@ void litryn_text_display_destroy(litryn_text_display *r)
     if (r->view.line_matches)
     {
         FREE(line_matches, line_count, size_t);
-    }
-    litryn_deallocate(r->allocator, (void *)r->view.line_signatures, r->line_signature_bytes, 1);
-    if (r->view.line_signature_ends)
-    {
-        FREE(line_signature_ends, line_count, size_t);
     }
     if (r->view.flat_source_lines)
     {
@@ -2402,51 +2392,9 @@ static bool share_page(const litryn_text_display *r, const litryn_glyph_geometry
     return same;
 }
 
-/* The signer's signatures and, against a comparable previous display, its matches, copied into
- * the display's own storage. */
-static litryn_result adopt(litryn_text_display *r, const litryn_text_display_signer *g,
-                           size_t storage_limit)
+static bool same_allocator(const litryn_allocator *a, const litryn_allocator *b)
 {
-    litryn_text_display_view *d = &r->view;
-    REQUIRE(g->pages == d->page_count && g->signed_pages == d->page_count);
-    const size_t added = g->length + (g->comparable ? 2 : 1) * d->page_count * sizeof(size_t);
-    if (d->storage_bytes > storage_limit || added > storage_limit - d->storage_bytes)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_text_display_copy(r->allocator, g->bytes, g->length, 1, 1,
-                                 (const void **)&d->signatures));
-    r->signature_bytes = g->length;
-    TRY(litryn_text_display_copy(r->allocator, g->ends, d->page_count, sizeof(size_t),
-                                 _Alignof(size_t), (const void **)&d->signature_ends));
-    if (g->comparable)
-    {
-        TRY(litryn_text_display_copy(r->allocator, g->matches, d->page_count, sizeof(size_t),
-                                     _Alignof(size_t), (const void **)&d->matches));
-        d->matched_pages = g->matched;
-        d->taken_pages = g->taken;
-    }
-    for (size_t p = 0; p < d->page_count; ++p)
-    {
-        d->undecided_pages += g->deferred[p];
-    }
-    d->storage_bytes += added;
-    REQUIRE(g->line_ends.length == d->line_count);
-    const size_t lines = g->line_bytes.length + d->line_count * sizeof(size_t);
-    if (lines > storage_limit - d->storage_bytes)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    TRY(litryn_text_display_copy(r->allocator, g->line_bytes.data, g->line_bytes.length, 1, 1,
-                                 (const void **)&d->line_signatures));
-    r->line_signature_bytes = g->line_bytes.length;
-    TRY(litryn_text_display_copy(r->allocator, g->line_ends.data, d->line_count, sizeof(size_t),
-                                 _Alignof(size_t), (const void **)&d->line_signature_ends));
-    /* Every page's and line's signature copied into the display. */
-    litryn_stage_count_add(&d->counted, &g->counted);
-    d->counted.copied += d->page_count + d->line_count;
-    d->storage_bytes += lines;
-    return LITRYN_OK;
+    return a->user == b->user && a->allocate == b->allocate && a->deallocate == b->deallocate;
 }
 
 static size_t smallest(size_t a, size_t b)
@@ -2851,11 +2799,6 @@ static void scratch_clear(run_scratch *s)
 {
     s->cluster_count = s->draw_count = s->style_count = s->line_count = 0;
     s->color_count = s->stroke_count = 0;
-}
-
-static bool same_allocator(const litryn_allocator *a, const litryn_allocator *b)
-{
-    return a->user == b->user && a->allocate == b->allocate && a->deallocate == b->deallocate;
 }
 
 /* Line k of glyph run `run`, geometry's line li, appended to s as display records standing where
@@ -4466,7 +4409,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     }
     if (s == LITRYN_OK && q->signer)
     {
-        s = adopt(r, q->signer, l.storage_bytes);
+        s = litryn_signatures_adopt(r->allocator, r->records, &r->view, q->signer, l.storage_bytes);
     }
     if (s == LITRYN_OK)
     {

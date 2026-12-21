@@ -550,11 +550,18 @@ static void observe(builder *b, unsigned stage, size_t paragraph)
 /* Constraint resolution owns only proposed start floors and value-plan rollback.
  * It never moves composed glyphs to a different measure. Only a fully checked final plan
  * reaches ordinary replay. */
+/* Keep groups and trial selections are always in the active, writable
+ * range. Only the test against the preceding region can cross its start. */
+static const litryn_paragraph_optimizer_line *active_line(const builder *b, size_t i)
+{
+    const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
+    return &lines[litryn_optimizer_active_index(b->result, i)];
+}
+
 /* Whether a paragraph's drop cap stands whole in its first region (LANGUAGE §4): its lines
  * there are all it has or as many as the cap's, and a shorter paragraph's missing lines fit
  * below its last one. Its first region holds lines [at, next) of [at, end). */
-static bool cap_fits(builder *b, size_t pi, const litryn_paragraph_optimizer_line *ls, size_t at,
-                     size_t next, size_t end)
+static bool cap_fits(builder *b, size_t pi, size_t at, size_t next, size_t end)
 {
     const litryn_paragraph_flow *f = b->request->flow;
     const litryn_paragraph_flow_cap cap = litryn_paragraph_flow_cap_at(f, pi);
@@ -565,7 +572,7 @@ static bool cap_fits(builder *b, size_t pi, const litryn_paragraph_optimizer_lin
         {
             return false;
         }
-        const litryn_paragraph_optimizer_line *last = &ls[end - 1];
+        const litryn_paragraph_optimizer_line *last = active_line(b, end - 1);
         const litryn_layout_unit bottom =
             last->flow.block_start + last->flow.above + last->flow.below;
         const litryn_layout_unit missing = (litryn_layout_unit)(lines - (end - at));
@@ -581,12 +588,11 @@ static bool cap_fits(builder *b, size_t pi, const litryn_paragraph_optimizer_lin
  * holds as many lines as the rule asks; a region holding fewer (a path's one, a short frame or
  * column) cannot keep it, and the rule does not apply there, nor to the widow after it, so a keep
  * never empties such a region or sets text overset. */
-static litryn_paragraph_keep_reason run_short(const builder *b, size_t pi,
-                                              const litryn_paragraph_optimizer_line *ls, size_t at,
-                                              size_t next, size_t first, size_t end)
+static litryn_paragraph_keep_reason run_short(const builder *b, size_t pi, size_t at, size_t next,
+                                              size_t first, size_t end)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const size_t region = ls[at].flow.region;
+    const size_t region = active_line(b, at)->flow.region;
     const size_t count = next - at;
     litryn_paragraph_keep_reason reason = LITRYN_PARAGRAPH_KEEP_NONE;
     size_t asked = 0;
@@ -601,7 +607,8 @@ static litryn_paragraph_keep_reason run_short(const builder *b, size_t pi,
         asked = litryn_paragraph_flow_keep(f, pi).minimum_after;
     }
     if (reason == LITRYN_PARAGRAPH_KEEP_NONE ||
-        !litryn_optimizer_region_holds(b, region, asked, ls[at].flow.above + ls[at].flow.below))
+        !litryn_optimizer_region_holds(
+            b, region, asked, active_line(b, at)->flow.above + active_line(b, at)->flow.below))
     {
         return LITRYN_PARAGRAPH_KEEP_NONE;
     }
@@ -610,14 +617,16 @@ static litryn_paragraph_keep_reason run_short(const builder *b, size_t pi,
         /* A widow after a run whose region cannot keep that run's own rule: the region's size
          * made the split, which no keep moves. */
         size_t from = at - 1;
-        while (from > first && ls[from - 1].flow.region == ls[at - 1].flow.region)
+        while (from > first &&
+               active_line(b, from - 1)->flow.region == active_line(b, at - 1)->flow.region)
         {
             --from;
         }
         const size_t before = from == first ? litryn_paragraph_flow_keep(f, pi).minimum_before
                                             : litryn_paragraph_flow_keep(f, pi).minimum_after;
-        if (!litryn_optimizer_region_holds(b, ls[from].flow.region, before,
-                                           ls[from].flow.above + ls[from].flow.below))
+        if (!litryn_optimizer_region_holds(b, active_line(b, from)->flow.region, before,
+                                           active_line(b, from)->flow.above +
+                                               active_line(b, from)->flow.below))
         {
             return LITRYN_PARAGRAPH_KEEP_NONE;
         }
@@ -629,8 +638,7 @@ static litryn_paragraph_keep_reason run_short(const builder *b, size_t pi,
  * widow's run [at, next) lacks, when what it keeps still meets its own rule and the paragraph's
  * cut moves earlier than any it has. */
 static litryn_optimizer_cut widow_cut(const builder *b, size_t pi,
-                                      const litryn_paragraph_optimizer_paragraph *p,
-                                      const litryn_paragraph_optimizer_line *ls, size_t at,
+                                      const litryn_paragraph_optimizer_paragraph *p, size_t at,
                                       size_t next)
 {
     const litryn_paragraph_flow *f = b->request->flow;
@@ -641,7 +649,8 @@ static litryn_optimizer_cut widow_cut(const builder *b, size_t pi,
     }
     const size_t missing = litryn_paragraph_flow_keep(f, pi).minimum_after - (next - at);
     size_t from = at - 1;
-    while (from > p->first_line && ls[from - 1].flow.region == ls[at - 1].flow.region)
+    while (from > p->first_line &&
+           active_line(b, from - 1)->flow.region == active_line(b, at - 1)->flow.region)
     {
         --from;
     }
@@ -654,7 +663,7 @@ static litryn_optimizer_cut widow_cut(const builder *b, size_t pi,
     {
         return none;
     }
-    return (litryn_optimizer_cut){.line = line, .region = ls[at].flow.region};
+    return (litryn_optimizer_cut){.line = line, .region = active_line(b, at)->flow.region};
 }
 
 litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t first, size_t last,
@@ -663,7 +672,6 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
 {
     const litryn_paragraph_flow *f = b->request->flow;
     litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
-    const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
     size_t preceding = SIZE_MAX;
     size_t kept = 0; /* The lines of this paragraph the preceding one keeps with it. */
     cut->line = SIZE_MAX;
@@ -676,8 +684,9 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
         if (ps[pi].line_count)
         {
             const size_t at = ps[pi].first_line;
-            const size_t region = ls[at].flow.region;
-            top = !at || ls[at - 1].flow.region != region;
+            const size_t region = active_line(b, at)->flow.region;
+            top =
+                !at || litryn_paragraph_optimizer_line_at(b->result, at - 1).flow.region != region;
             if (top && region < f->region_count &&
                 (region + 1 >= f->region_count ||
                  f->regions[region + 1].extent <= f->regions[region].extent))
@@ -696,7 +705,7 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
         litryn_paragraph_optimizer_paragraph *p = &ps[pi];
         const bool cell = litryn_paragraph_flow_cell(f, pi) != 0;
         if (cell && b->table_overflow && p->line_count &&
-            ls[p->first_line].flow.region < f->region_count)
+            active_line(b, p->first_line)->flow.region < f->region_count)
         {
             /* A table's row reaches past its region's end (LANGUAGE §8). */
             *cause = pi;
@@ -714,7 +723,7 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
              preceding != SIZE_MAX && preceding < f->region_count && k < kept && k < p->line_count;
              ++k)
         {
-            if (preceding != ls[at + k].flow.region)
+            if (preceding != active_line(b, at + k)->flow.region)
             {
                 *cause = pi;
                 return LITRYN_PARAGRAPH_KEEP_WITH_NEXT;
@@ -723,11 +732,12 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
         while (at < end)
         {
             size_t next = at + 1;
-            while (next < end && ls[next].flow.region == ls[at].flow.region)
+            while (next < end &&
+                   active_line(b, next)->flow.region == active_line(b, at)->flow.region)
             {
                 ++next;
             }
-            if (ls[at].flow.region < f->region_count)
+            if (active_line(b, at)->flow.region < f->region_count)
             {
                 *cause = pi;
                 if (next < end && cell)
@@ -735,10 +745,10 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
                     return LITRYN_PARAGRAPH_KEEP_WITH_NEXT; /* A table's cell never splits. */
                 }
                 const litryn_paragraph_keep_reason short_run =
-                    run_short(b, pi, ls, at, next, p->first_line, end);
+                    run_short(b, pi, at, next, p->first_line, end);
                 if (short_run == LITRYN_PARAGRAPH_KEEP_ORPHANS)
                 {
-                    if (ls[at].flow.region != top_region)
+                    if (active_line(b, at)->flow.region != top_region)
                     {
                         return LITRYN_PARAGRAPH_KEEP_ORPHANS;
                     }
@@ -749,7 +759,7 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
                     return LITRYN_PARAGRAPH_KEEP_TOGETHER;
                 }
                 if (at == p->first_line && litryn_paragraph_flow_cap_at(f, pi).lines &&
-                    !cap_fits(b, pi, ls, at, next, end))
+                    !cap_fits(b, pi, at, next, end))
                 {
                     return LITRYN_PARAGRAPH_KEEP_ORPHANS; /* Its drop cap's lines are split. */
                 }
@@ -757,8 +767,9 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
                 {
                     /* The run before it ends early, or the group moves on; at its region's top,
                      * with no lines to give, the widow stands. */
-                    *cut = widow_cut(b, pi, p, ls, at, next);
-                    if (cut->line != SIZE_MAX || ls[p->first_line].flow.region != top_region)
+                    *cut = widow_cut(b, pi, p, at, next);
+                    if (cut->line != SIZE_MAX ||
+                        active_line(b, p->first_line)->flow.region != top_region)
                     {
                         return LITRYN_PARAGRAPH_KEEP_WIDOWS;
                     }
@@ -778,7 +789,7 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
             }
             at = next;
         }
-        preceding = ls[end - 1].flow.region;
+        preceding = active_line(b, end - 1)->flow.region;
         kept = litryn_paragraph_flow_keep(f, pi).with_next;
     }
     return LITRYN_PARAGRAPH_KEEP_NONE;
@@ -870,7 +881,7 @@ static litryn_result passes(builder *b, litryn_optimizer_segment_fn segment, siz
 static litryn_result uniform_breaks(builder *b, litryn_optimizer_segment_fn segment, size_t start,
                                     litryn_paragraph_optimizer_paragraph *p)
 {
-    const size_t lines = b->result->lines.length;
+    const size_t lines = b->result->line_count;
     const size_t selected = litryn_optimizer_fast_selected(b);
     litryn_vector_clear(&b->forced);
     litryn_vector_clear(&b->forced_plan);
@@ -896,11 +907,10 @@ static litryn_result uniform_breaks(builder *b, litryn_optimizer_segment_fn segm
     b->forced_capture = false;
     if (status == LITRYN_OK && b->report.outcome == LITRYN_PARAGRAPH_OPTIMIZER_READY)
     {
-        const litryn_paragraph_optimizer_line *set = b->result->lines.data;
-        status = litryn_vector_reserve(&b->forced_plan, b->result->lines.length - lines);
-        for (size_t i = lines; status == LITRYN_OK && i < b->result->lines.length; ++i)
+        status = litryn_vector_reserve(&b->forced_plan, b->result->line_count - lines);
+        for (size_t i = lines; status == LITRYN_OK && i < b->result->line_count; ++i)
         {
-            status = litryn_vector_append(&b->forced_plan, &set[i].selected, 1);
+            status = litryn_vector_append(&b->forced_plan, &active_line(b, i)->selected, 1);
         }
     }
     litryn_optimizer_clear_states(b);
@@ -916,13 +926,12 @@ static litryn_result uniform_breaks(builder *b, litryn_optimizer_segment_fn segm
 static size_t across_violation(const builder *b, size_t first)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    for (size_t i = first; i + 1 < b->result->lines.length; ++i)
+    for (size_t i = first; i + 1 < b->result->line_count; ++i)
     {
-        const size_t from = ls[i].flow.region;
-        const size_t to = ls[i + 1].flow.region;
-        if (ls[i].selected.source != LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION || to <= from ||
-            to >= f->region_count)
+        const size_t from = active_line(b, i)->flow.region;
+        const size_t to = active_line(b, i + 1)->flow.region;
+        if (active_line(b, i)->selected.source != LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION ||
+            to <= from || to >= f->region_count)
         {
             continue;
         }
@@ -933,7 +942,7 @@ static size_t across_violation(const builder *b, size_t first)
         }
         if (turn)
         {
-            return ls[i].selected.consumed_boundary;
+            return active_line(b, i)->selected.consumed_boundary;
         }
     }
     return SIZE_MAX;
@@ -944,19 +953,20 @@ static size_t across_violation(const builder *b, size_t first)
 static bool split_short(const builder *b, size_t pi, size_t first)
 {
     const litryn_paragraph_flow *f = b->request->flow;
-    const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
-    const size_t end = b->result->lines.length;
+    const size_t end = b->result->line_count;
     if (!f->keep_count)
     {
         return false;
     }
     for (size_t at = first, next; at < end; at = next)
     {
-        for (next = at + 1; next < end && ls[next].flow.region == ls[at].flow.region; ++next)
+        for (next = at + 1;
+             next < end && active_line(b, next)->flow.region == active_line(b, at)->flow.region;
+             ++next)
         {
         }
-        if (ls[at].flow.region < f->region_count &&
-            run_short(b, pi, ls, at, next, first, end) != LITRYN_PARAGRAPH_KEEP_NONE)
+        if (active_line(b, at)->flow.region < f->region_count &&
+            run_short(b, pi, at, next, first, end) != LITRYN_PARAGRAPH_KEEP_NONE)
         {
             return true;
         }
@@ -1208,7 +1218,7 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
         }
         if (st->pi == st->group)
         {
-            st->group_line = b->result->lines.length;
+            st->group_line = b->result->line_count;
             st->group_automatic = st->automatic;
             st->group_selected = litryn_optimizer_fast_selected(b);
             st->group_cursor = b->cursor;
@@ -1218,7 +1228,7 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             litryn_optimizer_line_oriented(b, st->pi) ? litryn_optimizer_line_segment : segment;
         litryn_paragraph_optimizer_paragraph p = {
             .input_paragraph = st->pi,
-            .first_line = b->result->lines.length,
+            .first_line = b->result->line_count,
             .start_region_floor = flow ? litryn_paragraph_flow_start_region(flow, st->pi) : 0,
             .floor_reason =
                 b->floor_reasons ? b->floor_reasons[st->pi] : LITRYN_PARAGRAPH_KEEP_NONE,
@@ -1429,7 +1439,7 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const size_t paragraph_line = b->result->lines.length;
+            const size_t paragraph_line = b->result->line_count;
             /* A plan found elsewhere is placed without its search where only placement decides
              * where its lines stand. */
             bool restacked = false;
@@ -1459,14 +1469,14 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             if (flow_compose != compose)
             {
                 const litryn_line_plan_line *expected = b->forced_plan.data;
-                const litryn_paragraph_optimizer_line *actual = b->result->lines.data;
-                if (b->result->lines.length - paragraph_line != b->forced_plan.length)
+                if (b->result->line_count - paragraph_line != b->forced_plan.length)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 for (size_t i = 0; i < b->forced_plan.length; ++i)
                 {
-                    if (!same_plan_line(&expected[i], &actual[paragraph_line + i].selected))
+                    if (!same_plan_line(&expected[i],
+                                        &active_line(b, paragraph_line + i)->selected))
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
@@ -1475,11 +1485,10 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             if (across && !reverted)
             {
                 const size_t bar = across_violation(b, paragraph_line);
-                const litryn_paragraph_optimizer_line *set = b->result->lines.data;
                 size_t beyond = 0;
-                for (size_t i = paragraph_line; i < b->result->lines.length; ++i)
+                for (size_t i = paragraph_line; i < b->result->line_count; ++i)
                 {
-                    beyond += set[i].tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
+                    beyond += active_line(b, i)->tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
                 }
                 const bool short_split = split_short(b, st->pi, paragraph_line);
                 if (!b->across_count)
@@ -1543,9 +1552,9 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
              * could start, past its before-space. */
             b->cursor = start_cursor;
             TRY(litryn_optimizer_place_lanes(b, b->split_lanes, p.first_line,
-                                             b->result->lines.length));
+                                             b->result->line_count));
         }
-        const size_t composed_lines = b->result->lines.length - p.first_line;
+        const size_t composed_lines = b->result->line_count - p.first_line;
         if (b->cap_lines > composed_lines)
         {
             /* A paragraph shorter than its drop cap ends where the cap's last line would, or at its
@@ -1562,11 +1571,10 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             TRY(litryn_optimizer_flow_spacing(
                 b, litryn_paragraph_flow_spacing(b->request->flow, st->pi).after));
         }
-        p.line_count = b->result->lines.length - p.first_line;
-        const litryn_paragraph_optimizer_line *set = b->result->lines.data;
-        for (size_t i = p.first_line; i < b->result->lines.length; ++i)
+        p.line_count = b->result->line_count - p.first_line;
+        for (size_t i = p.first_line; i < b->result->line_count; ++i)
         {
-            p.beyond_tolerance += set[i].tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
+            p.beyond_tolerance += active_line(b, i)->tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE;
         }
         p.demerits = summary.score;
         p.demerit_parts = summary.parts;
@@ -1652,8 +1660,7 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
             }
             if (broken != LITRYN_PARAGRAPH_KEEP_NONE)
             {
-                const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
-                const size_t region = lines[st->group_line].flow.region;
+                const size_t region = active_line(b, st->group_line)->flow.region;
                 if (region >= flow->region_count)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2539,7 +2546,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_plan_ranges_init(&b.result->scores, allocator);
+        status = litryn_plan_ranges_init(&b.result->selections, allocator);
     }
     if (status == LITRYN_OK && request->tracking_policy)
     {
@@ -2728,7 +2735,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     else
     {
-        b.report.held_score_lines = b.result->scores.held;
+        b.report.held_selection_lines = b.result->selections.held;
         b.report.result = b.result;
     }
     if (status == LITRYN_OK)
@@ -2753,7 +2760,7 @@ void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *r)
         return;
     }
     litryn_tracking_destroy(r->tracking);
-    litryn_plan_ranges_destroy(&r->scores);
+    litryn_plan_ranges_destroy(&r->selections);
     litryn_vector_destroy(&r->tracking_lines);
     litryn_font_expansion_destroy(r->expansion);
     litryn_vector_destroy(&r->expansion_lines);
@@ -2764,6 +2771,7 @@ void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *r)
     litryn_vector_destroy(&r->regions);
     litryn_vector_destroy(&r->bands);
     litryn_vector_destroy(&r->areas);
+    litryn_vector_destroy(&r->note_positions);
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_paragraph_optimizer_result));
 }
 
@@ -2780,16 +2788,15 @@ litryn_result litryn_paragraph_optimizer_get(const litryn_paragraph_optimizer_re
         .paragraphs = r->paragraphs.data,
         .paragraph_count = r->paragraphs.length,
         .totals = &r->totals,
-        .lines = r->lines.data,
-        .line_count = r->lines.length,
+        .line_count = r->line_count,
         .composition = r->composition,
         .justification = r->justification,
         .expansion = r->expansion,
         .result = r,
-        .expansion_line_count = r->expansion_lines.element_size ? r->lines.length : 0,
+        .expansion_line_count = r->expansion_lines.element_size ? r->line_count : 0,
         .tracking = r->tracking,
 
-        .tracking_line_count = r->tracking_lines.element_size ? r->lines.length : 0,
+        .tracking_line_count = r->tracking_lines.element_size ? r->line_count : 0,
         .balance = r->balance,
         .regions = r->regions.data,
         .bands = r->bands.data,

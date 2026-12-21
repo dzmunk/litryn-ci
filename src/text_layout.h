@@ -435,7 +435,7 @@ typedef struct litryn_text_layout_report
     size_t certified_spacing_lines; /* Kept without reading the first composed run. */
     size_t kept_spacing_lines;      /* Justified lines kept from the last search's segments. */
     size_t shared_expansion_ranges, shared_expansion_lines;
-    size_t held_score_lines;
+    size_t held_selection_lines;
     size_t expansion_selected_lines;
     size_t kept_expansion_lines; /* Expanded lines kept from the last search's segments. */
     size_t copied_paragraphs;    /* Final compositions copied from the story's retained one. */

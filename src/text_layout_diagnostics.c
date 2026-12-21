@@ -195,11 +195,12 @@ litryn_result litryn_layout_paragraph_diagnostics(const litryn_text_layout_reque
              r->tolerance_origin_count < LITRYN_COMPOSITION_DIAGNOSTIC_LINES;
              ++k)
         {
-            if (view->lines[k].tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE)
+            const litryn_paragraph_optimizer_line chosen =
+                litryn_paragraph_optimizer_line_at(view->result, k);
+            if (chosen.tolerance == LITRYN_PARAGRAPH_BEYOND_TOLERANCE)
             {
-                r->tolerance_origins[r->tolerance_origin_count++] =
-                    litryn_layout_text_origin(items, view->lines[k].selected.logical_start,
-                                              view->lines[k].selected.visible_end);
+                r->tolerance_origins[r->tolerance_origin_count++] = litryn_layout_text_origin(
+                    items, chosen.selected.logical_start, chosen.selected.visible_end);
                 break;
             }
         }
