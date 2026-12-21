@@ -8,7 +8,7 @@ assert(!q.begin('1', '2'));
 assert.equal(q.nextAction(), -1);
 assert(q.appendAction(2));
 assert.equal(q.nextAction(), 2);
-assert.deepEqual(q.takeCommand(), { text: '', bytes: 0, action: 2 });
+assert.deepEqual(q.takeCommand(), { text: '', action: 2 });
 assert(q.append('a'));
 assert.equal(q.nextAction(), 0);
 q.take();

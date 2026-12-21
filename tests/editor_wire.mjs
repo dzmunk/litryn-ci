@@ -2730,7 +2730,7 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     );
 }
 // Words 220..239 are the 20 field suppliers (0 engine to 5 enclosing); 240..242, 200..202, 209..214
-// and 122..125 are reserved zero; word 121 is a refused reveal's pending page, one-based.
+// and 123..125 are reserved zero; word 121 is a refused reveal's pending page, one-based.
 // Words 191..198 are the origins of fields 16 to 19 (the scoring's penalties, the direction and
 // the composer), after the first sixteen's at 80..111; word 199 is the composer, 1 line.
 // Word 203 is a closed tree refusal; word 204 names a refused Open's file, one-based.
@@ -2788,8 +2788,8 @@ for (const [at, v] of [
     // Field 206 is a refused change's problem: a code outside 3001-3999 is
     // refused.
     [206, 1],
-    // Words 122-125 are reserved zero.
-    [122, 1],
+    // Words 123-125 are reserved zero.
+    [123, 1],
     [125, 1],
 ]) {
     const bad = Buffer.from(scoped);
@@ -2797,6 +2797,31 @@ for (const [at, v] of [
     assert.throws(
         () => decodeResponse(bad, { protocol: 35, op: 57 }),
         /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage/,
+    );
+}
+{
+    // Word 122 counts additional keys taken in a committed visual edit.
+    const visual = fixture();
+    visual.writeBigUInt64BE(1n, 122 * 8);
+    assert.throws(
+        () => decodeResponse(visual, { protocol: 35, op: 2 }),
+        /Invalid repeated for its operation/,
+    );
+    visual.writeBigUInt64BE(3n, 8);
+    for (const keys of [1, 15]) {
+        visual.writeBigUInt64BE(BigInt(keys), 122 * 8);
+        assert.equal(decodeResponse(visual, { protocol: 35, op: 3 }).repeated, keys);
+    }
+    visual.writeBigUInt64BE(16n, 122 * 8);
+    assert.throws(
+        () => decodeResponse(visual, { protocol: 35, op: 3 }),
+        /Invalid visual repeat count/,
+    );
+    visual.writeBigUInt64BE(1n, 122 * 8);
+    visual.writeBigUInt64BE(0n, 6 * 8);
+    assert.throws(
+        () => decodeResponse(visual, { protocol: 35, op: 3 }),
+        /Invalid visual repeat count/,
     );
 }
 {
