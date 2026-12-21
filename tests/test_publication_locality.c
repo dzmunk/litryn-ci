@@ -9281,10 +9281,10 @@ static bool repeated_paragraphs_find_their_plan(void)
     return true;
 }
 
-/* A paragraph split moves every later one, and the ones a page boundary now falls inside, plans
+/* A split and join move later paragraphs, with and without two-line footnotes. Plans
  * found elsewhere, have their kept lines placed without their search (PARAGRAPH_OPTIMIZATION
  * "Plan reuse", `reuse_restacked`): equal to a cold open, the verifying session's too. */
-static bool plans_found_elsewhere_are_placed_without_their_search(void)
+static bool plans_found_elsewhere_are_placed_without_their_search(bool notes)
 {
     size_t n = (size_t)snprintf(source, CAP, "\\paginate(body,margin:0.75in){");
     for (size_t p = 0; p < 120; ++p)
@@ -9292,24 +9292,31 @@ static bool plans_found_elsewhere_are_placed_without_their_search(void)
         n += (size_t)snprintf(source + n, CAP - n,
                               "Paragraph %zu of the body has enough words to wrap across several "
                               "lines of its generated page, and then it goes on with more words, "
-                              "so that it takes four or five lines of its page.\n\n",
-                              p);
+                              "so that it takes four or five lines of its page.%s\n\n",
+                              p,
+                              notes && p % 3 == 0
+                                  ? "\\footnote{First line.\\newline A second line at the foot.}"
+                                  : "");
     }
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
     session t[2];
     CHECK(open_stopping(t, source, n, 0));
-    litryn_vector whole[2] = {0};
-    CHECK(stopping_edit(t, 0, "Paragraph 3 of the body has enough words",
-                        "Paragraph 3 of the body has\n\nenough words", whole));
+    const char *joined = "Paragraph 3 of the body has enough words";
+    const char *split = "Paragraph 3 of the body has\n\nenough words";
     size_t reuse[6] = {0};
-    for (size_t i = 0; i < 2; ++i)
+    for (size_t step = 0; step < 2; ++step)
     {
-        CHECK(reuse_tuple(t[i].s, "planReuse", reuse, 6) == 6 && reuse[5] > 0);
-        CHECK(equals_cold(t[i].s, &t[i].report));
+        litryn_vector whole[2] = {0};
+        CHECK(stopping_edit(t, 0, step ? split : joined, step ? joined : split, whole));
+        for (size_t i = 0; i < 2; ++i)
+        {
+            CHECK(reuse_tuple(t[i].s, "planReuse", reuse, 6) == 6 && reuse[5] > 0);
+            CHECK(equals_cold(t[i].s, &t[i].report));
+        }
+        CHECK(whole[0].length == whole[1].length);
+        litryn_vector_destroy(&whole[0]);
+        litryn_vector_destroy(&whole[1]);
     }
-    CHECK(whole[0].length == whole[1].length);
-    litryn_vector_destroy(&whole[0]);
-    litryn_vector_destroy(&whole[1]);
     session_close(&t[0]);
     session_close(&t[1]);
     printf("PASS %zu plans found elsewhere placed without their search equal a cold open\n",
@@ -9772,7 +9779,8 @@ int main(int argc, char **argv)
                     a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&
                     repeated_paragraphs_find_their_plan() &&
-                    plans_found_elsewhere_are_placed_without_their_search() &&
+                    plans_found_elsewhere_are_placed_without_their_search(false) &&
+                    plans_found_elsewhere_are_placed_without_their_search(true) &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && graph_text_chunks_follow_edits() &&
                     twins_keep_their_runs() && long_paragraph_takes_its_runs() &&

@@ -5,6 +5,7 @@
 #include "test.h"
 #include "text_itemize.h"
 #include "typesetting.h"
+#include "typesetting_pairs.h"
 #include "utf8.h"
 #ifdef LITRYN_TEST_LUAJIT
 #include "document_examples.h"
@@ -1175,6 +1176,162 @@ static bool shape_retained(setup *s, backend *b, litryn_allocator a,
     return true;
 }
 
+/* Binary words name two repeated paragraphs. The full edit table gives the
+ * longest possible ordered match, independently of the bounded search. */
+typedef struct pair_case
+{
+    unsigned before, after;
+    size_t old_min, now_min, kept, compared, order;
+    bool collide;
+} pair_case;
+
+static litryn_result pair_compare(void *user, size_t old, size_t now,
+                                  litryn_typesetting_comparison *out)
+{
+    pair_case *p = user;
+    ++p->compared;
+    const unsigned a = (p->before >> old) & 1u;
+    const unsigned b = (p->after >> now) & 1u;
+    out->before = p->collide ? 0 : a;
+    out->after = p->collide ? 0 : b;
+    out->proof = (unsigned char)(a == b ? 1u + a : 0u);
+    return LITRYN_OK;
+}
+
+static litryn_result pair_keep(void *user, size_t old, size_t now, unsigned char proof)
+{
+    pair_case *p = user;
+    if (old < p->old_min || now < p->now_min || proof != 1u + ((p->before >> old) & 1u) ||
+        proof != 1u + ((p->after >> now) & 1u))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    p->order = p->order * 64 + 8 * old + now;
+    p->old_min = old + 1;
+    p->now_min = now + 1;
+    ++p->kept;
+    return LITRYN_OK;
+}
+
+static bool pair_words(size_t n, size_t m, unsigned before, unsigned after)
+{
+    if ((before & 1u) == (after & 1u) || (before >> (n - 1)) == (after >> (m - 1)))
+    {
+        return true; /* The caller peels common ends first. */
+    }
+    size_t longest[7][7] = {0};
+    for (size_t i = 0; i < n; ++i)
+    {
+        for (size_t j = 0; j < m; ++j)
+        {
+            const size_t a = longest[i + 1][j];
+            const size_t b = longest[i][j + 1];
+            longest[i + 1][j + 1] =
+                ((before >> i) & 1u) == ((after >> j) & 1u) ? longest[i][j] + 1 : (a > b ? a : b);
+        }
+    }
+    pair_case c = {.before = before, .after = after};
+    const litryn_typesetting_pairs p = {
+        .user = &c, .before = n, .after = m, .compare = pair_compare, .keep = pair_keep};
+    CHECK(litryn_typesetting_pair_runs(&p, litryn_allocator_system()) == LITRYN_OK);
+    CHECK(c.old_min <= n && c.now_min <= m && c.kept <= longest[n][m] && c.compared <= 5 * (n + m));
+    /* Colliding keys may cause more comparisons. Every selected pair must still be exact. */
+    const size_t order = c.order;
+    const size_t count = c.kept;
+    c = (pair_case){.before = before, .after = after, .collide = true};
+    CHECK(litryn_typesetting_pair_runs(&p, litryn_allocator_system()) == LITRYN_OK);
+    CHECK(c.order == order && c.kept == count && c.compared <= 5 * (n + m));
+    /* Short scripts fit in the linear budget. Even a dense edit keeps at least
+     * the best alignment switching once from the first end to the last. */
+    CHECK(n + m - 2 * longest[n][m] > 2 || c.kept == longest[n][m]);
+    const size_t shorter = n < m ? n : m;
+    for (size_t split = 0; split <= shorter; ++split)
+    {
+        size_t kept = 0;
+        for (size_t k = 0; k < shorter; ++k)
+        {
+            const size_t i = k < split ? k : n - shorter + k;
+            const size_t j = k < split ? k : m - shorter + k;
+            kept += ((before >> i) & 1u) == ((after >> j) & 1u);
+        }
+        CHECK(c.kept >= kept);
+    }
+    return true;
+}
+
+static bool paragraph_pairs(void)
+{
+    for (size_t n = 1; n <= 6; ++n)
+    {
+        for (size_t m = 1; m <= 6; ++m)
+        {
+            for (unsigned x = 0; x < (1u << n); ++x)
+            {
+                for (unsigned y = 0; y < (1u << m); ++y)
+                {
+                    CHECK(pair_words(n, m, x, y));
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static bool failed_patch(const char *base, const char *text, size_t kept_count)
+{
+    /* Failure injection on the patch: the error leaves `previous` unchanged and still usable. */
+    setup before;
+    setup after;
+    CHECK(prepare(&before, base, 0) && prepare(&after, text, 0));
+    backend b = {0};
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_typesetting_report kept;
+    litryn_typesetting_report reference;
+    CHECK(shape_retained(&before, &b, a, NULL, &kept));
+    CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &reference));
+    const size_t start = state.attempts;
+    litryn_typesetting_report patched;
+    CHECK(shape_retained(&after, &b, a, kept.result, &patched));
+    CHECK(state.attempts > start && patched.work.kept_paragraphs == kept_count);
+    /* Back to the base text for the next round. */
+    CHECK(shape_retained(&before, &b, a, patched.result, &kept));
+    CHECK(litryn_typesetting_equal(kept.result, reference.result));
+    const size_t live = state.live_count;
+    /* Each allocation in turn, until none is left to fail. */
+    size_t fail = 1;
+    for (;; ++fail)
+    {
+        state.fail_on_attempt = state.attempts + fail;
+        litryn_typesetting_request q = shaping(after.input.result, &b);
+        q.retain = true;
+        q.previous = kept.result;
+        litryn_typesetting_report r;
+        const litryn_result status = litryn_typesetting_shape(a, &q, &r);
+        state.fail_on_attempt = 0;
+        if (status == LITRYN_OK)
+        {
+            CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.work.kept_paragraphs == kept_count);
+            patched = r;
+            break;
+        }
+        CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_typesetting_equal(kept.result, reference.result) && state.live_count == live &&
+              !state.metadata_error);
+    }
+    CHECK(fail > 1);
+    litryn_typesetting_report cold;
+    CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
+    CHECK(litryn_typesetting_equal(patched.result, cold.result));
+    litryn_typesetting_destroy(patched.result);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    litryn_typesetting_destroy(cold.result);
+    litryn_typesetting_destroy(reference.result);
+    cleanup(&before);
+    cleanup(&after);
+    return true;
+}
+
 /* A retained result patched for new text equals the new text's cold shaping, record for record,
  * whichever paragraphs changed: every paragraph whose signature is the one it had is kept, those
  * apart as well, its report stating the runs between them made again; an allocation failure
@@ -1183,6 +1340,10 @@ static bool retained_patch(void)
 {
     static const char base[] = "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\n"
                                "five epsilon\n\nsix zeta";
+
+    static const char insertions[] =
+        "one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nextra\n\n"
+        "five epsilon\n\nsix zeta";
 
     static const struct
     {
@@ -1220,6 +1381,13 @@ static bool retained_patch(void)
          "epsilonX\n\nsix zeta",
          5, 2},
         {"one alphaX\n\ntwo b\\format{e}ta\n\nfour אב delta\n\nfive epsilon\n\nsix zetaX", 3, 3},
+        /* Insert before the second paragraph and remove the fifth. The count is unchanged,
+         * but three retained paragraphs between the edits move by one in both directions. */
+        {"one alpha\n\nnew\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour אב delta\n\nsix zeta", 5,
+         2},
+        {insertions, 6, 2},
+        /* A larger gap on each side of the same retained run. */
+        {"one alpha\n\nnew\n\nmore\n\nthree gamma\n\nfour אב delta\n\nsix zeta", 4, 2},
     };
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
@@ -1252,57 +1420,8 @@ static bool retained_patch(void)
         cleanup(&before);
         cleanup(&after);
     }
-    /* Failure injection on the patch: the error leaves `previous` unchanged and still usable. */
-    setup before;
-    setup after;
-    CHECK(prepare(&before, base, 0) && prepare(&after, edits[1].text, 0));
-    backend b = {0};
-    test_allocator_state state = {0};
-    const litryn_allocator a = test_allocator_make(&state);
-    litryn_typesetting_report kept;
-    litryn_typesetting_report reference;
-    CHECK(shape_retained(&before, &b, a, NULL, &kept));
-    CHECK(shape_retained(&before, &b, litryn_allocator_system(), NULL, &reference));
-    const size_t start = state.attempts;
-    litryn_typesetting_report patched;
-    CHECK(shape_retained(&after, &b, a, kept.result, &patched));
-    CHECK(state.attempts > start && patched.work.kept_paragraphs == 5);
-    /* Back to the base text for the next round. */
-    CHECK(shape_retained(&before, &b, a, patched.result, &kept));
-    CHECK(litryn_typesetting_equal(kept.result, reference.result));
-    /* What it holds: its records are pieces of both shapings' chunks. */
-    const size_t live = state.live_count;
-    /* Each allocation in turn, until none is left to fail. */
-    size_t fail = 1;
-    for (;; ++fail)
-    {
-        state.fail_on_attempt = state.attempts + fail;
-        litryn_typesetting_request q = shaping(after.input.result, &b);
-        q.retain = true;
-        q.previous = kept.result;
-        litryn_typesetting_report r;
-        const litryn_result status = litryn_typesetting_shape(a, &q, &r);
-        state.fail_on_attempt = 0;
-        if (status == LITRYN_OK)
-        {
-            CHECK(r.outcome == LITRYN_TYPESETTING_SHAPED && r.work.kept_paragraphs == 5);
-            patched = r;
-            break;
-        }
-        CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
-        CHECK(litryn_typesetting_equal(kept.result, reference.result) && state.live_count == live &&
-              !state.metadata_error);
-    }
-    CHECK(fail > 1);
-    litryn_typesetting_report cold;
-    CHECK(execute(&after, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
-    CHECK(litryn_typesetting_equal(patched.result, cold.result));
-    litryn_typesetting_destroy(patched.result);
-    CHECK(state.live_count == 0 && !state.metadata_error);
-    litryn_typesetting_destroy(cold.result);
-    litryn_typesetting_destroy(reference.result);
-    cleanup(&before);
-    cleanup(&after);
+    CHECK(failed_patch(base, edits[1].text, 5));
+    CHECK(failed_patch(base, insertions, 6));
     puts("PASS: a retained shaping result patched for changed, inserted and removed paragraphs "
          "equals cold shaping; a failed patch leaves it unchanged");
     return true;
@@ -1711,8 +1830,8 @@ int main(void)
 #endif
     if (!realized_content() || !basics() || !unicode_generation() || !bidi_scripts() ||
         !compatibility() || !refusals() || !failures_lifetime() || !locality() ||
-        !groups_and_growth() || !document_defaults() || !retained_patch() || !retained_pieces() ||
-        !kept_chunks() || !same_store())
+        !groups_and_growth() || !document_defaults() || !paragraph_pairs() || !retained_patch() ||
+        !retained_pieces() || !kept_chunks() || !same_store())
         return 1;
     puts("PASS: generic Unicode/fallback/shaping service");
     return 0;

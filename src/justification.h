@@ -152,15 +152,11 @@ typedef litryn_result (*litryn_optical_fitting_fn)(void *, const litryn_optical_
                                                    litryn_optical_fitting_allowance *);
 
 /* Each paragraph taken from paragraph q of the earlier composition keeps its segment,
- * segments[segment_of[q]], when it has one and the same line and cluster counts. The request's
+ * when its request flags, line count and cluster and fragment presence match. The request's
  * policies must be the earlier build's (the caller's promise, as for the composition copy). */
 typedef struct litryn_justification_reuse
 {
-    const struct litryn_justification_segment *segments;
-    const size_t *segment_of; /* Per earlier paragraph, its segment or SIZE_MAX. */
-    /* Per earlier paragraph, as that build read its request: litryn_justification_flags. */
-    const unsigned char *flags;
-    size_t earlier_paragraphs;
+    const struct litryn_justification_result *previous;
     const litryn_line_compose_take *takes;
     size_t take_count;
 } litryn_justification_reuse;
@@ -188,13 +184,14 @@ typedef struct litryn_justification_request
     /* Optional, by composed line: the part of a justified line's adjustment that glyph scaling
      * takes before word spacing (TEXT_COMPOSITION "Justification ranges"), signed as the
      * adjustment; word spacing takes what remains, within its capacity, and leaves the rest as
-     * the line's residual. Lines past the count, and every line without one, take none. */
-    const litryn_layout_unit *scaled_first;
-    size_t scaled_first_count;
+     * the line's residual. A synchronous read of the selected scores, zero for a line
+     * without a share. A kept line does not need its score read again. */
+    litryn_layout_unit (*scaled_first)(void *, size_t line);
+    void *scaled_user;
     /* Where the composition opens inside a paragraph (a candidate line's), its first line's number
      * there (litryn_optical_fitting_request.line_in_paragraph); zero otherwise. */
     size_t first_line_in_paragraph;
-    /* The result may be kept by a store: its records go to a shared chunk sized exactly. */
+    /* Store new records in a shared chunk. Reusing an earlier result implies this. */
     bool keep;
 } litryn_justification_request;
 
@@ -265,6 +262,10 @@ typedef struct litryn_justification_chunk litryn_justification_chunk;
 typedef struct litryn_justification_segment
 {
     const litryn_justification_chunk *chunk;
+    /* The paragraph in this composition and, for kept records, the alignment and fitting
+     * used for it. Paragraphs without lines have no segment. */
+    size_t paragraph;
+    unsigned char flags;
     const litryn_justification_line *lines;
     const litryn_spacing_opportunity *opportunities;
     const litryn_spacing_adjustment *adjustments;
@@ -319,9 +320,7 @@ typedef struct litryn_justification_view
     /* The records by paragraph, in order: read them through a litryn_justification_reader. */
     const struct litryn_justification_segment *segments;
     size_t segment_count;
-    /* The records as one array each when one build made them all as numbered here (a result
-     * that keeps no segment of another), else NULL: for callers that want arrays, such as
-     * tests of a fresh build. */
+    /* Contiguous arrays for a fresh build without keep or reuse. Otherwise NULL. */
     const litryn_justification_line *lines;
     const litryn_spacing_opportunity *opportunities;
     const litryn_spacing_adjustment *adjustments;
@@ -428,9 +427,10 @@ litryn_result litryn_justification_build(litryn_allocator allocator,
 void litryn_justification_destroy(litryn_justification_result *result);
 litryn_result litryn_justification_get(const litryn_justification_result *result,
                                        litryn_justification_view *out);
-/* What a request asks of paragraph p beyond its policies: 1 start aligned, 2 optically fitted,
- * 4 its last and forced lines justified. */
-unsigned char litryn_justification_flags(const litryn_justification_request *, size_t paragraph);
+/* Find a kept paragraph and its ordinal among the paragraphs with lines. */
+const litryn_justification_segment *
+litryn_justification_paragraph(const litryn_justification_result *, size_t paragraph,
+                               size_t *ordinal);
 /* How many of the result's lines it keeps from an earlier result. */
 size_t litryn_justification_kept_lines(const litryn_justification_result *);
 /* The word spaces its justified lines moved: its segments' adjusted_spaces, summed. */
@@ -440,9 +440,8 @@ bool litryn_justification_keepable(const litryn_justification_result *);
 /* Whether the result's records are allocated by this allocator (and so may outlive what owns
  * another). */
 bool litryn_justification_allocated_by(const litryn_justification_result *, litryn_allocator);
-/* A segment's chunk, one more reference (kept by a store across results), or one fewer. */
-void litryn_justification_chunk_retain(const litryn_justification_chunk *);
-void litryn_justification_chunk_release(const litryn_justification_chunk *);
+/* A store holds the immutable result beside its input. Drop with litryn_justification_destroy. */
+void litryn_justification_retain(litryn_justification_result *);
 /* Whether two results hold equal records, read by number: the check of a kept result. */
 bool litryn_justification_equal(const litryn_justification_result *,
                                 const litryn_justification_result *);

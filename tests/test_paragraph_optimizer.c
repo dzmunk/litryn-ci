@@ -2334,6 +2334,63 @@ static litryn_result refused_region_height(void *user, const litryn_line_compose
     return LITRYN_OK;
 }
 
+/* A change of measure on the second line refuses the entire trial. A retry in
+ * the same reserved space must publish both lines without another allocation. */
+static bool kept_line_trial(void)
+{
+    test_allocator_state memory = {0};
+    const litryn_allocator allocator = test_allocator_make(&memory);
+    const litryn_paragraph_region region = {50, 80};
+    const litryn_paragraph_flow flow = {
+        .regions = &region, .region_count = 1, .vertical = region_height};
+    const litryn_paragraph_optimizer_request request = {.flow = &flow};
+    litryn_paragraph_optimizer_result out = {.allocator = allocator};
+    const litryn_typesetting_paragraph text = {.logical_start = 40};
+    const litryn_linebreak_paragraph breaks = {.first_opportunity = 7, .opportunity_count = 2};
+    litryn_optimizer_builder b = {.request = &request,
+                                  .result = &out,
+                                  .text = {.paragraphs = &text, .paragraph_count = 1},
+                                  .breaks = {.paragraphs = &breaks, .paragraph_count = 1}};
+    CHECK(litryn_vector_init(&out.lines, allocator, sizeof(litryn_paragraph_optimizer_line),
+                             _Alignof(litryn_paragraph_optimizer_line)) == LITRYN_OK);
+    CHECK(litryn_vector_init(&out.plan, allocator, sizeof(litryn_line_plan_line),
+                             _Alignof(litryn_line_plan_line)) == LITRYN_OK);
+    CHECK(litryn_vector_init(&out.fast_lines, allocator, sizeof(bool), _Alignof(bool)) ==
+          LITRYN_OK);
+    CHECK(litryn_vector_init(&out.paragraphs, allocator,
+                             sizeof(litryn_paragraph_optimizer_paragraph),
+                             _Alignof(litryn_paragraph_optimizer_paragraph)) == LITRYN_OK);
+    litryn_optimizer_plan_line lines[2] = {0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        lines[i].value.selected = (litryn_line_plan_line){.logical_start = i,
+                                                          .visible_end = i + 1,
+                                                          .consumed_boundary = i + 1,
+                                                          .measure = i ? 30 : 50,
+                                                          .source_index = i};
+        lines[i].value.flow = (litryn_paragraph_flow_line){.above = 7, .below = 3, .ascent = 7};
+    }
+    litryn_optimizer_cursor cursor = {.used = 10};
+    bool placed = true;
+    CHECK(litryn_optimizer_output_lines(&b, 0, lines, 2, &cursor, &placed) == LITRYN_OK);
+    CHECK(!placed && !out.lines.length && !out.plan.length && !out.fast_lines.length &&
+          cursor.used == 10 && !cursor.region);
+    const size_t attempts = memory.attempts;
+    lines[1].value.selected.measure = 50;
+    CHECK(litryn_optimizer_output_lines(&b, 0, lines, 2, &cursor, &placed) == LITRYN_OK);
+    CHECK(placed && out.lines.length == 2 && out.fast_lines.length == 2 && out.plan.length == 2 &&
+          cursor.used == 30 && !cursor.region && memory.attempts == attempts);
+    const litryn_line_plan_line *plan = out.plan.data;
+    CHECK(plan[0].logical_start == 40 && plan[1].consumed_boundary == 42 &&
+          plan[0].source_index == 7 && plan[1].source_index == 8);
+    litryn_vector_destroy(&out.lines);
+    litryn_vector_destroy(&out.plan);
+    litryn_vector_destroy(&out.fast_lines);
+    litryn_vector_destroy(&out.paragraphs);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
 static bool region_state_admission(void)
 {
     const litryn_paragraph_region regions[] = {{50, 80}, {30, 80}};
@@ -6096,7 +6153,8 @@ static bool region_search(void)
     }
     puts("PASS finite-region exhaustive objective and complete-plan placement oracle");
     return region_boundaries() && mixed_height_paths() && uniform_region_flow() &&
-           region_state_admission() && region_reuse() && unplaced_lines_of_many_heights();
+           region_state_admission() && kept_line_trial() && region_reuse() &&
+           unplaced_lines_of_many_heights();
 }
 
 static bool line_oriented_search(void)

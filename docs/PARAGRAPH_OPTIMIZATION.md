@@ -404,8 +404,8 @@ Hyphenation rules example's winter note). A last line the ranges cannot fill (a 
 a short paragraph) is set at the ranges' max at the start; it costs 10,000, one saturated line,
 however short it stops, so the shortness stays on the last line instead of moving to an earlier
 line, where the saturated band would cost more. The justification, glyph scaling and letter
-spacing services read the same flag (`litryn_justification_request.justify_last`, the value 4 in
-`litryn_justification_flags`), and plan reuse compares it.
+spacing services read the same flag (`litryn_justification_request.justify_last`), and plan
+reuse compares it.
 
 The interactive route reads a justified last line from the index as it reads a soft line: its
 word spacing's capacities, and glyph scaling's, letter spacing's and optical justification's
@@ -482,10 +482,15 @@ that does not fit), so from both starts each decision is to stay, and the breaks
 depend on the cursor. Otherwise the stored breaks become the forced path (candidate indices and
 selected lines), placed without the fast index, which only the uniform search reads. Where the
 exact flow placement places each of its lines alone, one after another at the measure it was
-composed at (no wrap's band, row or footnotes, no balancing trial, a drop cap, lanes, span or
-forced first line), the kept lines are placed as that placement places each one
-(`litryn_optimizer_place_kept_line`: the same widow cut, full region skipped, first baseline and
-grid, fit), with no candidate composed, and the paragraph's demerits are its plan's
+composed at (no wrap's band, row, balancing trial, drop cap, lanes, span or forced first line),
+`litryn_optimizer_place_kept_line` places the kept lines with the same widow cut, full-region
+skip, first baseline and grid. The same fit and placement step handles a new line, its
+continuation and a kept line. It finds the notes in the line's current consumed interval,
+waits for unfinished carries and accounts for the required note area before placing the line.
+A kept line uses the plan's offsets relative to the paragraph's current start. Restoring
+and placing a plan write the same reserved result arrays. A placement trial advances
+no length or cursor until every line fits. No candidate
+is composed and the paragraph's demerits are its plan's
 (`reuse_restacked`); otherwise the exact flow placement reproduces the forced path as after the
 uniform search, which is skipped. Either way the check that the placed plan equals the forced
 plan holds by construction. So a paragraph that gains a line leaves every later
@@ -624,7 +629,19 @@ Composition supplies one ordered list of runs of paragraphs taken from the previ
 Justification and font expansion each step through those same runs in order, even when two
 runs use the same earlier paragraph. Each checks its own inputs and takes no segment in a
 gap. The builder owns the runs until both stages finish. The counted composition walk
-includes the runs validated by composition. The stages still visit the lines they set.
+includes the runs validated by composition. Justification reads the paragraph intervals
+of the composition. Expansion takes those same intervals from the justification segments.
+Both still visit the lines they set. A build that keeps or reuses segments reserves its
+directory once. Each segment holds its chunk as soon as the builder appends it, so
+discarding a partial result releases every acquired reference.
+
+The plan store retains the immutable justification and expansion results beside their
+composition, provided the records are shareable and use its allocator. Each justification
+segment records its current paragraph and the flags it used for alignment, fitting and the
+last line. A paragraph with no lines contributes no segment. Lookup checks the paragraph
+at its ordinal first, then searches the ordered segments for a match. Expansion uses the
+same ordinal and checks that the current justification still holds the earlier lines by
+reference. Dropping the store drops the results in reverse dependency order.
 
 On a hit, collection is still performed. Physical counters retain their meaning;
 separate reuse counters expose hits, misses, probes and key/comparison bytes. The ordinary final replay runs on every hit unless the store retains a composition

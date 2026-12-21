@@ -694,8 +694,9 @@ capacities; uncertified states are evaluated exactly.
 ### Glyph scaling
 
 `litryn_font_expansion_build` scales retained glyph geometry on SOFT_WRAP lines by what word spacing
-leaves (`litryn_justification_request.scaled_first` gives each line's share to it first: the paragraph
-composer passes the share it scored), one opportunity per `measurement_fragment`. The policy (`litryn_font_expansion_policy_fn`) returns
+leaves, one opportunity per `measurement_fragment`. For a line it sets, justification
+reads the share the paragraph composer scored through `litryn_justification_request.scaled_first`.
+Kept lines use their existing adjustments without reading the score again. The policy (`litryn_font_expansion_policy_fn`) returns
 ppm stretch and shrink (shrink below 1,000,000); capacity = floor(W × ppm / 1,000,000) through
 `litryn_integer_product_ratio`, distributed by cumulative floors. Each adjustment publishes the
 reduced ratio (W + delta)/W (102/100 becomes 51/50), applied to x positions, advances, offsets and

@@ -35,6 +35,8 @@ struct litryn_justification_chunk
 
 struct litryn_justification_result
 {
+    size_t references;
+    bool keepable;
     litryn_allocator allocator;
     const litryn_line_compose_result *composition;
     /* This build's records when it is not kept (a kept build's are copied into its chunk a
@@ -62,19 +64,10 @@ static size_t adjusted(const litryn_spacing_adjustment *a, size_t n)
     return count;
 }
 
-static litryn_justification_segment *segments_of(const litryn_justification_result *r)
+static const litryn_justification_segment *segments_of(const litryn_justification_result *r)
 {
-    return r->segment_count == 1 ? (litryn_justification_segment *)&r->one
-                                 : (litryn_justification_segment *)r->segments.data;
+    return r->segment_count == 1 && !r->segments.length ? &r->one : r->segments.data;
 }
-
-/* A segment being made: kept from the reuse, or this build's records from these offsets. */
-typedef struct segment_part
-{
-    litryn_justification_segment segment;
-    size_t line_at, opportunity_at, adjustment_at;
-    bool fresh;
-} segment_part;
 
 static void chunk_release(const litryn_justification_chunk *c)
 {
@@ -163,7 +156,6 @@ typedef struct builder
     litryn_typesetting_view text;
     size_t scalar;
     litryn_typesetting_reader scalars; /* Of text. */
-    litryn_vector parts;
     litryn_justification_chunk *chunk; /* A kept result's: one reference while building. */
     /* The last line built's number in its paragraph: a paragraph's lines are built in order, or
      * all kept. */
@@ -592,10 +584,11 @@ static litryn_result distribute(builder *b, litryn_justification_line *line)
     litryn_u64 wanted =
         (litryn_u64)(shrink ? -line->requested_adjustment : line->requested_adjustment);
     litryn_u64 available = (litryn_u64)(shrink ? line->total_shrink : line->total_stretch);
-    if (b->request->scaled_first && line->input_line < b->request->scaled_first_count)
+    if (b->request->scaled_first)
     {
-        const litryn_layout_unit first = b->request->scaled_first[line->input_line];
-        if ((first < 0) != shrink && first)
+        const litryn_layout_unit first =
+            b->request->scaled_first(b->request->scaled_user, line->input_line);
+        if (first == INT64_MIN || ((first < 0) != shrink && first))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -766,36 +759,8 @@ static void paragraph_firsts(const builder *b, size_t first, size_t end, size_t 
     }
 }
 
-/* The earlier result's segment this paragraph keeps, or NULL. */
-static const litryn_justification_segment *kept(const builder *b, size_t *run, size_t paragraph,
-                                                size_t lines, size_t cluster, size_t fragment)
-{
-    const litryn_justification_reuse *u = b->request->reuse;
-    const size_t was =
-        u ? litryn_line_compose_earlier(u->takes, u->take_count, run, paragraph) : SIZE_MAX;
-    if (!u || was >= u->earlier_paragraphs)
-    {
-        return NULL;
-    }
-    const size_t k = u->segment_of[was];
-    if (k == SIZE_MAX)
-    {
-        return NULL;
-    }
-    const litryn_justification_segment *g = &u->segments[k];
-    if (u->flags[was] != litryn_justification_flags(b->request, paragraph))
-    {
-        return NULL;
-    }
-    const bool same = g->line_count == lines &&
-                      (g->first_cluster == SIZE_MAX) == (cluster == SIZE_MAX) &&
-                      (g->first_fragment == SIZE_MAX) == (fragment == SIZE_MAX);
-    return same ? g : NULL;
-}
-
-static litryn_result line_body(builder *b, size_t li);
-
-unsigned char litryn_justification_flags(const litryn_justification_request *q, size_t paragraph)
+/* 1 start aligned, 2 optically fitted, 4 justify the last and forced lines. */
+static unsigned char request_flags(const litryn_justification_request *q, size_t paragraph)
 {
     const bool local = q->paragraph_count && paragraph < q->paragraph_count;
     const bool aligned = local ? q->paragraph_start_aligned[paragraph] : q->start_aligned;
@@ -806,6 +771,71 @@ unsigned char litryn_justification_flags(const litryn_justification_request *q, 
                                          : q->justify_last;
     return (unsigned char)((aligned ? 1u : 0u) | (fitted ? 2u : 0u) | (last ? 4u : 0u));
 }
+
+const litryn_justification_segment *
+litryn_justification_paragraph(const litryn_justification_result *r, size_t paragraph,
+                               size_t *ordinal)
+{
+    if (!litryn_justification_keepable(r) || paragraph == SIZE_MAX)
+    {
+        return NULL;
+    }
+    const litryn_justification_segment *g = segments_of(r);
+    /* In dense text the paragraph is its own ordinal. Otherwise find the gap or
+     * the matching paragraph in the ordered segments, without a second index. */
+    size_t lo = 0;
+    size_t hi = r->segment_count;
+    if (paragraph < hi && g[paragraph].paragraph == paragraph)
+    {
+        lo = paragraph;
+    }
+    else
+    {
+        while (lo < hi)
+        {
+            const size_t mid = lo + (hi - lo) / 2;
+            if (g[mid].paragraph < paragraph)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+        if (lo == r->segment_count || g[lo].paragraph != paragraph)
+        {
+            return NULL;
+        }
+    }
+    if (ordinal)
+    {
+        *ordinal = lo;
+    }
+    return &g[lo];
+}
+
+/* The earlier result's segment this paragraph keeps, or NULL. */
+static const litryn_justification_segment *kept(const builder *b, size_t *run, size_t paragraph,
+                                                unsigned char flags, size_t lines, size_t cluster,
+                                                size_t fragment)
+{
+    const litryn_justification_reuse *u = b->request->reuse;
+    const size_t was =
+        u ? litryn_line_compose_earlier(u->takes, u->take_count, run, paragraph) : SIZE_MAX;
+    const litryn_justification_segment *g =
+        u ? litryn_justification_paragraph(u->previous, was, NULL) : NULL;
+    if (!g || g->flags != flags)
+    {
+        return NULL;
+    }
+    const bool same = g->line_count == lines &&
+                      (g->first_cluster == SIZE_MAX) == (cluster == SIZE_MAX) &&
+                      (g->first_fragment == SIZE_MAX) == (fragment == SIZE_MAX);
+    return same ? g : NULL;
+}
+
+static litryn_result line_body(builder *b, size_t li);
 
 /* Moves the merge with the scalar table (discover) to the first one line `li` may hold. */
 static void seek_scalar(builder *b, size_t li)
@@ -826,6 +856,35 @@ static void seek_scalar(builder *b, size_t li)
     }
 }
 
+static litryn_result segments_reserve(litryn_justification_result *r, size_t n)
+{
+    return n > 1 ? litryn_vector_reserve_exact(&r->segments, n) : LITRYN_OK;
+}
+
+/* Appends a segment (reserved), with one reference on its chunk. */
+static void segments_add(litryn_justification_result *r, size_t n,
+                         const litryn_justification_segment *g)
+{
+    if (g->chunk)
+    {
+        ++((litryn_justification_chunk *)(void *)g->chunk)->references;
+    }
+    else
+    {
+        r->keepable = false;
+    }
+    r->adjusted_spaces += g->adjusted_spaces;
+    if (n == 1)
+    {
+        r->one = *g;
+    }
+    else
+    {
+        (void)litryn_vector_append(&r->segments, g, 1);
+    }
+    ++r->segment_count;
+}
+
 static litryn_result build(builder *b)
 {
     if (!b->request->reuse && !b->request->keep)
@@ -842,35 +901,50 @@ static litryn_result build(builder *b)
         b->report.work.adjustments = b->result->adjustments.length;
         return LITRYN_OK;
     }
+    /* At most one segment per input range. Each appended segment owns its
+     * reference immediately, including while a later paragraph can still fail. */
+    const size_t slots = b->input.paragraph_count;
+    TRY(segments_reserve(b->result, slots));
     size_t opportunities = 0;
     size_t adjustments = 0;
     size_t run = 0;
     bool passed = false; /* Kept paragraphs, whose scalars the merge has not read. */
-    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(&b->input);
-    for (size_t li = 0; li < b->input.line_count;)
+    /* A kept build has the composition's paragraph directory. Its intervals
+     * partition the lines even when a piece moved to a different paragraph. */
+    size_t li = 0;
+    for (size_t pi = 0; pi < b->input.paragraph_count; ++pi)
     {
-        const size_t paragraph = litryn_line_compose_read_paragraph(&lines, li);
-        size_t end = li + 1;
-        while (end < b->input.line_count &&
-               litryn_line_compose_read_paragraph(&lines, end) == paragraph)
+        const litryn_lineflow_paragraph p = litryn_line_compose_paragraph_at(&b->input, pi);
+        if (p.first_line != li || p.line_count > b->input.line_count - li)
         {
-            ++end;
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+        if (!p.line_count)
+        {
+            continue;
+        }
+        const size_t paragraph = p.input_paragraph;
+        if (paragraph >= b->text.paragraph_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const size_t end = li + p.line_count;
         size_t cluster;
         size_t fragment;
         paragraph_firsts(b, li, end, &cluster, &fragment);
+        const unsigned char flags = request_flags(b->request, paragraph);
         const litryn_justification_segment *was =
-            kept(b, &run, paragraph, end - li, cluster, fragment);
-        segment_part x = {0};
+            kept(b, &run, paragraph, flags, end - li, cluster, fragment);
+        litryn_justification_segment g;
         if (was)
         {
             /* Its records as numbered there, moved as far as the paragraph moved. */
-            x.segment = *was;
-            x.segment.line_delta += li - was->first_line;
-            x.segment.opportunity_delta += opportunities - was->first_opportunity;
-            x.segment.adjustment_delta += adjustments - was->first_adjustment;
-            x.segment.cluster_delta += cluster == SIZE_MAX ? 0 : cluster - was->first_cluster;
-            x.segment.fragment_delta += fragment == SIZE_MAX ? 0 : fragment - was->first_fragment;
+            g = *was;
+            g.line_delta += li - was->first_line;
+            g.opportunity_delta += opportunities - was->first_opportunity;
+            g.adjustment_delta += adjustments - was->first_adjustment;
+            g.cluster_delta += cluster == SIZE_MAX ? 0 : cluster - was->first_cluster;
+            g.fragment_delta += fragment == SIZE_MAX ? 0 : fragment - was->first_fragment;
             b->report.work.lines += end - li;
             b->result->kept_lines += end - li;
             passed = true;
@@ -882,10 +956,6 @@ static litryn_result build(builder *b)
                 seek_scalar(b, li);
                 passed = false;
             }
-            x.fresh = true;
-            x.line_at = b->result->lines.length;
-            x.opportunity_at = b->result->opportunities.length;
-            x.adjustment_at = b->result->adjustments.length;
             for (size_t k = li; k < end; ++k)
             {
                 TRY(line_body(b, k));
@@ -894,39 +964,37 @@ static litryn_result build(builder *b)
                     return LITRYN_OK;
                 }
             }
-            x.segment = (litryn_justification_segment){
-                .line_count = b->result->lines.length - x.line_at,
-                .opportunity_count = b->result->opportunities.length - x.opportunity_at,
-                .adjustment_count = b->result->adjustments.length - x.adjustment_at,
+            g = (litryn_justification_segment){
+                .line_count = b->result->lines.length,
+                .opportunity_count = b->result->opportunities.length,
+                .adjustment_count = b->result->adjustments.length,
                 /* Lines, clusters and fragments are numbered as here; the records' own
                  * opportunities and adjustments from this build's first. */
-                .opportunity_delta = opportunities - x.opportunity_at,
-                .adjustment_delta = adjustments - x.adjustment_at,
+                .opportunity_delta = opportunities,
+                .adjustment_delta = adjustments,
                 .adjusted_spaces =
-                    adjusted((const litryn_spacing_adjustment *)b->result->adjustments.data +
-                                 x.adjustment_at,
-                             b->result->adjustments.length - x.adjustment_at)};
-            if (b->chunk)
-            {
-                /* Into the chunk; the vectors are this paragraph's scratch (its records were
-                 * numbered from their start, the deltas above). */
-                TRY(chunk_place(b->chunk, &b->result->lines, &b->result->opportunities,
-                                &b->result->adjustments, &x.segment));
-                x.fresh = false;
-                b->result->lines.length = 0;
-                b->result->opportunities.length = 0;
-                b->result->adjustments.length = 0;
-            }
+                    adjusted(b->result->adjustments.data, b->result->adjustments.length)};
+            TRY(chunk_place(b->chunk, &b->result->lines, &b->result->opportunities,
+                            &b->result->adjustments, &g));
+            b->result->lines.length = 0;
+            b->result->opportunities.length = 0;
+            b->result->adjustments.length = 0;
         }
-        x.segment.first_line = li;
-        x.segment.first_opportunity = opportunities;
-        x.segment.first_adjustment = adjustments;
-        x.segment.first_cluster = cluster;
-        x.segment.first_fragment = fragment;
-        opportunities += x.segment.opportunity_count;
-        adjustments += x.segment.adjustment_count;
-        TRY(litryn_vector_append(&b->parts, &x, 1));
+        g.paragraph = paragraph;
+        g.flags = flags;
+        g.first_line = li;
+        g.first_opportunity = opportunities;
+        g.first_adjustment = adjustments;
+        g.first_cluster = cluster;
+        g.first_fragment = fragment;
+        opportunities += g.opportunity_count;
+        adjustments += g.adjustment_count;
+        segments_add(b->result, slots, &g);
         li = end;
+    }
+    if (li != b->input.line_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     b->report.work.adjustments = adjustments;
     return LITRYN_OK;
@@ -938,6 +1006,10 @@ static litryn_result line_body(builder *b, size_t li)
     {
         const litryn_line_compose_line input_at = litryn_line_compose_line_at(&b->input, li);
         const litryn_line_compose_line *input = &input_at;
+        if (b->request->paragraph_count && input->paragraph >= b->request->paragraph_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
         b->line_in_paragraph =
             !li ? b->request->first_line_in_paragraph
             : litryn_line_compose_line_at(&b->input, li - 1).paragraph == input->paragraph
@@ -1010,28 +1082,6 @@ static litryn_result line_body(builder *b, size_t li)
     return LITRYN_OK;
 }
 
-static litryn_result segments_reserve(litryn_justification_result *r, size_t n)
-{
-    return n > 1 ? litryn_vector_reserve_exact(&r->segments, n) : LITRYN_OK;
-}
-
-/* Appends a segment (reserved), with one reference on its chunk. */
-static void segments_add(litryn_justification_result *r, size_t n,
-                         const litryn_justification_segment *g)
-{
-    litryn_justification_chunk_retain(g->chunk);
-    r->adjusted_spaces += g->adjusted_spaces;
-    if (n == 1)
-    {
-        r->one = *g;
-    }
-    else
-    {
-        (void)litryn_vector_append(&r->segments, g, 1);
-    }
-    ++r->segment_count;
-}
-
 /* A build that keeps nothing and is not kept: a segment per paragraph of the composition, its
  * records the result's own, numbered as here. */
 static litryn_result segment_fresh(builder *b)
@@ -1061,6 +1111,7 @@ static litryn_result segment_fresh(builder *b)
         const litryn_justification_line *last = &lines[end - 1];
         litryn_justification_segment g = {
             .chunk = chunk,
+            .paragraph = litryn_line_compose_line_at(c, li).paragraph,
             .lines = lines + li,
             .opportunities =
                 (const litryn_spacing_opportunity *)ov->data + lines[li].first_opportunity,
@@ -1082,46 +1133,9 @@ static litryn_result segment_fresh(builder *b)
     return s;
 }
 
-/* A build that keeps segments or is kept: its parts in order, the fresh ones (of a result that
- * is not kept) pointing into this build's records. */
-static litryn_result segment(builder *b)
-{
-    litryn_justification_result *r = b->result;
-    const segment_part *x = b->parts.data;
-    const size_t n = b->parts.length;
-    const litryn_vector *lv = &r->lines;
-    const litryn_vector *ov = &r->opportunities;
-    const litryn_vector *av = &r->adjustments;
-    litryn_result s = segments_reserve(r, n);
-    bool flat = true;
-    for (size_t i = 0; s == LITRYN_OK && i < n; ++i)
-    {
-        litryn_justification_segment g = x[i].segment;
-        if (x[i].fresh)
-        {
-            g.chunk = NULL;
-            g.lines = (const litryn_justification_line *)lv->data + x[i].line_at;
-            g.opportunities = (const litryn_spacing_opportunity *)ov->data + x[i].opportunity_at;
-            g.adjustments = (const litryn_spacing_adjustment *)av->data + x[i].adjustment_at;
-        }
-        flat &= x[i].fresh;
-        segments_add(r, n, &g);
-    }
-    r->flat = flat;
-    return s;
-}
-
 bool litryn_justification_keepable(const litryn_justification_result *r)
 {
-    const litryn_justification_segment *g = r ? segments_of(r) : NULL;
-    for (size_t i = 0; r && i < r->segment_count; ++i)
-    {
-        if (!g[i].chunk)
-        {
-            return false;
-        }
-    }
-    return r != NULL;
+    return r && r->keepable;
 }
 
 size_t litryn_justification_kept_lines(const litryn_justification_result *r)
@@ -1140,17 +1154,9 @@ bool litryn_justification_allocated_by(const litryn_justification_result *r, lit
            r->allocator.deallocate == a.deallocate;
 }
 
-void litryn_justification_chunk_retain(const litryn_justification_chunk *c)
+void litryn_justification_retain(litryn_justification_result *r)
 {
-    if (c)
-    {
-        ++((litryn_justification_chunk *)(void *)c)->references;
-    }
-}
-
-void litryn_justification_chunk_release(const litryn_justification_chunk *c)
-{
-    chunk_release(c);
+    ++r->references;
 }
 
 bool litryn_justification_equal(const litryn_justification_result *x,
@@ -1238,7 +1244,9 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(view);
-    for (size_t i = 0; request->paragraph_count && i < view->line_count; ++i)
+    /* An owned composition validated each line against its paragraph as it
+     * built the plan. A transient candidate has only the line records. */
+    for (size_t i = 0; !view->result && request->paragraph_count && i < view->line_count; ++i)
     {
         if (litryn_line_compose_read_paragraph(&lines, i) >= request->paragraph_count)
         {
@@ -1251,8 +1259,10 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
     }
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_justification_result),
                         (void **)&b.result));
-    *b.result =
-        (litryn_justification_result){.allocator = allocator, .composition = request->composition};
+    *b.result = (litryn_justification_result){.references = 1,
+                                              .keepable = true,
+                                              .allocator = allocator,
+                                              .composition = request->composition};
     litryn_result status =
         litryn_vector_init(&b.result->lines, allocator, sizeof(litryn_justification_line),
                            _Alignof(litryn_justification_line));
@@ -1274,12 +1284,7 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
             litryn_vector_init(&b.result->segments, allocator, sizeof(litryn_justification_segment),
                                _Alignof(litryn_justification_segment));
     }
-    if (status == LITRYN_OK)
-    {
-        status =
-            litryn_vector_init(&b.parts, allocator, sizeof(segment_part), _Alignof(segment_part));
-    }
-    if (status == LITRYN_OK && request->keep)
+    if (status == LITRYN_OK && (request->keep || request->reuse))
     {
         status = litryn_allocate(allocator, sizeof(*b.chunk), _Alignof(litryn_justification_chunk),
                                  (void **)&b.chunk);
@@ -1292,12 +1297,11 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
     {
         status = build(&b);
     }
-    if (status == LITRYN_OK && b.report.outcome == LITRYN_JUSTIFICATION_READY)
+    if (status == LITRYN_OK && b.report.outcome == LITRYN_JUSTIFICATION_READY && !b.chunk)
     {
-        status = request->reuse || request->keep ? segment(&b) : segment_fresh(&b);
+        status = segment_fresh(&b);
     }
     chunk_release(b.chunk); /* Its segments hold it. */
-    litryn_vector_destroy(&b.parts);
     if (status != LITRYN_OK || b.report.outcome != LITRYN_JUSTIFICATION_READY)
     {
         litryn_justification_destroy(b.result);
@@ -1315,7 +1319,7 @@ litryn_result litryn_spacing_build_view(litryn_allocator allocator,
 
 void litryn_justification_destroy(litryn_justification_result *result)
 {
-    if (!result)
+    if (!result || --result->references)
     {
         return;
     }

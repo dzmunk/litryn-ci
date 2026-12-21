@@ -1315,6 +1315,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1369,10 +1371,18 @@ def module_check() -> None:
         raise SystemExit("typesetting interfaces acquired backend/upward dependencies")
     allowed = {
         typesetting,
+        ROOT / "src/typesetting_pairs.h",
         ROOT / "src/typesetting_shape.h",
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }
+    if dependencies(ROOT / "src/typesetting_pairs.h") != {
+        ROOT / "include/litryn/allocator.h"
+    } or dependencies(ROOT / "src/typesetting_pairs.c") != {
+        ROOT / "src/typesetting_pairs.h",
+        ROOT / "include/litryn/vector.h",
+    }:
+        raise SystemExit("paragraph pairing acquired a shaping or runtime dependency")
     if dependencies(ROOT / "src/typesetting.c") - allowed:
         raise SystemExit("generic typesetting acquired non-core dependencies")
     # `kerning: optical` (TEXT_COMPOSITION "Optical kerning"): the adapter reads outlines into the
@@ -1447,6 +1457,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1598,6 +1610,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1697,6 +1711,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1778,6 +1794,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1847,6 +1865,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1928,6 +1948,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -1955,6 +1977,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2010,6 +2034,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2093,6 +2119,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2201,6 +2229,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2250,6 +2280,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2369,6 +2401,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2383,6 +2417,8 @@ def module_check() -> None:
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
+            "paragraph_plan_output.c",
+            "paragraph_regions.c",
             "paragraph_bands.c",
             "paragraph_notes.c",
             "paragraph_anchors.c",
@@ -2964,6 +3000,8 @@ def module_check() -> None:
         },
         "paragraph_balance.c": {"paragraph_optimizer_internal.h"},
         "paragraph_replay.c": {"paragraph_optimizer_internal.h"},
+        "paragraph_plan_output.c": {"paragraph_optimizer_internal.h"},
+        "paragraph_regions.c": {"paragraph_optimizer_internal.h"},
         "paragraph_bands.c": {"paragraph_optimizer_internal.h"},
         "paragraph_notes.c": {"paragraph_optimizer_internal.h"},
         "paragraph_anchors.c": {"paragraph_optimizer_internal.h"},
@@ -3013,6 +3051,8 @@ def module_check() -> None:
         "paragraph_optimizer_fast.c",
         "paragraph_balance.c",
         "paragraph_replay.c",
+        "paragraph_plan_output.c",
+        "paragraph_regions.c",
         "paragraph_bands.c",
         "paragraph_notes.c",
         "paragraph_anchors.c",
@@ -3023,7 +3063,9 @@ def module_check() -> None:
         includes = set(
             re.findall(r'^\s*#include\s*[<"]([^">]+)[">]', (ROOT / "src" / name).read_text(), re.M)
         )
-        if includes != exact[name] | ({"string.h"} if name in {"paragraph_reuse.c"} else set()):
+        if includes != exact[name] | (
+            {"string.h"} if name in {"paragraph_reuse.c", "paragraph_plan_output.c"} else set()
+        ):
             raise SystemExit(f"optimizer acquired external/runtime authority: {name}")
     for path in (ROOT / "src").glob("*.c"):
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)

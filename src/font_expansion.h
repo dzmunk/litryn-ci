@@ -42,12 +42,7 @@ typedef litryn_result (*litryn_font_expansion_policy_fn)(
  * policy must be the earlier build's (the caller's promise, as for the composition copy). */
 typedef struct litryn_font_expansion_reuse
 {
-    const struct litryn_font_expansion_segment *segments;
-    const size_t *segment_of; /* Per earlier paragraph, its segment or SIZE_MAX. */
-    /* The earlier justification's segments and, per earlier paragraph, its segment. */
-    const struct litryn_justification_segment *spacing;
-    const size_t *spacing_of;
-    size_t earlier_paragraphs;
+    const struct litryn_font_expansion_result *previous;
     const litryn_line_compose_take *takes;
     size_t take_count;
 } litryn_font_expansion_reuse;
@@ -58,7 +53,7 @@ typedef struct litryn_font_expansion_request
     litryn_font_expansion_policy_fn policy; /* NULL: no slice scales and none is listed. */
     void *policy_user;
     const litryn_font_expansion_reuse *reuse; /* Optional; not with a selection mask. */
-    /* The result may be kept by a store: its records go to a shared chunk sized exactly. */
+    /* Store new records in a shared chunk. Reusing an earlier result implies this. */
     bool keep;
 } litryn_font_expansion_request;
 
@@ -178,8 +173,7 @@ typedef struct litryn_font_expansion_view
     /* The records by paragraph, in order: read them through a litryn_font_expansion_reader. */
     const litryn_font_expansion_segment *segments;
     size_t segment_count;
-    /* The records as one array each when one build made them all as numbered here (a result
-     * that keeps no segment of another), else NULL. */
+    /* Contiguous arrays for a fresh build without keep or reuse. Otherwise NULL. */
     const litryn_font_expansion_line *lines;
     const litryn_font_expansion_opportunity *opportunities;
     const litryn_font_expansion_adjustment *adjustments;
@@ -283,9 +277,8 @@ size_t litryn_font_expansion_expanded_fragments(const litryn_font_expansion_resu
 bool litryn_font_expansion_allocated_by(const litryn_font_expansion_result *, litryn_allocator);
 /* Whether every segment of the result is in a shared chunk (it was built with keep). */
 bool litryn_font_expansion_keepable(const litryn_font_expansion_result *);
-/* A segment's chunk, one more reference (kept by a store across results), or one fewer. */
-void litryn_font_expansion_chunk_retain(const litryn_font_expansion_chunk *);
-void litryn_font_expansion_chunk_release(const litryn_font_expansion_chunk *);
+/* A store holds the immutable result beside its input. Drop with litryn_font_expansion_destroy. */
+void litryn_font_expansion_retain(litryn_font_expansion_result *);
 /* Whether two results hold equal records, read by number: the check of a kept result. */
 bool litryn_font_expansion_equal(const litryn_font_expansion_result *,
                                  const litryn_font_expansion_result *);

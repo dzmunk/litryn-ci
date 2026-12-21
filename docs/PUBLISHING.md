@@ -1365,9 +1365,16 @@ paragraph takes the paragraph-local edit again.
 - **Shaping** is one retained result per story, patched in place: Open shapes the story into one
   reference-counted chunk, and after a change every paragraph whose signature equals the one its
   paragraph had stays a piece of the chunk that shaped it, wherever it lies; only the others are
-  shaped, into a new chunk. Each paragraph is paired with one it was: equal runs at the front and
-  back, and between them one for one but for one place where paragraphs were added or removed, the
-  place keeping the most equal pairs. So a mark added or removed early renumbers the later marks
+  shaped, into a new chunk. Pairing keeps the common ends, then finds an ordered subsequence
+  of equal paragraphs between them. Comparing the two end alignments also supplies short
+  keys of the text, saved when signing a paragraph. Different keys rule out pairs in the
+  search, while equal keys still need an exact comparison. The edit graph in
+  `typesetting_pairs.c` records the furthest reach at each number of insertions and deletions. The first path to the far corner
+  keeps as many pairs as possible. Each kept pair carries the result of its exact comparison.
+  A search spends at most four times the combined paragraph count on positions and comparisons.
+  For denser changes it chooses the best single transition between the two end alignments,
+  comparing at most twice the shorter count. Both yield the same list format of changed
+  intervals. A mark added or removed early renumbers the later marks
   and shapes their paragraphs (and the notes' bodies) again, keeping every paragraph between them.
   The result states the runs of paragraphs it made again (`litryn_typesetting_report.changes`, as
   an edit map states its runs); line breaks and hyphenation keep the other paragraphs' records,

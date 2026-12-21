@@ -18,7 +18,9 @@ static litryn_result space_policy(void *user, const litryn_spacing_policy_reques
     spacing *p = user;
     ++p->calls;
     if (p->failure == 1)
+    {
         return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
     *out =
         (litryn_spacing_capacity){.adjustable = true, .stretch = p->stretch, .shrink = p->shrink};
     if (p->unequal && !q->line_end_suppressed)
@@ -27,9 +29,13 @@ static litryn_result space_policy(void *user, const litryn_spacing_policy_reques
         out->stretch = out->shrink = caps[p->variable++ % 3];
     }
     if (p->fixed_generated && q->space == LITRYN_SPACING_GENERATED_SPACE)
+    {
         *out = (litryn_spacing_capacity){0};
+    }
     if (p->failure == 2)
+    {
         out->stretch = -1;
+    }
     if (p->failure == 3)
     {
         out->adjustable = false;
@@ -105,12 +111,14 @@ static bool ratio(void)
     /* Independent near-limb oracle: (M-a)(M-b) = M(M-a-b) + ab.
      * ab < M, so this directly specifies the wide fallback's q/r. */
     for (uint64_t a = 0; a < 32; ++a)
+    {
         for (uint64_t b = 0; b < 32; ++b)
         {
             CHECK(litryn_integer_product_ratio(UINT64_MAX - a, UINT64_MAX - b, UINT64_MAX, &q,
                                                &r) == LITRYN_OK);
             CHECK(q == UINT64_MAX - a - b && r == a * b);
         }
+    }
     const uint64_t edge = UINT64_C(4294967295);
     CHECK(litryn_integer_product_ratio(edge, edge + 2, 1, &q, &r) == LITRYN_OK && q == UINT64_MAX &&
           r == 0);
@@ -123,12 +131,16 @@ static bool ratio(void)
     CHECK(litryn_integer_product_ratio(0, UINT64_MAX, 1, &q, &r) == LITRYN_OK && q == 0 && r == 0);
     CHECK(litryn_integer_product_ratio(1, 1, 1, &q, &q) == LITRYN_ERROR_INVALID_ARGUMENT && q == 0);
     for (uint64_t a = 0; a < 50; ++a)
+    {
         for (uint64_t b = 0; b < 50; ++b)
+        {
             for (uint64_t d = 1; d < 20; ++d)
             {
                 CHECK(litryn_integer_product_ratio(a, b, d, &q, &r) == LITRYN_OK);
                 CHECK(q == a * b / d && r == a * b % d);
             }
+        }
+    }
     /* Wide products of every magnitude: the result is Euclidean, q * d + r == a * b with r < d,
      * compared in 32-bit digits, and only a quotient past 64 bits (the product's high half at
      * least d) is refused. */
@@ -207,11 +219,15 @@ static bool basics(void)
         CHECK(v.lines[0].final_advance == (pass == 1 ? 54 : pass == 2 || pass == 4 ? 50 : 65));
         CHECK(v.lines[0].underfull == (pass == 1 || pass == 2 || pass == 4));
         if (pass == 4)
+        {
             CHECK(v.lines[0].applied_adjustment == 0 && v.lines[0].total_stretch == 0 &&
                   v.lines[0].total_shrink > 0);
+        }
         CHECK(!v.lines[v.line_count - 1].justified && !v.lines[v.line_count - 1].underfull);
         if (pass == 0)
+        {
             CHECK(v.adjustments[1].advance_delta == 7 && v.adjustments[2].advance_delta == 8);
+        }
         litryn_justification_destroy(r.result);
         litryn_line_compose_destroy(c.result);
     }
@@ -265,12 +281,18 @@ static bool transformed(void)
             CHECK(v.lines[0].composition_overfull && !v.lines[0].overfull);
         }
         if (pass == 1)
+        {
             CHECK(v.lines[0].overfull && v.lines[0].applied_adjustment == -3 &&
                   v.lines[0].residual == -2);
+        }
         if (pass == 2)
+        {
             CHECK(v.lines[0].overfull && v.lines[0].residual == -3);
+        }
         if (pass == 3)
+        {
             CHECK(v.lines[0].requested_adjustment == 0 && v.lines[0].applied_adjustment == 0);
+        }
         litryn_justification_destroy(r.result);
         litryn_line_compose_destroy(c.result);
         cleanup(&s);
@@ -308,11 +330,13 @@ static bool transformed(void)
     CHECK(r.work.generated_spaces == 1);
     bool insertion = false;
     for (size_t i = 0; i < v.opportunity_count; ++i)
+    {
         if (v.opportunities[i].space == LITRYN_SPACING_GENERATED_SPACE)
         {
             CHECK(v.opportunities[i].origin == LITRYN_LINE_DISCRETIONARY_INSERTION);
             insertion = true;
         }
+    }
     CHECK(insertion);
     litryn_justification_destroy(r.result);
     litryn_line_compose_destroy(c.result);
@@ -384,6 +408,7 @@ static bool controls(void)
                            "a b c longlong",
                            "a​b c longlong"};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
+    {
         for (unsigned mode = 0; mode < 3; ++mode)
         {
             setup s = {0};
@@ -397,10 +422,14 @@ static bool controls(void)
             litryn_justification_view v;
             CHECK(justify(c.result, &p, &r, &v));
             if (strcmp(texts[i], "\\strong{ }") == 0)
+            {
                 CHECK(v.line_count == 0);
+            }
             if (strcmp(texts[i], "\\newline()") == 0)
+            {
                 CHECK(v.line_count == 2 && v.lines[0].final_advance == 0 &&
                       v.lines[1].final_advance == 0);
+            }
             for (size_t o = 0; o < v.opportunity_count; ++o)
             {
                 CHECK(v.opportunities[o].design_advance == (mode == 2 ? -10 : 10));
@@ -410,16 +439,21 @@ static bool controls(void)
             for (size_t l = 0; l < v.line_count; ++l)
             {
                 if (litryn_line_compose_line_at(&cv, l).end != LITRYN_LINEFLOW_SOFT_WRAP)
+                {
                     CHECK(!v.lines[l].justified && !v.lines[l].underfull &&
                           v.lines[l].applied_adjustment == 0 &&
                           v.lines[l].natural_advance == v.lines[l].final_advance);
+                }
                 if (litryn_line_compose_line_at(&cv, l).display_length == 0)
+                {
                     CHECK(v.lines[l].final_advance == 0 && v.lines[l].opportunity_count == 0);
+                }
             }
             litryn_justification_destroy(r.result);
             litryn_line_compose_destroy(c.result);
             cleanup(&s);
         }
+    }
     /* A multi-character shaping cluster containing SPACE is atomic and not offered. */
     setup s = {0};
     backend b = {.combined = true};
@@ -463,17 +497,23 @@ static bool bidi_fragments(void)
         CHECK(justify(c.result, &p, &r, &v));
         CHECK(v.lines[0].final_advance == 65 && v.lines[0].residual == 0);
         if (i < 2)
+        {
             CHECK(v.lines[0].applied_adjustment == 15 && v.adjustments[1].advance_delta == 7 &&
                   v.adjustments[2].advance_delta == 8);
+        }
         if (i == 1)
+        {
             CHECK(cv.visual_clusters[0].cluster > cv.visual_clusters[1].cluster);
+        }
         for (size_t j = 0; j < v.opportunity_count; ++j)
         {
             const litryn_spacing_opportunity *o = &v.opportunities[j];
             CHECK(cv.display_utf8[litryn_line_compose_cluster_at(&cv, o->cluster).display_start] ==
                   ' ');
             if (j > 0)
+            {
                 CHECK(v.opportunities[j - 1].cluster < o->cluster);
+            }
         }
         litryn_justification_destroy(r.result);
         litryn_line_compose_destroy(c.result);
@@ -696,7 +736,8 @@ static bool failures(void)
         memcpy(sentinel, &r, sizeof(r));
         CHECK(litryn_justification_build(test_allocator_make(&a), &q, &r) ==
               LITRYN_ERROR_OUT_OF_MEMORY);
-        CHECK(!memcmp(&r, sentinel, sizeof(r)) && !a.live_count && !a.metadata_error);
+        CHECK(!memcmp((const unsigned char *)&r, sentinel, sizeof(r)) && !a.live_count &&
+              !a.metadata_error);
         a.fail_on_attempt = 0;
         CHECK(litryn_justification_build(test_allocator_make(&a), &q, &r) == LITRYN_OK && r.result);
         litryn_justification_destroy(r.result);
@@ -716,11 +757,15 @@ static bool failures(void)
         memcpy(sentinel, &r, sizeof(r));
         litryn_result status = litryn_justification_build(test_allocator_make(&a), &q, &r);
         if (failure == 1 || failure == 4)
+        {
             CHECK(status == (failure == 1 ? LITRYN_ERROR_OUT_OF_MEMORY : LITRYN_ERROR_LIMIT) &&
-                  !memcmp(&r, sentinel, sizeof(r)));
+                  !memcmp((const unsigned char *)&r, sentinel, sizeof(r)));
+        }
         else
+        {
             CHECK(status == LITRYN_OK && r.outcome == LITRYN_JUSTIFICATION_INVALID_POLICY &&
                   !r.result && r.line == 0);
+        }
         CHECK(!a.live_count && !a.metadata_error);
     }
     CHECK(snapshot(&cv) == before && bytes_hash(0, s.text.utf8, s.text.utf8_length) == logical);
@@ -798,8 +843,12 @@ static bool locality(void)
     {
         char text[8192];
         for (size_t i = 0; i < words; ++i)
+        {
             memcpy(text + 2 * i, "a ", 2);
-        strcpy(text + 2 * words, "longlonglonglonglonglonglong");
+        }
+        static const char suffix[] = "longlonglonglonglonglonglong";
+        CHECK(sizeof(suffix) <= sizeof(text) - 2 * words);
+        memcpy(text + 2 * words, suffix, sizeof(suffix));
         setup s = {0};
         backend b = {0};
         CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
@@ -841,6 +890,22 @@ static size_t moved_spaces(const litryn_justification_result *r)
     return count;
 }
 
+typedef struct scale_reads
+{
+    size_t first, count;
+    litryn_layout_unit share;
+} scale_reads;
+
+static litryn_layout_unit read_scale(void *user, size_t line)
+{
+    scale_reads *reads = user;
+    if (!reads->count++)
+    {
+        reads->first = line;
+    }
+    return reads->share;
+}
+
 /* A paragraph justified again after paragraphs that are kept: its records equal a whole build's,
  * and it reads its own scalars alone, however many paragraphs stand before it. The spaces moved
  * are counted with each paragraph's records, kept with them, and summed. */
@@ -856,7 +921,8 @@ static bool kept_before(void)
             memcpy(text + used, "some words here\n\n", 17);
             used += 17;
         }
-        strcpy(text + used, last);
+        CHECK(sizeof(last) <= sizeof(text) - used);
+        memcpy(text + used, last, sizeof(last));
         setup s = {0};
         backend b = {0};
         CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
@@ -874,29 +940,62 @@ static bool kept_before(void)
         litryn_justification_view v;
         CHECK(litryn_justification_get(whole.result, &v) == LITRYN_OK &&
               v.segment_count == paragraphs);
-        size_t places[257];
-        const litryn_line_compose_take take = {.count = before};
-        unsigned char flags[257];
         for (size_t i = 0; i < paragraphs; ++i)
         {
-            places[i] = i;
-            flags[i] = litryn_justification_flags(&q, i);
+            const litryn_justification_segment *g = &v.segments[i];
+            const litryn_lineflow_paragraph range = litryn_line_compose_paragraph_at(&cv, i);
+            CHECK(g->paragraph == range.input_paragraph && g->first_line == range.first_line &&
+                  g->line_count == range.line_count);
+            for (size_t j = 0; j < g->line_count; ++j)
+            {
+                CHECK(litryn_line_compose_line_at(&cv, g->first_line + j).paragraph == i);
+            }
         }
-        const litryn_justification_reuse reuse = {.segments = v.segments,
-                                                  .segment_of = places,
-                                                  .flags = flags,
-                                                  .earlier_paragraphs = paragraphs,
-                                                  .takes = &take,
-                                                  .take_count = 1};
+        const litryn_line_compose_take take = {.count = before};
+        const litryn_justification_reuse reuse = {
+            .previous = whole.result, .takes = &take, .take_count = 1};
+        litryn_justification_retain(whole.result);
+        litryn_justification_destroy(whole.result);
+        CHECK(!litryn_justification_paragraph(whole.result, paragraphs, NULL));
         q.reuse = &reuse;
+        q.keep = false; /* Reuse holds the new paragraphs beside those it kept. */
+        if (before == 1)
+        {
+            /* The first segment can already be held when a later allocation fails.
+             * Every failure must let go of it and leave the earlier result usable. */
+            for (size_t fail = 1;; ++fail)
+            {
+                test_allocator_state a = {.fail_on_attempt = fail};
+                litryn_justification_report trial = {.result = whole.result};
+                const litryn_result status =
+                    litryn_justification_build(test_allocator_make(&a), &q, &trial);
+                if (status == LITRYN_OK)
+                {
+                    CHECK(trial.result && litryn_justification_keepable(trial.result) &&
+                          litryn_justification_equal(trial.result, whole.result));
+                    litryn_justification_destroy(trial.result);
+                    CHECK(!a.live_count && !a.metadata_error);
+                    break;
+                }
+                CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && trial.result == whole.result &&
+                      !a.live_count && !a.metadata_error);
+            }
+        }
+        scale_reads reads = {0};
+        q.scaled_first = read_scale;
+        q.scaled_user = &reads;
         litryn_justification_report again;
         CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
               again.result && litryn_justification_equal(whole.result, again.result));
         CHECK(litryn_justification_kept_lines(again.result) == v.segments[before].first_line);
+        CHECK(reads.first == v.segments[before].first_line && reads.count > 0 &&
+              reads.count <= v.segments[before].line_count);
         const size_t moved = litryn_justification_adjusted_spaces(whole.result);
         size_t summed = 0;
         for (size_t i = 0; i < v.segment_count; ++i)
+        {
             summed += v.segments[i].adjusted_spaces;
+        }
         CHECK(moved && moved == summed && moved == moved_spaces(whole.result) &&
               litryn_justification_adjusted_spaces(again.result) == moved &&
               moved_spaces(again.result) == moved);
@@ -919,8 +1018,25 @@ static bool kept_before(void)
             CHECK(litryn_justification_kept_lines(again.result) ==
                   2 * (v.segments[2].line_count + v.segments[3].line_count) +
                       v.segments[before].line_count);
+            for (size_t i = 0; i < paragraphs; ++i)
+            {
+                size_t ordinal = SIZE_MAX;
+                const litryn_justification_segment *g =
+                    litryn_justification_paragraph(again.result, i, &ordinal);
+                CHECK(g && ordinal == i && g->paragraph == i);
+            }
             litryn_justification_destroy(again.result);
         }
+        /* Even identical line records cannot supply a different last-line policy. */
+        q.reuse = &reuse;
+        q.justify_last = true;
+        CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) == LITRYN_OK &&
+              again.result && !litryn_justification_kept_lines(again.result));
+        litryn_justification_destroy(again.result);
+        reads.share = INT64_MIN;
+        q.reuse = NULL;
+        CHECK(litryn_justification_build(litryn_allocator_system(), &q, &again) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
         litryn_justification_destroy(whole.result);
         litryn_line_compose_destroy(c.result);
         cleanup(&s);
@@ -942,7 +1058,9 @@ static bool math_glue_split(void)
         {.x_offset = 711111, .y_offset = 1422222, .flags = LITRYN_TYPESETTING_GLYPH_MATH_GLUE},
         {.x_offset = 1777777, .y_offset = 0, .flags = LITRYN_TYPESETTING_GLYPH_MATH_GLUE}};
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
-    litryn_layout_unit stretch, shrink, out;
+    litryn_layout_unit stretch;
+    litryn_layout_unit shrink;
+    litryn_layout_unit out;
     CHECK(litryn_math_glue_capacity(g, 4, inch, 1000, &stretch, &shrink) == LITRYN_OK);
     /* 711111/6400000 and 1777777/6400000 of an inch, each rounded once. */
     CHECK(stretch == 477218514 + 1193045949 && shrink == 954437028);
@@ -965,7 +1083,9 @@ int main(void)
     if (!ratio() || !basics() || !transformed() || !suppression() || !controls() ||
         !bidi_fragments() || !varied_runs() || !failures() || !locality() || !kept_before() ||
         !math_glue_split())
+    {
         return 1;
+    }
     printf("justification suite fingerprint=%016llx\n", (unsigned long long)suite_fingerprint);
     puts("PASS justification exact spacing, suppression, bidi, transformed provenance, "
          "allocation/locality");

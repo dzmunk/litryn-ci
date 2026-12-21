@@ -422,11 +422,10 @@ typedef struct litryn_typesetting_request
     bool retain;
     /* Optional: a retaining result of an earlier call with the same allocator, direction and font
      * callbacks and resources (immutable since). Consumed unless the call returns an error, which
-     * leaves it unchanged and the caller's. The longest runs of paragraphs equal to its first and
-     * last ones are kept from it, moved and renumbered; only the paragraphs between are shaped.
-     * The records equal a cold call's. Between calls a retained result's itemization and its runs'
-     * key strings refer to the realization it was made from, which may be gone: read it only as
-     * `previous`, never through litryn_typesetting_get, until a call has patched it. */
+     * leaves it unchanged and the caller's. Equal paragraphs are kept in order across changed
+     * intervals. Only unmatched paragraphs are shaped. The records equal a cold call's.
+     * Between calls the itemization and run keys may refer to a realization already gone.
+     * Read a retained result only as `previous` until a call has patched it. */
     litryn_typesetting_result *previous;
     /* The generation (litryn_typesetting_generation) of a new result; a patched `previous` counts
      * on from its own, and a new result made beside `previous` starts above it. A caller keeping
@@ -804,8 +803,8 @@ void litryn_typesetting_rebind(litryn_typesetting_result *, const litryn_text_it
 void litryn_typesetting_destroy(litryn_typesetting_result *result);
 /* A shaping chunk (litryn_typesetting_piece.chunk) held by one more owner, which keeps its
  * records until that owner lets it go: for a composition reading its clusters and glyphs there. */
-void litryn_typesetting_chunk_hold(const void *chunk);
-void litryn_typesetting_chunk_let_go(const void *chunk);
+void litryn_typesetting_chunk_hold(const void *held);
+void litryn_typesetting_chunk_let_go(const void *held);
 /* Counts the patches of a retained result: one more each time a call patches it. */
 litryn_u64 litryn_typesetting_generation(const litryn_typesetting_result *result);
 /* Every record equal, field by field: the check of a patched result against a cold one. */

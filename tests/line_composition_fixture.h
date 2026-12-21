@@ -128,12 +128,16 @@ static litryn_result font(void *user, const litryn_typesetting_font_request *q,
     backend *b = user;
     (void)q;
     if (b->patch && b->failure == 1)
+    {
         return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
     ++b->fonts;
     *out = (litryn_typesetting_font){.found = !(b->patch && b->failure == 2),
                                      .face = {.value = b->patch && b->failure == 3 ? 2 : 1}};
     if (b->alternate_faces && q->key.family.length == 5 && memcmp(q->family, "Other", 5) == 0)
+    {
         out->face.value = 2;
+    }
     return LITRYN_OK;
 }
 
@@ -147,7 +151,9 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
         b->bot_calls += q->beginning;
         b->eot_calls += q->ending;
         if (b->failure == 4)
+        {
             return LITRYN_ERROR_OUT_OF_MEMORY;
+        }
         if (b->failure == 5)
         {
             *accepted = false;
@@ -159,11 +165,14 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     litryn_typesetting_shaper_glyph *g = NULL;
     if (litryn_allocate(litryn_allocator_system(), 8192 * sizeof(*g),
                         _Alignof(litryn_typesetting_shaper_glyph), (void **)&g) != LITRYN_OK)
+    {
         return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
     size_t n = 0;
     size_t start = 0;
     litryn_utf8_decoder decoder = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
+    {
         if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
         {
             if (n >= 8190)
@@ -175,22 +184,34 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             litryn_u32 cp = litryn_utf8_decoded_scalar(&decoder);
             int64_t advance = b->zero || cp == 0xad || cp == 0x200b ? 0 : 10;
             if (b->patch)
+            {
                 advance = cp == 0xad ? 0 : (b->patch_advance ? b->patch_advance : 12);
+            }
             if (b->patch && cp == 0x2010 && b->mark_advance)
+            {
                 advance = b->mark_advance;
+            }
             if (b->negative)
+            {
                 advance = -advance;
+            }
             if (b->nonmonotonic)
             {
                 const int64_t a[] = {30, -10, -30, 10, 20};
                 if (q->logical_start + start < 5)
+                {
                     advance = a[q->logical_start + start];
+                }
             }
             if (b->seed != 0)
+            {
                 advance = (int64_t)(((q->logical_start + start) * 1103515245U + b->seed) % 61) - 30;
+            }
             size_t cluster = b->combined && !b->patch ? 0 : start;
             if (b->partial_cluster && start < 4)
+            {
                 cluster = 0;
+            }
             g[n++] = (litryn_typesetting_shaper_glyph){
                 .glyph = cp + (b->patch ? 1000U : 0U),
                 .x_advance = advance,
@@ -202,7 +223,9 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
                         ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
                         : 0};
             if (b->patch && b->bad_concat && b->shapes >= 3)
+            {
                 g[n - 1].flags |= LITRYN_TYPESETTING_UNSAFE_TO_CONCAT;
+            }
             if (b->multiple)
             {
                 g[n - 1].x_advance = 4;
@@ -211,15 +234,20 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             }
             start = i + 1;
         }
+    }
     if (b->empty)
+    {
         n = 0;
+    }
     if (q->direction == LITRYN_TYPESETTING_RTL)
+    {
         for (size_t i = 0; i < n / 2; ++i)
         {
             litryn_typesetting_shaper_glyph t = g[i];
             g[i] = g[n - 1 - i];
             g[n - 1 - i] = t;
         }
+    }
     *accepted = true;
     const litryn_result r = emit(sink, g, n, b->upem ? b->upem : 1,
                                  b->concat ? LITRYN_TYPESETTING_CONCAT_SAFETY_VALID : 0);
@@ -251,7 +279,9 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
                                     .direction = direction};
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s->shaped) == LITRYN_OK);
     if (s->shaped.outcome != LITRYN_TYPESETTING_SHAPED)
+    {
         fprintf(stderr, "shaping refusal %d at %zu\n", s->shaped.outcome, s->shaped.logical_start);
+    }
     CHECK(s->shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->shaped.result, &s->tv) == LITRYN_OK);
     CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, NULL, &s->breaks) ==
@@ -284,9 +314,13 @@ static litryn_result policy(void *user, const litryn_line_discretionary_policy_r
     ++b->policies;
     b->latest_floor = q->left_transform_floor;
     if (q->left_transform_floor > q->line_start)
+    {
         ++b->floors;
+    }
     if (b->failure == 6)
+    {
         return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
     *available = b->failure != 7;
     *t = (litryn_line_discretionary_transform){.left = {.logical_start = q->trigger_start,
                                                         .logical_length = q->trigger_length,
@@ -352,9 +386,11 @@ static bool compose(setup *s, backend *b, litryn_layout_unit width, litryn_line_
     litryn_line_compose_request q = request(s, b, width);
     litryn_result status = litryn_line_compose_build(litryn_allocator_system(), &q, r);
     if (status != LITRYN_OK || r->outcome != LITRYN_LINE_COMPOSE_READY)
+    {
         fprintf(stderr, "compose status=%d outcome=%d line=%zu boundary=%zu child=%d/%d\n", status,
                 status == LITRYN_OK ? (int)r->outcome : -1, r->line_start, r->boundary,
                 r->reconstruction, r->discretionary);
+    }
     CHECK(status == LITRYN_OK && r->outcome == LITRYN_LINE_COMPOSE_READY && r->result);
     CHECK(litryn_line_compose_get(r->result, v) == LITRYN_OK);
     return true;

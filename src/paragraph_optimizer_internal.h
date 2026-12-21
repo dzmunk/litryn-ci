@@ -492,6 +492,7 @@ litryn_result litryn_optimizer_evaluate_measure(litryn_optimizer_builder *,
 litryn_result litryn_optimizer_flow_spacing(litryn_optimizer_builder *, litryn_layout_unit);
 litryn_result litryn_optimizer_flow_before(litryn_optimizer_builder *, size_t);
 /* Past a full region to the next one's top. */
+void litryn_optimizer_along_full(litryn_optimizer_builder *, litryn_optimizer_cursor *);
 void litryn_optimizer_skip_full(litryn_optimizer_builder *, litryn_optimizer_cursor *);
 
 /* Whether `height` more fits in a region from `used`; always in the virtual overset suffix. */
@@ -656,6 +657,26 @@ litryn_result litryn_optimizer_tracking_prepare(litryn_optimizer_builder *,
                                                 litryn_compose_prepared_boundary *);
 litryn_result litryn_optimizer_tracking_verify(litryn_optimizer_builder *,
                                                const litryn_tracking_view *);
+
+typedef struct litryn_optimizer_plan_line
+{
+    litryn_paragraph_optimizer_line value;
+    litryn_paragraph_expansion_line expansion;
+    litryn_paragraph_tracking_line tracking;
+} litryn_optimizer_plan_line;
+
+litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *, size_t lines,
+                                              size_t paragraphs);
+/* A position-free plan becomes the forced path for the exact placement check. */
+litryn_result litryn_optimizer_force_plan(litryn_optimizer_builder *, size_t paragraph,
+                                          const litryn_optimizer_plan_line *, size_t count);
+/* With placed NULL, restore from the given start and reserve the paragraph.
+ * Otherwise try the current flow from the cursor. Only a successful trial appends
+ * lines and advances the cursor. */
+litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *, size_t paragraph,
+                                            const litryn_optimizer_plan_line *, size_t count,
+                                            litryn_optimizer_cursor *, bool *placed);
+
 litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *);
 /* A hit restores the paragraph complete, or, for a plan reused at another cursor under
  * uniform flow, leaves *replay set with forced_plan holding its lines. */
@@ -670,7 +691,7 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *, size_t,
  * in paragraph_optimizer.c). */
 litryn_result litryn_optimizer_place_kept_line(litryn_optimizer_builder *, size_t paragraph,
                                                size_t ordinal, litryn_paragraph_vertical,
-                                               litryn_layout_unit measure,
+                                               const litryn_line_plan_line *plan,
                                                litryn_optimizer_cursor *,
                                                litryn_paragraph_flow_line *, bool *placed);
 /* The plan litryn_optimizer_reuse_load replayed, set without its search where the exact search

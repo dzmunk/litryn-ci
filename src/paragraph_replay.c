@@ -8,6 +8,15 @@
             return status_; \
     } while (0)
 
+/* The selected scores live through both the replay and its cold check. Justification
+ * only asks for a line when distributing that line's space. */
+static litryn_layout_unit scaled_first(void *user, size_t line)
+{
+    const litryn_vector *scores = user;
+    const litryn_paragraph_expansion_line *lines = scores->data;
+    return line < scores->length ? lines[line].applied : 0;
+}
+
 /* Lines [from, end)'s spacing against their plans. */
 static litryn_result check_spacing(litryn_optimizer_builder *b, litryn_justification_reader *vr,
                                    size_t from, size_t end)
@@ -171,36 +180,14 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
     litryn_optimizer_reuse_justification(b, &kept_spacing);
     q.reuse = kept_spacing.takes ? &kept_spacing : NULL;
     q.keep = b->request->reuse != NULL;
-    /* Each line's glyph scaling takes its scored share before word spacing. */
-    const size_t scaled_lines =
-        b->request->expansion_policy ? b->result->expansion_lines.length : 0;
-    litryn_layout_unit *scaled_first = NULL;
-    litryn_result spaced = LITRYN_OK;
-    if (scaled_lines)
+    if (b->request->expansion_policy)
     {
-        void *memory = NULL;
-        spaced =
-            scaled_lines > SIZE_MAX / sizeof(litryn_layout_unit)
-                ? LITRYN_ERROR_LIMIT
-                : litryn_allocate(b->result->allocator, scaled_lines * sizeof(litryn_layout_unit),
-                                  _Alignof(litryn_layout_unit), &memory);
-        scaled_first = memory;
-    }
-    if (spaced == LITRYN_OK && scaled_first)
-    {
-        const litryn_paragraph_expansion_line *scored = b->result->expansion_lines.data;
-        for (size_t i = 0; i < scaled_lines; ++i)
-        {
-            scaled_first[i] = scored[i].applied;
-        }
         q.scaled_first = scaled_first;
-        q.scaled_first_count = scaled_lines;
+        q.scaled_user = &b->result->expansion_lines;
     }
     litryn_justification_report justified = {0};
-    if (spaced == LITRYN_OK)
-    {
-        spaced = litryn_justification_build(litryn_optimizer_reuse_allocator(b), &q, &justified);
-    }
+    litryn_result spaced =
+        litryn_justification_build(litryn_optimizer_reuse_allocator(b), &q, &justified);
     if (spaced == LITRYN_OK && q.reuse && b->request->reuse_verify &&
         justified.outcome == LITRYN_JUSTIFICATION_READY)
     {
@@ -220,11 +207,6 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
         {
             litryn_justification_destroy(justified.result);
         }
-    }
-    if (scaled_first)
-    {
-        litryn_deallocate(b->result->allocator, scaled_first,
-                          scaled_lines * sizeof(litryn_layout_unit), _Alignof(litryn_layout_unit));
     }
     TRY(spaced);
     b->report.kept_spacing_lines = justified.outcome == LITRYN_JUSTIFICATION_READY && q.reuse
