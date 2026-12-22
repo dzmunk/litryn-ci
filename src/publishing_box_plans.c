@@ -1243,8 +1243,8 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
         const litryn_publishing_frame *f =
             at < p->source_frame_count ? (const litryn_publishing_frame *)p->frames.data + at
                                        : NULL;
-        if (!f || f->generated || f->instance || f->node == SIZE_MAX || !f->whole.length ||
-            f->whole.source_entry)
+        if (!f || f->generated || f->instance || f->node == SIZE_MAX || !f->own_origin.length ||
+            f->own_origin.source_entry)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1270,9 +1270,9 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
         litryn_result r = length > SIZE_MAX - 32
                               ? LITRYN_ERROR_OVERFLOW
                               : litryn_spelling_extend(&room, length + 32, &scratch);
-        r = r == LITRYN_OK ? litryn_publish_box_option(source, revision, f->whole, "column-rule",
-                                                       f->rule_value, value, remove, compact,
-                                                       scratch, length + 32, &plan)
+        r = r == LITRYN_OK ? litryn_publish_box_option(source, revision, f->own_origin,
+                                                       "column-rule", f->rule_value, value, remove,
+                                                       compact, scratch, length + 32, &plan)
                            : r;
         r = r == LITRYN_OK
                 ? litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes, capacity)
@@ -1327,8 +1327,8 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
         const litryn_publishing_frame *f =
             at < p->source_frame_count ? (const litryn_publishing_frame *)p->frames.data + at
                                        : NULL;
-        if (!f || f->generated || f->instance || f->node == SIZE_MAX || !f->whole.length ||
-            f->whole.source_entry)
+        if (!f || f->generated || f->instance || f->node == SIZE_MAX || !f->own_origin.length ||
+            f->own_origin.source_entry)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1337,7 +1337,7 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
             own = ((const litryn_publishing_graphic *)p->frame_paints.data)[f->paint_box - 1];
         }
         own.node = f->node;
-        own.whole = f->whole;
+        own.whole = f->own_origin;
         g = &own;
     }
     if (field == 12 || field == 13)
@@ -1582,8 +1582,8 @@ litryn_result litryn_publishing_frame_text_option(const litryn_publishing *p,
     const size_t at = find(&p->frames, frame);
     const litryn_publishing_frame *f =
         at < p->source_frame_count ? (const litryn_publishing_frame *)p->frames.data + at : NULL;
-    if (!f || f->generated || f->instance || f->along || f->node == SIZE_MAX || !f->whole.length ||
-        f->whole.source_entry)
+    if (!f || f->generated || f->instance || f->along || f->node == SIZE_MAX ||
+        !f->own_origin.length || f->own_origin.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1620,7 +1620,7 @@ litryn_result litryn_publishing_frame_text_option(const litryn_publishing *p,
     }
     litryn_publishing_graphic_plan plan = {0};
     char scratch[POINTS_BYTES + 32];
-    TRY(litryn_publish_box_option(source, revision, f->whole,
+    TRY(litryn_publish_box_option(source, revision, f->own_origin,
                                   field ? "first-baseline" : "vertical-align", written, spelled,
                                   chosen == 0, compact, scratch, sizeof(scratch), &plan));
     TRY(litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes, capacity));
@@ -1795,7 +1795,7 @@ static const litryn_publishing_margin_written *margin_owner(const litryn_publish
             !strcmp(pages[i].id, owner))
         {
             now = &pages[i].margin_written[field];
-            *record = pages[i].whole;
+            *record = pages[i].own_origin;
             *page = true;
         }
     }
@@ -2297,7 +2297,7 @@ static litryn_result decorations_plan(const litryn_publishing *p, const litryn_s
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         value = row->decorations_origin;
-        whole = row->whole;
+        whole = row->own_origin;
     }
     else if (flow != SIZE_MAX)
     {

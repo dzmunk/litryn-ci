@@ -757,7 +757,7 @@ litryn_result litryn_publishing_frame_properties(const litryn_publishing *p,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_frame *frame = (const litryn_publishing_frame *)p->frames.data + at;
-    if (frame->whole.source_entry)
+    if (frame->own_origin.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Another file of the book: edited in its own
                                                  session. */
@@ -793,9 +793,10 @@ litryn_result litryn_publishing_frame_properties(const litryn_publishing *p,
         else
         {
             /* It follows the frame's subject: before `)` when that is all the list holds. */
-            size_t place = frame->whole.start + 1;
+            size_t place = frame->own_origin.start + 1;
             bool closing = false;
-            TRY(litryn_publish_after_subject(source, revision, frame->whole, &place, &closing));
+            TRY(litryn_publish_after_subject(source, revision, frame->own_origin, &place,
+                                             &closing));
             const int n = snprintf(missing, sizeof(missing),
                                    closing ? ",columns:%u" : "columns:%u,", columns);
             if (n < 0 || (size_t)n >= sizeof(missing))
@@ -808,7 +809,7 @@ litryn_result litryn_publishing_frame_properties(const litryn_publishing *p,
     char spelled[48];
     char both[sizeof(missing) + sizeof(spelled)];
     litryn_source_edit edit = {0};
-    TRY(litryn_publish_balance_edit(p, source, revision, frame->whole, frame->column_balance,
+    TRY(litryn_publish_balance_edit(p, source, revision, frame->own_origin, frame->column_balance,
                                     frame->balance_origin, frame->balance_binding, balance, spelled,
                                     sizeof(spelled), &edit));
     if (plan.count && edit.insert_length && !edit.delete_length && !plan.edits[0].delete_length &&
@@ -908,7 +909,7 @@ bool litryn_publish_mutation_page(const litryn_publishing *p, const char *id)
     const size_t at = find(&p->pages, id);
     const litryn_publishing_page *pages = p->pages.data;
     return at != SIZE_MAX && pages[at].opening != LITRYN_PUBLISHING_PAGE_BLANK &&
-           !pages[at].whole.source_entry;
+           !litryn_publishing_page_origin(pages + at, p->sequences.data).source_entry;
 }
 
 /* A new element shares the document's ids with text elements. A generated name must
@@ -1931,7 +1932,7 @@ litryn_result litryn_publishing_extend_thread(litryn_allocator allocator,
      * copied, the list written and the frame ending it are the session's own file's bytes, else
      * they are edited in their own file's session. */
     if (tail->next_id[0] || tail->generated || page->sequence != SIZE_MAX ||
-        story->sequence != SIZE_MAX || story->own || tail->whole.source_entry ||
+        story->sequence != SIZE_MAX || story->own || tail->own_origin.source_entry ||
         tail->listed.source_entry || story->through.source_entry || page->declaration.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2161,7 +2162,7 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *p,
                 !strcmp(pages[i].id, owner))
             {
                 now = &pages[i].numbering;
-                record = pages[i].whole;
+                record = pages[i].own_origin;
             }
         }
     }
@@ -3160,7 +3161,7 @@ litryn_result litryn_publishing_frame_shape(const litryn_publishing *p, const li
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + at;
-    if (f->whole.source_entry)
+    if (f->own_origin.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Another file of the book: edited in its own
                                                  session. */
@@ -3373,7 +3374,7 @@ litryn_result litryn_publishing_frame_path_option(const litryn_publishing *p,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + at;
-    if (f->whole.source_entry)
+    if (f->own_origin.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Another file of the book: edited in its own
                                                  session. */

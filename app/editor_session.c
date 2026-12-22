@@ -1472,7 +1472,7 @@ static bool named_elsewhere(const litryn_publishing_view *v, unsigned tables, co
     }
     for (size_t i = 0; (tables & BOOK_FRAMES) && i < v->source_frame_count; ++i)
     {
-        elsewhere |= v->frames[i].whole.source_entry && named(v->frames[i].id, name, length);
+        elsewhere |= v->frames[i].own_origin.source_entry && named(v->frames[i].id, name, length);
     }
     for (size_t i = 0; (tables & BOOK_OWNERS) && i < v->owner_count; ++i)
     {
@@ -1480,7 +1480,8 @@ static bool named_elsewhere(const litryn_publishing_view *v, unsigned tables, co
     }
     for (size_t i = 0; (tables & BOOK_PAGES) && i < v->page_count; ++i)
     {
-        elsewhere |= v->pages[i].whole.source_entry && named(v->pages[i].id, name, length);
+        elsewhere |= litryn_publishing_page_origin(v->pages + i, v->sequences).source_entry &&
+                     named(v->pages[i].id, name, length);
     }
     for (size_t i = 0; (tables & BOOK_SEQUENCES) && i < v->sequence_count; ++i)
     {
@@ -1685,7 +1686,7 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
         const bool extend = c->composition_value == LITRYN_FRAME_FIT_EXTEND;
         elsewhere =
             tail &&
-            (tail->whole.source_entry ||
+            (litryn_publishing_frame_origin(tail, v.sequences).source_entry ||
              (extend &&
               (tail->listed.source_entry ||
                (tail->story < v.story_count && v.stories[tail->story].through.source_entry) ||

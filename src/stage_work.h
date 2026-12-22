@@ -46,6 +46,8 @@ typedef enum litryn_stage
 typedef struct litryn_stage_work
 {
     litryn_stage_count stage[LITRYN_STAGES];
+    /* Subset of graph records made across all attempts, including sizing retries. */
+    size_t graph_text_made;
     /* Paragraph shaper input, including probes and retries, excluding context. */
     size_t shaper_bytes;
     /* Glyph geometry's runs made (litryn_glyph_geometry_work.runs_made), its walks of its runs
@@ -91,6 +93,7 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     {
         litryn_stage_count_add(&to->stage[i], &from->stage[i]);
     }
+    to->graph_text_made = litryn_stage_sum(to->graph_text_made, from->graph_text_made);
     to->relocation_segments = litryn_stage_sum(to->relocation_segments, from->relocation_segments);
     to->relocation_stops = litryn_stage_sum(to->relocation_stops, from->relocation_stops);
     to->shared_object_chunks =

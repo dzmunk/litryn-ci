@@ -1396,7 +1396,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
         return hinted(
             c, at, along ? LITRYN_PUBLISHING_HINT_FRAME_ALONG : LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
     }
-    TRY(litryn_publish_declaration_origins(c, h, &f.whole, &f.declaration));
+    TRY(litryn_publish_declaration_origins(c, h, &f.own_origin, &f.declaration));
     if (litryn_authored_handle_is_valid(v[8]))
     {
         /* Text in one frame is a story of its own routed through it (LANGUAGE §5). */
@@ -1409,7 +1409,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
                                      .first_frame = SIZE_MAX,
                                      .sequence = SIZE_MAX,
                                      .own = true,
-                                     .whole = f.whole,
+                                     .whole = f.own_origin,
                                      .declaration = f.declaration};
         s.composition = litryn_authored_handle_null();
         s.route = litryn_authored_handle_null();

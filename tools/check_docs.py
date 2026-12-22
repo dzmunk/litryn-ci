@@ -31,6 +31,8 @@ SOURCES = (
     "src/publishing_tree.c",
     "src/publishing_place.c",
     "src/publishing_expand.c",
+    "src/publishing_pages.c",
+    "src/publishing_warnings.c",
     "src/publishing_names.c",
     "src/publishing_plans.c",
     "src/publishing_page_plans.c",

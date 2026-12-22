@@ -1941,7 +1941,7 @@ litryn_result litryn_publishing_frame_geometry(
         return LITRYN_ERROR_RELATIONSHIP; /* Its place is its group's arrangement. */
     }
     frame = frames[at];
-    if (frame.whole.source_entry)
+    if (frame.own_origin.source_entry)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Another file of the book: edited in its own
                                                  session. */
@@ -2066,9 +2066,9 @@ litryn_result litryn_publishing_frame_geometry(
             return LITRYN_ERROR_LIMIT;
         }
         /* New options follow the frame's subject: before `)` when it is all the list holds. */
-        size_t start = frame.whole.start + 1;
+        size_t start = frame.own_origin.start + 1;
         bool closing = false;
-        TRY(litryn_publish_after_subject(source, revision, frame.whole, &start, &closing));
+        TRY(litryn_publish_after_subject(source, revision, frame.own_origin, &start, &closing));
         if (closing)
         {
             memmove(missing + 1, missing, missing_length - 1);

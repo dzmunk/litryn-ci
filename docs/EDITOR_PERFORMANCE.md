@@ -36,7 +36,8 @@ comparisons, the comparisons themselves, neighbours visited and runs taken by re
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
 can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
-graph each authored node it walks and text item it makes, the source projection the bytes it scans (made), copies
+graph its collector visits and missing-node scans (walked), text items built, charged graph
+records and semantic entries (made), the source projection the bytes it scans (made), copies
 from the previous projection (zero for shared text) and compares in the patch, line breaks the
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
 visited for language warnings (walked), line geometry the adjustments checked for
@@ -69,10 +70,19 @@ record accounts for the rest. The table isolates that accounting change on those
 | List Backspace | +4,756 | 4,462 | +294 |
 | Contents letter | +3,841 | 4,174 | −333 |
 
-With held mapping ranges, the three prose totals are 4,269, 17,076 and 40,995.
+With held mapping ranges and the same graph accounting, the prose totals are 4,269, 17,076 and 40,995.
 The writer compares 28, 68 and 131 tuples. Work still grows with the number of
 units. At 264 pages the corresponding totals are 61,441 for a notes letter,
 54,745 for a list letter, 76,362 for list Backspace and 45,650 for a contents letter.
+
+The previous graph counter added the number of authored nodes for each build.
+The current one uses the collector's visit and record charges, including attempts
+before a problem gets a stand-in. For a prose letter the collector visits 290 at
+each size, with 52, 310 and 793 records made. These include one text item and three
+records per page (page, frame and layer). A notes letter makes 126, 756 and 1,934.
+This change in accounting cannot be treated as a speedup. Visits exclude work
+inside other readers such as semantic indexing. Count their outputs separately
+and keep checking instructions.
 
 Keep the owner boundaries. They let a single Enter after 10,500 blanks write five
 target tuples, even when the targets have the same logical offset. The list pays
@@ -575,17 +585,18 @@ story (A4, Tinos) in Firefox 162.0 and Chrome 159.0.8154.58. Four rounds per lan
 alternated which build ran first. Each session typed ten characters one at a time
 into the middle paragraph. All 32 sessions passed the source, history and caret checks.
 Each cell gives the median and nearest-rank p95 of 40 keys in ms. The candidate
-tree equals `37c4ed5ac` and the baseline tree equals `cae428d76`. Setup installs
+code matches `9734764b7` and the baseline matches `cae428d76`. Setup installs
 the observer before dispatch. Inclusive includes that setup.
 
 | Lane | Target | Baseline caret | Candidate caret | Setup | Inclusive |
 | --- | --- | --- | --- | --- | --- |
-| Wasm, Firefox | 30 / 60 | 37 / 44 | 37 / 48 | 8 / 11 | 45.5 / 57 |
-| Wasm, Chrome | 25 / 50 | 31.1 / 55.8 | 30.2 / 55.8 | 6.9 / 7.4 | 37.4 / 63 |
-| Native, Firefox | 20 / 40 | 30.5 / 44 | 32 / 40 | 9 / 11 | 41 / 49 |
-| Native, Chrome | 16 / 33 | 20 / 33.2 | 19.6 / 32.2 | 7.8 / 8.4 | 27.6 / 39.8 |
+| Wasm, Firefox | 30 / 60 | 38 / 44 | 37 / 46 | 8 / 10 | 45 / 56 |
+| Wasm, Chrome | 25 / 50 | 31.6 / 50.1 | 27.5 / 53.2 | 7 / 8.5 | 35.95 / 60.5 |
+| Native, Firefox | 20 / 40 | 31 / 44 | 31 / 44 | 9 / 11 | 40 / 52 |
+| Native, Chrome | 16 / 33 | 19.6 / 34.6 | 19.9 / 30.2 | 7.85 / 9.2 | 27.8 / 39.6 |
 
-**All four medians miss. Wasm Chrome also misses p95.** The paired sessions
+**All four medians miss. Wasm Chrome and native Firefox also miss p95.**
+The paired sessions
 do not establish a consistent latency improvement. These are typing measurements
 only. The [frozen schedule](#frozen-schedule) also covers other actions and fixtures.
 
@@ -596,10 +607,10 @@ Medians of intervals need not add to the median total.
 
 | Lane | Through scheduling | Layout and capture | Handoff | Transfer | Staging | Install commit | To caret |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Wasm, Firefox | 8 | 14.5 | 1 | 6 | 5 | 1 | 2 |
-| Wasm, Chrome | 3.5 | 12.15 | 0.7 | 2.55 | 2.9 | 0.6 | 4.4 |
-| Native, Firefox | 9 | 9 | 0 | 4 | 5 | 1 | 2 |
-| Native, Chrome | 4.4 | 7.8 | 0.4 | 1.5 | 2.8 | 0.6 | 1.7 |
+| Wasm, Firefox | 8 | 13 | 1 | 5 | 5 | 1 | 2 |
+| Wasm, Chrome | 3.6 | 10.25 | 0.7 | 1.6 | 2.95 | 0.6 | 2.05 |
+| Native, Firefox | 9 | 8 | 0 | 4 | 5 | 1 | 2 |
+| Native, Chrome | 5.25 | 7.6 | 0.4 | 1.5 | 2.8 | 0.6 | 1.8 |
 
 A separate session per lane on `5704d39a2` measured ten Enter edits
 (`numbered-prose-1544`, visual split).
@@ -645,27 +656,27 @@ is included in the preceding column. Do not add it again.
 | Lane | Semantic | Shape | Line break through replay | Geometry | Capture and inspection | Outlines and serialization | Serialization alone | Sum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Wasm, Firefox | 0 | 0 | 1 | 1 | 2 | 2 | 2 | 6 |
-| Wasm, Chrome | 0.20 | 0.20 | 0.90 | 0.80 | 1.10 | 1.50 | 1.50 | 4.65 |
-| Native, Firefox | 0.139 | 0.110 | 0.646 | 0.649 | 1.369 | 1.268 | 1.266 | 4.434 |
-| Native, Chrome | 0.154 | 0.107 | 0.664 | 0.702 | 0.994 | 1.060 | 1.058 | 3.747 |
+| Wasm, Chrome | 0.10 | 0.15 | 0.90 | 0.70 | 1.20 | 1.30 | 1.30 | 4.50 |
+| Native, Firefox | 0.117 | 0.110 | 0.635 | 0.645 | 1.363 | 1.282 | 1.281 | 4.286 |
+| Native, Chrome | 0.123 | 0.110 | 0.666 | 0.696 | 0.986 | 0.992 | 0.990 | 3.634 |
 
 Wasm Firefox exceeded the median sum bound. Every lane exceeded the composition
-bound. Whole publication on the 3,955-paragraph prose fixture takes 85.04 million
-instructions for a letter and 353.36 million for an early split. With notes the
-figures are 173.42 and 532.65 million. Both split ratios exceed the 1.5 goal.
+bound. Whole publication on the 3,955-paragraph prose fixture takes 83.82 million
+instructions for a letter and 352.16 million for an early split. With notes the
+figures are 171.93 and 531.14 million. Both split ratios exceed the 1.5 goal.
 These worker measurements use the [instruction protocol](ROADMAP.md#one-incremental-design).
 They have different scope from the browser timings.
 
 ### The page's part of a keystroke
 
 Each candidate sample parsed at most one page. In Wasm Firefox the median
-verification inside transfer was 2 ms and installation keys inside staging took
+verification inside transfer was 3 ms and installation keys inside staging took
 2 ms. The install commit includes page replacement. The frame endpoint does
 not isolate SVG insertion, browser style, layout or paint. Use a separate browser
 trace to attribute those costs. Keep trace overhead out of acceptance samples.
 
 **Completion state matters.** Two additional Wasm sessions of ten keys per
-browser per state used the same candidate and story. One state held background
+browser per state used `37c4ed5ac` and the same story. One state held background
 completion after opening. The other waited for every page before typing.
 The pending count stayed fixed through each session. These diagnostic controls
 do not change the normal schedule.

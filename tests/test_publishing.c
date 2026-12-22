@@ -3360,7 +3360,7 @@ static bool readable_declarations(void)
                   y.frames[i].lengths[j].absolute.denominator);
         }
         CHECK(y.frames[i].origins[LITRYN_PUBLISHING_INSET].length == 0);
-        CHECK(y.frames[i].declaration.start < y.frames[i].whole.start);
+        CHECK(y.frames[i].declaration.start < y.frames[i].own_origin.start);
     }
     litryn_publishing_report_destroy(&a);
     litryn_publishing_report_destroy(&b);
@@ -4841,8 +4841,8 @@ static bool generated_rows(void)
     CHECK(v.page_count == 5 && v.sequence_count == 1 && v.story_count == 1 &&
           !strcmp(v.pages[4].id, "@body/4") && v.pages[4].occurrence == 4 &&
           v.pages[4].sequence == 0 && v.sequences[0].story == 0 &&
-          v.sequences[0].occurrences == 4 && v.sequences[0].first_page == 1 &&
-          v.images[0].page == 0);
+          v.sequences[0].occurrences == 4 && !v.sequences[0].gap_count &&
+          v.sequences[0].first_page == 1 && v.images[0].page == 0);
     /* Generated body frames thread the story through each occurrence. */
     CHECK(v.source_frame_count == 0 && v.frame_count == 4 && v.stories[0].first_frame == 0);
     for (size_t i = 0; i < 4; ++i)
@@ -8731,6 +8731,105 @@ static bool frame_own_text(void)
     return true;
 }
 
+/* A generated page and frame have no authored range of their own.
+ * Moving and growing the flow must change both locations without
+ * modifying either occurrence. */
+static bool occurrence_origins(void)
+{
+    const char *texts[] = {"\\paginate{Hello.}\n", "\\paginate(columns:1){Hello.}\n",
+                           "\n\n\\paginate(columns: 1){Hello again.}\n"};
+    fixture files[3] = {0};
+    litryn_publishing_report reports[3] = {0};
+    litryn_publishing_view views[3];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK(prepare(files + i, texts[i]));
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), files[i].source,
+                                                (litryn_source_id){91}, files[i].authored, NULL,
+                                                NULL, reports + i) == LITRYN_OK &&
+              reports[i].result);
+        CHECK(litryn_publishing_get(reports[i].result, views + i) == LITRYN_OK &&
+              views[i].page_count == 1 && views[i].frame_count == 1 &&
+              views[i].sequence_count == 1);
+    }
+    const litryn_publishing_page *page = views[0].pages;
+    const litryn_publishing_frame *frame = views[0].frames;
+    CHECK(page->sequence == 0 && frame->generated && frame->sequence == 0 &&
+          !page->own_origin.length && !frame->own_origin.length);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_authored_origin p = litryn_publishing_page_origin(page, views[i].sequences);
+        const litryn_authored_origin f = litryn_publishing_frame_origin(frame, views[i].sequences);
+        const char *arguments = strchr(texts[i], '(');
+        CHECK(p.role == LITRYN_AUTHORED_ORIGIN_ARGUMENT_LIST);
+        if (arguments)
+        {
+            CHECK(p.start == (size_t)(arguments - texts[i]) &&
+                  p.length == (size_t)(strchr(arguments, ')') - arguments) + 1);
+        }
+        else
+        {
+            CHECK(!p.length && p.start == strlen("\\paginate"));
+        }
+        CHECK(p.start == f.start && p.length == f.length && p.source_entry == f.source_entry &&
+              p.role == f.role && p.occurrence == f.occurrence);
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_publishing_report_destroy(reports + i);
+        destroy(files + i);
+    }
+    return true;
+}
+
+/* Compare random access and the frame cursor to independently walking the
+ * resolved pages. Consecutive insertions share a boundary. End pages add none. */
+static bool occurrence_positions(void)
+{
+    const char text[] = "\\page(front,width:4in,height:5in)\n"
+                        "\\paginate(one,width:4in,height:5in){A.\n\n\\page(a){}\n\n"
+                        "B.\n\n\\page(b){}\n\nC.\n\n\\page(c){}\n\nD.}\n"
+                        "\\paginate(two,width:4in,height:5in){Before.\n\n\\page(d){}\n\nAfter.}\n";
+    fixture f = {0};
+    CHECK(prepare(&f, text));
+    const unsigned counts[] = {17, 7};
+    for (unsigned i = 1; i <= counts[0]; ++i)
+    {
+        const unsigned after[] = {1, i, i, 3};
+        const litryn_publishing_occurrences resolved = {
+            .counts = counts, .count = 2, .after = after, .after_count = 4};
+        litryn_publishing_report r = {0};
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source,
+                                                (litryn_source_id){91}, f.authored, &resolved, NULL,
+                                                &r) == LITRYN_OK &&
+              r.result);
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 29 &&
+              v.sequence_count == 2 && v.frame_count == 24);
+        CHECK(v.sequences[0].gap_count == (i == 1 || i == counts[0] ? 1u : 2u));
+        CHECK(v.sequences[1].gap_count == 1);
+        unsigned seen[2] = {0};
+        for (size_t j = 0; j < v.page_count; ++j)
+        {
+            const size_t flow = v.pages[j].sequence;
+            if (flow != SIZE_MAX)
+            {
+                CHECK(flow < 2);
+                const unsigned k = ++seen[flow];
+                CHECK(k <= counts[flow] && v.pages[j].occurrence == k);
+                CHECK(litryn_publish_occurrence_page(r.result, flow, k) == j);
+                const size_t frame = v.sequences[flow].first_frame + k - 1;
+                CHECK(frame < v.frame_count && v.frames[frame].page == j &&
+                      v.frames[frame].sequence == flow && v.frames[frame].occurrence == k);
+            }
+        }
+        CHECK(seen[0] == counts[0] && seen[1] == counts[1]);
+        litryn_publishing_report_destroy(&r);
+    }
+    destroy(&f);
+    return true;
+}
+
 /* A page written inside a paginate's text (LANGUAGE §4 rule 3) stands after the occurrence its
  * position falls on: `after`, as sizing resolves it, or after the flow's last occurrence. */
 static bool written_pages(void)
@@ -8757,6 +8856,7 @@ static bool written_pages(void)
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 5);
         const unsigned place = after ? after : 3;
+        CHECK(v.sequences[0].gap_count == (place < 3));
         CHECK(!strcmp(v.pages[place].id, "map") && v.pages[place].inserted == 1 &&
               v.pages[place].width.absolute.numerator == 4 && !strcmp(v.pages[4].id, "back"));
         /* Its paper is the paginate's unless it says otherwise; it is no root page to reorder. */
@@ -9138,24 +9238,58 @@ static bool graph_readers(void)
     return true;
 }
 
+/* Lua bodies contribute quoted style names without execution.
+ * The same spelling in ordinary text has no such effect. */
+static bool quoted_style_reads(void)
+{
+    const char *text = "\\lua{local key='helper'}\n"
+                       "\\style(helper,leading:16pt)\n"
+                       "\\style(incommand,leading:15pt)\n"
+                       "\\style(unread,leading:14pt)\n"
+                       "\\command(example){return \"incommand\"}\n"
+                       "\\paginate(body){Text 'unread'.}\n";
+    fixture f = {0};
+    litryn_publishing_report report = {0};
+    litryn_publishing_view v;
+    CHECK(prepare(&f, text) && build_named_files(&f, text, &report));
+    CHECK(report.outcome == LITRYN_PUBLISHING_READY &&
+          litryn_publishing_get(report.result, &v) == LITRYN_OK);
+    size_t unused = 0;
+    for (size_t i = 0; i < v.warning_count; ++i)
+    {
+        if (v.warnings[i].kind == LITRYN_PUBLISHING_WARNING_UNUSED_STYLE)
+        {
+            const size_t at = v.warnings[i].origin.start;
+            CHECK(at >= (size_t)(strstr(text, "\\style(unread") - text) &&
+                  at < (size_t)(strstr(text, "\\command") - text));
+            ++unused;
+        }
+    }
+    CHECK(unused == 1);
+    litryn_publishing_report_destroy(&report);
+    destroy(&f);
+    return true;
+}
+
 int main(void)
 {
-    if (!graph_readers() || !refusals_name_their_problem() || !opentype_style_plans() ||
-        !tracking_style_plans() || !transform_style_plans() || !overprint_style_plans() ||
-        !text_stroke_style_plans() || !math_font_style_plans() || !graphic_paint_plans() ||
-        !fill_none_plans() || !options_give_back() || !graphic_line_plans() || !box_edit_plans() ||
-        !edge_edit_plans() || !corner_and_styled_plans() || !style_box_plans() ||
-        !counter_style_plans() || !empty_body_warnings() || !off_page_warnings() ||
-        !semantic_bounds() || !page_numbering_plans() || !margin_text_plans() ||
-        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
-        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
-        !frame_own_text() || !delete_style_ownership() || !duplicate_style_limits() ||
-        !generated_formatting() || !readable_declarations() ||
-        !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
-        !free_frame_names() || !long_frame_names() || !page_creation_restates_nothing() ||
-        !extend_restates_nothing() || !sibling_order() || !language_admission() ||
-        !subjects_first() || !flow_geometry() || !generated_rows() || !flow_edits() ||
-        !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
+    if (!quoted_style_reads() || !graph_readers() || !refusals_name_their_problem() ||
+        !opentype_style_plans() || !tracking_style_plans() || !transform_style_plans() ||
+        !overprint_style_plans() || !text_stroke_style_plans() || !math_font_style_plans() ||
+        !graphic_paint_plans() || !fill_none_plans() || !options_give_back() ||
+        !graphic_line_plans() || !box_edit_plans() || !edge_edit_plans() ||
+        !corner_and_styled_plans() || !style_box_plans() || !counter_style_plans() ||
+        !empty_body_warnings() || !off_page_warnings() || !semantic_bounds() ||
+        !page_numbering_plans() || !margin_text_plans() || !numbering_formats_whole() ||
+        !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
+        !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !occurrence_positions() || !occurrence_origins() || !frame_own_text() ||
+        !delete_style_ownership() || !duplicate_style_limits() || !generated_formatting() ||
+        !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||
+        !readable_creation() || !free_frame_names() || !long_frame_names() ||
+        !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
+        !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||
+        !flow_edits() || !idless_producer_edits() || !grown_frames() || !generated_page_objects() ||
         !composer_cascade())
     {
         return 1;

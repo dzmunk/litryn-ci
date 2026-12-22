@@ -3258,7 +3258,7 @@ static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_
     r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &from, &graph) : r;
     if (r == LITRYN_OK && s->policy.native->work)
     {
-        litryn_stage_count_add(&s->policy.native->work->stage[LITRYN_STAGE_GRAPH], &graph.work);
+        litryn_publishing_work_add(s->policy.native->work, &graph);
     }
     const litryn_result staged = litryn_live_text_chunks_stage(
         s, r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY ? graph.result : NULL,

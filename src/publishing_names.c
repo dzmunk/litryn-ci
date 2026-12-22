@@ -578,7 +578,7 @@ void litryn_publish_nested_setup(collector *c)
     litryn_authored_handle content;
     litryn_authored_node_info info;
     if (litryn_authored_result_root_content(c->authored, &content) != LITRYN_OK ||
-        litryn_authored_result_node(c->authored, content, &info) != LITRYN_OK)
+        node(c, content, &info) != LITRYN_OK)
     {
         return;
     }
@@ -588,7 +588,7 @@ void litryn_publish_nested_setup(collector *c)
         litryn_authored_handle child;
         litryn_authored_node_info n;
         if (litryn_authored_result_child(c->authored, content, i, &child) != LITRYN_OK ||
-            litryn_authored_result_node(c->authored, child, &n) != LITRYN_OK)
+            node(c, child, &n) != LITRYN_OK)
         {
             return;
         }
@@ -597,15 +597,15 @@ void litryn_publish_nested_setup(collector *c)
             top = child;
         }
     }
-    for (litryn_authored_handle h = litryn_authored_handle_null();
-         litryn_authored_result_next_node(c->authored, &h);)
+    graph_node_walk walk = graph_nodes_begin(c);
+    for (litryn_authored_handle h; graph_nodes_next(c, &walk, &h);)
     {
         if (omitted(c, h))
         {
             continue; /* Left out: as if not written. */
         }
         litryn_authored_node_info n;
-        if (litryn_authored_result_node(c->authored, h, &n) != LITRYN_OK)
+        if (node(c, h, &n) != LITRYN_OK)
         {
             return;
         }
@@ -900,7 +900,7 @@ litryn_result litryn_publish_collect_names(collector *c)
             continue; /* Left out: as if not written. */
         }
         litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(c->authored, h, &n));
+        TRY(node(c, h, &n));
         if (n.kind == LITRYN_AUTHORED_RECORD && n.entry_count && n.entry_count <= 2 &&
             !n.issue_count)
         {
@@ -3591,8 +3591,8 @@ static litryn_result story_non_printing(collector *c, size_t at, bool *out)
             const litryn_publishing_problem problem = {
                 .outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                 .hint = LITRYN_PUBLISHING_HINT_NON_PRINTING_THREAD,
-                .origin = frames[f].whole,
-                .left_out = frames[f].whole};
+                .origin = frames[f].own_origin,
+                .left_out = frames[f].own_origin};
             bool listed = false;
             const litryn_publishing_problem *found = c->standing.data;
             for (size_t k = 0; k < c->standing.length && !listed; ++k)
@@ -4228,7 +4228,7 @@ litryn_result litryn_publish_lua_text_calls(collector *c)
             continue; /* Left out: as if not written. */
         }
         litryn_authored_node_info n;
-        status = litryn_authored_result_node(c->authored, h, &n);
+        status = node(c, h, &n);
         if (status != LITRYN_OK)
         {
             break;

@@ -2759,7 +2759,9 @@ def module_check() -> None:
             # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
             "resource_digest.h",
         },
-        "publishing_expand.c": {
+        "publishing_pages.c": {"publishing_internal.h", "litryn/vector.h"},
+        "publishing_expand.c": {"publishing_internal.h", "litryn/vector.h"},
+        "publishing_warnings.c": {
             "publishing_internal.h",
             "library.h",
             "litryn/vector.h",

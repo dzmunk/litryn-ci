@@ -355,7 +355,7 @@ publication. They describe the work to remove, with no weighting for the cost of
 
 | Step | Reader | Records | End state |
 | --- | --- | ---: | --- |
-| 2 | Graph | 7,951 | Follow changed nodes and declared reads. Retain unaffected page records and labels. |
+| 2 | Graph | 1,083 | Follow changed nodes and declared reads. Retain unaffected page records and labels. |
 | 2 | Realization | 11,867 | Hold places, occurrences and contexts in relative chunks. Derive bases from sums. |
 | 2 | Evaluated view | 7,911 | Take held ranges and the source index directly. Project only changed or requested positions. |
 | 4 | Pagination | 3,955 | Share placement runs after cursor convergence. Charge genuinely shifted breaks per affected page. |
@@ -456,10 +456,18 @@ reader still scans an unaffected range.
 - Done. The [graph](PUBLISHING.md#the-graphs-text-chunks) and
   [realization](PUBLISHING.md#realization-by-chunk) read one ordered edit list.
   The view shares sealed text and takes positions from the same source index.
-- Open. Bound projections as listed above. Track readers of generated numbers,
-  notes, heading keeps, wrappers and objects whose counts shift.
-- Open. Replace whole walks for diagnostics, maths, missing values, quoted styles,
-  code fonts and unlisted graph nodes with declared reads.
+- Done. Style warnings and nested setup use listed graph nodes when available.
+- Done. Inserted pages split occurrence ranges. Frame generation and random
+  access use the same boundaries, with no index entry per generated page.
+  Generated page and frame locations come from the current flow.
+- Open first. Pass stable page, frame and layer ranges from the graph to its readers.
+  Derive page order and numbering from the prefix and current occurrence input.
+  A moved source span still needs its current owner and revision. Check the first
+  changed page, a shifted insertion and the first equal suffix against a full graph.
+- Open. Bound semantic reading, realization and projection. Track readers of generated
+  numbers, notes, heading keeps, wrappers and objects whose counts shift.
+- Open. Replace whole walks for diagnostics, maths, missing values, code fonts and
+  unlisted graph nodes with declared reads.
 
 **3. Shaping, breaks and hyphenation**
 

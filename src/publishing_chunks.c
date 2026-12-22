@@ -512,7 +512,7 @@ static litryn_result verify(collector *c, scratch *s)
          litryn_authored_result_next_node(c->authored, &h);)
     {
         litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(c->authored, h, &n));
+        TRY(node(c, h, &n));
         bool read = false;
         TRY(graph_node(c, (pending_node){.node = h}, &n, NULL, false, &read, NULL));
         if (!read)
@@ -563,7 +563,7 @@ litryn_result litryn_publish_text_chunks(collector *c)
         }
         if (r == LITRYN_OK)
         {
-            c->report.work.made = litryn_stage_sum(c->report.work.made, t.made);
+            c->report.text_items_made = litryn_stage_sum(c->report.text_items_made, t.made);
             r = litryn_vector_append(&m->text_chunks, &t, 1);
             if (r != LITRYN_OK)
             {

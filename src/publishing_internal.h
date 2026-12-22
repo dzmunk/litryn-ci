@@ -68,6 +68,14 @@ typedef struct layer_name
     size_t index;
 } layer_name;
 
+/* An interruption in a flow's generated pages. All written pages and
+ * spread blanks after this occurrence count towards the same prefix. */
+typedef struct page_gap
+{
+    unsigned after;
+    size_t preceding;
+} page_gap;
+
 struct litryn_publishing
 {
     litryn_allocator allocator;
@@ -82,7 +90,7 @@ struct litryn_publishing
         styled_paints, box_edges, style_objects, images, resources, sequences, declarations, uses,
         owners, nodes, layers, shapes, path_segments, placements, placement_overrides, values,
         value_uses, value_bindings, warnings, fonts, inputs, use_arguments, input_strings, strings,
-        occurrence_pages, identity, spots, element_paragraphs, outline_spans;
+        page_gaps, identity, spots, element_paragraphs, outline_spans;
     /* The items of each root child's text (litryn_publishing_text_chunks), in root child order:
      * what the walks over the text read of each item (PUBLISHING "The graph's text chunks"). */
     litryn_vector text_chunks;
@@ -1194,6 +1202,11 @@ litryn_result litryn_publish_text_places(collector *c);
 
 litryn_result litryn_publish_anchor_wraps(collector *c);
 
+/* An existing generated occurrence, one-based, in resolved page order. */
+size_t litryn_publish_occurrence_page(const litryn_publishing *model, size_t sequence,
+                                      unsigned occurrence);
+
+litryn_result litryn_publish_expand_pages(collector *c);
 litryn_result litryn_publish_page_instances(collector *c);
 
 litryn_result litryn_publish_instance_rows(collector *c);

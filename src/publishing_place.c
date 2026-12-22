@@ -339,7 +339,7 @@ litryn_result litryn_publish_instance_rows(collector *c)
                                          .wrap_ignore = instance->in_text,
                                          .vertical_align = item->vertical_align,
                                          .align_value = item->align_value,
-                                         .whole = item->whole};
+                                         .own_origin = item->whole};
         frame.id = frame.story_id = story.id;
         frame.page_id = pages[instance->page].id;
         for (size_t field = 0; field < LITRYN_PUBLISHING_FRAME_LENGTHS; ++field)

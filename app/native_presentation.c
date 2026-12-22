@@ -2311,7 +2311,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                         ? graph.frames[layout->refused_frame].baseline_value
                     : graph.frames[layout->refused_frame].grow_binding.length
                         ? graph.frames[layout->refused_frame].grow_binding
-                        : graph.frames[layout->refused_frame].whole;
+                        : litryn_publishing_frame_origin(graph.frames + layout->refused_frame,
+                                                         graph.sequences);
                 if (at.length)
                 {
                     report->origin = at;

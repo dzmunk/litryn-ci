@@ -357,6 +357,11 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             {
                 CHECK(work.shaper_bytes && work.shaper_bytes <= 64);
             }
+            /* The prose collector need only visit the changed region. */
+            if (document == 0 && e == 0)
+            {
+                CHECK(work.stage[LITRYN_STAGE_GRAPH].walked <= 290);
+            }
             /* A letter in the notes fixture can leave a gap of kept pages between
              * the edit and the rest. Each flow needs at most one more search. */
             if (document == 1 && e == 0)

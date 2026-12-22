@@ -1025,7 +1025,8 @@ typedef struct litryn_publishing_page
      * the document's slug, both measured from the trim. */
     litryn_quantity_length bleed[4], slug[4];
     litryn_publishing_edges bleed_edges; /* Its own `bleed:` as written. */
-    litryn_authored_origin whole, declaration;
+    /* Occurrences take the current flow's origin. Only other rows store one here. */
+    litryn_authored_origin own_origin, declaration;
     litryn_authored_origin body_origin;        /* Its body, empty without braces. */
     litryn_authored_origin decorations_origin; /* Its `decorations:` value, empty without one. */
     litryn_authored_origin margin_text_origins[2];      /* Its `header:` and `footer:` likewise. */
@@ -1127,9 +1128,9 @@ typedef struct litryn_publishing_sequence
     unsigned occurrences;           /* Resolved count in this graph. */
     size_t first_page, first_frame; /* SIZE_MAX without occurrences. */
     size_t owner;                   /* The tree owner of the flow's ordered body. */
-    /* Where its occurrence k is among all pages: `occurrence_pages[page_map + k - 1]` of the
-     * graph. Pages written inside its text may stand between its occurrences. */
-    size_t page_map;
+    /* Generated occurrences advance from first_page, interrupted only by
+     * pages placed in the flow's text. One boundary per interruption. */
+    size_t first_gap, gap_count;
 } litryn_publishing_sequence;
 
 typedef enum litryn_publishing_paragraph_field
@@ -1668,11 +1669,29 @@ typedef struct litryn_publishing_frame
     litryn_quantity_length path_lengths[2];
     litryn_authored_origin path_origins[2];
     int64_t along_start, along_end, along_length;
-    /* `listed`: this frame's entry in its story's `through:` list; empty when unlisted. */
-    litryn_authored_origin whole, declaration, listed, columns_origin, balance_origin,
+    /* Generated body frames take the current flow's origin. Other frames
+     * store their own. `listed` is the frame's entry in its story's
+     * `through:` list, empty when unlisted. */
+    litryn_authored_origin own_origin, declaration, listed, columns_origin, balance_origin,
         balance_binding;
     litryn_authored_origin style_value; /* Its own `style:` as written, else empty. */
 } litryn_publishing_frame;
+
+/* Resolve a location against the sequences of the same graph. This is
+ * diagnostic provenance. Editing still requires an authored owner. */
+static inline litryn_authored_origin
+litryn_publishing_page_origin(const litryn_publishing_page *page,
+                              const litryn_publishing_sequence *flows)
+{
+    return page->sequence == SIZE_MAX ? page->own_origin : flows[page->sequence].whole;
+}
+
+static inline litryn_authored_origin
+litryn_publishing_frame_origin(const litryn_publishing_frame *frame,
+                               const litryn_publishing_sequence *flows)
+{
+    return frame->generated ? flows[frame->sequence].whole : frame->own_origin;
+}
 
 typedef enum litryn_publishing_graphic_kind
 {
@@ -3037,9 +3056,19 @@ typedef struct litryn_publishing_report
     litryn_publishing_hint hint;             /* The problem a refusal names, or none. */
     litryn_publishing_dependency dependency; /* Set with DEPENDENCY; its texts held in `text`. */
     litryn_held_text text;
-    /* Each authored node in the graph (walked) and each text item built (made). */
+    /* Collector visits and missing-node scans (walked), text items built,
+     * charged graph records and semantic entries (made),
+     * accumulated across attempts when standing in for a problem. */
     litryn_stage_count work;
+    size_t text_items_made; /* Text subset of work.made, including discarded attempts. */
 } litryn_publishing_report;
+
+static inline void litryn_publishing_work_add(litryn_stage_work *work,
+                                              const litryn_publishing_report *graph)
+{
+    litryn_stage_count_add(&work->stage[LITRYN_STAGE_GRAPH], &graph->work);
+    work->graph_text_made = litryn_stage_sum(work->graph_text_made, graph->text_items_made);
+}
 
 /* Gives back its graph and the texts it holds, and leaves it empty; a copy of a report is
  * destroyed once. */
@@ -3301,7 +3330,7 @@ const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litr
 /* Pages the flow could occupy with every other flow unchanged. */
 unsigned litryn_publishing_sequence_capacity(const litryn_publishing_view *, size_t sequence_index);
 /* The same for a flow of `occurrences` in a graph of `page_count` pages. */
-unsigned litryn_publishing_flow_capacity(unsigned occurrences, size_t page_count);
+unsigned litryn_publishing_flow_capacity(unsigned current, size_t page_count);
 /* True when root Content child `index` is a declaration, configuration or setup. */
 void litryn_publishing_destroy(litryn_publishing *);
 /* The stage-2 semantic index of this graph's source; lives with the graph. */

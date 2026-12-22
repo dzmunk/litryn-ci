@@ -117,7 +117,8 @@ static int unit_decimal(char *out, size_t size, const char *prefix, const char *
     {
         return -2;
     }
-    unsigned long long a = per[unit][0], b = per[unit][1];
+    unsigned long long a = per[unit][0];
+    unsigned long long b = per[unit][1];
     unsigned long long g = gcd_ull(n, b);
     n /= g ? g : 1;
     b /= g ? g : 1;
@@ -135,6 +136,10 @@ static int unit_decimal(char *out, size_t size, const char *prefix, const char *
     {
         n /= g;
         d /= g;
+    }
+    if (!d)
+    {
+        return -2;
     }
     /* d terminates in base ten within `places` digits exactly when scale is a multiple of it. */
     unsigned long long scale = 1;
@@ -391,7 +396,7 @@ litryn_result litryn_publish_lowering_issue_at(collector *c, litryn_authored_han
     for (;;)
     {
         litryn_authored_node_info n;
-        TRY(litryn_authored_result_node(c->authored, h, &n));
+        TRY(node(c, h, &n));
         for (size_t i = 0; i < n.issue_count; ++i)
         {
             litryn_authored_issue issue;
@@ -418,8 +423,7 @@ litryn_result litryn_publish_lowering_issue_at(collector *c, litryn_authored_han
                 child = e.target;
             }
             litryn_authored_node_info m;
-            if (litryn_authored_handle_is_valid(child) &&
-                litryn_authored_result_node(c->authored, child, &m) == LITRYN_OK &&
+            if (litryn_authored_handle_is_valid(child) && node(c, child, &m) == LITRYN_OK &&
                 (m.flags &
                  (LITRYN_AUTHORED_NODE_HAS_ISSUES | LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES)))
             {
@@ -663,7 +667,8 @@ litryn_result litryn_publishing_library_name(const litryn_publishing *p, litryn_
     {
         return LITRYN_OK;
     }
-    const size_t a = strlen(library), b = name->length;
+    const size_t a = strlen(library);
+    const size_t b = name->length;
     char *end = NULL;
     TRY(litryn_spelling_extend(name, a + 1, &end));
     memmove(name->bytes + a + 1, name->bytes, b);
@@ -1224,10 +1229,12 @@ litryn_result litryn_publish_shade_rows(collector *c)
                  * pixels or copies are content, bounded at paint. */
                 e->shade_paint_bounds = true;
             }
-            else if (n->kind == LITRYN_PUBLISHING_NODE_INSTANCE)
+            else if (n->kind == LITRYN_PUBLISHING_NODE_INSTANCE ||
+                     n->kind == LITRYN_PUBLISHING_NODE_FRAME ||
+                     n->kind == LITRYN_PUBLISHING_NODE_TEXT)
             {
-                /* A use of an artwork: its instance and map give it geometry of its own,
-                 * bounded where paint draws it. */
+                /* Artwork instances have their own transforms. Text covers by
+                 * its glyph outlines and stroke. Paint bounds both after layout. */
                 e->shade_paint_bounds = true;
                 continue;
             }
@@ -1251,15 +1258,6 @@ litryn_result litryn_publish_shade_rows(collector *c)
                 const litryn_publishing_resource *r = &resources[images[n->object].resource];
                 drawn = litryn_publish_resource_pixels(r) || litryn_publish_resource_drawing(r);
             }
-            else if (n->kind == LITRYN_PUBLISHING_NODE_FRAME ||
-                     n->kind == LITRYN_PUBLISHING_NODE_TEXT)
-            {
-                /* A frame's text covers by its glyphs' outlines (a text-stroke's pen around them),
-                 * which a hard shade copies as filled and stroked outlines. Its box and its text's
-                 * ink are bounded at paint, once the text is set. */
-                e->shade_paint_bounds = true;
-                continue;
-            }
             if (!drawn)
             {
                 return hinted(c, at, LITRYN_PUBLISHING_HINT_EFFECT_CONTENT);
@@ -1272,7 +1270,10 @@ litryn_result litryn_publish_shade_rows(collector *c)
             TRY(litryn_publish_leaf_extent(c, nodes, k, &extent));
             for (size_t q = 0; extent.any && q < 4; ++q)
             {
-                int64_t x = 0, y = 0, px, py;
+                int64_t x = 0;
+                int64_t y = 0;
+                int64_t px;
+                int64_t py;
                 const litryn_result corner =
                     litryn_publish_signed_units((q & 1u ? extent.hi : extent.lo)[0].as.length,
                                                 &x) == LITRYN_OK
@@ -1526,6 +1527,7 @@ static litryn_result collect(collector *c)
     const size_t *declared = m->declarations.data;
     /* Styles first: an object reads its style wherever that is declared (LANGUAGE §6). */
     for (size_t pass = 0; pass < 2; ++pass)
+    {
         for (size_t d = 0; d < m->declarations.length; ++d)
         {
             litryn_authored_handle h;
@@ -1570,6 +1572,7 @@ static litryn_result collect(collector *c)
             }
             TRY(entries[at].append(c, h));
         }
+    }
 
     /* New declarations follow the last declaration. */
     size_t insertion = litryn_source_length(m->source);
@@ -1729,7 +1732,8 @@ static litryn_result column_compute(const litryn_publishing *p, size_t frame, si
     {
         /* A shaped frame's box is its outline's bounds where its origin stands (LANGUAGE §5):
          * x and y place the origin, the bounds start shape_box from it. */
-        const int64_t dx = f->shape_box[0], dy = f->shape_box[1];
+        const int64_t dx = f->shape_box[0];
+        const int64_t dy = f->shape_box[1];
         if ((dx > 0 && (box.left > INT64_MAX - dx || box.right > INT64_MAX - dx)) ||
             (dx < 0 && (box.left < INT64_MIN - dx || box.right < INT64_MIN - dx)) ||
             (dy > 0 && (box.top > INT64_MAX - dy || box.bottom > INT64_MAX - dy)) ||
@@ -1781,7 +1785,8 @@ static bool columns_same(const litryn_publishing_frame *a, const litryn_publishi
                                   LITRYN_PUBLISHING_INSET, LITRYN_PUBLISHING_GUTTER};
     for (size_t i = 0; i < sizeof(read) / sizeof(*read); ++i)
     {
-        const litryn_quantity_length x = a->lengths[read[i]], y = b->lengths[read[i]];
+        const litryn_quantity_length x = a->lengths[read[i]];
+        const litryn_quantity_length y = b->lengths[read[i]];
         if (!rational_same(x.absolute, y.absolute) || !rational_same(x.em, y.em))
         {
             return false;
@@ -1902,7 +1907,7 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_vector_destroy(&p->placements);
         litryn_vector_destroy(&p->placement_overrides);
         litryn_vector_destroy(&p->inputs);
-        litryn_vector_destroy(&p->occurrence_pages);
+        litryn_vector_destroy(&p->page_gaps);
         litryn_vector_destroy(&p->identity);
         litryn_vector_destroy(&p->hyphenate_exceptions);
         litryn_vector_destroy(&p->spots);
@@ -2065,7 +2070,8 @@ static litryn_result left_out_marks(collector *c, const left_out_set *set)
         bool placed = true;
         for (size_t i = 0; i < 4 && placed; ++i)
         {
-            int64_t x, y;
+            int64_t x;
+            int64_t y;
             placed =
                 litryn_affine_apply(&content, corners[i][0], corners[i][1], &x, &y) == LITRYN_OK;
             bounds[0] = placed && x < bounds[0] ? x : bounds[0];
@@ -2351,8 +2357,7 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     }
     if (status == LITRYN_OK)
     {
-        status =
-            litryn_vector_init(&p->occurrence_pages, allocator, sizeof(size_t), _Alignof(size_t));
+        status = litryn_vector_init(&p->page_gaps, allocator, sizeof(page_gap), _Alignof(page_gap));
     }
     if (status == LITRYN_OK)
     {
@@ -2456,7 +2461,8 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
              commands.outcome == LITRYN_COMMAND_MANIFEST_LIMIT) &&
             commands.origin.length)
         {
-            litryn_authored_origin at = commands.origin, named;
+            litryn_authored_origin at = commands.origin;
+            litryn_authored_origin named;
             if (litryn_authored_handle_is_valid(commands.subject) &&
                 litryn_publish_whole(&c, commands.subject, &named) == LITRYN_OK)
             {
@@ -2574,7 +2580,6 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
         status = collect(&c);
     }
     litryn_vector_destroy(&c.figure_sites);
-    litryn_vector_destroy(&c.graph_nodes);
     litryn_vector_destroy(&c.element_sites);
     litryn_vector_destroy(&c.drawn_sites);
     litryn_vector_destroy(&c.tree_calls);
@@ -2609,6 +2614,7 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
         litryn_publish_nested_setup(&c);
         status = LITRYN_OK;
     }
+    litryn_vector_destroy(&c.graph_nodes);
     if (status == LITRYN_OK && c.lua_missed && (!c.lua || !c.lua->stand_ins) &&
         c.report.outcome != LITRYN_PUBLISHING_DEPENDENCY)
     {
@@ -2676,6 +2682,11 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     }
     /* A refusal's texts, held in the graph while it was built, are the report's own. */
     litryn_publishing_report report = c.report;
+    /* Charge what each attempt produced, even if a stand-in causes
+     * another attempt. The semantic index owns its entries separately. */
+    report.work.made = litryn_stage_sum(report.text_items_made, c.budget.records);
+    report.work.made = litryn_stage_sum(report.work.made, p->semantics.entries.length);
+    report.work.walked = c.budget.visits;
     litryn_held_text_init(&report.text, allocator);
     if (status == LITRYN_OK && c.report.outcome != LITRYN_PUBLISHING_READY)
     {
@@ -2803,19 +2814,19 @@ static litryn_result left_out_unit(const litryn_authored_result *a, litryn_probl
                 *out = litryn_authored_handle_null();
             }
         }
-        else if (kind == LITRYN_PROBLEM_CLASS_OPTION &&
-                 (((m.kind == LITRYN_AUTHORED_BINDING ||
-                    m.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT) &&
-                   (held == LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
-                    held == LITRYN_AUTHORED_RECORD)) ||
-                  held == LITRYN_AUTHORED_SEQUENCE))
+        else
         {
-            *out = next;
-        }
-        else if (kind == LITRYN_PROBLEM_CLASS_OBJECT && next_body &&
-                 m.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
-        {
-            *out = next;
+            const bool argument =
+                (m.kind == LITRYN_AUTHORED_BINDING ||
+                 m.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT) &&
+                (held == LITRYN_AUTHORED_CONSTRUCT_INVOCATION || held == LITRYN_AUTHORED_RECORD);
+            if ((kind == LITRYN_PROBLEM_CLASS_OPTION &&
+                 (argument || held == LITRYN_AUTHORED_SEQUENCE)) ||
+                (kind == LITRYN_PROBLEM_CLASS_OBJECT && next_body &&
+                 m.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION))
+            {
+                *out = next;
+            }
         }
         statement = false;
         body = next_body && m.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION;
@@ -2986,7 +2997,7 @@ void litryn_publishing_report_destroy(litryn_publishing_report *report)
 /* What syntax found missing (a value, an argument between two commas) owns no bytes and reads as
  * not written: syntax names it. A document syntax found nothing in is not walked. */
 static litryn_result missing_nodes(const litryn_authored_result *a, litryn_allocator allocator,
-                                   left_out_set *set)
+                                   left_out_set *set, size_t *visited)
 {
     litryn_authored_handle root;
     litryn_authored_node_info n;
@@ -2999,6 +3010,7 @@ static litryn_result missing_nodes(const litryn_authored_result *a, litryn_alloc
     for (litryn_authored_handle h = litryn_authored_handle_null();
          litryn_authored_result_next_node(a, &h);)
     {
+        *visited = litryn_stage_sum(*visited, 1);
         TRY(litryn_authored_result_node(a, h, &n));
         if (n.kind == LITRYN_AUTHORED_MISSING)
         {
@@ -3107,7 +3119,9 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
 {
     left_out_set set = {.count = authored ? litryn_authored_result_node_count(authored) : 0};
     litryn_held_text_init(&set.text, allocator);
-    litryn_result r = missing_nodes(authored, allocator, &set);
+    litryn_stage_count previous_work = {0};
+    size_t previous_text = 0;
+    litryn_result r = missing_nodes(authored, allocator, &set, &previous_work.walked);
     if (r == LITRYN_OK)
     {
         r = build(allocator, source, id, authored, occurrences, libraries, false, values, pictures,
@@ -3238,6 +3252,8 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         }
         if (r == LITRYN_OK)
         {
+            litryn_stage_count_add(&previous_work, &out->work);
+            previous_text = litryn_stage_sum(previous_text, out->text_items_made);
             litryn_publishing_report_destroy(out); /* Refused: what it holds is its texts. */
             r = build(allocator, source, id, authored, occurrences, libraries, false, values,
                       pictures, &set, derive, out);
@@ -3250,6 +3266,8 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
          * problem, as it would with none standing in; at its first missing file when one is, which
          * its host may still supply. */
         const litryn_publishing_problem *first = set.problems.data;
+        litryn_stage_count_add(&previous_work, &out->work);
+        previous_text = litryn_stage_sum(previous_text, out->text_items_made);
         litryn_publishing_report_destroy(out);
         *out = (litryn_publishing_report){
             .outcome = first->outcome, .origin = first->origin, .hint = first->hint};
@@ -3280,6 +3298,11 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
     litryn_vector_destroy(&set.problems);
     litryn_vector_destroy(&set.missing);
     litryn_held_text_destroy(&set.text);
+    if (r == LITRYN_OK)
+    {
+        litryn_stage_count_add(&out->work, &previous_work);
+        out->text_items_made = litryn_stage_sum(out->text_items_made, previous_text);
+    }
     return r;
 }
 
@@ -3386,14 +3409,8 @@ litryn_result litryn_publishing_build_values(
     const litryn_publishing_pictures *pictures, const litryn_publishing_derivation *from,
     litryn_publishing_report *out)
 {
-    const litryn_result r = build_standing(allocator, source, id, authored, occurrences, libraries,
-                                           values, pictures, from, out);
-    if (r == LITRYN_OK && authored)
-    {
-        out->work.walked =
-            litryn_stage_sum(out->work.walked, litryn_authored_result_node_count(authored));
-    }
-    return r;
+    return build_standing(allocator, source, id, authored, occurrences, libraries, values, pictures,
+                          from, out);
 }
 
 const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *p,
@@ -3586,7 +3603,8 @@ static litryn_result node_whole(const litryn_authored_result *authored, litryn_a
 {
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, h, &n));
-    size_t start = SIZE_MAX, end = 0;
+    size_t start = SIZE_MAX;
+    size_t end = 0;
     *found = false;
     for (size_t i = 0; i < n.origin_count; ++i)
     {
@@ -3649,7 +3667,8 @@ static litryn_result frame_text_call(const litryn_publishing *p, const litryn_so
     }
     TRY(litryn_authored_result_name_segment(authored, call.name, 0, &spelled));
     /* Written in the frame's own text: a use's body it shows lies outside it. */
-    litryn_authored_origin text = {0}, at = {0};
+    litryn_authored_origin text = {0};
+    litryn_authored_origin at = {0};
     bool found = false;
     TRY(node_whole(authored, s->body, &text, &found));
     TRY(found ? node_whole(authored, node, &at, &found) : LITRYN_OK);

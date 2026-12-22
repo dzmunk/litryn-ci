@@ -2287,8 +2287,11 @@ nothing to it and leaves it as it was. Plain prose and calls that only affect la
 such as paragraph markers and page numbers, contribute no semantic reads. Nested content
 still contributes its own effects. The full semantic walk visits every item. The walks of every node
 read, in handle order, the nodes outside the texts' items (a walk of the rest of the tree) and the
-nodes the chunks list; with a node left out, which the walks read as not written, they read every
-node.
+nodes the chunks list. The warning reader (`src/publishing_warnings.c`) checks
+quoted style names only in the main file's Lua body origins, including command
+declarations, without executing the source. A refusal can still use the same list
+to locate nested setup before the collector releases it. Before the list is ready
+or with a node left out, the reader visits every node.
 
 The session keeps the text chunks of the graph used to select faces once publication succeeds.
 A failed publication leaves the previous chunks in place. The next graph and realization use
@@ -2299,6 +2302,20 @@ receives the identities of the replaced items. For a pure insertion it also rebu
 adjacent item. A book, a mismatch in revision or files, an update outside that text, the
 full paragraph control and publication reuse off all require a full build. Under verify every chunk is made again too and compared, and the nodes listed must be every
 node a walk of every node reads.
+
+Page order and generated frames use one boundary per interruption of a flow
+(`src/publishing_pages.c`). A boundary records the last occurrence before the
+insertion and the cumulative number of intervening pages. It includes a blank
+before a spread. Contiguous occurrences use the flow's first page directly.
+Random access searches those boundaries. Frame generation advances through them
+in order. Pages inserted after the last occurrence affect only later flows.
+
+A generated page and its body frame refer to the current flow for the source
+location of its argument list (the insertion point for an omitted list).
+They have no source range of their own. A declared
+page or frame carries its own origin. A spread blank keeps the spread's origin
+and an item frame keeps the item's. A diagnostic can report these locations.
+An edit still needs proof of its authored owner in the current publication.
 
 Open: the pages the graph expands from the occurrence counts, each page's record and label made
 again every build; a reading of a text with many notes, headings or lists reads every item holding

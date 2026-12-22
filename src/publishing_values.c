@@ -1842,7 +1842,7 @@ litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
                                        litryn_publishing_paragraph *out)
 {
     litryn_authored_node_info n;
-    TRY(litryn_authored_result_node(c->authored, h, &n));
+    TRY(node(c, h, &n));
     litryn_authored_origin at;
     TRY(litryn_publish_whole(c, h, &at));
     litryn_authored_list listed;
@@ -1874,7 +1874,7 @@ litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
         litryn_authored_node_info entry;
         if (status == LITRYN_OK)
         {
-            status = litryn_authored_result_node(c->authored, item.target, &entry);
+            status = node(c, item.target, &entry);
         }
         if (status == LITRYN_OK)
         {
@@ -1916,7 +1916,7 @@ litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
         litryn_authored_node_info p;
         if (status == LITRYN_OK)
         {
-            status = litryn_authored_result_node(c->authored, position, &p);
+            status = node(c, position, &p);
         }
         if (status == LITRYN_OK && p.kind == LITRYN_AUTHORED_SYMBOL)
         {
@@ -2037,8 +2037,7 @@ litryn_result litryn_publish_field_binding(collector *c, litryn_authored_handle 
             continue; /* Left out: as if not written. */
         }
         litryn_authored_node_info target;
-        if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
-            litryn_authored_result_node(c->authored, e.target, &target) != LITRYN_OK ||
+        if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT || node(c, e.target, &target) != LITRYN_OK ||
             target.kind != LITRYN_AUTHORED_BINDING)
         {
             continue; /* A subject is no binding. */
@@ -3839,12 +3838,12 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     {
         TRY(litryn_publish_whole(c, body, &p.body_origin));
     }
-    TRY(litryn_publish_declaration_origins(c, h, &p.whole, &p.declaration));
+    TRY(litryn_publish_declaration_origins(c, h, &p.own_origin, &p.declaration));
     const litryn_publishing_owner owner = {.id = "",
                                            .drawn = "",
                                            .kind = LITRYN_PUBLISHING_OWNER_PAGE,
                                            .sequence = SIZE_MAX,
-                                           .whole = p.whole,
+                                           .whole = p.own_origin,
                                            .declaration = p.declaration,
                                            .body = p.body_origin};
     p.owner = c->model->owners.length;

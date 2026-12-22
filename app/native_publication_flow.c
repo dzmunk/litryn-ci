@@ -19,7 +19,7 @@ litryn_result litryn_native_flow_graph(litryn_allocator a, const litryn_document
                                       !document->untrusted, c->pictures, &from, out);
     if (work)
     {
-        litryn_stage_count_add(&work->stage[LITRYN_STAGE_GRAPH], &out->work);
+        litryn_publishing_work_add(work, out);
     }
     return r;
 }

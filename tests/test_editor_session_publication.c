@@ -2314,7 +2314,8 @@ static bool flow_counts_with(litryn_publication_reuse reuse)
         const size_t builds =
             reuse == LITRYN_PUBLICATION_REUSE_OFF && edits[e].speculation == 3 ? 2 : 1;
         CHECK(report.text_items_made > 0);
-        CHECK(work.stage[LITRYN_STAGE_GRAPH].made == builds * report.text_items_made);
+        CHECK(work.stage[LITRYN_STAGE_GRAPH].made > work.graph_text_made);
+        CHECK(work.graph_text_made == builds * report.text_items_made);
         CHECK(report.flow_speculation_stops == (edits[e].speculation == 3));
         CHECK(equals_cold(s, &report));
     }
@@ -2334,7 +2335,7 @@ static bool flow_counts_with(litryn_publication_reuse reuse)
           report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3 &&
           report.flow_speculation_stops == 1);
     CHECK(report.status == LITRYN_OK && report.text_items_made > 0);
-    CHECK(work.stage[LITRYN_STAGE_GRAPH].made ==
+    CHECK(work.graph_text_made ==
           (reuse == LITRYN_PUBLICATION_REUSE_OFF ? 2 : 1) * report.text_items_made);
     CHECK(equals_cold(s, &report));
     /* Add pages at the last paragraph and undo. Both trials must keep the original
@@ -2362,7 +2363,7 @@ static bool flow_counts_with(litryn_publication_reuse reuse)
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
         CHECK(report.flow_speculation == 3 && report.flow_speculation_stops == 1);
-        CHECK(work.stage[LITRYN_STAGE_GRAPH].made ==
+        CHECK(work.graph_text_made ==
               (reuse == LITRYN_PUBLICATION_REUSE_OFF ? 2 : 1) * report.text_items_made);
         if (reuse != LITRYN_PUBLICATION_REUSE_OFF)
         {

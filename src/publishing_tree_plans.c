@@ -742,7 +742,7 @@ static litryn_result tree_translate_subtree(tree_stage *t, size_t first, litryn_
                 return tree_refuse(t, LITRYN_PUBLISHING_TREE_RELATIONSHIP); /* Its page's box. */
             }
             const litryn_quantity_length delta[2] = {dx, dy};
-            TRY(tree_move_xy(t, row->whole, row->origins + LITRYN_PUBLISHING_X,
+            TRY(tree_move_xy(t, row->own_origin, row->origins + LITRYN_PUBLISHING_X,
                              row->lengths + LITRYN_PUBLISHING_X, delta, false, sum));
         }
         else if (node->kind == LITRYN_PUBLISHING_NODE_GRAPHIC)
@@ -2501,14 +2501,14 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
         }
         const litryn_publishing_frame *f =
             (const litryn_publishing_frame *)t->p->frames.data + node->object;
-        if (f->generated || f->instance || f->node != at || f->whole.source_entry ||
-            !f->whole.length || (f->wrap_ignore && !f->wrap_ignore_binding.length))
+        if (f->generated || f->instance || f->node != at || f->own_origin.source_entry ||
+            !f->own_origin.length || (f->wrap_ignore && !f->wrap_ignore_binding.length))
         {
             return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
         }
         if (q->clear)
         {
-            return tree_set_binding(t, f->whole, f->wrap_ignore_binding, "wrap-ignore", NULL);
+            return tree_set_binding(t, f->own_origin, f->wrap_ignore_binding, "wrap-ignore", NULL);
         }
         if (f->wrap_ignore)
         {
@@ -4307,7 +4307,7 @@ static litryn_result set_page_paint(tree_stage *t, size_t row,
     {
         return LITRYN_OK;
     }
-    const litryn_authored_origin whole = page->whole;
+    const litryn_authored_origin whole = page->own_origin;
     char *inserted = NULL;
     TRY(litryn_allocate(t->bytes.allocator, room, 1, (void **)&inserted));
     size_t used = 0;
@@ -4638,8 +4638,9 @@ static bool tree_page_own(const tree_stage *t, const char *id, bool copied, bool
         return true; /* Unknown: the action's own refusal. */
     }
     const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + row;
-    return !page->whole.source_entry && !page->declaration.source_entry &&
-           !page->decorations_origin.source_entry && !page->margin_text_origins[0].source_entry &&
+    return !litryn_publishing_page_origin(page, t->p->sequences.data).source_entry &&
+           !page->declaration.source_entry && !page->decorations_origin.source_entry &&
+           !page->margin_text_origins[0].source_entry &&
            !page->margin_text_origins[1].source_entry &&
            (page->owner >= t->p->owners.length || tree_owner_own(t, page->owner, copied, content));
 }
