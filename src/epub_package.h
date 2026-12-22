@@ -59,9 +59,6 @@ litryn_result litryn_epub_write(litryn_allocator allocator, const litryn_epub_me
 litryn_result litryn_epub_nav(const litryn_epub_metadata *metadata,
                               const litryn_epub_heading *headings, size_t heading_count,
                               litryn_vector *out);
-/* The package document alone. */
-litryn_result litryn_epub_opf(const litryn_epub_metadata *metadata, const litryn_epub_file *files,
-                              size_t count, litryn_vector *out);
 
 /* `time` (seconds since 1970-01-01 UTC, 0 to the end of 9999) as `YYYY-MM-DDThh:mm:ssZ` in
  * `out[21]`, NUL-ended; false out of range. */

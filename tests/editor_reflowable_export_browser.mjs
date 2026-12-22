@@ -80,15 +80,17 @@ try {
             b.evaluate(
                 `(()=>{const d=document.querySelector(${jsHook('export.controls')}).closest('dialog'),r=d.getBoundingClientRect(),bad=[];if(r.left<0||r.right>innerWidth+0.5)bad.push('dialog '+r.left+'..'+r.right+' of '+innerWidth);for(const e of d.querySelectorAll('button,legend,label,p,li,input')){if(!e.getClientRects().length)continue;const q=e.getBoundingClientRect();if(e.scrollWidth>e.clientWidth+1||q.left<r.left-0.5||q.right>r.right+0.5)bad.push((e.dataset.test||e.tagName)+' '+JSON.stringify(e.textContent.trim().slice(0,40))+' '+e.scrollWidth+'/'+e.clientWidth);}return bad})()`,
             );
+        const EPUB = { name: 'EPUB', selector: hook('export.epub'), query: jsHook('export.epub') };
+        const HTML = { name: 'HTML', selector: hook('export.html'), query: jsHook('export.html') };
         // A download of `suffix` that the folder did not hold, whole.
-        const downloaded = async (control, suffix) => {
+        const downloaded = async ({ name: control, selector, query }, suffix) => {
             await clearDownloads(b.downloadDir, suffix);
             const before = new Set(await fs.readdir(b.downloadDir));
             // The controls' disabled state while the export works, recorded as it changes.
             await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('export.controls')});window.litrynBusy=[];new MutationObserver(()=>window.litrynBusy.push(f.disabled)).observe(f,{attributes:true,attributeFilter:['disabled']})})()`,
             );
-            await click(hook(control));
+            await click(selector);
             // Whole once no partial file stands beside it and its size holds at two looks running.
             let found = null,
                 last = '';
@@ -122,9 +124,7 @@ try {
                 `${control}: and enabled after`,
             );
             assert(
-                await b.evaluate(
-                    `document.activeElement===document.querySelector(${jsHook(control)})`,
-                ),
+                await b.evaluate(`document.activeElement===document.querySelector(${query})`),
                 `${control}: the keyboard is back on the button`,
             );
             return fs.readFile(found);
@@ -175,7 +175,7 @@ try {
         await b.viewport(1280, 720);
 
         stage = 'Download EPUB';
-        const epub = await downloaded('export.epub', '.epub');
+        const epub = await downloaded(EPUB, '.epub');
         assert.equal(epub.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
         assert.equal(epub.subarray(30, 58).toString(), 'mimetypeapplication/epub+zip');
         assert(epub.includes('The lower river runs slow past the weir.'));
@@ -196,7 +196,7 @@ try {
         if (process.env.LITRYN_EXPORT_SCREENSHOTS)
             await b.screenshot(path.join(process.env.LITRYN_EXPORT_SCREENSHOTS, 'exported.png'));
         stage = 'Download HTML (.zip)';
-        const zip = await downloaded('export.html', '-html.zip');
+        const zip = await downloaded(HTML, '-html.zip');
         assert.equal(zip.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
         assert.equal(zip.subarray(30, 40).toString(), 'index.html');
         assert(zip.includes('The lower river runs slow past the weir.'));
@@ -212,7 +212,7 @@ try {
         await b.type('Zebra ');
         await b.wait(async () => (await source()).includes('Zebra The lower'));
         await click(hook('export.open'));
-        const edited = await downloaded('export.epub', '.epub');
+        const edited = await downloaded(EPUB, '.epub');
         assert(edited.includes('Zebra The lower river'), 'the export holds the edit');
 
         assert(!b.errors.length, JSON.stringify(b.errors));

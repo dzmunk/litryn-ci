@@ -326,8 +326,9 @@ static bool admissible(const litryn_epub_metadata *m, const litryn_epub_file *fi
     return spine;
 }
 
-litryn_result litryn_epub_opf(const litryn_epub_metadata *m, const litryn_epub_file *files,
-                              size_t count, litryn_vector *out)
+/* The package document. */
+static litryn_result package_document(const litryn_epub_metadata *m, const litryn_epub_file *files,
+                                      size_t count, litryn_vector *out)
 {
     if (!out || !admissible(m, files, count))
     {
@@ -377,7 +378,7 @@ litryn_result litryn_epub_write(litryn_allocator allocator, const litryn_epub_me
     litryn_result r = litryn_vector_init(&opf, allocator, 1, 1);
     r = r == LITRYN_OK ? litryn_vector_init(&nav, allocator, 1, 1) : r;
     r = r == LITRYN_OK ? litryn_vector_init(&names, allocator, 1, 1) : r;
-    r = r == LITRYN_OK ? litryn_epub_opf(m, files, count, &opf) : r;
+    r = r == LITRYN_OK ? package_document(m, files, count, &opf) : r;
     /* With no heading, the navigation goes to the first file read. */
     litryn_epub_heading start = {.level = 1, .title = m->title, .title_length = m->title_length};
     for (size_t i = 0; i < count && !start.href; ++i)
