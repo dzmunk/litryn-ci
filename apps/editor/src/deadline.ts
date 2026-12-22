@@ -7,6 +7,14 @@ const scheduleTimer: Schedule = (ms, expire) => {
     return () => clearTimeout(timer);
 };
 
+// End delivery now. Waiting for the peer to acknowledge cancellation
+// can outlive the deadline and mask the error that ended the read.
+export function cancelRead(
+    source: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array> | null,
+) {
+    void source?.cancel().catch(() => {});
+}
+
 export async function readWithDeadline<T>(
     ms: number,
     read: (signal: AbortSignal) => Promise<T>,

@@ -2,6 +2,8 @@
 // then the render of the revision it made, then that render's publication update, each part read
 // as it arrives. This grants no source or edit authority.
 
+import { cancelRead } from './deadline.ts';
+
 export const EXCHANGE_TYPE = 'application/vnd.litryn.exchange-v1';
 export const PART = { reply: 1, render: 2, refused: 3, update: 4 } as const;
 
@@ -12,14 +14,18 @@ export type CarriedUpdate = { headers: Headers; bytes: Uint8Array };
 export async function* exchangeParts(body: ReadableStream<Uint8Array>) {
     const reader = body.getReader(),
         head = new Uint8Array(5);
-    let headHave = 0,
+    let ended = false,
+        headHave = 0,
         part: Uint8Array | null = null,
         kind = 0,
         have = 0;
     try {
         for (;;) {
             const { done, value } = await reader.read();
-            if (done) break;
+            if (done) {
+                ended = true;
+                break;
+            }
             let at = 0;
             while (at < value.length) {
                 if (!part) {
@@ -53,6 +59,7 @@ export async function* exchangeParts(body: ReadableStream<Uint8Array>) {
             }
         }
     } finally {
+        if (!ended) cancelRead(reader);
         reader.releaseLock();
     }
     if (part || headHave) throw Error('Truncated exchange');
@@ -88,30 +95,35 @@ function carriedUpdate(bytes: Uint8Array): CarriedUpdate {
     };
 }
 
-/** An exchange's reply, read; then `rest()` reads the render it carries, null when the exchange
- * ends at the reply, and its `update` the render's update as it arrives, null without one. */
-export async function openExchange(response: Response) {
-    if (response.headers.get('Content-Type') !== EXCHANGE_TYPE || !response.body)
+/** A single stream. Each read begins only after the previous part has
+ * been checked, including the source it names. Close on early exit. */
+export function openExchange(response: Response) {
+    if (response.headers.get('Content-Type') !== EXCHANGE_TYPE || !response.body) {
+        cancelRead(response.body);
         throw Error('Invalid exchange');
+    }
     const parts = exchangeParts(response.body);
-    const first = await parts.next();
-    if (first.done || first.value.kind !== PART.reply) throw Error('Invalid exchange');
-    const rest = async () => {
-        const next = await parts.next();
-        if (next.done) return null;
-        const { kind, bytes } = next.value;
-        if (kind === PART.refused) throw Error(text(bytes).slice(0, 512));
-        if (kind !== PART.render) throw Error('Invalid exchange');
-        const update = (async () => {
+    return {
+        close: () => parts.return(),
+        async reply() {
+            const first = await parts.next();
+            if (first.done || first.value.kind !== PART.reply) throw Error('Invalid exchange');
+            return timedReply(first.value.bytes);
+        },
+        async render() {
+            const next = await parts.next();
+            if (next.done) return null;
+            const { kind, bytes } = next.value;
+            if (kind === PART.refused) throw Error(text(bytes).slice(0, 512));
+            if (kind !== PART.render) throw Error('Invalid exchange');
+            return timedReply(bytes);
+        },
+        async update() {
             const after = await parts.next();
             if (after.done) return null;
             if (after.value.kind !== PART.update || !(await parts.next()).done)
                 throw Error('Invalid exchange');
             return carriedUpdate(after.value.bytes);
-        })();
-        // An update that never arrives is asked of `update.bin` instead.
-        update.catch(() => {});
-        return { ...timedReply(bytes), update };
+        },
     };
-    return { reply: timedReply(first.value.bytes), rest };
 }

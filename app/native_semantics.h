@@ -68,9 +68,6 @@ litryn_result litryn_native_semantics_flat(litryn_allocator, litryn_native_prese
 bool litryn_native_semantic_lists_equal(const litryn_native_semantic_lists *x,
                                         const litryn_native_semantic_lists *y);
 
-/* How many links and formulas the story's lists hold, from the counts its chunks carry. */
-size_t litryn_native_semantics_links(const litryn_native_presentation *);
-size_t litryn_native_semantics_formulas(const litryn_native_presentation *);
 /* Each of the story's links' labels in order, "" for one with none: only the chunks that hold
  * links are read. */
 typedef litryn_result (*litryn_native_label_visit)(void *user, const char *label);

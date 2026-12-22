@@ -124,17 +124,26 @@ litryn_result litryn_signatures_adopt(litryn_allocator a, litryn_allocator recor
     return LITRYN_OK;
 }
 
-bool litryn_text_display_same_page_lines(const litryn_text_display_view *a,
+bool litryn_text_display_same_page_lines(const litryn_text_display_view *a, size_t q,
                                          const litryn_text_display_view *b, size_t p)
 {
-    if (!a->signatures || !b->signatures || p >= a->page_count || p >= b->page_count ||
-        a->signatures[p] != b->signatures[p] || !a->signatures[p]->complete)
+    if (!a->signatures || !b->signatures || q >= a->page_count || p >= b->page_count ||
+        !a->signatures[q] || !b->signatures[p] || !a->signatures[q]->complete ||
+        !b->signatures[p]->complete)
     {
         return false;
     }
-    const litryn_text_display_page_lines *x = &a->page_lines[p];
+    const litryn_text_display_page_lines *x = &a->page_lines[q];
     const litryn_text_display_page_lines *y = &b->page_lines[p];
-    return x->chunk && x->chunk == y->chunk && x->first_line == y->first_line;
+    if (!x->chunk || !y->chunk)
+    {
+        return false;
+    }
+    /* Verification builds an independent copy of a held placement and
+     * only gives it the old id after comparing all its lines. A matched
+     * page already has equal signatures. */
+    return (x->chunk == y->chunk && a->signatures[q] == b->signatures[p]) ||
+           (b->matches && b->matches[p] == q && x->chunk->id && x->chunk->id == y->chunk->id);
 }
 
 static const unsigned char *line_at(const litryn_text_display_view *d, size_t line, size_t *length)

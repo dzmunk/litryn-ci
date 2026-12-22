@@ -1485,9 +1485,40 @@ static bool retained_story_stores(litryn_font_opentype *fonts)
     litryn_native_publication_report report;
     CHECK(litryn_native_publication_create(test_allocator_make(&memory), &q, &first, &report) ==
           LITRYN_OK);
-    q.publication = 92;
+    /* Discard a capture with a different page key. Invalidating a story
+     * for that page must leave the checkpoint's own inputs intact. */
+    litryn_story_store_mark *checkpoint = NULL;
+    CHECK(litryn_story_store_mark_create(kept, &checkpoint) == LITRYN_OK);
+    char wider[sizeof(source)];
+    memcpy(wider, source, sizeof(source));
+    char *width = strstr(wider, "6in");
+    CHECK(width);
+    *width = '7';
+    fixture changed;
+    CHECK(create(&changed, wider, 0));
+    litryn_publishing_report resized;
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), changed.source, source_id,
+                                            changed.authored, NULL, NULL, &resized) == LITRYN_OK &&
+          resized.result);
+    litryn_native_publication_request other = q;
+    other.publication = 92;
+    other.document = document_request(&changed);
+    other.document.document.publishing = resized.result;
+    other.syntax = changed.syntax;
+    litryn_native_publication *discard = NULL;
+    CHECK(litryn_native_publication_create(test_allocator_make(&memory), &other, &discard,
+                                           &report) == LITRYN_OK &&
+          !litryn_native_publication_story_retained(discard, 1));
+    litryn_native_publication_destroy(discard);
+    litryn_publishing_report_destroy(&resized);
+    destroy(&changed);
+    const size_t attempts = memory.attempts;
+    CHECK(litryn_story_store_restore(kept, checkpoint) == LITRYN_OK && memory.attempts == attempts);
+    litryn_story_store_mark_release(kept, checkpoint);
+    q.publication = 93;
     CHECK(litryn_native_publication_create(test_allocator_make(&memory), &q, &publication,
                                            &report) == LITRYN_OK &&
+          litryn_native_publication_story_retained(publication, 0) &&
           litryn_native_publication_story_retained(publication, 1));
     litryn_native_publication_destroy(first);
     /* A take of a graph without story b destroys b's store; the next store made takes its

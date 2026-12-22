@@ -194,6 +194,9 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator,
                                       const litryn_evaluated_request *request,
                                       litryn_evaluated_report *out);
 void litryn_evaluated_destroy(litryn_evaluated_view *view);
+/* The first persistent empty or transient paragraph in [first, end),
+ * end if none, SIZE_MAX if the driver cannot answer. */
+size_t litryn_evaluated_next_marker(const litryn_evaluated_view *, size_t first, size_t end);
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
                                    litryn_evaluated_snapshot *out);
 /* The realization a view was made from, as the view holds it: what the driver makes a later

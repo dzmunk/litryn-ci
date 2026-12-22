@@ -201,6 +201,7 @@ typedef struct index_from
     const displaced *gone;
     size_t gone_count;
     size_t relabelled;
+    size_t index_ops;
 } index_from;
 
 litryn_result litryn_driver_index_make(litryn_driver_build *b, index_from *from,

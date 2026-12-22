@@ -2793,10 +2793,10 @@ static const char *contents_opening(void)
  * the last one took it, equal to cold: a letter on the fast path, a paragraph added with the
  * semantic lists made from the last ones. `opening` stands before the first paragraph: a blank
  * line there leaves an empty paragraph's records in the first paragraph's chunk. `note`, when
- * given, stands in every third paragraph: its body a chunk of its own, its mark a span. `slow`,
- * when given, receives how many next edits were not taken as before instead of requiring none. */
+ * given, stands in every third paragraph: its body a chunk of its own, its mark a span.
+ * With a contents also require exactly the same page matches and retained records. */
 static bool splice_allocation_failures(const char *opening, int edited, const char *note,
-                                       const char *typed, size_t *slow)
+                                       const char *typed, bool check_pages)
 {
     static char text[8 * 1024];
     size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s,margin:0.75in){%s", opening);
@@ -2839,6 +2839,9 @@ static bool splice_allocation_failures(const char *opening, int edited, const ch
     CHECK(session_edit(&t, at + 2, at + 2 + length, ""));
     const size_t removed = paragraph_edits_taken(t.s);
     CHECK(semantics_listed(t.s) == 1 && (!fast_path || removed == 1));
+    size_t normal[3] = {0};
+    CHECK(!check_pages ||
+          (reuse_tuple(t.s, "pageReuse", normal, 3) == 3 && normal[1] && normal[2]));
     size_t sites = 0;
     size_t fast = 0;
     for (;; ++sites)
@@ -2874,40 +2877,23 @@ static bool splice_allocation_failures(const char *opening, int edited, const ch
         /* Unless its holes compacted the node store, which makes the story whole. */
         const size_t compactions = litryn_editor_session_state(t.s).authored_compactions;
         CHECK(session_edit(&t, at + 2, at + 2 + length, ""));
-        fast += (paragraph_edits_taken(t.s) == removed && semantics_listed(t.s) == 1) ||
+        /* Equal placement can be rebuilt. Require the same display matches
+         * and records as after the removal without an allocation failure. */
+        size_t retry[3] = {0};
+        CHECK(!check_pages || reuse_tuple(t.s, "pageReuse", retry, 3) == 3);
+        fast += (paragraph_edits_taken(t.s) == removed && semantics_listed(t.s) == 1 &&
+                 (!check_pages || !memcmp(retry, normal, sizeof(normal)))) ||
                 litryn_editor_session_state(t.s).authored_compactions != compactions;
         CHECK(sites < 100000);
     }
-    CHECK(sites > 100 && (slow || fast == sites));
+    CHECK(sites > 100 && fast == sites);
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
-    if (slow)
-    {
-        *slow = sites - fast;
-        return true;
-    }
     printf("PASS an edit of paragraph %d%s: %zu allocation failures of its splices leave no leak, "
            "and the next edit is taken as before, equal to cold\n",
            edited, note ? " by notes" : "", sites);
     return true;
 }
-
-/* A check that fails today for a recorded reason: it runs and reports, and fails when it passes,
- * so that whatever fixes it turns it on. */
-static bool pending(bool passes, const char *name, const char *reason)
-{
-    if (passes)
-    {
-        fprintf(stderr, "FAIL pending check now passes, turn it on: %s\n", name);
-        return false;
-    }
-    printf("PENDING %s: %s\n", name, reason);
-    return true;
-}
-
-static const char plan_identity_reason[] =
-    "plan identity not kept when an unchanged document is composed twice over the same store; "
-    "fixed by the plan store's backdating";
 
 /* `typed` typed at `at`, executed and not yet published. */
 static bool type_unpublished(session *t, size_t at, const char *typed)
@@ -2928,8 +2914,8 @@ static bool type_unpublished(session *t, size_t at, const char *typed)
  * showed: a publication fails at its last allocation, after its composition joined the store,
  * and the next composes the unchanged document again. The edit after it is then one
  * paragraph's, as it is after a single composition: its paragraphs show the identities the
- * second composition showed. *kept says whether it is. */
-static bool twice_composed_plans_keep_their_identities(bool *kept)
+ * second composition showed. */
+static bool plans_composed_twice(void)
 {
     static char text[8 * 1024];
     size_t n =
@@ -2967,6 +2953,19 @@ static bool twice_composed_plans_keep_their_identities(bool *kept)
     CHECK(paragraph_edits_taken(t.s) == 1);
     CHECK(session_edit(&t, at, at + 1, ""));
     CHECK(paragraph_edits_taken(t.s) == 1);
+    size_t normal[3] = {0};
+    CHECK(reuse_tuple(t.s, "pageReuse", normal, 3) == 3 && normal[0] == 2 && normal[1] == 1 &&
+          normal[2] == 1);
+    /* A successful prepare can be repeated too, for instance when only
+     * an optional allocation failed. Keep the settled story's plans. */
+    CHECK(session_edit(&t, at, at, "z"));
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY && t.report.first_pages_held);
+    CHECK(equals_cold(t.s, &t.report));
+    CHECK(session_edit(&t, at, at + 1, ""));
+    size_t repeated[3] = {0};
+    CHECK(reuse_tuple(t.s, "pageReuse", repeated, 3) == 3 &&
+          !memcmp(repeated, normal, sizeof(normal)));
     /* Typed again, its publication failing at the latest allocation that fails it. */
     bool failed = false;
     for (size_t k = used; !failed && k > 0; --k)
@@ -2990,18 +2989,12 @@ static bool twice_composed_plans_keep_their_identities(bool *kept)
           t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
     CHECK(equals_cold(t.s, &t.report));
     CHECK(session_edit(&t, at, at + 1, ""));
-    *kept = paragraph_edits_taken(t.s) == 1;
+    size_t retry[3] = {0};
+    CHECK(reuse_tuple(t.s, "pageReuse", retry, 3) == 3);
+    CHECK(paragraph_edits_taken(t.s) == 1 && !memcmp(retry, normal, sizeof(normal)));
     session_close(&t);
     CHECK(!t.memory.live_count && !t.memory.metadata_error);
     return true;
-}
-
-static bool plans_composed_twice(void)
-{
-    bool kept = false;
-    CHECK(twice_composed_plans_keep_their_identities(&kept));
-    return pending(kept, "a document composed twice over one plan store keeps its identities",
-                   plan_identity_reason);
 }
 
 /* Several stories with page reuse: a page is taken unchanged only when every story's records on
@@ -4468,7 +4461,14 @@ static bool first_pages_stand(void)
     CHECK(numbered_edit(t, "Below weir 1", 0, "x", &held) && !held);
     numbered_close(t);
 
-    /* Words of another face, which the proof does not take as they stand. */
+    /* A new emphasis context in a short paragraph changes its records.
+     * The driver's range and the actual line breaks decide the hold. */
+    n = numbered_text(text, sizeof(text), head, "Short.\n\n", 3);
+    CHECK(n && numbered_open(t, text, n));
+    CHECK(numbered_edit(t, "Short", 0, " \\emph{x}", &held) && held);
+    numbered_close(t);
+
+    /* A change of face can move a line. */
     n = numbered_text(text, sizeof(text), head, "", 3);
     CHECK(n && numbered_open(t, text, n));
     CHECK(numbered_edit(t, "Below weir 1", 0, " \\emph{and the bars}", &held));
@@ -9793,17 +9793,13 @@ int main(int argc, char **argv)
     else if (argc == 2 && !strcmp(argv[1], "--splice-allocation"))
     {
         /* The splices' allocation sweeps, a test of their own (each attempt opens cold). */
-        size_t slow = 0;
         result =
-            splice_allocation_failures("", 6, NULL, "z", NULL) &&
-                    splice_allocation_failures("\n\n", 0, NULL, "z", NULL) &&
-                    splice_allocation_failures("", 4, "\\footnote{A note on it.}", "z", NULL) &&
+            splice_allocation_failures("", 6, NULL, "z", false) &&
+                    splice_allocation_failures("\n\n", 0, NULL, "z", false) &&
+                    splice_allocation_failures("", 4, "\\footnote{A note on it.}", "z", false) &&
                     splice_allocation_failures("", 6, "\\footnote{A note on it.}", "z.\n\nOne",
-                                               NULL) &&
-                    splice_allocation_failures(contents_opening(), 4, "", "z", &slow) &&
-                    pending(!slow,
-                            "an edit beside a contents after its splices' allocation failures",
-                            plan_identity_reason)
+                                               false) &&
+                    splice_allocation_failures(contents_opening(), 4, "", "z", true)
                 ? 0
                 : 1;
     }

@@ -161,12 +161,12 @@ typedef struct litryn_page_semantics
     litryn_vector bases; /* litryn_page_semantic_base per page. */
     litryn_vector runs;  /* The item ranges the pages read, theirs in turn. */
     size_t copied;       /* Pages whose items part was the last capture's (diagnostic). */
-    size_t taken;        /* Of them, pages taken by a paragraph-local edit, unread. */
+    size_t taken;        /* Pages whose items were taken by reference. */
     size_t shared; /* Of them, pages whose whole chunk was the last capture's, by reference. */
     /* Line pieces taken from the last capture's (under verify, those that would be). */
     size_t taken_pieces;
     /* Per line: its extent read (walked); its piece signed (made) or copied from the last
-     * capture's; its items compared with those of the line the last capture's page had. */
+     * capture's; its items compared with the last capture's line. */
     litryn_stage_count work;
 } litryn_page_semantics;
 
@@ -176,23 +176,6 @@ typedef struct litryn_page_semantics
  * part, its bases moved by those deltas, and that page's chunk itself when the rest of it signs
  * the same. Under verify every page is signed, and one whose items part would have been taken
  * must equal it, bytes and bases. */
-/* A paragraph-local edit (PUBLISHING "The paragraph-local edit"): only `paragraph`'s
- * records changed, every later source position moved by `source` (wrapping), the targets and
- * components the last capture's. A matched page none of whose lines is the paragraph's and none
- * of whose items is one of its items (here [first_item, first_item + item_count)) is that page
- * moved, read nowhere: its items part is copied without comparing its items. A page after the
- * paragraphs is so only when their lines kept their places (`later`): else its lines may start
- * elsewhere in the text. */
-typedef struct litryn_page_semantics_local
-{
-    /* Paragraphs [paragraph, paragraph + count), items [first_item, first_item + item_count) of
-     * this capture; past them every source byte moved by `source` and every target by `targets`
-     * (modular). */
-    size_t paragraph, count, first_item, item_count;
-    size_t source, targets;
-    bool later;
-} litryn_page_semantics_local;
-
 typedef struct litryn_page_semantics_previous
 {
     const litryn_page_semantics *semantics;
@@ -200,7 +183,7 @@ typedef struct litryn_page_semantics_previous
     const litryn_forward_targets *targets;
     const size_t *matches;
     size_t match_count;
-    const litryn_page_semantics_local *local; /* NULL for none. */
+    const litryn_text_display_view *display; /* Last placement, if available. */
     /* Per display line, its move from the last display (litryn_line_moves_create), proved over
      * its own items: its piece takes that line's, its items either side proved too. */
     const litryn_line_move *moves;
@@ -217,6 +200,11 @@ litryn_page_semantics_create(litryn_allocator, litryn_allocator records,
                              const litryn_native_gap_placements *, const litryn_authored_result *,
                              const litryn_page_semantics_previous *, litryn_page_semantics *);
 void litryn_page_semantics_destroy(litryn_page_semantics *);
+/* Read the item interval held with a previous line's signature. No
+ * interval for a pending page or a line outside the page. */
+bool litryn_page_semantics_line_items(const litryn_page_semantics *, size_t page, size_t line,
+                                      size_t *lo, size_t *hi);
+
 /* For each line of the frame's display, the proof that a line the display took from the last
  * display (litryn_text_display_view.line_matches) reads the same items as that line, moved:
  * every item its range reads (with the item ending just before it) lies in the same held chunk
@@ -228,6 +216,7 @@ litryn_result litryn_line_moves_create(litryn_allocator, const litryn_render_fra
                                        const litryn_native_gap_placements *,
                                        const litryn_render_frame *previous,
                                        const litryn_forward_targets *previous_targets,
+                                       const litryn_page_semantics *pages, bool verify,
                                        litryn_vector *out);
 
 /* Adds the same proof for the lines of each page the display took whole from a page of the last
@@ -240,6 +229,7 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *,
                                           const litryn_native_gap_placements *,
                                           const litryn_render_frame *previous,
                                           const litryn_forward_targets *previous_targets,
+                                          const litryn_page_semantics *pages, bool verify,
                                           const size_t *same_pages, litryn_vector *moves);
 
 size_t litryn_page_semantics_page_count(const litryn_page_semantics *);

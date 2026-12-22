@@ -1478,9 +1478,14 @@ paragraph takes the paragraph-local edit again.
   other digits than its own shows a new identity, so no page showing the old digits is taken.
   A publication's layouts replace the plan store's generation and composition in a transaction:
   the generation before the first is kept until the publication is made, and a failed one restores
-  it (with the composition its partner held), so a failure leaves every store as it was; shaping
-  and the line records carried for the next layout stay outside it, matched by generation and
-  origin.
+  it together with its composition. The live session checkpoints retained story results
+  before compiling. The compiler borrows that checkpoint when trying the first pass’s pages.
+  A failure through serialization restores the story results alongside the plans, without an
+  allocation. The retained entry records whether its page inputs still match, so trying a new
+  page size leaves the checkpoint’s story key intact. Layout continuations may be dropped.
+  Only a complete candidate advances the revision for the splices, first and settled pages and
+  semantic reads. Shaping and the line records carried into the next layout stay outside this
+  transaction, matched by generation and origin.
   The plan store holds each paragraph's plan as a reference-counted record, and the paragraph-local
   edit's generation holds every other paragraph's plan of the last one, making only the edited
   paragraphs' (PARAGRAPH_OPTIMIZATION "Owned selected-plan reuse"). A plan also holds its
@@ -1563,7 +1568,7 @@ paragraph takes the paragraph-local edit again.
   can take that signature after comparing the full page box, cluster count, block extent, blank
   and overfull flags. Different paper still goes through ordinary matching. Verification signs
   each page independently, builds the full index and checks the match against it.
-  Under a paragraph-local edit's proof, a page holding no line of the edited paragraphs, with the
+  With a known change in the plan generation, a page holding no line of the edited paragraphs, with the
   line counts and box of the plan generation's page at its index, is neither placed nor signed: its
   placed lines are taken from that generation with their numbers made this layout's, its signature
   block retained, and its records named as a match names them (exact there) or built
@@ -1577,7 +1582,7 @@ paragraph takes the paragraph-local edit again.
   the baseline, plan identity, advances, sources and decorations. A capture holds a reference per page and charges
   each block's full size against storage. A different records allocator requires an exact copy.
   Signing a pending page replaces only its block, after allocation succeeds. Earlier captures
-  retain the unsigned version. The paragraph check and native edit capture use the same test for
+  retain the unsigned version. The display and native edit capture use the same test for
   equal nonempty line signatures, even when comparing lines on different pages.
   A page matching the story's last display is not built: its records are taken,
   rebased, each glyph checked against the new shaping, or carried unread where the composition's
@@ -1585,14 +1590,19 @@ paragraph takes the paragraph-local edit again.
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
   in segments holding a new cell. The semantic signature's items are signed a piece per line, each
-  piece relative to itself and followed by its origin and first numbers relative to the page's, so
-  page equality keeps its meaning; a line the display took from the last display whose piece reads
+  piece relative to itself and followed by its origin and first numbers relative to the page's.
+  Each piece holds its line's own item interval relative to the run. The next capture reads that
+  interval from the preceding page signature, checks it by searching the preceding view under
+  verify and compares the items with the new line's as usual. A line the display took from the last display whose piece reads
   the same items moved (`same_items`) takes that piece's bytes unread, its first numbers moved
   (`taken_pieces`, `pageReuse`'s seventh count), and under verify every piece is signed and a taken one must be equal.
   Each page's signature is a page chunk holding its pieces relative to the page: a page whose items
   are the last page's moved takes that chunk by reference when its paragraph kinds and gaps sign the
-  same (with a records allocator; else a copy), and only a page whose lines leave a gap between their
-  extents reads where every other line starts.
+  same (with a records allocator; else a copy). Only a gap between line extents needs a lookup of
+  other lines' logical starts. The display chunk certifies nondecreasing starts within each flow
+  run. After checking their order across placed runs, the signer searches the runs by their last
+  starts and then the lines of the first run reaching the gap. Without that proof it indexes
+  individual starts, sorting them if necessary.
 - **Lines.** Each line has a position-free signature. On a page that matches nothing, the display
   reads each line from its glyph run's display chunk ([display runs](#display-runs)). A line that is
   the same chunk's line as its candidate in the last display, or whose records are exactly
@@ -1716,48 +1726,12 @@ paragraph takes the paragraph-local edit again.
 
 #### The paragraph-local edit
 
-Some capture readers still check the other paragraphs before taking records for a character
-typed or deleted, a paragraph split or two joined. They require that the paragraphs replaced,
-[p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
-inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1; paragraphs added
-or taken away whole: an unchanged one beside them is in the range on both sides) and their lines
-keep their count and places. Those readers require two proofs. When either fails they build
-their records without this reuse.
-
-1. *Structural*: every paragraph outside the range has the last build's records, at its index
-   before the range and moved by n − m after it, and the range before and after holds nothing
-   another paragraph or page reads or that reads it (no generated mapping, marker, heading, note
-   mark, label, link, object, maths, drop cap, tab, lane, span or first-line style), in a story with
-   no maths, figures, tables or paragraph boxes but footnote areas' (footnote marks elsewhere are
-   spans, which the edit moves), and no links, labels or headings unless its realization was driven
-   and every value its chunks read is the last one's (`litryn_content_realization_reads_kept`: no
-   entry, listing or page a contents or reference reads changed), so a letter beside a contents is
-   one paragraph's. When the paragraph count changes only the driver's range
-   can identify corresponding chunks. Two cursors step over that replacement,
-   checking the data each earlier and later chunk writes at its corresponding
-   position (`litryn_snapshot_chunks_build`). Without the range the structural
-   shortcut is unavailable. When m ≠ n every context and occurrence outside the range is
-   the last one, moved past it by its growth, with each index it holds mapped alike
-   (`litryn_snapshot_range_match`). A later chunk's source moved by the edit's difference in
-   length, or not at all where it stands before every one that moved: a footnote's body is set
-   after the text, so the body of a mark before the range is a later paragraph whose source did
-   not move.
-2. *Placement*: the range has as many lines as before, each with the same page, frame, column and
-   block extents, and passes on exactly the last build's flow state (block position, pending
-   spacing, keep and widow state, `after_break`), so every later line stands where it stood and
-   page count, references and running heads are unchanged. A space typed beside a space changes no
-   line; a split or join keeps the lines only in text with no space between paragraphs, where the
-   two parts' lines are the one paragraph's. A range that ends its story places no line after it,
-   so there its lines may change count and place: typing at a text's end that wraps a line is
-   taken, and the pages that hold none of its lines are the last build's. Every other line on the
-   range's pages, and on a page the display did not take whole at its index (one holding footnote
-   bodies of marks before the range, whose logical places moved where the text's did not), is
-   built from the last line at its index, with its signature and place; a line of a pending page,
-   which holds no records, has that line's signature and place. Outside the edited pages,
-   a pending page proves this for all its lines together when the displays hold the same
-   placement chunk at the same line index and the same complete signature block. All its
-   paragraphs must carry the expected shift. A page crossing a change of shift still checks
-   individual lines, as verification does for every pending page (`app/native_line_edit.c`).
+The change reported by the evaluated view names the replaced paragraphs and the
+corresponding ranges in its predecessor. It can describe several changes, an
+insertion with no predecessor or a deletion with no successor. The snapshot writer
+matches the corresponding units once (`litryn_snapshot_chunks_build`). A change
+in paragraph count requires the driver’s mapping. Context units compare the
+values and suppliers they write. Their result affects only those units.
 
 Composition takes its range directly from the evaluated view's driver. A single replacement
 with a known input stamp must agree with the setup and shaping generations. Continuing
@@ -1813,24 +1787,43 @@ beyond the plan change or an intervening generation requires matching by records
 The signer checks every range on the page, including a separate note area. They
 must all precede the change or all follow it with the same shift. The previous
 page at the same index must match the expected first line, counts and box.
-Source bindings still require their own checks. Page semantics use the placement
-proof to move records after the edit by one difference per kind. The driver supplies
+Source bindings still require their own checks. The driver supplies
 realization and the evaluated view ([Realization by chunk](#realization-by-chunk)).
 Semantic lists and editing targets use the view's changes
 ([Semantic lists and editing targets by chunk](#semantic-lists-and-editing-targets-by-chunk)). The
 realization states the edit once in every numbering, as an edit map (`src/edit_map.h`: in each
 space the range the edit replaced and its new length), and the view and the targets move their
 kept records through it: a number before the range stays, one past it moves, and one inside it
-refuses. Page semantics move pages after the range whole only when every later paragraph's source
-moved. Otherwise compare each page's items with separate cursors for mappings and their
-targets, since a mapping can name a target held in another chunk. Sharing a chunk of editing
-targets requires the same translated owners and tokens. An object's source origin must move
+refuses.
+
+Page semantics check the item intervals of each matched page, including each
+run's boundaries. The same comparison supplies the actual displacements of the
+components, targets, authorities and source positions. It checks suppliers
+and uses separate cursors for mappings and their targets, since a mapping can
+name a target held in another chunk. Sharing a chunk of editing targets requires
+the same translated owners and tokens. An object's source origin must move
 with its chunk through the edit map. Scoped targets need fresh scope resolution.
-A page the display matched at its own
-index whose line chunk id is that page's, with no gap then or now, and whose paragraphs stand at
-least one paragraph before the edited ones (or, when they all moved, one after them) takes that
-page's signature chunk by reference unread, its bases and item runs moved by the edit's growth;
-under verify it is signed too and must be the same. Layout's inputs per paragraph (its
+
+In a display with a single ordered run of lines per populated page and ordered
+starts across pages, no other page starts a line strictly between a page’s lines.
+A single run on a matched complete line chunk keeps its logical width. Even if the
+page or its first line changed index, the signer looks up the items at the new
+logical position. It checks both bounds of the run with the shared item search.
+The change in the first paragraph's item index supplies hints only. Realization
+marks transient and persistent empty paragraphs in the driver. The signer
+queries both views for those paragraphs in order. Their relative positions,
+kinds, transient flags, forwarding states, target and authority kinds and marker
+lengths must agree. Their components, target ids, authorities and source
+positions must move by the same differences as the items. The page records which
+bases the tail used in addition to the items. With these checks and compatible
+allocators the signer can hold the whole signature. A gap, missing declaration
+or failed comparison requires signing the tail with its targets. Verification
+rebuilds the signature and checks its bytes, bases and item ranges.
+For other placements the signer determines the runs again. Verification signs
+the page independently and checks the signature bytes, extent, bases and item
+bounds. A match grants no editing authority.
+
+Layout's inputs per paragraph (its
 spacing, strut, indents, keeps, breaks and table places) are a function of the story's settings,
 the paragraph's own and its neighbours' (past the list markers and objects standing apart between
 them, and through a table it is in) and the table space the paragraphs before it leave; when the
@@ -1914,7 +1907,10 @@ after the last paragraph. Each chunk declares what it is made from:
   read of the last publication's semantic index (`litryn_semantic_index_reading`: each entry by
   node, all but where it is written, and each kind's listing), and a realization driven from that
   revision states against it which nodes' entries changed and which kinds' listings
-  (`litryn_semantic_changes`, one pass over both readings). The session keeps too the table of
+  (`litryn_semantic_changes`). A graph derived from the last text chunks prepares one
+  immutable reading for all stories and for the session to retain. Identical bytes state no
+  change. Otherwise one pass compares both readings by node and listing. Without a prepared
+  reading each comparison writes its own. The session keeps too the table of
   the pages its targets settled on, and each settle pass with a table states against it which
   entries' pages it sets elsewhere (one merge of the two tables, both ordered by label). The walk
   then reads only those nodes' names, their pages and the pages stated changed, and the listings
@@ -1941,12 +1937,15 @@ chunks it makes and the numbers they read, not the story's length. Consecutive c
 were replaced form one run, which the stage makes as any number of chunks: a paragraph split, two
 joined, an item added or removed replace k chunks with m. A chunk made because a value it reads or
 is handed changed is made one for one. A sequence whose every made chunk is made from and reads
-what the one it replaced did shares the last one's index; another holds the last index with the
-replaced chunks' keys taken out and the made chunks' put in. Each chunk has an order label,
+what the one it replaced did shares the last one's index when its record keys also agree.
+Equal-length replacements preserve order labels. Each index receives the difference of the
+old and new key sets at each label, so changing a placement key leaves the paragraph's node
+and content keys alone. Repeated keys at one label count once. The driver's `index_ops`
+counts distinct insertions and removals. Each chunk has an order label,
 increasing with its place and folded in the sequence, so a key names its chunk by label wherever
 the chunk moves, found in time logarithmic in the chunks; the index is a persistent B+ tree of
 (key, label) whose nodes never change once made, a commit making new nodes only along its changed
-keys' paths and sharing the rest with the sequences it was made from. Made chunks get labels
+keys' paths and sharing the rest with the sequences it was made from. Resized runs get labels
 between their neighbours'; when none is free, the smallest surrounding range of labels sparse
 enough is labelled again (order maintenance, at most 248 chunks per chunk made, amortized; Enter
 held at one place relabels on about one walk in ten), its chunks' entries and keys made anew. The realization moves a taken chunk's records by what the
@@ -2199,11 +2198,12 @@ a kept answer that differs.
 
 Inspection targets read records and logical positions. They follow the evaluated view's
 changes even when lines move. Without that transition the targets are rebuilt. A page's
-items before the range still use the structural proof when the display matched that page
-to the same page of the last capture. A page after the range is the last one moved only under the placement proof, since a line
-the range took in or gave up starts later pages elsewhere in the text. The snapshot's
-`paragraphEdits` counts each story's outcome (`litryn_paragraph_edit_outcome`: none, taken, or the
-first failed part), the composer's (`litryn_paragraph_splice`), each stage that took it
+items can follow a matched display page with the placement checks above. The snapshot's
+`paragraphEdits` reports a fresh view, an unavailable or empty range map,
+a changed dependency or the resulting placement of driven paragraphs. It distinguishes
+a change of line count or position from a change of page count alone. The display checks
+placement while installing line chunks, stopping at the first difference. This is diagnostic.
+The snapshot also records the composer’s outcome (`litryn_paragraph_splice`), the stages that took it
 (`litryn_paragraph_stage`) and the paragraphs whose semantic lists were read again. A
 Text's kept admission answer is no authority: a text edit re-runs the scoped query when planned, and
 verify queries every Text.
@@ -2452,15 +2452,16 @@ Text that shows page numbers is composed with an assumed page for each target, t
 that composition set them on ([LANGUAGE](LANGUAGE.md#link-ref)). The first composition gives
 nothing else, so an edit that cannot change its pages needs only the second. The session keeps them
 (`litryn_publication_first_pages`) with the revision they are of, and the next compile begins with
-them when they are of the revision before the edit. They stand when, in every story the edit has
+them for another prepare of that revision or when they belong to the revision before the edit.
+A repeated prepare can then take the settled story without replacing its plans with the plans
+for assumed page numbers. They stand when, in every story the edit has
 captured again:
 
-1. only the records of paragraphs each replaced by one changed, every other paragraph's the last
-   ones moved, by the paragraph-local edit's structural proof whatever the story holds: a letter
-   in a heading changes the heading and its contents entry, a letter beside a note's mark or in its
-   body changes that paragraph alone. Every paragraph reading what changed is among them, since
-   the driven realization makes each one again; what reads pages is composed in full in the second
-   composition;
+1. the driven view replaces paragraphs in place. The compiler borrows the ordered list of
+   paragraphs the view made, including any that read a changed value. The optimizer checks
+   that the list covers every changed plan. A heading and the contents entry reading it can
+   both change, as can the context of a short phrase. The second composition resolves the
+   page reads;
 2. no target stands in those paragraphs, and the story's own text holds no `\page-number` or
    `\page-count`, which is found by its place in the text;
 3. their line breaks are their measure's alone, every place the story's text can go to has that
@@ -2468,9 +2469,8 @@ captured again:
 4. each has as many lines as before, each as high above and below its baseline, and every other
    paragraph kept its plan inputs (`litryn_paragraph_optimizer_request.hold`).
 
-Such an edit is the paragraph-local edit's only when it is one plain paragraph's; otherwise the
-second composition lays out the story whole, holding only the first's pages. Then every line of
-the first composition stands where it stood. The paragraphs' line breaks show
+The first pass can stand independently of the snapshot writer's classification of the edit.
+Each label is checked once against the list of paragraphs. The paragraphs' line breaks show
 whether they do before anything is placed; when they do not, or a record shows it earlier, that
 composition stops, the retained story results are put back, and both are run. The result is a
 function of the source alone either way: under verify a cold compile's first composition must set
@@ -2543,7 +2543,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   The story's typography contexts are units too, ending with null, each from the context its
   bindings unit's first chunk is based on, a supplier's basis in its own unit written as -(1 + its
   place there): a paragraph inserted changes the units of its own contexts, not every later one.
-  The producer writes only those: at capture each context unit is compared, value by value, with
+  The context comparison and the writer use the same binding cuts. During capture the
+  comparison reads just the first chunk’s bases at each cut, without allocating a second
+  outline. Each context unit is compared, value by value, with
   the last presentation's unit at the same place and the one as far from the end, and an equal one
   keeps its written bytes, which the snapshot refers to unread. A story's write keeps each bindings
   and edit targets unit it wrote, with the values it wrote them from, relative as written
@@ -2703,13 +2705,13 @@ from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page e
 every later page *pending*. Composition and placement stay whole: the page count and every keep,
 widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
 the last line of the last exact page: glyph geometry (every page placed and taken where it can be,
-then, under the paragraph-local proof, the stop found from those takes and each page's reuse
+then, with a known change in the plan generation, the stop found from those takes and each page's reuse
 decided in order, or without it every page's reuse decided in order and the stop found from those
 decisions, and the pages through the stop built: `litryn_text_display_stop`,
 `litryn_glyph_geometry_view.built_pages`), display records,
 outlines, gaps, inspection regions, editing cells, page semantics and paint. A pending page holds no records, so no later capture takes records
 from it, but keeps its line signatures, which a later capture takes for a page unchanged there
-rather than signing it again. Under the paragraph-local proof a pending page no take named is left
+rather than signing it again. With that plan change a pending page no take named is left
 undecided: its reuse is not asked and it has no page signature until it is built, when it is signed and matched
 (`litryn_text_display_sign_deferred`), so a key far from the view signs no page past it
 (`pageReuse`'s ninth count); a later capture compares such a page by its counts and box alone, and
@@ -2732,7 +2734,7 @@ every page is exact: the capture builds the changed pages alone, as a whole one 
 none for a completion to build again. A kept story
 result serves a request only when it is whole or stopped no earlier. A stopped result holds the whole story and only its exact pages' geometry.
 The next capture reads the story's last result, stopped or whole, for every stage: realization,
-view, paragraph proof, composition, semantic lists, placement sources, logical targets, snapshot
+view, composition, semantic lists, placement sources, logical targets, snapshot
 chunks, page and line matches, geometry, line moves and page semantics. There is one choice of
 capture. A pending page of it offers no records, so a page the new capture needs there is built;
 an exact page outside the changed paragraphs supplies its page and line signatures from that
@@ -2812,7 +2814,7 @@ The exact pages are a set, and a key makes no other page exact. For a publicatio
 - every page, when pages holding lines are taken whole after the last page the edit changed: the
   edit has come back in step before the text's end, and only the changed pages are built.
 
-Under the paragraph-local proof, which pages are taken is known before any page's reuse is decided:
+With a known plan change, the display can identify retained pages before signing:
 a page is taken by its counts, box and lines' proof alone (above), never by signing it, so the stop
 is the same with every page past it left unsigned
 (`litryn_text_display_signer_defers`). Without that proof only a page's signature says it stands as
@@ -2892,8 +2894,10 @@ that display's pending flags only for the call. The replacement still has to mat
 Recapture takes its story's plan store as the session holds it then, never one the publication was
 made with: a later take whose graph lacks the story, or a font change, destroys that story's stores
 while the publication stays, and a failed prepare keeps the publication. `retained_story_stores`
-(`test_native_paint --scene`) makes a store at the destroyed one's address and checks the
-recapture leaves it untouched.
+(`test_native_paint --scene`) restores both stories after trying a different page width,
+then makes a store at the destroyed one's address and checks the recapture leaves it untouched.
+The locality tests fail a publication after composition, retry and compare both the output
+and the following edit's page reuse with a successful run.
 `stopped_object_read` moves the story by editing a preceding text and compares its object and
 source range with a whole session before the remaining pages complete.
 

@@ -232,31 +232,40 @@ function received(
 async function attempt(line: Line, encoded: string, base: HeldSource | null) {
     const { wire } = line,
         controller = new AbortController();
-    const part = <T>(read: () => Promise<T>) =>
-        readWithDeadline(30000, read, wire.schedule, controller);
-    const opened = await part(async () => {
+    let stream: ReturnType<typeof openExchange> | undefined;
+    const part = async <T>(read: () => Promise<T>) => {
+        try {
+            return await readWithDeadline(30000, read, wire.schedule, controller);
+        } catch (error) {
+            await stream?.close();
+            throw error;
+        }
+    };
+    const { opened, reply } = await part(async () => {
         const response = await reach(wire, 'command', request(encoded, base, controller.signal));
         if (!response.ok) throw await refused(wire, response);
-        return openExchange(response);
+        stream = openExchange(response);
+        const first = await stream.reply();
+        return {
+            opened: stream,
+            reply: { ...withSource(first.reply, base), serverTiming: first.serverTiming },
+        };
     });
-    const command = withSource(opened.reply.reply, base);
-    // The render's source replaces the reply's, which the page now holds. Its update has the
-    // render's deadline again; one that does not arrive is null, and asked of `update.bin`.
     let update: Promise<CarriedUpdate | null> = Promise.resolve(null);
     const rest = async (): Promise<Read | null> => {
-        const carried = await part(opened.rest);
-        if (!carried) return null;
-        update = part(() => carried.update).catch(() => null);
-        return {
-            ...withSource(carried.reply, command.held ?? base),
-            serverTiming: carried.serverTiming,
-        };
+        const render = await part(async () => {
+            const carried = await opened.render();
+            if (!carried) return null;
+            return {
+                ...withSource(carried.reply, reply.held ?? base),
+                serverTiming: carried.serverTiming,
+            };
+        });
+        // A missing update leaves the render valid. Ask update.bin instead.
+        if (render) update = part(opened.update).catch(() => null);
+        return render;
     };
-    return {
-        reply: { ...command, serverTiming: opened.reply.serverTiming },
-        rest,
-        update: () => update,
-    };
+    return { reply, rest, update: () => update };
 }
 
 /** The render a command's exchange carries after its `reply`, read from `replied`; null when it

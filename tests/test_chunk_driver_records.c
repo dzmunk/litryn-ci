@@ -41,7 +41,9 @@ static bool record_key(void *user, const void *at, size_t i, litryn_u64 *key)
     (void)user;
     const litryn_u64 value = ((const record *)at)->content;
     *key = i ? value + 5 : value % 5;
-    return i < 2;
+    /* Some records repeat the exact key. Exercise both short key
+     * sets and the sorted batch with the same two distinct keys. */
+    return i < (value >= 600 && value < 600 + ITEMS ? (value % 2 ? 3u : 8u) : 2u);
 }
 
 static size_t record_charge(void *user, const void *at)
@@ -604,6 +606,39 @@ static void a_retained_occurrence_claims_its_record_first(void)
           !now);
     litryn_driver_sequence_drop(last);
     CHECK(!state.live_count && !state.metadata_error);
+}
+
+static void changed_record_keys_keep_the_other_indexes(void)
+{
+    test_allocator_state store = {0};
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, test_allocator_make(&store));
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *last = NULL;
+    CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+    /* Each item keeps its node and its colliding key, but changes
+     * its exact key. Only that key leaves and enters the index. */
+    litryn_u64 named[ITEMS];
+    item made[ITEMS];
+    for (size_t i = 0; i < ITEMS; ++i)
+    {
+        named[i] = m.items[i].identity;
+        made[i] = m.items[i];
+        made[i].content += 500;
+    }
+    runs_replace(&m, 0, ITEMS, made, ITEMS);
+    const litryn_driver_change change = {.identities = named, .count = ITEMS};
+    const litryn_driver_stage stage = runs_stage(&m, &ids, true);
+    litryn_driver_report report;
+    litryn_driver_sequence *now = NULL;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK);
+    CHECK(report.index_ops == (size_t)2 * ITEMS && !report.index_shared && !report.relabelled);
+    runs_check(&m, now);
+    litryn_driver_sequence_drop(now);
+    litryn_driver_sequence_drop(last);
+    CHECK(state.live_count == 0 && store.live_count == 0);
 }
 
 static void a_made_chunk_equal_to_one_it_replaced_stands_for_it(void)
@@ -1403,6 +1438,7 @@ int main(void)
     repeated_records_skip_claimed_candidates();
     a_retained_occurrence_claims_its_record_first();
     a_moved_record_leaves_the_change_once();
+    changed_record_keys_keep_the_other_indexes();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();
     records_live_in_their_store_and_go_with_their_last_holder();

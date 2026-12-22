@@ -1,5 +1,5 @@
 // Checked complete-publication transfer. This grants no source or edit authority.
-import { readWithDeadline } from './deadline.ts';
+import { cancelRead, readWithDeadline } from './deadline.ts';
 import type { CarriedUpdate } from './exchange.ts';
 import {
     applySectionsDelta,
@@ -145,7 +145,7 @@ function fetched(
                 throw Error('Invalid native publication envelope');
             checked = envelope({ headers }, identity, sections && !!base);
         } catch (error) {
-            await response.body?.cancel();
+            cancelRead(response.body);
             throw error;
         }
         const { wire } = checked,
@@ -161,8 +161,10 @@ function fetched(
                 payload.set(value, offset);
                 offset += value.length;
             }
+        } catch (error) {
+            cancelRead(reader);
+            throw error;
         } finally {
-            await reader.cancel();
             reader.releaseLock();
         }
         if (offset !== wire) throw Error('Truncated native publication');

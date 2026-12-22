@@ -9073,7 +9073,9 @@ static bool graph_readers(void)
         CHECK(totals[LITRYN_PUBLISH_TEXT_READ] == count + 2);
         const litryn_semantic_index *index = litryn_publishing_semantics(report.result);
         litryn_semantic_index full;
-        CHECK(litryn_semantic_index_init(&full, litryn_allocator_system()) == LITRYN_OK);
+        test_allocator_state memory = {0};
+        const litryn_allocator allocator = test_allocator_make(&memory);
+        CHECK(litryn_semantic_index_init(&full, allocator) == LITRYN_OK);
         CHECK(litryn_semantic_index_build(&full, f.source, (litryn_source_id){91}, f.authored,
                                           index->stories.data, index->stories.length, NULL,
                                           (litryn_semantic_artworks){0},
@@ -9088,7 +9090,32 @@ static bool graph_readers(void)
                   litryn_authored_handle_equal(actual[i].node, expected[i].node) &&
                   !strcmp(actual[i].number, expected[i].number));
         }
+        /* A partial encoding must never state changes. The next comparison
+         * reads the independent index, including its listings, without allocation. */
+        litryn_vector last;
+        CHECK(litryn_vector_init(&last, allocator, 1, 1) == LITRYN_OK);
+        CHECK(litryn_semantic_index_reading(index, &last) == LITRYN_OK && last.length > 1);
+        memory.fail_on_attempt = memory.attempts + 2;
+        litryn_semantic_index_prepare_reading(&full);
+        CHECK(!full.reading.length);
+        memory.fail_on_attempt = 0;
+        litryn_semantic_index_prepare_reading(&full);
+        CHECK(full.reading.length == last.length &&
+              !memcmp(full.reading.data, last.data, last.length));
+        litryn_semantic_changes changes;
+        CHECK(litryn_semantic_changes_init(&changes, allocator) == LITRYN_OK);
+        const size_t attempts = memory.attempts;
+        CHECK(litryn_semantic_changes_state(&changes, &full, last.data, last.length, 83) ==
+                  LITRYN_OK &&
+              changes.stated && changes.since == 83 && !changes.changed.length &&
+              !changes.listings && memory.attempts == attempts);
+        CHECK(litryn_semantic_changes_state(&changes, &full, last.data, last.length - 1, 84) ==
+                  LITRYN_OK &&
+              !changes.stated);
+        litryn_semantic_changes_destroy(&changes);
+        litryn_vector_destroy(&last);
         litryn_semantic_index_destroy(&full);
+        CHECK(!memory.live_count && !memory.metadata_error);
         litryn_publishing_report_destroy(&report);
         destroy(&f);
     }

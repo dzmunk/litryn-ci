@@ -105,7 +105,8 @@ litryn_result litryn_publish_value_declaration(collector *c, litryn_authored_han
     c->report.origin = located;
     litryn_authored_node_info n;
     TRY(litryn_publish_kind(c, h, LITRYN_AUTHORED_CONSTRUCT_INVOCATION, &n));
-    litryn_authored_origin list, declaration;
+    litryn_authored_origin list;
+    litryn_authored_origin declaration;
     TRY(litryn_publish_declaration_origins(c, h, &list, &declaration));
     if (n.entry_count == 0)
     {
@@ -461,7 +462,8 @@ litryn_result litryn_publish_record_fields(collector *c, size_t at)
     TRY(node(c, record, &n));
     /* A read that needs a record's fields resolves them now (litryn_publish_value_named): what it
      * has read so far stays its own. */
-    const size_t names_read = c->names_read, first_name = c->first_name;
+    const size_t names_read = c->names_read;
+    const size_t first_name = c->first_name;
     for (size_t i = 0; i < n.entry_count; ++i)
     {
         litryn_authored_entry e;
@@ -544,7 +546,8 @@ litryn_result litryn_publish_value_named(collector *c, const char *spelled, size
     {
         return LITRYN_OK;
     }
-    const size_t names_read = c->names_read, first_name = c->first_name;
+    const size_t names_read = c->names_read;
+    const size_t first_name = c->first_name;
     TRY(litryn_publish_value_resolve(c, record));
     c->names_read = names_read;
     c->first_name = first_name;
@@ -750,8 +753,10 @@ static litryn_result break_side(collector *c, litryn_authored_handle h,
 {
     for (size_t i = 0; i < call.entry_count && !c->model->binding; ++i)
     {
-        litryn_authored_entry entry, value;
-        litryn_authored_node_info target, kind;
+        litryn_authored_entry entry;
+        litryn_authored_entry value;
+        litryn_authored_node_info target;
+        litryn_authored_node_info kind;
         TRY(litryn_authored_result_entry(c->authored, h, i, &entry));
         if (omitted(c, entry.target) || entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
         {
@@ -1888,7 +1893,8 @@ void litryn_publishing_svg_face(const litryn_publishing_font *fonts, size_t coun
             ++at;
         }
         /* The name is families[from, to), read in place. */
-        size_t from = at, to = at;
+        size_t from = at;
+        size_t to;
         bool named = true;
         bool quoted = false;
         if (at < length && (families[at] == '"' || families[at] == '\''))
@@ -1904,7 +1910,8 @@ void litryn_publishing_svg_face(const litryn_publishing_font *fonts, size_t coun
             at += at < length;
             while (at < length && families[at] != ',')
             {
-                named = named && css_space(families[at++]); /* Nothing but space after a name. */
+                named = named && css_space(families[at]); /* Nothing but space after a name. */
+                ++at;
             }
         }
         else
@@ -2241,7 +2248,8 @@ static litryn_result figure_image(collector *c, litryn_authored_handle h,
 
 static int figure_site_order(const void *a, const void *b)
 {
-    const size_t x = ((const figure_site *)a)->start, y = ((const figure_site *)b)->start;
+    const size_t x = ((const figure_site *)a)->start;
+    const size_t y = ((const figure_site *)b)->start;
     return (x > y) - (x < y);
 }
 
@@ -2508,20 +2516,26 @@ litryn_result litryn_publish_generated_pictures(collector *c, bool images)
             litryn_authored_handle image = litryn_authored_handle_null();
             /* A use giving its artwork inputs (`doc.place{'dot', tone = 'rust'}`), drawn as one
              * written in text is (litryn_publish_text_uses). */
-            bool used = false, text = false, composed = false;
+            bool used = false;
+            bool text = false;
+            bool composed = false;
             if (read == LITRYN_OK && simple &&
                 (!strcmp(command, "group") || !strcmp(command, "image")))
             {
                 read = litryn_publish_composed_picture(c, h, !strcmp(command, "group"), &composed);
             }
-            if (read == LITRYN_OK && simple && (litryn_publish_drawn_name(command) || composed))
+            const bool whole =
+                read == LITRYN_OK && simple && (litryn_publish_drawn_name(command) || composed);
+            if (read == LITRYN_OK && simple && !images && !whole)
+            {
+                read = litryn_publish_text_input_use(c, h, &used, &text);
+            }
+            if (whole)
             {
                 /* Drawn whole, as source's twin is (figure_site_collect); its images with it. */
                 drawn = images ? litryn_authored_handle_null() : h;
             }
-            else if (read == LITRYN_OK && simple && !images &&
-                     (read = litryn_publish_text_input_use(c, h, &used, &text)) == LITRYN_OK &&
-                     used)
+            else if (read == LITRYN_OK && used)
             {
                 drawn = h;
                 /* Its text would repeat inside repeated text (litryn_publish_text_uses). */
@@ -3527,7 +3541,8 @@ typedef struct reading_rank
 
 static int reading_before(const void *a, const void *b)
 {
-    const reading_rank *x = a, *y = b;
+    const reading_rank *x = a;
+    const reading_rank *y = b;
     if (x->page != y->page)
     {
         return x->page < y->page ? -1 : 1;
@@ -3711,7 +3726,8 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
         TRY(litryn_vector_append(&m->semantics.styles, &counter, 1));
     }
     /* Of a text with chunks only the items holding what a reading reads are read. */
-    litryn_vector children, visits;
+    litryn_vector children;
+    litryn_vector visits;
     TRY(litryn_vector_init(&children, m->allocator, sizeof(size_t), _Alignof(size_t)));
     litryn_result r = litryn_vector_init(&visits, m->allocator, sizeof(litryn_semantic_visit),
                                          _Alignof(litryn_semantic_visit));
@@ -3743,6 +3759,11 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
             &m->semantics, m->source, m->id, c->authored, order, used, v,
             (litryn_semantic_artworks){artwork_declared, m},
             (litryn_semantic_elements){litryn_publishing_element_declared, m});
+    }
+    if (r == LITRYN_OK && c->derive && c->derive->last_count && m->semantics.entries.length)
+    {
+        /* Current stories compare this reading and the session retains it. */
+        litryn_semantic_index_prepare_reading(&m->semantics);
     }
     litryn_vector_destroy(&children);
     litryn_vector_destroy(&visits);

@@ -336,6 +336,8 @@ typedef struct litryn_driver_report
     /* The chunks given new order labels, so that made chunks fit between their neighbours': their
      * keys moved in the index (amortized a few per chunk made; none on most walks). */
     size_t relabelled;
+    /* Distinct key and label pairs submitted for removal or insertion. */
+    size_t index_ops;
 } litryn_driver_report;
 
 /* The walk: the chunks the change names and those a changed read makes dirty are made again, each

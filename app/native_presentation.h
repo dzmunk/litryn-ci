@@ -169,27 +169,26 @@ typedef struct litryn_live_native_policy
     bool keep_continuation;
 } litryn_live_native_policy;
 
-/* Whether a story's capture took its edit as one paragraph's (PUBLISHING "The
- * paragraph-local edit"), and if not, the first part of the proof that failed. */
+/* The transition supplied to the capture, for reporting only. */
 typedef enum litryn_paragraph_edit_outcome
 {
-    LITRYN_PARAGRAPH_EDIT_NONE,       /* No last capture of the story, or the control. */
-    LITRYN_PARAGRAPH_EDIT_TAKEN,      /* Proved: one paragraph's records and lines changed. */
-    LITRYN_PARAGRAPH_EDIT_PARAGRAPHS, /* The story's paragraph count changed. */
-    LITRYN_PARAGRAPH_EDIT_RECORDS,    /* Not exactly one paragraph's records changed. */
-    LITRYN_PARAGRAPH_EDIT_CONTEXTS,   /* The story's typography contexts changed. */
-    LITRYN_PARAGRAPH_EDIT_CONTENT,    /* The paragraph or story holds what others read. */
-    LITRYN_PARAGRAPH_EDIT_LINES,      /* The paragraph's lines changed in count or extent. */
-    LITRYN_PARAGRAPH_EDIT_PLACEMENT,  /* Another line or page was not taken as it stood. */
+    LITRYN_PARAGRAPH_EDIT_NONE,      /* No last capture of the story, or the control. */
+    LITRYN_PARAGRAPH_EDIT_TAKEN,     /* Driven paragraphs kept the lines in place. */
+    LITRYN_PARAGRAPH_EDIT_REBUILT,   /* The evaluated view was built afresh. */
+    LITRYN_PARAGRAPH_EDIT_UNMAPPED,  /* No paragraph ranges from the driver. */
+    LITRYN_PARAGRAPH_EDIT_UNCHANGED, /* No changed paragraph. */
+    LITRYN_PARAGRAPH_EDIT_READS,     /* An input read by the story changed. */
+    LITRYN_PARAGRAPH_EDIT_LINES,     /* Lines moved or their count changed. */
+    LITRYN_PARAGRAPH_EDIT_PLACEMENT, /* The page count changed at equal line count. */
     LITRYN_PARAGRAPH_EDIT_OUTCOMES
 } litryn_paragraph_edit_outcome;
 
-/* The stages that skipped their work for the rest of the story by the proof: each counted in the
+/* The stages that reused records from the previous capture: each counted in the
  * snapshot's paragraphEdits after the splices, a bit of litryn_native_presentation.taken. */
 typedef enum litryn_paragraph_stage
 {
     LITRYN_PARAGRAPH_STAGE_TARGETS, /* Every other paragraph's editing targets taken. */
-    LITRYN_PARAGRAPH_STAGE_PAGES,   /* A page's semantics taken without reading its items. */
+    LITRYN_PARAGRAPH_STAGE_PAGES,   /* A page's item signature was reused. */
     LITRYN_PARAGRAPH_STAGE_DISPLAY, /* A page's display signature taken unsigned. */
     /* The story's realization made by the driver from its last one (litryn_document_driven). */
     LITRYN_PARAGRAPH_STAGE_REALIZATION,

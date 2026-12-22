@@ -39,23 +39,52 @@ static litryn_result chunk_ops(const entry *e, litryn_u64 label, bool insert,
     return LITRYN_OK;
 }
 
-/* Ops in the index's order, each once: a chunk naming a key twice holds it once. */
-static void sort_ops(litryn_vector *ops)
+/* Fold the operations from start by (key, label). Repeated names
+ * contribute once. A pair removed and inserted stays in the tree. */
+static void sort_ops(litryn_vector *ops, size_t start)
 {
-    litryn_key_op *o = ops->data;
-    if (ops->length > 1)
+    const size_t n = ops->length - start;
+    if (n < 2)
     {
-        qsort(o, ops->length, sizeof(*o), litryn_key_op_order);
+        return;
     }
-    size_t kept = 0;
-    for (size_t i = 0; i < ops->length; ++i)
+    litryn_key_op *at = (litryn_key_op *)ops->data + start;
+    /* Most chunks name one or two keys in an index. */
+    if (n <= 8)
     {
-        if (!kept || litryn_key_op_order(&o[kept - 1], &o[i]))
+        for (size_t i = 1; i < n; ++i)
         {
-            o[kept++] = o[i];
+            const litryn_key_op value = at[i];
+            size_t j = i;
+            while (j && litryn_key_op_order(&at[j - 1], &value) > 0)
+            {
+                at[j] = at[j - 1];
+                --j;
+            }
+            at[j] = value;
         }
     }
-    ops->length = kept;
+    else
+    {
+        qsort(at, n, sizeof(*at), litryn_key_op_order);
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < n;)
+    {
+        size_t end = i + 1;
+        while (end < n && at[end].pair.key == at[i].pair.key &&
+               at[end].pair.label == at[i].pair.label)
+        {
+            ++end;
+        }
+        /* For each pair removals precede insertions. */
+        if (at[i].insert == at[end - 1].insert)
+        {
+            at[kept++] = at[i];
+        }
+        i = end;
+    }
+    ops->length = start + kept;
 }
 
 /* The flat index of the chunks, as insertions in order: every key of each with its label. Refused
@@ -77,7 +106,7 @@ static litryn_result flat_keys(const litryn_blocks *chunks, litryn_vector ops[IN
     }
     for (size_t i = 0; i < INDEX_COUNT; ++i)
     {
-        sort_ops(&ops[i]);
+        sort_ops(&ops[i], 0);
     }
     return LITRYN_OK;
 }
@@ -183,6 +212,29 @@ static litryn_result moved_chunks(const index_from *from, const litryn_blocks *w
     return LITRYN_OK;
 }
 
+/* Keep only changed pairs before collecting another position. A
+ * long reflow can move the placement of every paragraph while all
+ * of their node and content keys remain in the same trees. */
+static litryn_result replaced_ops(const entry *old, const entry *now,
+                                  litryn_vector ops[INDEX_COUNT])
+{
+    size_t start[INDEX_COUNT];
+    for (size_t i = 0; i < INDEX_COUNT; ++i)
+    {
+        start[i] = ops[i].length;
+    }
+    TRY(chunk_ops(old, old->label, false, ops));
+    TRY(chunk_ops(now, now->label, true, ops));
+    if (old->label == now->label)
+    {
+        for (size_t i = 0; i < INDEX_COUNT; ++i)
+        {
+            sort_ops(&ops[i], start[i]);
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* The ops moving the last index to the build's chunks: the crowded runs given labels first. */
 static litryn_result moved_ops(litryn_driver_build *b, index_from *from,
                                litryn_vector ops[INDEX_COUNT])
@@ -216,6 +268,15 @@ static litryn_result moved_ops(litryn_driver_build *b, index_from *from,
     for (size_t p = 0; s == LITRYN_OK && p < from->count; ++p)
     {
         const splice *sp = &from->splices[p];
+        if (sp->end - sp->at == sp->made)
+        {
+            for (size_t j = 0; s == LITRYN_OK && j < sp->made; ++j)
+            {
+                s = replaced_ops(litryn_blocks_get(&from->last->chunks, sp->at + j),
+                                 litryn_blocks_get(&b->placed, sp->made_at + j), ops);
+            }
+            continue;
+        }
         for (size_t j = sp->at; s == LITRYN_OK && j < sp->end; ++j)
         {
             const entry *e = litryn_blocks_get(&from->last->chunks, j);
@@ -253,7 +314,8 @@ static litryn_result moved_ops(litryn_driver_build *b, index_from *from,
     {
         for (size_t i = 0; i < INDEX_COUNT; ++i)
         {
-            sort_ops(&ops[i]);
+            sort_ops(&ops[i], 0);
+            from->index_ops += ops[i].length;
         }
     }
     return s;

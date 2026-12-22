@@ -52,7 +52,7 @@ chunk_bases litryn_snapshot_bases(const litryn_evaluated_snapshot *v, size_t c, 
 typedef struct litryn_snapshot_chunks
 {
     size_t *match;
-    size_t count, changed;
+    size_t count;
 } litryn_snapshot_chunks;
 
 litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_evaluated_view *last,
@@ -71,6 +71,10 @@ typedef struct outline_chunk
     size_t limit;
 } outline_chunk;
 
+/* The first context of each unit. Read an existing outline or pass NULL to visit
+ * only the bindings needed by the first chunk of each unit. */
+litryn_result litryn_snapshot_context_starts(const litryn_evaluated_snapshot *,
+                                             const outline_chunk *, litryn_vector *firsts);
 litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_evaluated_snapshot *v,
                                            litryn_i64 shift, outline_chunk **out);
 void litryn_snapshot_outline_free(litryn_allocator a, const litryn_evaluated_snapshot *v,

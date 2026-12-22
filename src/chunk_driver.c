@@ -1029,11 +1029,11 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
         const entry *replaced = litryn_blocks_get(&w->last->chunks, j);
         w->replaced_bytes += replaced->extra ? replaced->extra->bytes : 0;
     }
-    /* Labels: a run made from and reading what it replaced keeps its labels, so the index holds;
-     * other made chunks are labelled evenly between their neighbours', or all with the left one's
-     * when there is no room, for the commit to relabel. */
+    /* Equal-length replacements keep their order labels. The index can
+     * then retain every key that still names the same position. Spread a
+     * resized run between its neighbours, relabelling on commit if needed. */
     pending *placed = (pending *)w->build.chunks.data + waiting;
-    if (keyed)
+    if (count == end - at)
     {
         for (size_t i = 0; i < count; ++i)
         {
@@ -1345,6 +1345,7 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
         if (s == LITRYN_OK)
         {
             report->relabelled = from.relabelled;
+            report->index_ops = from.index_ops;
             report->gone =
                 (litryn_driver_change){.identities = (*out)->gone, .count = (*out)->gone_count};
         }

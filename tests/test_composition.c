@@ -868,6 +868,7 @@ static bool admission_hints(void)
             {"House Serif, Notes", 700, false, SIZE_MAX},
             {"House Serif", 500, false, SIZE_MAX},
             {"\"House Serif\" x, Notes", 400, false, 2},
+            {"'House Serif' extra, Notes", 400, false, 2},
             {"", 400, false, SIZE_MAX},
             {",,Notes", 400, false, 2},
         };

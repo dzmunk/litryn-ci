@@ -28,4 +28,11 @@ bool litryn_page_items_equal(const litryn_evaluated_snapshot *s, const litryn_fo
                              const litryn_forward_targets *pt, size_t plo, size_t phi, size_t pfrom,
                              litryn_page_item_deltas *d);
 
+/* Matching lines already prove relative paragraph positions. Compare
+ * the paragraphs that also supply markers, extending the item deltas. */
+bool litryn_page_markers_equal(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,
+                               size_t first, const litryn_evaluated_snapshot *ps,
+                               const litryn_forward_targets *pt, size_t former, size_t count,
+                               litryn_page_item_deltas *d, size_t *compared);
+
 #endif

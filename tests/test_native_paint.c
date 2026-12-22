@@ -18,6 +18,7 @@
 #include "live_session.h"
 #include "native_presentation.h"
 #include "packet_binding_checks.h"
+#include "page_run_checks.h"
 #include "story_fixture.h"
 #endif
 #include <fenv.h>
@@ -2127,7 +2128,7 @@ static bool blank_history(void)
     CHECK(open_fonts(&fm, &fonts, 0));
     litryn_live_native_policy native = {
         .fonts = fonts, .hyphenation = TEST_HYPHENATION, .reuse_plans = false, .reuse = NULL};
-    for (unsigned variant = 0; variant < 3; ++variant)
+    for (unsigned variant = 0; variant < 4; ++variant)
         for (unsigned ending = 0; ending < 3; ++ending)
         {
             test_allocator_state memory = {0};
@@ -2139,12 +2140,17 @@ static bool blank_history(void)
             policy.document.baseline.font_family_length = 5;
             char text[1024];
             char source[1280];
-            snprintf(text, sizeof(text), "%s%s}", setup, bodies[variant]);
+            const bool direct = variant == 3;
+            if (direct)
+                snprintf(text, sizeof(text), "%s", bodies[0]);
+            else
+                snprintf(text, sizeof(text), "%s%s}", setup, bodies[variant]);
             CHECK(story_source(source, sizeof(source), text, NULL));
             litryn_live_session *session = NULL;
             CHECK(litryn_live_create(test_allocator_make(&memory), 97, &policy, source,
                                      strlen(source), &session) == LITRYN_OK);
-            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
+            if (!direct)
+                CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
             for (unsigned step = 0; step < 3; ++step)
             {
                 litryn_live_report report;
@@ -2162,6 +2168,23 @@ static bool blank_history(void)
                       LITRYN_OK);
                 litryn_evaluated_snapshot view;
                 CHECK(litryn_evaluated_get(snap.view, &view) == LITRYN_OK);
+                /* Every interval, including those next to the newly made
+                 * marker. Forwarded calls have no driver declaration. */
+                for (size_t i = 0; i < view.paragraph_count; ++i)
+                {
+                    size_t marker = SIZE_MAX;
+                    for (size_t j = i; j < view.paragraph_count; ++j)
+                    {
+                        if (marker == SIZE_MAX &&
+                            (view.paragraphs[j].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
+                             view.paragraphs[j].transient))
+                        {
+                            marker = j;
+                        }
+                        CHECK(litryn_evaluated_next_marker(snap.view, i, j + 1) ==
+                              (direct ? (marker == SIZE_MAX ? j + 1 : marker) : SIZE_MAX));
+                    }
+                }
                 size_t empty = 0;
                 for (size_t i = 0; i < view.paragraph_count; ++i)
                     if (view.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
@@ -3276,7 +3299,7 @@ int main(int argc, char **argv)
               pipeline_retry(source.data) && work_growth() && seams(1, false) && seams(2, false) &&
               seams(1, true) && seams(2, true);
 #ifdef LITRYN_TEST_EDITOR
-    ok = ok && story_native_settings_placement() && story_native_deletion() &&
+    ok = ok && page_run_checks() && story_native_settings_placement() && story_native_deletion() &&
          story_native_authority() && story_capture_locality() && story_native_formatting() &&
          (native_named_selection(false) && native_named_selection(true) &&
           native_paragraph_reference()) &&

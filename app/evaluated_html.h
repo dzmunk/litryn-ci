@@ -251,11 +251,6 @@ typedef struct litryn_native_html_story
  * `at`, so equal bytes from the same start cut alike. */
 size_t litryn_source_chunk_end(const unsigned char *source, size_t length, size_t at);
 
-/* Whether the contexts of now write the same bytes as those of last: every written value compared.
- */
-litryn_result litryn_snapshot_contexts_match(const litryn_evaluated_view *last,
-                                             const litryn_evaluated_view *now, bool *equal);
-
 /* The first context of each of the view's snapshot context units, appended to *firsts (an
  * initialized vector of size_t, emptied first): none without contexts. A unit's bytes depend on
  * its contexts alone, and a paragraph inserted changes only the units of its own contexts. */
@@ -269,14 +264,6 @@ litryn_result litryn_snapshot_context_units_match(const litryn_evaluated_view *l
                                                   const litryn_evaluated_view *now,
                                                   const size_t *now_firsts, size_t now_count,
                                                   size_t *match);
-
-/* For two views of one story whose paragraphs [p, p + m) of last became [p, p + n) of now:
- * whether every context and occurrence outside those paragraphs' is the one it was, the same
- * before them and moved past them by their growth, its values and placement the same and each
- * index it holds (parent, basis, context, owner) mapped alike. */
-litryn_result litryn_snapshot_range_match(const litryn_evaluated_view *last,
-                                          const litryn_evaluated_view *now, size_t p, size_t m,
-                                          size_t n, bool *equal);
 
 /* Trusted native-presentation owner supplies an already checked matching SVG
  * fragment and query packet. Uses the same semantic serializer/inspector. */

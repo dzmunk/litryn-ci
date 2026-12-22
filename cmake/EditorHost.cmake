@@ -33,7 +33,7 @@ string(REPLACE "\"" "\\\"" content "${content}")
 string(REPLACE "\n" "\\n\",\n\"" content "${content}")
 file(APPEND "${asset_header}" "static const char *const litryn_native_js[] = {\n\"${content}\"\n};\n")
 if(LITRYN_BUILD_TESTS)
-    add_executable(litryn_evaluated_html_tests tests/test_evaluated_html.c tests/test_allocator.c app/evaluated_html.c app/snapshot_chunks.c app/section_units.c)
+    add_executable(litryn_evaluated_html_tests tests/test_evaluated_html.c tests/test_allocator.c app/evaluated_html.c app/snapshot_chunks.c app/snapshot_contexts.c app/section_units.c)
     target_include_directories(litryn_evaluated_html_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_evaluated_html_tests PRIVATE litryn::luajit)
     litryn_configure_target(litryn_evaluated_html_tests)
@@ -58,7 +58,7 @@ if(LITRYN_BUILD_EDITOR)
     add_library(litryn_live_session STATIC app/live_session.c app/live_session_chunks.c
         app/live_session_format.c app/live_session_local.c app/live_session_objects.c app/live_session_reveal.c
         app/live_session_keys.c app/live_session_typing.c
-        app/preview_policy.c app/evaluated_html.c app/snapshot_chunks.c app/section_units.c app/scope_names.c)
+        app/preview_policy.c app/evaluated_html.c app/snapshot_chunks.c app/snapshot_contexts.c app/section_units.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)

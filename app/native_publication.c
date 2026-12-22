@@ -45,8 +45,6 @@ static void release(void *user, void *memory, size_t size, size_t alignment)
     }
 }
 
-static void story_result_release(litryn_story_result *);
-
 void litryn_native_publication_destroy(litryn_native_publication *p)
 {
     if (!p)
@@ -59,7 +57,7 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     for (size_t i = 0; i < p->children.length; ++i)
     {
         litryn_native_presentation_destroy(&children[i].native);
-        story_result_release(children[i].shared);
+        litryn_story_result_release(children[i].shared);
     }
     litryn_vector_destroy(&p->children);
     litryn_vector_destroy(&p->source);
@@ -654,14 +652,14 @@ bool litryn_native_publication_locate_text(void *user, litryn_authored_handle te
     return true;
 }
 
-static void story_result_release(litryn_story_result *r)
+void litryn_story_result_release(litryn_story_result *r)
 {
     if (!r || --r->references)
     {
         return;
     }
     r->charged = NULL;
-    story_result_release(r->continued_from);
+    litryn_story_result_release(r->continued_from);
     litryn_native_presentation_destroy(&r->native);
     litryn_vector_destroy(&r->key);
     litryn_vector_destroy(&r->reads);
@@ -696,7 +694,7 @@ static void continuation_end(litryn_story_store *store, litryn_story_result *r, 
     litryn_text_layout_continuation_destroy(r->native.continuation);
     r->native.continuation = NULL;
     store->retained_bytes -= counted ? bytes - r->bytes : 0;
-    story_result_release(r->continued_from);
+    litryn_story_result_release(r->continued_from);
     r->continued_from = NULL;
 }
 
@@ -704,7 +702,7 @@ static void continuation_end(litryn_story_store *store, litryn_story_result *r, 
 static void continued_release(litryn_story_store *store, litryn_story_result *c, bool counted)
 {
     continuation_end(store, c, counted);
-    story_result_release(c);
+    litryn_story_result_release(c);
 }
 
 static void continued_drop(litryn_story_store *store, story_entry *e)
@@ -722,11 +720,11 @@ static void store_drop(litryn_story_store *store, size_t at)
     if (kept)
     {
         store->retained_bytes -= kept->bytes;
-        story_result_release(kept);
+        litryn_story_result_release(kept);
     }
 }
 
-static void store_clear(litryn_story_store *store)
+void litryn_story_store_clear(litryn_story_store *store)
 {
     for (size_t i = 0; i < store->entries.length; ++i)
     {
@@ -756,10 +754,8 @@ static void store_unkeyed(litryn_story_store *store)
     story_entry *entries = store->entries.data;
     for (size_t i = 0; i < store->entries.length; ++i)
     {
-        if (entries[i].result)
-        {
-            entries[i].result->key.length = 0;
-        }
+        /* A checkpoint can still replay the same result under the old page key. */
+        entries[i].unkeyed = true;
         /* A continuation's flow reads the pages its graph had. */
         continued_drop(store, &entries[i]);
     }
@@ -775,158 +771,6 @@ static litryn_result key_replace(litryn_vector *to, const litryn_vector *from)
     to->length = 0;
     TRY(litryn_vector_reserve(to, from->length));
     return from->length ? litryn_vector_append(to, from->data, from->length) : LITRYN_OK;
-}
-
-litryn_result litryn_story_store_create(litryn_allocator a, size_t retained_limit,
-                                        litryn_story_store **out)
-{
-    if (!litryn_allocator_is_valid(a) || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_story_store *store = NULL;
-    TRY(litryn_allocate(a, sizeof(*store), _Alignof(litryn_story_store), (void **)&store));
-    memset(store, 0, sizeof(*store));
-    store->allocator = a;
-    store->limit = retained_limit;
-    litryn_result r = litryn_vector_init(&store->shared, a, 1, 1);
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&store->pages, a, 1, 1);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&store->entries, a, sizeof(story_entry), _Alignof(story_entry));
-    }
-    if (r != LITRYN_OK)
-    {
-        litryn_vector_destroy(&store->shared);
-        litryn_vector_destroy(&store->pages);
-        litryn_deallocate(a, store, sizeof(*store), _Alignof(litryn_story_store));
-        return r;
-    }
-    *out = store;
-    return LITRYN_OK;
-}
-
-void litryn_story_store_destroy(litryn_story_store *store)
-{
-    if (store)
-    {
-        const litryn_allocator a = store->allocator;
-        store_clear(store);
-        litryn_vector_destroy(&store->shared);
-        litryn_vector_destroy(&store->pages);
-        litryn_vector_destroy(&store->entries);
-        litryn_deallocate(a, store, sizeof(*store), _Alignof(litryn_story_store));
-    }
-}
-
-struct litryn_story_store_mark
-{
-    litryn_vector shared, pages, entries; /* entries hold a reference on each result. */
-};
-
-static void mark_entries_release(litryn_vector *entries)
-{
-    const story_entry *e = entries->data;
-    for (size_t i = 0; i < entries->length; ++i)
-    {
-        story_result_release(e[i].result);
-    }
-    litryn_vector_destroy(entries);
-}
-
-litryn_result litryn_story_store_mark_create(litryn_story_store *store,
-                                             litryn_story_store_mark **out)
-{
-    if (!store || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_allocator a = store->allocator;
-    litryn_story_store_mark *m = NULL;
-    TRY(litryn_allocate(a, sizeof(*m), _Alignof(litryn_story_store_mark), (void **)&m));
-    memset(m, 0, sizeof(*m));
-    litryn_result r = litryn_native_publication_vector_copy(&m->shared, &store->shared, a);
-    if (r == LITRYN_OK)
-    {
-        r = litryn_native_publication_vector_copy(&m->pages, &store->pages, a);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&m->entries, a, sizeof(story_entry), _Alignof(story_entry));
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_reserve_exact(&m->entries, store->entries.length);
-    }
-    const story_entry *e = store->entries.data;
-    for (size_t i = 0; r == LITRYN_OK && i < store->entries.length; ++i)
-    {
-        if (e[i].result)
-        {
-            ++e[i].result->references;
-            /* A continuation is not marked: the store put back has none. */
-            story_entry copy = e[i];
-            copy.continued = NULL;
-            copy.continued_bytes = 0;
-            copy.held = false;
-            (void)litryn_vector_append(&m->entries, &copy, 1); /* Reserved. */
-        }
-    }
-    if (r != LITRYN_OK)
-    {
-        mark_entries_release(&m->entries);
-        litryn_vector_destroy(&m->shared);
-        litryn_vector_destroy(&m->pages);
-        litryn_deallocate(a, m, sizeof(*m), _Alignof(litryn_story_store_mark));
-        return r;
-    }
-    *out = m;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_story_store_restore(litryn_story_store *store,
-                                         const litryn_story_store_mark *m)
-{
-    if (!store || !m)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Room first, so that a failure leaves the store as it is. */
-    TRY(litryn_vector_reserve(&store->shared, m->shared.length));
-    TRY(litryn_vector_reserve(&store->pages, m->pages.length));
-    TRY(litryn_vector_reserve(&store->entries, m->entries.length));
-    store_clear(store);
-    store->shared.length = store->pages.length = 0;
-    (void)litryn_vector_append(&store->shared, m->shared.data, m->shared.length);
-    (void)litryn_vector_append(&store->pages, m->pages.data, m->pages.length);
-    const story_entry *e = m->entries.data;
-    for (size_t i = 0; i < m->entries.length; ++i)
-    {
-        ++e[i].result->references;
-        (void)litryn_vector_append(&store->entries, &e[i], 1);
-    }
-    /* Counted as they are now: a continuation ended since frees bytes its result was counted
-     * with when marked. */
-    store->retained_bytes = 0;
-    for (size_t i = 0; i < m->entries.length; ++i)
-    {
-        store->retained_bytes += e[i].result->bytes;
-    }
-    return LITRYN_OK;
-}
-
-void litryn_story_store_mark_release(litryn_story_store *store, litryn_story_store_mark *m)
-{
-    if (store && m)
-    {
-        mark_entries_release(&m->entries);
-        litryn_vector_destroy(&m->shared);
-        litryn_vector_destroy(&m->pages);
-        litryn_deallocate(store->allocator, m, sizeof(*m), _Alignof(litryn_story_store_mark));
-    }
 }
 
 /* Where each `\\page-number` the story's own text read was set: its generated text's first
@@ -1375,7 +1219,7 @@ static litryn_result produce(litryn_native_publication *p,
         }
         if (r == LITRYN_OK && !same_key(&shared, &store->shared))
         {
-            store_clear(store);
+            litryn_story_store_clear(store);
             r = key_replace(&store->shared, &shared);
         }
         if (r == LITRYN_OK && !same_key(&pages, &store->pages))
@@ -1444,8 +1288,10 @@ static litryn_result produce(litryn_native_publication *p,
                 {
                     continue;
                 }
-                kept = ((story_entry *)store->entries.data)[candidates[c]].result;
-                if (kept->key.length == key.length &&
+                const story_entry *candidate =
+                    (const story_entry *)store->entries.data + candidates[c];
+                kept = candidate->result;
+                if (!candidate->unkeyed && kept->key.length == key.length &&
                     !memcmp(kept->key.data, key.data, key.length) &&
                     reads_hold(&p->pages, &kept->reads) && covers(kept, p->stop, q))
                 {
@@ -1504,7 +1350,7 @@ static litryn_result produce(litryn_native_publication *p,
                 }
                 if (appended != LITRYN_OK)
                 {
-                    story_result_release(kept);
+                    litryn_story_result_release(kept);
                     return appended;
                 }
                 owners[i] = &kept->native;
@@ -1805,7 +1651,7 @@ static litryn_result produce(litryn_native_publication *p,
             {
                 made->native = (litryn_native_presentation){0};
                 made->charged = p;
-                story_result_release(made);
+                litryn_story_result_release(made);
             }
             return r;
         }
@@ -1881,6 +1727,7 @@ static litryn_result produce(litryn_native_publication *p,
                 story_entry *e = (story_entry *)store->entries.data + slot;
                 e->result = made;
                 e->assumed = assumed;
+                e->unkeyed = false;
                 store->retained_bytes += made->bytes;
                 e->continued = continued;
                 e->continued_bytes = continued ? apart : 0;

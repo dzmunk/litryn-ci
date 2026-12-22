@@ -167,6 +167,13 @@ enum
     LITRYN_CONTENT_CHUNK_CONTEXTS
 };
 
+/* Folded by the driver. A line in this paragraph needs its marker
+ * and target signed even when all text items are held. */
+enum
+{
+    LITRYN_CONTENT_CHUNK_MARKER = 1u
+};
+
 /* The story's last realization as the view made from it holds it (litryn_evaluated_snapshot), for
  * a realization the driver makes from it (PUBLISHING "Realization by chunk"). Borrowed during the
  * call. */

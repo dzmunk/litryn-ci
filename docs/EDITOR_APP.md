@@ -1129,7 +1129,10 @@ host between them; the installation checks the carried update's headers and base
 `update.bin`. A carried render grants nothing a render does not; a failed or empty command carries
 none; a response lost before the reply is replayed, one broken after it leaves the render owed; each
 part has a 30-second deadline. The three reads share one abort controller. Each arms its
-own timer and clears it on success or failure, including when a replay is needed. The state
+own timer and clears it on success or failure, including when a replay is needed.
+Each part and its source delta are checked before reading the next part. A malformed
+part ends the stream, releases the reader and cancels outstanding delivery without
+waiting for the peer to close. The state
 check (5 seconds) and a separate publication fetch (15 seconds) use the same deadline owner
 (`apps/editor/src/deadline.ts`). A missed update leaves the render valid and allows a separate
 fetch. `LITRYN_RENDER_AHEAD=off` on the native host is the same-build

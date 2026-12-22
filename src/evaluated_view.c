@@ -1367,6 +1367,18 @@ static litryn_text_itemization_view records_of(const litryn_evaluated_view *v)
                                           .math_bytes_length = v->math_bytes.length};
 }
 
+size_t litryn_evaluated_next_marker(const litryn_evaluated_view *v, size_t first, size_t end)
+{
+    if (!v || !v->chunks || first > end || end > v->paragraphs.length ||
+        end > litryn_driver_sequence_count(v->chunks))
+    {
+        return SIZE_MAX;
+    }
+    const size_t found =
+        litryn_driver_sequence_find_flagged(v->chunks, first, LITRYN_CONTENT_CHUNK_MARKER);
+    return found < end ? found : end;
+}
+
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evaluated_snapshot *out)
 {
     if (v == NULL || out == NULL)

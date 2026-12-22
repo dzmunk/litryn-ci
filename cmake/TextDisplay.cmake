@@ -7,7 +7,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
         message(FATAL_ERROR "TEXT_DISPLAY requires GLYPH_GEOMETRY")
     endif()
     add_library(litryn_text_display STATIC
-        src/font_resources.c src/text_display.c src/text_display_pages.c src/text_display_signature.c src/display_signatures.c src/text_layout.c src/text_layout_diagnostics.c src/text_layout_faces.c src/text_layout_features.c src/text_layout_notes.c src/text_decorations.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/inspection_segments.c src/native_edit_bounds.c src/native_edit_regions.c src/native_edit_capture.c src/native_line_moves.c src/page_semantic_items.c src/native_edit_sources.c src/native_gap.c)
+        src/font_resources.c src/text_display.c src/text_display_pages.c src/text_display_signature.c src/display_signatures.c src/text_layout.c src/text_layout_diagnostics.c src/text_layout_faces.c src/text_layout_features.c src/text_layout_notes.c src/text_decorations.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/inspection_segments.c src/native_edit_bounds.c src/native_edit_regions.c src/native_edit_capture.c src/native_line_moves.c src/page_semantics.c src/page_semantic_items.c src/page_semantic_runs.c src/native_edit_sources.c src/native_gap.c)
     add_library(litryn::text_display ALIAS litryn_text_display)
     target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)
@@ -112,14 +112,14 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
     target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_figures.c app/native_relocation.c app/native_layout_inputs.c app/native_semantics.c
-        app/native_page_targets.c app/native_paragraph_edit.c app/native_line_edit.c app/native_table_grid.c app/native_scene.c
+        app/native_page_targets.c app/native_table_grid.c app/native_scene.c
         app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_sources(litryn_live_session PRIVATE app/native_publication.c
             app/native_publication_keys.c app/native_publication_flow.c app/native_publication_marks.c
-            app/native_publication_output.c app/plan_stores.c app/publication_compile.c)
+            app/native_publication_output.c app/native_story_store.c app/plan_stores.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)

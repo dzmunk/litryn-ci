@@ -1,5 +1,6 @@
 /* The native publication's state and the calls its files make into each other: the publication
- * (native_publication.c), its stories' keys (native_publication_keys.c), the sizing of its flows
+ * (native_publication.c), its story store (native_story_store.c), the keys
+ * (native_publication_keys.c), the sizing of its flows
  * (native_publication_flow.c) and its output (native_publication_output.c). */
 #ifndef LITRYN_NATIVE_PUBLICATION_INTERNAL_H
 #define LITRYN_NATIVE_PUBLICATION_INTERNAL_H
@@ -165,7 +166,11 @@ typedef struct story_entry
     litryn_story_result *continued;
     size_t continued_bytes; /* What it adds to the store's retained bytes, its previous's too. */
     bool assumed, held;
+    bool unkeyed; /* Page inputs changed. Only use this result as a basis for a fresh capture. */
 } story_entry;
+
+void litryn_story_result_release(litryn_story_result *);
+void litryn_story_store_clear(litryn_story_store *);
 
 typedef struct anchoring
 {

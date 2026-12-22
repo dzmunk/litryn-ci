@@ -324,6 +324,47 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
     return true;
 }
 
+/* Read the full item stream independently of the page's signature. The
+ * item ending immediately before a line belongs to its interval too. */
+static bool captured_line_items(const litryn_page_semantics *pages,
+                                const litryn_text_display_view *display,
+                                const litryn_text_itemization_view *items, size_t p)
+{
+    size_t lo = 0;
+    size_t hi = 0;
+    const litryn_glyph_geometry_page page = litryn_text_display_page_at(display, p);
+    CHECK(!litryn_page_semantics_line_items(pages, p, page.first_line + page.line_count, &lo, &hi));
+    for (size_t i = page.first_line; i < page.first_line + page.line_count; ++i)
+    {
+        const bool found = litryn_page_semantics_line_items(pages, p, i, &lo, &hi);
+        CHECK(found == litryn_text_display_page_exact(display, p));
+        if (!found)
+        {
+            continue;
+        }
+        const litryn_glyph_geometry_line line = litryn_text_display_line_at(display, i);
+        size_t first = 0;
+        while (first < items->item_count)
+        {
+            const litryn_text_item t = litryn_text_item_get(items, first);
+            if (t.logical_start + t.logical_length > line.logical_start)
+            {
+                break;
+            }
+            ++first;
+        }
+        first -= first != 0;
+        size_t end = first;
+        while (end < items->item_count && litryn_text_item_get(items, end).logical_start <
+                                              line.logical_start + line.logical_length)
+        {
+            ++end;
+        }
+        CHECK(lo == first && hi == end);
+    }
+    return true;
+}
+
 /* Takes display, capturing the real native column geometry and selected-source
  * owners before disposing of their original association. No browser geometry. */
 static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
@@ -510,6 +551,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
         CHECK(litryn_page_semantics_create(a, records, frame, &targets, &gaps, f->authored, NULL,
                                            &first) == LITRYN_OK);
         const litryn_page_semantics_previous previous = {.semantics = &first,
+                                                         .display = &paint,
                                                          .view = &semantic_view,
                                                          .targets = &targets,
                                                          .matches = same,
@@ -528,6 +570,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                 for (size_t p = 0; p < paint.page_count; ++p)
                 {
                     CHECK(litryn_page_semantics_equal(&again, p, &semantics, p));
+                    CHECK(captured_line_items(&again, &paint, &semantic_view.records, p));
                 }
             }
             litryn_page_semantics_destroy(&again);

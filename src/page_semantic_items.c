@@ -75,18 +75,13 @@ typedef struct item_reader
     size_t mapping, target;
 } item_reader;
 
-/* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
- * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
- * object's stops are its construct's two ends, so its whole origin moves by the line's source
- * delta with its length kept: a footnote whose body changed shows the same marker, its end moved.
- */
-static bool same_target(item_reader *current, item_reader *last, size_t i, size_t j,
-                        litryn_page_item_deltas *d)
+/* The target fields read by sem_target. Objects carry a whole source
+ * origin in the mapping. Marker cells additionally use the gap position. */
+static bool target_moved(item_reader *current, item_reader *last, size_t g, size_t h, bool marker,
+                         litryn_page_item_deltas *d)
 {
     const litryn_forward_targets *t = current->targets;
     const litryn_forward_targets *pt = last->targets;
-    const size_t g = litryn_forward_mapping_target(t, &current->mapping, i);
-    const size_t h = litryn_forward_mapping_target(pt, &last->mapping, j);
     if (!moved(g, h, d, 1))
     {
         return false;
@@ -107,7 +102,14 @@ static bool same_target(item_reader *current, item_reader *last, size_t i, size_
     {
         return false;
     }
-    if (x.kind == LITRYN_FORWARD_TARGET_OBJECT &&
+    if (marker &&
+        (!moved(x.gap_position, y.gap_position, d, 3) ||
+         x.marker_origin.length != y.marker_origin.length ||
+         (x.marker_origin.length && !moved(x.marker_origin.start, y.marker_origin.start, d, 3))))
+    {
+        return false;
+    }
+    if (!marker && x.kind == LITRYN_FORWARD_TARGET_OBJECT &&
         (x.marker_origin.source_entry != y.marker_origin.source_entry ||
          x.marker_origin.length != y.marker_origin.length ||
          !moved(x.marker_origin.start, y.marker_origin.start, d, 3)))
@@ -119,22 +121,74 @@ static bool same_target(item_reader *current, item_reader *last, size_t i, size_
             ax[x.authority].kind == ay[y.authority].kind);
 }
 
-/* Whether a supplier and the previous one add alike: domain, forward declaration's state and
- * component moved by one delta (component). */
+static bool same_target(item_reader *current, item_reader *last, size_t i, size_t j,
+                        litryn_page_item_deltas *d)
+{
+    const size_t g = litryn_forward_mapping_target(current->targets, &current->mapping, i);
+    const size_t h = litryn_forward_mapping_target(last->targets, &last->mapping, j);
+    return target_moved(current, last, g, h, false, d);
+}
+
+static bool occurrence_moved(const litryn_evaluated_snapshot *s, size_t i,
+                             const litryn_evaluated_snapshot *ps, size_t j,
+                             litryn_page_item_deltas *d)
+{
+    if (i >= s->occurrence_count || j >= ps->occurrence_count)
+    {
+        return false;
+    }
+    const litryn_evaluated_occurrence *uo = &s->occurrences[i];
+    const litryn_evaluated_occurrence *vo = &ps->occurrences[j];
+    const size_t fu = uo->forward < s->forward_count ? s->forwards[uo->forward].state + 1u : 0;
+    const size_t fv = vo->forward < ps->forward_count ? ps->forwards[vo->forward].state + 1u : 0;
+    return fu == fv && moved(uo->component, vo->component, d, 0);
+}
+
 static bool same_supplier(const litryn_evaluated_snapshot *s, const litryn_text_supplier *u,
                           const litryn_evaluated_snapshot *ps, const litryn_text_supplier *v,
                           litryn_page_item_deltas *d)
 {
-    if (u->owner.occurrence >= s->occurrence_count || v->owner.occurrence >= ps->occurrence_count ||
-        u->owner.domain != v->owner.domain)
+    return u->owner.domain == v->owner.domain &&
+           occurrence_moved(s, u->owner.occurrence, ps, v->owner.occurrence, d);
+}
+
+bool litryn_page_markers_equal(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,
+                               size_t first, const litryn_evaluated_snapshot *ps,
+                               const litryn_forward_targets *pt, size_t former, size_t count,
+                               litryn_page_item_deltas *d, size_t *compared)
+{
+    if (first > s->paragraph_count || count > s->paragraph_count - first ||
+        former > ps->paragraph_count || count > ps->paragraph_count - former)
     {
         return false;
     }
-    const litryn_evaluated_occurrence *uo = &s->occurrences[u->owner.occurrence];
-    const litryn_evaluated_occurrence *vo = &ps->occurrences[v->owner.occurrence];
-    const size_t fu = uo->forward < s->forward_count ? s->forwards[uo->forward].state + 1u : 0;
-    const size_t fv = vo->forward < ps->forward_count ? ps->forwards[vo->forward].state + 1u : 0;
-    return fu == fv && moved(uo->component, vo->component, d, 0);
+    item_reader current = {.targets = t};
+    item_reader previous = {.targets = pt};
+    for (size_t offset = 0; offset < count;)
+    {
+        const size_t i = litryn_evaluated_next_marker(t->view, first + offset, first + count);
+        const size_t j = litryn_evaluated_next_marker(pt->view, former + offset, former + count);
+        if (i == SIZE_MAX || j == SIZE_MAX || i - first != j - former)
+        {
+            return false;
+        }
+        if (i == first + count)
+        {
+            break;
+        }
+        ++*compared;
+        const litryn_text_paragraph *x = &s->paragraphs[i];
+        const litryn_text_paragraph *y = &ps->paragraphs[j];
+        if (x->kind != y->kind || x->transient != y->transient ||
+            !occurrence_moved(s, x->identity.occurrence, ps, y->identity.occurrence, d) ||
+            !target_moved(&current, &previous, litryn_forward_paragraph_target(t, i),
+                          litryn_forward_paragraph_target(pt, j), true, d))
+        {
+            return false;
+        }
+        offset = i - first + 1;
+    }
+    return true;
 }
 
 /* Whether item i, in place a of its itemization, and the previous item j, in place b of a chunk

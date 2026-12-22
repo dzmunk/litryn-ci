@@ -536,10 +536,12 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
     };
     const exchanging = (
         bytes,
-        { chunk = bytes.length, lose = 0, cut = bytes.length, stall = null } = {},
+        { chunk = bytes.length, lose = 0, cut = bytes.length, stall = null, prefix = bytes } = {},
     ) => {
         const calls = [];
         const deadlines = [];
+        let stalledBody,
+            cancelled = false;
         const transport = createTransport(
             { stageTiming: {}, lost: lostConnection },
             {
@@ -565,14 +567,18 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
                         const body = new ReadableStream({
                             start(controller) {
                                 if (stall)
-                                    controller.enqueue(new Uint8Array(bytes.subarray(0, stall)));
+                                    controller.enqueue(new Uint8Array(prefix.subarray(0, stall)));
                                 signal.addEventListener(
                                     'abort',
                                     () => controller.error(signal.reason),
                                     { once: true },
                                 );
                             },
+                            cancel() {
+                                cancelled = true;
+                            },
                         });
+                        stalledBody = body;
                         return new Response(body, {
                             headers: { 'Content-Type': 'application/vnd.litryn.exchange-v1' },
                         });
@@ -598,6 +604,7 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         );
         return {
             calls,
+            cancelled: () => cancelled,
             async expire(part) {
                 await new Promise(setImmediate);
                 assert.equal(deadlines.length, part);
@@ -607,6 +614,7 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
                 timer.expire();
             },
             released(count) {
+                if (stalledBody) assert(!stalledBody.locked, 'exchange reader released');
                 assert.equal(deadlines.filter((d) => d.ms === 30000).length, count);
                 assert(
                     deadlines.every((d) => !d.active),
@@ -686,6 +694,37 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
             assert.equal(calls.length, 1);
             released(part);
         }
+    }
+    // Reject a bad first part and close its stream before recovery.
+    {
+        const prefix = Buffer.from(whole);
+        prefix[0] = PART.render;
+        const pending = exchanging(whole, { prefix, stall: replyEnd });
+        const { rendered, update } = await pending.exchange;
+        assert(await rendered);
+        assert(await update);
+        assert(pending.cancelled());
+        assert.deepEqual(
+            pending.calls.map((c) => c.route),
+            ['command', 'state', 'command'],
+        );
+        assert.equal(pending.calls[0].body, pending.calls[2].body);
+        pending.released(4);
+    }
+    // A complete but malformed render must not start reading the update.
+    // The host can keep the port open forever after sending these bytes.
+    for (const bad of ['json', 'kind']) {
+        const bytes = Buffer.from(whole);
+        if (bad === 'json') bytes[renderEnd - 1] = 0xff;
+        else bytes[replyEnd] = PART.update;
+        const pending = exchanging(bytes, { stall: renderEnd });
+        const { reply, rendered, update } = await pending.exchange;
+        assert.equal(reply.revision, snapshot.revision);
+        await assert.rejects(rendered);
+        assert.equal(await update, null);
+        assert.equal(pending.calls.length, 1);
+        assert(pending.cancelled());
+        pending.released(2);
     }
     // A refused render prepares nothing; an exchange may hold the reply alone.
     prepared.length = 0;

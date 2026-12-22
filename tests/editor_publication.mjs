@@ -6,7 +6,7 @@ import { loadPublication, publicationLimit } from '../apps/editor/src/publicatio
 const url = 'http://127.0.0.1:1/token/artifact/2/3/index.html',
     identity = { document: '2', revision: '7', publication: '3' };
 let cancelled = 0;
-function response(bytes, changes = {}, chunks = [bytes]) {
+function response(bytes, changes = {}, chunks = [bytes], cancel) {
     const headers = {
         'X-Litryn-Document': '2',
         'X-Litryn-Revision': '7',
@@ -23,6 +23,7 @@ function response(bytes, changes = {}, chunks = [bytes]) {
             },
             cancel() {
                 cancelled++;
+                return cancel?.();
             },
         }),
         { headers },
@@ -60,6 +61,34 @@ for (const change of [
 await assert.rejects(load(response(bytes, {}, [bytes.subarray(1)])), /Truncated/);
 await assert.rejects(load(response(bytes, {}, [bytes, bytes])), /length exceeded/);
 await assert.rejects(load(response(bytes, {}, [new Uint8Array(), bytes])), /length exceeded/);
+// Cancellation is cleanup. A slow or failing peer cannot delay refusal,
+// replace the error or keep the response reader locked.
+for (const envelope of [false, true]) {
+    const { promise, reject } = Promise.withResolvers();
+    const r = response(
+        bytes,
+        envelope ? { 'X-Litryn-Revision': '8' } : {},
+        [bytes, bytes, bytes],
+        () => promise,
+    );
+    const before = cancelled;
+    let failure;
+    const finished = load(r).catch((error) => {
+        failure = error;
+    });
+    await new Promise(setImmediate);
+    try {
+        assert.equal(cancelled, before + 1);
+        assert.equal(r.body.locked, false);
+        assert.match(
+            failure?.message ?? '',
+            envelope ? /invalid native publication envelope/i : /length exceeded/,
+        );
+    } finally {
+        reject(Error('peer rejected cancellation'));
+        await finished;
+    }
+}
 const invalid = new Uint8Array([255]);
 await assert.rejects(load(response(invalid)), /encoded data/);
 const controller = new AbortController();

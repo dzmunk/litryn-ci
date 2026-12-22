@@ -102,6 +102,8 @@ typedef struct litryn_publication_compile_request
     size_t resource_count;
     litryn_publication_stores stores;
     litryn_story_store *stories; /* Optional retained story results; NULL computes every story. */
+    /* Borrowed at entry. Required to try the held first pass and undo it on a miss. */
+    const litryn_story_store_mark *checkpoint;
     /* Optional kept shadows and glows; NULL computes every effect (native_scene.h). */
     litryn_effect_cache *effects;
     litryn_publication_reuse pages; /* See litryn_native_publication_request.pages. */
@@ -119,8 +121,8 @@ typedef struct litryn_publication_compile_request
     litryn_u64 authored_lineage;   /* See litryn_live_native_policy.authored_lineage. */
     litryn_document_change change; /* See litryn_native_publication_request.change. */
     /* Optional: the first pass's pages at `change.since`, every other input of the publication
-     * since then the same. When `change` is an edit that moves no line of that pass, they are this
-     * revision's too and the compile begins with the second; else it composes both. */
+     * since then the same. A repeated prepare or an edit that moves no line of that pass
+     * can start with the second pass. If the hold fails, the compiler runs both. */
     const litryn_publication_first_pages *first_pages;
     /* Optional: the pages every target was set on when the references of the publication at
      * `change.since` settled (its report's settled_pages). Each pass with a table states against

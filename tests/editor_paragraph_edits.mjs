@@ -1,9 +1,6 @@
-// The paragraph-local fast path (PUBLISHING "The paragraph-local edit"): typing one
-// character into a plain paragraph, or splitting or joining paragraphs, whose lines keep their
-// count and extents takes the edit as those paragraphs', its composition composing them alone, and
-// its render is the full build's. Under LITRYN_PUBLICATION_REUSE=verify
-// every taken stage is checked against its full computation; LITRYN_PARAGRAPH_EDITS=full and the
-// cold route paint, inspect and snapshot the same bytes. An edit the proof cannot take names why.
+// Inspect the driver's changes and placement across paragraph edits.
+// Verify each stage against full computation, then compare the paint,
+// inspection packet and snapshot with both the full and cold controls.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { compare, typed } from './paragraph_edit_journeys.mjs';
@@ -13,8 +10,7 @@ import { compare, typed } from './paragraph_edit_journeys.mjs';
 // its plan inputs and lines do not, so its page is taken whole), then the first space deleted;
 // then a paragraph break, which adds a space between paragraphs and so moves every later line,
 // verifying every editing answer the taken edits kept (the paragraph's Text under a new token).
-// Its records alone prove the rest of the story's editing targets and semantic lists, moved, and
-// the items of each page the display matched where it stood and holding none of the paragraph's.
+// The evaluated view supplies the changed ranges. Matched pages check their own items.
 // The paragraph's nodes, made again in the shape they had, keep their handles, so every edit's
 // realization and evaluated view take the last ones but for that paragraph. An edit that makes
 // paragraphs again as more or fewer (a break, a join, paragraphs added or taken away) resumes the
@@ -122,12 +118,9 @@ await compare(
         'targets,pages,display,realization,view,semantics,graph',
     ],
 );
-// Paragraphs added whole replace none, and paragraphs taken away whole leave none: before another,
-// after the last and before the first, then each taken away again, the one beside them standing on
-// both sides of the range. A change in the middle moves the lines that follow. The composer
-// takes a range ending the story, with no lines following it, and the display takes the pages
-// before it. The first paragraph shares contexts with the story itself. The realization
-// starts at the beginning of the text while placement still takes the driver's range.
+// Add and remove paragraphs at either end and in the middle. Replacing
+// the first paragraph changes contexts shared with the story. Other
+// pages can still reuse their display and item signatures.
 const whole = 'A paragraph of its own.';
 const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
 const first = prose.indexOf(paragraph(0));
@@ -143,16 +136,9 @@ await compare(
         { from: before, to: before + 2 * (whole.length + 2), text: '' },
         { from: last, to: last + whole.length + 2, text: '' },
     ],
-    ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
+    Array(6).fill('lines'),
     Array(6).fill('taken'),
-    [
-        'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,realization,view,semantics,faces,graph',
-        'targets,realization,view,semantics,faces,graph',
-        'targets,pages,display,realization,view,semantics,faces,graph',
-        'targets,pages,display,realization,view,semantics,faces,graph',
-    ],
+    Array(6).fill('targets,pages,display,realization,view,semantics,faces,graph'),
 );
 // The compile builds the minimum graph when the graph at the last counts cannot stand for it: a
 // paste of large type that adds pages, which neither those counts nor the estimate from them (at
@@ -248,9 +234,7 @@ await typed(
     ],
     { LITRYN_PUBLICATION_REUSE: 'verify' },
 );
-console.log(
-    'PASS a paragraph-local edit renders as the full build, verified, and refusals name why',
-);
+console.log('PASS driven paragraph edits match full and cold renders');
 
 // Pages holding notes: a page's items are its text's lines and its notes', far past the text, two
 // runs when other pages' lines start between them. Typed into a line of its own, every line the
@@ -288,13 +272,9 @@ console.log(
             { from: at, to: at + 1, text: '' },
             { from: noted, to: noted, text: 'x' },
         ],
-        ['taken', 'taken', 'content'],
+        Array(3).fill('taken'),
         ['taken', 'taken', 'taken'],
-        [
-            'targets,display,realization,view,semantics,faces,graph',
-            'targets,display,realization,view,semantics,faces,graph',
-            'targets,realization,view,semantics,faces,graph',
-        ],
+        Array(3).fill('targets,pages,display,realization,view,semantics,faces,graph'),
     );
 }
 console.log("PASS a page's notes are a run of their own: its lines take their pieces");

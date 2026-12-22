@@ -562,10 +562,11 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
         }
         for (size_t p = 0; p < sv.page_count; ++p)
         {
-            CHECK(litryn_text_display_same_page_lines(&fv, &sv, p) ==
+            CHECK(litryn_text_display_same_page_lines(&fv, p, &sv, p) ==
                   (sv.page_lines[p].chunk != NULL));
         }
-        CHECK(!litryn_text_display_same_page_lines(&fv, &sv, sv.page_count));
+        CHECK(!litryn_text_display_same_page_lines(&fv, 0, &sv, sv.page_count));
+        CHECK(!litryn_text_display_same_page_lines(&fv, fv.page_count, &sv, 0));
         signed_q.local = NULL;
         CHECK(sv.draw_style_count == v.draw_style_count && sv.rule_count == v.rule_count);
         bool equal = false;
@@ -588,7 +589,7 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
               !resized.matched_pages && resized.line_count == fv.line_count);
         for (size_t p = 0; p < resized.page_count; ++p)
         {
-            CHECK(!litryn_text_display_same_page_lines(&fv, &resized, p));
+            CHECK(!litryn_text_display_same_page_lines(&fv, p, &resized, p));
         }
         for (size_t l = 0; l < resized.line_count; ++l)
         {

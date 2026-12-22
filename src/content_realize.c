@@ -2071,6 +2071,15 @@ static size_t paragraph_occurrence(const litryn_text_paragraph *paragraphs, size
                : SIZE_MAX;
 }
 
+static litryn_u64 paragraph_flags(const litryn_text_itemization *items, size_t i)
+{
+    const litryn_text_paragraph *p = items->paragraphs.data;
+    return i < items->paragraphs.length &&
+                   (p[i].kind != LITRYN_TEXT_PARAGRAPH_TEXT || p[i].transient)
+               ? LITRYN_CONTENT_CHUNK_MARKER
+               : 0;
+}
+
 /* Declare the chunk's reads and inputs. Count records from the last
  * cut through this one. Where no cut is available the next one will
  * account for the whole interval. */
@@ -2128,6 +2137,10 @@ static litryn_result declare_chunk(const builder *b, litryn_driver_build *build,
     if (status == LITRYN_OK && *declared && !met->length && build)
     {
         status = litryn_driver_build_chunk(build, 0, count, prefix);
+    }
+    if (status == LITRYN_OK && *declared && build)
+    {
+        status = litryn_driver_build_flags(build, paragraph_flags(items, i));
     }
     for (; status == LITRYN_OK && *declared && *read < b->reads.length && reads[*read].chunk == i;
          ++*read)
@@ -3112,6 +3125,7 @@ static litryn_result make_entry(drive *d, litryn_driver_build *build, size_t at,
     count[LITRYN_CONTENT_CHUNK_MAPPINGS] = k->mapping_count;
     count[LITRYN_CONTENT_CHUNK_SUPPLIERS] = one->suppliers.length;
     DRIVE_TRY(litryn_driver_build_chunk(build, was->identity, count, was->prefix));
+    DRIVE_TRY(litryn_driver_build_flags(build, paragraph_flags(one, 0)));
     for (size_t i = 1; i < was->identity_count; ++i)
     {
         DRIVE_TRY(litryn_driver_build_identity(build, was->identities[i - 1]));
@@ -3167,6 +3181,7 @@ static litryn_result make_one(drive *d, litryn_driver_build *build, size_t at, u
     const litryn_text_supplier *suppliers = d->was->suppliers + place->supplier;
     size_t count[LITRYN_DRIVER_SPACES];
     memcpy(count, was.count, sizeof(count));
+    litryn_u64 flags = was.flags;
     if (touches(d, c, suppliers))
     {
         if (!c->replayable || at >= d->was->paragraph_count)
@@ -3211,8 +3226,10 @@ static litryn_result make_one(drive *d, litryn_driver_build *build, size_t at, u
         count[LITRYN_CONTENT_CHUNK_ITEMS] = k->item_count;
         count[LITRYN_CONTENT_CHUNK_MAPPINGS] = k->mapping_count;
         count[LITRYN_CONTENT_CHUNK_SUPPLIERS] = one->suppliers.length;
+        flags = paragraph_flags(one, 0);
     }
     DRIVE_TRY(litryn_driver_build_chunk(build, was.identity, count, was.prefix));
+    DRIVE_TRY(litryn_driver_build_flags(build, flags));
     DRIVE_TRY(litryn_driver_build_reads(build, d->last->chunks, at));
     *made = true;
     return LITRYN_OK;
@@ -4046,6 +4063,7 @@ static litryn_result walked(resumed *rd, litryn_driver_build *build, size_t at, 
         litryn_driver_chunk was;
         if (again && (litryn_driver_sequence_chunk(d->last->chunks, from + (k - made_from), &was) !=
                           LITRYN_OK ||
+                      was.flags != paragraph_flags(r, k) ||
                       was.count[LITRYN_CONTENT_CHUNK_BYTES] != places[k].chunk->byte_count ||
                       was.count[LITRYN_CONTENT_CHUNK_ITEMS] != places[k].chunk->item_count ||
                       was.count[LITRYN_CONTENT_CHUNK_MAPPINGS] != places[k].chunk->mapping_count ||

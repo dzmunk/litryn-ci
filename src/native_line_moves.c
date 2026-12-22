@@ -31,12 +31,19 @@ static bool top_moved(const litryn_text_display_view *d, size_t li,
            by;
 }
 
+typedef struct line_items
+{
+    const litryn_page_semantics *pages;
+    litryn_page_item_walk current, reference;
+    bool verify, mismatch;
+} line_items;
+
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
 static litryn_line_move
 prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
            const litryn_forward_targets *targets, size_t li, const litryn_text_display_view *o,
            const litryn_evaluated_snapshot *ps, const litryn_forward_targets *previous_targets,
-           size_t ml, litryn_page_item_walk *walks)
+           size_t ml, line_items *items)
 {
     litryn_line_move m = {.from = SIZE_MAX};
     const litryn_glyph_geometry_line line_value = litryn_text_display_line_at(d, li);
@@ -58,10 +65,25 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
     size_t hi = 0;
     size_t plo = 0;
     size_t phi = 0;
-    litryn_page_items_range(s, &walks[0], line->logical_start,
+    litryn_page_items_range(s, &items->current, line->logical_start,
                             line->logical_start + line->logical_length, &lo, &hi);
-    litryn_page_items_range(ps, &walks[1], was->logical_start,
-                            was->logical_start + was->logical_length, &plo, &phi);
+    /* The old display and its immutable signature belong to one capture.
+     * Its item numbers save one search, never the comparison of the items. */
+    const bool found = litryn_page_semantics_line_items(items->pages, was->page, ml, &plo, &phi);
+    if (!found || items->verify)
+    {
+        size_t first = 0;
+        size_t end = 0;
+        litryn_page_items_range(ps, &items->reference, was->logical_start,
+                                was->logical_start + was->logical_length, &first, &end);
+        if (found && (first != plo || end != phi))
+        {
+            items->mismatch = true;
+            return m;
+        }
+        plo = first;
+        phi = end;
+    }
     litryn_page_item_deltas by = {0};
     if (!litryn_page_items_equal(s, targets, lo, hi, line->logical_start, ps, previous_targets, plo,
                                  phi, was->logical_start, &by))
@@ -88,6 +110,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
                                        const litryn_native_gap_placements *gaps,
                                        const litryn_render_frame *previous,
                                        const litryn_forward_targets *previous_targets,
+                                       const litryn_page_semantics *pages, bool verify,
                                        litryn_vector *out)
 {
     if (!frame || !targets || !previous || !previous_targets || !out ||
@@ -126,8 +149,10 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     const long long shift = (long long)d.line_count - (long long)o.line_count;
     long long proved = 0;
     bool have_proved = false;
-    /* Each snapshot's items, walked forward as lines are proved in order. */
-    litryn_page_item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
+    line_items items = {.pages = pages,
+                        .verify = verify,
+                        .current = {.last = SIZE_MAX},
+                        .reference = {.last = SIZE_MAX}};
     for (size_t li = 0, page = 0; r == LITRYN_OK && li < d.line_count; ++li)
     {
         litryn_line_move m = {.from = SIZE_MAX};
@@ -168,14 +193,14 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
             {
                 continue;
             }
-            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml, walks);
+            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml, &items);
         }
         if (m.from != SIZE_MAX)
         {
             proved = (long long)m.from - (long long)li;
             have_proved = true;
         }
-        r = litryn_vector_append(&v, &m, 1);
+        r = items.mismatch ? LITRYN_ERROR_INVALID_ARGUMENT : litryn_vector_append(&v, &m, 1);
     }
     if (r != LITRYN_OK)
     {
@@ -191,6 +216,7 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
                                           const litryn_native_gap_placements *gaps,
                                           const litryn_render_frame *previous,
                                           const litryn_forward_targets *previous_targets,
+                                          const litryn_page_semantics *pages, bool verify,
                                           const size_t *same_pages, litryn_vector *moves)
 {
     if (!frame || !targets || !previous || !previous_targets || !same_pages || !moves ||
@@ -215,7 +241,10 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
     }
     const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
     size_t gap = 0;
-    litryn_page_item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
+    line_items items = {.pages = pages,
+                        .verify = verify,
+                        .current = {.last = SIZE_MAX},
+                        .reference = {.last = SIZE_MAX}};
     for (size_t p = 0; d.matches && p < d.page_count; ++p)
     {
         const size_t q = d.matches[p];
@@ -238,9 +267,9 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
             if (!gapped && m[li].from == SIZE_MAX)
             {
                 m[li] = prove_line(&d, &s, targets, li, &o, &ps, previous_targets,
-                                   litryn_text_display_page_at(&o, q).first_line + k, walks);
+                                   litryn_text_display_page_at(&o, q).first_line + k, &items);
             }
         }
     }
-    return LITRYN_OK;
+    return items.mismatch ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
 }

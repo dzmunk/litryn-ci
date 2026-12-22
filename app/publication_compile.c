@@ -1416,11 +1416,13 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     /* The entries whose pages each pass states changed (pages_state). */
     litryn_vector changed;
     litryn_vector_init(&changed, allocator, sizeof(size_t), _Alignof(size_t));
-    litryn_story_store_mark *mark = NULL;
     stopped.first_pages = NULL;
-    if (q->first_pages && q->first_pages->known && q->change.stated && q->change.splice_count &&
-        q->stores.reuse && q->stories && !q->expected_wraps && !q->paragraph_edits_full &&
-        litryn_story_store_mark_create(q->stories, &mark) == LITRYN_OK)
+    /* Preparing the same revision again needs the same first-pass pages.
+     * Replaying the assumed values can replace plans still used by a
+     * retained settled story. Recaptures must meet the usual hold checks. */
+    if (q->first_pages && q->first_pages->known && q->change.stated &&
+        (q->change.splice_count || q->change.since == q->change.revision) && q->stores.reuse &&
+        q->stories && !q->expected_wraps && !q->paragraph_edits_full && q->checkpoint)
     {
         holding = stopped.first_pages = q->first_pages;
         pages = (litryn_semantic_pages){
@@ -1464,7 +1466,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
                 litryn_publication_compiled_destroy(out);
                 litryn_publication_compile_report_release(report);
                 *report = (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX}};
-                r = litryn_story_store_restore(q->stories, mark);
+                r = litryn_story_store_restore(q->stories, q->checkpoint);
                 if (r != LITRYN_OK)
                 {
                     break;
@@ -1538,10 +1540,6 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         litryn_publication_compiled_destroy(out);
         litryn_publication_compile_report_release(report);
         pages = set;
-    }
-    if (mark)
-    {
-        litryn_story_store_mark_release(q->stories, mark);
     }
     report->first_pages = first_pages;
     report->first_pages_held = r == LITRYN_OK && holding;

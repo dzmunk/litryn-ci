@@ -242,7 +242,6 @@ litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_eval
         if (i < stop)
         {
             out->match[i] = SIZE_MAX;
-            ++out->changed;
             continue;
         }
         if (j > x.paragraph_count)
@@ -258,7 +257,6 @@ litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_eval
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         out->match[i] = equal ? j : SIZE_MAX;
-        out->changed += !equal;
         ++j;
     }
     return j == x.paragraph_count + 1 && r == run_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
@@ -282,6 +280,76 @@ static bool unit_cut(const litryn_evaluated_snapshot *v, size_t text_start, size
     return (h >> 59 & 31) == 31;
 }
 
+typedef struct
+{
+    size_t limit;
+    size_t context;
+} binding_span;
+
+/* Walk one bindings unit. The writer needs each chunk's bases, but the
+ * comparison of context units reads only the first. Both use the same cuts. */
+static binding_span binding_unit(const litryn_evaluated_snapshot *v, size_t first,
+                                 chunk_range *cursor, litryn_i64 shift, outline_chunk *out)
+{
+    binding_span span = {0};
+    chunk_range at = *cursor;
+    for (size_t i = first;; ++i)
+    {
+        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
+        const chunk_range end = chunk_end(v, p, at);
+        if (out || i == first)
+        {
+            const chunk_bases bases =
+                litryn_snapshot_bases(v, i, at.item, end.item, at.mapping, end.mapping, shift);
+            if (out)
+            {
+                out[i] = (outline_chunk){at, bases, 0};
+            }
+            if (i == first)
+            {
+                span.context = bases.context;
+            }
+        }
+        if (!p || unit_cut(v, at.text, end.text, i + 1 - first))
+        {
+            *cursor = end;
+            span.limit = i + 1;
+            return span;
+        }
+        at = end;
+    }
+}
+
+litryn_result litryn_snapshot_context_starts(const litryn_evaluated_snapshot *v,
+                                             const outline_chunk *o, litryn_vector *firsts)
+{
+    firsts->length = 0;
+    if (!v->context_count)
+    {
+        return LITRYN_OK;
+    }
+    const size_t zero = 0;
+    litryn_result r = litryn_vector_append(firsts, &zero, 1);
+    size_t cut = 0;
+    chunk_range cursor = {0};
+    for (size_t i = 0; r == LITRYN_OK && i <= v->paragraph_count;)
+    {
+        const binding_span span = o ? (binding_span){o[i].limit, o[i].bases.context}
+                                    : binding_unit(v, i, &cursor, 0, NULL);
+        const size_t context = span.context;
+        i = span.limit;
+        if (cut < context)
+        {
+            cut = context;
+            if (context < v->context_count)
+            {
+                r = litryn_vector_append(firsts, &context, 1);
+            }
+        }
+    }
+    return r;
+}
+
 /* v's chunks, paragraph_count + 1 of them, then their end (*out, paragraph_count + 2 entries, the
  * caller's to free with litryn_snapshot_outline_free). Bases are shifted by shift (a retained
  * story's). */
@@ -301,21 +369,11 @@ litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_eval
         return r;
     }
     chunk_range at = {0};
-    size_t held = 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t first = 0; first < count;)
     {
-        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
-        const chunk_range end = chunk_end(v, p, at);
-        ++held;
-        const bool cut = !p || unit_cut(v, at.text, end.text, held);
-        o[i] = (outline_chunk){
-            at, litryn_snapshot_bases(v, i, at.item, end.item, at.mapping, end.mapping, shift), 0};
-        if (cut)
-        {
-            o[i + 1 - held].limit = i + 1;
-            held = 0;
-        }
-        at = end;
+        const size_t next = binding_unit(v, first, &at, shift, o).limit;
+        o[first].limit = next;
+        first = next;
     }
     o[count] = (outline_chunk){.at = at};
     *out = o;

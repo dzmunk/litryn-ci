@@ -167,6 +167,7 @@ typedef struct litryn_semantic_index
     litryn_allocator allocator;
     litryn_vector entries; /* Logical order: reading stories first, then the rest. */
     litryn_vector issues;
+    litryn_vector reading; /* Optional immutable bytes of the finished index, owned here. */
     litryn_vector by_node, by_label; /* Sorted size_t indices into entries. */
     litryn_vector by_occurrence;     /* Generated entries by story, then occurrence. */
     litryn_vector references;
@@ -347,6 +348,9 @@ litryn_result litryn_semantic_read_reference(litryn_semantic_index *holder, cons
                                              litryn_source_id, const litryn_authored_result *,
                                              litryn_authored_handle, size_t story, bool *present,
                                              litryn_semantic_reference *);
+/* Prepare a finished index for all its readers. If storage is unavailable or
+ * the index may contain generated entries, readers still use the ordinary path. */
+void litryn_semantic_index_prepare_reading(litryn_semantic_index *);
 /* What readers read of the index, appended to `out` (a vector of bytes) to be held apart from it
  * and stated against later (litryn_semantic_changes_state): of each entry by node, all but where
  * it is written, and of each kind's entries in order what a listing reads. Nothing when the index

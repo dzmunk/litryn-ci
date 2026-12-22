@@ -56,7 +56,11 @@ litryn_result litryn_native_places_whole(const litryn_native_presentation *p,
                                          const litryn_authored_result *authored,
                                          const litryn_live_native_policy *policy);
 
-/* Whether a target of a story's last capture stands on a line of paragraph `p`. */
-litryn_result litryn_native_labelled(const litryn_native_presentation *was, size_t p, bool *found);
+/* How many of taken->made the composer must check to hold the first pass.
+ * Zero refuses the hold, including a target in any of those paragraphs. */
+litryn_result litryn_native_hold_paragraphs(const litryn_native_presentation *was,
+                                            const litryn_evaluated_taken *taken, size_t paragraphs,
+                                            const litryn_evaluated_run *runs, size_t run_count,
+                                            size_t *count);
 
 #endif

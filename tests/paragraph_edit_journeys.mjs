@@ -14,10 +14,10 @@ const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
 const OUTCOMES = [
     'none',
     'taken',
-    'paragraphs',
-    'records',
-    'contexts',
-    'content',
+    'rebuilt',
+    'unmapped',
+    'unchanged',
+    'reads',
     'lines',
     'placement',
 ];

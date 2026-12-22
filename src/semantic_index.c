@@ -69,6 +69,7 @@ static bool same_name(const char *a, const char *b)
 
 litryn_result litryn_semantic_index_add(litryn_semantic_index *x, const litryn_semantic_entry *e)
 {
+    litryn_vector_clear(&x->reading);
     litryn_semantic_entry copy = *e;
     TRY(litryn_held_text_copy(&x->text, e->title, &copy.title));
     TRY(litryn_held_text_copy(&x->text, e->number, &copy.number));
@@ -92,6 +93,7 @@ litryn_result litryn_semantic_index_init(litryn_semantic_index *x, litryn_alloca
                            _Alignof(litryn_semantic_entry)));
     TRY(litryn_vector_init(&x->issues, allocator, sizeof(litryn_semantic_issue),
                            _Alignof(litryn_semantic_issue)));
+    TRY(litryn_vector_init(&x->reading, allocator, 1, 1));
     TRY(litryn_vector_init(&x->by_node, allocator, sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&x->by_label, allocator, sizeof(size_t), _Alignof(size_t)));
     TRY(litryn_vector_init(&x->by_occurrence, allocator, sizeof(size_t), _Alignof(size_t)));
@@ -113,6 +115,7 @@ void litryn_semantic_index_destroy(litryn_semantic_index *x)
     {
         litryn_vector_destroy(&x->entries);
         litryn_vector_destroy(&x->issues);
+        litryn_vector_destroy(&x->reading);
         litryn_vector_destroy(&x->by_node);
         litryn_vector_destroy(&x->by_label);
         litryn_vector_destroy(&x->by_occurrence);
@@ -513,7 +516,8 @@ litryn_result litryn_semantic_title_append_math(litryn_vector *title, const char
         return LITRYN_ERROR_OVERFLOW;
     }
     TRY(litryn_vector_reserve(title, title->length + count + 2));
-    const char open = LITRYN_SEMANTIC_MATH_OPEN, close = LITRYN_SEMANTIC_MATH_CLOSE;
+    const char open = LITRYN_SEMANTIC_MATH_OPEN;
+    const char close = LITRYN_SEMANTIC_MATH_CLOSE;
     TRY(litryn_vector_append(title, &open, 1));
     TRY(litryn_vector_append(title, notation, count));
     return litryn_vector_append(title, &close, 1);
@@ -1033,15 +1037,15 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
         /* A link's target written as a string is an address: \\link("https://…"). */
         litryn_authored_handle url;
         TRY(option(w, node, "target", &url));
-        litryn_authored_node_info info;
         if (litryn_authored_handle_is_valid(url))
         {
+            litryn_authored_node_info info;
             TRY(litryn_authored_result_node(w->authored, url, &info));
-        }
-        if (litryn_authored_handle_is_valid(url) && info.kind == LITRYN_AUTHORED_STRING_LITERAL)
-        {
-            TRY(whole(w, url, &r.target));
-            r.url = true;
+            if (info.kind == LITRYN_AUTHORED_STRING_LITERAL)
+            {
+                TRY(whole(w, url, &r.target));
+                r.url = true;
+            }
         }
     }
     *present = r.label[0] || r.url;
@@ -1466,7 +1470,9 @@ litryn_result litryn_semantic_index_build(litryn_semantic_index *x, const litryn
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_vector endnotes = {0}, footnotes = {0};
+    litryn_vector_clear(&x->reading);
+    litryn_vector endnotes = {0};
+    litryn_vector footnotes = {0};
     TRY(litryn_vector_init(&endnotes, x->allocator, sizeof(litryn_authored_handle),
                            _Alignof(litryn_authored_handle)));
     litryn_result made = litryn_vector_init(
@@ -1703,16 +1709,23 @@ static litryn_result render(const litryn_semantic_numbering *n, const char *fall
             continue;
         }
         at += taken;
-        const unsigned level = what >= '1' && what <= '6' ? (unsigned)(what - '1') : 6;
         bool made = true;
         if (what == 'p')
         {
             TRY(parent_length ? litryn_vector_append(out, parent, parent_length) : LITRYN_OK);
         }
+        else if (what == 'n')
+        {
+            TRY(counter_append(n->length ? style : n->style, value, out, &made));
+        }
+        else if (what >= '1' && what <= '6')
+        {
+            const unsigned level = (unsigned)(what - '1');
+            TRY(counter_append(c->styles[level], c->headings[level], out, &made));
+        }
         else
         {
-            TRY(counter_append(what == 'n' ? (n->length ? style : n->style) : c->styles[level],
-                               what == 'n' ? value : c->headings[level], out, &made));
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         if (!made)
         {
@@ -1782,11 +1795,13 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
 {
     counters c = {.styles = {LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC,
                              LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC}};
-    unsigned tables = 0, equations = 0;
+    unsigned tables = 0;
+    unsigned equations = 0;
     bool numbered_figure = false;
     /* The last numbered figure's or table's label, which its caption takes. */
     const char *figure_label = "";
-    size_t figure_span[2] = {0, 0}, item_span[2] = {0, 0};
+    size_t figure_span[2] = {0, 0};
+    size_t item_span[2] = {0, 0};
     /* Each figure kind counts apart and restarts at its `reset-at:`, else at the headings its
      * `for:` style's format reads (LANGUAGE §8); so do tables and equations. */
     x->figure_kinds.length = 0;
@@ -1797,7 +1812,8 @@ static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
     const litryn_semantic_numbering equation_style = numbering_of(x, &plain_equation, 7);
     const unsigned equation_reset = restart_level(reset_of(x, &plain_equation, 7), &equation_style);
     /* Footnotes and endnotes count apart, each restarting where its `for:` format reads `{k}`. */
-    unsigned notes[2] = {0, 0}, note_reset[2];
+    unsigned notes[2] = {0, 0};
+    unsigned note_reset[2];
     for (unsigned k = 0; k < 2; ++k)
     {
         const litryn_semantic_entry plain_note = {.kind = LITRYN_SEMANTIC_NOTE, .level = k + 1};
@@ -2072,239 +2088,6 @@ const litryn_semantic_entry *litryn_semantic_find_generated(const litryn_semanti
         }
     }
     return NULL;
-}
-
-static litryn_result put_bytes(litryn_vector *out, const void *bytes, size_t length)
-{
-    return litryn_vector_append(out, bytes, length);
-}
-
-static litryn_result put_word(litryn_vector *out, litryn_u64 word)
-{
-    return put_bytes(out, &word, sizeof(word));
-}
-
-static litryn_result put_text(litryn_vector *out, const char *text)
-{
-    text = text ? text : "";
-    return put_bytes(out, text, strlen(text) + 1);
-}
-
-/* What a reader reads of entry `i`: all but where it is written, its place among the entries
- * included. */
-static litryn_result entry_reading(const litryn_semantic_index *x, size_t i, litryn_vector *out)
-{
-    const litryn_semantic_entry *e = (const litryn_semantic_entry *)x->entries.data + i;
-    const litryn_u64 words[] = {i,
-                                e->kind,
-                                e->story,
-                                e->level,
-                                (litryn_u64)e->numbered | (litryn_u64)e->reading << 1 |
-                                    (litryn_u64)e->listed << 2 | (litryn_u64)e->non_printing << 3 |
-                                    (litryn_u64)e->pictureless << 4,
-                                e->number_start,
-                                e->number_end,
-                                e->start,
-                                e->value,
-                                e->parent,
-                                e->numbering.style,
-                                e->numbering.reset,
-                                e->numbering.length};
-    for (size_t k = 0; k < sizeof(words) / sizeof(words[0]); ++k)
-    {
-        TRY(put_word(out, words[k]));
-    }
-    TRY(put_bytes(out, e->numbering.format ? e->numbering.format : "", e->numbering.length));
-    TRY(put_text(out, e->label));
-    TRY(put_text(out, e->number));
-    TRY(put_text(out, e->style));
-    TRY(put_text(out, e->title));
-    return put_text(out, e->figure_kind);
-}
-
-/* Of each kind's entries in order, what a listing reads: which nodes, their levels, flags and
- * whether they have a number and a title, and a figure's kind. */
-static litryn_result listing_reading(const litryn_semantic_index *x, unsigned kind,
-                                     litryn_vector *out)
-{
-    const litryn_semantic_entry *e = x->entries.data;
-    for (size_t i = 0; i < x->entries.length; ++i)
-    {
-        if (e[i].kind != kind)
-        {
-            continue;
-        }
-        TRY(put_word(out, e[i].node.index));
-        TRY(put_word(out, (litryn_u64)e[i].level << 8 | (litryn_u64)e[i].reading |
-                              (litryn_u64)e[i].listed << 1 | (litryn_u64)e[i].numbered << 2 |
-                              (litryn_u64)(e[i].number[0] != 0) << 3 |
-                              (litryn_u64)(e[i].title[0] != 0) << 4));
-        TRY(put_text(out, e[i].figure_kind));
-    }
-    return LITRYN_OK;
-}
-
-static bool any_generated(const litryn_semantic_index *x)
-{
-    const litryn_semantic_entry *e = x->entries.data;
-    for (size_t i = 0; i < x->entries.length; ++i)
-    {
-        if (e[i].generated)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* A reading: a word counting its records, then each entry's by node, its node, its length and
- * its bytes, then each kind's listing, its length and its bytes. */
-litryn_result litryn_semantic_index_reading(const litryn_semantic_index *x, litryn_vector *out)
-{
-    if (x->calls || any_generated(x))
-    {
-        return LITRYN_OK;
-    }
-    const litryn_semantic_entry *e = x->entries.data;
-    const size_t *by_node = x->by_node.data;
-    TRY(put_word(out, x->by_node.length));
-    for (size_t k = 0; k < x->by_node.length; ++k)
-    {
-        TRY(put_word(out, e[by_node[k]].node.index));
-        const size_t at = out->length;
-        TRY(put_word(out, 0));
-        TRY(entry_reading(x, by_node[k], out));
-        const litryn_u64 length = out->length - at - sizeof(litryn_u64);
-        memcpy((unsigned char *)out->data + at, &length, sizeof(length));
-    }
-    for (unsigned kind = 0; kind <= LITRYN_SEMANTIC_EQUATION; ++kind)
-    {
-        const size_t at = out->length;
-        TRY(put_word(out, 0));
-        TRY(listing_reading(x, kind, out));
-        const litryn_u64 length = out->length - at - sizeof(litryn_u64);
-        memcpy((unsigned char *)out->data + at, &length, sizeof(length));
-    }
-    return LITRYN_OK;
-}
-
-/* A reading's next word and the record it opens, moving `at` past them; false past its end. */
-static bool reading_take(const unsigned char *bytes, size_t length, size_t *at, litryn_u64 *word)
-{
-    if (length - *at < sizeof(*word))
-    {
-        return false;
-    }
-    memcpy(word, bytes + *at, sizeof(*word));
-    *at += sizeof(*word);
-    return true;
-}
-
-typedef struct reading_record
-{
-    litryn_u64 node;
-    const unsigned char *bytes;
-    size_t length;
-} reading_record;
-
-static bool reading_record_take(const unsigned char *bytes, size_t length, size_t *at,
-                                reading_record *out)
-{
-    litryn_u64 size = 0;
-    if (!reading_take(bytes, length, at, &out->node) || !reading_take(bytes, length, at, &size) ||
-        size > length - *at)
-    {
-        return false;
-    }
-    out->bytes = bytes + *at;
-    out->length = (size_t)size;
-    *at += (size_t)size;
-    return true;
-}
-
-litryn_result litryn_semantic_changes_init(litryn_semantic_changes *x, litryn_allocator allocator)
-{
-    *x = (litryn_semantic_changes){0};
-    return litryn_vector_init(&x->changed, allocator, sizeof(litryn_u32), _Alignof(litryn_u32));
-}
-
-void litryn_semantic_changes_destroy(litryn_semantic_changes *x)
-{
-    if (x)
-    {
-        litryn_vector_destroy(&x->changed);
-        *x = (litryn_semantic_changes){0};
-    }
-}
-
-litryn_result litryn_semantic_changes_state(litryn_semantic_changes *x,
-                                            const litryn_semantic_index *index,
-                                            const unsigned char *last, size_t length,
-                                            litryn_u64 since)
-{
-    x->stated = false;
-    x->listings = 0;
-    litryn_vector_clear(&x->changed);
-    litryn_vector now;
-    TRY(litryn_vector_init(&now, x->changed.allocator, 1, 1));
-    litryn_result r = litryn_semantic_index_reading(index, &now);
-    const unsigned char *a = now.data;
-    size_t i = 0;
-    size_t j = 0;
-    litryn_u64 m = 0;
-    litryn_u64 n = 0;
-    bool readable = r == LITRYN_OK && now.length && length && reading_take(a, now.length, &i, &m) &&
-                    reading_take(last, length, &j, &n);
-    /* Both by node: each node either has, with what is read of it. */
-    reading_record p = {0};
-    reading_record q = {0};
-    bool have_p = readable && m && reading_record_take(a, now.length, &i, &p);
-    bool have_q = readable && n && reading_record_take(last, length, &j, &q);
-    while (r == LITRYN_OK && readable && (have_p || have_q))
-    {
-        const bool both = have_p && have_q && p.node == q.node;
-        const bool here = !both && have_p && (!have_q || p.node < q.node);
-        const litryn_u32 node = (litryn_u32)(both || here ? p.node : q.node);
-        if (!both || p.length != q.length || memcmp(p.bytes, q.bytes, p.length))
-        {
-            r = litryn_vector_append(&x->changed, &node, 1);
-        }
-        if (both || here)
-        {
-            have_p = --m && reading_record_take(a, now.length, &i, &p);
-            readable = readable && (have_p || !m);
-        }
-        if (both || !here)
-        {
-            have_q = --n && reading_record_take(last, length, &j, &q);
-            readable = readable && (have_q || !n);
-        }
-    }
-    for (unsigned kind = 0; r == LITRYN_OK && readable && kind <= LITRYN_SEMANTIC_EQUATION; ++kind)
-    {
-        litryn_u64 sp = 0;
-        litryn_u64 sq = 0;
-        readable = reading_take(a, now.length, &i, &sp) && sp <= now.length - i &&
-                   reading_take(last, length, &j, &sq) && sq <= length - j;
-        if (readable && (sp != sq || memcmp(a + i, last + j, (size_t)sp)))
-        {
-            x->listings |= 1u << kind;
-        }
-        i += readable ? (size_t)sp : 0;
-        j += readable ? (size_t)sq : 0;
-    }
-    readable = readable && i == now.length && j == length;
-    litryn_vector_destroy(&now);
-    TRY(r);
-    if (!readable)
-    {
-        x->listings = 0;
-        litryn_vector_clear(&x->changed);
-        return LITRYN_OK;
-    }
-    x->stated = true;
-    x->since = since;
-    return LITRYN_OK;
 }
 
 const litryn_semantic_entry *litryn_semantic_find_node(const litryn_semantic_index *x,
@@ -2999,6 +2782,7 @@ litryn_result litryn_semantic_page_read(const litryn_semantic_pages *pages, cons
 litryn_result litryn_semantic_index_finish(litryn_semantic_index *x, bool defer_missing,
                                            litryn_semantic_elements elements)
 {
+    litryn_vector_clear(&x->reading);
     /* Each label is made here, then held in the index's text. */
     litryn_vector label;
     TRY(litryn_vector_init(&label, x->allocator, 1, 1));

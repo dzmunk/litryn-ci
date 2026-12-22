@@ -750,7 +750,7 @@ static bool line_chunks_equal(const litryn_text_display_line_chunk *a,
                               const litryn_text_display_line_chunk *b, bool counted)
 {
     if (a->count != b->count || !a->boxes != !b->boxes || !a->columns != !b->columns ||
-        a->flow_count != b->flow_count)
+        a->ordered_starts != b->ordered_starts || a->flow_count != b->flow_count)
     {
         return false;
     }
@@ -848,6 +848,7 @@ static litryn_result build_lines(const litryn_text_display *r, const litryn_glyp
     const litryn_glyph_geometry_line *base = &base_at;
     k->counted = litryn_glyph_geometry_built(g, p);
     k->in_order = true;
+    k->ordered_starts = true;
     litryn_result s = LITRYN_OK;
     size_t cluster = page->first_cluster;
     size_t glyph = page->first_glyph;
@@ -904,6 +905,10 @@ static litryn_result build_lines(const litryn_text_display *r, const litryn_glyp
                                                .logical_start = l.logical_start,
                                                .flow = line_flow(r, &now)};
         }
+        else if (l.logical_start < lines[i - 1].logical_start)
+        {
+            k->ordered_starts = false;
+        }
         views[-1].count += 1;
         views[-1].logical_length = l.logical_start + l.logical_length - views[-1].logical_start;
         lines[i] = l;
@@ -953,6 +958,37 @@ static const litryn_text_display_line_chunk *lines_from(const litryn_text_displa
         return NULL;
     }
     return k;
+}
+
+/* Account for changes of placement while placing pages. A shared
+ * chunk at the same indices has the same physical lines. A rebuilt
+ * page only needs comparison up to the first difference. This is a
+ * diagnostic, never evidence that the page or its contents can be kept. */
+static bool placement_differs(const litryn_text_display_line_chunk *k,
+                              const litryn_text_display_line_chunk *old)
+{
+    if (k == old)
+    {
+        return false;
+    }
+    if (!old || k->count != old->count || !k->boxes != !old->boxes || !k->columns != !old->columns)
+    {
+        return true;
+    }
+    for (size_t i = 0; i < k->count; ++i)
+    {
+        const litryn_glyph_geometry_line *x = &k->lines[i];
+        const litryn_glyph_geometry_line *y = &old->lines[i];
+        if (x->block_start != y->block_start || x->baseline != y->baseline ||
+            x->block_end != y->block_end || x->inline_origin != y->inline_origin ||
+            x->turned != y->turned || x->nudge[0] != y->nudge[0] || x->nudge[1] != y->nudge[1] ||
+            (k->boxes && !litryn_line_box_equal(k->boxes[i], old->boxes[i])) ||
+            (k->columns && !litryn_line_box_equal(k->columns[i], old->columns[i])))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Each page's lines: the previous display's chunk where lines_from names it (under verify only
@@ -1029,6 +1065,12 @@ static litryn_result place_lines(litryn_text_display *r, const litryn_glyph_geom
             {
                 TRY(litryn_record_id_take(r->ids, &k->id));
             }
+        }
+        if (o && o->page_lines && !r->view.lines_moved)
+        {
+            r->view.lines_moved = p >= o->page_count ||
+                                  o->page_lines[p].first_line != e->first_line ||
+                                  placement_differs(e->chunk, o->page_lines[p].chunk);
         }
         in_order &= e->chunk->in_order && e->composition_line == e->first_line &&
                     e->input_line == e->first_line;

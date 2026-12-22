@@ -1255,16 +1255,60 @@ litryn_result litryn_native_page_places(
     return s;
 }
 
-litryn_result litryn_native_labelled(const litryn_native_presentation *was, size_t p, bool *found)
+/* The view supplies the editor's sorted list of paragraphs to check.
+ * Test each target once, even when many paragraphs were replaced. */
+litryn_result litryn_native_hold_paragraphs(const litryn_native_presentation *was,
+                                            const litryn_evaluated_taken *taken, size_t paragraphs,
+                                            const litryn_evaluated_run *runs, size_t run_count,
+                                            size_t *count)
 {
-    *found = false;
+    *count = 0;
+    if (!was || !was->frame || !run_count || !taken->made_count)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t r = 0; r < run_count; ++r)
+    {
+        if (runs[r].first != runs[r].was_first || runs[r].count != runs[r].was_count)
+        {
+            return LITRYN_OK;
+        }
+    }
+    /* The driver may also have made the unit past the last paragraph. */
+    const size_t n = taken->made_count - (taken->made[taken->made_count - 1] == paragraphs);
+    if (!n || taken->made[n - 1] >= paragraphs)
+    {
+        return LITRYN_OK;
+    }
     litryn_text_display_view display;
     TRY(litryn_text_display_get(litryn_render_frame_display(was->frame), &display));
     const litryn_native_label *at = was->labels.data;
-    for (size_t i = 0; i < was->labels.length && !*found; ++i)
+    for (size_t i = 0; i < was->labels.length; ++i)
     {
-        *found = at[i].line >= display.line_count ||
-                 litryn_text_display_line_paragraph(&display, at[i].line) == p;
+        if (at[i].line >= display.line_count)
+        {
+            return LITRYN_OK;
+        }
+        const size_t p = litryn_text_display_line_paragraph(&display, at[i].line);
+        size_t lo = 0;
+        size_t hi = n;
+        while (lo < hi)
+        {
+            const size_t mid = lo + (hi - lo) / 2;
+            if (taken->made[mid] < p)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+        if (lo < n && taken->made[lo] == p)
+        {
+            return LITRYN_OK;
+        }
     }
+    *count = n;
     return LITRYN_OK;
 }

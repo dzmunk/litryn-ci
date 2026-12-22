@@ -41,6 +41,44 @@ static bool unit_key(void)
     return true;
 }
 
+/* Zero-length paragraphs at the same text position still have separate
+ * context bases. The final unit contains only the trailing chunk. */
+static bool context_cuts(void)
+{
+    enum
+    {
+        count = UNIT_PARAGRAPHS * 2
+    };
+
+    static const litryn_text_paragraph paragraphs[count] = {0};
+    static const litryn_text_chunk_place places[count + 1] = {0};
+    static const litryn_evaluated_chunk_bases bases[count + 1] = {
+        [UNIT_PARAGRAPHS] = {.context = 9}, [count] = {.context = 17}};
+    const litryn_evaluated_snapshot v = {.paragraphs = paragraphs,
+                                         .paragraph_count = count,
+                                         .records = {.chunks = places, .chunk_count = count + 1},
+                                         .bases = bases,
+                                         .context_count = 18};
+    test_allocator_state a = {0};
+    const litryn_allocator allocator = test_allocator_make(&a);
+    litryn_vector firsts;
+    CHECK(litryn_vector_init(&firsts, allocator, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
+    CHECK(litryn_vector_reserve(&firsts, 3) == LITRYN_OK);
+    const size_t expected[] = {0, 9, 17};
+    const size_t attempts = a.attempts;
+    CHECK(litryn_snapshot_context_starts(&v, NULL, &firsts) == LITRYN_OK &&
+          a.attempts == attempts && firsts.length == 3 &&
+          !memcmp(firsts.data, expected, sizeof(expected)));
+    outline_chunk *outline = NULL;
+    CHECK(litryn_snapshot_outline_make(allocator, &v, 0, &outline) == LITRYN_OK);
+    CHECK(litryn_snapshot_context_starts(&v, outline, &firsts) == LITRYN_OK && firsts.length == 3 &&
+          !memcmp(firsts.data, expected, sizeof(expected)));
+    litryn_snapshot_outline_free(allocator, &v, outline);
+    litryn_vector_destroy(&firsts);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
 static bool html_publication(void)
 {
     fixture f;
@@ -290,5 +328,5 @@ static bool target_ranges(void)
 
 int main(void)
 {
-    return unit_key() && target_ranges() && html_publication() ? 0 : 1;
+    return unit_key() && context_cuts() && target_ranges() && html_publication() ? 0 : 1;
 }

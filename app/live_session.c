@@ -3656,26 +3656,43 @@ const litryn_publishing_problem *litryn_live_composed_problem(const litryn_live_
                : NULL;
 }
 
-static litryn_result prepare_complete(litryn_live_session *s, litryn_document_request request,
-                                      snapshot *p, litryn_live_report *report)
+/* Advance the change base with the retained results only once the entire candidate,
+ * including its serialized pieces, can be kept. A retry needs the original splices. */
+static void keep_change_base(litryn_live_session *s, litryn_u64 revision, litryn_u64 files,
+                             litryn_publication_compile_report *c, const litryn_publishing *graph)
 {
-    if (!s->policy.editable)
+    s->change = (litryn_document_change){.stated = true, .since = revision, .revision = revision};
+    s->change_files = files;
+    litryn_vector_clear(&s->change_splices);
+    /* The first pass's pages at this revision: the ones it was given, still, or its own. */
+    if (c->first_pages.known || !c->first_pages_held)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        litryn_publication_first_pages_release(&s->first_pages);
+        s->first_pages = c->first_pages;
+        c->first_pages = (litryn_publication_first_pages){0};
     }
-    /* The store follows plan reuse: cache-off stays the independent cold route. */
-    if (s->policy.native->reuse_plans && !s->stories)
-    {
-        const litryn_result created = litryn_story_store_create(
-            s->allocator,
-            s->policy.native->story_retention_bytes ? s->policy.native->story_retention_bytes
-                                                    : LITRYN_PUBLICATION_STORAGE_BYTES / 4,
-            &s->stories);
-        if (created != LITRYN_OK)
-        {
-            return created;
-        }
-    }
+    s->first_pages_revision = s->first_pages.known ? revision : 0;
+    /* Where its targets settled, for the next compile to state which pages changed. */
+    litryn_publication_first_pages_release(&s->settled_pages);
+    s->settled_pages = c->settled_pages;
+    c->settled_pages = (litryn_publication_first_pages){0};
+    s->settled_pages_revision = s->settled_pages.known ? revision : 0;
+    /* What its index's readers read, for the next compile to state what changed: losing it
+     * (no memory) only loses that statement. */
+    litryn_vector_clear(&s->semantic_reading);
+    s->semantic_revision =
+        graph &&
+                litryn_semantic_index_reading(litryn_publishing_semantics(graph),
+                                              &s->semantic_reading) == LITRYN_OK &&
+                s->semantic_reading.length
+            ? revision
+            : 0;
+}
+
+static litryn_result prepare_complete(litryn_live_session *s, litryn_document_request request,
+                                      const litryn_story_store_mark *checkpoint, snapshot *p,
+                                      litryn_live_report *report)
+{
     if (s->policy.native->reuse_plans && !s->effects)
     {
         /* Its pixels are the session's memory as the stories' are, under the same bound. */
@@ -3736,6 +3753,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
 #endif
         .stores = {.user = s, .acquire = session_stores, .reuse = s->policy.native->reuse_plans},
         .stories = s->stories,
+        .checkpoint = checkpoint,
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
         .exact_pages = s->policy.native->exact_pages,
@@ -3775,43 +3793,10 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     litryn_publication_compile_report *c = &s->compile_report;
     *c = (litryn_publication_compile_report){0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, c);
-    /* Every story it evaluated is of this revision: the next edits are stated from it. A failed
-     * one keeps the change since the last publication, which each story's last view is still of
-     * unless that story was evaluated again (take_last compares the view's revision). */
-    if (r == LITRYN_OK)
-    {
-        s->change = (litryn_document_change){
-            .stated = true, .since = request.revision, .revision = request.revision};
-        s->change_files = files;
-        litryn_vector_clear(&s->change_splices);
-    }
     report->page_passes = c->page_passes;
     report->page_pass_searches = c->page_pass_searches;
     report->wrap_passes = c->wrap_passes;
     report->first_pages_held = c->first_pages_held;
-    /* The first pass's pages at this revision: the ones it was given, still, or its own. */
-    if (r == LITRYN_OK && (c->first_pages.known || !c->first_pages_held))
-    {
-        litryn_publication_first_pages_release(&s->first_pages);
-        s->first_pages = c->first_pages;
-        c->first_pages = (litryn_publication_first_pages){0};
-    }
-    s->first_pages_revision = r == LITRYN_OK && s->first_pages.known ? request.revision : 0;
-    /* Where its targets settled, for the next compile to state which pages changed. */
-    litryn_publication_first_pages_release(&s->settled_pages);
-    s->settled_pages = r == LITRYN_OK ? c->settled_pages : (litryn_publication_first_pages){0};
-    c->settled_pages = r == LITRYN_OK ? (litryn_publication_first_pages){0} : c->settled_pages;
-    s->settled_pages_revision = s->settled_pages.known ? request.revision : 0;
-    /* What its index's readers read, for the next compile to state what changed: losing it
-     * (no memory) only loses that statement. */
-    litryn_vector_clear(&s->semantic_reading);
-    s->semantic_revision =
-        r == LITRYN_OK && compiled.graph &&
-                litryn_semantic_index_reading(litryn_publishing_semantics(compiled.graph),
-                                              &s->semantic_reading) == LITRYN_OK &&
-                s->semantic_reading.length
-            ? request.revision
-            : 0;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;
@@ -4281,6 +4266,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     if (r == LITRYN_OK)
     {
+        keep_change_base(s, request.revision, files, c, compiled.graph);
         /* Only a publication that is really kept may answer for this revision. */
         litryn_document_semantics_release(s->composed);
         s->composed = litryn_document_semantics_retain(
@@ -4289,6 +4275,50 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     litryn_publication_compile_report_release(c);
     litryn_publication_compiled_destroy(&compiled);
+    return r;
+}
+
+/* Story captures and plan generations must describe the same publication.
+ * The compiler borrows the same checkpoint to try a held first pass. */
+static litryn_result prepare_candidate(litryn_live_session *s, litryn_document_request request,
+                                       snapshot *p, litryn_live_report *report)
+{
+    if (!s->policy.editable)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The store follows plan reuse: cache-off stays the independent cold route. */
+    if (s->policy.native->reuse_plans && !s->stories)
+    {
+        const litryn_result created = litryn_story_store_create(
+            s->allocator,
+            s->policy.native->story_retention_bytes ? s->policy.native->story_retention_bytes
+                                                    : LITRYN_PUBLICATION_STORAGE_BYTES / 4,
+            &s->stories);
+        if (created != LITRYN_OK)
+        {
+            return created;
+        }
+    }
+    litryn_story_store_mark *checkpoint = NULL;
+    if (s->stories)
+    {
+        const litryn_result r = litryn_story_store_mark_create(s->stories, &checkpoint);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    litryn_result r = prepare_complete(s, request, checkpoint, p, report);
+    if (r != LITRYN_OK && checkpoint)
+    {
+        const litryn_result restored = litryn_story_store_restore(s->stories, checkpoint);
+        if (restored != LITRYN_OK)
+        {
+            r = restored;
+        }
+    }
+    litryn_story_store_mark_release(s->stories, checkpoint);
     return r;
 }
 #endif
@@ -4606,7 +4636,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     if (r == LITRYN_OK && !story_id)
     {
 #ifdef LITRYN_TEXT_OPTIMIZER
-        r = prepare_complete(s, request, p, &report);
+        r = prepare_candidate(s, request, p, &report);
         locate_document_refusal(s, &report);
         locate_library_refusal(s, &report);
 #else

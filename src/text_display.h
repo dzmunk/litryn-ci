@@ -523,6 +523,8 @@ typedef struct litryn_text_display_line_chunk
     /* Each line's input and composition line, and its box's order, are its first line's plus its
      * index. */
     bool in_order;
+    /* Within each flow run, logical starts relative to the page never decrease. */
+    bool ordered_starts;
     /* Its lines' paragraphs lie from `paragraph_below` before its first line's to
      * `paragraph_above` after it. */
     size_t paragraph_below, paragraph_above;
@@ -621,6 +623,9 @@ typedef struct litryn_text_display_view
      * SIZE_MAX. The numbers name that display's pages only while it lives. */
     const size_t *matches;
     size_t matched_pages;
+    /* With a previous display, a nonempty page's line positions differ.
+     * Diagnostic only. Check total counts separately. */
+    bool lines_moved;
     size_t taken_pages; /* Of them, pages taken unsigned by the request's `local`. */
     /* Pending pages left undecided and unsigned (litryn_text_display_defer_page). */
     size_t undecided_pages;
@@ -1466,9 +1471,9 @@ litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_v
 litryn_result litryn_text_display_capture(litryn_allocator, const litryn_text_display_request *,
                                           litryn_text_display **);
 void litryn_text_display_destroy(litryn_text_display *);
-/* Shared placement and complete line signatures, at the same line indices.
- * The caller still checks paragraph bases and publication identity. */
-bool litryn_text_display_same_page_lines(const litryn_text_display_view *,
+/* Shared or verified placement and complete line signatures, relative
+ * to each page. The caller checks the bases and publication identity. */
+bool litryn_text_display_same_page_lines(const litryn_text_display_view *, size_t previous,
                                          const litryn_text_display_view *, size_t page);
 
 /* Equal nonempty signatures prove equal line inputs apart from placement. */

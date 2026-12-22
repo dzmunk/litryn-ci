@@ -3088,28 +3088,6 @@ bool litryn_native_semantics_equal(const litryn_native_presentation *x,
            x->language == y->language && x->language_length == y->language_length;
 }
 
-static size_t semantic_total(const litryn_native_presentation *p, unsigned space,
-                             const litryn_vector *window)
-{
-    if (!p->semantic_chunks)
-    {
-        return window->length;
-    }
-    size_t totals[LITRYN_DRIVER_SPACES];
-    litryn_driver_sequence_totals(p->semantic_chunks, totals);
-    return totals[space];
-}
-
-size_t litryn_native_semantics_links(const litryn_native_presentation *p)
-{
-    return semantic_total(p, SEMANTIC_LINKS, &p->links);
-}
-
-size_t litryn_native_semantics_formulas(const litryn_native_presentation *p)
-{
-    return semantic_total(p, SEMANTIC_FORMULAS, &p->formulas);
-}
-
 litryn_result litryn_native_semantics_link_labels(const litryn_native_presentation *p,
                                                   litryn_native_label_visit visit, void *user)
 {
@@ -3122,7 +3100,9 @@ litryn_result litryn_native_semantics_link_labels(const litryn_native_presentati
         }
         return LITRYN_OK;
     }
-    const size_t total = litryn_native_semantics_links(p);
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(p->semantic_chunks, totals);
+    const size_t total = totals[SEMANTIC_LINKS];
     for (size_t n = 0; n < total;)
     {
         litryn_driver_chunk c;
