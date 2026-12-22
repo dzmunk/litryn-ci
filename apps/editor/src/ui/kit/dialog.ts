@@ -122,3 +122,14 @@ export function dialog(options: DialogOptions): KitDialog {
         setStatus: line(status),
     };
 }
+
+/** Where focus goes back once a control of `dialog` that work disables is enabled again: the
+ * button that has it now, when the work left focus nowhere and the dialog is still open. */
+export function focusReturn(dialog: HTMLDialogElement) {
+    const asker = document.activeElement;
+    if (!(asker instanceof HTMLButtonElement) || !dialog.contains(asker)) return null;
+    return () => {
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (dialog.open && !asker.disabled && lost) asker.focus();
+    };
+}

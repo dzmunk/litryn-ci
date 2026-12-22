@@ -116,7 +116,7 @@
      * the canvas keeps its share: at least 900 by 760 at 1440 by 1000, 760 by 640 at 1280 by
      * 800 and 600 by 500 at 900 by 700, where Pages stands aside (the workspace journey). */
     --col-left: clamp(192px, 13.5vw, 236px);
-    --col-right: clamp(240px, 19vw, 330px);
+    --col-right: clamp(240px, calc(142px + 10vw), 330px);
     --icon: 16px;
     --icon-sm: 14px;
     --icon-xs: 12px;
@@ -137,7 +137,7 @@
     --caret-width: 2px;
     /* kit measures */
     /* a field's label column, right-aligned before its control */
-    --kit-label: 92px;
+    --kit-label: 88px;
     --properties-find: 110px;
     --kit-hex-width: 84px;
     --kit-swatch: 18px;

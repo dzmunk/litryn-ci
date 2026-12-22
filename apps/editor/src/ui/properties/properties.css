@@ -7,6 +7,7 @@
 }
 .properties__row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--s-2);
     min-height: var(--h-control);
@@ -15,15 +16,15 @@
     flex: 0 0 auto;
     color: var(--c-fg-2);
 }
+/* A value short of room takes a line of its own, and more lines where it is longer still. */
 .properties__value {
     flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 /* A range's parts side by side under the range's label; a short note in the section. */
 .properties__range {
+    --kit-number-start: var(--s-2);
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--s-2);
@@ -31,6 +32,11 @@
 }
 .properties__range > .properties__label {
     grid-column: 1 / -1;
+}
+/* A choice with its Apply button below it, so the choice has the row. */
+.properties__applied {
+    --kit-field-wrap: wrap;
+    --kit-choice-flex: 1 0 100%;
 }
 /* A part's label stands above its field, so three parts share a narrow panel's width. */
 .properties__range > * {

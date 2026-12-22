@@ -1,20 +1,27 @@
 .kit-field {
+    /* A choice longer than its control takes a second line (dropdown.css). */
+    --kit-choice-height: auto;
+    --kit-choice-wrap: normal;
+    --kit-choice-start: var(--s-3);
+    --kit-choice-end: var(--s-2);
     position: relative;
     display: grid;
-    grid-template-columns: var(--kit-label) minmax(0, 1fr);
+    /* The label beside its control, or above it where the panel is narrow (style.css). */
+    grid-template-columns: var(--kit-field-columns, var(--kit-label) minmax(0, 1fr));
     align-items: center;
     column-gap: var(--s-3);
     font-size: var(--fs-sm);
 }
+/* A label longer than its column takes a second line: no word of the interface is cut short. */
 .kit-field__label {
     color: var(--c-fg-3);
-    overflow: hidden;
-    text-align: right;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+    text-align: var(--kit-label-align, right);
 }
 .kit-field__row {
     display: flex;
+    flex-wrap: var(--kit-field-wrap, nowrap);
     align-items: center;
     gap: var(--s-2);
     min-width: 0;
@@ -35,7 +42,7 @@
     text-align: right;
 }
 .kit-field__choice {
-    flex: 1;
+    flex: var(--kit-choice-flex, 1);
     min-width: 0;
 }
 .kit-field__unit {
@@ -57,7 +64,7 @@
     border-color: var(--c-danger);
 }
 .kit-field__message {
-    grid-column: 2;
+    grid-column: -2;
     margin: var(--s-1) 0 0;
     color: var(--c-danger);
     font-size: var(--fs-xs);
@@ -86,7 +93,7 @@
 }
 .kit-field__box > .kit-field__input {
     height: 100%;
-    padding: 0 var(--s-1) 0 var(--s-3);
+    padding: 0 var(--s-1) 0 var(--kit-number-start, var(--s-3));
     border: 0;
     background: none;
     text-align: left;
@@ -139,6 +146,7 @@
     height: var(--line-width);
     overflow: hidden;
     clip-path: inset(50%);
+    white-space: nowrap;
 }
 .kit-field--compact > .kit-field__row {
     flex: 1;

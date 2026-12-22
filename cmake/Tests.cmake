@@ -1070,6 +1070,16 @@ if(LITRYN_BUILD_TESTS)
     add_test(NAME litryn.math COMMAND litryn_math_tests)
     set_tests_properties(litryn.math PROPERTIES LABELS "authored;witness" TIMEOUT 60)
 
+    # Reflowable output's leaves (OUTPUT "HTML and EPUB"): XML text, the writer, ZIP, EPUB, and an
+    # embedded face's licence and names.
+    add_executable(litryn_reflowable_output_tests tests/test_reflowable_output.c tests/test_allocator.c)
+    target_include_directories(litryn_reflowable_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_reflowable_output_tests PRIVATE litryn::core)
+    litryn_configure_target(litryn_reflowable_output_tests)
+    add_test(NAME litryn.reflowable_output COMMAND litryn_reflowable_output_tests
+        "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos/Tinos-Regular.ttf")
+    set_tests_properties(litryn.reflowable_output PROPERTIES LABELS "core;publishing" TIMEOUT 120)
+
     add_executable(litryn_quantity_tests tests/test_quantity.c tests/test_allocator.c)
     target_include_directories(litryn_quantity_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_quantity_tests PRIVATE litryn::core)

@@ -936,7 +936,10 @@ export type ProofRequest =
     | { kind: 'pdf'; problems?: true }
     | { kind: 'svg'; page: number; problems?: true }
     // PDF/X-4, made at `time`, whole seconds since 1970 UTC.
-    | { kind: 'pdfx'; time: number; problems?: true };
+    | { kind: 'pdfx'; time: number; problems?: true }
+    // Reflowable output (OUTPUT "HTML and EPUB"): an EPUB, or the HTML as one ZIP archive, made at
+    // `time`; `title` names a document with no title of its own (1 to 255 bytes of UTF-8).
+    | { kind: 'epub' | 'html'; time: number; title: string; problems?: true };
 // Why PDF/X-4 export refused: each reason's problem code (3225 to 3233) and its place in the
 // source as UTF-16 offsets, null where it has none (OUTPUT "PDF/X-4").
 type ProofRefusal = { code: number; from: number | null; to: number | null }[];
@@ -1020,6 +1023,8 @@ export type Snapshot = {
     // build's faces of those families are used.
     releaseDiffers?: string[];
     pdfxWarnings?: PdfxWarnings | null;
+    // Reflowable output: how many pictures it holds as their alternative text only.
+    picturesAsText?: number | null;
     proofPublication?: string;
     selectedStory?: string | null;
     publishing?: PublishingState | null;
@@ -1221,6 +1226,12 @@ export function parseSnapshot(value: unknown, encodedSource?: () => string): Sna
         const size =
             (proof.length / 4) * 3 - (proof.endsWith('==') ? 2 : proof.endsWith('=') ? 1 : 0);
     }
+    if (
+        item.picturesAsText !== undefined &&
+        item.picturesAsText !== null &&
+        (!Number.isSafeInteger(item.picturesAsText) || (item.picturesAsText as number) < 0)
+    )
+        throw Error('Invalid reflowable output count');
     for (const key of [
         'document',
         'revision',

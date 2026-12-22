@@ -2,26 +2,253 @@
     {
         "id": "blank",
         "name": "Blank",
-        "description": "One paginated text and nothing else, ready to type."
+        "description": "One paginated text and nothing else, ready to type.",
+        "category": "Basics"
+    },
+    {
+        "id": "letter-classic",
+        "name": "Classic letter",
+        "description": "A centred serif letterhead over a dated letter, ready to sign.",
+        "category": "Letters"
+    },
+    {
+        "id": "letter-modern",
+        "name": "Modern letter",
+        "description": "A clean sans-serif letter with a short blue rule under your name.",
+        "category": "Letters"
+    },
+    {
+        "id": "letter-bold",
+        "name": "Bold letter",
+        "description": "Your name in a plum band across the top of the first page.",
+        "category": "Letters"
+    },
+    {
+        "id": "cv-classic",
+        "name": "Classic CV",
+        "description": "A centred name and small-capital section titles in a book face.",
+        "category": "CVs"
+    },
+    {
+        "id": "cv-modern",
+        "name": "Modern CV",
+        "description": "A clean sans-serif CV with teal section rules and dates at the right.",
+        "category": "CVs"
+    },
+    {
+        "id": "cv-bold",
+        "name": "Bold CV",
+        "description": "A one-page CV with a dark sidebar for contact details and skills.",
+        "category": "CVs"
+    },
+    {
+        "id": "cover-letter",
+        "name": "Cover letter",
+        "description": "A letter to send with the Modern CV, in its type and colours.",
+        "category": "CVs"
+    },
+    {
+        "id": "invoice-classic",
+        "name": "Classic invoice",
+        "description": "A ruled invoice in a book face, with a total in green.",
+        "category": "Business"
+    },
+    {
+        "id": "invoice-modern",
+        "name": "Modern invoice",
+        "description": "A coral-banded invoice with a client block, an itemised table and totals.",
+        "category": "Business"
+    },
+    {
+        "id": "minutes-modern",
+        "name": "Meeting minutes",
+        "description": "Who came, what was decided, and a table of actions with owners.",
+        "category": "Business"
+    },
+    {
+        "id": "proposal",
+        "name": "Business proposal",
+        "description": "A bold cover, then the plan, timetable and price, with running heads.",
+        "category": "Business"
     },
     {
         "id": "report",
-        "name": "Report",
-        "description": "A story with heading styles on one flow; pages grow with the text."
+        "name": "Classic report",
+        "description": "A title block, a summary, numbered sections, a table and footnotes.",
+        "category": "Reports"
     },
     {
-        "id": "fixed-page",
-        "name": "Fixed page",
-        "description": "One page of placed frames and a rule; no generated pages."
+        "id": "report-modern",
+        "name": "Annual report",
+        "description": "A cover, a contents list, numbered sections, footnotes, a chart, a table.",
+        "category": "Reports"
+    },
+    {
+        "id": "paper",
+        "name": "Academic paper",
+        "description": "Two columns under a full-width abstract, with an equation and references.",
+        "category": "Academic"
+    },
+    {
+        "id": "thesis",
+        "name": "Thesis",
+        "description": "A title page, abstract, contents and numbered chapters, each on a new page.",
+        "category": "Academic"
+    },
+    {
+        "id": "newsletter-modern",
+        "name": "Modern newsletter",
+        "description": "A green masthead over two balanced columns of articles.",
+        "category": "Newsletters"
+    },
+    {
+        "id": "newsletter-classic",
+        "name": "Classic newsletter",
+        "description": "A newspaper masthead over three ruled, balanced columns.",
+        "category": "Newsletters"
     },
     {
         "id": "editorial",
         "name": "Editorial",
-        "description": "Fixed cover with an image, a growing body flow and a fixed back page."
+        "description": "A cover with a picture, an article with a drop cap and a back page.",
+        "category": "Magazines"
+    },
+    {
+        "id": "magazine-feature",
+        "name": "Magazine feature",
+        "description": "A picture across the top, a headline and two columns with a drop cap.",
+        "category": "Magazines"
+    },
+    {
+        "id": "brochure-trifold",
+        "name": "Tri-fold brochure",
+        "description": "Two landscape A4 pages folded into three panels each, cover included.",
+        "category": "Brochures"
+    },
+    {
+        "id": "flyer-classic",
+        "name": "Classic flyer",
+        "description": "A cream garden open-day flyer with a drawn sprig of leaves.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "flyer-modern",
+        "name": "Modern flyer",
+        "description": "A course flyer with three numbered reasons and a bright call to action.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "flyer-bold",
+        "name": "Bold flyer",
+        "description": "A night-blue A4 event flyer with big type and bright circles.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "poster-modern",
+        "name": "Exhibition poster",
+        "description": "An A3 poster with a drawn landscape you can swap for a photograph.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "poster-bold",
+        "name": "Bold poster",
+        "description": "A landscape A3 film-night poster with huge type and coloured stripes.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "fixed-page",
+        "name": "Event notice",
+        "description": "A one-page notice of placed frames: a night sky, a title, the details.",
+        "category": "Flyers and posters"
+    },
+    {
+        "id": "social-post",
+        "name": "Social media post",
+        "description": "A square post with a wave picture, ready to export.",
+        "category": "Social media"
+    },
+    {
+        "id": "menu-classic",
+        "name": "Classic menu",
+        "description": "A centred restaurant menu in a gold double border.",
+        "category": "Menus"
+    },
+    {
+        "id": "menu-modern",
+        "name": "Café menu",
+        "description": "A two-column café menu with prices after dotted leaders.",
+        "category": "Menus"
+    },
+    {
+        "id": "invitation-classic",
+        "name": "Classic invitation",
+        "description": "An A5 wedding invitation, centred on cream with a sage rule.",
+        "category": "Invitations and cards"
+    },
+    {
+        "id": "invitation-party",
+        "name": "Party invitation",
+        "description": "A square birthday invitation in berry pink with drawn confetti.",
+        "category": "Invitations and cards"
+    },
+    {
+        "id": "card-classic",
+        "name": "Classic business card",
+        "description": "An ivory front and a navy back with a gold rule, 85 by 55 mm.",
+        "category": "Invitations and cards"
+    },
+    {
+        "id": "card-modern",
+        "name": "Modern business card",
+        "description": "A light front with a mint edge and a dark back, 85 by 55 mm.",
+        "category": "Invitations and cards"
+    },
+    {
+        "id": "certificate-classic",
+        "name": "Classic certificate",
+        "description": "A landscape certificate: a double border, a seal and two signatures.",
+        "category": "Certificates"
+    },
+    {
+        "id": "certificate-modern",
+        "name": "Modern certificate",
+        "description": "A teal side panel, a big course title and two signature lines.",
+        "category": "Certificates"
+    },
+    {
+        "id": "recipe-classic",
+        "name": "Classic recipe",
+        "description": "An A5 recipe page with a centred title, ingredients and numbered steps.",
+        "category": "Recipes"
+    },
+    {
+        "id": "recipe-modern",
+        "name": "Recipe card",
+        "description": "A landscape card, its ingredients in a tinted column beside the method.",
+        "category": "Recipes"
+    },
+    {
+        "id": "planner-week",
+        "name": "Weekly planner",
+        "description": "Seven days in boxes, with priorities and notes below.",
+        "category": "Planners"
+    },
+    {
+        "id": "calendar-month",
+        "name": "Month calendar",
+        "description": "A landscape month grid with room to write in each day.",
+        "category": "Planners"
     },
     {
         "id": "book",
         "name": "Book",
-        "description": "Bound A5 pages with sides; chapters open on a right-hand page."
+        "description": "A bound A5 book: a title page, chapters on right-hand pages, running heads.",
+        "category": "Books"
+    },
+    {
+        "id": "novel",
+        "name": "Novel",
+        "description": "A5 book pages with a drop capital, small capitals and scene breaks.",
+        "category": "Books"
     }
 ]

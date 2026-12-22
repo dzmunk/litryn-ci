@@ -1,0 +1,42 @@
+-- A short book that reads as well on a phone as on its pages: File → Export… → Download EPUB writes
+-- it as an EPUB 3 book whose text reflows to the reader's screen, and Download HTML (.zip) as a
+-- web page. The chapters become the book's table of contents, the contents list links to them,
+-- the river is its image file with its alternative text, the footnote and the equation keep
+-- their numbers, and the faces the text is set in travel with it, cut to the characters it uses.
+-- The drawn tide chart is no image file, so the book shows its alternative text instead, and the
+-- Export dialog says so.
+\document(title: "The Lower River", author: "Litryn examples", language: "en-GB",
+  description: "A short book exported as EPUB and HTML", font-size: 11pt, leading: 15pt)
+
+\style(for: \heading(level: 1), numbering: "Chapter {n}{tab}", break-before: page)
+\style(for: \figure, numbering: "Figure {n}")
+\style(for: \caption, font-size: 9pt, italic: true, label-separator: ": ")
+
+\artwork(tide){\rectangle(width: 2in, height: 0.6in, fill: (r: 40, g: 70, b: 120))}
+
+\paginate(text){
+\contents(\heading)
+
+\heading{The river}
+
+The lower river runs slow and brown past the weir, where the soundings are taken each
+week.\footnote{The gauge at the weir reads in feet; the soundings below it in fathoms.}
+Boats wait there for the tide.
+
+\figure(fig-river){\group(width: 3in, height: 1.5in, fit: contain, alt: "A drawn river bending past three stopping places"){\image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")}
+\caption{The river and its three stopping places.}}
+
+\heading{The tides}
+
+The water at the quay rises twice a day. Its height after \(t\) hours follows
+
+\equation{h = a \sin(\omega t) + c}
+
+\figure(fig-tide){\group(width: 2in, height: 0.6in, alt: "A bar standing for the height of high water"){\tide}
+\caption{High water at the quay.}}
+
+\list(kind: numbered){
+\item{Read the gauge at slack water.}
+\item{Write the height down beside the hour.}
+}
+}

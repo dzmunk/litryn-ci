@@ -558,7 +558,7 @@ try {
     assert((await fs.readFile(pdf)).subarray(0, 5).equals(Buffer.from('%PDF-')));
     assert.equal(run('compile', bare, '--check').status, 0, 'the default family needs no option');
     assert.equal(compile(bare, '-o', path.join(directory, 'name.unknown')).status, 2);
-    assert.equal(compile(bare, '-o', unwritten, '--format', 'html').status, 2);
+    assert.equal(compile(bare, '-o', unwritten, '--format', 'docx').status, 2);
     assert.equal(compile(bare, '-o', unwritten, '--bogus').status, 2);
     // No option supplies PNG bytes by digest: --resource is refused as any unknown option is.
     {

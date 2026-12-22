@@ -2675,7 +2675,7 @@ litryn_result litryn_native_edit_capture_create(
             }
             pages[k].decoded = cells.length;
             pages[k].count = pages[k].placed.count;
-            r = litryn_vector_reserve_exact(&cells, cells.length + pages[k].count);
+            r = litryn_vector_reserve(&cells, cells.length + pages[k].count);
             for (size_t i = 0; r == LITRYN_OK && i < pages[k].count; ++i)
             {
                 litryn_native_edit_cell c = litryn_native_edit_segment_cell(&pages[k].placed, i);

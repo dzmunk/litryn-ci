@@ -13,7 +13,7 @@ import {
     selectObject,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
-import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', cli] = process.argv.slice(2);
@@ -86,7 +86,7 @@ try {
             await click(hook('menu.file'));
             await click(hook('file.new'));
             await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
-            await click(`[data-starter=${id}]`);
+            await click(hookKey('new.starter', id));
             await b.wait(async () => (await state()).document !== before);
             await ready();
         };
@@ -102,11 +102,16 @@ try {
             recursive: true,
         });
         for (const [id, file, extra, prose] of [
-            ['report', 'examples/starters/report.litryn', [], 'Say what should happen next'],
-            ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Add the one further'],
-            ['book', 'examples/starters/book.litryn', [], 'Begin the first chapter'],
+            [
+                'report',
+                'examples/starters/report.litryn',
+                [],
+                'We recommend that the trustees approve',
+            ],
+            ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Entry is free'],
+            ['book', 'examples/starters/book.litryn', [], 'The garden in January'],
             // Last, so that the document open after the loop is the one with an image.
-            ['editorial', 'examples/starters/editorial.litryn', [], 'Add sections with headings'],
+            ['editorial', 'examples/starters/editorial.litryn', [], 'Few people know this stretch'],
         ]) {
             const expected = await fs.readFile(file, 'utf8');
             await openStarter(id);
@@ -145,8 +150,80 @@ try {
             'no browser state records the starter',
         );
 
+        stage = 'gallery';
+        // File > New: Blank document first, then a card for every starter in the catalogue's
+        // order, its first page shown larger beside the grid.
+        const listed = JSON.parse(
+            await fs.readFile('examples/starters/starters.json', 'utf8'),
+        ).filter((starter) => starter.id !== 'blank');
+        const gallery = () =>
+            b.evaluate(
+                `(()=>{const list=document.querySelector(${jsHook('new.starters')}),preview=list.querySelector(${jsHook('new.preview')}),create=list.querySelector(${jsHook('new.create')}),cards=[...list.querySelectorAll(${jsHook('new.starter')})];return {first:create.previousElementSibling===null&&create.nextElementSibling===cards[0]?'new.create':null,cards:cards.map((c)=>c.dataset.testKey),shown:cards.filter((c)=>!c.hidden).map((c)=>c.dataset.testKey),empty:!list.querySelector(${jsHook('new.empty')}).hidden,preview:preview.hidden?null:preview.querySelector('h3').textContent,image:[preview.querySelector('img'),list.querySelector(${jsHook('new.starter', ' img')})].every((i)=>i.complete&&i.naturalWidth>0)}})()`,
+            );
+        await click(hook('menu.file'));
+        await click(hook('file.new'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
+        const shown = await gallery();
+        assert.equal(shown.first, 'new.create', 'Blank document is the first card');
+        assert.deepEqual(
+            shown.cards,
+            listed.map((starter) => starter.id),
+        );
+        assert.deepEqual(shown.shown, shown.cards, 'every template, unsearched');
+        // The first pages show, in the grid and larger: images the page's policy admits.
+        await b.wait(async () => (await gallery()).image);
+        assert.equal((await gallery()).preview, listed[0].name);
+        // Search reads names, categories and descriptions, ignoring case and accents.
+        await click(hook('new.search'));
+        await b.type('INVOICE');
+        await b.wait(
+            async () => (await gallery()).shown.join() === 'invoice-classic,invoice-modern',
+        );
+        for (let k = 0; k < 'INVOICE'.length; ++k) await b.key('Backspace');
+        await b.type('cafe');
+        await b.wait(async () => (await gallery()).shown.join() === 'menu-modern');
+        assert.equal((await gallery()).preview, 'Café menu', 'the preview follows the search');
+        await b.type('zz');
+        await b.wait(async () => (await gallery()).empty);
+        assert.equal((await gallery()).preview, null, 'no preview when nothing matches');
+        for (let k = 0; k < 'cafezz'.length; ++k) await b.key('Backspace');
+        await b.wait(async () => (await gallery()).shown.length === listed.length);
+        // A category shows its own templates.
+        await click(hookKey('new.category', 'Letters'));
+        const letters = listed.filter((starter) => starter.category === 'Letters').map((s) => s.id);
+        await b.wait(async () => (await gallery()).shown.join() === letters.join());
+        // Pointing at a card shows it larger; Use this template starts it.
+        const [x, y] = await b.evaluate(
+            `(()=>{const r=document.querySelector(${jsHookKey('new.starter', 'letter-bold')}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`,
+        );
+        await b.move(x, y);
+        await b.wait(async () => (await gallery()).preview === 'Bold letter');
+        let before = (await state()).document;
+        await click(hook('new.use'));
+        await b.wait(async () => (await state()).document !== before);
+        await ready();
+        assert.equal(
+            await source(),
+            await fs.readFile('examples/starters/letter-bold.litryn', 'utf8'),
+        );
+
+        stage = 'every-starter';
+        // Every starter opens clean: its exact bytes, its pictures, no problem and no warning.
+        // The next New shows every template again.
+        for (const { id } of listed) {
+            if (['report', 'fixed-page', 'book', 'editorial', 'letter-bold'].includes(id)) continue;
+            await openStarter(id);
+            assert.equal(
+                await source(),
+                await fs.readFile(`examples/starters/${id}.litryn`, 'utf8'),
+            );
+            const now = await state();
+            assert.equal(now.preview, 'current', id + ' renders with no setup');
+            assert.deepEqual(now.problems, [], id + ' opens with no problem or warning');
+        }
+
         stage = 'fixed-capacity-overset';
-        const before = (await state()).document;
+        before = (await state()).document;
         await click(hook('menu.file'));
         await click(hook('file.examples'));
         await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));

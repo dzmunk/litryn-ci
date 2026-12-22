@@ -1,6 +1,7 @@
 #ifndef LITRYN_PUBLICATION_COMPILE_H
 #define LITRYN_PUBLICATION_COMPILE_H
 #include "native_publication.h"
+#include "native_scene_html.h"
 
 /* The one complete-publication route. A frontend (Source, syntax, authored result)
  * goes in; a resolved graph and an immutable publication come out. Interactive and
@@ -344,4 +345,14 @@ litryn_result litryn_publication_proof(const litryn_native_scene *, const litryn
                                        litryn_publication_output *form, bool uncompressed,
                                        bool problems, litryn_native_preflight *report,
                                        litryn_vector *output);
+/* The reflowable HTML of the scene (OUTPUT "HTML and EPUB"), preflighted as a proof is: refused
+ * (INVALID_ARGUMENT) where the proof is, problems standing in alike; within `limit` bytes. Its
+ * report is the caller's, as the proof's; `out` holds nothing on failure. `name` titles a document
+ * with no title of its own. */
+litryn_result litryn_publication_reflowable(const litryn_native_scene *, const litryn_source *,
+                                            const litryn_authored_result *,
+                                            const litryn_publishing *, litryn_allocator,
+                                            bool problems, const char *name, size_t limit,
+                                            litryn_native_preflight *report,
+                                            litryn_native_html *out);
 #endif

@@ -667,7 +667,7 @@
                     disabled
                     aria-describedby="publishing-proof-error publishing-proof-help"
                 >
-                    <legend class="export__title">Proof of the current pages</legend>
+                    <legend class="export__title">Export the current publication</legend>
                     <div class="export__buttons">
                         <button
                             class="kit-button"
@@ -693,6 +693,25 @@
                             Download PDF/X-4
                         </button>
                     </div>
+                    <div class="export__buttons" data-test="export.reflowable">
+                        <button
+                            class="kit-button"
+                            data-test="export.epub"
+                            id="publishing-reflowable-epub"
+                            type="button"
+                            title="An EPUB 3 book whose text reflows to the reader's screen"
+                        >
+                            Download EPUB</button
+                        ><button
+                            class="kit-button"
+                            data-test="export.html"
+                            id="publishing-reflowable-html"
+                            type="button"
+                            title="The text as a web page with its style sheet, pictures and faces, in one ZIP archive"
+                        >
+                            Download HTML (.zip)
+                        </button>
+                    </div>
                     <div class="kit-field">
                         <label class="kit-field__label" for="publishing-proof-page">SVG page</label>
                         <div class="kit-field__row">
@@ -716,6 +735,8 @@
                     <p class="export__help" data-test="export.help" id="publishing-proof-help">
                         Overset, unplaced and overfull stories block export. PDF/X-4 needs the
                         document's CMYK profile and a title; no press certification is claimed.
+                        EPUB and HTML hold the text, its pictures and faces, without the page
+                        layout.
                     </p>
                 </fieldset>
                 <div
@@ -831,24 +852,23 @@
         <div id="shell-status-bar"></div>
         <dialog data-test="new.dialog" id="new-publication" aria-labelledby="new-title">
             <h2 id="new-title">New document</h2>
-            <p>
-                A blank story on its first A4 page, ready to type. Text continues onto new pages
-                automatically; add pages and frames when you need them.
+            <div data-test="new.starters" id="starter-list">
+                <button
+                    class="starter-gallery__card"
+                    data-test="new.create"
+                    data-run="file.new-document"
+                    title="A blank story on its first A4 page, ready to type."
+                    autofocus
+                >
+                    <span class="starter-gallery__frame">
+                        <span class="starter-gallery__page starter-gallery__page--blank"></span>
+                    </span>
+                    <span class="starter-gallery__name">Blank document</span>
+                </button>
+            </div>
+            <p class="starter-gallery__note">
+                Your document starts as a copy of the template: change anything you like.
             </p>
-            <button
-                class="kit-button kit-button--primary"
-                data-test="new.create"
-                data-run="file.new-document"
-                autofocus
-            >
-                Create document
-            </button>
-            <h3>Start from a starter file</h3>
-            <p>
-                Copies an ordinary source file and its declared resources into a new, independent
-                document. It keeps no link to the starter.
-            </p>
-            <div data-test="new.starters" id="starter-list"></div>
             <button class="kit-button" data-test="new.cancel" data-close-dialog="new-publication">
                 Cancel
             </button>

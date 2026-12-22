@@ -229,11 +229,27 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     const proofStart = b.length - proofLength;
     const proofHead = proofLength ? b.subarray(proofStart, proofStart + 8) : null;
     const proofRefused =
-        (op === OP.proof_pdf || op === OP.proof_svg || op === OP.proof_pdfx) &&
+        (op === OP.proof_pdf ||
+            op === OP.proof_svg ||
+            op === OP.proof_pdfx ||
+            op === OP.proof_epub ||
+            op === OP.proof_html) &&
         !!proofHead?.equals(Buffer.from('LTXR1\0\0\0', 'latin1')) &&
         (proofLength - 8) % 24 === 0;
     let pdfxWarnings = null,
+        picturesAsText = null,
         fileStart = proofStart;
+    // Reflowable output (EPUB, or the HTML as a ZIP archive) answers with how many pictures it
+    // holds as their alternative text only, then its archive.
+    const reflowable = op === OP.proof_epub || op === OP.proof_html;
+    if (reflowable && proofLength) {
+        if (proofLength < 20 || !proofHead.equals(Buffer.from('LTXA1\0\0\0', 'latin1')))
+            throw Error('Invalid reflowable output');
+        const count = b.readBigUInt64BE(proofStart + 8);
+        if (count > BigInt(Number.MAX_SAFE_INTEGER)) throw Error('Invalid reflowable output');
+        picturesAsText = Number(count);
+        fileStart = proofStart + 16;
+    }
     if (op === OP.proof_pdfx && proofHead?.equals(Buffer.from('LTXW1\0\0\0', 'latin1'))) {
         const count = proofLength >= 16 ? Number(b.readBigUInt64BE(proofStart + 8)) : 0;
         if (count < 1 || count > 64 || proofLength < 24 + count * 32)
@@ -265,14 +281,20 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         });
         fileStart = proofStart + 16 + count * 32;
     }
-    const fileHead = proofLength ? b.subarray(fileStart, fileStart + 8) : null;
+    const fileHead = proofLength ? b.subarray(fileStart, fileStart + (reflowable ? 4 : 8)) : null;
     if (
         fileHead &&
         !proofRefused &&
         !fileHead.equals(
-            Buffer.from(
-                op === OP.proof_pdf ? '%PDF-1.7' : op === OP.proof_pdfx ? '%PDF-1.6' : '<svg xml',
-            ),
+            reflowable
+                ? Buffer.from('PK\x03\x04', 'latin1')
+                : Buffer.from(
+                      op === OP.proof_pdf
+                          ? '%PDF-1.7'
+                          : op === OP.proof_pdfx
+                            ? '%PDF-1.6'
+                            : '<svg xml',
+                  ),
         )
     )
         throw Error('Invalid native proof format');
@@ -635,6 +657,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         proof: proofLength && !proofRefused ? base64Encode(b.subarray(fileStart)) : null,
         proofRefusal,
         pdfxWarnings,
+        picturesAsText,
         facts: factsLength ? base64Encode(b.subarray(b.length - factsLength)) : null,
         commandSchema: schemaLength ? decode(b.subarray(b.length - schemaLength)) : null,
         filesGeneration,

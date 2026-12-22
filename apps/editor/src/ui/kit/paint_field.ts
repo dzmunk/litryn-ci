@@ -3,6 +3,7 @@
 // swatches by name. The text stays editable, so a value's name or any paint the engine reads may
 // be typed; it commits on Enter or leaving it, a swatch when chosen. Where the paint may be absent
 // (`setNone`) the well and the list offer None first, written `none`.
+import { readablePaint } from './readable_paint';
 import { writeDisabled } from './steady';
 import paintFieldCss from './paint_field.css?text';
 import { adoptSheet } from './adopt_sheet';
@@ -70,7 +71,7 @@ function extended(
         },
         setInForce(paint: string) {
             if (mixed) return;
-            setAttribute(field.control, 'placeholder', paint || placeholder);
+            setAttribute(field.control, 'placeholder', readablePaint(paint) || placeholder);
             if (!field.value) well.setInForce(wellValue(paint));
         },
         setSwatches(next: Swatch[]) {
@@ -94,7 +95,7 @@ function wellFollows(field: object, well: { value: string | null }) {
     Object.defineProperty(field, 'value', {
         get: text.get,
         set: (value: string) => {
-            text.set!.call(field, value);
+            text.set!.call(field, readablePaint(value));
             well.value = wellValue(value);
         },
     });

@@ -370,7 +370,9 @@
     "text_object_delete": 122,
     "style_duplicate": 123,
     "style_delete": 124,
-    "find": 125
+    "find": 125,
+    "proof_epub": 126,
+    "proof_html": 127
   },
   "limits": {
     "problems": 4294967295,
@@ -528,7 +530,9 @@
       "operations": [
         "proof_pdf",
         "proof_svg",
-        "proof_pdfx"
+        "proof_pdfx",
+        "proof_epub",
+        "proof_html"
       ],
       "when": "answered",
       "required": true

@@ -7,10 +7,12 @@
 .kit-dropdown__trigger {
     flex: 1;
     min-width: 0;
-    height: var(--h-control);
+    /* One line high in a toolbar; in a field it grows with a choice that takes two (field.css). */
+    height: var(--kit-choice-height, var(--h-control));
+    min-height: var(--h-control);
     justify-content: flex-start;
     gap: var(--s-2);
-    padding: 0 var(--s-3) 0 var(--s-4);
+    padding: 0 var(--kit-choice-end, var(--s-3)) 0 var(--kit-choice-start, var(--s-4));
     border: var(--line-width) solid var(--c-line-strong);
     border-radius: var(--r-2);
     background: var(--c-field);
@@ -31,6 +33,7 @@
     overflow: hidden;
     text-align: left;
     text-overflow: ellipsis;
+    white-space: var(--kit-choice-wrap, nowrap);
 }
 .kit-dropdown--mixed .kit-dropdown__value {
     color: var(--c-fg-3);

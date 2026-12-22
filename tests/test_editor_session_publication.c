@@ -1311,6 +1311,85 @@ static bool publication_proof(litryn_editor_session *session, test_allocator_sta
     return true;
 }
 
+/* Whether `needle` is among the `length` bytes at `bytes`. */
+static bool holds_bytes(const void *bytes, size_t length, const char *needle)
+{
+    const size_t n = strlen(needle);
+    for (size_t i = 0; n <= length && i + n <= length; ++i)
+    {
+        if (!memcmp((const unsigned char *)bytes + i, needle, n))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Reflowable export of the current publication (OUTPUT "HTML and EPUB"): what it holds as text
+ * only, then an EPUB or the HTML's ZIP archive holding the stories' text; refused alike under each
+ * allocation failure, past its cap and for another revision or publication. */
+static bool publication_reflowable(litryn_editor_session *session, test_allocator_state *memory)
+{
+    litryn_live_snapshot current;
+    CHECK(litryn_editor_session_snapshot(session, &current) == LITRYN_OK);
+    const size_t settled = memory->live_count;
+    for (size_t kind = 0; kind < 2; ++kind)
+    {
+        const bool epub = kind == 0;
+        litryn_vector out = {0}, other = {0};
+        const size_t start = memory->attempts;
+        CHECK(litryn_editor_session_proof_reflowable(session, current.revision, current.publication,
+                                                     epub, 1700000000, "Session", 16 * 1024 * 1024,
+                                                     false, &out) == LITRYN_OK &&
+              out.length > 40);
+        const unsigned char *head = out.data;
+        CHECK(!memcmp(head, "LTXA1\0\0\0", 8) && !memcmp(head + 16, "PK\3\4", 4));
+        for (size_t i = 8; i < 16; ++i)
+        {
+            CHECK(!head[i]); /* No picture held as text. */
+        }
+        CHECK(holds_bytes(out.data, out.length, "Alpha") &&
+              holds_bytes(out.data, out.length, "Beta") &&
+              holds_bytes(out.data, out.length,
+                          epub ? "mimetypeapplication/epub+zip" : "index.html"));
+        const size_t sites = memory->attempts - start;
+        const size_t with_output = memory->live_count;
+        for (size_t i = 1; i <= sites; ++i)
+        {
+            memory->fail_on_attempt = memory->attempts + i;
+            CHECK(litryn_editor_session_proof_reflowable(
+                      session, current.revision, current.publication, epub, 1700000000, "Session",
+                      16 * 1024 * 1024, false, &other) != LITRYN_OK &&
+                  !other.data);
+            memory->fail_on_attempt = 0;
+            CHECK(memory->live_count == with_output && !memory->metadata_error);
+        }
+        CHECK(litryn_editor_session_proof_reflowable(session, current.revision, current.publication,
+                                                     epub, 1700000000, "Session", out.length - 17,
+                                                     false, &other) == LITRYN_ERROR_LIMIT &&
+              !other.data);
+        CHECK(litryn_editor_session_proof_reflowable(
+                  session, current.revision + 1, current.publication, epub, 1700000000, "Session",
+                  out.length, false, &other) == LITRYN_ERROR_REVISION_MISMATCH &&
+              !other.data);
+        CHECK(litryn_editor_session_proof_reflowable(
+                  session, current.revision, current.publication + 1, epub, 1700000000, "Session",
+                  out.length, false, &other) == LITRYN_ERROR_INVALID_ARGUMENT &&
+              !other.data);
+        CHECK(litryn_editor_session_proof_reflowable(session, current.revision, current.publication,
+                                                     epub, 1700000000, "Session", out.length, false,
+                                                     &other) == LITRYN_OK &&
+              other.length == out.length && !memcmp(other.data, out.data, out.length));
+        litryn_vector_destroy(&other);
+        litryn_vector_destroy(&out);
+        CHECK(memory->live_count == settled);
+        printf("current reflowable %s: %zu allocation refusals, exact repeat, cap and identity "
+               "guards\n",
+               epub ? "EPUB" : "HTML archive", sites);
+    }
+    return true;
+}
+
 static bool publication_blocked_proof(void)
 {
     const char *replacements[] = {"width:3in,height:2in", "width:3in,height:1pt",
@@ -1446,7 +1525,10 @@ static bool publication_journal(void)
           report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY && report.optimized &&
           report.selected_lines == 3);
     CHECK(publication_facts(session, &memory) && publication_proof(session, &memory) &&
-          bytes_are(session, source) && litryn_editor_session_history(session).steps == 0);
+          publication_reflowable(session, &memory) && bytes_are(session, source) &&
+          litryn_editor_session_history(session).steps == 0);
+    litryn_live_snapshot shown;
+    CHECK(litryn_editor_session_snapshot(session, &shown) == LITRYN_OK);
     litryn_live_edit_target a, b;
     CHECK(publication_caret(session, 0, 0, false, &a) &&
           publication_caret(session, 1, 0, false, &b));
@@ -1497,6 +1579,16 @@ static bool publication_journal(void)
           bytes_are(session, changed));
     CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
           receipt.replayed && litryn_editor_session_history(session).steps == 1);
+    /* Export straight after an edit: the publication shown is no longer the source's, so neither
+     * its revision nor the new one with it is exported; once composed, the new one is. */
+    litryn_vector exported = {0};
+    CHECK(litryn_editor_session_proof_reflowable(session, shown.revision, shown.publication, true,
+                                                 1700000000, "Session", 1 << 24, false,
+                                                 &exported) == LITRYN_ERROR_REVISION_MISMATCH &&
+          litryn_editor_session_proof_reflowable(session, 2, shown.publication, true, 1700000000,
+                                                 "Session", 1 << 24, false,
+                                                 &exported) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !exported.data);
     command.text = "Y";
     CHECK(litryn_editor_session_execute(session, &command, &receipt) ==
           LITRYN_ERROR_REVISION_MISMATCH);
@@ -1508,6 +1600,11 @@ static bool publication_journal(void)
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.status == LITRYN_OK && publication_caret(session, 1, 0, false, &b) &&
           b.revision == 2);
+    CHECK(litryn_editor_session_proof_reflowable(session, report.revision, report.publication,
+                                                 false, 1700000000, "Session", 1 << 24, false,
+                                                 &exported) == LITRYN_OK &&
+          holds_bytes(exported.data, exported.length, "XBeta"));
+    litryn_vector_destroy(&exported);
     command = (litryn_editor_command){.sequence = 5, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
     CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK && bytes_are(session, source));

@@ -41,6 +41,12 @@ void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_ite
     w->last = hi;
 }
 
+unsigned litryn_page_item_ends(const litryn_forward_target *t, size_t start, size_t length)
+{
+    return (start == t->logical_start ? 1u : 0u) |
+           (start + length == t->logical_start + t->logical_length ? 2u : 0u);
+}
+
 static bool moved(size_t now, size_t was, litryn_page_item_deltas *d, size_t kind)
 {
     if (now == SIZE_MAX || was == SIZE_MAX)
@@ -75,11 +81,19 @@ typedef struct item_reader
     size_t mapping, target;
 } item_reader;
 
-/* The target fields read by sem_target. Objects carry a whole source
- * origin in the mapping. Marker cells additionally use the gap position. */
-static bool target_moved(item_reader *current, item_reader *last, size_t g, size_t h, bool marker,
-                         litryn_page_item_deltas *d)
+/* A mapping's text, in its snapshot's bytes. */
+typedef struct mapped_text
 {
+    size_t start, length;
+} mapped_text;
+
+/* The target fields read by sem_target, of the targets two mappings of texts `now` and `was` name.
+ * Objects carry a whole source origin in the mapping. Marker cells, which have no mapping (NULL),
+ * additionally use the gap position. */
+static bool target_moved(item_reader *current, item_reader *last, size_t g, size_t h,
+                         const mapped_text *now, const mapped_text *was, litryn_page_item_deltas *d)
+{
+    const bool marker = !now;
     const litryn_forward_targets *t = current->targets;
     const litryn_forward_targets *pt = last->targets;
     if (!moved(g, h, d, 1))
@@ -98,7 +112,9 @@ static bool target_moved(item_reader *current, item_reader *last, size_t g, size
     }
     const litryn_forward_target x = litryn_forward_target_at(t, &current->target, g);
     const litryn_forward_target y = litryn_forward_target_at(pt, &last->target, h);
-    if (x.kind != y.kind || !moved(x.authority, y.authority, d, 2))
+    if (x.kind != y.kind || !moved(x.authority, y.authority, d, 2) ||
+        (!marker && litryn_page_item_ends(&x, now->start, now->length) !=
+                        litryn_page_item_ends(&y, was->start, was->length)))
     {
         return false;
     }
@@ -122,11 +138,11 @@ static bool target_moved(item_reader *current, item_reader *last, size_t g, size
 }
 
 static bool same_target(item_reader *current, item_reader *last, size_t i, size_t j,
-                        litryn_page_item_deltas *d)
+                        mapped_text now, mapped_text was, litryn_page_item_deltas *d)
 {
     const size_t g = litryn_forward_mapping_target(current->targets, &current->mapping, i);
     const size_t h = litryn_forward_mapping_target(last->targets, &last->mapping, j);
-    return target_moved(current, last, g, h, false, d);
+    return target_moved(current, last, g, h, &now, &was, d);
 }
 
 static bool occurrence_moved(const litryn_evaluated_snapshot *s, size_t i,
@@ -182,7 +198,7 @@ bool litryn_page_markers_equal(const litryn_evaluated_snapshot *s, const litryn_
         if (x->kind != y->kind || x->transient != y->transient ||
             !occurrence_moved(s, x->identity.occurrence, ps, y->identity.occurrence, d) ||
             !target_moved(&current, &previous, litryn_forward_paragraph_target(t, i),
-                          litryn_forward_paragraph_target(pt, j), true, d))
+                          litryn_forward_paragraph_target(pt, j), NULL, NULL, d))
         {
             return false;
         }
@@ -248,7 +264,9 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, item_reader *c
             !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
                           d) ||
             !same_target(current, last, a->mapping + u->first_mapping + m,
-                         b->mapping + v->first_mapping + m, d))
+                         b->mapping + v->first_mapping + m,
+                         (mapped_text){a->logical + x->logical_start, x->logical_length},
+                         (mapped_text){b->logical + y->logical_start, y->logical_length}, d))
         {
             return false;
         }
@@ -342,7 +360,11 @@ bool litryn_page_items_equal(const litryn_evaluated_snapshot *s, const litryn_fo
             const litryn_text_item_record *item = &record;
             for (size_t m = item->first_mapping; m < item->first_mapping + item->mapping_count; ++m)
             {
-                if (!same_target(&current, &previous, a->mapping + m, b->mapping + m, d))
+                const litryn_text_mapping_record read = litryn_text_chunk_mapping(k, m);
+                if (!same_target(
+                        &current, &previous, a->mapping + m, b->mapping + m,
+                        (mapped_text){a->logical + read.logical_start, read.logical_length},
+                        (mapped_text){b->logical + read.logical_start, read.logical_length}, d))
                 {
                     return false;
                 }

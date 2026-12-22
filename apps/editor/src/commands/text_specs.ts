@@ -33,6 +33,9 @@ const fact = (state: EditorState, name: FormatName): FormatFact | null => {
 const formatAvailable =
     (name: FormatName) =>
     (state: EditorState): Availability => {
+        // The states of a selection just made are still being read: the command waits for them itself,
+        // so a press meanwhile is never lost.
+        if (state.selection.formats.state === 'busy') return true;
         const found = fact(state, name);
         if (!found) return say('text.format-needs-selection');
         return found.disabled ? found.reason : true;

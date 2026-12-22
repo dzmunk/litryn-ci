@@ -689,17 +689,14 @@ fix, its other bytes compared exactly, and Undo restoring the file's bytes.
 colour space; nothing is converted. **Owner:** preflight warnings and File › Dependencies.
 **Until then:** no warning is given.
 
-### Reflowable HTML and EPUB 3 export
+### Figures drawn in a document, in reflowable output
 
-**Depends on:** LANGUAGE's figure, tag and maths semantics complete. **Design:** one source, no
-second layout model: stories become HTML in reading order (headings, paragraphs, lists, tables,
-figures with their alternative text, notes, links and cross-references, maths as MathML), named
-styles become CSS classes, and EPUB 3 packages the same HTML. CSS is output only, never language. The
-reader's browser sets the lines, so this is another rendering of the same text, never a substitute
-for page output; running heads and page numbers are dropped and designed pages are left out or
-included as fixed images. Not fixed-layout HTML and not a website builder. **Owner:** a writer beside
-PDF and SVG reading the semantic index tagged PDF uses, the export dialog and `litryn compile
---format`. **Until then:** `--format` takes pdf, svg and facts.
+**Design:** reflowable HTML and EPUB ([OUTPUT](OUTPUT.md) "HTML and EPUB") write a figure whose
+picture is a drawing, a placed SVG or PDF page, or several paint records as SVG cropped to the
+figure's box, its alternative text as the SVG's title, from the SVG writer's own painting of the
+figure's subtree. **Owner:** the SVG writer (a region entry) and the HTML builder. **Until then:**
+such a figure is written as its alternative text, counted, with a CLI warning and a note in the
+Export dialog.
 
 ### PDF/X-1a through an optional output module
 

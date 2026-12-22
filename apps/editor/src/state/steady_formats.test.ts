@@ -73,3 +73,15 @@ test('work the store has not yet copied holds the state, read again at the next 
     await task();
     assert.equal(rereads.length, 1, 'the new page reads the selection again');
 });
+
+test('a selection made after another keeps the states shown until its own are read', () => {
+    const { store, writers, show } = setup();
+    show({ state: 'busy' }, false);
+    assert.equal(store.get().selection.formats, armed, 'no grey between two readings');
+    const read: Formats = { ...armed, caret: false, strong: fact(false) };
+    show(read, false);
+    assert.equal(store.get().selection.formats, read, 'its own reading shows');
+    writers.selection.set({ formats: { state: 'none' } });
+    show({ state: 'busy' }, false);
+    assert.deepEqual(store.get().selection.formats, { state: 'busy' }, 'nothing read yet to keep');
+});

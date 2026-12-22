@@ -12,7 +12,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -228,15 +228,18 @@ try {
         await b.clickElement(hook('menu.file'));
         await b.clickElement(hook('file.new'));
         await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
-        await b.clickElement('[data-starter=report]');
-        await b.wait(async () => (await bytes()).includes('\\title{Report title}'));
+        await b.clickElement(hookKey('new.starter', 'report'));
+        await b.wait(async () => (await bytes()).includes('\\title{Reopening the Reading Room}'));
         await ready();
         const report = await bytes();
         await typed(
             'at its title',
             'Q',
             report,
-            report.replace('\\title{Report title}', '\\title{QReport title}'),
+            report.replace(
+                '\\title{Reopening the Reading Room}',
+                '\\title{QReopening the Reading Room}',
+            ),
         );
         console.log(`PASS ${stage}`);
         console.log(

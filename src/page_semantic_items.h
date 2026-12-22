@@ -16,6 +16,9 @@ typedef struct litryn_page_item_walk
     size_t at, last;
 } litryn_page_item_walk;
 
+/* Which ends of target t a mapping's text holds: 1 its start, 2 its end. */
+unsigned litryn_page_item_ends(const litryn_forward_target *t, size_t start, size_t length);
+
 /* A page's items: the item ending just before `low` (a hard line's break coverage reads it)
  * through the last starting before `high`. */
 void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_item_walk *w,

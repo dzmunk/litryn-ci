@@ -1,9 +1,13 @@
+/* The slider stands under its number, as wide as the column, with its ends' names below it. */
+.kit-slider-number {
+    --kit-field-wrap: wrap;
+}
 .kit-slider-number__number {
     flex: 0 0 var(--kit-slider-number-width);
 }
 .kit-slider-number__slider {
     min-width: 0;
-    flex: 1;
+    flex: 1 0 100%;
     accent-color: var(--c-accent);
 }
 .kit-slider-number__slider:focus-visible {
@@ -13,16 +17,16 @@
 .kit-slider-number__ends {
     display: flex;
     min-width: 0;
-    grid-column: 2;
+    grid-column: -2;
     gap: var(--s-2);
     justify-content: space-between;
-    margin-left: calc(var(--kit-slider-number-width) + var(--s-2));
     color: var(--c-fg-3);
     font-size: var(--fs-xs);
 }
-/* In a narrow panel the ends shorten rather than widen the row. */
+/* An end's name takes a second line in a narrow panel rather than widen the row. */
 .kit-slider-number__ends > span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    line-height: 1.25;
+}
+.kit-slider-number__ends > :last-child {
+    text-align: right;
 }

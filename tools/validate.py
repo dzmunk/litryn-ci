@@ -858,6 +858,8 @@ DISPLAY_CONSUMERS = {
     "text_svg_pdf_order.c",
     "text_svg_lines.c",
     "text_svg_publication.c",
+    "text_svg_web_fonts.c",
+    "text_svg_web_fonts.h",
     "compile_command.c",
     "plan_stores.c",
     "plan_stores.h",
@@ -890,6 +892,12 @@ DISPLAY_CONSUMERS = {
     "native_scene_effects.c",
     "native_scene_build.c",
     "native_scene_output.c",
+    "native_scene_structure.c",
+    "native_scene_structure.h",
+    "native_scene_html.c",
+    "native_scene_html.h",
+    "native_scene_fonts.c",
+    "native_scene_fonts.h",
     "native_scene_facts.c",
     "native_publication.c",
     "native_publication.h",
@@ -1597,6 +1605,7 @@ def module_check() -> None:
                         "text_svg_pdf.c",
                         "text_svg_pdf_fonts.c",
                         "text_svg_publication.c",
+                        "text_svg_web_fonts.c",
                     }
                     if name.startswith("hb")
                     else {"typesetting.c", "lineflow_internal.c"}
@@ -2964,6 +2973,17 @@ def module_check() -> None:
         # A parsed formula as MathML, a leaf: a tagged PDF's Formula carries it as its file.
         "math_mathml.h": {"litryn/vector.h", "math_parse.h"},
         "math_mathml.c": {"math_mathml.h"},
+        # Reflowable output's leaves (OUTPUT "HTML and EPUB"): well-formed XHTML text, a stored
+        # ZIP archive, and an EPUB 3 package of files the app's HTML writer made.
+        "xhtml.h": {"litryn/vector.h"},
+        "xhtml.c": {"xhtml.h"},
+        "zip_store.h": {"litryn/vector.h"},
+        "zip_store.c": {"zip_store.h"},
+        "epub_package.h": {"litryn/vector.h"},
+        "epub_package.c": {"epub_package.h", "xhtml.h", "zip_store.h"},
+        # An OpenType font's licence and names, read and renamed from its bytes alone.
+        "sfnt_names.h": {"litryn/vector.h"},
+        "sfnt_names.c": {"sfnt_names.h"},
         "document_config.h": {"protrusion_table.h", "quantity.h", "publishing.h"},
         "document_config.c": {
             "document_config.h",
@@ -3184,6 +3204,9 @@ def module_check() -> None:
         # A publication's fonts, and the PDF objects its pages hold.
         "text_svg_lines.c": {"text_svg_internal.h"},
         "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
+        # Faces for reflowable output, subset by HarfBuzz to the text they set.
+        "text_svg_web_fonts.h": {"font_resources.h", "litryn/vector.h"},
+        "text_svg_web_fonts.c": {"text_svg_web_fonts.h", "font_opentype_internal.h"},
         # The writer the text files share: its PDF objects, Flate streams and font tables.
         "text_svg_internal.h": {
             "text_svg.h",
@@ -3480,6 +3503,7 @@ def module_check() -> None:
             "text_svg_pdf_fonts.c",
             "text_svg_pdf_order.c",
             "text_svg_publication.c",
+            "text_svg_web_fonts.c",
         } and re.search(r"\bhb_\w+\s*\(", path.read_text()):
             raise SystemExit(f"HarfBuzz calls outside adapter: {path}")
     # Only approved test adapters may access backend headers; generic test inputs

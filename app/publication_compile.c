@@ -1643,6 +1643,39 @@ litryn_publication_proof(const litryn_native_scene *scene, const litryn_source *
     return LITRYN_OK;
 }
 
+litryn_result
+litryn_publication_reflowable(const litryn_native_scene *scene, const litryn_source *source,
+                              const litryn_authored_result *authored,
+                              const litryn_publishing *graph, litryn_allocator allocator,
+                              bool problems, const char *name, size_t limit,
+                              litryn_native_preflight *report, litryn_native_html *out)
+{
+    litryn_native_preflight checked;
+    litryn_result r = litryn_native_scene_preflight(scene, source, authored, graph, &checked);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    size_t blocked = checked.blocked;
+    for (size_t i = 0; problems && i < checked.stories; ++i)
+    {
+        blocked -= checked.flags[i] == LITRYN_NATIVE_PROOF_SEMANTIC;
+    }
+    /* Only faces whose own licence lets a document embed them go in it (native_scene_fonts.h),
+     * so no licence keeps its text out. */
+    r = blocked || !checked.pages
+            ? LITRYN_ERROR_INVALID_ARGUMENT
+            : litryn_native_scene_html(scene, authored, litryn_publishing_semantics(graph),
+                                       allocator, name, limit, out);
+    if (r != LITRYN_OK)
+    {
+        litryn_native_preflight_release(&checked);
+        return r;
+    }
+    *report = checked;
+    return LITRYN_OK;
+}
+
 void litryn_publication_pictures_release(litryn_publication_pictures *p)
 {
     if (p && p->items)

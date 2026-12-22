@@ -153,11 +153,7 @@ export function countedFields(actions: FieldActions, bound: Bound[]) {
     const of = make('p', 'properties__note');
     of.dataset.test = 'paragraph.numbering-of';
     const fields = [
-        add(
-            'counted.numbering',
-            'Numbering',
-            text('Numbering', 'arabic, roman, alpha or "Figure {n}"'),
-        ),
+        add('counted.numbering', 'Numbering', text('Numbering', 'arabic or "Fig. {n}"')),
         add('counted.reset-at', 'Restart at', (onChange) =>
             selectField({
                 label: 'Restart at',

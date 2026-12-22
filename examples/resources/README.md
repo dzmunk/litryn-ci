@@ -153,6 +153,17 @@ An image's file lies inside its project, so `editorial-publication/images/` and
 `starters/images/` hold exact copies of `river.png` and, for the editorial publication,
 `gradient.png`, with the same digests.
 
+The other pictures in `starters/images/` are original Litryn vector drawings under the repository
+license, drawn for the starters from rectangles, circles and paths, with no text and no external
+artwork: `bar-chart.svg` (bars on a baseline, for the modern report), `leaves.svg` (a sprig of
+leaves, for the classic flyer, newsletter and brochure), `mountains.svg` (layered ridges under a
+sun, for the exhibition poster and the magazine feature) and `waves.svg` (layered swells, for the
+social post). SHA-256: `bar-chart.svg`
+`0790fb19782579772bb4d727fcc9a424f6ec901d957e96a2741a4383036a600b`, `leaves.svg`
+`97396280d9560492c2ec6cb557d7167c9439d5a6e5f13dbec0ae0564de2d12f7`, `mountains.svg`
+`d9f1c2f4764152a3dc12f2aed75f9ad26e8ccb57f49e9e20cafb0d396335de6c`, `waves.svg`
+`8494953d0da0c16285a23bcaed8db53ae6755eea1492af45ac2779eebd0f5b56`.
+
 `SourceSerifVariable-Roman.ttf` is Adobe's Source Serif Variable roman, a variable TrueType face
 (glyf and gvar, with avar, HVAR and MVAR) with one axis, `wght`, from 200 to 900 (default 389.34).
 It is the unmodified subsetting fixture of the vendored HarfBuzz 14.5.0 (upstream commit

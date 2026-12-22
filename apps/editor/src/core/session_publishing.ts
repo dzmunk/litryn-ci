@@ -13,11 +13,14 @@ import { type Session, inputPending, phase, sectioned } from './session_state';
 function validProof(request: ProofRequest) {
     const { kind } = request,
         page = kind === 'svg' ? request.page : undefined,
-        time = kind === 'pdfx' ? request.time : undefined;
+        reflowable = kind === 'epub' || kind === 'html',
+        time = kind === 'pdfx' || reflowable ? request.time : undefined,
+        title = reflowable ? new TextEncoder().encode(request.title) : undefined;
     return !(
-        !['preflight', 'pdf', 'svg', 'pdfx'].includes(kind) ||
+        !['preflight', 'pdf', 'svg', 'pdfx', 'epub', 'html'].includes(kind) ||
         (kind === 'svg' && (!Number.isInteger(page) || page! < 0 || page! >= 32)) ||
-        (kind === 'pdfx' && (!Number.isSafeInteger(time) || time! < 0)) ||
+        ((kind === 'pdfx' || reflowable) && (!Number.isSafeInteger(time) || time! < 0)) ||
+        (reflowable && (!title!.length || title!.length > 255 || title!.includes(0))) ||
         (kind !== 'preflight' && request.problems !== undefined && request.problems !== true)
     );
 }
@@ -75,6 +78,9 @@ export async function queryProof(
             ...(kind === 'preflight' ? {} : { format: kind }),
             ...(kind === 'svg' ? { proofPage: request.page } : {}),
             ...(kind === 'pdfx' ? { time: request.time } : {}),
+            ...(kind === 'epub' || kind === 'html'
+                ? { time: request.time, title: request.title }
+                : {}),
             ...(kind !== 'preflight' && request.problems ? { problems: true } : {}),
         });
         checkProof(s, request, result, { document, revision, matches });

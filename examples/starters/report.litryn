@@ -1,27 +1,78 @@
--- A plain report: one paginated text, its title at the top and each page numbered at its foot.
--- Replace this text and keep typing; pages are added as the text grows. Delete this comment
--- whenever you like.
-\document(font-size: 11pt, footer: {\page-number})
+-- A classic report: a title block, a summary, numbered sections, a table and footnotes, with the
+-- report's name at the head of each page after the first and its number at the foot. Click any
+-- text to type over it; pages are added as the text grows.
+\document(font-family: "Libertinus Serif", font-size: 11pt, leading: 15.5pt, space-after: 7pt,
+  margin: (top: 28mm, bottom: 26mm, left: 30mm, right: 30mm),
+  header: (first: none, rest: {Millbrook Library \tab\tab A reading room for the town}),
+  footer: {\page-number})
+\let(ink: (r: 34, g: 34, b: 38), wine: (r: 120, g: 32, b: 44), stone: (r: 245, g: 240, b: 230),
+  muted: (r: 112, g: 108, b: 104))
 
-\style(section, for: \heading(level: 1), font-size: 14pt, space-before: 10pt, leading: 18pt,
-  space-after: 4pt, composer: line)
+\style(for: \title, font-size: 30pt, leading: 34pt, color: ink, space-after: 10pt)
+\style(kicker, font-size: 9.5pt, caps: all, tracking: 0.2em, color: wine, align: center,
+  space-after: 4pt)
+\style(for: \author, italic: true, color: muted, space-after: 26pt)
+\style(summary, fill: stone, inset: 14pt, stroke: (left: (paint: wine, width: 2pt)),
+  space-after: 14pt)
+\style(for: \heading, color: wine, font-weight: 600)
+\style(for: \heading(level: 1), font-size: 15pt, leading: 19pt, numbering: "{n}",
+  caps: small, tracking: 0.04em, space-before: 18pt, space-after: 6pt)
+\style(for: \heading(level: 2), font-size: 12pt, leading: 16pt, italic: true,
+  numbering: "{1}.{n}", space-before: 10pt, space-after: 4pt)
+\style(for: \caption, font-size: 9.5pt, leading: 13pt, italic: true, color: muted)
+\style(for: \header, font-size: 9pt, caps: small, tracking: 0.06em, color: muted)
+\style(for: \footer, font-size: 9.5pt, align: center, color: muted)
 
 \paginate(report){
-\title{Report title}
+\title{Reopening the Reading Room}
 
-\author{Your name}
+\block(kicker){A feasibility study for the library trustees · May 2027}
 
-State what this report concludes in a sentence or two, so a reader who stops here has the answer.
+\author{Ruth Okafor}
+
+\block(summary){\strong{Summary.} The old reading room can open again within a year. Restoring it costs £186,000, which grants and the town’s appeal can meet, and running it adds £14,000 a year to the library’s budget. We recommend that the trustees approve the work at their June meeting.}
 
 \heading{Background}
 
-Describe what prompted the work and what was already known. A blank line starts a new paragraph.
+The reading room on the first floor closed in 2019, when a survey found the ceiling unsafe. Since then the library has had no quiet space for study, and the room has served as a store.\footnote{The 2019 survey by Hale & Partners is in the appendix to this report.}
+
+Readers have asked for it back more than any other change. In last autumn’s survey, two in three regular visitors named a quiet room as the thing they missed most.
 
 \heading{Findings}
 
-Set out what you found, with the figures that bear on it. \emph{Emphasis} and \strong{strong} are ordinary commands.
+\heading(level: 2){The building}
+
+The ceiling can be repaired rather than replaced, and the original oak shelving is sound. New lighting, heating and power for laptops would bring the room up to current standards.
+
+\heading(level: 2){Costs}
+
+\table(costs, column-widths: [1fr, 32mm], header-rows: 1){
+\row{Item | Cost}
+\row{Ceiling repair and redecoration | £92,000}
+\row{Lighting, heating and power | £58,000}
+\row{Furniture and shelving | £24,000}
+\row{Fees and contingency | £12,000}
+\row{\strong{Total} | \strong{£186,000}}
+\caption{Estimated costs, including VAT.}
+}
+
+\heading(level: 2){Running the room}
+
+The room would open whenever the library does, staffed from the front desk with the help of volunteers. Heating, cleaning and insurance add about £14,000 a year, which the county’s library grant already allows for from April 2028.
+
+\heading{Options}
+
+We considered three ways forward:
+
+\list(kind: numbered){
+\item{Restore the room as a reading room, as recommended here.}
+\item{Convert it to a meeting room for hire, which earns more but loses the quiet space readers asked for.}
+\item{Leave it closed, which saves nothing: the ceiling must be repaired in any case within five years.}
+}
 
 \heading{Recommendation}
 
-Say what should happen next, and who should do it.
+We recommend that the trustees approve the restoration and open the appeal this summer, so that the room can reopen in spring 2028.\footnote{A timetable for the work is set out in the appendix.}
+
+If the trustees agree, the next steps are to appoint an architect in July, apply to the Heritage Fund in September and start the work after Christmas, while the library is quiet.
 }

@@ -50,8 +50,14 @@
     }
 }
 /* Below 1280px the status bar's texts may need two lines: it is two lines high there, its height
-   never following what it says (ui/shell/status_bar.css). */
+   never following what it says (ui/shell/status_bar.css). The right column is too narrow there for
+   a label beside its control: each label stands above it, so labels and values read whole
+   (ui/kit/field.css). */
 @media (max-width: 1279px) {
+    #publishing-panel {
+        --kit-field-columns: minmax(0, 1fr);
+        --kit-label-align: left;
+    }
     .status-bar {
         height: calc(var(--h-status-bar) + 1.25 * var(--fs-xs));
     }

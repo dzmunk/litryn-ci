@@ -74,30 +74,43 @@ try {
             b.evaluate(
                 `(()=>{const f=document.querySelector(${frame}),w=f.contentWindow,svg=w.document.querySelectorAll('svg.page')[0];const g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===0&&g.ink),c=g.map(g=>({x:(g.ink[0]+g.ink[2])/2,y:(g.ink[1]+g.ink[3])/2,line:Math.round(g.matrix[5]*100)})).sort((a,b)=>a.line-b.line||a.x-b.x);const m=svg.getScreenCTM(),r=f.getBoundingClientRect();return c.map(p=>{const q=new w.DOMPoint(p.x,p.y).matrixTransform(m);return{x:r.x+q.x,y:r.y+q.y}})})()`,
             );
-        // The caret layer's box and the first page's, in the frame's viewport, with the transform
-        // shown: read at once, so mid-gesture they are of one frame.
+        // The caret's line, the drawn caret and the first page's box, in the frame's viewport,
+        // with the transform shown: read at once, so mid-gesture they are of one frame. The line
+        // (`[data-native-edit=caret]`) is the caret's place on the page; the drawn caret stands on
+        // whole device pixels (native_caret.js), so it is compared with the line, never across
+        // scales.
         const caretBox = () =>
             b.evaluate(
-                `(()=>{const d=document.querySelector(${frame}).contentDocument,c=d.getElementById('litryn-caret'),r=d.querySelector('#document svg.page').getBoundingClientRect(),k=c&&!c.hidden?c.getBoundingClientRect():null;return{transform:d.getElementById('document').style.transform,page:{left:r.left,top:r.top,width:r.width,height:r.height},caret:k&&{x:k.left+k.width/2,top:k.top,height:k.height}}})()`,
+                `(()=>{const d=document.querySelector(${frame}).contentDocument,c=d.getElementById('litryn-caret'),l=d.querySelector('#document [data-native-edit=caret]'),r=d.querySelector('#document svg.page').getBoundingClientRect(),k=c&&!c.hidden?c.getBoundingClientRect():null,m=l?.getScreenCTM(),at=(x,y)=>new DOMPoint(x,y).matrixTransform(m),a=m&&at(l.x1.baseVal.value,l.y1.baseVal.value),z=m&&at(l.x2.baseVal.value,l.y2.baseVal.value);return{transform:d.getElementById('document').style.transform,dpr:devicePixelRatio,page:{left:r.left,top:r.top,width:r.width,height:r.height},line:a&&{x:a.x,top:Math.min(a.y,z.y),height:Math.abs(z.y-a.y)},caret:k&&{x:k.left+k.width/2,top:k.top,height:k.height}}})()`,
             );
-        // Where the caret stands as a share of its page, to compare across scales.
-        const share = ({ page: p, caret: c }) => ({
+        // Where the caret's line stands as a share of its page, to compare across scales.
+        const share = ({ page: p, line: c }) => ({
             x: (c.x - p.left) / p.width,
             y: (c.top - p.top) / p.height,
             h: c.height / p.height,
         });
+        // The line keeps its share of the page within 0.05 px, and the caret is drawn on it,
+        // within one device pixel.
         const sameShare = (box, was, label) => {
-            assert(box.caret, `${label}: the caret is shown`);
-            const { page: p, caret: c } = box;
+            assert(box.caret && box.line, `${label}: the caret is shown`);
+            const { page: p, line: l, caret: c } = box;
             const off = {
-                x: c.x - (p.left + was.x * p.width),
-                y: c.top - (p.top + was.y * p.height),
-                h: c.height - was.h * p.height,
+                x: l.x - (p.left + was.x * p.width),
+                y: l.top - (p.top + was.y * p.height),
+                h: l.height - was.h * p.height,
             };
-            console.log(`MEASURES ${browser} caret ${label} ${JSON.stringify(off)}`);
+            const drawn = { x: c.x - l.x, y: c.top - l.top, h: c.height - l.height };
+            console.log(`MEASURES ${browser} caret ${label} ${JSON.stringify({ off, drawn })}`);
             assert(
-                Math.abs(off.x) <= 1 && Math.abs(off.y) <= 1 && Math.abs(off.h) <= 1,
+                Math.abs(off.x) <= 0.05 && Math.abs(off.y) <= 0.05 && Math.abs(off.h) <= 0.05,
                 `${label}: the caret stays on its line's glyphs (${JSON.stringify(off)})`,
+            );
+            const pixel = 1 / box.dpr;
+            assert(
+                Math.abs(drawn.x) <= pixel &&
+                    Math.abs(drawn.y) <= pixel &&
+                    Math.abs(drawn.h) <= pixel,
+                `${label}: the caret is drawn on its line (${JSON.stringify(drawn)})`,
             );
         };
         await b.viewport(1440, 1000);
@@ -138,6 +151,7 @@ try {
             assert(x > g[6].x && x < g[8].x, `the caret stands in "sentence" (${x})`);
             assert(top < at.y && top + placed.caret.height > at.y, 'the caret spans its line');
         }
+        sameShare(placed, share(placed), 'placed');
         const caretShare = share(placed);
         // The wheel turns at a whole pixel, the point a wheel event can name in either browser.
         const point = { x: Math.round(at.x), y: Math.round(at.y) };

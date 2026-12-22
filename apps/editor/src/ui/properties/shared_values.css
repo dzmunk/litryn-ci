@@ -15,7 +15,8 @@
     margin-bottom: var(--s-2);
 }
 .shared-values li input {
-    flex: 1 1 8rem;
+    /* A line of its own: a colour's or a length's definition reads whole. */
+    flex: 1 0 100%;
     min-width: 0;
     font-family: var(--font-mono);
 }

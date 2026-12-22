@@ -1018,3 +1018,40 @@ litryn_result litryn_editor_session_proof_pdfx(litryn_editor_session *s, litryn_
 {
     return proof_answer(s, revision, publication, true, SIZE_MAX, true, time, cap, problems, out);
 }
+
+litryn_result litryn_editor_session_proof_reflowable(litryn_editor_session *s, litryn_u64 revision,
+                                                     litryn_u64 publication, bool epub,
+                                                     int64_t time, const char *title, size_t cap,
+                                                     bool problems, litryn_vector *out)
+{
+    if (!s || !litryn_editor_session_authorized(s) || !out || (!problems && located_error(s)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t as_text = 0;
+    litryn_vector file = {0};
+    litryn_result r =
+        litryn_live_reflowable(s->live, litryn_live_get(s->live).epoch, revision, publication, epub,
+                               time, title, cap, problems, &as_text, &file);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    /* The archive after what it holds as text only, so no picture is lost unsaid. */
+    unsigned char head[16] = "LTXA1";
+    put_word(head + 8, (litryn_u64)as_text);
+    litryn_vector answer;
+    r = litryn_vector_init(&answer, s->allocator, 1, 1);
+    r = r == LITRYN_OK && file.length > SIZE_MAX - sizeof(head) ? LITRYN_ERROR_LIMIT : r;
+    r = r == LITRYN_OK ? litryn_vector_reserve_exact(&answer, sizeof(head) + file.length) : r;
+    r = r == LITRYN_OK ? litryn_vector_append(&answer, head, sizeof(head)) : r;
+    r = r == LITRYN_OK ? litryn_vector_append(&answer, file.data, file.length) : r;
+    litryn_vector_destroy(&file);
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&answer);
+        return r;
+    }
+    *out = answer;
+    return LITRYN_OK;
+}

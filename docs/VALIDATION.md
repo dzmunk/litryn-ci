@@ -120,6 +120,17 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
+The CTest `litryn.random_edits` (label `fuzz`, editor profile) makes random edits of random
+documents (letters, breaks, joins, pastes, notes, lists, tables, Undo, Replace All, malformed text)
+and holds each publication to a new session's: its facts, every editing cell and the PDF. It counts
+what it compared, refuses a document that does not open, and first checks that a one-letter
+difference is found. `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed seeds;
+`litryn_random_edits_tests --seeds FROM COUNT EDITS` runs others, going on past a failure, and
+`LITRYN_RANDOM_KEEP=DIR` keeps a failure's text for `--replay FILE FROM TO TEXT`.
+`--cost SEED EDITS MIDDLE plain|notes|structure` makes the same edits in documents that differ only
+in the text between their ends, so that a difference in cost is the length's; for instruction
+counts run it under `valgrind --tool=callgrind --toggle-collect=measured_edit
+--dump-after=measured_edit`.
 The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
 through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)), and
 composes each with and without the plans its passes hand on, to the same PDF. A

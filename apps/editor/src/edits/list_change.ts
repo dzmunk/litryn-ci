@@ -10,7 +10,7 @@ export type ListField = 'marker' | 'marker-gap' | 'numbering';
 export const LIST_FIELDS: readonly { name: ListField; label: string; placeholder: string }[] = [
     { name: 'marker', label: 'Marker', placeholder: '•' },
     { name: 'marker-gap', label: 'Marker gap', placeholder: 'e.g. 6pt' },
-    { name: 'numbering', label: 'Numbering', placeholder: 'arabic, roman, alpha or "({n})"' },
+    { name: 'numbering', label: 'Numbering', placeholder: 'arabic or "({n})"' },
 ];
 
 const NUMBERINGS = /^(?:arabic|roman|upper-roman|alpha|upper-alpha|symbols|none)$/;

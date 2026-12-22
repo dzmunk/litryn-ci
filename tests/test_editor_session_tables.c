@@ -351,6 +351,57 @@ static bool table_break_editing(void)
     return true;
 }
 
+/* Three tables in columns of a few lines, the first with footnotes at its foot:
+ * the document opens at every count of lines before the tables and of their rows. A row that
+ * leaves a column leaves the column's footnote area with it, so the column it opens is planned as
+ * deep as it is placed. */
+static bool tables_past_a_footnoted_column(void)
+{
+    char text[4096];
+    for (size_t shape = 0; shape < (size_t)2 * 14 * 8; ++shape)
+    {
+        const size_t notes = shape / (14 * 8) ? 3 : 1, before = shape / 8 % 14,
+                     rows = shape % 8 + 1;
+        size_t n = (size_t)snprintf(
+            text, sizeof(text),
+            "\\style(plain, font-family: \"Tinos\", font-size: 12pt, leading: 14pt)\n"
+            "\\document(style: plain, width: 4in, height: 3in, margin: 0.25in)\n"
+            "\\paginate(p, columns: 2){\nA note");
+        for (size_t i = 0; i < notes; ++i)
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "\\footnote{Note.}");
+        n += (size_t)snprintf(text + n, sizeof(text) - n, ".\n\n");
+        for (size_t i = 0; i < before; ++i)
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "Line.\n\n");
+        for (size_t table = 0; table < 3; ++table)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "\\table{");
+            for (size_t i = 0; i < rows; ++i)
+                n += (size_t)snprintf(text + n, sizeof(text) - n, "\\row{a | b}\n");
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "}\n\nAfter.\n\n");
+        }
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "}\n");
+        CHECK(n < sizeof(text));
+        test_allocator_state memory = {0};
+        const litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1954, &policy,
+                                                      text, n, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        const litryn_result prepared = litryn_editor_session_prepare(session, &report);
+        if (prepared != LITRYN_OK || report.status != LITRYN_OK)
+            fprintf(stderr, "%zu notes, %zu lines, tables of %zu rows: phase %d status %d\n", notes,
+                    before, rows, (int)report.phase, (int)report.status);
+        CHECK(prepared == LITRYN_OK && report.status == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS tables after a column with footnotes open at every depth: a row that leaves the "
+         "column leaves its footnote area");
+    return true;
+}
+
 /* A cell spanning rows under edits (LANGUAGE §8), each equal to a cold compile: frames a and b
  * of four 18pt lines; typing in the spanning cell, a paragraph added before the table (the rows
  * spanned move together into frame b), the spanning cell made deeper than its rows (the last row
@@ -2504,6 +2555,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(wide_table_editing());
     SESSION_CASE(table_structure_editing());
     SESSION_CASE(table_break_editing());
+    SESSION_CASE(tables_past_a_footnoted_column());
     SESSION_CASE(table_row_span_editing());
     SESSION_CASE(table_span_editing());
     SESSION_CASE(table_turn_editing());

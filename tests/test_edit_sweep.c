@@ -933,9 +933,10 @@ static bool sweep_emptied(litryn_editor_session *session, const char *example, s
  * no fonts for maths and the scripts these set, and its build may run no Lua. */
 static bool unloaded(const char *example)
 {
-    static const char *const names[] = {
-        "font-catalogue.litryn", "generated-report.litryn",   "maths.litryn",
-        "multilingual.litryn",   "thai-line-breaking.litryn", "variable-fonts.litryn"};
+    static const char *const names[] = {"ebook-river.litryn",      "font-catalogue.litryn",
+                                        "generated-report.litryn", "maths.litryn",
+                                        "multilingual.litryn",     "thai-line-breaking.litryn",
+                                        "variable-fonts.litryn"};
     for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
     {
         if (!strcmp(example, names[i]))

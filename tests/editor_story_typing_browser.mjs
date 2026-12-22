@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { openSourcePane, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -168,10 +168,14 @@ try {
         await clickPage(0, 2, 1.1);
         await b.key('End');
         // Bold comes after the six keys and covers what they select (EDITOR_APP "Typing and Undo").
-        for (let i = 0; i < 6; i++) await b.key('ArrowLeft', ['Shift']);
+        // Growing the selection never greys Bold: a press while its states are read is not lost.
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('format.strong')}).disabled`),
         );
+        await b.evaluate(
+            `(()=>{const e=document.querySelector(${jsHook('format.strong')});window.strongGreyed=0;new MutationObserver(()=>{window.strongGreyed+=e.disabled||e.getAttribute('aria-disabled')==='true'?1:0}).observe(e,{attributes:true})})()`,
+        );
+        for (let i = 0; i < 6; i++) await b.key('ArrowLeft', ['Shift']);
         await click(hook('format.strong'));
         try {
             await b.wait(async () => (await source()).includes('\\strong{world.}'));
@@ -180,6 +184,7 @@ try {
                 `${error.message}: have ${JSON.stringify(await source())}, ${await standing()}`,
             );
         }
+        assert.equal(await b.evaluate('window.strongGreyed'), 0, 'Bold stays enabled');
         await ready();
         await undoTo(inStory('Hello world.\n\nSecond'));
 
@@ -761,7 +766,7 @@ try {
         ]) {
             const bytes = await fs.readFile(`examples/starters/${starter}.litryn`, 'utf8');
             await click(hook('file.new'));
-            await click(`[data-starter=${starter}]`);
+            await click(hookKey('new.starter', starter));
             await until(bytes);
             await b.wait(() => preview(`?.selectionState().story===${JSON.stringify(owner)}`));
             await b.type('X');

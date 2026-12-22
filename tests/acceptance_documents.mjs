@@ -1557,7 +1557,7 @@ async function fixedCapacity() {
         await session.open(await fs.readFile(starterPath));
         assert.deepEqual(session.source, starter, 'created with the exact bytes');
         assert.equal(session.current.steps, 0, 'and empty history');
-        await session.replace('Event title', 'Harbour open day');
+        await session.replace('The Night Sky over Millbrook', 'Harbour open day');
         const createdSource = session.source;
         const createdFacts = await session.facts();
         const createdProject = await session.saveProject();
@@ -1565,8 +1565,8 @@ async function fixedCapacity() {
         const editedStarter = Buffer.from(
             starter
                 .toString()
-                .replace('font-size: 40pt', 'font-size: 20pt')
-                .replace('Event title', 'Another title'),
+                .replace('font-size: 52pt', 'font-size: 20pt')
+                .replace('The Night Sky over Millbrook', 'Another title'),
         );
         await fs.writeFile(starterPath, editedStarter);
         // The created document does not change: session, saved source and saved project.

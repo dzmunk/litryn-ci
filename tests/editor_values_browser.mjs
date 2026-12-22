@@ -278,7 +278,7 @@ try {
             await b.evaluate(
                 `document.querySelector(${jsHook('shared-value.list', ' [data-shared-value="rust"]')}).textContent`,
             ),
-            /rust = \(r: 180, g: 80, b: 40\)/,
+            /rust = #b45028/,
         );
         assert(
             await b.evaluate(

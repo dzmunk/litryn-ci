@@ -2714,10 +2714,15 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                                       !memcmp(head, "LTXW1\0\0\0", 8)
                                   ? be64(head + 8)
                                   : 0;
+    /* Reflowable output answers with what it holds as text only, then its archive. */
+    const bool reflowable =
+        operation == LITRYN_APP_OP_PROOF_EPUB || operation == LITRYN_APP_OP_PROOF_HTML;
     const bool proof_known =
         head && proof_length >= 8 &&
         ((!memcmp(head, "LTXR1\0\0\0", 8) && (proof_length - 8) % 24 == 0) ||
-         (operation == LITRYN_APP_OP_PROOF_PDFX
+         (reflowable ? proof_length >= 20 && !memcmp(head, "LTXA1\0\0\0", 8) &&
+                           !memcmp(head + 16, "PK\3\4", 4)
+          : operation == LITRYN_APP_OP_PROOF_PDFX
               ? !memcmp(head, "%PDF-1.6", 8) || (!memcmp(head, "LTXW1\0\0\0", 8) && warned >= 1 &&
                                                  warned <= 64 && proof_length >= 24 + warned * 32 &&
                                                  !memcmp(head + 16 + warned * 32, "%PDF-1.6", 8))

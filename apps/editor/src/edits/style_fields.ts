@@ -122,7 +122,7 @@ export const STYLE_SECTIONS = [
 ] as const;
 
 export const STYLE_FIELDS: readonly StyleField[] = [
-    text('font-family', 'Font family', 'Tinos, or several: Tinos, Noto Serif Thai'),
+    text('font-family', 'Font family', 'Tinos'),
     pick(text('font-weight', 'Weight', '400 Regular'), WEIGHTS),
     {
         ...text('italic', 'Italic'),
@@ -151,8 +151,8 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     },
     text('strike', 'Strike', 'true, false or a line', 'Underline and strike'),
     { ...text('overline', 'Overline', '', 'Underline and strike'), kind: 'choice', choices: LINE },
-    text('text-stroke', 'Text stroke', 'none, a paint or a line', 'Underline and strike'),
-    text('overprint', 'Overprint', 'none, fill, stroke or both', 'Underline and strike'),
+    text('text-stroke', 'Text stroke', 'a paint or a line', 'Underline and strike'),
+    text('overprint', 'Overprint', 'fill, stroke or both', 'Underline and strike'),
     text('horizontal-scale', 'Horizontal scale', '90%', 'Scale and slant'),
     text('vertical-scale', 'Vertical scale', '110%', 'Scale and slant'),
     text('slant', 'Slant', '12deg', 'Scale and slant'),
@@ -201,7 +201,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     // A heading's or a block's (LANGUAGE §4): Properties shows it only on one.
     paragraph('Keeps and breaks', 'indent-after', 'Indent the next paragraph', 'check'),
     paragraph('Columns: span and split', 'span', 'Span', 'text', {
-        placeholder: 'all, or 2 or more columns',
+        placeholder: 'all, or 2 or more',
     }),
     paragraph('Columns: span and split', 'split', 'Split (lanes)', 'count', {
         min: 2,
@@ -265,7 +265,7 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     box('inset-right', 'Right inset', 'length', '6pt'),
     box('inset-bottom', 'Bottom inset', 'length', '6pt'),
     box('inset-left', 'Left inset', 'length', '6pt'),
-    box('box-width', 'Box width', 'text', 'column, text or a length'),
+    box('box-width', 'Box width', 'text', 'column, text or 3in'),
     paragraph('Baseline grid', 'baseline-grid-align', 'Align to baseline grid', 'choice', {
         choices: OFF_ON,
     }),

@@ -24,6 +24,10 @@
  * the earlier ones (plan_stores.h), and with every pass composed cold: the two end alike and write
  * the same PDF. The replay below adds one source under every failing allocation of those plans.
  *
+ * Each composed scene with pages is also written as reflowable HTML and EPUB (OUTPUT "HTML and
+ * EPUB", html_checks), and the HTML as one ZIP archive: the same bytes twice, and refused, holding
+ * and leaving nothing, under a storage limit and one failing allocation at the header's share.
+ *
  * Built with libFuzzer (LITRYN_PDF_WRITER_LIBFUZZER) it is the fuzz target; otherwise main replays
  * each file it is given as a seed under every header below, deterministically, for ctest. */
 #include "library.h"
@@ -33,6 +37,7 @@
 #include "litryn/syntax.h"
 #include "native_publication.h"
 #include "native_scene.h"
+#include "native_scene_html.h"
 #include "pdf.h"
 #include "pdf_streams.h"
 #include "plan_stores.h"
@@ -347,6 +352,90 @@ static bool write_checks(const litryn_native_scene *scene, size_t pages,
     return true;
 }
 
+/* The same files, path for path and byte for byte. */
+static bool same_html(const litryn_native_html *x, const litryn_native_html *y)
+{
+    CHECK(x->files.length == y->files.length && x->bytes == y->bytes);
+    const litryn_native_html_file *a = x->files.data, *b = y->files.data;
+    for (size_t i = 0; i < x->files.length; ++i)
+    {
+        CHECK(!strcmp(a[i].path, b[i].path) && a[i].bytes.length == b[i].bytes.length &&
+              !memcmp(a[i].bytes.data, b[i].bytes.data, a[i].bytes.length));
+    }
+    return true;
+}
+
+/* The reflowable output of a composed scene (OUTPUT "HTML and EPUB"): the same HTML, EPUB and
+ * HTML archive twice; under a storage limit short of it, LIMIT; under one allocation failing at
+ * `share` (65536ths) of those it makes, OUT_OF_MEMORY; each refusal holding nothing and leaving
+ * nothing allocated. A scene with no pages, which no output takes, is not written. */
+static bool html_checks(const composed *c, uint64_t share)
+{
+    const litryn_native_scene *scene = litryn_native_publication_scene(c->compiled.publication);
+    if (!c->pages)
+    {
+        return true;
+    }
+    const litryn_semantic_index *semantics = litryn_publishing_semantics(c->compiled.graph);
+    test_allocator_state *memory = calloc(1, sizeof(*memory));
+    CHECK(memory);
+    const litryn_allocator a = test_allocator_make(memory);
+    litryn_native_html html, again;
+    CHECK(litryn_native_scene_html(scene, c->authored, semantics, a, "seed", SIZE_MAX, &html) ==
+          LITRYN_OK);
+    const size_t sites = memory->attempts;
+    CHECK(html.files.length >= 2 && html.bytes);
+    CHECK(litryn_native_scene_html(scene, c->authored, semantics, litryn_allocator_system(), "seed",
+                                   SIZE_MAX, &again) == LITRYN_OK);
+    CHECK(same_html(&html, &again));
+    litryn_vector epub, other;
+    CHECK(litryn_vector_init(&epub, a, 1, 1) == LITRYN_OK &&
+          litryn_vector_init(&other, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    CHECK(litryn_native_html_epub(&html, FUZZ_TIME, SIZE_MAX, &epub) == LITRYN_OK &&
+          litryn_native_html_epub(&again, FUZZ_TIME, SIZE_MAX, &other) == LITRYN_OK);
+    CHECK(epub.length == other.length && !memcmp(epub.data, other.data, epub.length));
+    /* An EPUB past its limit is refused, its output as it was. */
+    const size_t was = other.length;
+    CHECK(litryn_native_html_epub(&again, FUZZ_TIME, was - 1, &other) == LITRYN_ERROR_LIMIT &&
+          other.length == was);
+    /* The HTML as one stored ZIP archive: the document first, as index.html, then the same bytes
+     * again, and refused past its limit. */
+    litryn_vector zip, zip_again;
+    CHECK(litryn_vector_init(&zip, a, 1, 1) == LITRYN_OK &&
+          litryn_vector_init(&zip_again, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    CHECK(litryn_native_html_zip(&html, SIZE_MAX, &zip) == LITRYN_OK &&
+          litryn_native_html_zip(&again, SIZE_MAX, &zip_again) == LITRYN_OK);
+    const unsigned char *local = zip.data;
+    CHECK(zip.length > 40 && !memcmp(local, "PK\3\4", 4) && local[26] == 10 && !local[27] &&
+          !memcmp(local + 30, "index.html", 10));
+    CHECK(zip.length == zip_again.length && !memcmp(zip.data, zip_again.data, zip.length));
+    const size_t zipped = zip_again.length;
+    CHECK(litryn_native_html_zip(&again, zipped - 1, &zip_again) == LITRYN_ERROR_LIMIT &&
+          zip_again.length == zipped);
+    litryn_vector_destroy(&zip_again);
+    litryn_vector_destroy(&zip);
+    litryn_vector_destroy(&other);
+    litryn_vector_destroy(&epub);
+    litryn_native_html_release(&again);
+    const size_t live = memory->live_count;
+    litryn_native_html refused = {.bytes = 937};
+    CHECK(litryn_native_scene_html(scene, c->authored, semantics, a, "seed",
+                                   (size_t)(html.bytes * share >> 16),
+                                   &refused) == LITRYN_ERROR_LIMIT);
+    CHECK(!refused.files.data && !refused.bytes && memory->live_count == live);
+    memory->fail_on_attempt = memory->attempts + 1 + (size_t)(sites * share >> 16);
+    refused.bytes = 937;
+    CHECK(litryn_native_scene_html(scene, c->authored, semantics, a, "seed", SIZE_MAX, &refused) ==
+          LITRYN_ERROR_OUT_OF_MEMORY);
+    CHECK(!refused.files.data && !refused.bytes && memory->live_count == live &&
+          !memory->metadata_error);
+    memory->fail_on_attempt = 0;
+    litryn_native_html_release(&html);
+    CHECK(!memory->live_count);
+    free(memory);
+    return true;
+}
+
 /* The source composed with its plans handed on, as *c, and again with none: one outcome, one set
  * of warnings and one PDF. Adds the plans the passes took to *taken. */
 static bool compose_checks(const unsigned char *text, size_t length, composed *c, size_t *taken)
@@ -395,6 +484,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (size >= 3 && compose_checks(data + 3, size - 3, &c, &taken))
     {
         write_checks(litryn_native_publication_scene(c.compiled.publication), c.pages, data);
+        html_checks(&c, (uint64_t)data[1] << 8 | data[2]);
     }
     if (size >= 3)
     {
@@ -457,7 +547,7 @@ int main(int argc, char **argv)
     const char *corpus = argc > 2 && !strcmp(argv[1], "--corpus") ? argv[2] : NULL;
     const bool reduced = test_size_reduced() && !corpus;
     setup();
-    size_t seeds = 0, writes = 0, x4 = 0, skipped = 0, taken = 0;
+    size_t seeds = 0, writes = 0, x4 = 0, skipped = 0, taken = 0, htmls = 0;
     plans_allocations();
     for (int i = corpus ? 3 : 1; i < argc; ++i)
     {
@@ -468,6 +558,12 @@ int main(int argc, char **argv)
         const bool composes = compose_checks(text, length, &c, &taken);
         skipped += !composes;
         seeds += composes;
+        for (unsigned quarter = 1; composes && !corpus && quarter < (reduced ? 2u : 4u);
+             quarter += 2)
+        {
+            CHECK(html_checks(&c, quarter * 0x4000u));
+            htmls += c.pages != 0;
+        }
         for (unsigned header = 0; composes && header < 16; ++header)
         {
             for (unsigned quarter = 1; quarter < (header >> 2 && !reduced ? 4u : 2u); quarter += 2)
@@ -500,8 +596,9 @@ int main(int argc, char **argv)
     }
     printf("PASS the PDF writer: %zu seeds composed (%zu skipped), %zu PDFs written (%zu of them "
            "PDF/X-4) and held to their structure, pages, determinism, compression and bounds; "
-           "%zu plans taken from an earlier pass, and the same PDFs with none\n",
-           seeds, skipped, writes, x4, taken);
+           "%zu plans taken from an earlier pass, and the same PDFs with none; %zu HTML and EPUB "
+           "writes held to determinism and bounds\n",
+           seeds, skipped, writes, x4, taken, htmls);
     CHECK(corpus || taken);
     for (size_t i = 0; i < images; ++i)
     {

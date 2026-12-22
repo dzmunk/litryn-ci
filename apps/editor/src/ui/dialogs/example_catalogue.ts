@@ -92,6 +92,7 @@ import paragraphTypography from '../../../../../examples/paragraph-typography.li
 import sharedTypography from '../../../../../examples/typography-styles.litryn';
 import styles from '../../../../../examples/styles.litryn';
 import counters from '../../../../../examples/counters.litryn';
+import ebookRiver from '../../../../../examples/ebook-river.litryn';
 import scoring from '../../../../../examples/editor-scoring.litryn';
 import continuation from '../../../../../examples/continuation.litryn';
 import sharedValues from '../../../../../examples/shared-values.litryn';
@@ -261,6 +262,14 @@ export const examples: Example[] = [
         source: counters,
         tryThis:
             'Figures read Figure 1.1, the label in its own style (label-style: label), and restart at each chapter; plates count apart, Plate I, Plate II. Click in the item Compare it with last week’s., type roman in Properties › Numbering and press Enter: the items read i., ii., iii.',
+    },
+    {
+        name: 'EPUB book',
+        filename: 'EPUB book.litryn',
+        source: ebookRiver,
+        assets: [{ path: 'resources/river.png', bytes: river }],
+        tryThis:
+            'Choose File → Export… and press Download EPUB: an EPUB 3 book whose text reflows to the reader’s screen, its chapters in its table of contents, its faces cut to the text and renamed. The dialog says the drawn tide chart is shown as its alternative text. Download HTML (.zip) writes the same text as a web page.',
     },
     {
         name: 'Typography preferences',

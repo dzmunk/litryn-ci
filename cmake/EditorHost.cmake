@@ -242,6 +242,17 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.publication_counted_work PROPERTIES
             LABELS "editor;runtime;integration" TIMEOUT 900 RESOURCE_LOCK litryn_capacity_memory)
     endif()
+    # Random edits of random documents, each publication compared with a new session's;
+    # --cost makes the same edits at three lengths (VALIDATION.md).
+    add_executable(litryn_random_edits_tests tests/test_random_edits.c tests/test_allocator.c)
+    litryn_test_hyphenation_packs(litryn_random_edits_tests)
+    target_include_directories(litryn_random_edits_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app")
+    target_link_libraries(litryn_random_edits_tests PRIVATE litryn_editor_transport)
+    target_compile_definitions(litryn_random_edits_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    litryn_configure_target(litryn_random_edits_tests)
+    add_test(NAME litryn.random_edits COMMAND litryn_random_edits_tests)
+    set_tests_properties(litryn.random_edits PROPERTIES
+        LABELS "editor;runtime;integration;fuzz" TIMEOUT 900)
     add_executable(litryn_live_session_tests tests/test_live_session.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_live_session_tests)
     target_include_directories(litryn_live_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app")

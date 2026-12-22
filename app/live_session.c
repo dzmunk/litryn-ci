@@ -4866,12 +4866,10 @@ litryn_result litryn_live_facts(litryn_live_session *s, litryn_u64 epoch, litryn
     return r;
 }
 
-/* Current publication queries share one association gate. The graph is rebuilt
- * from the current nonexecuting frontend, never from a stale copied source. */
-static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
-                                 litryn_u64 publication, litryn_native_preflight *report,
-                                 litryn_vector *output, bool pdf, size_t page, size_t cap,
-                                 litryn_publication_output *form, bool problems)
+/* The scene queries and outputs read: the adopted complete `publication` of this revision, its
+ * trust settled. Each rebuilds the graph from the current frontend, never from a stale copy. */
+static litryn_result output_scene(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
+                                  litryn_u64 publication, const litryn_native_scene **out)
 {
     litryn_result r = association(s, epoch, revision);
     if (r != LITRYN_OK)
@@ -4879,17 +4877,36 @@ static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litry
         return r;
     }
     const litryn_native_scene *scene = snapshot_scene(&s->good);
-    if (!report || !scene || !publication || s->good.info.epoch != epoch ||
+    if (!scene || !publication || s->good.info.epoch != epoch ||
         s->good.info.revision != revision || s->good.info.publication != publication ||
-        !s->state.derived || s->good.needs_trust || (output && (!cap || (pdf && page != SIZE_MAX))))
+        !s->state.derived || s->good.needs_trust)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    bool untrusted = false; /* As litryn_live_facts. */
+    bool untrusted = false;
     r = needs_trust(s, &untrusted);
     if (r != LITRYN_OK || untrusted)
     {
         return r != LITRYN_OK ? r : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = scene;
+    return LITRYN_OK;
+}
+
+static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
+                                 litryn_u64 publication, litryn_native_preflight *report,
+                                 litryn_vector *output, bool pdf, size_t page, size_t cap,
+                                 litryn_publication_output *form, bool problems)
+{
+    const litryn_native_scene *scene = NULL;
+    litryn_result r = output_scene(s, epoch, revision, publication, &scene);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (!report || (output && (!cap || (pdf && page != SIZE_MAX))))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     s->limited = false;
     litryn_authored_source_entry entry;
@@ -5021,6 +5038,54 @@ litryn_result litryn_live_proof_output(litryn_live_session *s, litryn_u64 epoch,
         }
     }
     return r;
+}
+
+litryn_result litryn_live_reflowable(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
+                                     litryn_u64 publication, bool epub, int64_t time,
+                                     const char *title, size_t cap, bool problems,
+                                     size_t *pictures_as_text, litryn_vector *out)
+{
+    const litryn_native_scene *scene = NULL;
+    litryn_result r = output_scene(s, epoch, revision, publication, &scene);
+    if (r != LITRYN_OK || !title || !cap || !pictures_as_text || !out)
+    {
+        return r != LITRYN_OK ? r : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    s->limited = false;
+    litryn_authored_source_entry entry;
+    litryn_publishing_report graph = {0};
+    litryn_native_preflight checked = {0};
+    litryn_native_html html = {0};
+    litryn_vector bytes = {0};
+    r = litryn_authored_result_source(document_authored(s), 0, &entry);
+    r = r == LITRYN_OK ? litryn_live_graph_build(s, entry.id, &graph) : r;
+    if (r == LITRYN_OK)
+    {
+        r = graph.outcome == LITRYN_PUBLISHING_READY
+                ? litryn_publication_reflowable(scene, s->source, document_authored(s),
+                                                graph.result, s->allocator, problems, title, cap,
+                                                &checked, &html)
+                : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report_destroy(&graph);
+    litryn_native_preflight_release(&checked);
+    r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
+    if (r == LITRYN_OK)
+    {
+        r = epub ? litryn_native_html_epub(&html, time, cap, &bytes)
+                 : litryn_native_html_zip(&html, cap, &bytes);
+    }
+    const size_t as_text = html.pictures_as_text;
+    litryn_native_html_release(&html);
+    r = r == LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&bytes);
+        return r;
+    }
+    *pictures_as_text = as_text;
+    *out = bytes;
+    return LITRYN_OK;
 }
 
 litryn_result litryn_live_adopt(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,

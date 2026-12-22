@@ -98,7 +98,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
     if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
         add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c
             src/text_svg_pdf.c src/text_svg_pdf_fonts.c src/text_svg_pdf_order.c
-            src/text_svg_lines.c src/text_svg_publication.c)
+            src/text_svg_lines.c src/text_svg_publication.c src/text_svg_web_fonts.c)
         add_library(litryn::text_svg ALIAS litryn_text_svg)
         target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz
                               PRIVATE litryn_harfbuzz_dependency litryn_harfbuzz_subset_dependency)
@@ -114,7 +114,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
     target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_figures.c app/native_relocation.c app/native_layout_inputs.c app/native_semantics.c
         app/native_page_targets.c app/native_table_grid.c app/native_scene.c
         app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_spreads.c app/native_scene_effects.c
-        app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
+        app/native_scene_build.c app/native_scene_output.c app/native_scene_structure.c app/native_scene_html.c app/native_scene_fonts.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_sources(litryn_live_session PRIVATE app/native_publication.c
@@ -341,6 +341,26 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
                 set_tests_properties(litryn.composition_output.${shard} PROPERTIES
                     LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 120)
             endforeach()
+            # Reflowable output (OUTPUT "HTML and EPUB"): the HTML's elements are the tagged PDF's,
+            # every XHTML file well-formed, the EPUB's archive exact; and EPUBCheck's verdict
+            # where java and its jar are there (skipped otherwise).
+            add_executable(litryn_reflowable_evidence_tests tests/test_reflowable_evidence.c)
+            target_compile_definitions(litryn_reflowable_evidence_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            target_include_directories(litryn_reflowable_evidence_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+            target_link_libraries(litryn_reflowable_evidence_tests PRIVATE litryn::core litryn_platform)
+            litryn_configure_target(litryn_reflowable_evidence_tests)
+            add_test(NAME litryn.reflowable_evidence COMMAND litryn_reflowable_evidence_tests
+                "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/reflowable-evidence")
+            set_tests_properties(litryn.reflowable_evidence PROPERTIES
+                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 300)
+            set(LITRYN_EPUBCHECK_JAR "/usr/share/java/epubcheck.jar" CACHE FILEPATH
+                "EPUBCheck's jar, which litryn.epubcheck runs when java is there")
+            add_test(NAME litryn.epubcheck COMMAND litryn_reflowable_evidence_tests
+                "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/reflowable-epubcheck" --epubcheck "${LITRYN_EPUBCHECK_JAR}")
+            set_tests_properties(litryn.epubcheck PROPERTIES
+                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 600 SKIP_RETURN_CODE 77)
             # PDF/X-4 output holds each rule its writer claims, each with a negative control,
             # and refuses what X-4 cannot take, located (OUTPUT "PDF/X-4").
             add_executable(litryn_pdfx_output_tests tests/test_pdfx_output.c)
@@ -386,8 +406,14 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
         # Starter files are ordinary documents: they compile with nothing but the files their
         # images name, beside them, in a build tree or virtual filesystem alike, and with no
-        # warning: a new document opens clean.
-        foreach(starter blank report fixed-page editorial)
+        # warning: a new document opens clean. Each starter starters.json lists.
+        set(starters_json "${CMAKE_CURRENT_SOURCE_DIR}/examples/starters/starters.json")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${starters_json}")
+        file(READ "${starters_json}" starters_json)
+        string(JSON starters_last LENGTH "${starters_json}")
+        math(EXPR starters_last "${starters_last} - 1")
+        foreach(starter_index RANGE ${starters_last})
+            string(JSON starter GET "${starters_json}" ${starter_index} id)
             set(starter_output "${CMAKE_CURRENT_BINARY_DIR}/compile-starter-${starter}.pdf")
             if(EMSCRIPTEN)
                 set(starter_output "/compile-starter-${starter}.pdf")

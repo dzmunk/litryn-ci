@@ -161,7 +161,7 @@ The editor's address with `#kit` shows every control in each state.
 
 ### Typing, focus and empty frames
 
-Open: **File → New…**, **Create document**.
+Open: **File → New…**, **Blank document**.
 
 1. Type `Hej med dig! Hvordan går det.` with no click: a document that opens has its caret at
    its first text, as Word's has, and the keyboard with it. Open Source (Ctrl+`): the text
@@ -223,7 +223,7 @@ as the editor does.
 
 A first document:
 
-1. **File → New…**, **Create document**. Type `Harbour notes`, press Enter and type a sentence.
+1. **File → New…**, **Blank document**. Type `Harbour notes`, press Enter and type a sentence.
 2. Click in `Harbour notes` and press Ctrl+Alt+1: it is a heading. Select a word of the sentence
    and press Ctrl+B: it is strong. Open Source (Ctrl+`) to see `\heading{…}` and
    `\strong{…}`. Drag from `notes` into the sentence and press Ctrl+I: the selected words of both
@@ -238,7 +238,7 @@ A first document:
 A document from a blank page, with the page and its menus alone (no Source, nothing typed but
 text), as `tests/editor_blank_document_browser.mjs` writes it:
 
-1. **File → New…**, **Create document**: a blank page. Click it and type `Harbour
+1. **File → New…**, **Blank document**: a blank page. Click it and type `Harbour
    report`; choose **Heading 1** in the toolbar's paragraph style list. Press Enter and type a
    sentence. Back in the heading, the style list shows **Heading 1**.
 2. Type `Costs` on a new line and press Ctrl+Alt+2; **Body Text** (Ctrl+Shift+N) makes it a plain
@@ -258,7 +258,7 @@ text), as `tests/editor_blank_document_browser.mjs` writes it:
 
 Design from a blank page, as `tests/editor_design_blank_browser.mjs` does it:
 
-1. **File → New…**, **Create document**, then **View → Design**. Click the page, then choose **Page →
+1. **File → New…**, **Blank document**, then **View → Design**. Click the page, then choose **Page →
    Page Settings**: Properties shows the page. Type `1.25in` in the left margin and press Enter:
    the text moves in and Properties stays on the page for the next field.
 2. The page's **Decorations** says there is no artwork yet and what one is; **Header** puts the caret
@@ -1217,7 +1217,8 @@ Rules: [Hyphenation](LANGUAGE.md#hyphenation),
 
 #### Canvas walkthrough
 
-Open: **File → New…**, **Fixed page**: one page with a title frame, a notice frame and a rule.
+Open: **File → New…**, **Event notice**: one page with a title frame over a night sky, a notice
+frame and a footer frame.
 
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
    notice: Source gains `\frame(frame1, …)` and `\story(story1, through: frame1){}`, one Undo
@@ -1393,14 +1394,16 @@ A header too tall for its margin is a problem and moves nothing.
 
 #### Title and author
 
-Choose **File → New…** and **Report**: the text opens with `\title{Report title}` and
-`\author{Your name}`, centred, the title twice the size of the text, and 24pt below them the first
-paragraph, not indented ([LANGUAGE](LANGUAGE.md#title-author)).
+Choose **File → New…** and **Classic report**: the text opens with
+`\title{Reopening the Reading Room}`, a line naming the study and `\author{Ruth Okafor}`, centred,
+and below them the summary, not indented ([LANGUAGE](LANGUAGE.md#title-author)); the report's `for: \title` and
+`for: \author` styles set their size, colour and space.
 
-1. Click in "Report title" and type: the title changes as any text does, one Undo step. It is no
-   heading: the **Outline** lists Background, Findings and Recommendation at level 1.
-2. **File → Export…**, **Download PDF proof**: the PDF reader's document properties give Report title
-   and Your name as its title and author.
+1. Click in "Reopening the Reading Room" and type: the title changes as any text does, one Undo
+   step. It is no heading: the **Outline** lists Background, Findings, Options and Recommendation
+   at level 1.
+2. **File → Export…**, **Download PDF proof**: the PDF reader's document properties give the title
+   and Ruth Okafor as its title and author.
 3. Click in "Background" and choose **Insert → Title**: Source writes `\title{}` at the start of the
    text with the caret in it; type a second title and Undo. In a page's own frame text it opens that
    frame's text.
@@ -1518,14 +1521,23 @@ Rules: [\page](LANGUAGE.md#page).
 
 #### Starter files, Fit and Extend
 
-**File → New…** offers **Create document** and the starters **Report**, **Fixed page**,
-**Editorial** and **Book**. Each copies an ordinary file from `examples/starters/` into a new
-document with no link back; Editorial brings its picture with it. Each is written as the examples
-are: a space after each `,` and `:`, no option that restates its default, the page size once on
+**File → New…** shows a gallery: **Blank document** (a blank page) first, then the templates,
+each an ordinary file from `examples/starters/` listed in `starters.json`, with its first page.
+Choose a category on the left, or type in **Search templates** (it reads names, categories and
+descriptions, ignoring case and accents); point at a template to see it larger beside the grid,
+and click it, or **Use this template**, to start. There are letters, CVs, invoices, minutes, a
+proposal, reports, a paper and a thesis (with contents, footnotes and page numbers),
+newsletters, a magazine feature, a brochure, flyers and posters, a square social post, menus,
+invitations, business cards, certificates, recipes, a planner, a calendar and two books. A
+template is copied into a new document with no link back, its pictures with it, and opens with
+no problem; every look is a named style, so the Styles panel changes it throughout. Try it:
+search for *café*, choose **Café menu**, and in Styles change the `dish` style's font: every dish
+follows. Each starter is written as the examples are: a space after each `,` and `:`, no option that restates its default, the page size once on
 `\document`, and text that fits one frame written in that frame. Book binds A5 pages on the left,
 sets justified text with protrusion, slight glyph scaling and an indented first line, opens each
 chapter on a right-hand page, and keeps automatic hyphens from carrying a word over a page turn
-(`hyphenate-across: spread`): choose it, and Chapter two opens on page 3, after a blank left page.
+(`hyphenate-across: spread`): choose it, and its title page stands alone, Chapter one opening on
+page 3 after a blank left page.
 
 Open **Fixed capacity**: the story's frame is too short, so the status bar reports it overset and
 export is blocked.
@@ -2778,6 +2790,27 @@ Open **Tagged publication**.
 
 Rules: [Preflight and proof](OUTPUT.md#preflight-and-proof),
 [Tagged PDF profile](OUTPUT.md#tagged-pdf-profile), [\quote](LANGUAGE.md#quote).
+
+#### Export an EPUB book
+
+Open **EPUB book** (`examples/ebook-river.litryn`): two chapters, a contents list, a river image
+with alternative text, a footnote, an equation and a drawn tide chart.
+
+1. Choose **File → Export…** (Ctrl+P) and press **Download EPUB**: `EPUB book.epub` is an EPUB 3
+   book whose text reflows to the reader's screen. Its table of contents lists the chapters, the
+   contents list links to them, the footnote and the equation keep their numbers, and the faces
+   travel with it, cut to the characters the text uses and renamed. The dialog says the tide
+   chart, which is no image file, is shown as its alternative text.
+2. Press **Download HTML (.zip)**: the same text as a web page, `index.html` with its style sheet,
+   pictures and faces in one archive.
+3. Type a word into the first paragraph and press **Download EPUB** at once: the book holds the
+   word, because export waits for the pages it composes.
+4. Pages, page numbers and running heads are the page layout's and stay out of the book.
+
+At the command line: `litryn compile ebook-river.litryn --format epub`, or `--format html` for a
+folder.
+
+Rules: [HTML and EPUB](OUTPUT.md#html-and-epub).
 
 #### Recover a browser-owned document
 

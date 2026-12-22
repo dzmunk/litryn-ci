@@ -157,7 +157,33 @@ try {
         { code: 3227, from: documentAt, to: documentEnd },
     ]);
     assert.equal(pdfx.source, beforeProof.source);
+    // Reflowable output (OUTPUT "HTML and EPUB"): an EPUB or the HTML's ZIP archive, how many
+    // pictures it holds as text only beside it; the session as it was.
+    for (const format of ['epub', 'html']) {
+        const reflowed = await post('proof-export', {
+            publication: current.artifact.publication,
+            format,
+            time: 1764547200,
+            title: 'Host proof',
+        });
+        assert.equal(reflowed.status, 0);
+        assert.equal(reflowed.picturesAsText, 0);
+        const archive = Buffer.from(reflowed.proof, 'base64');
+        assert.equal(archive.subarray(0, 4).toString('latin1'), 'PK\x03\x04');
+        assert.equal(
+            archive.subarray(30, format === 'epub' ? 58 : 40).toString(),
+            format === 'epub' ? 'mimetypeapplication/epub+zip' : 'index.html',
+        );
+        assert(archive.includes('Alpha') && archive.includes('Beta'));
+        assert.equal(reflowed.source, beforeProof.source);
+    }
     for (const extra of [
+        { format: 'epub', title: 'x' },
+        { format: 'epub', time: 0 },
+        { format: 'epub', time: 0, title: '' },
+        { format: 'html', time: 0, title: 'x'.repeat(256) },
+        { format: 'html', time: 0, title: 'a\0b' },
+        { format: 'pdf', title: 'x' },
         { format: 'pdfx' },
         { format: 'pdfx', time: -1 },
         { format: 'pdfx', time: 253402300800 },

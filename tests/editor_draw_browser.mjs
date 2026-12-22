@@ -23,7 +23,7 @@ import {
     withEditorBrowser,
     awaitPublication,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -95,7 +95,7 @@ try {
             await click(hook('file.new'));
             await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
             // Create Document is the Blank starter; the list holds the others.
-            await click(id === 'blank' ? hook('new.create') : `[data-starter=${id}]`);
+            await click(id === 'blank' ? hook('new.create') : hookKey('new.starter', id));
             await b.wait(async () => (await state()).document !== before);
             await ready();
             assert.equal(await source(), expected, `${id} copies its starter`);

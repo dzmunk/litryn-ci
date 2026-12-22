@@ -1615,7 +1615,9 @@ paragraph takes the paragraph-local edit again.
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
-  in segments holding a new cell. Each line's item signature is relative to that line.
+  in segments holding a new cell. Each line's item signature is relative to that line and says
+  whether each target starts and ends in it, so a line whose text now ends at its last word is
+  new.
   A page stores its newly signed bytes in one immutable block. A moved line can take a
   slice of the original block with the same long-lived allocator. Adjacent slices in
   order share one reference. No block retains a capture or another block. Other allocators

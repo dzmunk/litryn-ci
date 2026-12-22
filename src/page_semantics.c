@@ -110,11 +110,11 @@ static void sem_relative(semantic_writer *w, size_t value, bool *set, size_t *ba
     sem_signed(w, (litryn_i64)(value - *base));
 }
 
-/* A target as cells read it: its kind and authority, and with sources its marker origin and gap
- * position, which only a persistent empty paragraph's, an inline object's and a gap's cell
- * take. */
+/* A target as cells read it: its kind and authority, which of its ends the mapping naming it holds
+ * (litryn_page_item_ends, 0 for none), and with sources its marker origin and gap position, which
+ * only a persistent empty paragraph's, an inline object's and a gap's cell take. */
 static void sem_target(semantic_writer *w, const litryn_forward_targets *targets, size_t id,
-                       bool sources)
+                       unsigned ends, bool sources)
 {
     sem_relative(w, id, &w->target, &w->base.target);
     if (id == SIZE_MAX || id >= litryn_forward_target_count(targets))
@@ -123,8 +123,9 @@ static void sem_target(semantic_writer *w, const litryn_forward_targets *targets
     }
     const litryn_forward_target held = litryn_forward_target_at(targets, NULL, id);
     const litryn_forward_target *t = &held;
-    /* Not its extent: only word edges read that, and annotate_words reads each target whole. */
-    sem_put(w, (litryn_u64)t->kind);
+    /* Not its extent, which every edit in it changes: a cell's word edges read the text either side
+     * of it, which is another once the target ends beside it (annotate_words). */
+    sem_put(w, ((litryn_u64)t->kind << 2) | ends);
     sem_relative(w, t->authority, &w->authority, &w->base.authority);
     sem_put(
         w,
@@ -183,6 +184,7 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
             /* Only a target's mappings give cells their stops' source positions: an inline
              * object's (a field's generated label among them) its construct's whole origin. */
             litryn_authored_origin origin = m->source.origin;
+            unsigned ends = 0;
             const size_t mapped = litryn_forward_mapping_target(targets, &hint, j);
             if (mapped != SIZE_MAX && mapped < litryn_forward_target_count(targets))
             {
@@ -190,6 +192,8 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
                     litryn_forward_target_at(targets, &hint, mapped);
                 origin =
                     object.kind == LITRYN_FORWARD_TARGET_OBJECT ? object.marker_origin : origin;
+                ends = litryn_page_item_ends(&object, m->source.logical_start,
+                                             m->source.logical_length);
             }
             sem_relative(w, mapped != SIZE_MAX ? origin.start : SIZE_MAX, &w->source,
                          &w->base.source);
@@ -215,7 +219,7 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
             }
             sem_relative(w, m->component, &w->component, &w->base.component);
             sem_forward(w, s, m->forward);
-            sem_target(w, targets, mapped, false);
+            sem_target(w, targets, mapped, ends, false);
         }
     }
     sem_put(w, 0);
@@ -784,7 +788,7 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
             const litryn_evaluated_occurrence *o = &s->occurrences[pp->identity.occurrence];
             sem_relative(w, o->component, &w->component, &w->base.component);
             sem_forward(w, s, o->forward);
-            sem_target(w, g->targets, litryn_forward_paragraph_target(g->targets, par), true);
+            sem_target(w, g->targets, litryn_forward_paragraph_target(g->targets, par), 0, true);
         }
     }
     const litryn_native_gap_placement *placed = g->gaps ? g->gaps->placements.data : NULL;
@@ -800,7 +804,7 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
         sem_signed(w, (litryn_i64)(gp->line - page->first_line));
         sem_signed(w, (litryn_i64)(gp->logical - from));
         sem_relative(w, gp->component, &w->component, &w->base.component);
-        sem_target(w, g->targets, gp->target, true);
+        sem_target(w, g->targets, gp->target, 0, true);
         const litryn_i64 box[] = {gp->x, gp->left, gp->right, gp->top, gp->bottom};
         for (size_t k = 0; k < sizeof(box) / sizeof(box[0]); ++k)
         {

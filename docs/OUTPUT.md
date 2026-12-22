@@ -944,6 +944,89 @@ decorated `tspan` or `textPath` with opacity below one or its own clip (3116); a
 line or kind, a negative `textLength` (3108). Unfilled text needs no face, unless a positioned run's
 advance is needed.
 
+## HTML and EPUB
+
+Reflowable output is another rendering of the same text, set in lines by the reader's browser or
+reading system, never a substitute for page output and never a layout model of its own. It reads the
+one reading structure the tagged PDF reads (`app/native_scene_structure.c`): its elements in reading
+order, each paragraph's text from the story's logical text, never paint or glyph order. CSS is output
+only.
+
+**Elements.** A heading is `h1`–`h6`, a paragraph `p`, consecutive code paragraphs one `pre`/`code`,
+a quote `blockquote`, a list `ol` or `ul` (as its items count) whose item labels are written text at
+the start of each item, a table `table` with its `caption`, `thead`, `tbody` and `tfoot`, `th scope`
+and row and column spans, a figure `figure` with its picture and `figcaption`. Strong, emphasis,
+strike, underline, prose scripts and inline code are `strong`, `em`, `s`, `u`, `sup`, `sub` and
+`code`; a span in another language carries `lang` and `xml:lang`, as does the document's root. A
+link to an address keeps it; a link or reference to a place in the text is a link to that element's
+id (the place's name, or the name after `id-` where it does not start with a letter); a link to a
+place not written (a page, a frame) is its text alone. A formula is its MathML (the tagged PDF's),
+else its notation in `code`; an equation's number follows its formula in a
+`span class="litryn-equation-number"`, the tab that sets the two apart on the page not written. A
+footnote's mark is a link (`epub:type="noteref"`) to an `aside` (`epub:type="footnote"`) written
+after the top-level block holding the mark, which links back; an endnote's mark links to its item
+in the `\endnotes` list (`epub:type="endnote"`), which links back. Line separators are `br`.
+
+**Generated text** is written as the page output resolved it, so no sentence loses a word: a
+reference's label or page, a list item's or note's number, and `\page-number` and `\page-count` in
+a story's text read what the PDF reads there. A contents entry is its line without the page number
+after its tab, a link to the heading, figure or table it lists: the semantic index entry whose number
+and title the line was made from, in the index's order. A figure or table a contents may list
+carries an id (its name, else `_e` and a number), as every heading does (its name, else `_h` and
+its place among the headings).
+
+**Left out.** Repeated furniture (running heads, page numbers), pictures of the page tree and
+everything else that is the page's and not the text's. A figure's picture is its image file where
+its one paint record shows a PNG or JPEG (copied), or a TIFF (its PNG preview); any other picture (a
+drawing, a placed SVG or PDF page, several records) is written as its alternative text, counted in
+the output's report.
+
+**Pictures.** Each image file is written once, at `images/<sha256>.<png|jpg>`, referred to by that
+relative path. Its alternative text is `alt`; a figure with none and no caption has `alt=""`
+(decoration); a captioned one omits `alt`, its caption saying what it shows.
+
+**Styles.** One style sheet, `style.css`: a small base, then one class per named paragraph style
+(`class` is the style's name) and one rule per element kind, each from the resolved values of the
+first paragraph read with it: font family (with a generic family), size, weight, style, colour,
+decoration, space before and after, leading, indents, alignment and hyphenation.
+
+**Faces.** Each face the reading text is drawn in, of a family a style names, is embedded when its
+own bytes allow it: its name table names the SIL Open Font License (record 13 or 14) and its OS/2
+`fsType` permits embedding and subsetting; a face the user adds qualifies the same way, by its own
+bytes. It is cut to the characters it sets (HarfBuzz's subsetter, hinting dropped; a variable face
+pinned to the instance used), then renamed: the OFL calls a subset a Modified Version, which may not
+carry a Reserved Font Name (the bundled Plex, Libertinus, Source Sans 3 and STIX Two Math declare
+one), so every embedded face, reserved name or not, takes the family `Litryn Face N` (N per family a
+style names) in its name table (records 1–4, 6, 16–18, 21, 22, 25 replaced) and in `style.css`,
+which lists it first, before the family's own name and the generic family. The copyright, trademark,
+designer and licence records are kept. Each is written once at `fonts/<sha256>.<ttf|otf>` with one
+`@font-face` rule (weight, style). A face whose licence or permissions do not allow it (the bundled
+Latin Modern Math, under the GUST Font License), drawn only in furniture, or that the subsetter
+refuses, is not embedded: the reader's faces set that text. Faces count against the storage budget.
+
+**HTML.** `litryn compile --format html` writes a directory (`NAME-html` beside the input unless
+`-o` names one) holding `index.html` (polyglot XHTML5, UTF-8), `style.css`, `images/` and `fonts/`,
+each file staged beside its final name and renamed, the document last, so a failed export leaves the
+previous document readable.
+
+**EPUB.** `litryn compile --format epub` writes one EPUB 3 file: `mimetype` first and stored, then
+`META-INF/container.xml`, `OEBPS/content.opf` (title, author, description, language, a `urn:uuid`
+identifier made from the content document's SHA-256, `dcterms:modified` from `SOURCE_DATE_EPOCH`
+or the present), `OEBPS/nav.xhtml` (the headings' outline, or the title alone) and the HTML's files
+under `OEBPS/`, one content document in the spine. The archive is stored, never compressed, with
+fixed dates, so its bytes are exactly the content's; ZIP64 records appear only when a size needs
+them.
+
+**Editor.** File → Export… **Download EPUB** writes the EPUB, dated by the editor's clock, and
+**Download HTML (.zip)** the HTML's files as one stored ZIP archive, `index.html` first, both from
+the current complete publication as a PDF proof is (its pages completed first, the same trust and
+revision checks), titled by the document's name where it has no title of its own. The dialog says
+how many figures are written as their alternative text.
+
+**Failure.** Output is made whole in memory within the export's storage budget
+(`LITRYN_ERROR_LIMIT` past it) before anything is written; a failure leaves no partial output. A
+scene the PDF preflight refuses is refused alike.
+
 ## Evaluated preview
 
 `evaluated_view.h` projects a completed native realization, independent of any renderer, holding the

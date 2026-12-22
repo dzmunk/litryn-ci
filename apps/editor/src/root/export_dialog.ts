@@ -1,10 +1,11 @@
 import { EditorView } from '@codemirror/view';
-import { trapFocus } from '../ui/kit/dialog';
+import { focusReturn, trapFocus } from '../ui/kit/dialog';
 import { embeddingOffers } from '../ui/dialogs/embedding_licence';
 import { loadProblemTexts, problemName } from '../core/problem_names';
 import { problemItems } from '../ui/dialogs/export_problems';
 import { presentPreflight } from '../ui/dialogs/export_preflight';
 import { storyName, type ProofRequest, type PublishingState, type Snapshot } from '../protocol';
+import { outputFile, outputSigned, reflowableResult, titleOf, type Output } from './export_files';
 import { refusal, say, shown } from '../messages/say';
 import { writeDisabled } from '../ui/kit/steady';
 import { adoptSheet } from '../ui/kit/adopt_sheet';
@@ -45,13 +46,13 @@ type Publication = {
     story(id: string): void;
     decorations(id: string): void;
 };
-type Output = Exclude<ProofRequest, { kind: 'preflight' }>;
 
 /** Owns the export controls and the result of the most recent request. */
 export class ExportDialog {
     private proofKey = '';
     private proofAttempt = 0;
     private proofBusy = false;
+    private asker: (() => void) | null = null;
     private asked: { request: Output; source: string } | null = null;
 
     constructor(
@@ -85,6 +86,16 @@ export class ExportDialog {
         this.field('publishing-proof-pdfx').addEventListener('click', () =>
             this.exportOrAsk({ kind: 'pdfx', time: Math.floor(Date.now() / 1000) }),
         );
+        // Reflowable output (OUTPUT "HTML and EPUB"), titled by the document's name where it
+        // has no title of its own, dated now.
+        for (const kind of ['epub', 'html'] as const)
+            this.field(`publishing-reflowable-${kind}`).addEventListener('click', () =>
+                this.exportOrAsk({
+                    kind,
+                    time: Math.floor(Date.now() / 1000),
+                    title: titleOf(this.ports.current?.name ?? ''),
+                }),
+            );
         this.field('publishing-proof-svg').addEventListener('click', () => {
             this.exportOrAsk({
                 kind: 'svg',
@@ -215,6 +226,8 @@ export class ExportDialog {
         const { idle, busy, pendingInput, publicationKey } = session;
         const captured = this.session.sourceKey();
         if (this.proofBusy) return;
+        // The control that asked, which the busy state disables: focus returns to it after.
+        this.asker = focusReturn(this.dialog);
         const mine = ++this.proofAttempt;
         this.text('publishing-proof-error', '');
         try {
@@ -289,6 +302,8 @@ export class ExportDialog {
         } finally {
             this.proofBusy = false;
             this.sync();
+            this.asker?.();
+            this.asker = null;
         }
     }
 
@@ -352,25 +367,15 @@ export class ExportDialog {
         const { ports } = this;
         const list = this.field('publishing-preflight-stories');
         const bytes = ports.bytes(result.proof!);
-        const prefix = new TextDecoder().decode(bytes.subarray(0, 8));
-        if (
-            prefix !==
-            (request.kind === 'pdf'
-                ? '%PDF-1.7'
-                : request.kind === 'pdfx'
-                  ? '%PDF-1.6'
-                  : '<svg xml')
-        )
+        if (!outputSigned(request, bytes))
             throw Error('Unexpected native proof format; no output downloaded.');
-        const stem = name.replace(/\.litryn$/, '');
-        const file =
-            request.kind === 'svg'
-                ? `${stem}-${request.page + 1}.svg`
-                : request.kind === 'pdfx'
-                  ? `${stem}-x4.pdf`
-                  : `${stem}.pdf`;
+        const file = outputFile(request, name);
         ports.download(bytes, file);
         list.replaceChildren();
+        if (request.kind === 'epub' || request.kind === 'html') {
+            if (valid()) this.text('publishing-proof-result', reflowableResult(result, file));
+            return;
+        }
         // What PDF/X-4 wrote with a warning, which never refuses: each with its place.
         const warned = (request.kind === 'pdfx' && result.pdfxWarnings) || [];
         if (warned.length) await loadProblemTexts().catch(() => undefined);

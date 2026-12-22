@@ -6635,6 +6635,93 @@ static bool resumed_search(void)
     return true;
 }
 
+/* A paragraph cut short, as Enter in it leaves it, after its last search resumed at a checkpoint
+ * just before the cut: the lines to its new end can leave the checkpoint from another state than
+ * the kept selection's, whose line and those before it a graft searches again (PARAGRAPH_
+ * OPTIMIZATION "Resumed search"). Cut after each word over some two checkpoints, it sets the lines
+ * a search without the store sets, none lost where the graft joins; with reuse_verify every state
+ * is equal too. */
+static bool grafted_search(void)
+{
+    static const char *const words[] = {"harbour",        "nets",  "at", "quiet",
+                                        "responsibility", "gulls", "a",  "interpretation",
+                                        "boats",          "early"};
+
+    enum
+    {
+        WORDS = 170,
+        FIRST_CUT = 112
+    };
+
+    char text[2048];
+    size_t ends[WORDS];
+    size_t n = 0;
+    for (size_t i = 0; i < WORDS; ++i)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%s", i ? " " : "",
+                              words[(i * 7 + i / 3) % 10]);
+        ends[i] = n;
+    }
+    CHECK(n < sizeof(text));
+    const unsigned char identity[] = {7};
+    size_t grafts = 0;
+    for (size_t cut = FIRST_CUT; cut < WORDS - 10; ++cut)
+    {
+        litryn_paragraph_reuse *reuse[2];
+        CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[0]) == LITRYN_OK);
+        CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[1]) == LITRYN_OK);
+        for (unsigned whole = 2; whole-- > 0;)
+        {
+            char now[sizeof(text)];
+            memcpy(now, text, sizeof(text));
+            now[whole ? n : ends[cut]] = '\0';
+            setup s = {0};
+            backend b = {0};
+            language l = {0};
+            spacing p = {.stretch = 5, .shrink = 10};
+            CHECK(prepare(&s, now, 0, &b, LITRYN_TYPESETTING_AUTO));
+            litryn_hyphenation_result *h;
+            CHECK(hyphenate(&s, &l, &h));
+            litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 200);
+            const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                            .spacing_intrinsic_user = &p,
+                                                            .discretionary_intrinsic =
+                                                                certify_bounded,
+                                                            .discretionary_intrinsic_user = &b};
+            litryn_paragraph_optimizer_report cold;
+            litryn_paragraph_optimizer_view expected;
+            CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                               &cold) == LITRYN_OK &&
+                  cold.result &&
+                  litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK);
+            q.reuse_identity = identity;
+            q.reuse_identity_length = sizeof(identity);
+            for (unsigned verify = 0; verify < 2; ++verify)
+            {
+                q.reuse = reuse[verify];
+                q.reuse_verify = verify != 0;
+                litryn_paragraph_optimizer_report r;
+                litryn_paragraph_optimizer_view v;
+                CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q,
+                                                                   &o, &r) == LITRYN_OK &&
+                      r.result && litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+                CHECK(v.line_count == expected.line_count &&
+                      value_fingerprint(&v) == value_fingerprint(&expected));
+                grafts += r.interactive.resume_grafts;
+                litryn_paragraph_optimizer_destroy(r.result);
+            }
+            litryn_paragraph_optimizer_destroy(cold.result);
+            litryn_hyphenation_destroy(h);
+            cleanup(&s);
+        }
+        litryn_paragraph_reuse_destroy(reuse[0]);
+        litryn_paragraph_reuse_destroy(reuse[1]);
+    }
+    CHECK(grafts != 0);
+    printf("PASS a paragraph cut after each of its words: %zu grafts set every line\n", grafts);
+    return true;
+}
+
 /* A word wider than the measure early in a long paragraph with no hyphenation: the first tolerance
  * pass reaches no line past it, every line from a start before it to a later base end overflows,
  * and the pass parks those starts and ends failed there, searching none of the paragraph after it,
@@ -7371,8 +7458,8 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && dead_starts_end_a_failed_pass() && kept_line_origins() &&
-           origin_churn() && resumed_long_word() && resumed_large_offset() &&
+    return resumed_search() && grafted_search() && dead_starts_end_a_failed_pass() &&
+           kept_line_origins() && origin_churn() && resumed_long_word() && resumed_large_offset() &&
            measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
            first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&

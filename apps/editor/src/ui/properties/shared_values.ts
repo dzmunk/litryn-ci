@@ -5,6 +5,7 @@ import './shared_values.css';
 import { paintOf } from '../../edits/paint_values';
 import { say } from '../../messages/say';
 import { make, setHidden } from '../kit/dom';
+import { readablePaint } from '../kit/readable_paint';
 
 type Value = PublishingState['values'][number];
 type Apply = (change: PublishingChange) => void;
@@ -13,7 +14,7 @@ function summary(v: Value) {
     const label = make(
         'label',
         undefined,
-        `${v.id} = ${v.spelled} · ${v.readers} ${v.readers === 1 ? 'reader' : 'readers'}`,
+        `${v.id} = ${readablePaint(v.spelled)} · ${v.readers} ${v.readers === 1 ? 'reader' : 'readers'}`,
     );
     const paint = paintOf(v.spelled);
     if (paint) {

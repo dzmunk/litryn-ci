@@ -1,7 +1,6 @@
 /* A built scene painted as SVG or PDF pages: repeated rows and its images' pixels. */
-#include "math_mathml.h"
 #include "native_scene_internal.h"
-#include "native_semantics.h"
+#include "native_scene_structure.h"
 #include <string.h>
 
 /* Rows a table repeats after a break (LANGUAGE §8, litryn_native_table_repeat), placed among
@@ -405,101 +404,21 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
         return LITRYN_ERROR_LIMIT;
     }
     const size_t order_bytes = count * sizeof(litryn_text_svg_line);
-    /* A PDF also says how the lines read and where its links go: reading order, the global line
-     * of each child's local line, then the link and destination records. */
-    const size_t logical_count = pdf ? count : 0;
-    const child *held = s->children.data;
-    size_t link_count = 0;
-    size_t formula_count = 0;
-    size_t span_count = 0;
-    size_t label_count = 0;
-    size_t tag_count = 0;
-    for (size_t i = 0; pdf && i < s->children.length; ++i)
-    {
-        link_count += semantic[i].links.length;
-        formula_count += semantic[i].formulas.length;
-        span_count += s->furniture[i] ? 0 : semantic[i].spans.length;
-        label_count += held[i].owner->labels.length;
-        tag_count += s->furniture[i] ? 0 : semantic[i].tags.length;
-    }
-    const size_t pictures = pdf ? s->page_pictures.length : 0;
-    if (pictures > SIZE_MAX - tag_count)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    tag_count += pictures;
-    if (pdf && s->places.length > SIZE_MAX - label_count)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    label_count += pdf ? s->places.length : 0;
-    const size_t scratch_limit = limits.storage_bytes - order_bytes;
-    if (logical_count > scratch_limit / (2 * sizeof(size_t)) ||
-        link_count >
-            (scratch_limit - logical_count * 2 * sizeof(size_t)) / sizeof(litryn_text_svg_link) ||
-        label_count > (scratch_limit - logical_count * 2 * sizeof(size_t) -
-                       link_count * sizeof(litryn_text_svg_link)) /
-                          sizeof(litryn_text_svg_destination) ||
-        tag_count > (scratch_limit - logical_count * 2 * sizeof(size_t) -
-                     link_count * sizeof(litryn_text_svg_link) -
-                     label_count * sizeof(litryn_text_svg_destination)) /
-                        (sizeof(litryn_text_svg_tag) + sizeof(size_t)) ||
-        logical_count > (scratch_limit - logical_count * 2 * sizeof(size_t) -
-                         link_count * sizeof(litryn_text_svg_link) -
-                         label_count * sizeof(litryn_text_svg_destination) -
-                         tag_count * sizeof(litryn_text_svg_tag)) /
-                            sizeof(size_t))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t logical_bytes = logical_count * 2 * sizeof(size_t);
-    /* Tables the loops below fill hold at least one entry, so they exist whenever the loops run. */
-    const size_t link_bytes = (link_count ? link_count : 1) * sizeof(litryn_text_svg_link);
-    const size_t destination_bytes =
-        (label_count ? label_count : 1) * sizeof(litryn_text_svg_destination);
-    const size_t tag_bytes = tag_count * sizeof(litryn_text_svg_tag);
-    const size_t line_tag_bytes = logical_count * sizeof(size_t);
-    if (formula_count > (scratch_limit - logical_bytes - link_bytes - destination_bytes -
-                         tag_bytes - line_tag_bytes) /
-                            sizeof(litryn_text_svg_formula))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t formula_bytes = formula_count * sizeof(litryn_text_svg_formula);
-    if (span_count > (scratch_limit - logical_bytes - link_bytes - destination_bytes - tag_bytes -
-                      line_tag_bytes - formula_bytes) /
-                         sizeof(litryn_text_svg_span))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t span_bytes = span_count * sizeof(litryn_text_svg_span);
-    /* Each child's display, first global line and first tag: sized to the children (DEVELOPMENT "No
+    /* Each child's display and first global line: sized to the children (DEVELOPMENT "No
      * artificial limits"). */
     const size_t story_count = s->children.length;
-    if (story_count > (scratch_limit - logical_bytes - link_bytes - destination_bytes - tag_bytes -
-                       line_tag_bytes - formula_bytes - span_bytes) /
-                          (sizeof(const litryn_text_display *) + 2 * sizeof(size_t)))
+    if (story_count > (limits.storage_bytes - order_bytes) /
+                          (sizeof(const litryn_text_display *) + sizeof(size_t)))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    const size_t story_bytes = (story_count ? story_count : 1) *
-                               (sizeof(const litryn_text_display *) + 2 * sizeof(size_t));
-    const size_t bytes = order_bytes + logical_bytes + link_bytes + destination_bytes + tag_bytes +
-                         line_tag_bytes + formula_bytes + span_bytes + story_bytes;
-    /* The tables sized up to one entry above hold that entry within the bound too, and leave the
-     * writer some of it. */
-    if (bytes >= limits.storage_bytes)
+    const size_t story_bytes =
+        (story_count ? story_count : 1) * (sizeof(const litryn_text_display *) + sizeof(size_t));
+    if (order_bytes + story_bytes >= limits.storage_bytes)
     {
         return LITRYN_ERROR_LIMIT;
     }
     litryn_text_svg_line *order = NULL;
-    size_t *logical = NULL;
-    litryn_text_svg_link *links = NULL;
-    litryn_text_svg_destination *destinations = NULL;
-    litryn_text_svg_tag *tags = NULL;
-    size_t *line_tags = NULL;
-    litryn_text_svg_formula *formulas = NULL;
-    litryn_text_svg_span *spans = NULL;
     void *per_story = NULL;
     litryn_result status = LITRYN_OK;
     if (count)
@@ -507,40 +426,7 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
         status = litryn_allocate(allocator, order_bytes, _Alignof(litryn_text_svg_line),
                                  (void **)&order);
     }
-    if (status == LITRYN_OK && logical_bytes)
-    {
-        status = litryn_allocate(allocator, logical_bytes, _Alignof(size_t), (void **)&logical);
-    }
-    if (status == LITRYN_OK && link_bytes)
-    {
-        status =
-            litryn_allocate(allocator, link_bytes, _Alignof(litryn_text_svg_link), (void **)&links);
-    }
-    if (status == LITRYN_OK && destination_bytes)
-    {
-        status = litryn_allocate(allocator, destination_bytes,
-                                 _Alignof(litryn_text_svg_destination), (void **)&destinations);
-    }
-    if (status == LITRYN_OK && tag_count)
-    {
-        status =
-            litryn_allocate(allocator, tag_bytes, _Alignof(litryn_text_svg_tag), (void **)&tags);
-    }
-    if (status == LITRYN_OK && line_tag_bytes)
-    {
-        status = litryn_allocate(allocator, line_tag_bytes, _Alignof(size_t), (void **)&line_tags);
-    }
-    if (status == LITRYN_OK && formula_bytes)
-    {
-        status = litryn_allocate(allocator, formula_bytes, _Alignof(litryn_text_svg_formula),
-                                 (void **)&formulas);
-    }
-    if (status == LITRYN_OK && span_bytes)
-    {
-        status =
-            litryn_allocate(allocator, span_bytes, _Alignof(litryn_text_svg_span), (void **)&spans);
-    }
-    if (status == LITRYN_OK && story_bytes)
+    if (status == LITRYN_OK)
     {
         status = litryn_allocate(allocator, story_bytes, _Alignof(size_t), &per_story);
         if (status == LITRYN_OK)
@@ -548,29 +434,15 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
             memset(per_story, 0, story_bytes);
         }
     }
-    /* Each Formula's MathML, its associated file (built below, for a PDF only). */
-    litryn_vector mathml = {0};
-    const litryn_result mathml_made = litryn_vector_init(&mathml, allocator, 1, 1);
-    status = status == LITRYN_OK ? mathml_made : status;
+    /* A PDF also says how the lines read and where its links go: the scene's structure. */
+    litryn_native_scene_structure tree = {0};
 #define SCENE_RELEASE() \
     do \
     { \
-        litryn_vector_destroy(&mathml); \
+        litryn_native_scene_structure_release(&tree); \
         litryn_deallocate(allocator, per_story, story_bytes, _Alignof(size_t)); \
-        litryn_deallocate(allocator, spans, span_bytes, _Alignof(litryn_text_svg_span)); \
-        litryn_deallocate(allocator, formulas, formula_bytes, _Alignof(litryn_text_svg_formula)); \
-        litryn_deallocate(allocator, line_tags, line_tag_bytes, _Alignof(size_t)); \
-        litryn_deallocate(allocator, tags, tag_bytes, _Alignof(litryn_text_svg_tag)); \
-        litryn_deallocate(allocator, destinations, destination_bytes, \
-                          _Alignof(litryn_text_svg_destination)); \
-        litryn_deallocate(allocator, links, link_bytes, _Alignof(litryn_text_svg_link)); \
-        litryn_deallocate(allocator, logical, logical_bytes, _Alignof(size_t)); \
         litryn_deallocate(allocator, order, order_bytes, _Alignof(litryn_text_svg_line)); \
     } while (0)
-    if (status == LITRYN_OK && (!per_story || !links || !destinations || (tag_count && !tags)))
-    {
-        status = LITRYN_ERROR_OUT_OF_MEMORY; /* Each holds at least one entry when allocated. */
-    }
     if (status != LITRYN_OK)
     {
         SCENE_RELEASE();
@@ -586,9 +458,7 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
         memcpy(order[i].box, lines[i].box, sizeof(order[i].box));
     }
     size_t *first = per_story;
-    size_t *tag_base = first + story_count;
-    const litryn_text_display **parts =
-        (const litryn_text_display **)(void *)(tag_base + story_count);
+    const litryn_text_display **parts = (const litryn_text_display **)(void *)(first + story_count);
     const child *children = s->children.data;
     size_t local_lines = 0;
     for (size_t i = 0; i < s->children.length; ++i)
@@ -597,271 +467,18 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
         first[i] = local_lines;
         local_lines += children[i].display.line_count;
     }
-    if (logical)
+    if (pdf)
     {
-        /* Which global line each child's local line became, then the children's source lines in
-         * reading order. Generated continuation changes neither: it is the same story. */
-        size_t *global = logical + count;
-        for (size_t i = 0; i < count; ++i)
+        status = litryn_native_scene_structure_make(
+            s, allocator, limits.storage_bytes - order_bytes - story_bytes, first, semantic, &tree);
+        if (status != LITRYN_OK)
         {
-            global[first[lines[i].owner.story] + lines[i].owner.local] = i;
-        }
-        size_t at = 0;
-        for (size_t r = 0; r < s->children.length; ++r)
-        {
-            const size_t story = s->reading[r];
-            const litryn_text_display_view *display = &children[story].display;
-            for (size_t k = 0; k < display->line_count; ++k)
-            {
-                logical[at++] = global[first[story] + litryn_text_display_source_line(display, k)];
-            }
+            SCENE_RELEASE();
+            return status;
         }
     }
-    /* Labels are document-wide, and furniture repeats them: the first placed in reading order is
-     * where they lead. A link whose target has no place, an overset one, stays plain text. */
-    size_t destination_count = 0;
-    for (size_t r = 0; logical && r < s->children.length; ++r)
-    {
-        const size_t story = s->reading[r];
-        const litryn_native_label *labels = children[story].owner->labels.data;
-        for (size_t k = 0; k < children[story].owner->labels.length; ++k)
-        {
-            /* Output has no place on a non-printing layer to lead to. */
-            const size_t at_line = logical[count + first[story] + labels[k].line];
-            bool known = lines[at_line].non_printing;
-            for (size_t i = 0; i < destination_count && !known; ++i)
-            {
-                known = !strcmp(destinations[i].name, labels[k].label);
-            }
-            if (!known)
-            {
-                destinations[destination_count++] =
-                    (litryn_text_svg_destination){.name = labels[k].label, .line = at_line};
-            }
-        }
-    }
-    /* Then each page, frame, story and paginate a link names: a story's first line, if it has a
-     * printing one; a frame's page and point; a page whole. */
-    const scene_place *places = s->places.data;
-    for (size_t k = 0; logical && k < s->places.length; ++k)
-    {
-        litryn_text_svg_destination d = {.name = places[k].label,
-                                         .line = SIZE_MAX,
-                                         .page = places[k].row,
-                                         .left = places[k].at[0],
-                                         .top = places[k].at[1],
-                                         .fit = places[k].kind == LITRYN_PUBLISHING_ELEMENT_PAGE};
-        if (places[k].kind == LITRYN_PUBLISHING_ELEMENT_STORY)
-        {
-            const size_t story = places[k].row;
-            if (story >= s->children.length || !children[story].display.line_count)
-            {
-                continue;
-            }
-            d.line = logical[count + first[story]];
-            if (lines[d.line].non_printing)
-            {
-                continue;
-            }
-        }
-        else if (places[k].row >= s->page_labels.length)
-        {
-            continue;
-        }
-        bool known = false;
-        for (size_t i = 0; i < destination_count && !known; ++i)
-        {
-            known = !strcmp(destinations[i].name, d.name);
-        }
-        if (!known)
-        {
-            destinations[destination_count++] = d;
-        }
-    }
-    /* Each story's elements in reading order, furniture having none. */
-    size_t tags_used = 0;
-    const unsigned char *language = NULL;
-    size_t language_length = 0;
-    for (size_t r = 0; logical && r < s->children.length; ++r)
-    {
-        const size_t story = s->reading[r];
-        if (s->furniture[story])
-        {
-            continue;
-        }
-        const litryn_native_semantic_lists *lists = &semantic[story];
-        const unsigned char *text = lists->bytes.data;
-        if (!language && lists->language_length)
-        {
-            language = text + lists->language;
-            language_length = lists->language_length;
-        }
-        tag_base[story] = tags_used;
-        const litryn_native_tag *from = lists->tags.data;
-        for (size_t k = 0; k < lists->tags.length; ++k)
-        {
-            /* A Span's language is its paragraph's other one, whatever the document's. */
-            const bool own_language = from[k].language_length &&
-                                      (from[k].role == LITRYN_TEXT_SVG_ROLE_SPAN ||
-                                       from[k].language_length != language_length ||
-                                       memcmp(text + from[k].language, language, language_length));
-            litryn_text_svg_tag tag = {
-                .role = (litryn_text_svg_role)from[k].role,
-                .level = from[k].level,
-                .parent = from[k].parent == SIZE_MAX ? SIZE_MAX : from[k].parent + tag_base[story],
-                .key = from[k].key,
-                .alt = from[k].has_alt ? text + from[k].alt : NULL,
-                .alt_length = from[k].alt_length,
-                .language = own_language ? text + from[k].language : NULL,
-                .language_length = own_language ? from[k].language_length : 0,
-                .boxed = from[k].boxed,
-                .line = from[k].boxed ? logical[count + first[story] + from[k].line] : 0,
-                .row_span = from[k].row_span,
-                .column_span = from[k].column_span,
-                .continues = from[k].continues,
-                .title = from[k].title_length ? text + from[k].title : NULL,
-                .title_length = from[k].title_length};
-            memcpy(tag.box, from[k].box, sizeof(tag.box));
-            tags[tags_used++] = tag;
-        }
-    }
-    for (size_t i = 0; logical && i < count; ++i)
-    {
-        const size_t story = lines[i].owner.story;
-        const litryn_vector *local = &semantic[story].line_tags;
-        const size_t tag = s->furniture[story] || lines[i].owner.local >= local->length
-                               ? SIZE_MAX
-                               : ((const size_t *)local->data)[lines[i].owner.local];
-        line_tags[i] = tag == SIZE_MAX ? SIZE_MAX : tag + tag_base[story];
-    }
-    size_t kept_links = 0;
-    for (size_t i = 0; logical && i < s->children.length; ++i)
-    {
-        const litryn_native_link *from = semantic[i].links.data;
-        for (size_t k = 0; k < semantic[i].links.length; ++k)
-        {
-            const char *destination = NULL;
-            for (size_t d = 0; d < destination_count && from[k].label[0] && !destination; ++d)
-            {
-                destination =
-                    !strcmp(destinations[d].name, from[k].label) ? destinations[d].name : NULL;
-            }
-            if (destination || from[k].uri_length)
-            {
-                links[kept_links++] = (litryn_text_svg_link){
-                    i,
-                    from[k].logical_start,
-                    from[k].logical_length,
-                    s->furniture[i] || from[k].tag == SIZE_MAX ? SIZE_MAX
-                                                               : from[k].tag + tag_base[i],
-                    (const unsigned char *)semantic[i].bytes.data + from[k].uri,
-                    from[k].uri_length,
-                    destination};
-            }
-        }
-    }
-    /* Furniture's maths reads as its notation too, in no element. */
-    size_t kept_formulas = 0;
-    for (size_t i = 0; logical && i < s->children.length; ++i)
-    {
-        const litryn_native_formula *from = semantic[i].formulas.data;
-        for (size_t k = 0; k < semantic[i].formulas.length; ++k)
-        {
-            formulas[kept_formulas++] = (litryn_text_svg_formula){
-                i,
-                from[k].logical_start,
-                from[k].logical_length,
-                s->furniture[i] ? SIZE_MAX : from[k].tag + tag_base[i],
-                (const unsigned char *)semantic[i].bytes.data + from[k].text,
-                from[k].text_length};
-        }
-    }
-    /* Each Formula's MathML (LANGUAGE §12), from its TeX: parsed again here, where only a PDF
-     * is written, never while a page is set. Furniture's maths is in no element. */
-    for (size_t i = 0; logical && i < s->children.length && status == LITRYN_OK; ++i)
-    {
-        const litryn_native_formula *from = semantic[i].formulas.data;
-        for (size_t k = 0; !s->furniture[i] && k < semantic[i].formulas.length; ++k)
-        {
-            const unsigned char *notation =
-                (const unsigned char *)semantic[i].bytes.data + from[k].text;
-            litryn_math_tree tree = {0};
-            litryn_math_parse_report report;
-            status = litryn_math_parse(allocator, notation, from[k].text_length, from[k].display,
-                                       &tree, &report);
-            const size_t at = mathml.length;
-            if (status == LITRYN_OK && report.problem == LITRYN_MATH_PARSED)
-            {
-                status = litryn_math_mathml(&tree, notation, from[k].text_length, from[k].display,
-                                            &mathml);
-            }
-            litryn_math_tree_destroy(&tree);
-            if (status != LITRYN_OK)
-            {
-                break;
-            }
-            tags[from[k].tag + tag_base[i]].mathml_length = mathml.length - at;
-        }
-    }
-    if (status == LITRYN_OK && mathml.capacity >= limits.storage_bytes - bytes)
-    {
-        status = LITRYN_ERROR_LIMIT;
-    }
-    if (status != LITRYN_OK)
-    {
-        SCENE_RELEASE();
-        return status;
-    }
-    size_t mathml_at = 0;
-    for (size_t i = 0; logical && i < s->children.length; ++i)
-    {
-        const litryn_native_formula *from = semantic[i].formulas.data;
-        for (size_t k = 0; !s->furniture[i] && k < semantic[i].formulas.length; ++k)
-        {
-            litryn_text_svg_tag *tag = &tags[from[k].tag + tag_base[i]];
-            tag->mathml =
-                tag->mathml_length ? (const unsigned char *)mathml.data + mathml_at : NULL;
-            mathml_at += tag->mathml_length;
-        }
-    }
-    size_t kept_spans = 0;
-    for (size_t i = 0; logical && i < s->children.length; ++i)
-    {
-        const litryn_native_span *from = semantic[i].spans.data;
-        for (size_t k = 0; !s->furniture[i] && k < semantic[i].spans.length; ++k)
-        {
-            spans[kept_spans++] = (litryn_text_svg_span){
-                i, from[k].logical_start, from[k].logical_length, from[k].tag + tag_base[i]};
-        }
-    }
-    if (pictures)
-    {
-        memcpy(tags + tags_used, s->page_pictures.data, pictures * sizeof(*tags));
-        tags_used += pictures;
-    }
-    litryn_text_svg_structure structure = {.logical = logical,
-                                           .page_pictures = pictures,
-                                           .links = links,
-                                           .link_count = kept_links,
-                                           .formulas = formulas,
-                                           .formula_count = kept_formulas,
-                                           .spans = spans,
-                                           .span_count = kept_spans,
-                                           .destinations = destinations,
-                                           .destination_count = destination_count,
-                                           .tags = tags,
-                                           .tag_count = tags_used,
-                                           .line_tags = line_tags,
-                                           .language = language,
-                                           .language_length = language_length};
-    for (size_t i = 0; i < 4; ++i)
-    {
-        structure.identity[i] =
-            (const unsigned char *)s->document_identity.data + s->identity_at[i];
-        structure.identity_length[i] = s->identity_length[i];
-    }
-    structure.page_labels = s->page_labels.data;
-    structure.page_label_count = s->page_labels.length;
+    const size_t bytes = order_bytes + story_bytes + tree.bytes;
+    litryn_text_svg_structure structure = tree.structure;
     /* PDF/X-4 (a tool setting): when made, and the identity a blank publication has no
      * structure for. */
     litryn_text_svg_pdfx pdfx = {.time = pdfx_time ? *pdfx_time : 0};
@@ -876,7 +493,7 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
                                            s->cmyk_profile.length ? s->cmyk_profile.data : NULL,
                                        .cmyk_profile_length = s->cmyk_profile.length,
                                        .pdfx = pdf && pdfx_time ? &pdfx : NULL};
-    limits.storage_bytes -= bytes + mathml.capacity;
+    limits.storage_bytes -= bytes + tree.mathml.capacity;
     limits.publication = s->identity.frame;
     litryn_text_svg_work observed;
     litryn_inspection_view placed;
@@ -901,8 +518,9 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
     {
         status = count + repeat_count >= s->limits.records ? LITRYN_ERROR_LIMIT : LITRYN_OK;
         status = status == LITRYN_OK
-                     ? repeat_build(s, allocator, order, first, logical, line_tags, tags, tags_used,
-                                    destinations, destination_count, repeat_count, &repeats)
+                     ? repeat_build(s, allocator, order, first, tree.logical, tree.line_tags,
+                                    tree.tags, structure.tag_count, tree.destinations,
+                                    structure.destination_count, repeat_count, &repeats)
                      : status;
         if (status != LITRYN_OK)
         {
@@ -968,7 +586,7 @@ static litryn_result scene_paint_lists(const litryn_native_scene *s, litryn_allo
                   s->graphics.length, s->limits.records - painted_count, limits, out, &observed);
     pixels_release(allocator, &pixels);
     repeat_release(&repeats);
-    const size_t held_mathml = mathml.capacity;
+    const size_t held_mathml = tree.mathml.capacity;
     SCENE_RELEASE();
 #undef SCENE_RELEASE
     if (status == LITRYN_OK)

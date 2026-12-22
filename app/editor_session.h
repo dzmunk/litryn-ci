@@ -351,6 +351,15 @@ litryn_result litryn_editor_session_proof(litryn_editor_session *, litryn_u64 re
 litryn_result litryn_editor_session_proof_pdfx(litryn_editor_session *, litryn_u64 revision,
                                                litryn_u64 publication, int64_t time, size_t cap,
                                                bool problems, litryn_vector *out);
+/* Reflowable export (OUTPUT "HTML and EPUB", litryn_live_reflowable): an EPUB 3 made at `time`
+ * where epub, else the HTML as one stored ZIP archive, `title` naming a document with no title of
+ * its own. *out is "LTXA1" in 8 zero-padded bytes, then how many pictures it holds as their
+ * alternative text only, in a word, then the archive. A refusal is as litryn_editor_session_proof's
+ * with no reasons. */
+litryn_result litryn_editor_session_proof_reflowable(litryn_editor_session *, litryn_u64 revision,
+                                                     litryn_u64 publication, bool epub,
+                                                     int64_t time, const char *title, size_t cap,
+                                                     bool problems, litryn_vector *out);
 
 /* Measure Fit or Extend for the thread containing `frame` against the exact current
  * source, without committing or adopting anything. Authorization is required when

@@ -564,6 +564,15 @@ typedef struct litryn_live_output
 litryn_result litryn_live_proof_output(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
                                        litryn_u64 publication, bool pdf, size_t page, size_t cap,
                                        litryn_live_output *form, bool problems, litryn_vector *);
+/* Reflowable output (OUTPUT "HTML and EPUB") of the same publication a proof takes, refused where
+ * it is: an EPUB 3 made at `time` (seconds since 1970 UTC) where epub, else the HTML's files as
+ * one stored ZIP archive; `title` names a document with no title of its own. Within `cap` bytes.
+ * *pictures_as_text is how many pictures it holds as their alternative text only. Failure
+ * preserves *out; the detached vector dies before the session. */
+litryn_result litryn_live_reflowable(litryn_live_session *, litryn_u64 epoch, litryn_u64 revision,
+                                     litryn_u64 publication, bool epub, int64_t time,
+                                     const char *title, size_t cap, bool problems,
+                                     size_t *pictures_as_text, litryn_vector *out);
 /* Exact candidate and CURRENT source association required. Atomic owner swap. */
 litryn_result litryn_live_adopt(litryn_live_session *session, litryn_u64 epoch, litryn_u64 revision,
                                 litryn_u64 generation, litryn_u64 publication);

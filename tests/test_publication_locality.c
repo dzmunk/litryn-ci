@@ -4301,73 +4301,7 @@ static void numbered_close(session t[2])
     session_close(&t[1]);
 }
 
-/* The word and sentence edges of an edit's capture read the targets of the paragraphs its new cells
- * stand in, not every target of the text: a letter, a break and a join in one of 121 paragraphs
- * read those of the few paragraphs on the edited page alone (each paragraph's targets and the one
- * starting where it ends), under verify too, whose capture from nothing reads every target and
- * must equal it; each publication equals a cold one. The worker's capture, whose indexes keep
- * the pages an edit passes. */
-static bool edges_read_the_edited_paragraphs(void)
-{
-    static char text[1 << 16];
-    size_t n = (size_t)snprintf(text, sizeof(text),
-                                "\\document(width: 3in, height: 2in, margin: 0.25in)\n"
-                                "\\paginate(p){\n");
-    for (unsigned i = 0; i < 120 && n < sizeof(text); ++i)
-    {
-        n += (size_t)snprintf(text + n, sizeof(text) - n,
-                              "Paragraph %u has a sentence. And then another, a little longer.\n\n",
-                              i);
-    }
-    n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
-    CHECK(n < sizeof(text));
-    session t[2];
-    for (size_t i = 0; i < 2; ++i)
-    {
-        t[i] = (session){0};
-        t[i].native = session_native;
-        t[i].native.reuse_plans = true;
-        t[i].native.update_sections = true;
-        t[i].native.retention_allocator = litryn_allocator_system();
-        t[i].native.publication_reuse =
-            i ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
-        t[i].native.glyph_runs = true;
-        t[i].native.queries_elsewhere = true;
-        t[i].policy = session_policy();
-        t[i].policy.native = &t[i].native;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
-                                                      &t[i].policy, text, n, NULL, 0, NULL,
-                                                      &t[i].s) == LITRYN_OK);
-        CHECK(session_trust(t[i].s, ++t[i].sequence));
-        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
-              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
-        CHECK(t[i].report.edge_targets >= 2 * 120); /* From nothing: every target, twice. */
-    }
-    bool held = false;
-
-    static const struct
-    {
-        const char *before, *text;
-        size_t removed;
-    } edits[] = {{"Paragraph 60 has a sen", "x", 0},
-                 {"Paragraph 61 has a sentence.", "\n\n", 0},
-                 {"Paragraph 61 has a sentence.", "", 2}};
-
-    for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
-    {
-        CHECK(numbered_edit(t, edits[e].before, edits[e].removed, edits[e].text, &held));
-        for (size_t i = 0; i < 2; ++i)
-        {
-            if (!t[i].report.edge_targets || t[i].report.edge_targets > 16)
-                fprintf(stderr, "edit %zu, session %zu: %zu targets read\n", e, i,
-                        t[i].report.edge_targets);
-            CHECK(t[i].report.edge_targets && t[i].report.edge_targets <= 16);
-        }
-    }
-    numbered_close(t);
-    puts("PASS an edit's word and sentence edges read the targets of its paragraphs alone");
-    return true;
-}
+#include "word_edge_checks.h"
 
 /* The first pass of a document that shows page values is not composed again for an edit inside
  * paragraphs whose lines all stand (PUBLISHING "The first pass's pages"): its result is the cold
@@ -9980,6 +9914,7 @@ int main(int argc, char **argv)
                     running_heads_by_owner() && reference_shows() &&
                     hyphenation_rules_follow_edits() && page_references_settle() &&
                     first_pages_stand() && edges_read_the_edited_paragraphs() &&
+                    word_edges_read_the_text_beside_a_kept_line() &&
                     page_references_across_stories() && region_tops_follow_edits() &&
                     paginate_opening_tops() && balanced_columns_follow_edits() &&
                     balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&

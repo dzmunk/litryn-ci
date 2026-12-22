@@ -42,6 +42,8 @@ publishing.proof-refused {kind} cannot be made, for the {count} reasons below.
 publishing.exported Exported {file}.
 publishing.exported-warning Exported {file}, with the warning below.
 publishing.exported-warnings Exported {file}, with the {count} warnings below.
+publishing.exported-as-text-one Exported {file}. One picture is not an image file, so the book shows its alternative text instead.
+publishing.exported-as-text Exported {file}. {count} pictures are not image files, so the book shows their alternative text instead.
 
 # A frame, its text and its thread.
 publishing.height-grows Fits its text, growing {direction} from Y: set each time it composes.

@@ -2519,13 +2519,24 @@ export async function createEditorHost({
             const svg = route === 'proof-export' && body.format === 'svg';
             // PDF/X-4 is dated by the editor's clock, whole seconds.
             const pdfx = route === 'proof-export' && body.format === 'pdfx';
+            // Reflowable output (OUTPUT "HTML and EPUB"): dated alike, titled by the document's
+            // name where it has no title of its own.
+            const reflowable =
+                route === 'proof-export' && (body.format === 'epub' || body.format === 'html');
+            const title = reflowable ? Buffer.from(String(body.title ?? ''), 'utf8') : null;
             if (
                 route === 'proof-export' &&
-                ((body.format !== 'pdf' && !svg && !pdfx) ||
+                ((body.format !== 'pdf' && !svg && !pdfx && !reflowable) ||
                     (svg
                         ? !Number.isSafeInteger(body.proofPage) || body.proofPage < 0
                         : body.proofPage !== undefined) ||
-                    (pdfx
+                    (reflowable
+                        ? typeof body.title !== 'string' ||
+                          !title.length ||
+                          title.length > 255 ||
+                          title.includes(0)
+                        : body.title !== undefined) ||
+                    (pdfx || reflowable
                         ? !Number.isSafeInteger(body.time) ||
                           body.time < 0 ||
                           body.time > 253402300799
@@ -2535,12 +2546,14 @@ export async function createEditorHost({
                 throw Error('Invalid proof format/page');
             // Export, then, last, whether a document with problems is written as
             // it composes (`problems: true`, the user's Export anyway) or refused.
-            const words = route === 'preflight' ? 1 : svg || pdfx ? 3 : 2;
-            const payload = Buffer.alloc(words * 8);
+            const words = route === 'preflight' ? 1 : svg || pdfx || reflowable ? 3 : 2;
+            const payload = Buffer.alloc(words * 8 + (title?.length ?? 0));
             payload.writeBigUInt64BE(id(body.publication));
             if (svg) payload.writeBigUInt64BE(BigInt(body.proofPage), 8);
-            if (pdfx) payload.writeBigUInt64BE(BigInt(body.time), 8);
+            if (pdfx || reflowable) payload.writeBigUInt64BE(BigInt(body.time), 8);
             if (words > 1) payload.writeBigUInt64BE(body.problems ? 1n : 0n, (words - 1) * 8);
+            // The title follows the words.
+            if (title) title.copy(payload, words * 8);
             const reply = await worker.request(
                 route === 'preflight'
                     ? OP.preflight
@@ -2548,7 +2561,11 @@ export async function createEditorHost({
                       ? OP.proof_svg
                       : pdfx
                         ? OP.proof_pdfx
-                        : OP.proof_pdf,
+                        : reflowable
+                          ? body.format === 'epub'
+                              ? OP.proof_epub
+                              : OP.proof_html
+                          : OP.proof_pdf,
                 document,
                 0,
                 id(body.revision),
@@ -2561,6 +2578,7 @@ export async function createEditorHost({
                 proof: reply.proof,
                 proofRefusal: reply.proofRefusal,
                 pdfxWarnings: reply.pdfxWarnings,
+                picturesAsText: reply.picturesAsText,
                 proofPublication: reply.publication,
             };
         } else if (route === 'layout-facts') {

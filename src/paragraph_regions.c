@@ -491,10 +491,10 @@ litryn_result litryn_optimizer_table_open(builder *b, size_t pi,
         /* Where the row before it ended: the cursor it closed at. */
         const size_t before = b->cursor.region;
         litryn_optimizer_skip_full(b, &b->cursor);
-        if (b->cursor.region < litryn_paragraph_flow_start_region(f, pi))
+        /* A footnote area stays with the region it is in: the floor's region opens without it. */
+        while (b->cursor.region < litryn_paragraph_flow_start_region(f, pi))
         {
-            b->cursor.region = litryn_paragraph_flow_start_region(f, pi);
-            b->cursor.used = 0;
+            litryn_optimizer_next_region(b, &b->cursor);
         }
         if ((cell & LITRYN_FLOW_TABLE_OPENS) &&
             LITRYN_FLOW_HAS(f, table_spaces, LITRYN_FLOW_HAS_TABLE_SPACES) &&

@@ -2084,10 +2084,10 @@ frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_s
   before it takes that state's prior from the kept selection; the others take their prefixes by
   composing the edge that ends them once more. The search goes on from there exactly as from the
   paragraph's start, keeping its own checkpoints. Where the selection leaves the loaded frontier
-  by a state whose line no kept chunk holds, the lines before it are searched again from the
-  checkpoint before (a graft): the graft's search runs up to the loaded frontier and, where its
-  states there equal the loaded ones, gives them their predecessors. Only where a graft finds
-  them unequal does the search resume again from further back.
+  by a state whose line no kept chunk holds, that line and those before it are searched again from
+  the checkpoint before (a graft): the graft's search runs up to the loaded frontier and, where its
+  states there equal the loaded ones, gives them their lines and predecessors. Only where a graft
+  finds them unequal does the search resume again from further back.
 - **Converged.** At each of the tail record's checkpoints after the edit's inputs end, the search
   compares its frontier with the kept one moved (`litryn_optimizer_resume_converges`). The open
   starts must be the kept ones, state for state, in all an edge reads of them (fitness, hyphen

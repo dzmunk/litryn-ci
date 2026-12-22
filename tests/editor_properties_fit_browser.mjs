@@ -1,7 +1,9 @@
 // Properties fits its panel for every kind of subject at every workspace width: text, a text
 // frame, a shape, an image, a page, each object written in text (a group, an artwork's use) and a
-// table (a caret in a cell), each at 1440, 1280, 900 and 640 pixels wide. Nothing in the panel scrolls sideways or reaches past its edge: a row too wide
-// would give the panel a sideways scrollbar, which takes a press meant for the field under it.
+// table (a caret in a cell), each at 1440, 1280, 900 and 640 pixels wide, every section open. Nothing in the panel scrolls
+// sideways or reaches past its edge: a row too wide would give the panel a sideways scrollbar,
+// which takes a press meant for the field under it. No label, choice or value is cut short either:
+// text wider than its box by any part of a pixel would end in an ellipsis.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -66,9 +68,23 @@ try {
             b.evaluate(
                 `(()=>{const p=document.querySelector(${jsHook('properties.body')}),r=p.getBoundingClientRect();if(!r.width||!p.checkVisibility())return{hidden:true};const right=r.left+p.clientLeft+p.clientWidth+0.5,d=(e)=>e.tagName.toLowerCase()+(e.dataset.test?'['+e.dataset.test+']':'')+(e.dataset.testKey?'{'+e.dataset.testKey+'}':''),wide=[...p.querySelectorAll('*')].filter((e)=>{const b=e.getBoundingClientRect();return b.width>0&&b.right>right&&e.checkVisibility()}).filter((e,k,all)=>!all.includes(e.parentElement)).slice(0,8).map((e)=>d(e)+' '+Math.round(e.getBoundingClientRect().right-right)+'px');return{width:p.clientWidth,scroll:p.scrollWidth-p.clientWidth,wide}})()`,
             );
+        // Each text narrower than its words need, with the width it needs and has. Its words are
+        // measured as laid out (a range), as a rounded scrollWidth misses a part of a pixel. An
+        // image's alternative text is the person's own sentence, of any length, and scrolls.
+        const cut = () =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('properties.body')}).closest('[role=tabpanel]')??document.querySelector(${jsHook('properties.body')}),pen=document.createElement('canvas').getContext('2d'),found=[];for(const e of p.querySelectorAll('*')){if(e.closest('svg')||!e.checkVisibility()||e.clientWidth<=2)continue;const s=getComputedStyle(e),box=e.getBoundingClientRect().width-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth);let need,text;if(e.tagName==='INPUT'){if(!['text','search'].includes(e.type)||e.getAttribute('aria-label')==='Alternative text'||e.labels?.[0]?.textContent==='Alternative text')continue;text=e.value||e.placeholder;pen.font=s.font;need=pen.measureText(text).width}else{if(s.overflowX==='visible'||![...e.childNodes].some((n)=>n.nodeType===3&&n.data.trim()))continue;const r=document.createRange();r.selectNodeContents(e);need=r.getBoundingClientRect().width;text=e.textContent}if(need>box+0.05)found.push((e.closest('[data-test]')?.dataset.test??'')+' '+JSON.stringify(text.trim())+' needs '+need.toFixed(1)+'px, has '+box.toFixed(1))}return found})()`,
+            );
+        const openSections = async () => {
+            await b.evaluate(
+                `document.querySelectorAll(${jsHook('properties.body', ' .kit-section__head[aria-expanded=false]')}).forEach((head)=>head.click())`,
+            );
+            await ready();
+        };
         // Every overflow met, reported together once every kind has been seen.
         const overflows = [];
         const fits = async (kind) => {
+            await openSections();
             for (const [width, height] of WIDTHS) {
                 stage = `${kind} at ${width}x${height}`;
                 await b.viewport(width, height);
@@ -83,6 +99,7 @@ try {
                     overflows.push(
                         `${stage}: the panel scrolls ${seen.scroll}px sideways; past its edge: ${seen.wide.join(', ')}`,
                     );
+                for (const text of await cut()) overflows.push(`${stage}: ${text}`);
             }
             await b.viewport(...WIDTHS[0]);
         };
@@ -224,7 +241,7 @@ try {
             assert(checked.has(kind), `${kind} was not met; met ${[...checked].join(', ')}`);
         assert.deepEqual(b.errors, []);
         console.log(
-            'PASS Properties fits its panel for text, a frame, a shape, an image, a group, a table and a page at every workspace width',
+            'PASS Properties fits its panel and shows every text whole for text, a frame, a shape, an image, a group, a table and a page at every workspace width',
         );
     });
 } catch (error) {

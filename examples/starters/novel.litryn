@@ -1,0 +1,37 @@
+-- A novel or a book chapter, set as a printed book: bound A5 pages, a chapter opening with a drop
+-- capital and small capitals, justified text and scene breaks. Keep typing: pages are added as
+-- the text grows, and each new chapter opens on a right-hand page.
+\document(size: a5, binding: left, font-family: "EB Garamond", font-size: 11pt, leading: 14.5pt,
+  space-after: 0pt, align: justify, first-indent: 1.2em, protrusion: true,
+  glyph-scaling: (min: 98%, max: 102%), hyphenate-across: spread,
+  margin: (top: 18mm, bottom: 22mm, inside: 20mm, outside: 16mm),
+  header: (first: none, left: {The Lighthouse Keeper’s Daughter},
+    right: {\ref(\heading(level: 1), show: title)}),
+  footer: (first: none, rest: {\page-number}))
+
+\style(for: \heading(level: 1), font-size: 22pt, leading: 26pt, font-weight: 400, italic: true,
+  align: center, break-before: right, space-before: 30mm, space-after: 18mm)
+\style(opening, drop-cap: 3, first-line-style: small-caps)
+\style(small-caps, caps: small, tracking: 0.04em)
+\style(scene-break, align: center, first-indent: 0pt, indent-after: false, space-before: 8pt,
+  space-after: 8pt)
+\style(for: \header, font-size: 8.5pt, caps: small, tracking: 0.06em, align: outside)
+\style(for: \footer, align: outside)
+
+\paginate(novel){
+\heading{The Storm}
+
+\block(opening){The storm came in on the last night of October, as her father had said it would, and by midnight the whole island shook with it. Ada lay awake in the room under the lamp and listened to the sea throwing itself at the rocks below, and counted the seconds between the flashes of the beam across her ceiling.}
+
+At two o’clock she heard the bell. It was not the church bell from the mainland, which the wind would never have carried so far, but a ship’s bell, ringing fast and without rhythm, the way a bell rings when the hand on the rope is afraid.
+
+She was out of bed and into her boots before she had decided anything. Her father was already on the gallery, his oilskin streaming, the glass in his hand.
+
+“Two miles,” he said, without turning. “Maybe less. She’s on the Teeth.”
+
+\block(scene-break){⁂}
+
+By morning the wind had dropped and the sea lay grey and flat, as if nothing had happened. But on the beach below the cottage, among the weed and the broken planks, lay a wooden chest with a name burned into its lid, and Ada knew the name.
+
+Keep writing here. A blank line starts a new paragraph, indented as books set them.
+}

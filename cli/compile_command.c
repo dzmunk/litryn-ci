@@ -62,9 +62,11 @@ static const char help[] =
     "Output:\n"
     "  -o OUTPUT            Write OUTPUT instead; - writes to standard output, in the format\n"
     "                       given\n"
-    "  --format FORMAT      pdf, svg (a single page) or facts (the canonical layout facts,\n"
-    "                       binary LTF1LE with the fonts used, for comparing layouts exactly);\n"
-    "                       otherwise from OUTPUT's .pdf, .svg or .ltf, or pdf\n"
+    "  --format FORMAT      pdf, svg (a single page), facts (the canonical layout facts,\n"
+    "                       binary LTF1LE with the fonts used, for comparing layouts exactly),\n"
+    "                       html (reflowable: a folder, FILE-html beside FILE, holding\n"
+    "                       index.html, style.css and images) or epub (an EPUB 3 book);\n"
+    "                       otherwise from OUTPUT's .pdf, .svg, .ltf or .epub, or pdf\n"
     "  --check              Typeset and check, writing nothing\n"
     "  --watch              Typeset again on each save of FILE or of a file it read, saying\n"
     "                       one line a run, until stopped (Ctrl+C)\n"
@@ -154,10 +156,12 @@ typedef enum output_format
     FORMAT_NONE,
     FORMAT_PDF,
     FORMAT_SVG,
-    FORMAT_FACTS
+    FORMAT_FACTS,
+    FORMAT_HTML,
+    FORMAT_EPUB
 } output_format;
 
-static const char *const format_names[] = {"none", "pdf", "svg", "facts"};
+static const char *const format_names[] = {"none", "pdf", "svg", "facts", "html", "epub"};
 
 typedef struct options
 {
@@ -899,7 +903,11 @@ static const char *problem_said(const job *j)
 
 static const char *format_extension(output_format format)
 {
-    return format == FORMAT_PDF ? ".pdf" : format == FORMAT_SVG ? ".svg" : ".ltf";
+    return format == FORMAT_PDF    ? ".pdf"
+           : format == FORMAT_SVG  ? ".svg"
+           : format == FORMAT_HTML ? "-html"
+           : format == FORMAT_EPUB ? ".epub"
+                                   : ".ltf";
 }
 
 static bool has_extension(const char *path, const char *extension)
@@ -911,7 +919,7 @@ static bool has_extension(const char *path, const char *extension)
 
 static output_format format_named(const char *name)
 {
-    for (size_t i = FORMAT_PDF; i <= FORMAT_FACTS; ++i)
+    for (size_t i = FORMAT_PDF; i <= FORMAT_EPUB; ++i)
     {
         if (!strcmp(name, format_names[i]))
         {
@@ -1083,12 +1091,13 @@ static int parse(int argc, char **argv, options *o)
         o->format = format_named(format);
         if (o->format == FORMAT_NONE)
         {
-            return usage_refusal("unknown format (use pdf, svg or facts):", format);
+            return usage_refusal("unknown format (use pdf, svg, facts, html or epub):", format);
         }
     }
-    if (o->output && !strcmp(o->output, "-") && !o->format)
+    if (o->output && !strcmp(o->output, "-") && (!o->format || o->format == FORMAT_HTML))
     {
-        return usage_refusal("-o - writes to standard output and needs --format pdf, svg or facts",
+        return usage_refusal("-o - writes to standard output and needs --format pdf, svg, facts or "
+                             "epub",
                              NULL);
     }
     if (o->output && !strcmp(o->output, "-") && o->json)
@@ -1139,7 +1148,7 @@ static int parse(int argc, char **argv, options *o)
     }
     if (o->output && o->format == FORMAT_NONE)
     {
-        static const output_format known[] = {FORMAT_PDF, FORMAT_SVG, FORMAT_FACTS};
+        static const output_format known[] = {FORMAT_PDF, FORMAT_SVG, FORMAT_FACTS, FORMAT_EPUB};
         for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); ++k)
         {
             const output_format f = known[k];
@@ -3501,6 +3510,129 @@ static int check(job *j)
     return status;
 }
 
+/* INPUT's file name without its `.litryn` or `.litryn-project`, in `out`. */
+static void input_title(const char *input, char out[256])
+{
+    const char *slash = litryn_platform_last_separator(input);
+    const char *base = slash ? slash + 1 : input;
+    size_t keep = strlen(base);
+    keep -= has_extension(base, ".litryn")           ? strlen(".litryn")
+            : has_extension(base, ".litryn-project") ? strlen(".litryn-project")
+                                                     : 0;
+    keep = keep < 255 ? keep : 255;
+    memcpy(out, base, keep);
+    out[keep] = '\0';
+}
+
+/* The HTML's files in the folder OUTPUT, made when it is not there: its pictures and faces (each in
+ * its folder, made when first written into), its style sheet, then its document, each written
+ * whole beside its name and renamed over it, so the document is never one whose files are not yet
+ * there. */
+static bool write_html_folder(job *j, const litryn_native_html *html)
+{
+    const litryn_native_html_file *files = html->files.data;
+    litryn_vector path = {0};
+    bool ok = litryn_vector_init(&path, j->allocator, 1, 1) == LITRYN_OK &&
+              litryn_platform_make_directory(j->o.output);
+    const char *folder = NULL;
+    size_t folder_length = 0;
+    for (size_t k = 0; ok && k < html->files.length; ++k)
+    {
+        /* Pictures and faces first (from the third file), the document (the first) last. */
+        const size_t i = k + 2 < html->files.length ? k + 2 : html->files.length - 1 - k;
+        const char *name = i ? files[i].path : "index.html";
+        const char *slash = strchr(name, '/');
+        path.length = 0;
+        ok = litryn_vector_append(&path, j->o.output, strlen(j->o.output)) == LITRYN_OK &&
+             litryn_vector_append(&path, "/", 1) == LITRYN_OK;
+        if (ok && slash &&
+            (!folder || folder_length != (size_t)(slash - name) ||
+             memcmp(folder, name, folder_length)))
+        {
+            folder = name;
+            folder_length = (size_t)(slash - name);
+            ok = litryn_vector_append(&path, name, folder_length) == LITRYN_OK &&
+                 litryn_vector_append(&path, "", 1) == LITRYN_OK &&
+                 litryn_platform_make_directory(path.data);
+            path.length -= folder_length + 1;
+        }
+        ok = ok && litryn_vector_append(&path, name, strlen(name) + 1) == LITRYN_OK &&
+             litryn_host_publish(path.data, &j->input_stat, &files[i].bytes);
+    }
+    litryn_vector_destroy(&path);
+    return ok;
+}
+
+/* The reflowable output (OUTPUT "HTML and EPUB"): a folder of HTML, or an EPUB 3 book. */
+static int write_reflowable(job *j, bool problems)
+{
+    const litryn_native_scene *scene = litryn_native_publication_scene(j->compiled.publication);
+    int64_t time = 0;
+    if (j->o.format == FORMAT_EPUB && !pdfx_time(&time))
+    {
+        report_at(j, NO_OFFSET, "SOURCE_DATE_EPOCH is not a whole number of seconds up to 9999");
+        return EXIT_USAGE;
+    }
+    char title[256];
+    input_title(j->o.input, title);
+    litryn_native_html html = {0};
+    litryn_native_preflight checked = {0};
+    litryn_result r =
+        litryn_publication_reflowable(scene, j->source, j->authored, j->compiled.graph,
+                                      j->allocator, problems, title, SIZE_MAX, &checked, &html);
+    litryn_native_preflight_release(&checked);
+    litryn_vector bytes = {0};
+    if (r == LITRYN_OK && j->o.format == FORMAT_EPUB)
+    {
+        r = litryn_vector_init(&bytes, j->allocator, 1, 1);
+        r = r == LITRYN_OK ? litryn_native_html_epub(&html, time, SIZE_MAX, &bytes) : r;
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_vector_destroy(&bytes);
+        litryn_native_html_release(&html);
+        return operational(j, "output", r);
+    }
+    const litryn_native_html_file *files = html.files.data;
+    const litryn_vector *digested = j->o.format == FORMAT_EPUB ? &bytes : &files[0].bytes;
+    int status = EXIT_DONE;
+    bool ok =
+        litryn_resource_digest(digested->data, digested->length, j->output_digest) == LITRYN_OK;
+    if (ok && j->o.format == FORMAT_EPUB)
+    {
+        ok = strcmp(j->o.output, "-")
+                 ? litryn_host_publish(j->o.output, &j->input_stat, &bytes)
+                 : fwrite(bytes.data, 1, bytes.length, stdout) == bytes.length &&
+                       fflush(stdout) == 0;
+    }
+    else if (ok)
+    {
+        ok = write_html_folder(j, &html);
+    }
+    if (!ok)
+    {
+        report_at(j, NO_OFFSET, "cannot write %s: %s", j->o.output, strerror(errno));
+        status = EXIT_OPERATIONAL;
+    }
+    else
+    {
+        j->wrote = true;
+        j->output_bytes = j->o.format == FORMAT_EPUB ? bytes.length : html.bytes;
+        if (html.pictures_as_text)
+        {
+            report_at(j, NO_OFFSET,
+                      "warning: %zu figure%s whose picture is no image file %s written as %s "
+                      "alternative text",
+                      html.pictures_as_text, html.pictures_as_text == 1 ? "" : "s",
+                      html.pictures_as_text == 1 ? "is" : "are",
+                      html.pictures_as_text == 1 ? "its" : "their");
+        }
+    }
+    litryn_vector_destroy(&bytes);
+    litryn_native_html_release(&html);
+    return status;
+}
+
 /* Writes the output; with `problems`, a document with problems as it composes. */
 static int write_output(job *j, bool problems)
 {
@@ -3519,6 +3651,10 @@ static int write_output(job *j, bool problems)
                   "svg output holds one page and this document has %zu; use --format pdf",
                   j->preflight.pages);
         return EXIT_USAGE;
+    }
+    if (j->o.format == FORMAT_HTML || j->o.format == FORMAT_EPUB)
+    {
+        return write_reflowable(j, problems);
     }
     const litryn_native_scene *scene = litryn_native_publication_scene(j->compiled.publication);
     litryn_vector bytes = {0};

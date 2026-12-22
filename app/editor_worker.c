@@ -1125,6 +1125,34 @@ static bool step(worker *w, unsigned char *frame, size_t length)
             }
         }
     }
+    else if (op == LITRYN_APP_OP_PROOF_EPUB || op == LITRYN_APP_OP_PROOF_HTML)
+    {
+        /* The publication, the time it is made in seconds since 1970 (the EPUB's modified date),
+         * 1 to write a document with problems as it composes or 0 to refuse it, then the title
+         * of a document with none of its own: 1 to 255 bytes of UTF-8, no NUL. */
+        const size_t title_length = payload_length > 24 ? payload_length - 24 : 0;
+        const litryn_u64 time = payload_length > 24 ? decode(payload + 8, 8) : 0;
+        const litryn_u64 problems = payload_length > 24 ? decode(payload + 16, 8) : 2;
+        char title[256];
+        if (!title_length || title_length > 255 || count || sequence || problems > 1 ||
+            time > 253402300799u || memchr(payload + 24, 0, title_length))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            memcpy(title, payload + 24, title_length);
+            title[title_length] = '\0';
+            const litryn_u64 publication = decode(payload, 8);
+            r = litryn_editor_session_proof_reflowable(
+                session, revision, publication, op == LITRYN_APP_OP_PROOF_EPUB, (int64_t)time,
+                title, SIZE_MAX, problems, &proof);
+            if (r == LITRYN_OK)
+            {
+                report.publication = publication;
+            }
+        }
+    }
     else if (op == LITRYN_APP_OP_LAYOUT_FACTS)
     {
         if (payload_length != 8 || count || sequence)
@@ -2612,7 +2640,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 : NULL,
             r == LITRYN_OK && op == LITRYN_APP_OP_PREFLIGHT ? &preflight : NULL,
             r == LITRYN_OK && (op == LITRYN_APP_OP_PROOF_PDF || op == LITRYN_APP_OP_PROOF_SVG ||
-                               op == LITRYN_APP_OP_PROOF_PDFX)
+                               op == LITRYN_APP_OP_PROOF_PDFX || op == LITRYN_APP_OP_PROOF_EPUB ||
+                               op == LITRYN_APP_OP_PROOF_HTML)
                 ? &proof
                 : NULL,
             w->native.publication_reuse != LITRYN_PUBLICATION_REUSE_OFF ? &w->transport : NULL,

@@ -342,6 +342,8 @@ export const MESSAGES = Object.freeze({
     "publishing.export-problems": "This document has {count} problems.",
     "publishing.export-stale": "The document changed since this export: export again.",
     "publishing.exported": "Exported {file}.",
+    "publishing.exported-as-text": "Exported {file}. {count} pictures are not image files, so the book shows their alternative text instead.",
+    "publishing.exported-as-text-one": "Exported {file}. One picture is not an image file, so the book shows its alternative text instead.",
     "publishing.exported-warning": "Exported {file}, with the warning below.",
     "publishing.exported-warnings": "Exported {file}, with the {count} warnings below.",
     "publishing.extend-done": "Added {count} pages with linked frames. Undo removes them.",
@@ -873,6 +875,8 @@ export interface MessageValues {
     "publishing.export-problems": { "count": string | number };
     "publishing.export-stale": {};
     "publishing.exported": { "file": string | number };
+    "publishing.exported-as-text": { "count": string | number; "file": string | number };
+    "publishing.exported-as-text-one": { "file": string | number };
     "publishing.exported-warning": { "file": string | number };
     "publishing.exported-warnings": { "count": string | number; "file": string | number };
     "publishing.extend-done": { "count": string | number };

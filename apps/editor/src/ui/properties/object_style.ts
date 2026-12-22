@@ -81,6 +81,7 @@ function maskControl(current: () => Reading | null, apply: (value: string) => vo
         onClick: () => apply(mask.control.value),
     });
     mask.row.append(applyMask);
+    mask.element.classList.add('properties__applied');
     return { mask, applyMask };
 }
 

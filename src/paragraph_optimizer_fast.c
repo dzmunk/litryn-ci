@@ -3996,9 +3996,17 @@ static litryn_result zone_barred(builder *b, size_t ci, size_t byte, size_t star
     return status;
 }
 
-/* PARAGRAPH_OPTIMIZATION "Resumed search". A state the search loaded from a kept frontier whose
- * line the kept search does not hold: a selection reaching it resumes from further back. */
+/* PARAGRAPH_OPTIMIZATION "Resumed search". The predecessor of a state the search loaded from a kept
+ * frontier that the frontier does not hold. */
 #define OUTSIDE (SIZE_MAX - 1)
+
+/* Whether state s has the line it ends (the root ends none). A loaded state has it only where the
+ * kept selection does, whether or not the frontier holds its predecessor: a selection reaching one
+ * without takes its line from a graft, or resumes from further back. */
+static bool line_held(const state *s)
+{
+    return s->record_count != 0;
+}
 
 /* A kept state's prefix, which its search composed with the edge it ends and the kept search did
  * not keep: that edge composed again from the candidate its line starts at, after `lines` lines,
@@ -4110,9 +4118,9 @@ static litryn_result kept_state_of(builder *b, const litryn_optimizer_resumption
 
 /* Loads the head's checkpoint x->head_entry: the root, the head's selection before it (from
  * state 1, each with its lines) and its frontier, whose states take their prefixes again; the
- * frontier's state the selection crosses the checkpoint from is the selection's, one whose
- * predecessor is in the frontier follows it, and every other has no line this search holds
- * (OUTSIDE). */
+ * frontier's state the selection crosses the checkpoint from is the selection's, with its line; the
+ * others have none (line_held), and follow their predecessor where the frontier holds it
+ * (OUTSIDE where not). */
 static litryn_result load_head(builder *b, litryn_optimizer_resumption *x, const state *root,
                                size_t *reached, size_t *retired_start, bool *retired_any)
 {
@@ -4619,7 +4627,7 @@ static litryn_result trace(builder *b, size_t last, bool *held)
     }
     for (size_t i = best; i != 0; i = states[i].predecessor)
     {
-        if (i == OUTSIDE)
+        if (!line_held(&states[i]))
         {
             litryn_vector_clear(&b->reverse);
             *held = false;
@@ -4632,9 +4640,9 @@ static litryn_result trace(builder *b, size_t last, bool *held)
 }
 
 /* A graft's search at the frontier where the search it serves loaded x->graft_count states from
- * x->graft_at: where its own frontier is those states, each loaded one its line did not hold takes
- * the predecessor its own has. The frontier kept at the graft's start becomes the search's first.
- */
+ * x->graft_at: where its own frontier is those states, each loaded one without its line takes the
+ * line and predecessor of its own. The frontier kept at the graft's start becomes the search's
+ * first. */
 static litryn_result graft_onto(builder *b, litryn_optimizer_resumption *x)
 {
     const active_group *groups = b->fast->active.data;
@@ -4664,9 +4672,11 @@ static litryn_result graft_onto(builder *b, litryn_optimizer_resumption *x)
                         break;
                     }
                 }
-                else if (loaded->predecessor == OUTSIDE)
+                else if (!line_held(loaded))
                 {
-                    loaded->predecessor = own->predecessor;
+                    litryn_compose_prefix *const prefix = loaded->prefix; /* Held for it. */
+                    *loaded = *own;
+                    loaded->prefix = prefix;
                 }
             }
         }
@@ -5282,7 +5292,7 @@ static bool same_selected(const state *x, const state *y)
 }
 
 /* Searches again from the head's checkpoint before the one the search last loaded, up to that one,
- * whose loaded states then take the predecessors the graft's search gives them. */
+ * whose loaded states then take the lines and predecessors the graft's search gives them. */
 static litryn_result graft(builder *b, size_t first, size_t last, size_t start,
                            const state *summary, litryn_paragraph_optimizer_paragraph *paragraph,
                            bool retire, bool window, litryn_optimizer_resumption *x, bool *grafted)
