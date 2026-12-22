@@ -118,7 +118,7 @@ litryn_result litryn_publish_bind_paper(litryn_publishing *m, litryn_publishing_
     if (written != SIZE_MAX)
     {
         paper = papers + written;
-        p->side = litryn_publish_page_side(m, m->pages.length);
+        p->side = litryn_publish_page_side(m, m->page_count);
         if (!m->binding)
         {
             measure(paper);
@@ -146,7 +146,7 @@ litryn_result litryn_publish_bind_paper(litryn_publishing *m, litryn_publishing_
         else
         {
             *paper = *p->paper;
-            p->side = litryn_publish_page_side(m, m->pages.length);
+            p->side = litryn_publish_page_side(m, m->page_count);
         }
         p->paper = paper;
     }

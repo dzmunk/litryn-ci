@@ -41,8 +41,7 @@ static litryn_result placement_rows(collector *c, size_t page, size_t p, size_t 
         for (size_t k = row->first_override; k < row->first_override + row->override_count; ++k)
         {
             if (locals[k].target != at ||
-                !litryn_publishing_override_on(
-                    &locals[k], ((const litryn_publishing_page *)model->pages.data)[page].side))
+                !litryn_publishing_override_on(&locals[k], litryn_publish_page_side(model, page)))
             {
                 continue;
             }
@@ -96,9 +95,10 @@ static litryn_result placement_instances(collector *c, size_t page, const place_
 {
     litryn_publishing *model = c->model;
     const litryn_publishing_placement *placements = model->placements.data;
+    c->report.work.walked = litryn_stage_sum(c->report.work.walked, model->placements.length);
     for (size_t p = 0; p < model->placements.length; ++p)
     {
-        if (litryn_publish_node_on_page(model, placements[p].node, page))
+        if (litryn_publishing_node_on_page(model, placements[p].node, page))
         {
             TRY(placement_rows(c, page, p, SIZE_MAX));
         }
@@ -108,6 +108,43 @@ static litryn_result placement_instances(collector *c, size_t page, const place_
         }
     }
     return LITRYN_OK;
+}
+
+/* Only a text place can change the placement inputs within a selector
+ * cycle. Probe one cycle. If it produced any text, emit the remaining
+ * instances in page order, each with its own host and resolved geometry.
+ * Verification visits every page even after an empty cycle. */
+static litryn_result instance_runs(collector *c, const place_key *keys, size_t count)
+{
+    const litryn_publishing *m = c->model;
+    const litryn_publishing_page *pages = m->pages.data;
+    const bool verify = c->derive && c->derive->verify;
+    size_t next = 0;
+    for (size_t i = 0; i < m->pages.length; i += pages[i].run.period)
+    {
+        const litryn_publishing_page_run *r = &pages[i].run;
+        const size_t end = r->first + r->count;
+        for (size_t first = r->first; first < end;)
+        {
+            const size_t event = next < count ? keys[next].page : SIZE_MAX;
+            if (event < first)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const size_t length = litryn_publish_page_cycle(m, r, first, event);
+            const size_t before = m->instances.length;
+            for (size_t n = 0; n < length; ++n)
+            {
+                if (n == r->period && !verify && m->instances.length == before)
+                {
+                    break;
+                }
+                TRY(placement_instances(c, first + n, keys, count, &next));
+            }
+            first += length;
+        }
+    }
+    return next == count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 /* One text row for each text frame of each artwork used on each page, by a use or a decoration,
@@ -136,12 +173,7 @@ litryn_result litryn_publish_page_instances(collector *c)
         }
         qsort(keys, count, sizeof(*keys), place_key_order);
     }
-    litryn_result r = LITRYN_OK;
-    size_t next = 0;
-    for (size_t i = 0; r == LITRYN_OK && i < m->pages.length; ++i)
-    {
-        r = placement_instances(c, i, keys, count, &next);
-    }
+    const litryn_result r = instance_runs(c, keys, count);
     if (keys)
     {
         litryn_deallocate(m->allocator, keys, count * sizeof(*keys), _Alignof(place_key));
@@ -156,7 +188,6 @@ litryn_result litryn_publish_instance_rows(collector *c)
 {
     litryn_publishing *m = c->model;
     litryn_publishing_instance *instances = m->instances.data;
-    const litryn_publishing_page *pages = m->pages.data;
     const litryn_publishing_placement *placements = m->placements.data;
     for (size_t i = 0; i < m->instances.length; ++i)
     {
@@ -169,7 +200,7 @@ litryn_result litryn_publish_instance_rows(collector *c)
                                          .whole = item->whole,
                                          .instance = i + 1,
                                          .sequence = SIZE_MAX,
-                                         .first_frame = m->frames.length};
+                                         .first_frame = litryn_publish_frame_count(m)};
         story.composition = litryn_authored_handle_null();
         story.text_wrapper = litryn_authored_handle_null();
         story.text_style_node = item->text_style;
@@ -185,7 +216,7 @@ litryn_result litryn_publish_instance_rows(collector *c)
              ++k)
         {
             ordinal += placements[k].use && !strcmp(placements[k].artwork_id, placed->artwork_id) &&
-                       litryn_publish_node_on_page(m, placements[k].node, instance->page);
+                       litryn_publishing_node_on_page(m, placements[k].node, instance->page);
         }
         /* The same frame of the artwork, whichever instance of it a use's inputs draw. */
         for (size_t k = 0; instance->in_text && k <= i; ++k)
@@ -199,19 +230,21 @@ litryn_result litryn_publish_instance_rows(collector *c)
         {
             snprintf(digits, sizeof(digits), ":%zu", ordinal);
         }
-        const char *parts[] = {
-            "@", pages[instance->page].id, "/", placed->artwork_id, digits, "/", item->id};
+        const char *parts[] = {"@",     litryn_publishing_page_at(m, instance->page).id,
+                               "/",     placed->artwork_id,
+                               digits,  "/",
+                               item->id};
         TRY(litryn_publish_held_join(m, parts, 7, &story.id));
         /* Written in text, its place is the use's in its line, not a node of the page: no wrap
          * reaches it, as none reaches the object it stands in. */
-        litryn_publishing_frame frame = {.id = "",
-                                         .page_id = "",
+        litryn_publishing_frame frame = {.own_id = "",
+                                         .own_page_id = "",
                                          .story_id = "",
                                          .next_id = "",
                                          .shape_id = "",
-                                         .page = instance->page,
+                                         .own_page = instance->page,
                                          .story = m->stories.length,
-                                         .next = SIZE_MAX,
+                                         .own_next = SIZE_MAX,
                                          .columns = 1,
                                          .node =
                                              instance->placement == SIZE_MAX || instance->in_text
@@ -222,8 +255,8 @@ litryn_result litryn_publish_instance_rows(collector *c)
                                          .vertical_align = item->vertical_align,
                                          .align_value = item->align_value,
                                          .own_origin = item->whole};
-        frame.id = frame.story_id = story.id;
-        frame.page_id = pages[instance->page].id;
+        frame.own_id = frame.story_id = story.id;
+        frame.own_page_id = litryn_publishing_page_at(m, instance->page).id;
         for (size_t field = 0; field < LITRYN_PUBLISHING_FRAME_LENGTHS; ++field)
         {
             frame.lengths[field] = field < 4 ? item->lengths[field]
@@ -235,7 +268,11 @@ litryn_result litryn_publish_instance_rows(collector *c)
             litryn_publish_outline_to(&item->outline, &frame); /* Its shape or path. */
         }
         instance->story = m->stories.length;
-        instance->frame = m->frames.length;
+        if (litryn_publish_frame_count(m) == SIZE_MAX)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        instance->frame = litryn_publish_frame_count(m);
         TRY(litryn_vector_append(&m->stories, &story, 1));
         TRY(litryn_vector_append(&m->frames, &frame, 1));
     }

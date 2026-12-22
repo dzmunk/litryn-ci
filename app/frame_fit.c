@@ -99,7 +99,7 @@ static litryn_result height_plan(search *m, const litryn_publishing_view *view,
     memcpy(values, tail->lengths, sizeof(values));
     values[LITRYN_PUBLISHING_HEIGHT] = hundredths(height);
     return litryn_publishing_frame_geometry(
-        m->q->graph, litryn_live_source(m->q->live), view->source_id, m->q->revision, tail->id,
+        m->q->graph, litryn_live_source(m->q->live), view->source_id, m->q->revision, tail->own_id,
         1u << LITRYN_PUBLISHING_HEIGHT, values, out->bytes, sizeof(out->bytes), &out->plan);
 }
 
@@ -165,7 +165,8 @@ static litryn_result fit_height(search *m, const litryn_publishing_view *view,
         m->plan->outcome = LITRYN_FRAME_FIT_UNCHANGED;
         return LITRYN_OK;
     }
-    const litryn_publishing_page *page = view->pages + tail->page;
+    const litryn_publishing_page *page =
+        litryn_publishing_page_definition_at(view->order, tail->own_page);
     litryn_u64 paper = 0;
     litryn_u64 top = 0;
     litryn_u64 above = 0; /* How far its top stands above its page. */
@@ -282,7 +283,7 @@ static litryn_result extend_pages(search *m, const litryn_publishing_view *view,
                                   const litryn_publishing_frame *tail)
 {
     litryn_frame_fit_plan *plan = m->plan;
-    if (view->pages[tail->page].sequence != SIZE_MAX)
+    if (litryn_publishing_page_definition_at(view->order, tail->own_page)->sequence != SIZE_MAX)
     {
         plan->outcome = LITRYN_FRAME_FIT_GENERATED;
         return LITRYN_OK;
@@ -313,7 +314,7 @@ static litryn_result extend_pages(search *m, const litryn_publishing_view *view,
         room < LITRYN_PUBLISHING_EXTEND_PAGES ? (unsigned)room : LITRYN_PUBLISHING_EXTEND_PAGES;
     litryn_publishing_extend_plan held = {0};
     bool overset = false;
-    r = probe_pages(m, view, tail->id, bound, &held, &overset, &stop);
+    r = probe_pages(m, view, tail->own_id, bound, &held, &overset, &stop);
     if (r == LITRYN_OK && !stop && overset)
     {
         plan->outcome = bound == LITRYN_PUBLISHING_EXTEND_PAGES ? LITRYN_FRAME_FIT_PAGE_BOUND
@@ -325,7 +326,7 @@ static litryn_result extend_pages(search *m, const litryn_publishing_view *view,
     while (r == LITRYN_OK && !stop && fits - fails > 1)
     {
         const unsigned middle = fails + (fits - fails) / 2;
-        r = probe_pages(m, view, tail->id, middle, &held, &overset, &stop);
+        r = probe_pages(m, view, tail->own_id, middle, &held, &overset, &stop);
         if (overset)
         {
             fails = middle;
@@ -382,7 +383,8 @@ litryn_result litryn_frame_fit_measure(const litryn_frame_fit_request *q,
     if (r == LITRYN_OK)
     {
         const size_t at = litryn_publishing_thread_tail(&view, q->frame);
-        const litryn_publishing_frame *tail = at == SIZE_MAX ? NULL : view.frames + at;
+        const litryn_publishing_frame *tail =
+            at == SIZE_MAX ? NULL : litryn_publishing_frame_at(view.order, at).definition;
         if (!tail || tail->generated)
         {
             plan.outcome = LITRYN_FRAME_FIT_NO_FRAME;

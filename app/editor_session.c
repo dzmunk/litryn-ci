@@ -1472,7 +1472,8 @@ static bool named_elsewhere(const litryn_publishing_view *v, unsigned tables, co
     }
     for (size_t i = 0; (tables & BOOK_FRAMES) && i < v->source_frame_count; ++i)
     {
-        elsewhere |= v->frames[i].own_origin.source_entry && named(v->frames[i].id, name, length);
+        elsewhere |= litryn_publishing_frame_at(v->order, i).definition->own_origin.source_entry &&
+                     named(litryn_publishing_frame_at(v->order, i).id, name, length);
     }
     for (size_t i = 0; (tables & BOOK_OWNERS) && i < v->owner_count; ++i)
     {
@@ -1480,8 +1481,10 @@ static bool named_elsewhere(const litryn_publishing_view *v, unsigned tables, co
     }
     for (size_t i = 0; (tables & BOOK_PAGES) && i < v->page_count; ++i)
     {
-        elsewhere |= litryn_publishing_page_origin(v->pages + i, v->sequences).source_entry &&
-                     named(v->pages[i].id, name, length);
+        elsewhere |= litryn_publishing_page_origin(
+                         litryn_publishing_page_definition_at(v->order, i), v->sequences)
+                         .source_entry &&
+                     named(litryn_publishing_page_at(v->order, i).id, name, length);
     }
     for (size_t i = 0; (tables & BOOK_SEQUENCES) && i < v->sequence_count; ++i)
     {
@@ -1618,10 +1621,13 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
      * file's refuse. */
     for (size_t i = 0; c->kind == LITRYN_EDITOR_PAGE_CREATE && i < v.page_count; ++i)
     {
-        elsewhere |= named(v.pages[i].id, text, text_length) &&
-                     (v.pages[i].decorations_origin.source_entry ||
-                      v.pages[i].margin_text_origins[0].source_entry ||
-                      v.pages[i].margin_text_origins[1].source_entry);
+        elsewhere |=
+            named(litryn_publishing_page_at(v.order, i).id, text, text_length) &&
+            (litryn_publishing_page_definition_at(v.order, i)->decorations_origin.source_entry ||
+             litryn_publishing_page_definition_at(v.order, i)
+                 ->margin_text_origins[0]
+                 .source_entry ||
+             litryn_publishing_page_definition_at(v.order, i)->margin_text_origins[1].source_entry);
     }
     /* A label by its declaration: its references in any file follow it (a book transaction). */
     if (c->kind == LITRYN_EDITOR_LABEL_RENAME && key_length)
@@ -1682,15 +1688,17 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
                               ? litryn_publishing_thread_tail(&v, id.bytes)
                               : SIZE_MAX;
         litryn_spelling_destroy(&id);
-        const litryn_publishing_frame *tail = at < v.frame_count ? v.frames + at : NULL;
+        const litryn_publishing_frame_view tail_position = litryn_publishing_frame_at(v.order, at);
+        const litryn_publishing_frame *tail = tail_position.definition;
         const bool extend = c->composition_value == LITRYN_FRAME_FIT_EXTEND;
         elsewhere =
-            tail &&
-            (litryn_publishing_frame_origin(tail, v.sequences).source_entry ||
-             (extend &&
-              (tail->listed.source_entry ||
-               (tail->story < v.story_count && v.stories[tail->story].through.source_entry) ||
-               (tail->page < v.page_count && v.pages[tail->page].declaration.source_entry))));
+            tail && (litryn_publishing_frame_origin(tail, v.sequences).source_entry ||
+                     (extend && (tail->listed.source_entry ||
+                                 (tail->story < v.story_count &&
+                                  v.stories[tail->story].through.source_entry) ||
+                                 (tail_position.page < v.page_count &&
+                                  litryn_publishing_page_definition_at(v.order, tail_position.page)
+                                      ->declaration.source_entry))));
     }
     if (c->kind == LITRYN_EDITOR_FIGURE_SET)
     {

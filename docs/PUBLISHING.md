@@ -2369,6 +2369,17 @@ searches the boundaries. Body layout reads ranges in order, resolves width
 once per side and suppresses column rules throughout a blank range. The graph
 supplies its count of generated frames directly to the editor.
 
+The graph stores physical ranges in order. A written page and a spread blank
+each have one slot. An uninterrupted sequence of generated pages uses one
+definition per physical side. Definitions carry their range start and period.
+The first definition holds the initial layer bindings and a reference to
+the numbering rows. A lookup by page index searches range starts
+in `src/publishing_page_order.c`. Use `litryn_publishing_page_definition_at` for
+paper, side and declared properties. Use `litryn_publishing_page_at` for the
+current occurrence, number, label, id and layer bindings. A derived id's
+numeric suffix identifies a candidate only. Compare the whole current id
+before using its position.
+
 The graph also describes the geometry that repeats within each range
 (`litryn_publishing_geometry_at`). Paper dimensions, margins, bleed and slug
 belong to one graph-owned paper record per used physical side of each flow
@@ -2380,8 +2391,16 @@ edges in layout units. Display and scene assembly read the same trim.
 A failure to represent the trim is reported when materializing the page.
 A failure to represent bleed or slug affects only consumers of the print extent.
 Origins, ids, numbering and layer bindings belong to the individual pages.
-The body frames advance by one page, frame and occurrence at
-a time, repeating their column geometry by side. Each set of columns
+A flow owns one body frame definition for each physical side it uses.
+The graph orders written frames first, then the body ranges, then artwork
+instances. Read a frame with `litryn_publishing_frame_at` in
+`src/publishing_frames.c`. Its definition supplies geometry. Its position
+supplies ids, page, occurrence, next frame, column rule and paint binding.
+For a body the graph finds the flow by frame index, resolves the occurrence
+through the page boundaries and selects the definition by the resulting side.
+Inserted pages can change that side while the body thread stays contiguous.
+The last body ends the thread. A blank suppresses the column rule.
+Each set of columns
 also stores the outer frame bounds for text paint. Exact far edges round
 by the same rule as rectangles. A shaped frame uses the outline at the
 placed origin. Its inset and individual columns do not shrink this span. Numbering and the retained
@@ -2397,7 +2416,7 @@ Both body ranges and column wrap queries use that index. Frame setup
 and one cycle of samples per body range. Written frames follow their thread
 order. Range changes preserve page starts and sides, balanced columns
 and first baselines. Wraps and shaped rooms still refer to the actual column.
-The graph still materializes each page and frame and rebuilds the anchor index.
+The graph still builds the range index and the anchor index on each pass.
 
 While resolving object wraps, the graph records whether any blocks or
 outlines can reach text. Placed anchors add blocks. The thread column
@@ -2420,7 +2439,9 @@ or page position comes from a numbering record.
 The driver checks every range's inputs at present. If an insertion changes
 the number of ranges, later slots can change too. Under verify it compares
 taken records with fresh spelling and checks the sequence against a full
-build. Page and frame arrays are still materialized on each build.
+build. A physical range borrows the corresponding interval of the record's
+rows. It reads a page's label and id by offset without copying them to a
+page array.
 
 A page reads its own paint order with
 `litryn_publishing_layer_at`. Each row is local to the page. A body row binds
@@ -2429,7 +2450,22 @@ one graph the next occurrence takes the same rows when its owner, decoration
 selectors and ordered item inputs agree (`src/publishing_layers.c`). This works
 across inserted pages. Verification flattens the tree again and checks each
 field and the row count. The editor still receives the fully resolved order.
-The graph still visits each page and binds its frames on each build.
+With placements the first occurrence and each page with instances have
+separate bindings. Extra runs of bindings are indexed by their first page.
+They share the same page definitions and numbering as the first run. Within
+a run the break class and owner are fixed, and the physical side determines
+the selector. The graph binds one cycle and counts all its uses.
+
+Artwork text placement and layer binding take the same selector intervals
+from page order. A kept text place ends an interval even when there are no
+other instances on that page. After the first cycle produces no text, the
+rest of that interval has no instances. When text repeats, each placed
+copy still gets its own story and frame. Off-page warnings check one
+cycle of each layer run. Its top-level objects and output box repeat by
+side. A source location receives the warning once. Verification walks
+every position for placement, layer flattening and these warnings. Wrap
+geometry uses the same page selector as paint, including after a break
+and on blank pages.
 
 A generated page and its body frame refer to the current flow for the source
 location of its argument list (the insertion point for an omitted list).
@@ -2438,7 +2474,7 @@ page or frame carries its own origin. A spread blank keeps the spread's origin
 and an item frame keeps the item's. A diagnostic can report these locations.
 An edit still needs proof of its authored owner in the current publication.
 
-The graph still expands all page and frame records on each build. It checks every
+The graph still builds the physical ranges on each update. It checks every
 numbering range and rebuilds the column geometry for each used side. Semantic
 reading still visits every item holding notes, headings or lists. Only the graph
 used for face selection retains chunks between publications.

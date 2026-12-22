@@ -1959,9 +1959,10 @@ static bool grown_pdf(litryn_font_opentype *fonts, const char *source, const cha
     bool found = false;
     for (size_t i = 0; i < view.frame_count; ++i)
     {
-        if (!strcmp(view.frames[i].id, id))
+        const litryn_publishing_frame_view position = litryn_publishing_frame_at(view.order, i);
+        if (!strcmp(position.id, id))
         {
-            *frame = view.frames[i];
+            *frame = *position.definition;
             found = true;
         }
     }

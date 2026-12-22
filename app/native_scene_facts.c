@@ -194,7 +194,8 @@ static bool facts_hidden(const litryn_publishing_view *model, const litryn_text_
 {
     for (size_t k = 0; k < v->line_count; ++k)
     {
-        if (!model->frames[litryn_text_display_line_frame(v, k)].non_printing)
+        if (!litryn_publishing_frame_at(model->order, litryn_text_display_line_frame(v, k))
+                 .non_printing)
         {
             return false;
         }
@@ -395,9 +396,10 @@ static litryn_result facts_emit(const litryn_native_scene *s, const litryn_publi
     }
     for (size_t i = 0; i < model->page_count; ++i)
     {
-        const litryn_publishing_page *p = &model->pages[i];
+        const litryn_publishing_page_view p_place = litryn_publishing_page_at(model->order, i);
+        const litryn_publishing_page *p = p_place.definition;
         const litryn_page_box *b = &inspection.page_boxes[i];
-        TRY(facts_name(w, p->id));
+        TRY(facts_name(w, p_place.id));
         TRY(facts_length(w, p->paper->width));
         TRY(facts_length(w, p->paper->height));
         /* Its bleed by edge, and its slug when it has one. */
@@ -427,10 +429,11 @@ static litryn_result facts_emit(const litryn_native_scene *s, const litryn_publi
     }
     for (size_t i = 0; i < model->frame_count; ++i)
     {
-        const litryn_publishing_frame *f = &model->frames[i];
-        TRY(facts_name(w, f->id));
-        FACTS(f->page, f->story, f->next == SIZE_MAX ? UINT64_MAX : f->next, f->instance,
-              f->columns, f->paint);
+        const litryn_publishing_frame_view f_position = litryn_publishing_frame_at(model->order, i);
+        const litryn_publishing_frame *f = f_position.definition;
+        TRY(facts_name(w, f_position.id));
+        FACTS(f_position.page, f->story, f_position.next == SIZE_MAX ? UINT64_MAX : f_position.next,
+              f->instance, f->columns, f_position.paint);
         for (size_t j = 0; j < LITRYN_PUBLISHING_FRAME_LENGTHS; ++j)
         {
             TRY(facts_length(w, f->lengths[j]));
@@ -622,7 +625,8 @@ litryn_result litryn_native_scene_explain(const litryn_native_scene *s, const li
             litryn_native_explanation e = {.story = story,
                                            .paragraph = paragraph,
                                            .line = line,
-                                           .page = model.frames[frame].page,
+                                           .page =
+                                               litryn_publishing_frame_at(model.order, frame).page,
                                            .source = p->source,
                                            .length = p->length};
             bool add = false;
@@ -885,7 +889,8 @@ static litryn_result pdfx_pages(const litryn_native_scene *s, const litryn_publi
         litryn_authored_origin at = {.start = SIZE_MAX};
         if (mapped)
         {
-            const litryn_publishing_page *page = &view->pages[p];
+            const litryn_publishing_page *page =
+                litryn_publishing_page_definition_at(view->order, p);
             const size_t flow = page->sequence;
             if (flow < flows && reported[flow])
             {

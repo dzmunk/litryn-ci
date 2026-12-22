@@ -188,8 +188,8 @@ static litryn_result tree_finish(tree_stage *t, litryn_publishing_arrange_plan *
     {
         if (kept && edits[kept - 1].start == edits[i].start && !edits[kept - 1].delete_length)
         {
-            const size_t first = edits[kept - 1].insert_length,
-                         count = first + edits[i].insert_length;
+            const size_t first = edits[kept - 1].insert_length;
+            const size_t count = first + edits[i].insert_length;
             const size_t offset = t->bytes.length;
             if (count > t->reserved - offset)
             {
@@ -1068,7 +1068,10 @@ static litryn_result tree_moved_matrix(tree_stage *t, size_t at, size_t parent, 
     const litryn_publishing_effect *e = litryn_publish_effect_of(t->p, node);
     const litryn_authored_origin gone[5] = {e->x_binding, e->y_binding, e->rotate_binding,
                                             e->scale_binding, e->origin_binding};
-    r = tree_remove_bindings(&inner, gone, 5);
+    if (r == LITRYN_OK)
+    {
+        r = tree_remove_bindings(&inner, gone, 5);
+    }
     if (r == LITRYN_OK)
     {
         r = tree_set_binding(&inner, node->whole, e->matrix_binding, "matrix", text);
@@ -1456,7 +1459,7 @@ static litryn_result tree_rename(tree_stage *t, size_t at, const char *wanted_na
         const litryn_publishing_frame *frames = t->p->frames.data;
         for (size_t i = 0; i < t->p->source_frame_count; ++i)
         {
-            if (!strcmp(frames[i].id, node->id) && frames[i].listed.length)
+            if (!strcmp(frames[i].own_id, node->id) && frames[i].listed.length)
             {
                 TRY(tree_no_comment(t, frames[i].listed));
                 TRY(tree_edit_origin(t, frames[i].listed, wanted_name, length));
@@ -1884,7 +1887,8 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_GEOMETRY);
     }
-    size_t length = declaration.length, capacity = length;
+    size_t length = declaration.length;
+    size_t capacity = length;
     char *moved = NULL;
     litryn_result r = LITRYN_OK;
     if (q->dx.absolute.numerator || q->dy.absolute.numerator)
@@ -1929,7 +1933,8 @@ static bool tree_length_valid(litryn_quantity_length value)
 static litryn_result shade_length(tree_stage *t, litryn_quantity_length value, char *out,
                                   size_t size)
 {
-    const litryn_u64 n = value.absolute.numerator, d = value.absolute.denominator;
+    const litryn_u64 n = value.absolute.numerator;
+    const litryn_u64 d = value.absolute.denominator;
     if (n <= UINT64_MAX / 127 && d <= UINT64_MAX / 5)
     {
         char spelled[64];
@@ -1994,7 +1999,8 @@ static litryn_result tree_shade(tree_stage *t, const litryn_publishing_effect *e
     }
     else
     {
-        char a[128] = {0}, b[128] = {0};
+        char a[128] = {0};
+        char b[128] = {0};
         switch (part)
         {
             case 0:
@@ -3604,17 +3610,15 @@ static litryn_result tree_delete(tree_stage *t, const litryn_publishing_tree_req
                                  const size_t *selected)
 {
     const size_t count = t->p->nodes.length;
+    if (!count)
+    {
+        return tree_refuse(t, LITRYN_PUBLISHING_TREE_EMPTY);
+    }
     bool *removed_node = NULL;
-    if (count)
-    {
-        TRY(litryn_allocate(t->allocator, count, 1, (void **)&removed_node));
-        memset(removed_node, 0, count);
-    }
+    TRY(litryn_allocate(t->allocator, count, 1, (void **)&removed_node));
+    memset(removed_node, 0, count);
     const litryn_result r = tree_delete_marked(t, q, selected, removed_node);
-    if (removed_node)
-    {
-        litryn_deallocate(t->allocator, removed_node, count, 1);
-    }
+    litryn_deallocate(t->allocator, removed_node, count, 1);
     return r;
 }
 
@@ -3667,7 +3671,7 @@ static litryn_result tree_delete_threads(tree_stage *t, const bool *removed_node
     {
         bool touched = false;
         for (size_t at = stories[i].first_frame; at < t->p->source_frame_count;
-             at = frames[at].next)
+             at = frames[at].own_next)
         {
             touched |= frames[at].node != SIZE_MAX && removed_node[frames[at].node];
         }
@@ -3687,7 +3691,7 @@ static litryn_result tree_delete_threads(tree_stage *t, const bool *removed_node
         size_t kept = 0;
         list[used++] = '[';
         for (size_t at = stories[i].first_frame; at < t->p->source_frame_count;
-             at = frames[at].next)
+             at = frames[at].own_next)
         {
             if (frames[at].node != SIZE_MAX && removed_node[frames[at].node])
             {
@@ -3697,7 +3701,7 @@ static litryn_result tree_delete_threads(tree_stage *t, const bool *removed_node
                                    used <= 1 ? ""
                                    : spaced  ? ", "
                                              : ",",
-                                   frames[at].id);
+                                   frames[at].own_id);
             if (n < 0 || (size_t)n >= sizeof(list) - used - 1)
             {
                 return LITRYN_ERROR_LIMIT;
@@ -4172,12 +4176,12 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
  * page has no source to copy into. */
 static litryn_result copy_page(tree_stage *t, const char *id, size_t *row, size_t *owner)
 {
-    *row = find(&t->p->pages, id);
+    *row = litryn_publish_page_index(t->p, id);
     if (*row == SIZE_MAX)
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_UNKNOWN);
     }
-    const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + *row;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(t->p, *row);
     if (page->sequence != SIZE_MAX || page->opening == LITRYN_PUBLISHING_PAGE_BLANK ||
         t->owners[page->owner].kind != LITRYN_PUBLISHING_OWNER_PAGE)
     {
@@ -4196,12 +4200,13 @@ static litryn_result tree_page_delete(tree_stage *t, const litryn_publishing_tre
     size_t owner;
     TRY(copy_page(t, q->target, &row, &owner));
     const litryn_publishing_page *pages = t->p->pages.data;
-    const litryn_authored_origin whole = pages[row].declaration;
+    const litryn_publishing_page *selected = litryn_publishing_page_definition_at(t->p, row);
+    const litryn_authored_origin whole = selected->declaration;
     if (!whole.length)
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_DERIVED);
     }
-    if (pages[row].in_spread)
+    if (selected->in_spread)
     {
         /* The spread's call holds the page: count the designed pages it holds. */
         size_t held = 0;
@@ -4238,18 +4243,21 @@ static litryn_result tree_page_delete(tree_stage *t, const litryn_publishing_tre
             removed_node[at] = true;
         }
     }
-    litryn_result r = tree_delete_threads(t, removed_node);
     if (removed_node)
     {
+        const litryn_result threads = tree_delete_threads(t, removed_node);
         litryn_deallocate(t->allocator, removed_node, count, 1);
+        TRY(threads);
     }
     litryn_authored_origin gone;
-    r = r == LITRYN_OK ? litryn_publish_removal(t->p->source, t->revision, whole, &gone) : r;
+    TRY(litryn_publish_removal(t->p->source, t->revision, whole, &gone));
+    litryn_result r = LITRYN_OK;
     /* A page standing between blank lines takes one of them, so what stood before and after it
      * (two root declarations, two paragraphs of a paginate's text) stays one blank line apart. */
     const size_t end = gone.start + gone.length;
     char around[3] = {0};
-    if (r == LITRYN_OK && gone.start && end + 2 <= litryn_source_length(t->p->source))
+    if (gone.start && end <= litryn_source_length(t->p->source) &&
+        litryn_source_length(t->p->source) - end >= 2)
     {
         r = litryn_source_copy(t->p->source, t->revision, gone.start - 1, 1, around);
         r = r == LITRYN_OK ? litryn_source_copy(t->p->source, t->revision, end, 2, around + 1) : r;
@@ -4286,7 +4294,7 @@ static litryn_result set_page_paint(tree_stage *t, size_t row,
                                     const page_paint_value values[PAGE_PAINT_OPTIONS])
 {
     static const char *const names[PAGE_PAINT_OPTIONS] = {"decorations: ", "header: ", "footer: "};
-    const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + row;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(t->p, row);
     size_t room = 32;
     bool adds = false;
     for (size_t k = 0; k < PAGE_PAINT_OPTIONS; ++k)
@@ -4394,7 +4402,10 @@ static litryn_result tree_page_copy(tree_stage *t, const litryn_publishing_tree_
     {
         return tree_refuse(t, LITRYN_PUBLISHING_TREE_EMPTY);
     }
-    size_t from_row, from, to_row, to;
+    size_t from_row;
+    size_t from;
+    size_t to_row;
+    size_t to;
     TRY(copy_page(t, q->ids[0], &from_row, &from));
     TRY(copy_page(t, q->target, &to_row, &to));
     if (from == to)
@@ -4409,8 +4420,7 @@ static litryn_result tree_page_copy(tree_stage *t, const litryn_publishing_tree_
     {
         return r;
     }
-    const litryn_publishing_page *page =
-        (const litryn_publishing_page *)t->p->pages.data + from_row;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(t->p, from_row);
     size_t length = 0;
     for (size_t k = 0; k < PAGE_PAINT_OPTIONS; ++k)
     {
@@ -4446,11 +4456,13 @@ static litryn_result tree_page_copy(tree_stage *t, const litryn_publishing_tree_
 static litryn_result tree_detach(tree_stage *t, const litryn_publishing_tree_request *q)
 {
     const litryn_publishing *p = t->p;
-    size_t row, owner;
+    size_t row;
+    size_t owner;
     TRY(q->count ? tree_refuse(t, LITRYN_PUBLISHING_TREE_EMPTY) : LITRYN_OK);
     TRY(copy_page(t, q->target, &row, &owner));
     const litryn_publishing_placement *placements = p->placements.data;
-    size_t at = SIZE_MAX, last = SIZE_MAX;
+    size_t at = SIZE_MAX;
+    size_t last = SIZE_MAX;
     size_t length = 2; /* The remaining list's brackets and separators. */
     for (size_t k = t->owners[owner].first; k < t->owners[owner].end; k = t->nodes[k].end)
     {
@@ -4632,12 +4644,12 @@ static bool tree_owner_own(const tree_stage *t, size_t owner, bool copied, bool 
 /* Whether a designed page by id is the session's own with what it holds (tree_owner_own). */
 static bool tree_page_own(const tree_stage *t, const char *id, bool copied, bool content)
 {
-    const size_t row = find(&t->p->pages, id);
+    const size_t row = litryn_publish_page_index(t->p, id);
     if (row == SIZE_MAX)
     {
         return true; /* Unknown: the action's own refusal. */
     }
-    const litryn_publishing_page *page = (const litryn_publishing_page *)t->p->pages.data + row;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(t->p, row);
     return !litryn_publishing_page_origin(page, t->p->sequences.data).source_entry &&
            !page->declaration.source_entry && !page->decorations_origin.source_entry &&
            !page->margin_text_origins[0].source_entry &&

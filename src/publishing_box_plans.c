@@ -89,7 +89,8 @@ litryn_result litryn_publishing_use_input(const litryn_publishing *p, const litr
         {
             return LITRYN_OK;
         }
-        litryn_authored_origin binding, gone;
+        litryn_authored_origin binding;
+        litryn_authored_origin gone;
         TRY(litryn_publish_option_binding(source, revision, input, written, &binding));
         const litryn_result removed =
             litryn_publish_binding_removal(source, revision, binding, &gone);
@@ -268,8 +269,8 @@ litryn_result litryn_publishing_use_place(const litryn_publishing *p, const litr
     size_t start = 0;
     litryn_vector placed;
     litryn_result r = litryn_vector_init(&placed, p->allocator, 1, 1);
-    r = r == LITRYN_OK ? litryn_publish_object_insertion(p, find(&p->pages, page), record, used,
-                                                         &placed, &start)
+    r = r == LITRYN_OK ? litryn_publish_object_insertion(p, litryn_publish_page_index(p, page),
+                                                         record, used, &placed, &start)
                        : r;
     litryn_deallocate(p->allocator, record, needed, 1);
     if (r == LITRYN_OK && placed.length > capacity)
@@ -708,7 +709,8 @@ static litryn_result corner_edit(const litryn_publishing *p, const litryn_source
     char scratch[sizeof(added) + 16];
     if (parted)
     {
-        size_t parts = 0, last = 0;
+        size_t parts = 0;
+        size_t last = 0;
         for (size_t i = 0; i < 4; ++i)
         {
             const size_t end = cp->bindings[i].start + cp->bindings[i].length;
@@ -733,7 +735,8 @@ static litryn_result corner_edit(const litryn_publishing *p, const litryn_source
         else if (part.length)
         {
             /* The part goes, and with the last one the option. */
-            litryn_authored_origin binding = cp->bindings[k], gone;
+            litryn_authored_origin binding = cp->bindings[k];
+            litryn_authored_origin gone;
             if (parts == 1)
             {
                 TRY(litryn_publish_option_binding(source, revision, "corner", written, &binding));
@@ -1504,7 +1507,8 @@ static litryn_result baseline_grid_edit(const litryn_publishing *p, const litryn
                                         size_t length, char *bytes, size_t capacity,
                                         litryn_source_edit *out)
 {
-    litryn_u64 numerator = 0, denominator = 1;
+    litryn_u64 numerator = 0;
+    litryn_u64 denominator = 1;
     size_t decimals = 0;
     bool point = false;
     for (size_t i = 0; i < length; ++i)
@@ -1527,7 +1531,8 @@ static litryn_result baseline_grid_edit(const litryn_publishing *p, const litryn
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* Points to inches, in lowest terms, against the current value. */
-    litryn_u64 a = numerator, b = denominator * 72;
+    litryn_u64 a = numerator;
+    litryn_u64 b = denominator * 72;
     while (b)
     {
         const litryn_u64 r = a % b;
@@ -1535,7 +1540,8 @@ static litryn_result baseline_grid_edit(const litryn_publishing *p, const litryn
         b = r;
     }
     const litryn_quantity_length current = start ? p->baseline_grid_start : p->baseline_grid;
-    const litryn_u64 n = numerator ? numerator / a : 0, d = numerator ? denominator * 72 / a : 1;
+    const litryn_u64 n = numerator ? numerator / a : 0;
+    const litryn_u64 d = numerator ? denominator * 72 / a : 1;
     if (p->baseline_grid_origin[start].length &&
         (current.absolute.numerator
              ? current.absolute.numerator == n && current.absolute.denominator == d
@@ -1679,7 +1685,8 @@ static litryn_result paper_box_edit(const litryn_publishing *p, const litryn_sou
     }
     /* The paint's name however long, or the slug's inches; then, with no \\document record, its
      * declaration. */
-    litryn_spelling spelling, declaration;
+    litryn_spelling spelling;
+    litryn_spelling declaration;
     litryn_spelling_init(&spelling, p->allocator);
     litryn_spelling_init(&declaration, p->allocator);
     litryn_result r = litryn_spelling_append(&spelling, value, length);
@@ -1792,7 +1799,7 @@ static const litryn_publishing_margin_written *margin_owner(const litryn_publish
     for (size_t i = 0; i < p->pages.length && !now; ++i)
     {
         if (pages[i].sequence == SIZE_MAX && pages[i].opening != LITRYN_PUBLISHING_PAGE_BLANK &&
-            !strcmp(pages[i].id, owner))
+            !strcmp(pages[i].own_id, owner))
         {
             now = &pages[i].margin_written[field];
             *record = pages[i].own_origin;
@@ -1884,7 +1891,8 @@ static litryn_result margin_text_edit(const litryn_publishing *p, const litryn_s
             *out = (litryn_source_edit){0};
             return LITRYN_OK;
         }
-        litryn_authored_origin binding, gone;
+        litryn_authored_origin binding;
+        litryn_authored_origin gone;
         TRY(litryn_publish_option_binding(source, revision, name, now->value, &binding));
         TRY(litryn_publish_option_removal(source, revision, binding, &gone));
         litryn_source_edit edit = {.start = gone.start, .delete_length = gone.length};
@@ -1978,11 +1986,14 @@ litryn_result litryn_publishing_margin_text_typed(const litryn_publishing *p,
     litryn_publishing_view v;
     if (!litryn_publish_mutation_source(p, source, id, revision) || field > 1 || !text || !length ||
         !bytes || !out || !at || litryn_publishing_get(p, &v) != LITRYN_OK ||
-        page >= v.page_count || v.pages[page].opening == LITRYN_PUBLISHING_PAGE_BLANK)
+        page >= v.page_count ||
+        litryn_publishing_page_definition_at(v.order, page)->opening ==
+            LITRYN_PUBLISHING_PAGE_BLANK)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_page *on = &v.pages[page];
+    const litryn_publishing_page_view on_place = litryn_publishing_page_at(v.order, page);
+    const litryn_publishing_page *on = on_place.definition;
     const unsigned shown = litryn_publishing_margin_shown(&v, page, field);
     const unsigned level = shown ? (shown - 1u) / LITRYN_PUBLISHING_MARGIN_SLOTS : 0u;
     /* The owner writing what the page shows (litryn_publishing_margin_shown's level): the paginate
@@ -2001,7 +2012,7 @@ litryn_result litryn_publishing_margin_text_typed(const litryn_publishing *p,
     {
         flow = &v.sequences[on->sequence];
     }
-    const char *owner = flow ? flow->id : own_page ? on->id : "";
+    const char *owner = flow ? flow->id : own_page ? on_place.id : "";
     const litryn_publishing_margin_written *w = flow       ? &flow->margin_written[field]
                                                 : own_page ? &on->margin_written[field]
                                                            : &v.document_margins[field];
@@ -2010,7 +2021,7 @@ litryn_result litryn_publishing_margin_text_typed(const litryn_publishing *p,
     {
         /* Keys written and none of them the page's: the key of its kind. */
         const bool keyed = w->kinds[1] || w->kinds[2] || w->kinds[3] || w->kinds[4];
-        const bool first = on->occurrence == 1 || on->opening == LITRYN_PUBLISHING_PAGE_OPENED;
+        const bool first = on_place.occurrence == 1 || on->opening == LITRYN_PUBLISHING_PAGE_OPENED;
         slot = !keyed ? 0 : first ? 1 : 4;
     }
     unsigned char kinds[LITRYN_PUBLISHING_MARGIN_SLOTS];
@@ -2140,7 +2151,8 @@ litryn_result litryn_publishing_document_identity(const litryn_publishing *p,
             {
                 ++end;
             }
-            size_t from = at, to = end;
+            size_t from = at;
+            size_t to = end;
             while (from < to && value[from] == ' ')
             {
                 ++from;
@@ -2286,12 +2298,13 @@ static litryn_result decorations_plan(const litryn_publishing *p, const litryn_s
                                       decorations_room room)
 {
     /* A declared page, or a flow: generated pages take theirs from the flow. */
-    litryn_authored_origin value = {0}, whole = {0};
-    const size_t page = find(&p->pages, owner_id);
+    litryn_authored_origin value = {0};
+    litryn_authored_origin whole = {0};
+    const size_t page = litryn_publish_page_index(p, owner_id);
     const size_t flow = page == SIZE_MAX ? find(&p->sequences, owner_id) : SIZE_MAX;
     if (page != SIZE_MAX)
     {
-        const litryn_publishing_page *row = (const litryn_publishing_page *)p->pages.data + page;
+        const litryn_publishing_page *row = litryn_publishing_page_definition_at(p, page);
         if (row->sequence != SIZE_MAX || row->opening == LITRYN_PUBLISHING_PAGE_BLANK)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2390,7 +2403,8 @@ static litryn_result decorations_plan(const litryn_publishing *p, const litryn_s
             }
         }
         /* The same items are no edit, in brackets or one alone. */
-        const char *same = written, *asked = wanted;
+        const char *same = written;
+        const char *asked = wanted;
         if (kept >= 2 && written[0] == '[' && written[kept - 1] == ']')
         {
             ++same;
@@ -2532,7 +2546,8 @@ litryn_result litryn_publishing_decoration_field(const litryn_publishing *p,
     const size_t text = item->whole.start + item->whole.length;
     const size_t end = item->declaration.start + item->declaration.length;
     litryn_authored_origin body = {.start = text, .length = end > text ? end - text : 0};
-    unsigned char ends[2] = {0, 0}, before = 0;
+    unsigned char ends[2] = {0, 0};
+    unsigned char before = 0;
     if (item->whole.start < item->declaration.start || body.length < 2 ||
         end > litryn_source_length(source))
     {
@@ -2705,7 +2720,8 @@ static litryn_result unpainted_color(const litryn_source *source, litryn_u64 rev
                                      litryn_publishing_graphic_plan *plan)
 {
     const litryn_authored_origin stroke = g->stroke_value;
-    char color[96], spelled[256];
+    char color[96];
+    char spelled[256];
     int n = snprintf(color, sizeof(color), compact ? "(r:%s,g:%s,b:%s)" : "(r: %s, g: %s, b: %s)",
                      encoded[5], encoded[6], encoded[7]);
     if (n < 0 || (size_t)n >= sizeof(color))
@@ -2813,14 +2829,16 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     asked.shape = SIZE_MAX;
     asked.paints = line ? LITRYN_PUBLISHING_STROKED : 0u;
     TRY(litryn_publish_graphic_geometry(&asked));
-    const size_t target_page = free ? current->page : find(&p->pages, request->page_id);
+    const size_t target_page =
+        free ? current->page : litryn_publish_page_index(p, request->page_id);
 
     litryn_publishing_graphic_plan plan = {0};
     char encoded[8][128];
     char record[1024];
-    char added[300] = {0}, listed[sizeof(added) + 4];
+    char added[300] = {0};
+    char listed[sizeof(added) + 4];
     size_t added_length = 0;
-    char wrap[2][160];
+    char stroke_tail[160];
     char scratch[512];
     const size_t lengths = line ? 5 : 4;
     const bool shaped = current && current->shape != SIZE_MAX;
@@ -2915,24 +2933,24 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
                     return LITRYN_ERROR_RELATIONSHIP; /* A record with neither part. */
                 }
                 const bool bare = paint.start == stroke.start && paint.length == stroke.length;
-                const int tail =
-                    snprintf(wrap[1], sizeof(wrap[1]), compact ? ",width:%s%s" : ", width: %s%s",
-                             encoded[4], bare ? ")" : "");
-                if (tail < 0 || (size_t)tail >= sizeof(wrap[1]))
+                const int tail = snprintf(stroke_tail, sizeof(stroke_tail),
+                                          compact ? ",width:%s%s" : ", width: %s%s", encoded[4],
+                                          bare ? ")" : "");
+                if (tail < 0 || (size_t)tail >= sizeof(stroke_tail))
                 {
                     return LITRYN_ERROR_LIMIT;
                 }
                 if (bare)
                 {
                     /* A bare paint becomes the record's paint. */
-                    strcpy(wrap[0], compact ? "(paint:" : "(paint: ");
+                    const char *prefix = compact ? "(paint:" : "(paint: ";
                     TRY(litryn_publish_object_plan_add(
                         plan.edits, &plan.count, 12, (litryn_authored_origin){.start = paint.start},
-                        wrap[0], strlen(wrap[0])));
+                        prefix, strlen(prefix)));
                 }
                 TRY(litryn_publish_object_plan_add(
                     plan.edits, &plan.count, 12,
-                    (litryn_authored_origin){.start = paint.start + paint.length}, wrap[1],
+                    (litryn_authored_origin){.start = paint.start + paint.length}, stroke_tail,
                     (size_t)tail));
                 continue;
             }
@@ -3368,7 +3386,8 @@ litryn_result litryn_publishing_free_graphic_move(
         bool same = true;
         for (size_t k = 0; k < whole.length && same; ++k)
         {
-            char a = 0, b = 0;
+            char a = 0;
+            char b = 0;
             TRY(litryn_publish_source_byte(source, revision, whole.start + k, &a));
             TRY(litryn_publish_source_byte(source, revision, at + k, &b));
             same = a == b;
@@ -3684,7 +3703,7 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(image_request_check(request));
-    target_page = find(&p->pages, request->page_id);
+    target_page = litryn_publish_page_index(p, request->page_id);
 
     litryn_publishing_image_plan plan = {0};
     char encoded[4][128];

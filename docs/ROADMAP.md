@@ -357,10 +357,10 @@ unchanged.
 
 The counts are the five fields added within each growing row at 264 pages, viewport
 publication. They describe the work to remove, with no weighting for the cost of a record.
+The graph is flat on this input. Semantic entries still grow for notes, lists and contents.
 
 | Step | Reader | Records | End state |
 | --- | --- | ---: | --- |
-| 2 | Graph | 1,083 | Follow changed nodes and declared reads. Retain unaffected page records and labels. |
 | 2 | Realization | 11,867 | Hold places, occurrences and contexts in relative chunks. Derive bases from sums. |
 | 2 | Evaluated view | 7,911 | Take held ranges and the source index directly. Project only changed or requested positions. |
 | 4 | Pagination | 3,955 | Share placement runs after cursor convergence. Charge genuinely shifted breaks per affected page. |
@@ -485,6 +485,15 @@ reader still scans an unaffected range.
   including when an insertion changes the side of every later occurrence.
   Scene and display take the rounded trim from the same paper. The scene
   uses the outer bounds kept with the frame's column geometry.
+- Done. The graph stores one body frame definition per used side of a flow.
+  The same lookup binds written frames, generated bodies and artwork instances
+  to current page and paint order. Placement and its reuse check read the same
+  column inputs for spans and first baselines.
+- Done. Within a graph, physical ranges own one or two page definitions.
+  Generated ids and labels come from the retained numbering records.
+  Artwork text and layer bindings share selector intervals and stop at
+  placed text. Off-page warnings read one cycle per layer run. The editor
+  uses the same lookup for the current page and frame order.
 - Open first. Keep page, frame and layer geometry by range across graph updates.
   Bound explicit spanning continuations and queries for present wraps.
   Carry changes from page order to numbering without reading every range.

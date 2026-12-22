@@ -1109,7 +1109,10 @@ static litryn_result place_headings(litryn_native_publication *p,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_semantic_placement placed = {
-            .entry = e, .page = graph->frames[litryn_text_display_line_frame(&display, line)].page};
+            .entry = e,
+            .page = litryn_publishing_frame_at(graph->order,
+                                               litryn_text_display_line_frame(&display, line))
+                        .page};
         TRY(litryn_vector_append(&p->placed, &placed, 1));
     }
     p->placements =
@@ -1906,11 +1909,14 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
             {
                 continue; /* Overset: set on no page. */
             }
-            const size_t page = graph->frames[litryn_text_display_line_frame(&display, line)].page;
+            const size_t page = litryn_publishing_frame_at(
+                                    graph->order, litryn_text_display_line_frame(&display, line))
+                                    .page;
             if (page < graph->page_count)
             {
                 /* A label set twice reads its first row (litryn_semantic_pages_order). */
-                TRY(table_set(out, names, labels[k].label, graph->pages[page].label));
+                TRY(table_set(out, names, labels[k].label,
+                              litryn_publishing_page_at(graph->order, page).label));
             }
         }
     }
@@ -1964,12 +1970,14 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         {
             continue;
         }
-        const size_t page = graph->frames[litryn_text_display_line_frame(&display, line)].page;
+        const size_t page =
+            litryn_publishing_frame_at(graph->order, litryn_text_display_line_frame(&display, line))
+                .page;
         if (page < graph->page_count)
         {
             char key[sizeof(LITRYN_SEMANTIC_PAGE_ENTRY) + 20];
             snprintf(key, sizeof(key), LITRYN_SEMANTIC_PAGE_ENTRY, e);
-            TRY(table_set(out, names, key, graph->pages[page].label));
+            TRY(table_set(out, names, key, litryn_publishing_page_at(graph->order, page).label));
         }
     }
     /* Each page, frame, story and paginate a reference read (LANGUAGE §12): a page's own
@@ -1991,7 +1999,7 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
         }
         else if (kind == LITRYN_PUBLISHING_ELEMENT_FRAME && row < graph->frame_count)
         {
-            page = graph->frames[row].page;
+            page = litryn_publishing_frame_at(graph->order, row).page;
         }
         else if (kind == LITRYN_PUBLISHING_ELEMENT_STORY && row < stories &&
                  children[row].current && children[row].current->frame)
@@ -2002,12 +2010,14 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
             if (display.framed && display.line_count &&
                 litryn_text_display_line_frame(&display, 0) < graph->frame_count)
             {
-                page = graph->frames[litryn_text_display_line_frame(&display, 0)].page;
+                page = litryn_publishing_frame_at(graph->order,
+                                                  litryn_text_display_line_frame(&display, 0))
+                           .page;
             }
         }
         if (page < graph->page_count)
         {
-            TRY(table_set(out, names, id, graph->pages[page].label));
+            TRY(table_set(out, names, id, litryn_publishing_page_at(graph->order, page).label));
         }
     }
     /* Each page field's own page, and the last page's label. */
@@ -2028,16 +2038,19 @@ litryn_result litryn_native_publication_page_table(const litryn_native_publicati
             continue;
         }
         const size_t page =
-            graph->frames[litryn_text_display_line_frame(&display, fields[k].line)].page;
+            litryn_publishing_frame_at(graph->order,
+                                       litryn_text_display_line_frame(&display, fields[k].line))
+                .page;
         if (page < graph->page_count)
         {
-            TRY(table_set(out, names, fields[k].key, graph->pages[page].label));
+            TRY(table_set(out, names, fields[k].key,
+                          litryn_publishing_page_at(graph->order, page).label));
         }
     }
     if (graph->page_count)
     {
         TRY(table_set(out, names, LITRYN_SEMANTIC_PAGE_COUNT,
-                      graph->pages[graph->page_count - 1].label));
+                      litryn_publishing_page_at(graph->order, graph->page_count - 1).label));
     }
     /* By label, each once, its first row kept: every reader finds a row in logarithmic time. */
     size_t kept = 0;

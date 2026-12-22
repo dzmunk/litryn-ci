@@ -41,12 +41,12 @@ litryn_result litryn_publish_text_places(collector *c)
         m->text_uses += text_placement(m, p);
     }
     const litryn_publishing_occurrences *o = c->occurrences;
-    const litryn_publishing_frame *frames = m->frames.data;
     for (size_t k = 0; o && o->places && !o->omit_furniture && k < o->place_count; ++k)
     {
         const litryn_publishing_text_place *at = &o->places[k];
-        if (!text_placement(m, at->placement) || at->page >= m->pages.length ||
-            at->frame >= m->frames.length || frames[at->frame].page != at->page)
+        if (!text_placement(m, at->placement) || at->page >= m->page_count ||
+            at->frame >= litryn_publish_frame_count(m) ||
+            litryn_publishing_frame_at(m, at->frame).page != at->page)
         {
             continue;
         }
@@ -567,8 +567,8 @@ litryn_result litryn_publish_frame_shapes(collector *c)
         {
             continue;
         }
-        litryn_publishing_frame f = {.id = "",
-                                     .page_id = "",
+        litryn_publishing_frame f = {.own_id = "",
+                                     .own_page_id = "",
                                      .story_id = "",
                                      .next_id = "",
                                      .shape_id = "",

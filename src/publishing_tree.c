@@ -405,7 +405,8 @@ static litryn_result group_effect(collector *c, litryn_authored_handle h,
          * problem (3415), left out, the named ones kept. */
         if (e->has_translate || e->has_rotate || e->has_scale || e->has_skew || e->has_origin)
         {
-            litryn_authored_origin value, binding;
+            litryn_authored_origin value;
+            litryn_authored_origin binding;
             TRY(litryn_publish_field_binding(c, h, "matrix", &value, &binding));
             return hinted(c, binding, LITRYN_PUBLISHING_HINT_TRANSFORM_TWICE);
         }
@@ -2571,11 +2572,11 @@ bool litryn_publish_furniture_geometry(const litryn_publishing_furniture *item)
  * flow's first page and each page a `break-before` opens, else its side's. Every other node is on
  * each page of its owner. */
 bool litryn_publish_decoration_on(const litryn_publishing_node *row,
-                                  const litryn_publishing_page *page)
+                                  const litryn_publishing_page *page, unsigned occurrence)
 {
     /* `first` is a paginate's first page and each page a `break-before` page break opens
      * (LANGUAGE §7). */
-    const bool first = page->occurrence == 1 || page->opening == LITRYN_PUBLISHING_PAGE_OPENED;
+    const bool first = occurrence == 1 || page->opening == LITRYN_PUBLISHING_PAGE_OPENED;
     const unsigned class_bit = (first ? 0u : 3u) + page->side;
     return page->opening != LITRYN_PUBLISHING_PAGE_BLANK && ((row->on >> class_bit) & 1u);
 }
@@ -2587,22 +2588,28 @@ litryn_publishing_side litryn_publishing_alignment_side(const litryn_publishing_
     {
         return LITRYN_PUBLISHING_SIDE_NONE;
     }
-    if (!v->page_count || v->pages[0].side == LITRYN_PUBLISHING_SIDE_NONE)
+    if (!v->page_count ||
+        litryn_publishing_page_definition_at(v->order, 0)->side == LITRYN_PUBLISHING_SIDE_NONE)
     {
         return LITRYN_PUBLISHING_SIDE_RIGHT;
     }
     const litryn_publishing_story *text = &v->stories[story];
     if (text->instance)
     {
-        return (litryn_publishing_side)v->pages[v->instances[text->instance - 1].page].side;
+        return (litryn_publishing_side)litryn_publishing_page_definition_at(
+                   v->order, v->instances[text->instance - 1].page)
+            ->side;
     }
     /* A paginate can grow even when the graph so far has a single page. A story
      * confined to one frame cannot move to another page during composition. */
     const size_t frame = text->first_frame;
-    if (!text->paginated && frame < v->frame_count && v->frames[frame].next == SIZE_MAX &&
-        v->frames[frame].page < v->page_count)
+    if (!text->paginated && frame < v->frame_count &&
+        litryn_publishing_frame_at(v->order, frame).next == SIZE_MAX &&
+        litryn_publishing_frame_at(v->order, frame).page < v->page_count)
     {
-        return (litryn_publishing_side)v->pages[v->frames[frame].page].side;
+        return (litryn_publishing_side)litryn_publishing_page_at(
+                   v->order, litryn_publishing_frame_at(v->order, frame).page)
+            .definition->side;
     }
     return LITRYN_PUBLISHING_SIDE_NONE;
 }
@@ -2614,13 +2621,14 @@ unsigned litryn_publishing_margin_shown(const litryn_publishing_view *v, size_t 
     {
         return 0;
     }
-    const litryn_publishing_page *at = &v->pages[page];
+    const litryn_publishing_page_view position = litryn_publishing_page_at(v->order, page);
+    const litryn_publishing_page *at = position.definition;
     if (at->opening == LITRYN_PUBLISHING_PAGE_BLANK || at->owner >= v->owner_count)
     {
         return 0;
     }
     /* Its class, as litryn_publish_decoration_on reads it. */
-    const bool first = at->occurrence == 1 || at->opening == LITRYN_PUBLISHING_PAGE_OPENED;
+    const bool first = position.occurrence == 1 || at->opening == LITRYN_PUBLISHING_PAGE_OPENED;
     const unsigned class_bit = (first ? 0u : 3u) + at->side;
     return v->owners[at->owner].margin_shown[field][class_bit];
 }
@@ -2643,7 +2651,7 @@ bool litryn_publishing_margin_text_written(const litryn_publishing_view *v, size
      * owner (its \page, or the paginate making it). */
     const unsigned level = (shown - 1u) / LITRYN_PUBLISHING_MARGIN_SLOTS;
     const unsigned slot = (shown - 1u) % LITRYN_PUBLISHING_MARGIN_SLOTS;
-    const litryn_publishing_page *page = &v->pages[at];
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(v->order, at);
     const litryn_publishing_margin_written *w =
         level == 0 ? &v->document_margins[field]
         : level == 2 && page->sequence != SIZE_MAX
@@ -2662,11 +2670,17 @@ bool litryn_publishing_margin_text_written(const litryn_publishing_view *v, size
            text.length <= s->whole.length - (text.start - s->whole.start);
 }
 
-bool litryn_publish_node_on_page(const litryn_publishing *m, size_t node, size_t page)
+bool litryn_publishing_node_on_page(const litryn_publishing *m, size_t node, size_t page)
 {
+    if (!m || node >= m->nodes.length || page >= m->page_count)
+    {
+        return false;
+    }
     const litryn_publishing_node *row = (const litryn_publishing_node *)m->nodes.data + node;
-    const litryn_publishing_page *p = (const litryn_publishing_page *)m->pages.data + page;
+    const litryn_publishing_page_view position = litryn_publishing_page_at(m, page);
+    const litryn_publishing_page *p = position.definition;
     /* A blank page carries nothing, decorations included (LANGUAGE §4 rule 7). */
-    return p->opening != LITRYN_PUBLISHING_PAGE_BLANK && litryn_publish_decoration_on(row, p) &&
+    return p->opening != LITRYN_PUBLISHING_PAGE_BLANK &&
+           litryn_publish_decoration_on(row, p, position.occurrence) &&
            (row->owner == p->owner || (row->owner == p->decorated && !row->margin_text));
 }

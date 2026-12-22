@@ -4060,8 +4060,10 @@ static effective profile_of(const job *j, const litryn_publishing *graph)
     if (graph && litryn_publishing_get(graph, &view) == LITRYN_OK && view.page_count)
     {
         e.page_known = true;
-        e.page_width_pt = points(&view.pages[0].paper->width);
-        e.page_height_pt = points(&view.pages[0].paper->height);
+        e.page_width_pt =
+            points(&litryn_publishing_page_definition_at(view.order, 0)->paper->width);
+        e.page_height_pt =
+            points(&litryn_publishing_page_definition_at(view.order, 0)->paper->height);
         /* A document-wide report: true only when every story agrees, none speaks for all. */
         e.line_composer = view.source_story_count != 0;
         for (size_t i = 0; e.line_composer && i < view.source_story_count; ++i)

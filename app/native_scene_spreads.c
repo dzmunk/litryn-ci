@@ -27,11 +27,17 @@ litryn_result litryn_native_scene_spread_places(litryn_native_scene *s,
     for (size_t p = 0; p < model->page_count;)
     {
         size_t end = p + 1;
-        if (model->pages[p].in_spread && model->pages[p].spread.length)
+        const litryn_publishing_page *first = litryn_publishing_page_definition_at(model->order, p);
+        if (first->in_spread && first->spread.length)
         {
-            while (end < model->page_count && model->pages[end].in_spread &&
-                   !model->pages[end].spread.length)
+            while (end < model->page_count)
             {
+                const litryn_publishing_page *next =
+                    litryn_publishing_page_definition_at(model->order, end);
+                if (!next->in_spread || next->spread.length)
+                {
+                    break;
+                }
                 ++end;
             }
         }
@@ -51,7 +57,8 @@ litryn_result litryn_native_scene_spread_places(litryn_native_scene *s,
             for (size_t k = p; k < end; ++k)
             {
                 TRY(charge(s, 1));
-                const litryn_publishing_page *page = &model->pages[k];
+                const litryn_publishing_page *page =
+                    litryn_publishing_page_definition_at(model->order, k);
                 litryn_layout_unit at[2];
                 litryn_layout_unit size[2];
                 TRY(signed_units(page->spread_at[0], &at[0]));

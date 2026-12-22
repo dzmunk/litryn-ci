@@ -1051,12 +1051,22 @@ static bool library_object_properties(void)
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK);
         CHECK(v.warning_count == 0);
-        CHECK(v.frames[0].columns == 2 &&
-              v.frames[0].lengths[LITRYN_PUBLISHING_GUTTER].absolute.numerator == 1 &&
-              v.frames[0].lengths[LITRYN_PUBLISHING_GUTTER].absolute.denominator == 4 &&
-              !v.frames[0].origins[LITRYN_PUBLISHING_GUTTER].length &&
-              v.frames[0].lengths[LITRYN_PUBLISHING_INSET].absolute.numerator == 1 &&
-              v.frames[0].lengths[LITRYN_PUBLISHING_INSET].absolute.denominator == 18);
+        CHECK(litryn_publishing_frame_at(v.order, 0).definition->columns == 2 &&
+              litryn_publishing_frame_at(v.order, 0)
+                      .definition->lengths[LITRYN_PUBLISHING_GUTTER]
+                      .absolute.numerator == 1 &&
+              litryn_publishing_frame_at(v.order, 0)
+                      .definition->lengths[LITRYN_PUBLISHING_GUTTER]
+                      .absolute.denominator == 4 &&
+              !litryn_publishing_frame_at(v.order, 0)
+                   .definition->origins[LITRYN_PUBLISHING_GUTTER]
+                   .length &&
+              litryn_publishing_frame_at(v.order, 0)
+                      .definition->lengths[LITRYN_PUBLISHING_INSET]
+                      .absolute.numerator == 1 &&
+              litryn_publishing_frame_at(v.order, 0)
+                      .definition->lengths[LITRYN_PUBLISHING_INSET]
+                      .absolute.denominator == 18);
         CHECK(v.graphics[0].overprint == LITRYN_PUBLISHING_FILLED &&
               !v.graphics[0].overprint_binding.length);
         size_t groups = 0;
@@ -1461,10 +1471,12 @@ static bool lua_values_in_options(void)
                            litryn_publishing_get(graph.result, &view) == LITRYN_OK;
         if (cases[i].hint == LITRYN_PUBLISHING_HINT_NONE
                 ? !ready ||
-                      view.frames[0].lengths[LITRYN_PUBLISHING_X].absolute.numerator !=
-                          cases[i].numerator ||
-                      view.frames[0].lengths[LITRYN_PUBLISHING_X].absolute.denominator !=
-                          cases[i].denominator
+                      litryn_publishing_frame_at(view.order, 0)
+                              .definition->lengths[LITRYN_PUBLISHING_X]
+                              .absolute.numerator != cases[i].numerator ||
+                      litryn_publishing_frame_at(view.order, 0)
+                              .definition->lengths[LITRYN_PUBLISHING_X]
+                              .absolute.denominator != cases[i].denominator
                 : graph.outcome != LITRYN_PUBLISHING_UNSUPPORTED || graph.hint != cases[i].hint)
         {
             fprintf(stderr, "Lua option case %zu: outcome %d hint %d\n", i, (int)graph.outcome,

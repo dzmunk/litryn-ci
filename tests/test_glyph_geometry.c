@@ -1,6 +1,7 @@
 #include "block_geometry_fixture.h"
 #include "glyph_geometry.h"
 #include "glyph_inputs.h"
+#include "glyph_order.h"
 #include "glyph_origins.h"
 
 #include "glyph_geometry_checks.h"
@@ -1531,6 +1532,43 @@ static bool input_ranges(const litryn_line_compose_view *v, const chain *c)
     return true;
 }
 
+/* In paint order even a thread crossing pages needs no index. In the
+ * reverse thread, two columns of the same frame retain their own order. */
+static bool column_order(const litryn_publishing *model, const litryn_publishing_flow_view *flow)
+{
+    litryn_publishing_view graph;
+    CHECK(litryn_publishing_get(model, &graph) == LITRYN_OK && flow->column_count == 3);
+    litryn_publishing_flow_column columns[] = {flow->columns[2], flow->columns[1], flow->columns[1],
+                                               flow->columns[0]};
+    litryn_publishing_flow_view input = *flow;
+    input.columns = columns;
+    input.column_count = 4;
+    test_allocator_state memory = {.fail_on_attempt = 1};
+    litryn_glyph_column_position *order = NULL;
+    CHECK(litryn_glyph_order_columns(test_allocator_make(&memory), &graph, &input, &order) ==
+              LITRYN_OK &&
+          !order && !memory.attempts);
+    columns[0].box.page = 2;
+    CHECK(litryn_glyph_order_columns(test_allocator_make(&memory), &graph, &input, &order) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !order && !memory.attempts);
+    columns[0] = flow->columns[0];
+    columns[3] = flow->columns[2];
+    CHECK(litryn_glyph_order_columns(test_allocator_make(&memory), &graph, &input, &order) ==
+              LITRYN_ERROR_OUT_OF_MEMORY &&
+          !order && !memory.live_count);
+    memory.fail_on_attempt = 0;
+    CHECK(litryn_glyph_order_columns(test_allocator_make(&memory), &graph, &input, &order) ==
+              LITRYN_OK &&
+          order);
+    CHECK(order[0].column == 3 && order[1].column == 1 && order[2].column == 2 &&
+          order[3].column == 0);
+    litryn_deallocate(test_allocator_make(&memory), order, 4 * sizeof(*order),
+                      _Alignof(litryn_glyph_column_position));
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
 static bool frame_paint(void)
 {
     static const char document[] =
@@ -1579,6 +1617,7 @@ static bool frame_paint(void)
     CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &fq, &flow) == LITRYN_OK);
     litryn_publishing_flow_view fv;
     CHECK(litryn_publishing_flow_get(flow, &fv) == LITRYN_OK && fv.placed_lines == 6 && fv.overset);
+    CHECK(column_order(model.result, &fv));
     litryn_glyph_geometry_request q = {.flow = flow};
     litryn_glyph_geometry_report report;
     test_allocator_state memory = {0};

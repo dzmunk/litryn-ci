@@ -60,7 +60,7 @@ struct litryn_content_assembly
     litryn_assembly_report report;
     litryn_authored_handle root, configuration;
     /* The pages written in this story's text, when it is a paginate's: their calls are skipped. */
-    const litryn_publishing_page *pages;
+    const litryn_publishing *page_order;
     const size_t *insertions;
     size_t insertion_count;
     litryn_vector stack, events, calls, bindings, slots;
@@ -913,7 +913,8 @@ static litryn_result written_page(litryn_content_assembly *a, litryn_authored_ha
     }
     for (size_t p = 0; p < a->insertion_count && !*out; ++p)
     {
-        *out = litryn_authored_handle_equal(a->pages[a->insertions[p]].call, call);
+        *out = litryn_authored_handle_equal(
+            litryn_publishing_page_definition_at(a->page_order, a->insertions[p])->call, call);
     }
     return LITRYN_OK;
 }
@@ -1256,7 +1257,7 @@ static litryn_result initialize(litryn_content_assembly *a)
         }
     }
     litryn_authored_handle selected = a->root;
-    a->pages = NULL;
+    a->page_order = NULL;
     a->insertions = NULL;
     a->insertion_count = 0;
     if (a->request.document.publishing)
@@ -1277,7 +1278,7 @@ static litryn_result initialize(litryn_content_assembly *a)
                 if (flow->insertion_count)
                 {
                     a->insertions = view.insertions + flow->first_insertion;
-                    a->pages = view.pages;
+                    a->page_order = view.order;
                     a->insertion_count = flow->insertion_count;
                 }
             }

@@ -148,13 +148,12 @@ static void frame_bounds(const litryn_publishing_frame *f, int64_t out[4])
 
 const int64_t *litryn_publishing_frame_bounds(const litryn_publishing *p, size_t frame)
 {
-    if (!p || frame >= p->frames.length)
+    if (!p || frame >= litryn_publish_frame_count(p))
     {
         return NULL;
     }
-    const litryn_publishing_frame *frames = p->frames.data;
     const column_set *sets = p->column_sets.data;
-    const size_t index = frames[frame].column_set;
+    const size_t index = litryn_publishing_frame_at(p, frame).definition->column_set;
     return index < p->column_sets.length ? sets[index].outer : NULL;
 }
 
@@ -167,7 +166,7 @@ litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publ
         q[i] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->lengths[i]};
     }
     column_set set = {
-        .first = p->column_edges.length, .count = 1, .next = f->generated ? SIZE_MAX : f->next};
+        .first = p->column_edges.length, .count = 1, .next = f->generated ? SIZE_MAX : f->own_next};
     frame_bounds(f, set.outer);
     set.status = exact_width(q, f->columns, &set.width);
     if (f->columns > SIZE_MAX - set.first)
@@ -187,11 +186,11 @@ litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publ
 
 size_t litryn_publishing_next_column_frame(const litryn_publishing *p, size_t frame)
 {
-    if (!p || frame >= p->frames.length)
+    if (!p || frame >= litryn_publish_frame_count(p))
     {
         return SIZE_MAX;
     }
-    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(p, frame).definition;
     return ((const column_set *)p->column_sets.data)[f->column_set].next;
 }
 
@@ -201,7 +200,7 @@ size_t litryn_publishing_next_column_frame(const litryn_publishing *p, size_t fr
 static litryn_result thread_columns(const litryn_publishing *p, size_t story, size_t first,
                                     litryn_publishing_thread_columns *out)
 {
-    const litryn_publishing_frame *frames = p->frames.data;
+    const litryn_publishing_frame *head = litryn_publishing_frame_at(p, first).definition;
     const column_set *sets = p->column_sets.data;
     const litryn_publishing_column_edges *edges = p->column_edges.data;
     size_t visited = 0;
@@ -209,16 +208,17 @@ static litryn_result thread_columns(const litryn_publishing *p, size_t story, si
     bool multiple = false;
     bool different = false;
     out->first_baseline = SIZE_MAX;
-    for (size_t i = first; i != SIZE_MAX; i = sets[frames[i].column_set].next)
+    size_t next = SIZE_MAX;
+    for (size_t i = first; i != SIZE_MAX; i = next)
     {
-        if (i >= p->frames.length || frames[i].story != story ||
-            frames[i].column_set >= p->column_sets.length)
+        const litryn_publishing_frame *f = litryn_publishing_frame_at(p, i).definition;
+        if (!f || f->story != story || f->column_set >= p->column_sets.length)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_publishing_frame *f = frames + i;
+        next = sets[f->column_set].next;
         const column_set *set = sets + f->column_set;
-        if (!set->count || set->count > p->frames.length - visited ||
+        if (!set->count || set->count > litryn_publish_frame_count(p) - visited ||
             f->columns > (SIZE_MAX - out->regions) / set->count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -248,12 +248,11 @@ static litryn_result thread_columns(const litryn_publishing *p, size_t story, si
             TRY(litryn_quantity_equal(first_width, width, &equal));
             out->unequal |= !equal;
             const litryn_quantity a = {.kind = LITRYN_QUANTITY_LENGTH,
-                                       .as.length =
-                                           frames[first].lengths[LITRYN_PUBLISHING_GUTTER]};
+                                       .as.length = head->lengths[LITRYN_PUBLISHING_GUTTER]};
             const litryn_quantity b = {.kind = LITRYN_QUANTITY_LENGTH,
                                        .as.length = f->lengths[LITRYN_PUBLISHING_GUTTER]};
             TRY(litryn_quantity_equal(a, b, &equal));
-            different |= !equal || f->columns != frames[first].columns;
+            different |= !equal || f->columns != head->columns;
         }
         for (size_t k = 0; k < f->columns; ++k)
         {
@@ -279,10 +278,8 @@ static litryn_result thread_columns(const litryn_publishing *p, size_t story, si
 litryn_result litryn_publish_placed_columns(litryn_publishing *p)
 {
     litryn_publishing_frame *frames = p->frames.data;
-    const size_t placed = p->frames.length - p->generated_frame_count;
-    for (size_t n = 0; n < placed; ++n)
+    for (size_t i = 0; i < p->frames.length; ++i)
     {
-        const size_t i = n < p->source_frame_count ? n : n + p->generated_frame_count;
         TRY(litryn_publish_columns_add(p, &frames[i], &frames[i].column_set));
     }
     litryn_publishing_story *stories = p->stories.data;
@@ -298,11 +295,11 @@ litryn_result litryn_publish_placed_columns(litryn_publishing *p)
 litryn_result litryn_publishing_column_width(const litryn_publishing *p, size_t frame,
                                              litryn_quantity *out)
 {
-    if (!p || !out || frame >= p->frames.length)
+    if (!p || !out || frame >= litryn_publish_frame_count(p))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(p, frame).definition;
     const column_set *set = (const column_set *)p->column_sets.data + f->column_set;
     if (set->status == LITRYN_OK)
     {
@@ -314,11 +311,12 @@ litryn_result litryn_publishing_column_width(const litryn_publishing *p, size_t 
 litryn_result litryn_publishing_column_edges_at(const litryn_publishing *p, size_t frame,
                                                 size_t column, litryn_publishing_column_edges *out)
 {
-    if (!p || !out || frame >= p->frames.length)
+    if (!p || !out || frame >= litryn_publish_frame_count(p))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    const litryn_publishing_frame_view located = litryn_publishing_frame_at(p, frame);
+    const litryn_publishing_frame *f = located.definition;
     if (column >= f->columns)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -327,10 +325,8 @@ litryn_result litryn_publishing_column_edges_at(const litryn_publishing *p, size
     *out = ((const litryn_publishing_column_edges *)p->column_edges.data)[set->first + column];
     if (out->status == LITRYN_OK)
     {
-        out->page = f->page;
-        out->side = f->page < p->pages.length
-                        ? ((const litryn_publishing_page *)p->pages.data)[f->page].side
-                        : 0;
+        out->page = located.page;
+        out->side = located.page < p->page_count ? litryn_publish_page_side(p, located.page) : 0;
     }
     return LITRYN_OK;
 }

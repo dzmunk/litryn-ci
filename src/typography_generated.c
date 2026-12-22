@@ -231,7 +231,7 @@ static litryn_result running_head(builder *b, const litryn_authored_handle *valu
     }
     else
     {
-        const litryn_publishing_page *p = &view.pages[page];
+        const litryn_publishing_page *p = litryn_publishing_page_definition_at(view.order, page);
         const size_t sequence = p->sequence != SIZE_MAX ? p->sequence
                                 : p->inserted           ? p->inserted - 1
                                                         : SIZE_MAX;
@@ -240,7 +240,9 @@ static litryn_result running_head(builder *b, const litryn_authored_handle *valu
     const litryn_semantic_index *index = index_of(b);
     const litryn_semantic_entry *entries = index->entries.data;
     const litryn_semantic_placement *placed = b->request->placements->items;
-    size_t first = SIZE_MAX, last = SIZE_MAX, before = SIZE_MAX;
+    size_t first = SIZE_MAX;
+    size_t last = SIZE_MAX;
+    size_t before = SIZE_MAX;
     for (size_t k = 0; k < b->request->placements->count; ++k)
     {
         if (placed[k].entry >= index->entries.length)
@@ -644,7 +646,9 @@ litryn_result litryn_typography_counter_style_of(builder *b, litryn_authored_han
         }
     }
     /* Every style matching it, most specific first (litryn_typography_matching_styles). */
-    size_t small[16], *matched = small, count = 0;
+    size_t small[16];
+    size_t *matched = small;
+    size_t count = 0;
     bool read = false;
     TRY(litryn_typography_matching_styles(b, kind.command, kind.level, kind.variant, 0, small,
                                           sizeof(small) / sizeof(*small), &matched, &count, &read));
@@ -999,7 +1003,8 @@ static litryn_result page_label_text(builder *b, const litryn_publishing_view *v
                                      shape *out)
 {
     return litryn_typography_generated_text(
-        b, out, page < view->page_count ? view->pages[page].label : "", "");
+        b, out, page < view->page_count ? litryn_publishing_page_at(view->order, page).label : "",
+        "");
 }
 
 litryn_result litryn_typography_collect_page_number(builder *b, litryn_authored_handle node,
@@ -1108,7 +1113,8 @@ litryn_result litryn_typography_generated_page_number(builder *b, shape *out)
      * the field's ordinal among its call's, `@offset+ordinal:story`. */
     const litryn_authored_origin at = b->generated_origin;
     field_call *calls = b->field_calls.data;
-    size_t ordinal = 0, k = 0;
+    size_t ordinal = 0;
+    size_t k = 0;
     while (k < b->field_calls.length &&
            (calls[k].start != at.start || calls[k].length != at.length ||
             calls[k].entry != at.source_entry))

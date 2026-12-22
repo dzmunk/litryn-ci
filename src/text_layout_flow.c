@@ -134,7 +134,7 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
             const litryn_paragraph_band *band = &selected->bands[i];
             while (frame != SIZE_MAX && ordinal < band->frame)
             {
-                frame = model.frames[frame].next;
+                frame = litryn_publishing_frame_at(model.order, frame).next;
                 ++ordinal;
             }
             if (frame == SIZE_MAX || ordinal != band->frame)

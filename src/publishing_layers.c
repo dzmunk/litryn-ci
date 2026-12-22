@@ -9,7 +9,7 @@ typedef struct flatten
     collector *c;
     size_t page, owner;
     bool verify;
-    size_t compared;
+    size_t compared, first_layer, layer_count;
     size_t instance, instances; /* This page's parent items. */
     unsigned paint;
     bool non_printing; /* The document layer being flattened is non-printing. */
@@ -36,14 +36,12 @@ static litryn_result layer_row(flatten *f, size_t owner, size_t row_node, size_t
     if (f->verify)
     {
         const litryn_publishing *m = f->c->model;
-        const litryn_publishing_page *page =
-            (const litryn_publishing_page *)m->pages.data + f->page;
-        if (f->compared >= page->layer_count)
+        if (f->compared >= f->layer_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_publishing_layer *prior =
-            (const litryn_publishing_layer *)m->layers.data + page->first_layer + f->compared++;
+            (const litryn_publishing_layer *)m->layers.data + f->first_layer + f->compared++;
         return prior->owner == row.owner && prior->node == row.node &&
                        prior->object == row.object && prior->kind == row.kind &&
                        prior->depth == row.depth && prior->paint == row.paint &&
@@ -77,18 +75,15 @@ static litryn_result hosted_items(flatten *f, size_t owner, size_t frame, unsign
 static litryn_result flatten_text(flatten *f, size_t owner)
 {
     litryn_publishing *m = f->c->model;
-    const litryn_publishing_page *page = (const litryn_publishing_page *)m->pages.data + f->page;
+    const litryn_publishing_page_view page = litryn_publishing_page_at(m, f->page);
     const litryn_publishing_sequence *t =
-        (const litryn_publishing_sequence *)m->sequences.data + page->sequence;
+        (const litryn_publishing_sequence *)m->sequences.data + page.definition->sequence;
     /* The flow's frames are one an occurrence, in order from its first. */
-    litryn_publishing_frame *frames = m->frames.data;
-    const size_t frame = t->first_frame + (page->occurrence - 1);
-    if (!page->occurrence || t->first_frame >= m->frames.length ||
-        page->occurrence - 1 >= m->frames.length - t->first_frame || !frames[frame].generated ||
-        frames[frame].sequence != page->sequence || frames[frame].occurrence != page->occurrence)
+    if (!page.occurrence || page.occurrence > t->occurrences)
     {
-        return LITRYN_OK;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const size_t frame = t->first_frame + (page.occurrence - 1);
     TRY(layer_row(f, owner, SIZE_MAX, frame, LITRYN_PUBLISHING_LAYER_REGION, 0, f->paint));
     ++f->paint;
     return hosted_items(f, owner, frame, 0);
@@ -193,7 +188,7 @@ static litryn_result paint_parts(const litryn_publishing *m, size_t page_index, 
                                  bool decorations, unsigned pass, litryn_vector *parts)
 {
     const litryn_publishing_node *nodes = m->nodes.data;
-    const litryn_publishing_page *page = (const litryn_publishing_page *)m->pages.data + page_index;
+    const litryn_publishing_page_view page = litryn_publishing_page_at(m, page_index);
     const litryn_publishing_owner *row = (const litryn_publishing_owner *)m->owners.data + owner;
     const litryn_publishing_placement *placements = m->placements.data;
     const unsigned *listed = m->placement_layers.data;
@@ -204,7 +199,8 @@ static litryn_result paint_parts(const litryn_publishing *m, size_t page_index, 
         const bool decoration = instance && !placements[n->object].use && n->depth == 0 &&
                                 row->kind != LITRYN_PUBLISHING_OWNER_ARTWORK && !n->id[0];
         if (decoration != decorations ||
-            (decoration && (!litryn_publish_decoration_on(n, page) || (!pass && n->margin_text))))
+            (decoration && (!litryn_publish_decoration_on(n, page.definition, page.occurrence) ||
+                            (!pass && n->margin_text))))
         {
             continue;
         }
@@ -229,28 +225,30 @@ static litryn_result paint_parts(const litryn_publishing *m, size_t page_index, 
 /* A generated page reads the flow's single tree. Decorations depend on
  * the selectors that match, and each placement contributes its own instance
  * rows in order. A use written in the text belongs to this page's body frame. */
-static bool same_layers(const litryn_publishing *m, const litryn_publishing_page *p,
-                        const litryn_publishing_page *q)
+static bool same_layers(const litryn_publishing *m, const litryn_publishing_page_view *p,
+                        const litryn_publishing_page_view *q)
 {
-    if (p->owner != q->owner || p->sequence != q->sequence || p->decorated != SIZE_MAX ||
-        q->decorated != SIZE_MAX || p->instance_count != q->instance_count)
+    if (p->definition->owner != q->definition->owner ||
+        p->definition->sequence != q->definition->sequence ||
+        p->definition->decorated != SIZE_MAX || q->definition->decorated != SIZE_MAX ||
+        p->instance_count != q->instance_count)
     {
         return false;
     }
     const litryn_publishing_owner *owner =
-        (const litryn_publishing_owner *)m->owners.data + p->owner;
+        (const litryn_publishing_owner *)m->owners.data + p->definition->owner;
     const litryn_publishing_node *nodes = m->nodes.data;
     for (size_t i = owner->first; i < owner->end; i = nodes[i].end)
     {
-        if (litryn_publish_decoration_on(nodes + i, p) !=
-            litryn_publish_decoration_on(nodes + i, q))
+        if (litryn_publish_decoration_on(nodes + i, p->definition, p->occurrence) !=
+            litryn_publish_decoration_on(nodes + i, q->definition, q->occurrence))
         {
             return false;
         }
     }
     const litryn_publishing_instance *items = m->instances.data;
     const litryn_publishing_sequence *t =
-        (const litryn_publishing_sequence *)m->sequences.data + p->sequence;
+        (const litryn_publishing_sequence *)m->sequences.data + p->definition->sequence;
     for (size_t i = 0; i < p->instance_count; ++i)
     {
         const litryn_publishing_instance *x = items + p->first_instance + i;
@@ -267,7 +265,7 @@ static bool same_layers(const litryn_publishing *m, const litryn_publishing_page
 }
 
 /* Bind a page's rows once, whether newly flattened or shared. */
-static void bind_frames(litryn_publishing *m, const litryn_publishing_page *p)
+static void bind_frames(litryn_publishing *m, litryn_publishing_page_view *p)
 {
     const litryn_publishing_layer *rows = m->layers.data;
     const litryn_publishing_instance *items = m->instances.data;
@@ -277,15 +275,187 @@ static void bind_frames(litryn_publishing *m, const litryn_publishing_page *p)
     {
         const litryn_publishing_layer row =
             litryn_publishing_layer_bind(flows, p, rows[p->first_layer + i]);
-        if (row.kind == LITRYN_PUBLISHING_LAYER_REGION ||
-            row.kind == LITRYN_PUBLISHING_LAYER_FRAME || row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
+        if (row.kind == LITRYN_PUBLISHING_LAYER_REGION)
         {
-            const size_t frame =
-                row.kind == LITRYN_PUBLISHING_LAYER_ITEM ? items[row.object].frame : row.object;
-            frames[frame].paint = row.paint;
-            frames[frame].non_printing = row.non_printing;
+            p->body_layer = p->first_layer + i + 1;
+        }
+        else if (row.kind == LITRYN_PUBLISHING_LAYER_FRAME ||
+                 row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
+        {
+            const size_t frame = row.kind == LITRYN_PUBLISHING_LAYER_ITEM
+                                     ? items[row.object].frame - m->generated_frame_count
+                                     : row.object;
+            frames[frame].own_paint = row.paint;
+            frames[frame].own_non_printing = row.non_printing;
         }
     }
+}
+
+static litryn_result page_layers(collector *c, litryn_vector *parts, size_t p,
+                                 litryn_publishing_page_binding *binding, bool repeat)
+{
+    litryn_publishing *m = c->model;
+    const bool *non_printing = m->non_printing.data;
+    litryn_publishing_page_view page = litryn_publishing_page_at(m, p);
+    flatten f = {.c = c,
+                 .page = p,
+                 .owner = page.definition->owner,
+                 .part = LITRYN_PUBLISHING_LAYER_DEFAULT,
+                 .instance = page.first_instance,
+                 .instances = page.instance_count};
+    bool shared = repeat;
+    if (!repeat)
+    {
+        page.first_layer = m->layers.length;
+        if (page.occurrence > 1)
+        {
+            const size_t prior =
+                litryn_publish_occurrence_page(m, page.definition->sequence, page.occurrence - 1);
+            const litryn_publishing_page_view previous = litryn_publishing_page_at(m, prior);
+            if (same_layers(m, &page, &previous))
+            {
+                shared = true;
+                page.first_layer = previous.first_layer;
+                page.layer_count = previous.layer_count;
+            }
+        }
+    }
+    f.verify = shared && c->derive && c->derive->verify;
+    f.first_layer = page.first_layer;
+    f.layer_count = page.layer_count;
+    litryn_result r = LITRYN_OK;
+    if (!shared || f.verify)
+    {
+        litryn_vector_clear(parts);
+        if (page.definition->decorated != SIZE_MAX)
+        {
+            r = paint_parts(m, p, page.definition->decorated, true, 0, parts);
+        }
+        r = r == LITRYN_OK ? paint_parts(m, p, page.definition->owner, true, 1, parts) : r;
+        if (r == LITRYN_OK && page.definition->sequence != SIZE_MAX)
+        {
+            const litryn_publishing_sequence *t =
+                (const litryn_publishing_sequence *)m->sequences.data + page.definition->sequence;
+            const paint_part text = {.layer =
+                                         m->document_layers.length ? layer_of(m, t->text_layer) : 0,
+                                     .pass = 2,
+                                     .owner = page.definition->owner,
+                                     .node = SIZE_MAX};
+            r = litryn_vector_append(parts, &text, 1);
+        }
+        else if (r == LITRYN_OK && page.definition->opening != LITRYN_PUBLISHING_PAGE_BLANK)
+        {
+            /* The blank page before a spread borrows its first page's owner and paints none of
+             * it. */
+            r = paint_parts(m, p, page.definition->owner, false, 2, parts);
+        }
+        if (r == LITRYN_OK && m->document_layers.length && parts->length > 1)
+        {
+            qsort(parts->data, parts->length, sizeof(paint_part), paint_part_order);
+        }
+        const paint_part *part = parts->data;
+        for (size_t i = 0; r == LITRYN_OK && i < parts->length; ++i)
+        {
+            f.non_printing = m->document_layers.length && non_printing[part[i].layer];
+            if (part[i].node == SIZE_MAX)
+            {
+                r = flatten_text(&f, part[i].owner);
+                continue;
+            }
+            f.part = part[i].split ? (unsigned)part[i].layer : LITRYN_PUBLISHING_LAYER_DEFAULT;
+            const size_t end = ((const litryn_publishing_node *)m->nodes.data)[part[i].node].end;
+            for (size_t k = part[i].node; r == LITRYN_OK && k < end; ++k)
+            {
+                r = flatten_node(&f, part[i].owner, k);
+            }
+            f.part = LITRYN_PUBLISHING_LAYER_DEFAULT;
+        }
+    }
+    TRY(r);
+    if (!shared)
+    {
+        page.layer_count = m->layers.length - page.first_layer;
+    }
+    if (f.verify && f.compared != page.layer_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!repeat)
+    {
+        bind_frames(m, &page);
+        binding->first_layer = page.first_layer;
+        binding->layer_count = page.layer_count;
+        binding->body_layer = page.body_layer;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result bind_run(collector *c, litryn_vector *parts, litryn_publishing_layer_run *span,
+                              size_t period)
+{
+    litryn_publishing *m = c->model;
+    const size_t samples = span->count < period ? span->count : period;
+    const size_t check = c->derive && c->derive->verify ? span->count : samples;
+    for (size_t n = 0; n < check; ++n)
+    {
+        litryn_publishing_page_binding *binding = &span->binding[n % samples];
+        TRY(page_layers(c, parts, span->first + n, binding, n >= samples));
+        if (n < samples)
+        {
+            const size_t uses = 1 + (span->count - n - 1) / samples;
+            if (binding->layer_count > (SIZE_MAX - m->layer_count) / uses)
+            {
+                return LITRYN_ERROR_OVERFLOW;
+            }
+            m->layer_count += uses * binding->layer_count;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* The first layer run belongs to the page definition. Only a first-page
+ * selector or an instance can interrupt its cycle. Append further runs in
+ * order so the current and previous bindings are visible to page_layers. */
+static litryn_result bind_layers(collector *c, litryn_vector *parts)
+{
+    litryn_publishing *m = c->model;
+    litryn_publishing_page *pages = m->pages.data;
+    const litryn_publishing_instance *instances = m->instances.data;
+    size_t item = 0;
+    for (size_t i = 0; i < m->pages.length; i += pages[i].run.period)
+    {
+        litryn_publishing_page_run *r = &pages[i].run;
+        r->further = m->layer_runs.length;
+        for (size_t k = 0; k < r->count;)
+        {
+            litryn_publishing_layer_run *span = &r->layers;
+            if (k)
+            {
+                const litryn_publishing_layer_run next = {.first = r->first + k,
+                                                          .count = r->count - k};
+                TRY(litryn_vector_append(&m->layer_runs, &next, 1));
+                span = (litryn_publishing_layer_run *)m->layer_runs.data + m->layer_runs.length - 1;
+                ++r->further_count;
+            }
+            const size_t event = item < m->instances.length ? instances[item].page : SIZE_MAX;
+            if (event < span->first)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            span->count = litryn_publish_page_cycle(m, r, span->first, event);
+            const size_t first = item;
+            while (item < m->instances.length && instances[item].page == span->first)
+            {
+                ++item;
+            }
+            span->binding[0].first_instance = first;
+            span->binding[1].first_instance = first;
+            span->binding[0].instance_count = item - first;
+            TRY(bind_run(c, parts, span, r->period));
+            k += span->count;
+        }
+    }
+    return item == m->instances.length ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 /* Derive every leaf's paint position from the tree, page by page. Without document layers: its
@@ -296,111 +466,9 @@ static void bind_frames(litryn_publishing *m, const litryn_publishing_page *p)
 litryn_result litryn_publish_layers(collector *c)
 {
     litryn_publishing *m = c->model;
-    litryn_publishing_page *pages = m->pages.data;
-    const litryn_publishing_instance *instances = m->instances.data;
-    const bool *non_printing = m->non_printing.data;
-    size_t next_instance = 0;
     litryn_vector parts;
-    litryn_result r =
-        litryn_vector_init(&parts, m->allocator, sizeof(paint_part), _Alignof(paint_part));
-    for (size_t p = 0; r == LITRYN_OK && p < m->pages.length; ++p)
-    {
-        flatten f = {
-            .c = c, .page = p, .owner = pages[p].owner, .part = LITRYN_PUBLISHING_LAYER_DEFAULT};
-        while (next_instance < m->instances.length && instances[next_instance].page < p)
-        {
-            ++next_instance;
-        }
-        f.instance = next_instance;
-        while (f.instance + f.instances < m->instances.length &&
-               instances[f.instance + f.instances].page == p)
-        {
-            ++f.instances;
-        }
-        litryn_publishing_page *page = pages + p;
-        page->first_instance = f.instance;
-        page->instance_count = f.instances;
-        const litryn_publishing_page *previous = NULL;
-        if (page->sequence != SIZE_MAX && page->occurrence > 1)
-        {
-            previous = pages[p - 1].sequence == page->sequence
-                           ? pages + p - 1
-                           : pages + litryn_publish_occurrence_page(m, page->sequence,
-                                                                    page->occurrence - 1);
-        }
-        const bool shared = previous && same_layers(m, page, previous);
-        page->first_layer = shared ? previous->first_layer : m->layers.length;
-        page->layer_count = shared ? previous->layer_count : 0;
-        f.verify = shared && c->derive && c->derive->verify;
-        if (!shared || f.verify)
-        {
-            litryn_vector_clear(&parts);
-            if (pages[p].decorated != SIZE_MAX)
-            {
-                r = paint_parts(m, p, pages[p].decorated, true, 0, &parts);
-            }
-            r = r == LITRYN_OK ? paint_parts(m, p, pages[p].owner, true, 1, &parts) : r;
-            if (r == LITRYN_OK && pages[p].sequence != SIZE_MAX)
-            {
-                const litryn_publishing_sequence *t =
-                    (const litryn_publishing_sequence *)m->sequences.data + pages[p].sequence;
-                const paint_part text = {
-                    .layer = m->document_layers.length ? layer_of(m, t->text_layer) : 0,
-                    .pass = 2,
-                    .owner = pages[p].owner,
-                    .node = SIZE_MAX};
-                r = litryn_vector_append(&parts, &text, 1);
-            }
-            else if (r == LITRYN_OK && pages[p].opening != LITRYN_PUBLISHING_PAGE_BLANK)
-            {
-                /* The blank page before a spread borrows its first page's owner and paints none of
-                 * it. */
-                r = paint_parts(m, p, pages[p].owner, false, 2, &parts);
-            }
-            if (r == LITRYN_OK && m->document_layers.length && parts.length > 1)
-            {
-                qsort(parts.data, parts.length, sizeof(paint_part), paint_part_order);
-            }
-            const paint_part *part = parts.data;
-            for (size_t i = 0; r == LITRYN_OK && i < parts.length; ++i)
-            {
-                f.non_printing = m->document_layers.length && non_printing[part[i].layer];
-                if (part[i].node == SIZE_MAX)
-                {
-                    r = flatten_text(&f, part[i].owner);
-                    continue;
-                }
-                f.part = part[i].split ? (unsigned)part[i].layer : LITRYN_PUBLISHING_LAYER_DEFAULT;
-                const size_t end =
-                    ((const litryn_publishing_node *)m->nodes.data)[part[i].node].end;
-                for (size_t k = part[i].node; r == LITRYN_OK && k < end; ++k)
-                {
-                    r = flatten_node(&f, part[i].owner, k);
-                }
-                f.part = LITRYN_PUBLISHING_LAYER_DEFAULT;
-            }
-        }
-        if (r != LITRYN_OK)
-        {
-            break;
-        }
-        if (!shared)
-        {
-            page->layer_count = m->layers.length - page->first_layer;
-        }
-        if (f.verify && f.compared != page->layer_count)
-        {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-            break;
-        }
-        if (page->layer_count > SIZE_MAX - m->layer_count)
-        {
-            r = LITRYN_ERROR_OVERFLOW;
-            break;
-        }
-        m->layer_count += page->layer_count;
-        bind_frames(m, page);
-    }
+    TRY(litryn_vector_init(&parts, m->allocator, sizeof(paint_part), _Alignof(paint_part)));
+    const litryn_result r = bind_layers(c, &parts);
     litryn_vector_destroy(&parts);
     return r;
 }

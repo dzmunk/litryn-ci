@@ -448,6 +448,27 @@ typedef struct page_signer
     litryn_page_semantics *v;
 } page_signer;
 
+/* Equality proves that the signature can be used. Only the records
+ * allocator permits retaining its storage across captures. */
+static litryn_result take_piece(page_signer *g, page_piece *piece, const page_piece *old)
+{
+    piece->length = old->length;
+    if (litryn_allocator_is_valid(g->share) &&
+        litryn_capture_same_allocator(g->share, old->block->allocator))
+    {
+        piece->block = old->block;
+        piece->offset = old->offset;
+    }
+    else
+    {
+        piece->block = NULL;
+        piece->offset = g->storage.items.length;
+        TRY(litryn_vector_append(&g->storage.items, old->block->data + old->offset, old->length));
+        ++g->v->work.copied;
+    }
+    return LITRYN_OK;
+}
+
 /* A piece can reuse signed bytes only when all its items moved together.
  * Verification signs it independently and compares the bytes and bases. */
 static litryn_result sign_piece(page_signer *g, semantic_writer *w, size_t line, size_t from,
@@ -462,18 +483,7 @@ static litryn_result sign_piece(page_signer *g, semantic_writer *w, size_t line,
     piece.offset = g->storage.items.length;
     if (taken && !previous->verify)
     {
-        if (litryn_allocator_is_valid(g->share) &&
-            litryn_capture_same_allocator(g->share, was.block->allocator))
-        {
-            piece.block = was.block;
-            piece.offset = was.offset;
-        }
-        else
-        {
-            TRY(litryn_vector_append(&g->storage.items, was_bytes + was.offset, was.length));
-            ++g->v->work.copied;
-        }
-        piece.length = was.length;
+        TRY(take_piece(g, &piece, &was));
         piece.set = was.set;
         piece.base = was.base;
         piece.base.component += by.by[0];
@@ -713,8 +723,7 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
                                            previous->view, previous->targets, was_runs[k].lo,
                                            was_runs[k].hi, pb->logical, &moved_by);
         }
-        if (same && set_moved(pe->chunk->set, &moved_by) && litryn_allocator_is_valid(g->share) &&
-            litryn_capture_same_allocator(pe->chunk->allocator, g->share))
+        if (same && set_moved(pe->chunk->set, &moved_by))
         {
             was = pe->chunk;
         }
@@ -810,9 +819,9 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
     }
     /* The rest signed as the last page's: that page's chunk, when this capture may hold it. */
     const unsigned char *bytes = chunk_bytes(was);
-    if (litryn_allocator_is_valid(g->share) &&
-        litryn_capture_same_allocator(was->allocator, g->share) &&
-        w->bytes->length == was->length - was->items_end &&
+    const bool share = litryn_allocator_is_valid(g->share) &&
+                       litryn_capture_same_allocator(was->allocator, g->share);
+    if (share && w->bytes->length == was->length - was->items_end &&
         !memcmp(w->bytes->data, bytes + was->items_end, w->bytes->length))
     {
         ++((page_chunk *)(void *)was)->references;
@@ -820,9 +829,19 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
         *out = was;
         return LITRYN_OK;
     }
+    const page_piece *pieces = chunk_pieces(was);
+    if (!share)
+    {
+        for (size_t i = 0; i < was->lines; ++i)
+        {
+            g->pieces[i] = pieces[i];
+            TRY(take_piece(g, g->pieces + i, pieces + i));
+        }
+        pieces = g->pieces;
+    }
     return litryn_page_chunk_make(&g->storage, bytes, was->items_end, w->bytes->data,
-                                  w->bytes->length, was->items_end, chunk_pieces(was), was->lines,
-                                  was->runs, was->set, NULL, NULL, out);
+                                  w->bytes->length, was->items_end, pieces, was->lines, was->runs,
+                                  was->set, NULL, NULL, out);
 }
 
 void litryn_page_semantics_destroy(litryn_page_semantics *v)

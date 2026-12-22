@@ -38,6 +38,7 @@ SOURCES = (
     "src/publishing_page_layout.c",
     "src/publishing_page_text.c",
     "src/publishing_warnings.c",
+    "src/publishing_off_page.c",
     "src/publishing_names.c",
     "src/publishing_plans.c",
     "src/publishing_page_plans.c",

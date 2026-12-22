@@ -28,7 +28,8 @@ litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model,
 {
     REQUIRE(i < model->page_count);
     litryn_page_box box;
-    TRY(litryn_publishing_page_materialize(model->pages + i, &box));
+    TRY(litryn_publishing_page_materialize(litryn_publishing_page_definition_at(model->order, i),
+                                           &box));
     box.consumed_flow_extent = box.body_bottom - box.body_top;
     box.blank = page->blank;
     REQUIRE(litryn_page_box_valid(box));

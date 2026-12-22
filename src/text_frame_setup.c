@@ -650,7 +650,8 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         f->spans_framed = true;
         f->spans_uneven = thread->uneven_span;
-        const size_t count = model.frames[story->first_frame].columns;
+        const size_t count =
+            litryn_publishing_frame_at(model.order, story->first_frame).definition->columns;
         if (count >= 2)
         {
             f->flow.span_count = f->paragraphs;

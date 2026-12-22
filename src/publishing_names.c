@@ -3576,23 +3576,25 @@ static litryn_result story_non_printing(collector *c, size_t at, bool *out)
         *out = layer_non_printing(m, t->text_layer);
         return LITRYN_OK;
     }
-    const litryn_publishing_frame *frames = m->frames.data;
     const litryn_publishing_node *nodes = m->nodes.data;
     bool first = true;
-    for (size_t f = story->first_frame; f < m->frames.length; f = frames[f].next)
+    for (size_t f = story->first_frame; f < litryn_publish_frame_count(m);)
     {
-        if (frames[f].node >= m->nodes.length)
+        const litryn_publishing_frame_view position = litryn_publishing_frame_at(m, f);
+        const litryn_publishing_frame *frame = position.definition;
+        f = position.next;
+        if (frame->node >= m->nodes.length)
         {
             continue;
         }
-        const bool here = layer_non_printing(m, nodes[frames[f].node].layer);
+        const bool here = layer_non_printing(m, nodes[frame->node].layer);
         if (!first && here != *out)
         {
             const litryn_publishing_problem problem = {
                 .outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                 .hint = LITRYN_PUBLISHING_HINT_NON_PRINTING_THREAD,
-                .origin = frames[f].own_origin,
-                .left_out = frames[f].own_origin};
+                .origin = frame->own_origin,
+                .left_out = frame->own_origin};
             bool listed = false;
             const litryn_publishing_problem *found = c->standing.data;
             for (size_t k = 0; k < c->standing.length && !listed; ++k)
@@ -3659,8 +3661,7 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
                 .body = stories[at].body, .story = at, .reading = !hidden, .non_printing = hidden};
         }
     }
-    const litryn_publishing_frame *frames = m->frames.data;
-    const litryn_publishing_page *pages = m->pages.data;
+    const litryn_publishing_sequence *flows = m->sequences.data;
     size_t ranked = 0;
     for (size_t at = 0; at < count; ++at)
     {
@@ -3671,14 +3672,11 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
         reading_rank r = {.page = SIZE_MAX, .frame = 0, .story = at};
         if (stories[at].sequence != SIZE_MAX)
         {
-            for (size_t k = 0; k < m->pages.length && r.page == SIZE_MAX; ++k)
-            {
-                r.page = pages[k].sequence == stories[at].sequence ? k : SIZE_MAX;
-            }
+            r.page = flows[stories[at].sequence].first_page;
         }
         else if (stories[at].first_frame != SIZE_MAX)
         {
-            r.page = frames[stories[at].first_frame].page;
+            r.page = litryn_publishing_frame_at(m, stories[at].first_frame).page;
             r.frame = stories[at].first_frame + 1;
         }
         ranks[ranked++] = r;

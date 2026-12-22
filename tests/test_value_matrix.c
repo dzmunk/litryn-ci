@@ -1383,7 +1383,8 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
     DIGEST(v->page_count);
     for (size_t i = 0; i < v->page_count; ++i)
     {
-        const litryn_publishing_page *p = &v->pages[i];
+        const litryn_publishing_page_view p_place = litryn_publishing_page_at(v->order, i);
+        const litryn_publishing_page *p = p_place.definition;
         digest_length(out, p->paper->width);
         digest_length(out, p->paper->height);
         for (size_t k = 0; k < 4; ++k)
@@ -1393,16 +1394,16 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
             digest_length(out, p->paper->margins[k]);
         }
         DIGEST(p->sequence != SIZE_MAX);
-        DIGEST(p->occurrence);
+        DIGEST(p_place.occurrence);
         DIGEST(p->side);
         DIGEST(p->opening);
         DIGEST(p->in_spread);
         digest_length(out, p->spread_at[0]);
         digest_length(out, p->spread_at[1]);
         DIGEST(p->spine);
-        DIGEST(p->number);
+        DIGEST(p_place.number);
         DIGEST(p->label_style);
-        digest_name(out, p->label);
+        digest_name(out, p_place.label);
     }
     DIGEST(v->sequence_count);
     for (size_t i = 0; i < v->sequence_count; ++i)
@@ -1437,7 +1438,8 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
     DIGEST(v->frame_count);
     for (size_t i = 0; i < v->frame_count; ++i)
     {
-        const litryn_publishing_frame *f = &v->frames[i];
+        const litryn_publishing_frame_view position = litryn_publishing_frame_at(v->order, i);
+        const litryn_publishing_frame *f = position.definition;
         DIGEST(f->area);
         DIGEST(f->generated);
         DIGEST(f->columns);
@@ -1448,9 +1450,9 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
         digest_length(out, f->first_baseline_length);
         DIGEST(f->grow);
         digest_length(out, f->written_y);
-        DIGEST(f->non_printing);
+        DIGEST(position.non_printing);
         digest_paint_box(out, v, f->paint_box);
-        digest_paint_box(out, v, f->rule_box);
+        digest_paint_box(out, v, position.rule_box);
         for (size_t k = 0; k < LITRYN_PUBLISHING_FRAME_LENGTHS; ++k)
         {
             digest_length(out, f->lengths[k]);

@@ -795,6 +795,7 @@ def format_check() -> None:
 
 
 GLYPH_INPUTS = {"glyph_inputs.c", "glyph_inputs.h"}
+GLYPH_ORDER = {"glyph_order.c", "glyph_order.h"}
 GLYPH_ORIGINS = {"glyph_origins.c", "glyph_origins.h"}
 PAGINATION_SOURCES = {
     "pagination.c",
@@ -1337,6 +1338,7 @@ def module_check() -> None:
             "content_assembly.c",
             "document_evaluate.c",
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -1493,6 +1495,7 @@ def module_check() -> None:
             "paragraph_key.c",
             "paragraph_key.h",
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -1675,6 +1678,7 @@ def module_check() -> None:
             "paragraph_key.c",
             "paragraph_key.h",
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -1786,6 +1790,7 @@ def module_check() -> None:
             "page_geometry.c",
             "page_geometry.h",
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -1903,6 +1908,7 @@ def module_check() -> None:
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if reconstruct in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -1987,6 +1993,7 @@ def module_check() -> None:
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if discretionary in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2083,6 +2090,7 @@ def module_check() -> None:
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if compose in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2180,6 +2188,7 @@ def module_check() -> None:
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if justification in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2232,6 +2241,7 @@ def module_check() -> None:
             raise SystemExit(f"lower layer depends on justification: {path}")
         if ratio in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2296,6 +2306,7 @@ def module_check() -> None:
     for path, transitive in reachable.items():
         if tracking in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2338,6 +2349,7 @@ def module_check() -> None:
     glyph_geometry = ROOT / "src/glyph_geometry.h"
     for path, transitive in reachable.items():
         if glyph_geometry in transitive and path.name not in DISPLAY_CONSUMERS | {
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
         }:
@@ -2350,6 +2362,7 @@ def module_check() -> None:
     for path, transitive in reachable.items():
         if pagination in transitive and path.name not in DISPLAY_CONSUMERS | {
             *PAGINATION_SOURCES,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2362,6 +2375,7 @@ def module_check() -> None:
     block = ROOT / "src/block_layout.h"
     for path, transitive in reachable.items():
         if block in transitive and path.name not in DISPLAY_CONSUMERS | {
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2377,6 +2391,7 @@ def module_check() -> None:
     geometry = ROOT / "src/line_geometry.h"
     for path, transitive in reachable.items():
         if geometry in transitive and path.name not in DISPLAY_CONSUMERS | {
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2395,6 +2410,7 @@ def module_check() -> None:
     for path, transitive in reachable.items():
         if protrusion in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2417,6 +2433,7 @@ def module_check() -> None:
     for path, transitive in reachable.items():
         if expansion in transitive and path.name not in DISPLAY_CONSUMERS | {
             *GLYPH_INPUTS,
+            *GLYPH_ORDER,
             *GLYPH_ORIGINS,
             "glyph_geometry.c",
             "glyph_geometry.h",
@@ -2792,6 +2809,8 @@ def module_check() -> None:
             "resource_digest.h",
         },
         "publishing_pages.c": {"publishing_internal.h", "litryn/vector.h"},
+        "publishing_page_order.c": {"publishing_internal.h"},
+        "publishing_frames.c": {"publishing_internal.h"},
         "publishing_paper.c": {"publishing_internal.h", "layout_unit.h", "litryn/vector.h"},
         "publishing_page_text.c": {"publishing_internal.h", "chunk_driver.h", "litryn/vector.h"},
         "publishing_columns.c": {"publishing_internal.h", "layout_unit.h", "litryn/vector.h"},
@@ -2799,6 +2818,7 @@ def module_check() -> None:
         "publishing_instances.c": {"publishing_internal.h", "litryn/vector.h"},
         "publishing_layers.c": {"publishing_internal.h", "litryn/vector.h"},
         "publishing_expand.c": {"publishing_internal.h", "litryn/vector.h"},
+        "publishing_off_page.c": {"publishing_internal.h", "litryn/vector.h"},
         "publishing_warnings.c": {
             "publishing_internal.h",
             "library.h",
@@ -3187,6 +3207,8 @@ def module_check() -> None:
         # What a stage did with its records in one publication, counted by every stage.
         "stage_work.h": set(),
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
+        "glyph_order.h": {"pagination.h"},
+        "glyph_order.c": {"glyph_order.h"},
         "glyph_inputs.h": {"margin_protrusion.h"},
         "glyph_inputs.c": {"glyph_inputs.h"},
         "glyph_origins.c": {"glyph_origins.h"},
@@ -3194,6 +3216,7 @@ def module_check() -> None:
         "glyph_geometry.c": {
             "glyph_geometry.h",
             "glyph_inputs.h",
+            "glyph_order.h",
             "glyph_origins.h",
             "fragment_measure.h",
             "turn_map.h",

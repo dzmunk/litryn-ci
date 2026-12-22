@@ -25,12 +25,14 @@ litryn_result litryn_native_publication_pages_key(const litryn_publishing *model
         TRY(key_word(key, range.period));
         for (size_t i = page; i < page + range.period; ++i)
         {
-            TRY(key_length(key, graph->pages[i].paper->width));
-            TRY(key_length(key, graph->pages[i].paper->height));
+            const litryn_publishing_paper *paper =
+                litryn_publishing_page_definition_at(model, i)->paper;
+            TRY(key_length(key, paper->width));
+            TRY(key_length(key, paper->height));
             for (size_t k = 0; k < 4; ++k)
             {
-                TRY(key_length(key, graph->pages[i].paper->bleed[k]));
-                TRY(key_length(key, graph->pages[i].paper->slug[k]));
+                TRY(key_length(key, paper->bleed[k]));
+                TRY(key_length(key, paper->slug[k]));
             }
         }
         page += range.count;
@@ -41,10 +43,11 @@ litryn_result litryn_native_publication_pages_key(const litryn_publishing *model
 static litryn_result frame_key(const litryn_publishing *model, const litryn_publishing_view *graph,
                                size_t at, litryn_vector *key)
 {
-    const litryn_publishing_frame *f = &graph->frames[at];
+    const litryn_publishing_frame_view f_position = litryn_publishing_frame_at(graph->order, at);
+    const litryn_publishing_frame *f = f_position.definition;
     TRY(key_word(key, at));
-    TRY(key_word(key, f->page));
-    TRY(key_word(key, f->occurrence));
+    TRY(key_word(key, f_position.page));
+    TRY(key_word(key, f_position.occurrence));
     TRY(key_word(key, f->columns));
     TRY(key_word(key, f->column_balance));
     TRY(key_word(key, f->vertical_align)); /* Its lines' place. */
@@ -186,12 +189,14 @@ litryn_result litryn_native_publication_frames_key(const litryn_publishing *mode
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_publishing_frame *f = graph->frames + at;
+        const litryn_publishing_frame_view f_position =
+            litryn_publishing_frame_at(graph->order, at);
+        const litryn_publishing_frame *f = f_position.definition;
         litryn_publishing_geometry_range range = {.count = 1, .period = 1};
         if (f->generated)
         {
-            range = litryn_publishing_geometry_at(model, LITRYN_PUBLISHING_BODY_GEOMETRY, f->page,
-                                                  &boundary);
+            range = litryn_publishing_geometry_at(model, LITRYN_PUBLISHING_BODY_GEOMETRY,
+                                                  f_position.page, &boundary);
             if (!range.period || range.count > graph->frame_count - at)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -203,7 +208,7 @@ litryn_result litryn_native_publication_frames_key(const litryn_publishing *mode
         {
             TRY(frame_key(model, graph, at + i, key));
         }
-        at = f[range.count - 1].next;
+        at = litryn_publishing_frame_at(graph->order, at + range.count - 1).next;
     }
     return key_word(key, 0);
 }

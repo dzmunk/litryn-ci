@@ -105,12 +105,12 @@ static bool resolves_relationships(void)
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
     CHECK(d.view.value_count == 4 && d.view.value_binding_count == 4);
-    const litryn_publishing_frame *f = d.view.frames;
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(d.view.order, 0).definition;
     /* (8.5 - 1.5 - 1/3) / 3 = 20/9; forward references resolve; no rounding. */
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_WIDTH], 20, 9));
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_X], 107, 36));
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_Y], 3, 4));
-    CHECK(same_inches(d.view.pages[0].paper->width, 17, 2));
+    CHECK(same_inches(litryn_publishing_page_definition_at(d.view.order, 0)->paper->width, 17, 2));
     /* measure, margin twice... every read is an edge of the graph, at its own bytes. */
     CHECK(d.view.value_use_count == 8);
     doc_close(&d);
@@ -133,7 +133,7 @@ static bool reads_by_kind(void)
                        "\\frame(f,x:1in,y:1in,width:4in,height:2in,columns:cols)\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(d.view.frames[0].columns == 2);
+    CHECK(litryn_publishing_frame_at(d.view.order, 0).definition->columns == 2);
     doc_close(&d);
     puts("PASS a Ratio and a Scalar read through a name at their own fields");
     return true;
@@ -346,10 +346,13 @@ static bool value_functions(void)
     CHECK(doc_open(&d, GUTTER "\\let(margin: 1in)\n" BODY("\\gutter(2)")));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
     /* 2 * 4.5mm = 9mm = 45/127in, exactly. */
-    CHECK(same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 45, 127));
+    CHECK(same_inches(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X], 45,
+        127));
     CHECK(d.view.value_binding_count == 1 && d.view.value_bindings[0].first_value == SIZE_MAX);
-    CHECK(litryn_publishing_reads_value(d.report.result,
-                                        d.view.frames[0].origins[LITRYN_PUBLISHING_X]));
+    CHECK(litryn_publishing_reads_value(
+        d.report.result,
+        litryn_publishing_frame_at(d.view.order, 0).definition->origins[LITRYN_PUBLISHING_X]));
     char bytes[4096];
     litryn_quantity_length lengths[LITRYN_PUBLISHING_FRAME_LENGTHS] = {0};
     lengths[LITRYN_PUBLISHING_X] = inches_of(2, 1);
@@ -361,22 +364,30 @@ static bool value_functions(void)
     /* A call is an operand of arithmetic, in a field and in a shared value: 9mm + 1mm. */
     CHECK(doc_open(&d, GUTTER BODY("\\gutter(2) + 1mm")));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 50, 127));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              50, 127));
     doc_close(&d);
     CHECK(doc_open(&d, GUTTER "\\let(wide: \\gutter(2) + 1mm)\n" BODY("wide / 2")));
     if (d.report.outcome != LITRYN_PUBLISHING_READY)
         fprintf(stderr, "let call: outcome %d hint %d\n", d.report.outcome, d.report.hint);
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 25, 127));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              25, 127));
     doc_close(&d);
     /* An argument may read a shared value or another call: 3 * 4.5mm, and 4.5 * 4.5mm. */
     CHECK(doc_open(&d, GUTTER "\\let(cols: 3)\n" BODY("\\gutter(cols)")));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 135, 254));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              135, 254));
     doc_close(&d);
     CHECK(doc_open(&d, GUTTER BODY("\\gutter(\\gutter(1) / 1mm)")));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 405, 508));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              405, 508));
     doc_close(&d);
     /* Calls nest in arguments with no limit of the language (LANGUAGE "Limits"): nine and
      * fourteen deep are read; deeper, the source's nesting meets the parser's bound, a syntax
@@ -396,7 +407,9 @@ static bool value_functions(void)
         CHECK(doc_open(&d, source));
         if (depth < 15)
             CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-                  same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 5, 127));
+                  same_inches(litryn_publishing_frame_at(d.view.order, 0)
+                                  .definition->lengths[LITRYN_PUBLISHING_X],
+                              5, 127));
         else
             CHECK(d.report.outcome != LITRYN_PUBLISHING_READY);
         doc_close(&d);
@@ -404,7 +417,9 @@ static bool value_functions(void)
     /* Named arguments override the defaults. */
     CHECK(doc_open(&d, GUTTER BODY("\\gutter(n: 3, w: 1in)")));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 3, 1));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              3, 1));
     doc_close(&d);
 
     const struct
@@ -656,9 +671,15 @@ static bool choices(void)
                                       5, bytes, sizeof(bytes), &edit) == LITRYN_OK);
     CHECK(applied(&d, &edit, "\\let(margin:1.5in)"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 3, 2));
-    CHECK(same_inches(d.view.frames[1].lengths[LITRYN_PUBLISHING_X], 3, 2));
-    CHECK(same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_Y], 3, 4));
+    CHECK(same_inches(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X], 3,
+        2));
+    CHECK(same_inches(
+        litryn_publishing_frame_at(d.view.order, 1).definition->lengths[LITRYN_PUBLISHING_X], 3,
+        2));
+    CHECK(same_inches(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_Y], 3,
+        4));
 
     /* A new shared value is one declaration; nothing reads it yet. */
     CHECK(litryn_publishing_value_set(d.report.result, d.source, ID, d.revision, "gutter",
@@ -682,17 +703,21 @@ static bool choices(void)
     }
 
     /* A local override: the exact value it has now, at that one field. The other stays bound. */
-    const litryn_publishing_frame first = d.view.frames[0];
+    const litryn_publishing_frame first = *litryn_publishing_frame_at(d.view.order, 0).definition;
     CHECK(litryn_publishing_reads_value(d.report.result, first.origins[LITRYN_PUBLISHING_X]));
     CHECK(litryn_publishing_value_fix(d.report.result, d.source, ID, d.revision,
                                       first.origins[LITRYN_PUBLISHING_X].start, bytes,
                                       sizeof(bytes), &edit) == LITRYN_OK);
     CHECK(applied(&d, &edit, "\\frame(f,x:108pt,y:margin / 2"));
-    CHECK(same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 3, 2));
-    CHECK(!litryn_publishing_reads_value(d.report.result,
-                                         d.view.frames[0].origins[LITRYN_PUBLISHING_X]));
-    CHECK(litryn_publishing_reads_value(d.report.result,
-                                        d.view.frames[1].origins[LITRYN_PUBLISHING_X]));
+    CHECK(same_inches(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X], 3,
+        2));
+    CHECK(!litryn_publishing_reads_value(
+        d.report.result,
+        litryn_publishing_frame_at(d.view.order, 0).definition->origins[LITRYN_PUBLISHING_X]));
+    CHECK(litryn_publishing_reads_value(
+        d.report.result,
+        litryn_publishing_frame_at(d.view.order, 1).definition->origins[LITRYN_PUBLISHING_X]));
     /* Now the field is an ordinary literal, and an ordinary edit works. */
     litryn_quantity_length frame_values[LITRYN_PUBLISHING_FRAME_LENGTHS] = {0};
     frame_values[LITRYN_PUBLISHING_X] = inches_of(2, 1);
@@ -703,7 +728,9 @@ static bool choices(void)
 
     /* Fixing a field that holds no relationship, and a library's definition, refuse. */
     CHECK(litryn_publishing_value_fix(d.report.result, d.source, ID, d.revision,
-                                      d.view.frames[0].origins[LITRYN_PUBLISHING_WIDTH].start,
+                                      litryn_publishing_frame_at(d.view.order, 0)
+                                          .definition->origins[LITRYN_PUBLISHING_WIDTH]
+                                          .start,
                                       bytes, sizeof(bytes),
                                       &edit) == LITRYN_ERROR_INVALID_ARGUMENT);
     doc_close(&d);
@@ -1009,7 +1036,9 @@ static bool lua_valued_options(void)
     doc_close(&d);
     CHECK(doc_open_values(&d, one, values));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 2, 1));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              2, 1));
     CHECK(litryn_publishing_lua_values_misses(values) == 0);
     doc_close(&d);
     /* Another argument is another call; the same call twice is one. */
@@ -1028,9 +1057,15 @@ static bool lua_valued_options(void)
     doc_close(&d);
     CHECK(doc_open_values(&d, three, values));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 1, 1) &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_Y], 2, 1) &&
-          same_inches(d.view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH], 2, 1));
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X],
+              1, 1) &&
+          same_inches(
+              litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_Y],
+              2, 1) &&
+          same_inches(litryn_publishing_frame_at(d.view.order, 0)
+                          .definition->lengths[LITRYN_PUBLISHING_WIDTH],
+                      2, 1));
     doc_close(&d);
     litryn_publishing_lua_values_destroy(values);
 

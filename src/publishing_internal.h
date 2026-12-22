@@ -87,6 +87,12 @@ typedef struct column_set
     litryn_result status; /* Width and placement can refuse independently. */
 } column_set;
 
+typedef struct litryn_publishing_page_text
+{
+    const char *id, *label;
+    unsigned number;
+} page_text;
+
 struct litryn_publishing
 {
     litryn_allocator allocator;
@@ -96,10 +102,15 @@ struct litryn_publishing
     /* Generated occurrence ids and labels belong to the immutable range
      * that spells them. The body frame takes its page's same id. */
     struct litryn_driver_sequence *page_chunks;
+    litryn_vector layer_runs; /* Further intervals where artwork changes. */
+    size_t page_count;
     const litryn_source *source;            /* Association only, not ownership. */
     const litryn_authored_result *authored; /* Association only, never dereferenced detached. */
     litryn_source_id id;
     litryn_u64 revision;
+    /* Written then instance frames. Between them in logical order the
+     * bodies are represented once per used side of each flow. */
+    litryn_vector body_frames;
     litryn_vector pages, papers, stories, frames, styles, furniture, instances, graphics,
         frame_paints, styled_paints, box_edges, style_objects, images, resources, sequences,
         declarations, uses, owners, nodes, layers, shapes, path_segments, placements,
@@ -1211,10 +1222,9 @@ size_t litryn_publish_cfind(collector *c, const litryn_vector *v, const char *id
 
 bool litryn_publish_furniture_geometry(const litryn_publishing_furniture *item);
 
+size_t litryn_publish_page_index(const litryn_publishing *, const char *id);
 bool litryn_publish_decoration_on(const litryn_publishing_node *row,
-                                  const litryn_publishing_page *page);
-
-bool litryn_publish_node_on_page(const litryn_publishing *m, size_t node, size_t page);
+                                  const litryn_publishing_page *page, unsigned occurrence);
 
 litryn_result litryn_publish_text_places(collector *c);
 
@@ -1244,10 +1254,15 @@ unsigned char litryn_publish_page_side(const litryn_publishing *, size_t page);
 litryn_result litryn_publish_bind_paper(litryn_publishing *, litryn_publishing_page *,
                                         size_t written);
 litryn_result litryn_publish_expand_pages(collector *c);
+size_t litryn_publish_frame_count(const litryn_publishing *);
 litryn_result litryn_publish_page_layout(collector *c);
 litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publishing_frame *f,
                                          size_t *out);
 litryn_result litryn_publish_placed_columns(litryn_publishing *p);
+/* Longest interval starting at first with one repeating selector cycle.
+ * An event belongs to that page alone. SIZE_MAX means no event follows. */
+size_t litryn_publish_page_cycle(const litryn_publishing *model,
+                                 const litryn_publishing_page_run *run, size_t first, size_t event);
 litryn_result litryn_publish_page_instances(collector *c);
 litryn_result litryn_publish_layers(collector *c);
 
@@ -1369,6 +1384,7 @@ litryn_result litryn_publish_style_applies(collector *c, size_t at, unsigned cla
                                            const char *const *only, const char *const *names,
                                            size_t count, bool *any);
 
+litryn_result litryn_publish_off_page_warnings(collector *c);
 litryn_result litryn_publish_collect_warnings(collector *c);
 
 litryn_result litryn_publish_finish_graph(collector *c);

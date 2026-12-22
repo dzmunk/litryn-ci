@@ -825,7 +825,7 @@ litryn_result litryn_text_layout_span_measure(const litryn_publishing *publishin
     for (size_t frame = model.stories[story].first_frame; frame != SIZE_MAX;
          frame = litryn_publishing_next_column_frame(publishing, frame))
     {
-        const size_t columns = model.frames[frame].columns;
+        const size_t columns = litryn_publishing_frame_at(model.order, frame).definition->columns;
         if (n > columns)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1039,13 +1039,13 @@ static litryn_result story_span(const litryn_text_layout_frames *input, unsigned
     }
     size_t visits = 0;
     for (size_t frame = model.stories[input->story].first_frame; frame != SIZE_MAX;
-         frame = model.frames[frame].next)
+         frame = litryn_publishing_frame_at(model.order, frame).next)
     {
         if (frame >= model.frame_count || ++visits > model.frame_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const size_t columns = model.frames[frame].columns;
+        const size_t columns = litryn_publishing_frame_at(model.order, frame).definition->columns;
         const size_t n =
             asked == LITRYN_PUBLISHING_SPAN_ALL || asked > columns ? columns : (size_t)asked;
         if (n < 2)
@@ -1075,13 +1075,14 @@ static litryn_result story_measure(const litryn_text_layout_frames *input, litry
     }
     size_t visits = 0;
     for (size_t frame = model.stories[input->story].first_frame; frame != SIZE_MAX;
-         frame = model.frames[frame].next)
+         frame = litryn_publishing_frame_at(model.order, frame).next)
     {
         if (frame >= model.frame_count || ++visits > model.frame_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; i < model.frames[frame].columns; ++i)
+        for (size_t i = 0; i < litryn_publishing_frame_at(model.order, frame).definition->columns;
+             ++i)
         {
             litryn_publishing_column_box box;
             FRAME_TRY(litryn_publishing_column_materialize(input->publishing, frame, i, &box));
@@ -1115,7 +1116,8 @@ static litryn_result aligned_frames(const litryn_text_layout_frames *input,
         /* An auto-size frame's measured box: a wrap reaching
          * it, or an object at its column's bottom, would stand where its provisional box put
          * nothing. */
-        const litryn_publishing_frame *held = &model.frames[column->box.frame];
+        const litryn_publishing_frame *held =
+            litryn_publishing_frame_at(model.order, column->box.frame).definition;
         const bool grown = held->grow && held->grow_measured;
         if (held->vertical_align == LITRYN_PUBLISHING_ALIGN_TOP && !grown)
         {

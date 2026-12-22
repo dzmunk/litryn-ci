@@ -29,7 +29,8 @@ static bool grown_held(const litryn_native_publication *p, const litryn_publishi
     const publication_child *children = p->children.data;
     for (size_t f = 0; f < graph->source_frame_count; ++f)
     {
-        const litryn_publishing_frame *frame = &graph->frames[f];
+        const litryn_publishing_frame *frame =
+            litryn_publishing_frame_at(graph->order, f).definition;
         if (!frame->grow)
         {
             continue;

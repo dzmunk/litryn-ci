@@ -565,6 +565,9 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                                                                  f->authored, &previous, &again);
             if (r == LITRYN_OK)
             {
+                /* Both a copy and a retained block must remain readable after
+                 * the capture that made the items goes away. */
+                litryn_page_semantics_destroy(&first);
                 CHECK(again.copied == exact && again.shared == (share ? exact : 0) &&
                       litryn_page_semantics_page_count(&again) == paint.page_count);
                 for (size_t p = 0; p < paint.page_count; ++p)
@@ -581,7 +584,6 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
             }
             CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && fail < 10000);
         }
-        litryn_page_semantics_destroy(&first);
     }
     litryn_page_semantics_destroy(&semantics);
     size_t current_stops = 0;
@@ -4101,7 +4103,7 @@ static bool frame_composition_pipeline(void)
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(own_graph.result, &v) == LITRYN_OK);
         CHECK(v.story_count == 1 && !strcmp(v.stories[0].id, "@note") && v.stories[0].own &&
-              v.frame_count == 1 && v.frames[0].story == 0);
+              v.frame_count == 1 && litryn_publishing_frame_at(v.order, 0).definition->story == 0);
         litryn_document_request own_request = document_request(&own);
         own_request.document.publishing = own_graph.result;
         litryn_document_report own_document;

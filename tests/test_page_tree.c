@@ -211,7 +211,7 @@ static bool drawn(const doc *d, size_t page, const char *expected)
     char facts[1024] = {0};
     size_t used = 0;
     unsigned next = 0;
-    for (size_t i = 0; i < d->view.pages[page].layer_count; ++i)
+    for (size_t i = 0; i < litryn_publishing_page_at(d->view.order, page).layer_count; ++i)
     {
         const litryn_publishing_layer local = litryn_publishing_layer_at(&d->view, page, i);
         const litryn_publishing_layer *l = &local;
@@ -221,8 +221,8 @@ static bool drawn(const doc *d, size_t page, const char *expected)
         {
             case LITRYN_PUBLISHING_LAYER_FRAME:
             case LITRYN_PUBLISHING_LAYER_REGION:
-                name = d->view.frames[l->object].id;
-                CHECK(d->view.frames[l->object].paint == l->paint);
+                name = litryn_publishing_frame_at(d->view.order, l->object).id;
+                CHECK(litryn_publishing_frame_at(d->view.order, l->object).paint == l->paint);
                 break;
             case LITRYN_PUBLISHING_LAYER_GRAPHIC:
                 graphic_label(d, l->object, used_name);
@@ -234,8 +234,10 @@ static bool drawn(const doc *d, size_t page, const char *expected)
                 CHECK(d->view.images[l->object].paint == l->paint);
                 break;
             case LITRYN_PUBLISHING_LAYER_ITEM:
-                name = d->view.frames[d->view.instances[l->object].frame].id;
-                CHECK(d->view.frames[d->view.instances[l->object].frame].paint == l->paint);
+                name = litryn_publishing_frame_at(d->view.order, d->view.instances[l->object].frame)
+                           .id;
+                CHECK(litryn_publishing_frame_at(d->view.order, d->view.instances[l->object].frame)
+                          .paint == l->paint);
                 break;
             case LITRYN_PUBLISHING_LAYER_INSTANCE:
                 /* A use paints its artwork's graphics: `[artwork]`, or one layer's part of an
@@ -682,7 +684,8 @@ static bool document_defaults(void)
     CHECK(drawn(&d, 0, "[a] @t/1"));
     CHECK(drawn(&d, 1, "[a] @u/1"));
     CHECK(drawn(&d, 2, "[b]"));
-    CHECK(d.view.pages[2].paper->width.absolute.numerator == 740);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 2)->paper->width.absolute.numerator ==
+          740);
     doc_close(&d);
     /* `rest` there is u's own: its first page keeps the document's `first`. */
     const unsigned counts[] = {1, 2};
@@ -701,9 +704,13 @@ static bool document_defaults(void)
     CHECK(drawn(&d, 1, "[a] @u/1") && drawn(&d, 2, "[c] @u/2"));
     doc_close(&d);
     /* Without a document paper, a designed page writing none is A4, 210 by 297 mm. */
-    CHECK(doc_open(&d, "\\page(p)\n") && d.report.outcome == LITRYN_PUBLISHING_READY &&
-          d.view.page_count == 1 && d.view.pages[0].paper->width.absolute.numerator == 1050 &&
-          d.view.pages[0].paper->width.absolute.denominator == 127);
+    CHECK(
+        doc_open(&d, "\\page(p)\n") && d.report.outcome == LITRYN_PUBLISHING_READY &&
+        d.view.page_count == 1 &&
+        litryn_publishing_page_definition_at(d.view.order, 0)->paper->width.absolute.numerator ==
+            1050 &&
+        litryn_publishing_page_definition_at(d.view.order, 0)->paper->width.absolute.denominator ==
+            127);
     doc_close(&d);
     puts("PASS document defaults: paper, margins by edge, columns and decorations by key");
     return true;
@@ -746,7 +753,7 @@ static bool area_boxes(void)
           bg->lengths[0].absolute.denominator == 4 && bg->lengths[2].absolute.numerator == 9 &&
           bg->lengths[2].absolute.denominator == 2);
     CHECK(!pg->lengths[0].absolute.numerator && pg->lengths[2].absolute.numerator == 4);
-    const litryn_publishing_frame *f = &d.view.frames[0];
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(d.view.order, 0).definition;
     CHECK(f->area == LITRYN_PUBLISHING_AREA_MARGINS && f->lengths[0].absolute.numerator == 1 &&
           f->lengths[0].absolute.denominator == 2 && f->lengths[2].absolute.numerator == 3);
     /* The decoration's margins box is the paginate page's: x 1in, width 6 - 1 - 0.75 in. */
@@ -792,13 +799,15 @@ static bool area_boxes(void)
               length_is(o->lengths[2], i < 2 ? 9 : 5, 2) && length_is(o->lengths[3], 1, 1));
     }
     size_t foot = 0;
-    while (foot < d.view.frame_count && strcmp(d.view.frames[foot].id, "f"))
+    while (foot < d.view.frame_count &&
+           strcmp(litryn_publishing_frame_at(d.view.order, foot).id, "f"))
         ++foot;
     /* On page 2, a left page: its outside is its left edge. */
-    CHECK(foot < d.view.frame_count && length_is(d.view.frames[foot].lengths[0], 1, 2) &&
-          length_is(d.view.frames[foot].lengths[1], 9, 2) &&
-          length_is(d.view.frames[foot].lengths[2], 5, 2) &&
-          length_is(d.view.frames[foot].lengths[3], 1, 2));
+    CHECK(foot < d.view.frame_count &&
+          length_is(litryn_publishing_frame_at(d.view.order, foot).definition->lengths[0], 1, 2) &&
+          length_is(litryn_publishing_frame_at(d.view.order, foot).definition->lengths[1], 9, 2) &&
+          length_is(litryn_publishing_frame_at(d.view.order, foot).definition->lengths[2], 5, 2) &&
+          length_is(litryn_publishing_frame_at(d.view.order, foot).definition->lengths[3], 1, 2));
     doc_close(&d);
     /* A box beside geometry, no box by that name, a line, or an artwork used by name. */
     CHECK(outcome_is(PAGE_WITH("bleed:0in") "{\\rectangle(x:0in,area:page,"
@@ -880,8 +889,8 @@ static bool document_layers(void)
           drawn(&d, 3, "[ident] @@t/4/ident/h @t/4") && drawn(&d, 4, "[ident] @@t/5/ident/h @t/5"));
     for (size_t j = 0; j < d.view.frame_count; ++j)
     {
-        const litryn_publishing_frame *frame = d.view.frames + j;
-        CHECK(frame->paint == (frame->generated ? (j == 2 ? 0u : 2u) : 1u));
+        const litryn_publishing_frame_view frame = litryn_publishing_frame_at(d.view.order, j);
+        CHECK(frame.paint == (frame.definition->generated ? (j == 2 ? 0u : 2u) : 1u));
     }
     doc_close(&d);
     /* A spread paints layer by layer: each page's content of a layer, then the spread's own
@@ -982,7 +991,7 @@ static bool many_document_layers(void)
     size_t flagged = 0;
     for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
+        for (size_t i = 0; i < litryn_publishing_page_at(d.view.order, page).layer_count; ++i)
         {
             const litryn_publishing_layer local = litryn_publishing_layer_at(&d.view, page, i);
             const litryn_publishing_layer *row = &local;
@@ -1029,23 +1038,39 @@ static bool binding_sides(void)
                                                                   "[f],left:[l],right:[r])){x}\n"));
     d.counts = &resolved;
     CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(d.view.pages[0].side == LITRYN_PUBLISHING_SIDE_RIGHT &&
-          d.view.pages[1].side == LITRYN_PUBLISHING_SIDE_LEFT &&
-          d.view.pages[2].side == LITRYN_PUBLISHING_SIDE_RIGHT);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->side ==
+              LITRYN_PUBLISHING_SIDE_RIGHT &&
+          litryn_publishing_page_definition_at(d.view.order, 1)->side ==
+              LITRYN_PUBLISHING_SIDE_LEFT &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->side ==
+              LITRYN_PUBLISHING_SIDE_RIGHT);
     CHECK(drawn(&d, 0, "[f] @t/1") && drawn(&d, 1, "[l] @t/2") && drawn(&d, 2, "[r] @t/3"));
     /* A right page's inside is its left edge; a left page's, its right. */
-    const litryn_publishing_frame *frames = d.view.frames;
-    CHECK(frames[0].lengths[LITRYN_PUBLISHING_X].absolute.numerator == 1 &&
-          frames[0].lengths[LITRYN_PUBLISHING_X].absolute.denominator == 1);
-    CHECK(frames[1].lengths[LITRYN_PUBLISHING_X].absolute.numerator == 1 &&
-          frames[1].lengths[LITRYN_PUBLISHING_X].absolute.denominator == 2);
-    CHECK(frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator ==
-              frames[1].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator &&
-          frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 1719);
+    CHECK(litryn_publishing_frame_at(d.view.order, 0)
+                  .definition->lengths[LITRYN_PUBLISHING_X]
+                  .absolute.numerator == 1 &&
+          litryn_publishing_frame_at(d.view.order, 0)
+                  .definition->lengths[LITRYN_PUBLISHING_X]
+                  .absolute.denominator == 1);
+    CHECK(litryn_publishing_frame_at(d.view.order, 1)
+                  .definition->lengths[LITRYN_PUBLISHING_X]
+                  .absolute.numerator == 1 &&
+          litryn_publishing_frame_at(d.view.order, 1)
+                  .definition->lengths[LITRYN_PUBLISHING_X]
+                  .absolute.denominator == 2);
+    CHECK(litryn_publishing_frame_at(d.view.order, 0)
+                  .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                  .absolute.numerator == litryn_publishing_frame_at(d.view.order, 1)
+                                             .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                                             .absolute.numerator &&
+          litryn_publishing_frame_at(d.view.order, 0)
+                  .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                  .absolute.numerator == 1719);
     doc_close(&d);
     /* first-page: left starts on a left page. */
     CHECK(doc_open(&d, "\\document(binding:left,first-page:left)\n\\paginate(t){x}\n"));
-    CHECK(d.view.pages[0].side == LITRYN_PUBLISHING_SIDE_LEFT);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->side ==
+          LITRYN_PUBLISHING_SIDE_LEFT);
     doc_close(&d);
     /* Without a binding each page is read as a right page of a left-bound document, so a binding
      * moves the edges of the left pages alone. */
@@ -1060,7 +1085,9 @@ static bool binding_sides(void)
           unbound.report.outcome == LITRYN_PUBLISHING_READY && unbound.view.page_count == 3);
     for (size_t i = 0; i < 3; ++i)
     {
-        const litryn_publishing_page *page = &unbound.view.pages[i], *bound = &d.view.pages[i];
+        const litryn_publishing_page *page = litryn_publishing_page_definition_at(
+                                         unbound.view.order, i),
+                                     *bound = litryn_publishing_page_definition_at(d.view.order, i);
         const litryn_quantity_length *edges[] = {page->paper->margins, page->paper->bleed,
                                                  page->paper->slug};
         const litryn_quantity_length *turned[] = {bound->paper->margins, bound->paper->bleed,
@@ -1111,12 +1138,16 @@ static bool break_pages(void)
                                                  "decorations:(first:[f],rest:[r])){x}\n"));
     d.counts = &resolved;
     CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 4);
-    CHECK(d.view.pages[1].opening == LITRYN_PUBLISHING_PAGE_BLANK &&
-          d.view.pages[2].opening == LITRYN_PUBLISHING_PAGE_OPENED && !d.view.pages[3].opening);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 1)->opening ==
+              LITRYN_PUBLISHING_PAGE_BLANK &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->opening ==
+              LITRYN_PUBLISHING_PAGE_OPENED &&
+          !litryn_publishing_page_definition_at(d.view.order, 3)->opening);
     CHECK(drawn(&d, 0, "[f] @t/1") && drawn(&d, 1, "@t/2") && drawn(&d, 2, "[f] @t/3") &&
           drawn(&d, 3, "[r] @t/4"));
     /* The blank page rules no columns. */
-    CHECK(d.view.frames[1].rule_box == 0 && d.view.frames[0].rule_box != 0);
+    CHECK(litryn_publishing_frame_at(d.view.order, 1).rule_box == 0 &&
+          litryn_publishing_frame_at(d.view.order, 0).rule_box != 0);
     /* Marks out of order are no graph. */
     const litryn_publishing_page_mark unordered[] = {marks[1], marks[0]};
     const litryn_publishing_occurrences wrong = {
@@ -1136,11 +1167,16 @@ static bool break_pages(void)
                            "gl") "}\n"
                                  "\\page(r,width:3in,height:5in)\n}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 5);
-    CHECK(!strcmp(d.view.pages[2].id, "@blank1") &&
-          d.view.pages[2].opening == LITRYN_PUBLISHING_PAGE_BLANK &&
-          d.view.pages[2].side == LITRYN_PUBLISHING_SIDE_RIGHT &&
-          d.view.pages[2].paper->width.absolute.numerator == 3 &&
-          d.view.pages[3].side == LITRYN_PUBLISHING_SIDE_LEFT && !strcmp(d.view.pages[3].id, "l"));
+    CHECK(!strcmp(litryn_publishing_page_at(d.view.order, 2).id, "@blank1") &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->opening ==
+              LITRYN_PUBLISHING_PAGE_BLANK &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->side ==
+              LITRYN_PUBLISHING_SIDE_RIGHT &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->paper->width.absolute.numerator ==
+              3 &&
+          litryn_publishing_page_definition_at(d.view.order, 3)->side ==
+              LITRYN_PUBLISHING_SIDE_LEFT &&
+          !strcmp(litryn_publishing_page_at(d.view.order, 3).id, "l"));
     CHECK(drawn(&d, 2, "") && drawn(&d, 3, "gl"));
     /* A blank page the sides rule inserts is the document's own rule: it warns of nothing. */
     CHECK(d.view.warning_count == 0);
@@ -1149,11 +1185,14 @@ static bool break_pages(void)
     CHECK(doc_open(
         &d, "\\document(binding:left)\n\\page(a,width:4in,height:5in)\n"
             "\\spread{\n\\page(l,width:3in,height:5in)\n\\page(r,width:3in,height:5in)\n}\n"));
-    CHECK(d.view.page_count == 3 && !d.view.pages[1].opening && d.view.warning_count == 0);
+    CHECK(d.view.page_count == 3 &&
+          !litryn_publishing_page_definition_at(d.view.order, 1)->opening &&
+          d.view.warning_count == 0);
     doc_close(&d);
     CHECK(doc_open(
         &d, "\\spread{\n\\page(l,width:3in,height:5in)\n\\page(r,width:3in,height:5in)\n}\n"));
-    CHECK(d.view.page_count == 2 && !d.view.pages[0].opening);
+    CHECK(d.view.page_count == 2 &&
+          !litryn_publishing_page_definition_at(d.view.order, 0)->opening);
     doc_close(&d);
     /* `area:` where the side decides the box (LANGUAGE §7): a decoration takes a row for the
      * right pages and one for the left; a designed left page's leaf its own side's; a group,
@@ -1179,20 +1218,30 @@ static bool break_pages(void)
     {
         on_page = d.view.graphics[i].page == 1 ? i : on_page;
     }
-    CHECK(on_page != SIZE_MAX && d.view.pages[1].side == LITRYN_PUBLISHING_SIDE_LEFT &&
+    CHECK(on_page != SIZE_MAX &&
+          litryn_publishing_page_definition_at(d.view.order, 1)->side ==
+              LITRYN_PUBLISHING_SIDE_LEFT &&
           d.view.graphics[on_page].lengths[0].absolute.numerator == 1 &&
           d.view.graphics[on_page].lengths[0].absolute.denominator == 2);
     /* So does its text frame, whose story is set in that box. */
     size_t framed = SIZE_MAX;
     for (size_t i = 0; i < d.view.frame_count; ++i)
     {
-        framed = !strcmp(d.view.frames[i].id, "f") ? i : framed;
+        framed = !strcmp(litryn_publishing_frame_at(d.view.order, i).id, "f") ? i : framed;
     }
-    CHECK(framed != SIZE_MAX && d.view.frames[framed].page == 1 &&
-          d.view.frames[framed].lengths[0].absolute.numerator == 1 &&
-          d.view.frames[framed].lengths[0].absolute.denominator == 2 &&
-          d.view.frames[framed].lengths[2].absolute.numerator == 9 &&
-          d.view.frames[framed].lengths[2].absolute.denominator == 2);
+    CHECK(framed != SIZE_MAX && litryn_publishing_frame_at(d.view.order, framed).page == 1 &&
+          litryn_publishing_frame_at(d.view.order, framed)
+                  .definition->lengths[0]
+                  .absolute.numerator == 1 &&
+          litryn_publishing_frame_at(d.view.order, framed)
+                  .definition->lengths[0]
+                  .absolute.denominator == 2 &&
+          litryn_publishing_frame_at(d.view.order, framed)
+                  .definition->lengths[2]
+                  .absolute.numerator == 9 &&
+          litryn_publishing_frame_at(d.view.order, framed)
+                  .definition->lengths[2]
+                  .absolute.denominator == 2);
     doc_close(&d);
     CHECK(outcome_is("\\document(binding:left,margin:(inside:1in,outside:1in/2))\n"
                      "\\page(a,width:6in,height:8in){\\group(area:margins){" RECT("g") "}}\n",
@@ -1743,13 +1792,18 @@ static bool page_numbers(void)
     static const unsigned numbers[] = {1, 2, 1, 2, 3, 27};
     for (size_t i = 0; i < 6; ++i)
     {
-        if (strcmp(d.view.pages[i].label, labels[i]) || d.view.pages[i].number != numbers[i])
+        if (strcmp(litryn_publishing_page_at(d.view.order, i).label, labels[i]) ||
+            litryn_publishing_page_at(d.view.order, i).number != numbers[i])
         {
-            fprintf(stderr, "page %zu: %s %u\n", i, d.view.pages[i].label, d.view.pages[i].number);
+            fprintf(stderr, "page %zu: %s %u\n", i,
+                    litryn_publishing_page_at(d.view.order, i).label,
+                    litryn_publishing_page_at(d.view.order, i).number);
         }
-        CHECK(!strcmp(d.view.pages[i].label, labels[i]) && d.view.pages[i].number == numbers[i]);
+        CHECK(!strcmp(litryn_publishing_page_at(d.view.order, i).label, labels[i]) &&
+              litryn_publishing_page_at(d.view.order, i).number == numbers[i]);
     }
-    CHECK(d.view.pages[2].label_prefix == 4); /* `{{` and `}}` are one brace each. */
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 2)->label_prefix ==
+          4); /* `{{` and `}}` are one brace each. */
     doc_close(&d);
 
     /* Misuse is located: no style, start 0, numbering twice; a format's own fault (text after
@@ -1787,7 +1841,7 @@ static bool page_order(const doc *d, const char *expected)
     for (size_t k = 0; k < d->view.page_count && used < sizeof(ids); ++k)
     {
         used += (size_t)snprintf(ids + used, sizeof(ids) - used, "%s%s", k ? " " : "",
-                                 d->view.pages[k].id);
+                                 litryn_publishing_page_at(d->view.order, k).id);
     }
     if (strcmp(ids, expected))
     {
@@ -1849,11 +1903,13 @@ static bool spread_in_text(void)
         CHECK(page_order(&d, cases[i].order));
         for (size_t k = 0; k < d.view.page_count; ++k)
         {
-            const litryn_publishing_page *p = d.view.pages + k;
+            const litryn_publishing_page_view p_place = litryn_publishing_page_at(d.view.order, k);
+            const litryn_publishing_page *p = p_place.definition;
             CHECK(p->paper);
             for (size_t j = 0; j < k; ++j)
             {
-                const litryn_publishing_page *q = d.view.pages + j;
+                const litryn_publishing_page *q =
+                    litryn_publishing_page_definition_at(d.view.order, j);
                 const bool share =
                     p->sequence != SIZE_MAX && p->sequence == q->sequence && p->side == q->side;
                 CHECK((p->paper == q->paper) == share);
@@ -1868,14 +1924,14 @@ static bool spread_in_text(void)
                     CHECK(inches(p->paper->bleed[outside], 1, 8, false));
                 }
             }
-            if (p->id[0] == 'l' || p->id[0] == 'r')
+            if (p_place.id[0] == 'l' || p_place.id[0] == 'r')
             {
                 /* The paginate's paper, and the spread's call for its text to skip. */
                 CHECK(p->in_spread && p->inserted == 1 && inches(p->paper->width, 5, 1, false) &&
                       litryn_authored_handle_is_valid(p->call));
-                CHECK(p->id[0] == 'r' || p->spread.length);
-                CHECK(!d.view.pages[0].side ||
-                      (p->id[0] == 'l') == (p->side == LITRYN_PUBLISHING_SIDE_LEFT));
+                CHECK(p_place.id[0] == 'r' || p->spread.length);
+                CHECK(!litryn_publishing_page_definition_at(d.view.order, 0)->side ||
+                      (p_place.id[0] == 'l') == (p->side == LITRYN_PUBLISHING_SIDE_LEFT));
             }
         }
         /* The blank page before it at the text's end, as a side break's, warns of nothing. */
@@ -1898,9 +1954,12 @@ static bool spread_in_text(void)
         CHECK(page_order(&d, "@t/1 before @t/2 l r last @t/3"));
         /* Each odd number of inserted pages returns the next occurrence
          * to the same physical side, even across a spread. */
-        CHECK(d.view.pages[0].paper == d.view.pages[2].paper &&
-              d.view.pages[2].paper == d.view.pages[6].paper &&
-              d.view.pages[1].paper != d.view.pages[0].paper);
+        CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->paper ==
+                  litryn_publishing_page_definition_at(d.view.order, 2)->paper &&
+              litryn_publishing_page_definition_at(d.view.order, 2)->paper ==
+                  litryn_publishing_page_definition_at(d.view.order, 6)->paper &&
+              litryn_publishing_page_definition_at(d.view.order, 1)->paper !=
+                  litryn_publishing_page_definition_at(d.view.order, 0)->paper);
         CHECK(d.view.insertion_count == 4 && d.view.insertions[0] == 1 &&
               d.view.insertions[1] == 3 && d.view.insertions[2] == 4 && d.view.insertions[3] == 5);
         doc_close(&d);
@@ -1987,9 +2046,12 @@ static bool spreads(void)
                        "fill:(r:1,g:2,b:3))\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(d.view.pages[1].in_spread && inches(d.view.pages[1].spread_at[0], 5, 1, false) &&
-          inches(d.view.pages[1].spread_at[1], 1, 1, false) && !d.view.pages[0].spine &&
-          !d.view.pages[1].spine);
+    CHECK(
+        litryn_publishing_page_definition_at(d.view.order, 1)->in_spread &&
+        inches(litryn_publishing_page_definition_at(d.view.order, 1)->spread_at[0], 5, 1, false) &&
+        inches(litryn_publishing_page_definition_at(d.view.order, 1)->spread_at[1], 1, 1, false) &&
+        !litryn_publishing_page_definition_at(d.view.order, 0)->spine &&
+        !litryn_publishing_page_definition_at(d.view.order, 1)->spine);
     doc_close(&d);
     /* Bleed exists only on a spread's outer edges (LANGUAGE §7, §12): `area: bleed` stops at
      * the spine. In a row the pages meet left and right, in a column top and bottom, free where
@@ -2001,26 +2063,37 @@ static bool spreads(void)
                    "\\page(r,width:4in,height:4in)}\n"
                    "\\page(alone,width:4in,height:4in)\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(d.view.pages[0].spine == 2 && d.view.pages[1].spine == 10 && d.view.pages[2].spine == 8);
-    CHECK(inches(d.view.pages[0].paper->bleed[1], 0, 1, false) &&
-          inches(d.view.pages[0].paper->bleed[3], 1, 8, false) &&
-          inches(d.view.pages[1].paper->bleed[3], 0, 1, false) &&
-          inches(d.view.pages[1].paper->bleed[0], 1, 8, false) &&
-          inches(d.view.pages[2].paper->bleed[1], 1, 8, false) &&
-          inches(d.view.pages[3].paper->bleed[1], 1, 8, false) && !d.view.pages[3].in_spread);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->spine == 2 &&
+          litryn_publishing_page_definition_at(d.view.order, 1)->spine == 10 &&
+          litryn_publishing_page_definition_at(d.view.order, 2)->spine == 8);
+    CHECK(inches(litryn_publishing_page_definition_at(d.view.order, 0)->paper->bleed[1], 0, 1,
+                 false) &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 0)->paper->bleed[3], 1, 8,
+                 false) &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 1)->paper->bleed[3], 0, 1,
+                 false) &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 1)->paper->bleed[0], 1, 8,
+                 false) &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 2)->paper->bleed[1], 1, 8,
+                 false) &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 3)->paper->bleed[1], 1, 8,
+                 false) &&
+          !litryn_publishing_page_definition_at(d.view.order, 3)->in_spread);
     CHECK(inches(d.view.graphics[0].lengths[0], 1, 8, true) &&
           inches(d.view.graphics[0].lengths[2], 33, 8, false) &&
           inches(d.view.graphics[0].lengths[3], 17, 4, false));
     doc_close(&d);
     CHECK(doc_open(&d, "\\document(bleed:1in/8)\n\\spread(arrange:column){\n"
                        "\\page(t,width:4in,height:4in)\n\\page(b,width:4in,height:4in)}\n"));
-    CHECK(d.view.pages[0].spine == 4 && d.view.pages[1].spine == 1 &&
-          inches(d.view.pages[1].spread_at[1], 4, 1, false));
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->spine == 4 &&
+          litryn_publishing_page_definition_at(d.view.order, 1)->spine == 1 &&
+          inches(litryn_publishing_page_definition_at(d.view.order, 1)->spread_at[1], 4, 1, false));
     doc_close(&d);
     CHECK(doc_open(&d, "\\document(bleed:1in/8)\n\\spread(arrange:free){\n"
                        "\\page(l,width:4in,height:4in)\n"
                        "\\page(r,width:4in,height:4in,x:4in,y:1in)}\n"));
-    CHECK(d.view.pages[0].spine == 2 && d.view.pages[1].spine == 8);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 0)->spine == 2 &&
+          litryn_publishing_page_definition_at(d.view.order, 1)->spine == 8);
     doc_close(&d);
     /* One page is no spread; x and y belong to a free spread's pages; no other arrangement. */
     CHECK(outcome_is("\\spread{\\page(l,width:4in,height:4in)}\n", LITRYN_PUBLISHING_UNSUPPORTED,
@@ -2227,9 +2300,47 @@ static bool invalid_grouping_refuses_atomically(void)
     return true;
 }
 
+/* Every failed reservation leaves both the plan and the source untouched. */
+static bool action_allocation_failures(doc *d, action a)
+{
+    names ids;
+    litryn_publishing_tree_request q = request_of(&a, &ids);
+    labelled(d, &q, &ids);
+    char *before = doc_text(d);
+    CHECK(before);
+    size_t attempts = 0;
+    for (size_t fail = 0; fail <= attempts; ++fail)
+    {
+        test_allocator_state memory = {.fail_on_attempt = fail};
+        litryn_publishing_arrange_plan plan = {0};
+        litryn_publishing_tree_refusal refusal = LITRYN_PUBLISHING_TREE_STALE;
+        const litryn_result r =
+            litryn_publishing_tree_action(test_allocator_make(&memory), d->report.result, d->source,
+                                          ID, d->revision, &q, &plan, &refusal);
+        if (!fail)
+        {
+            CHECK(r == LITRYN_OK && plan.edits.length && memory.attempts);
+            attempts = memory.attempts;
+            litryn_publishing_arrange_plan_destroy(&plan);
+        }
+        else
+        {
+            CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && !plan.edits.data && !plan.bytes.data);
+        }
+        CHECK(!memory.metadata_error && !memory.live_count && doc_is(d, before));
+    }
+    free(before);
+    return true;
+}
+
 static bool reparent_and_arrange_have_stated_positions(void)
 {
     doc d;
+    CHECK(doc_open(&d, PAGE "{\\group{" RECT("a") "}\\group(scale:200%){" RECT("b") "}}\n"));
+    CHECK(action_allocation_failures(&d, (action){.kind = LITRYN_PUBLISHING_TREE_MOVE,
+                                                  .ids = {group_key(&d, 0)},
+                                                  .target = group_key(&d, 1)}));
+    doc_close(&d);
     CHECK(doc_open(&d, PAGE "{\n  " RECT("a") "\n  \\group{\n    " RECT("b") "\n    " RECT(
                            "c") "\n  }\n  " RECT("d") "\n}\n"));
     doc before;
@@ -2287,10 +2398,16 @@ static bool translate_moves_each_object_once(void)
                                 .dy = quarter}));
     CHECK(length_is(d.view.graphics[0].lengths[0], 3, 2));
     CHECK(length_is(d.view.graphics[0].lengths[1], 5, 4));
-    CHECK(length_is(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 3, 2));
-    CHECK(length_is(d.view.frames[0].lengths[LITRYN_PUBLISHING_Y], 5, 4));
+    CHECK(length_is(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X], 3,
+        2));
+    CHECK(length_is(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_Y], 5,
+        4));
     /* Width and height are not coordinates: they stay. The sibling outside stays too. */
-    CHECK(length_is(d.view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH], 2, 1));
+    CHECK(length_is(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_WIDTH], 2,
+        1));
     CHECK(length_is(d.view.graphics[1].lengths[0], 1, 1));
     CHECK(drawn(&d, 0, "a t b"));
     /* One invalid member refuses the whole move: b may leave the page, frame t may not. */
@@ -2427,7 +2544,9 @@ static bool translate_writes_unstated_positions(void)
                        "  \\m\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(length_is(d.view.frames[0].lengths[LITRYN_PUBLISHING_X], 0, 1));
+    CHECK(length_is(
+        litryn_publishing_frame_at(d.view.order, 0).definition->lengths[LITRYN_PUBLISHING_X], 0,
+        1));
     CHECK(length_is(d.view.graphics[0].lengths[0], 0, 1));
     const litryn_quantity_length half = {.absolute = {1, 2, false}, .em = {0, 1, false}};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
@@ -2484,8 +2603,12 @@ static bool delete_repairs_links_and_keeps_text(void)
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_FRONT, .ids = {"a"}}));
     CHECK(drawn(&d, 0, "c a"));
     const litryn_publishing_story *story = d.view.stories;
-    CHECK(!strcmp(d.view.frames[story->first_frame].id, "a"));
-    CHECK(!strcmp(d.view.frames[d.view.frames[story->first_frame].next].id, "c"));
+    CHECK(!strcmp(litryn_publishing_frame_at(d.view.order, story->first_frame).id, "a"));
+    CHECK(
+        !strcmp(litryn_publishing_frame_at(
+                    d.view.order, litryn_publishing_frame_at(d.view.order, story->first_frame).next)
+                    .id,
+                "c"));
     /* The last frame goes: the story stays, unplaced, with its text. */
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_DELETE, .ids = {"a", "c"}}));
     char *text = doc_text(&d);
@@ -2509,8 +2632,9 @@ static bool membership_is_not_page_order(void)
                                                            "\\page(z,width:8in,height:9in)\n"));
     CHECK(d.view.page_count == 4);
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_GROUP, .ids = {"one", "two"}}));
-    CHECK(d.view.page_count == 4 && !strcmp(d.view.pages[0].id, "a") &&
-          !strcmp(d.view.pages[2].id, "w") && !strcmp(d.view.pages[3].id, "z"));
+    CHECK(d.view.page_count == 4 && !strcmp(litryn_publishing_page_at(d.view.order, 0).id, "a") &&
+          !strcmp(litryn_publishing_page_at(d.view.order, 2).id, "w") &&
+          !strcmp(litryn_publishing_page_at(d.view.order, 3).id, "z"));
     CHECK(drawn(&d, 2, "one two"));
     /* Deleting the art leaves the written page, which the text holds. */
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_DELETE, .ids = {group_key(&d, 0)}}));
@@ -2524,7 +2648,7 @@ static bool drawn_at(const doc *d, size_t page, const char *expected)
 {
     char facts[256] = {0};
     size_t used = 0;
-    for (size_t i = 0; i < d->view.pages[page].layer_count; ++i)
+    for (size_t i = 0; i < litryn_publishing_page_at(d->view.order, page).layer_count; ++i)
     {
         const litryn_publishing_layer local = litryn_publishing_layer_at(&d->view, page, i);
         const litryn_publishing_layer *l = &local;
@@ -2777,13 +2901,16 @@ static bool deleting_a_page_takes_what_it_holds(void)
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 4);
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "zz"},
                   LITRYN_PUBLISHING_TREE_UNKNOWN));
-    CHECK(d.view.pages[3].sequence != SIZE_MAX);
+    CHECK(litryn_publishing_page_definition_at(d.view.order, 3)->sequence != SIZE_MAX);
     char generated[KEY];
-    CHECK(strlen(d.view.pages[3].id) < sizeof(generated));
-    memcpy(generated, d.view.pages[3].id, strlen(d.view.pages[3].id) + 1);
+    CHECK(strlen(litryn_publishing_page_at(d.view.order, 3).id) < sizeof(generated));
+    memcpy(generated, litryn_publishing_page_at(d.view.order, 3).id,
+           strlen(litryn_publishing_page_at(d.view.order, 3).id) + 1);
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = generated},
                   LITRYN_PUBLISHING_TREE_DERIVED));
-    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "two"}));
+    const action remove = {.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "two"};
+    CHECK(action_allocation_failures(&d, remove));
+    CHECK(accepted(&d, remove));
     CHECK(doc_is(&d, "\\story(s,through:a){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
                      "\\paginate(f,width:4in,height:4in){Flow}\n"));
     /* A page with no body; then the last frame's page: the story stays, unplaced. */

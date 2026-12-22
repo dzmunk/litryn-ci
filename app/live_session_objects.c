@@ -55,11 +55,13 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     {
         return r;
     }
-    if (page >= model.page_count || model.pages[page].sequence >= model.sequence_count)
+    if (page >= model.page_count ||
+        litryn_publishing_page_definition_at(model.order, page)->sequence >= model.sequence_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t story = model.sequences[model.pages[page].sequence].story;
+    const size_t story =
+        model.sequences[litryn_publishing_page_definition_at(model.order, page)->sequence].story;
     if (story >= model.story_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -110,7 +112,7 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
             first = l;
             first_at = written;
         }
-        if (model.frames[frame].page != page)
+        if (litryn_publishing_frame_at(model.order, frame).page != page)
         {
             continue;
         }
@@ -140,7 +142,8 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
         /* Its column: the one of its frame holding the line's start (a wrap's stretch is not). */
         const size_t frame = litryn_text_display_line_frame(&d, best);
         litryn_layout_unit left = litryn_text_display_line_box(&d, best).left;
-        for (size_t k = 0; k < model.frames[frame].columns; ++k)
+        for (size_t k = 0; k < litryn_publishing_frame_at(model.order, frame).definition->columns;
+             ++k)
         {
             litryn_publishing_column_box column;
             r = litryn_publishing_column_materialize(graph, frame, k, &column);
@@ -171,8 +174,9 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     }
     for (size_t f = 0; f < model.frame_count; ++f)
     {
-        if (model.frames[f].page == page && model.frames[f].story == story &&
-            model.frames[f].columns)
+        if (litryn_publishing_frame_at(model.order, f).page == page &&
+            litryn_publishing_frame_at(model.order, f).definition->story == story &&
+            litryn_publishing_frame_at(model.order, f).definition->columns)
         {
             litryn_publishing_column_box column;
             r = litryn_publishing_column_materialize(graph, f, 0, &column);

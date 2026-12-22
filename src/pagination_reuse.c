@@ -47,7 +47,8 @@ static bool same_columns(const litryn_publishing_flow_result *a,
             px->length != py->length || px->reversed != py->reversed || px->align != py->align ||
             px->effect != py->effect || px->centre[0] != py->centre[0] ||
             px->centre[1] != py->centre[1] || fx[k].first_baseline != fy[k].first_baseline ||
-            fx[k].along != fy[k].along || fx[k].first_length != fy[k].first_length)
+            fx[k].columns != fy[k].columns || fx[k].along != fy[k].along ||
+            fx[k].first_length != fy[k].first_length)
         {
             return false;
         }

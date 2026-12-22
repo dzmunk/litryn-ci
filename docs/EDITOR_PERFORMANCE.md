@@ -36,8 +36,10 @@ comparisons, the comparisons themselves, neighbours visited and runs taken by re
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
 can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
-graph its collector visits and missing-node scans (walked), text items built, charged graph
-records, semantic entries, insertion positions and page range boundaries (made), the source projection
+graph its collector visits, missing-node scans, placement checks and layer rows read
+for off-page warnings (walked), text items built, charged graph
+records, semantic entries, insertion positions, page boundaries and extra layer
+runs where instances or selectors change (made), the source projection
 the bytes it scans (made), copies
 from the previous projection (zero for shared text) and compares in the patch, line breaks the
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
@@ -60,15 +62,22 @@ written (made) or supplied to the unit comparison (compared).
 stages. The five fields have different costs. Compare like fields with the same
 instrumentation and use instruction counts and browser time to judge cost.
 
-For a prose letter in the viewport the growing rows total 3,816, 14,199 and
-33,620. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
-totals are 50,566 for a notes letter, 52,070 for a list letter, 69,605 for list
-Backspace and 38,870 for a contents letter.
+For a prose letter in the viewport the growing rows total 3,490, 13,701 and
+32,800. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
+totals are 50,040 for a notes letter, 51,528 for a list letter, 69,063 for list
+Backspace and 38,308 for a contents letter.
 
 The graph counts visits and records across all attempts, including those before
 recovery. For a prose letter the collector visits 290 at each size and makes
-36, 208 and 530 records. These include one text item, one layer row for the flow,
-and a page and frame per occurrence. A notes letter makes 110, 654 and 1,671.
+four records at each size. Each graph makes one text item, one layer row,
+one body frame definition and one page definition covering the range. A notes
+letter makes 78, 450 and 1,145 records. Page layout takes 0.022 million instructions
+and layer setup 0.002 million at each size in both stories. Semantic indexing still
+grows in the notes story. In the overset story each written page carries its own position.
+The graph makes 33, 201 and 513 records for a letter. It visits 2,772,
+16,044 and 40,692, including 16, 100 and 256 layer rows checked for
+off-page warnings. Sharing the positions of unchanged declarations
+across updates is still open.
 The layer count measures stored rows. Each page still binds and outputs its own
 rows. Collector visits exclude work inside other readers such as semantic
 indexing. Count their outputs separately and keep checking instructions.
@@ -76,13 +85,19 @@ indexing. Count their outputs separately and keep checking instructions.
 In a thread of 17, 103 or 264 generated pages, placing one anchored wrap
 on the last page adds one visit and two records at every size. The
 `litryn.page_geometry` test subtracts the same graph with no anchor and
-checks the last page's wrap and the preceding range. Building the
-pages themselves still grows with page count.
+checks the last page's wrap and the preceding range. It also checks that the graph without an
+anchor makes the same number of records at all three sizes. A running
+head on the first page with one graphic on the rest takes the same
+visits and records at every size and produces one off-page warning.
+A separate case checks text placed on pages 57 and 101 of a run of
+otherwise empty cycles, with two copies on page 57.
 
 The column input test repeats an alternating pattern, changes phase and
 restores it at the next boundary. Eight samples suffice at every size,
 including 100,000,001 logical columns. It checks the retained representation.
-The actual editor still builds a record per page and body frame.
+The editor shares page and body frame definitions by side. Resolving their
+positions in placement, glyph geometry and scene assembly still costs more
+as the document grows.
 
 At `7dc4ab53b`, on the letter workload below, frame setup cost 0.045, 0.049
 and 0.049 million instructions in prose. With notes it cost 0.170, 0.815 and
@@ -102,7 +117,7 @@ and installation timings at each handoff.
 
 **Instructions outside the record counts**
 
-Steady Callgrind instructions in millions with body-based sizing, GCC 13.3 Release, near
+Steady Callgrind instructions in millions with page ranges and thread-local column order, GCC 13.3 Release, near
 the start with every page exact. Subtract the one-edit run from the three-edit run
 and divide by two. Each cell gives the whole profile followed by the part in
 `litryn_vector_append`, including its callees. The sizes use 247, 1,545 and 3,955
@@ -110,12 +125,12 @@ paragraphs. Check every size independently.
 
 | Edit | 17 pages | 103 pages | 264 pages |
 | --- | ---: | ---: | ---: |
-| Prose letter | 18.69 / 1.95 | 38.83 / 4.47 | 75.80 / 8.76 |
-| Notes letter | 23.98 / 2.63 | 72.02 / 8.04 | 161.49 / 18.76 |
-| Prose split | 36.89 / 1.99 | 143.01 / 6.22 | 340.56 / 13.46 |
-| Notes split | 63.22 / 4.23 | 218.27 / 10.70 | 520.27 / 25.43 |
-| Prose join | 36.57 / 2.25 | 59.94 / 4.52 | 102.15 / 7.93 |
-| Notes join | 42.50 / 3.27 | 95.59 / 8.00 | 194.36 / 17.48 |
+| Prose letter | 18.54 / 1.95 | 37.97 / 4.47 | 73.56 / 8.72 |
+| Notes letter | 23.80 / 2.63 | 70.98 / 8.06 | 158.84 / 18.76 |
+| Prose split | 36.74 / 1.99 | 142.13 / 6.24 | 338.15 / 13.46 |
+| Notes split | 63.01 / 4.22 | 217.11 / 10.71 | 517.51 / 25.55 |
+| Prose join | 36.42 / 2.25 | 59.07 / 4.52 | 99.92 / 7.93 |
+| Notes join | 42.32 / 3.27 | 94.64 / 8.00 | 191.44 / 17.49 |
 
 Direct caller edges assign the cost to the code requesting the append. Selected
 edges for a letter at 264 pages on `032df3e86` follow, in millions. The vector function itself
@@ -150,9 +165,9 @@ placing retained lines and compare the resulting pages with cold composition.
 
 | Workload | Growing rows combined | Dominant records | Next comparison |
 | --- | ---: | --- | --- |
-| Prose Replace All, 200 matches, viewport | 2,119,681 | Projection 1,855,920 | Hold match count fixed and grow the intervening source |
-| Long words, letter, viewport | 920,841 | Composer 908,897 | Compare work per pass and break candidate with unchanged glyph input |
-| Single paragraph, letter, whole | 1,039,571 | Composer 698,083 and inspection 323,027 | Count retained lines and regions across a shifted break |
+| Prose Replace All, 200 matches, viewport | 2,119,155 | Projection 1,855,920 | Hold match count fixed and grow the intervening source |
+| Long words, letter, viewport | 920,497 | Composer 908,897 | Compare work per pass and break candidate with unchanged glyph input |
+| Single paragraph, letter, whole | 1,039,239 | Composer 698,083 and inspection 323,027 | Count retained lines and regions across a shifted break |
 
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
 plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one

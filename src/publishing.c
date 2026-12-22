@@ -1669,6 +1669,7 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_vector_destroy(&p->placements);
         litryn_vector_destroy(&p->placement_overrides);
         litryn_vector_destroy(&p->inputs);
+        litryn_vector_destroy(&p->layer_runs);
         litryn_vector_destroy(&p->page_boundaries);
         litryn_vector_destroy(&p->insertions);
         litryn_vector_destroy(&p->identity);
@@ -1712,6 +1713,7 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_vector_destroy(&p->anchor_pages);
         litryn_vector_destroy(&p->anchor_wraps);
         litryn_vector_destroy(&p->styles);
+        litryn_vector_destroy(&p->body_frames);
         litryn_vector_destroy(&p->frames);
         litryn_vector_destroy(&p->stories);
         litryn_vector_destroy(&p->papers);
@@ -1926,6 +1928,11 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     }
     if (status == LITRYN_OK)
     {
+        status = litryn_vector_init(&p->body_frames, allocator, sizeof(litryn_publishing_frame),
+                                    _Alignof(litryn_publishing_frame));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_init(&p->frames, allocator, sizeof(litryn_publishing_frame),
                                     _Alignof(litryn_publishing_frame));
     }
@@ -2131,6 +2138,11 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
         status =
             litryn_vector_init(&p->lua_readings, allocator, sizeof(litryn_publishing_lua_reading),
                                _Alignof(litryn_publishing_lua_reading));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&p->layer_runs, allocator, sizeof(litryn_publishing_layer_run),
+                                    _Alignof(litryn_publishing_layer_run));
     }
     if (status == LITRYN_OK)
     {
@@ -2466,11 +2478,13 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     litryn_publishing_report report = c.report;
     /* Charge what each attempt produced, even if a stand-in causes
      * another attempt. The semantic index owns its entries separately. */
-    report.work.made = litryn_stage_sum(report.text_items_made, c.budget.records);
+    report.work.made = litryn_stage_sum(report.work.made, report.text_items_made);
+    report.work.made = litryn_stage_sum(report.work.made, c.budget.records);
+    report.work.made = litryn_stage_sum(report.work.made, p->layer_runs.length);
     report.work.made = litryn_stage_sum(report.work.made, p->semantics.entries.length);
     report.work.made = litryn_stage_sum(report.work.made, p->insertions.length);
     report.work.made = litryn_stage_sum(report.work.made, p->page_boundaries.length);
-    report.work.walked = c.budget.visits;
+    report.work.walked = litryn_stage_sum(report.work.walked, c.budget.visits);
     litryn_held_text_init(&report.text, allocator);
     if (status == LITRYN_OK && c.report.outcome != LITRYN_PUBLISHING_READY)
     {
@@ -3282,17 +3296,16 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .uses = p->uses.data,
                                  .use_count = p->uses.length,
                                  .libraries = p->libraries,
-                                 .pages = p->pages.data,
+                                 .order = p,
                                  .insertions = p->insertions.data,
                                  .insertion_count = p->insertions.length,
                                  .stories = p->stories.data,
-                                 .frames = p->frames.data,
                                  .styles = p->styles.data,
                                  .document_style = p->document_style,
                                  .document_style_origin = p->document_style_origin,
-                                 .page_count = p->pages.length,
+                                 .page_count = p->page_count,
                                  .story_count = p->stories.length,
-                                 .frame_count = p->frames.length,
+                                 .frame_count = litryn_publish_frame_count(p),
                                  .style_count = p->styles.length,
                                  .furniture = p->furniture.data,
                                  .instances = p->instances.data,

@@ -278,8 +278,10 @@ static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publ
     size_t visited = 0;
     while (frame != SIZE_MAX)
     {
-        if (frame >= model->frame_count || ++visited > model->frame_count ||
-            model->frames[frame].story != r->view.story)
+        const litryn_publishing_frame_view location =
+            litryn_publishing_frame_at(model->order, frame);
+        if (!location.definition || ++visited > model->frame_count ||
+            location.definition->story != r->view.story)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -289,17 +291,17 @@ static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publ
         /* A path frame's path, read here from the model itself. */
         const size_t chord_first = r->chords.length;
         litryn_publishing_path path = {0};
-        if (model->frames[frame].along)
+        if (location.definition->along)
         {
             TRY(litryn_publishing_frame_path(r->view.publishing, frame, &r->chords, &path));
         }
-        else if (model->frames[frame].shaped)
+        else if (location.definition->shaped)
         {
             TRY(litryn_publishing_frame_outline(r->view.publishing, frame, &r->rings, &inset));
         }
         /* Counted before the columns: their outline wraps' rings follow it in the same list. */
         const size_t outline_count = r->rings.length - outline_first;
-        for (size_t i = 0; i < model->frames[frame].columns; ++i)
+        for (size_t i = 0; i < location.definition->columns; ++i)
         {
             litryn_publishing_flow_column c = {.outline_first = outline_first,
                                                .outline_count = outline_count,
@@ -320,7 +322,7 @@ static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publ
             r->narrowest = !r->columns.length || measure < r->narrowest ? measure : r->narrowest;
             TRY(litryn_vector_append(&r->columns, &c, 1));
         }
-        frame = model->frames[frame].next;
+        frame = location.next;
     }
     return LITRYN_OK;
 }
@@ -378,20 +380,21 @@ static litryn_result band_columns(litryn_publishing_flow_result *r,
         const litryn_publishing_flow_region *d = &plan->regions[i];
         while (frame != SIZE_MAX && frame != d->frame)
         {
-            frame = model->frames[frame].next;
+            frame = litryn_publishing_frame_at(model->order, frame).next;
             below = 0;
         }
-        if (frame == SIZE_MAX || frame >= model->frame_count || ++visited > plan->region_count ||
-            model->frames[frame].story != r->view.story || d->top < below || !d->columns ||
-            d->columns > model->frames[frame].columns)
+        const litryn_publishing_frame *definition =
+            litryn_publishing_frame_at(model->order, frame).definition;
+        if (!definition || ++visited > plan->region_count || definition->story != r->view.story ||
+            d->top < below || !d->columns || d->columns > definition->columns)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         /* A band of columns holds every column of its frame; a span band is one region. */
-        const size_t count = d->columns == 1 ? model->frames[frame].columns : 1;
+        const size_t count = d->columns == 1 ? definition->columns : 1;
         if (count > plan->region_count - i ||
             (d->columns > 1 &&
-             (d->first_column != (d->from_right ? model->frames[frame].columns - d->columns : 0) ||
+             (d->first_column != (d->from_right ? definition->columns - d->columns : 0) ||
               (d->from_right && d->first_column == 0))))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -426,12 +429,6 @@ static litryn_result band_columns(litryn_publishing_flow_result *r,
         i += count;
     }
     return LITRYN_OK;
-}
-
-/* A frame's column count. */
-static size_t model_columns(const litryn_publishing_flow_result *r, size_t frame)
-{
-    return frame < r->frame_count ? r->frames[frame].columns : 0;
 }
 
 /* Whether a column's top is no column, frame or page top: a span band below another band. */
@@ -1446,12 +1443,10 @@ static bool same_band(const litryn_publishing_flow_column *a,
 static size_t span_class(const litryn_publishing_flow_result *r,
                          const litryn_publishing_flow_plan *plan, size_t paragraph, size_t column)
 {
-    const litryn_publishing_flow_column *c =
-        &((const litryn_publishing_flow_column *)r->columns.data)[column];
     const unsigned span = plan_has(plan, LITRYN_PARAGRAPH_HAS_SPANS)
                               ? plan_record(plan, paragraph)->setup.span_columns
                               : 0;
-    const size_t frame_columns = model_columns(r, c->box.frame);
+    const size_t frame_columns = ((const column_frame *)r->column_frames.data)[column].columns;
     return span > 1 && frame_columns > 1 ? (span < frame_columns ? span : frame_columns) : 1;
 }
 
@@ -1479,20 +1474,15 @@ static litryn_result grid_top(const litryn_publishing_flow_result *r, grid g,
     /* A column's first line by its frame's first baseline (its record's setup.first_metrics), as
      * the optimizer stands it (litryn_paragraph_flow.first_kinds). */
     litryn_layout_unit stand = above;
-    const litryn_publishing_frame *frame =
-        c->box.frame < r->frame_count ? &r->frames[c->box.frame] : NULL;
+    const column_frame *frame = &((const column_frame *)r->column_frames.data)[column];
     const bool top =
-        frame && !used && !c->region.top && !c->area_of && !plan_split(plan, pi).lanes &&
+        frame->columns && !used && !c->region.top && !c->area_of && !plan_split(plan, pi).lanes &&
         !(plan_has(plan, LITRYN_PARAGRAPH_HAS_ANCHORS) && plan_record(plan, pi)->setup.anchor);
     if (top && frame->first_baseline && plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_METRICS))
     {
         if (frame->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH)
         {
-            stand = 0;
-            if (frame->first_baseline_length.absolute.numerator)
-            {
-                TRY(litryn_layout_from_length(frame->first_baseline_length, &stand));
-            }
+            stand = frame->first_length;
         }
         else
         {
@@ -1534,9 +1524,9 @@ static bool first_risen(const litryn_publishing_flow_result *r,
     }
     const litryn_publishing_flow_column *c =
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    return c->box.frame < r->frame_count &&
-           (r->frames[c->box.frame].first_baseline ||
-            plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_FLOORS)) &&
+    const column_frame *frame = &((const column_frame *)r->column_frames.data)[column];
+    return frame->columns &&
+           (frame->first_baseline || plan_has(plan, LITRYN_PARAGRAPH_HAS_FIRST_FLOORS)) &&
            !c->used && !c->area_of;
 }
 
@@ -2536,16 +2526,30 @@ static void grown_extent(litryn_publishing_flow_result *r, const litryn_publishi
     r->view.grown = -1;
     const litryn_publishing_story *story = &model->stories[r->view.story];
     for (size_t at = story->first_frame, steps = 0;
-         at < model->frame_count && steps < model->frame_count;
-         at = model->frames[at].next, ++steps)
+         at < model->frame_count && steps < model->frame_count; ++steps)
     {
-        r->view.grown = model->frames[at].grow ? 0 : r->view.grown;
+        const litryn_publishing_frame_view position = litryn_publishing_frame_at(model->order, at);
+        /* Body frames finish the thread and always have a fixed height. */
+        if (position.definition->generated)
+        {
+            break;
+        }
+        if (position.definition->grow)
+        {
+            r->view.grown = 0;
+            break;
+        }
+        at = position.next;
+    }
+    if (r->view.grown < 0)
+    {
+        return;
     }
     const litryn_publishing_flow_column *cs = r->columns.data;
+    const column_frame *frames = r->column_frames.data;
     for (size_t k = 0; k < r->columns.length; ++k)
     {
-        if (!cs[k].area_of && cs[k].box.frame < model->frame_count &&
-            model->frames[cs[k].box.frame].grow && cs[k].line_count)
+        if (!cs[k].area_of && frames[k].grow && cs[k].line_count)
         {
             const litryn_layout_unit extent = column_lowest(r, k) - cs[k].box.top + cs[k].reserve;
             r->view.grown = extent > r->view.grown ? extent : r->view.grown;
@@ -2602,9 +2606,9 @@ static void move_line(litryn_publishing_flow_result *r, const litryn_publishing_
  * step k of n moves down floor(room * k / (n - 1)), its last line ending at the foot; one step
  * stays at the top. A column's used extent reaches its moved lines. Footnote areas stay at their
  * feet; the virtual suffix has no frame. */
-static litryn_result align_frames(litryn_publishing_flow_result *r,
-                                  const litryn_publishing_view *model)
+static litryn_result align_frames(litryn_publishing_flow_result *r)
 {
+    const column_frame *frames = r->column_frames.data;
     litryn_publishing_flow_column *cs = r->columns.data;
     const litryn_publishing_flow_line *ls = r->lines.data;
     for (size_t first = 0; first < r->columns.length;)
@@ -2617,12 +2621,11 @@ static litryn_result align_frames(litryn_publishing_flow_result *r,
         }
         const size_t from = first;
         first = end;
-        if (cs[from].area_of || frame >= model->frame_count ||
-            model->frames[frame].vertical_align == LITRYN_PUBLISHING_ALIGN_TOP)
+        const unsigned char align = frames[from].vertical_align;
+        if (cs[from].area_of || !frames[from].columns || align == LITRYN_PUBLISHING_ALIGN_TOP)
         {
             continue;
         }
-        const unsigned char align = model->frames[frame].vertical_align;
         litryn_layout_unit least = -1;
         for (size_t k = from; k < end; ++k)
         {
@@ -2682,11 +2685,7 @@ void litryn_publishing_flow_rebind(litryn_publishing_flow_result *r,
 {
     if (r && publishing)
     {
-        litryn_publishing_view model;
-        const bool read = litryn_publishing_get(publishing, &model) == LITRYN_OK;
         r->view.publishing = publishing;
-        r->frames = read ? model.frames : NULL;
-        r->frame_count = read ? model.frame_count : 0;
     }
 }
 
@@ -2718,7 +2717,11 @@ static litryn_result read_column_frames(litryn_publishing_flow_result *r,
         column_frame read = {0};
         if (cs[k].box.frame < model->frame_count)
         {
-            const litryn_publishing_frame *frame = &model->frames[cs[k].box.frame];
+            const litryn_publishing_frame *frame =
+                litryn_publishing_frame_at(model->order, cs[k].box.frame).definition;
+            read.columns = frame->columns;
+            read.vertical_align = frame->vertical_align;
+            read.grow = frame->grow != 0;
             read.first_baseline = frame->first_baseline;
             read.along = frame->along;
             if (frame->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH &&
@@ -2781,8 +2784,6 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     TRY(litryn_allocate(allocator, sizeof(*r), _Alignof(litryn_publishing_flow_result),
                         (void **)&r));
     *r = (litryn_publishing_flow_result){.allocator = allocator,
-                                         .frames = model.frames,
-                                         .frame_count = model.frame_count,
                                          .view = {.publishing = q->publishing,
                                                   .layout = q->layout,
                                                   .story = q->story,
@@ -2891,7 +2892,7 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     if (status == LITRYN_OK)
     {
         grown_extent(r, &model);
-        status = align_frames(r, &model);
+        status = align_frames(r);
     }
     if (status != LITRYN_OK)
     {

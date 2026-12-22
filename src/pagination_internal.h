@@ -26,11 +26,12 @@ typedef struct flow_cursor
     bool open;
 } flow_cursor;
 
-/* What placement reads of a column's frame (place_paragraphs' first baselines). */
+/* Current frame inputs for line placement, sizing and alignment. */
 typedef struct column_frame
 {
-    unsigned char first_baseline;
-    bool along;
+    unsigned columns;
+    unsigned char first_baseline, vertical_align;
+    bool along, grow;
     litryn_layout_unit first_length; /* A first baseline's length, materialized; else zero. */
 } column_frame;
 
@@ -83,9 +84,6 @@ struct litryn_publishing_flow_result
      * frame and of the plan: what a later flow compares before it takes from this one. */
     litryn_vector cursors, column_frames;
     placement_inputs inputs;
-    /* The frames of view.publishing, read once: the model is immutable while it is bound. */
-    const litryn_publishing_frame *frames;
-    size_t frame_count;
     litryn_vector columns, lines;
     litryn_vector rings;  /* Shaped frames' outlines (litryn_publishing_flow_column.outline_*). */
     litryn_vector chords; /* Path frames' paths (litryn_publishing_flow_column.chord_*). */

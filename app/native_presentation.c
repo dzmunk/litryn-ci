@@ -1848,7 +1848,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK && model.page_count)
         {
             litryn_page_box paper;
-            s = litryn_publishing_page_materialize(&model.pages[0], &paper);
+            s = litryn_publishing_page_materialize(
+                litryn_publishing_page_definition_at(model.order, 0), &paper);
             if (s == LITRYN_OK)
             {
                 measure = paper.body_right - paper.body_left;
@@ -2279,13 +2280,19 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     s != LITRYN_OK || layout->refused_frame >= graph.frame_count
                         ? (litryn_authored_origin){0}
                     : layout->refusal == LITRYN_TEXT_LAYOUT_REFUSAL_FRAME_ALIGN
-                        ? graph.frames[layout->refused_frame].align_value
+                        ? litryn_publishing_frame_at(graph.order, layout->refused_frame)
+                              .definition->align_value
                     : layout->refusal == LITRYN_TEXT_LAYOUT_REFUSAL_FRAME_BASELINE
-                        ? graph.frames[layout->refused_frame].baseline_value
-                    : graph.frames[layout->refused_frame].grow_binding.length
-                        ? graph.frames[layout->refused_frame].grow_binding
-                        : litryn_publishing_frame_origin(graph.frames + layout->refused_frame,
-                                                         graph.sequences);
+                        ? litryn_publishing_frame_at(graph.order, layout->refused_frame)
+                              .definition->baseline_value
+                    : litryn_publishing_frame_at(graph.order, layout->refused_frame)
+                            .definition->grow_binding.length
+                        ? litryn_publishing_frame_at(graph.order, layout->refused_frame)
+                              .definition->grow_binding
+                        : litryn_publishing_frame_origin(
+                              litryn_publishing_frame_at(graph.order, layout->refused_frame)
+                                  .definition,
+                              graph.sequences);
                 if (at.length)
                 {
                     report->origin = at;

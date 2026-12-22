@@ -1369,8 +1369,12 @@ static bool admission_graph(void)
     CHECK(ready_doc(
         &d, "\\story(s,through:[f]){x}\n" BODY("\\frame(f,x:-1in,y:-0.5in,width:2in,height:1in)")));
     CHECK(d.view.frame_count == 1 &&
-          d.view.frames[0].lengths[LITRYN_PUBLISHING_X].absolute.negative &&
-          d.view.frames[0].lengths[LITRYN_PUBLISHING_Y].absolute.negative);
+          litryn_publishing_frame_at(d.view.order, 0)
+              .definition->lengths[LITRYN_PUBLISHING_X]
+              .absolute.negative &&
+          litryn_publishing_frame_at(d.view.order, 0)
+              .definition->lengths[LITRYN_PUBLISHING_Y]
+              .absolute.negative);
     doc_close(&d);
     /* An unused shape or artwork is valid, and paints nothing, places nothing. */
     CHECK(ready_doc(&d, SHAPE_R "\\artwork(a){" RECT "}\n"));
@@ -2962,7 +2966,9 @@ static bool fit_matrices(void)
                             "\\group(x:1in,y:1in,width:1in,height:1in,fit:stretch){"
                             "\\frame(f,x:0in,y:0in,width:2in,height:4in)}")));
     CHECK(map_is(&node_named(&d, "f")->world, I / 2, 0, 0, I / 4, I, I));
-    CHECK(d.view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 2);
+    CHECK(litryn_publishing_frame_at(d.view.order, 0)
+              .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+              .absolute.numerator == 2);
     doc_close(&d);
     puts("PASS group fit: contain, cover, stretch and alignment against hand matrices");
     return true;
@@ -3882,7 +3888,7 @@ static bool non_printing_graph(void)
     size_t flagged = 0, rows = 0;
     for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
+        for (size_t i = 0; i < litryn_publishing_page_at(d.view.order, page).layer_count; ++i)
         {
             const litryn_publishing_layer local = litryn_publishing_layer_at(&d.view, page, i);
             const litryn_publishing_layer *row = &local;
@@ -3894,8 +3900,10 @@ static bool non_printing_graph(void)
             ++rows;
             if (row->kind == LITRYN_PUBLISHING_LAYER_FRAME)
             {
-                CHECK(row->non_printing == !strcmp(d.view.frames[row->object].id, "g"));
-                CHECK(d.view.frames[row->object].non_printing == row->non_printing);
+                CHECK(row->non_printing ==
+                      !strcmp(litryn_publishing_frame_at(d.view.order, row->object).id, "g"));
+                CHECK(litryn_publishing_frame_at(d.view.order, row->object).non_printing ==
+                      row->non_printing);
             }
             CHECK(!under_note || row->non_printing);
         }
@@ -3920,7 +3928,7 @@ static bool non_printing_graph(void)
     CHECK(!litryn_publishing_semantics(d.report.result)->issues.length);
     for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
+        for (size_t i = 0; i < litryn_publishing_page_at(d.view.order, page).layer_count; ++i)
         {
             CHECK(!litryn_publishing_layer_at(&d.view, page, i).non_printing);
         }
@@ -4526,7 +4534,8 @@ static bool part_rows(void)
      * origin of the style's, and the styled paint's row, the style's value as written. */
     CHECK(ready_doc(&d, "\\style(boxed,corner:4pt)\n" PAGE
                         "{\\frame(f,x:1in,y:1in,width:2in,height:1in,style:boxed){x}}\n"));
-    CHECK(d.view.frame_paint_count == 2 && d.view.frames[0].paint_box == 2 &&
+    CHECK(d.view.frame_paint_count == 2 &&
+          litryn_publishing_frame_at(d.view.order, 0).definition->paint_box == 2 &&
           d.view.corner_part_count == 3);
     box = &d.view.frame_paints[1];
     CHECK(box->corner_part && box->styled && GRAPHIC_PARTS(d.view, box).corner->corner.form == 1 &&
@@ -4589,16 +4598,17 @@ static bool corner_values(void)
     }
     CHECK(cubics == 4);
     /* A frame's paint is its own row; a frame without any of the three has none. */
-    const litryn_publishing_frame *frames = d.view.frames;
     size_t f = SIZE_MAX, plain = SIZE_MAX, square = SIZE_MAX;
     for (size_t i = 0; i < d.view.frame_count; ++i)
     {
-        f = !strcmp(frames[i].id, "f") ? i : f;
-        plain = !strcmp(frames[i].id, "g") ? i : plain;
-        square = !strcmp(frames[i].id, "h") ? i : square;
+        f = !strcmp(litryn_publishing_frame_at(d.view.order, i).id, "f") ? i : f;
+        plain = !strcmp(litryn_publishing_frame_at(d.view.order, i).id, "g") ? i : plain;
+        square = !strcmp(litryn_publishing_frame_at(d.view.order, i).id, "h") ? i : square;
     }
     CHECK(f != SIZE_MAX && plain != SIZE_MAX && square != SIZE_MAX);
-    CHECK(frames[f].paint_box == 1 && !frames[plain].paint_box && frames[square].paint_box == 2);
+    CHECK(litryn_publishing_frame_at(d.view.order, f).definition->paint_box == 1 &&
+          !litryn_publishing_frame_at(d.view.order, plain).definition->paint_box &&
+          litryn_publishing_frame_at(d.view.order, square).definition->paint_box == 2);
     const litryn_publishing_graphic *box = &d.view.frame_paints[0];
     CHECK(box->paints == 3u && box->rgb[0] == 20 && box->stroke_rgb[2] == 40 &&
           GRAPHIC_PARTS(d.view, box).line->line.align == LITRYN_LINE_ALIGN_INSIDE &&
@@ -4747,9 +4757,9 @@ static bool edge_values(void)
           rows[2].edge[1].line.rgb == 0x141e28u &&
           rows[2].edge[1].line.width.absolute.denominator == 288 && rows[2].edge[0].line.painted &&
           rows[2].edge[0].line.rgb == 0 && rows[2].edge[0].line.align == LITRYN_LINE_ALIGN_OUTSIDE);
-    CHECK(d.view.frames[0].paint_box == 1 && d.view.frame_paints[0].edges == 4 &&
-          d.view.frame_paints[0].paints == 2u && rows[3].written == 4u &&
-          rows[3].edge[2].paint_name == 12);
+    CHECK(litryn_publishing_frame_at(d.view.order, 0).definition->paint_box == 1 &&
+          d.view.frame_paints[0].edges == 4 && d.view.frame_paints[0].paints == 2u &&
+          rows[3].written == 4u && rows[3].edge[2].paint_name == 12);
     /* Each edge's line, its box's edge moved half its width, the sum rounded once: 3pt is
      * 178956970.67 units, half of it 89478485.33, so the inside bottom of a box ending at 2in
      * runs at 2in less that, never at a rounded width halved. */
@@ -5683,7 +5693,9 @@ static bool written_defaults(void)
     doc omitted;
     CHECK(ready_doc(&omitted, ALONG("")));
     CHECK(ready_doc(&d, ALONG(",path-start:0in")));
-    const litryn_publishing_frame *left = &omitted.view.frames[0], *zero = &d.view.frames[0];
+    const litryn_publishing_frame *left =
+                                      litryn_publishing_frame_at(omitted.view.order, 0).definition,
+                                  *zero = litryn_publishing_frame_at(d.view.order, 0).definition;
     CHECK(zero->along_start == 0 && zero->along_start == left->along_start &&
           zero->along_end == left->along_end && zero->along_length == left->along_length);
     doc_close(&d);

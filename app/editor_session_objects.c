@@ -462,7 +462,8 @@ litryn_result litryn_editor_session_decoration_field_command(litryn_editor_sessi
 {
     litryn_publishing_report report = {0};
     litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
-    litryn_spelling frame, room;
+    litryn_spelling frame;
+    litryn_spelling room;
     litryn_spelling_init(&frame, s->allocator);
     litryn_spelling_init(&room, s->allocator);
     r = r == LITRYN_OK ? litryn_editor_session_text_name(&frame, c) : r;
@@ -556,7 +557,8 @@ litryn_result litryn_editor_session_graphic_paint_command(litryn_editor_session 
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_spelling color, room;
+    litryn_spelling color;
+    litryn_spelling room;
     litryn_spelling_init(&color, s->allocator);
     litryn_spelling_init(&room, s->allocator);
     r = r == LITRYN_OK ? litryn_editor_session_text_name(&color, c) : r;
@@ -602,7 +604,8 @@ litryn_result litryn_editor_session_graphic_line_command(litryn_editor_session *
     }
     /* The value, a line's or a paint's name among them, whole; an edge's names are written as
      * many as four times. */
-    litryn_spelling value, room;
+    litryn_spelling value;
+    litryn_spelling room;
     litryn_spelling_init(&value, s->allocator);
     litryn_spelling_init(&room, s->allocator);
     r = r == LITRYN_OK ? litryn_editor_session_text_name(&value, c) : r;
@@ -683,7 +686,8 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_spelling value, room;
+    litryn_spelling value;
+    litryn_spelling room;
     litryn_spelling_init(&value, s->allocator);
     litryn_spelling_init(&room, s->allocator);
     r = r == LITRYN_OK ? litryn_editor_session_text_name(&value, c) : r;
@@ -1211,8 +1215,10 @@ static litryn_result call_taken(litryn_editor_session *s, litryn_u64 revision, s
 {
     const litryn_source *source = litryn_live_source(s->live);
     const size_t length = litryn_live_get(s->live).source_length;
-    char before[2] = {0}, after[2] = {0};
-    const size_t back = at < 2 ? at : 2, ahead = length - end < 2 ? length - end : 2;
+    char before[2] = {0};
+    char after[2] = {0};
+    const size_t back = at < 2 ? at : 2;
+    const size_t ahead = length - end < 2 ? length - end : 2;
     litryn_result r =
         back ? litryn_source_copy(source, revision, at - back, back, before + 2 - back) : LITRYN_OK;
     r = r == LITRYN_OK && ahead ? litryn_source_copy(source, revision, end, ahead, after) : r;
@@ -1266,7 +1272,7 @@ static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_live_free_place before = {.story = o->story, .paragraph = o->paragraph};
-    const size_t page = r == LITRYN_OK ? view.frames[o->frame].page : 0;
+    const size_t page = r == LITRYN_OK ? litryn_publishing_frame_at(view.order, o->frame).page : 0;
     r = r == LITRYN_OK ? litryn_live_free_anchor(s->live, revision, graph, page, point, &place) : r;
     r = r == LITRYN_OK && was
             ? litryn_live_free_anchor(s->live, revision, graph, page, was, &before)
@@ -1294,7 +1300,8 @@ static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision
     }
     litryn_vector planned = {0};
     litryn_source_edit edit = {0};
-    size_t from = 0, until = 0;
+    size_t from = 0;
+    size_t until = 0;
     r = r == LITRYN_OK ? litryn_vector_init(&planned, s->allocator, 1, 1) : r;
     r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
                                              revision, litryn_live_authored(s->live), o->command,
@@ -1314,7 +1321,8 @@ static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision
         /* The call as it will read, written at the line's start and taken from its place, or, where
          * that line starts at the call, written in place of it and what leaves with it. */
         char *call = bytes->data;
-        const size_t head = edit.start - o->at, tail = end - edit.start - edit.delete_length;
+        const size_t head = edit.start - o->at;
+        const size_t tail = end - edit.start - edit.delete_length;
         r = litryn_source_copy(litryn_live_source(s->live), revision, o->at, head, call);
         memcpy(call + head, edit.insert, edit.insert_length);
         r = r == LITRYN_OK ? litryn_source_copy(litryn_live_source(s->live), revision, end - tail,
@@ -1364,7 +1372,8 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
             return LITRYN_ERROR_LIMIT;
         }
         /* In lowest terms, as every exact length is. */
-        litryn_u64 n = magnitude, d = 64;
+        litryn_u64 n = magnitude;
+        litryn_u64 d = 64;
         while (n && !(n & 1u) && d > 1)
         {
             n >>= 1;
@@ -1488,7 +1497,8 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
         MOST = 16
     };
 
-    const char *text = (const char *)c->text, *end = text + c->length;
+    const char *text = (const char *)c->text;
+    const char *end = text + c->length;
     const char *gap = c->length ? memchr(text, 0, c->length) : NULL;
     if (!gap || end[-1])
     {
@@ -1499,7 +1509,8 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
     const char *anchor = NULL;
     for (const char *at = gap + 1; at < end;)
     {
-        const char *name = at, *value = name + strlen(name) + 1;
+        const char *name = at;
+        const char *value = name + strlen(name) + 1;
         if (value >= end || count == MOST - 4 || !litryn_editor_session_text_object_option(name))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1592,7 +1603,8 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
         !moved && anchor &&
         (!strcmp(anchor, "above") || !strcmp(anchor, "top") || !strcmp(anchor, "bottom"));
     unsigned char after[2] = {'\n', '\n'};
-    const size_t end_at = o.at + o.length, source_length = litryn_live_get(s->live).source_length;
+    const size_t end_at = o.at + o.length;
+    const size_t source_length = litryn_live_get(s->live).source_length;
     const size_t follow = r == LITRYN_OK && source_length - end_at < 2 ? source_length - end_at : 2;
     r = r == LITRYN_OK && apart && follow
             ? litryn_source_copy(litryn_live_source(s->live), c->revision, end_at, follow, after)
@@ -1702,14 +1714,18 @@ litryn_result litryn_editor_session_text_object_move_command(litryn_editor_sessi
     /* Its anchor as written: on lines of its own or not. */
     const litryn_source *source = litryn_live_source(s->live);
     bool apart = false;
-    size_t from = 0, until = 0;
+    size_t from = 0;
+    size_t until = 0;
     r = written_apart(s, c->revision, id, o.command, &apart);
-    const size_t length = litryn_live_get(s->live).source_length, end = o.at + o.length,
-                 to = drop.start;
+    const size_t length = litryn_live_get(s->live).source_length;
+    const size_t end = o.at + o.length;
+    const size_t to = drop.start;
     r = r == LITRYN_OK ? call_taken(s, c->revision, o.at, end, apart, &from, &until) : r;
     /* Two bytes either side of the drop, '\0' past the source's ends. */
-    char prior[2] = {0}, next[2] = {0};
-    const size_t drop_back = to < 2 ? to : 2, drop_ahead = length - to < 2 ? length - to : 2;
+    char prior[2] = {0};
+    char next[2] = {0};
+    const size_t drop_back = to < 2 ? to : 2;
+    const size_t drop_ahead = length - to < 2 ? length - to : 2;
     r = r == LITRYN_OK && drop_back ? litryn_source_copy(source, c->revision, to - drop_back,
                                                          drop_back, prior + 2 - drop_back)
                                     : r;
@@ -1735,9 +1751,10 @@ litryn_result litryn_editor_session_text_object_move_command(litryn_editor_sessi
                             ? "\n\n"
                             : (next[1] != '\n' && next[1] != '}' && drop_ahead == 2 ? "\n" : "");
     /* A space the parting blank lines would leave at a line's end or start goes with them. */
-    const size_t space_before = lead[0] == '\n' && lead[1] && prior[1] == ' ',
-                 space_after = trail[0] == '\n' && trail[1] && next[0] == ' ';
-    const size_t place = to - space_before, place_end = to + space_after;
+    const size_t space_before = lead[0] == '\n' && lead[1] && prior[1] == ' ';
+    const size_t space_after = trail[0] == '\n' && trail[1] && next[0] == ' ';
+    const size_t place = to - space_before;
+    const size_t place_end = to + space_after;
     if ((place_end >= from && place <= until) || (name_byte(last) && name_byte(next[0])))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1748,7 +1765,8 @@ litryn_result litryn_editor_session_text_object_move_command(litryn_editor_sessi
     if (r == LITRYN_OK)
     {
         char *spelled = bytes.data;
-        const size_t lead_length = strlen(lead), trail_length = strlen(trail);
+        const size_t lead_length = strlen(lead);
+        const size_t trail_length = strlen(trail);
         memcpy(spelled, lead, lead_length);
         r = litryn_source_copy(source, c->revision, o.at, o.length, spelled + lead_length);
         memcpy(spelled + lead_length + o.length, trail, trail_length);
@@ -1897,10 +1915,11 @@ litryn_result litryn_editor_session_graphic_command(litryn_editor_session *s,
     size_t page = SIZE_MAX;
     for (size_t i = 0; r == LITRYN_OK && c->graphic->page_id && i < view.page_count; ++i)
     {
-        page = !strcmp(view.pages[i].id, c->graphic->page_id) ? i : page;
+        page = !strcmp(litryn_publishing_page_at(view.order, i).id, c->graphic->page_id) ? i : page;
     }
     if (r == LITRYN_OK && c->graphic_operation == LITRYN_PUBLISHING_GRAPHIC_CREATE &&
-        page < view.page_count && view.pages[page].sequence != SIZE_MAX)
+        page < view.page_count &&
+        litryn_publishing_page_definition_at(view.order, page)->sequence != SIZE_MAX)
     {
         r = free_graphic(s, c, report.result, page, out);
         litryn_publishing_report_destroy(&report);
@@ -2242,7 +2261,8 @@ static litryn_result font_add_edit(litryn_editor_session *s, const litryn_editor
     size_t needed = 64;
     for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
     {
-        const size_t family = read[i].family_length, named = strlen(faces[i].path);
+        const size_t family = read[i].family_length;
+        const size_t named = strlen(faces[i].path);
         r = family > SIZE_MAX / 8 || named > SIZE_MAX / 8 ||
                     2 * (family + named) + 128 > SIZE_MAX - needed
                 ? LITRYN_ERROR_OVERFLOW

@@ -20,11 +20,11 @@ static int anchor_order(const void *left, const void *right)
 static litryn_result anchor_frame(collector *c, size_t frame, size_t link, size_t *out)
 {
     const litryn_publishing *m = c->model;
-    const litryn_publishing_frame *frames = m->frames.data;
-    while (link && frame < m->frames.length)
+    while (link && frame < litryn_publish_frame_count(m))
     {
         TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-        const litryn_publishing_frame *f = &frames[frame];
+        const litryn_publishing_frame_view located = litryn_publishing_frame_at(m, frame);
+        const litryn_publishing_frame *f = located.definition;
         if (f->generated)
         {
             if (f->sequence >= m->sequences.length)
@@ -33,15 +33,15 @@ static litryn_result anchor_frame(collector *c, size_t frame, size_t link, size_
             }
             const litryn_publishing_sequence *flows = m->sequences.data;
             const unsigned total = flows[f->sequence].occurrences;
-            if (!f->occurrence || f->occurrence > total ||
-                total - f->occurrence >= m->frames.length - frame)
+            if (!located.occurrence || located.occurrence > total ||
+                total - located.occurrence >= litryn_publish_frame_count(m) - frame)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            frame = link <= total - f->occurrence ? frame + link : SIZE_MAX;
+            frame = link <= total - located.occurrence ? frame + link : SIZE_MAX;
             break;
         }
-        frame = f->next;
+        frame = located.next;
         --link;
     }
     *out = frame;
@@ -53,7 +53,6 @@ litryn_result litryn_publish_anchor_wraps(collector *c)
     const litryn_publishing_occurrences *o = c->occurrences;
     litryn_publishing *m = c->model;
     const litryn_publishing_story *stories = m->stories.data;
-    const litryn_publishing_frame *frames = m->frames.data;
     for (size_t k = 0; o && o->anchor_wraps && k < o->anchor_wrap_count; ++k)
     {
         litryn_publishing_anchor_wrap at = o->anchor_wraps[k];
@@ -63,13 +62,13 @@ litryn_result litryn_publish_anchor_wraps(collector *c)
         }
         size_t frame = SIZE_MAX;
         TRY(anchor_frame(c, stories[at.story].first_frame, at.link, &frame));
-        if (frame >= m->frames.length)
+        if (frame >= litryn_publish_frame_count(m))
         {
             continue;
         }
         at.frame = frame;
-        const litryn_publishing_anchor_entry entry = {.page = frames[frame].page,
-                                                      .row = m->anchor_wraps.length};
+        const litryn_publishing_anchor_entry entry = {
+            .page = litryn_publishing_frame_at(m, frame).page, .row = m->anchor_wraps.length};
         TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 2));
         TRY(litryn_vector_push(&m->anchor_wraps, &at, sizeof(at)));
         TRY(litryn_vector_push(&m->anchor_pages, &entry, sizeof(entry)));

@@ -54,7 +54,7 @@ static size_t page_units(const litryn_publishing *p, const char **ids,
         {
             return count;
         }
-        ids[count] = pages[declared].id;
+        ids[count] = pages[declared].own_id;
         origins[count++] = pages[declared++].declaration;
     }
 }
@@ -226,7 +226,7 @@ static litryn_result reorder_units(litryn_allocator allocator, const litryn_publ
  * no source link and read as the end of the explicit chain. */
 static size_t source_next(const litryn_publishing *p, const litryn_publishing_frame *f)
 {
-    return f->next < p->source_frame_count ? f->next : SIZE_MAX;
+    return f->own_next < p->source_frame_count ? f->own_next : SIZE_MAX;
 }
 
 /* Encode a page placement. A generated page is written as its flow plus the
@@ -404,7 +404,7 @@ litryn_result litryn_publish_object_insertion(const litryn_publishing *p, size_t
                                               const char *record, size_t length, litryn_vector *out,
                                               size_t *start)
 {
-    const litryn_publishing_page *row = (const litryn_publishing_page *)p->pages.data + page;
+    const litryn_publishing_page *row = litryn_publishing_page_definition_at(p, page);
     const litryn_publishing_owner *owners = p->owners.data;
     if (row->sequence == SIZE_MAX && row->opening != LITRYN_PUBLISHING_PAGE_BLANK)
     {
@@ -505,7 +505,7 @@ static litryn_result thread_plan(const litryn_publishing *p, const litryn_source
         seen[index] = true;
         same &= index == at;
         at = at == SIZE_MAX ? SIZE_MAX : source_next(p, frames + at);
-        total += strlen(frames[index].id) + 2;
+        total += strlen(frames[index].own_id) + 2;
     }
     if (same)
     {
@@ -537,8 +537,8 @@ static litryn_result thread_plan(const litryn_publishing *p, const litryn_source
                 bytes[n++] = ' ';
             }
         }
-        memcpy(bytes + n, frames[index].id, strlen(frames[index].id));
-        n += strlen(frames[index].id);
+        memcpy(bytes + n, frames[index].own_id, strlen(frames[index].own_id));
+        n += strlen(frames[index].own_id);
     }
     bytes[n++] = ']';
     litryn_publishing_thread_plan plan = {.allocator = p->allocator, .capacity = 1};
@@ -905,10 +905,10 @@ bool litryn_publish_mutation_page(const litryn_publishing *p, const char *id)
     }
     /* A blank page a break or a spread inserts is never written on (LANGUAGE §4 rule 7), and
      * another file of the book's page is written in that file (LANGUAGE §7). */
-    const size_t at = find(&p->pages, id);
-    const litryn_publishing_page *pages = p->pages.data;
-    return at != SIZE_MAX && pages[at].opening != LITRYN_PUBLISHING_PAGE_BLANK &&
-           !litryn_publishing_page_origin(pages + at, p->sequences.data).source_entry;
+    const size_t at = litryn_publish_page_index(p, id);
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(p, at);
+    return page && page->opening != LITRYN_PUBLISHING_PAGE_BLANK &&
+           !litryn_publishing_page_origin(page, p->sequences.data).source_entry;
 }
 
 /* A new element shares the document's ids with text elements. A generated name must
@@ -1074,15 +1074,14 @@ litryn_result litryn_publishing_create_frame(const litryn_publishing *p,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_story *stories = p->stories.data;
-    const size_t target_page = find(&p->pages, request->page);
-    const litryn_publishing_page *target =
-        (const litryn_publishing_page *)p->pages.data + target_page;
+    const size_t target_page = litryn_publish_page_index(p, request->page);
+    const litryn_publishing_page *target = litryn_publishing_page_definition_at(p, target_page);
     if (target->sequence != SIZE_MAX && !new_story && stories[story].sequence == target->sequence)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_frame f = {.id = "",
-                                 .page_id = "",
+    litryn_publishing_frame f = {.own_id = "",
+                                 .own_page_id = "",
                                  .story_id = "",
                                  .next_id = "",
                                  .shape_id = "",
@@ -1495,12 +1494,12 @@ litryn_result litryn_publishing_create_page(const litryn_publishing *p, const li
     /* A new designed page follows the last declaration, with the reference page's paper; a
      * generated page's is its paginate's, and it has no decorations, header or footer of its own to
      * copy. */
-    const size_t at = find(&p->pages, reference);
+    const size_t at = litryn_publish_page_index(p, reference);
     if (at == SIZE_MAX)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + at;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(p, at);
     char encoded[4096];
     size_t used = 0;
     TRY(new_page(p, page, compact, encoded, sizeof(encoded), &used));
@@ -1518,7 +1517,7 @@ size_t litryn_publishing_thread_tail(const litryn_publishing_view *view, const c
     size_t at = SIZE_MAX;
     for (size_t i = 0; i < view->source_frame_count; ++i)
     {
-        if (!strcmp(view->frames[i].id, frame))
+        if (!strcmp(litryn_publishing_frame_at(view->order, i).id, frame))
         {
             at = i;
             break;
@@ -1527,11 +1526,11 @@ size_t litryn_publishing_thread_tail(const litryn_publishing_view *view, const c
     /* The graph refuses cycles; the step bound keeps this walk bounded regardless. */
     for (size_t step = 0; at != SIZE_MAX && step <= view->source_frame_count; ++step)
     {
-        if (!view->frames[at].next_id[0])
+        if (!litryn_publishing_frame_at(view->order, at).definition->next_id[0])
         {
             return at;
         }
-        at = view->frames[at].next;
+        at = litryn_publishing_frame_at(view->order, at).next;
     }
     return SIZE_MAX;
 }
@@ -1925,7 +1924,7 @@ litryn_result litryn_publishing_extend_thread(litryn_allocator allocator,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_publishing_frame *tail = (const litryn_publishing_frame *)p->frames.data + at;
-    const litryn_publishing_page *page = (const litryn_publishing_page *)p->pages.data + tail->page;
+    const litryn_publishing_page *page = litryn_publishing_page_definition_at(p, tail->own_page);
     const litryn_publishing_story *story =
         (const litryn_publishing_story *)p->stories.data + tail->story;
     /* A frame holding its own text has no list to extend. In a book (LANGUAGE §7) the page
@@ -2159,7 +2158,7 @@ litryn_result litryn_publishing_page_numbering(const litryn_publishing *p,
         for (size_t i = 0; i < p->pages.length && !now; ++i)
         {
             if (pages[i].sequence == SIZE_MAX && pages[i].opening != LITRYN_PUBLISHING_PAGE_BLANK &&
-                !strcmp(pages[i].id, owner))
+                !strcmp(pages[i].own_id, owner))
             {
                 now = &pages[i].numbering;
                 record = pages[i].own_origin;

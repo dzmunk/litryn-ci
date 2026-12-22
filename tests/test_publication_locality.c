@@ -3201,8 +3201,12 @@ static bool session_open_untrusted_graph(const char *text, size_t call)
     const bool stood_in =
         graph.outcome == LITRYN_PUBLISHING_READY &&
         litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.frame_count == 1 &&
-        view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 1 &&
-        view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.denominator == 1 &&
+        litryn_publishing_frame_at(view.order, 0)
+                .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                .absolute.numerator == 1 &&
+        litryn_publishing_frame_at(view.order, 0)
+                .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                .absolute.denominator == 1 &&
         view.warning_count == 1 && view.warnings[0].kind == LITRYN_PUBLISHING_WARNING_NEEDS_TRUST &&
         view.warnings[0].origin.start == call;
     litryn_publishing_report_destroy(&graph);

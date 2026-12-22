@@ -1413,7 +1413,8 @@ static bool composed_artwork_frame_paints(litryn_font_opentype *fonts)
     size_t item_count = 0;
     for (size_t page = 0; page < model.page_count; ++page)
     {
-        for (size_t k = 0; k < model.pages[page].layer_count; ++k)
+        const litryn_publishing_page_view position = litryn_publishing_page_at(model.order, page);
+        for (size_t k = 0; k < position.layer_count; ++k)
         {
             const litryn_publishing_layer row = litryn_publishing_layer_at(&model, page, k);
             if (row.kind == LITRYN_PUBLISHING_LAYER_ITEM)

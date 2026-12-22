@@ -641,8 +641,10 @@ static litryn_result link_place(void *user, const char *label)
         {
             return LITRYN_OK;
         }
-        const litryn_publishing_frame *frame = &at->model->frames[row];
-        place.row = frame->page;
+        const litryn_publishing_frame_view frame_position =
+            litryn_publishing_frame_at(at->model->order, row);
+        const litryn_publishing_frame *frame = frame_position.definition;
+        place.row = frame_position.page;
         TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_X], &place.at[0]));
         TRY(litryn_native_scene_frame_unit(frame->lengths[LITRYN_PUBLISHING_Y], &place.at[1]));
     }
@@ -770,9 +772,10 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     {
         TRY(charge(s, 1));
         litryn_page_box box;
-        TRY(litryn_publishing_page_materialize(&model.pages[p], &box));
+        const litryn_publishing_page *sheet = litryn_publishing_page_definition_at(model.order, p);
+        TRY(litryn_publishing_page_materialize(sheet, &box));
         litryn_text_svg_page_extent units = {{0}, {0}};
-        const litryn_publishing_paper *paper = model.pages[p].paper;
+        const litryn_publishing_paper *paper = sheet->paper;
         if (s->bleed_status == LITRYN_OK)
         {
             s->bleed_status = paper->extent_status;
@@ -786,7 +789,7 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
             }
         }
         ((litryn_text_svg_page_extent *)s->bleed.data)[s->bleed.length++] = units;
-        if (model.pages[p].in_spread)
+        if (sheet->in_spread)
         {
             spread_pages = true;
         }
@@ -824,6 +827,8 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
             entry.end += c->components;
             ((litryn_inspection_component *)components->data)[components->length++] = entry;
         }
+        size_t active = SIZE_MAX;
+        litryn_native_scene_line entry = {0};
         litryn_text_display_reader lines_read = litryn_text_display_read(&c->display);
         /* The story's indexes hold the display's page box chunks: its boxes are read once. */
         for (size_t k = 0; k < c->display.line_count; ++k)
@@ -831,15 +836,22 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
             TRY(charge(s, 1));
             const litryn_line_box line_box = litryn_text_display_read_box(&lines_read, k, false);
             const size_t frame = line_box.frame;
-            REQUIRE(frame < model.frame_count && model.frames[frame].story == i &&
-                    model.frames[frame].page == line_box.page);
-            const int64_t *box = litryn_publishing_frame_bounds(publishing, frame);
-            REQUIRE(box);
-            litryn_native_scene_line entry = {.owner = {i, k},
-                                              .page = model.frames[frame].page,
-                                              .paint = model.frames[frame].paint,
-                                              .non_printing = model.frames[frame].non_printing};
-            memcpy(entry.box, box, sizeof(entry.box));
+            REQUIRE(frame < model.frame_count);
+            if (frame != active)
+            {
+                const litryn_publishing_frame_view position =
+                    litryn_publishing_frame_at(publishing, frame);
+                REQUIRE(position.definition && position.definition->story == i);
+                const int64_t *box = litryn_publishing_frame_bounds(publishing, frame);
+                REQUIRE(box);
+                entry.page = position.page;
+                entry.paint = position.paint;
+                entry.non_printing = position.non_printing;
+                memcpy(entry.box, box, sizeof(entry.box));
+                active = frame;
+            }
+            REQUIRE(entry.page == line_box.page);
+            entry.owner = (litryn_native_scene_ref){i, k};
             ((litryn_native_scene_line *)s->lines.data)[s->lines.length++] = entry;
         }
     }
@@ -1223,13 +1235,16 @@ litryn_result litryn_native_scene_create_retained(
         static const char styles[] = {'D', 'D', 'r', 'R', 'a', 'A', 'P', 0};
         for (size_t i = 0; result == LITRYN_OK && i < graph.page_count; ++i)
         {
-            const litryn_publishing_page *page = graph.pages + i;
+            const litryn_publishing_page_view page_place =
+                litryn_publishing_page_at(graph.order, i);
+            const litryn_publishing_page *page = page_place.definition;
             litryn_text_svg_page_label label = {
                 .style = page->label_style < sizeof(styles) ? styles[page->label_style] : 'D',
-                .number = page->number,
-                .length = strlen(page->label),
+                .number = page_place.number,
+                .length = strlen(page_place.label),
                 .prefix_length = page->label_prefix};
-            result = litryn_held_text_hold(&s->labels, page->label, label.length, &label.label);
+            result =
+                litryn_held_text_hold(&s->labels, page_place.label, label.length, &label.label);
             result =
                 result == LITRYN_OK ? litryn_vector_append(&s->page_labels, &label, 1) : result;
         }

@@ -762,7 +762,7 @@ static litryn_line_box box_column(const litryn_text_display_view *d, size_t loca
 
 /* One band of a frame's columns' rules (paint_frame_rules): in each gutter whose two columns
  * (bits of `held`) hold a line, a line down its middle from `top` to `foot`. */
-static litryn_result paint_band_rules(paint_stream *t, const litryn_publishing_frame *f,
+static litryn_result paint_band_rules(paint_stream *t, litryn_publishing_frame_view holder,
                                       litryn_layout_unit left, litryn_layout_unit column,
                                       litryn_layout_unit gutter, unsigned held,
                                       litryn_layout_unit top, litryn_layout_unit foot)
@@ -771,13 +771,13 @@ static litryn_result paint_band_rules(paint_stream *t, const litryn_publishing_f
     {
         return LITRYN_OK;
     }
-    for (litryn_layout_unit k = 1; k < (litryn_layout_unit)f->columns; ++k)
+    for (litryn_layout_unit k = 1; k < (litryn_layout_unit)holder.definition->columns; ++k)
     {
         if ((held >> (k - 1) & 3u) != 3u)
         {
             continue; /* A column holding no line in the band has no rule beside it. */
         }
-        litryn_publishing_graphic rule = t->model->frame_paints[f->rule_box - 1];
+        litryn_publishing_graphic rule = t->model->frame_paints[holder.rule_box - 1];
         rule.lengths[0] = unit_length(left + k * column + (k - 1) * gutter + gutter / 2);
         rule.lengths[1] = unit_length(top);
         rule.lengths[2] = unit_length(0);
@@ -797,23 +797,24 @@ static litryn_result paint_band_rules(paint_stream *t, const litryn_publishing_f
  * widths and k - 1/2 gutters, the column width (inner width less the gutters, over the columns)
  * taken once in layout units, floored; a line's column is the one nearest its column box's left,
  * and a column box wider than one and a half columns is a span band's. */
-static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_frame *f)
+static litryn_result paint_frame_rules(paint_stream *t, litryn_publishing_frame_view holder)
 {
-    if (!f->rule_box || f->columns < 2 || f->shaped || f->along)
+    if (!holder.rule_box || holder.definition->columns < 2 || holder.definition->shaped ||
+        holder.definition->along)
     {
         return LITRYN_OK;
     }
-    REQUIRE(f->rule_box <= t->model->frame_paint_count && f->columns);
+    REQUIRE(holder.rule_box <= t->model->frame_paint_count && holder.definition->columns);
     litryn_layout_unit v[LITRYN_PUBLISHING_FRAME_LENGTHS];
     for (size_t k = 0; k < LITRYN_PUBLISHING_FRAME_LENGTHS; ++k)
     {
-        TRY(litryn_native_scene_frame_unit(f->lengths[k], &v[k]));
+        TRY(litryn_native_scene_frame_unit(holder.definition->lengths[k], &v[k]));
     }
     const litryn_layout_unit inset = v[LITRYN_PUBLISHING_INSET];
     const litryn_layout_unit gutter = v[LITRYN_PUBLISHING_GUTTER];
     const litryn_layout_unit left = v[LITRYN_PUBLISHING_X] + inset;
     const litryn_layout_unit width = v[LITRYN_PUBLISHING_WIDTH] - 2 * inset;
-    const litryn_layout_unit columns = (litryn_layout_unit)f->columns;
+    const litryn_layout_unit columns = (litryn_layout_unit)holder.definition->columns;
     const litryn_layout_unit spread = width - (columns - 1) * gutter;
     if (spread <= 0 || v[LITRYN_PUBLISHING_HEIGHT] - 2 * inset <= 0)
     {
@@ -831,20 +832,20 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
         TRY(charge(s, 1));
         const litryn_native_scene_ref ref = lines[k].owner;
         const litryn_text_display_view *d = &children[ref.story].display;
-        const litryn_publishing_frame *at =
-            &t->model->frames[litryn_text_display_line_frame(d, ref.local)];
-        if (at->page != f->page || at->paint != f->paint)
+        const litryn_publishing_frame_view at = litryn_publishing_frame_at(
+            t->model->order, litryn_text_display_line_frame(d, ref.local));
+        if (at.page != holder.page || at.paint != holder.paint)
         {
             break;
         }
-        if (at != f || !d->framed)
+        if (at.definition != holder.definition || !d->framed)
         {
             continue;
         }
         const litryn_line_box box = box_column(d, ref.local);
         if (2 * (box.right - box.left) > 3 * column)
         {
-            TRY(paint_band_rules(t, f, left, column, gutter, held, top, foot));
+            TRY(paint_band_rules(t, holder, left, column, gutter, held, top, foot));
             held = 0; /* A span band: the band of columns above it ends. */
             continue;
         }
@@ -862,7 +863,7 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
         foot = line_foot > foot ? line_foot : foot;
         held |= 1u << index;
     }
-    return paint_band_rules(t, f, left, column, gutter, held, top, foot);
+    return paint_band_rules(t, holder, left, column, gutter, held, top, foot);
 }
 
 /* Whether two lines lie in one column: its box, page and frame (not their order). */
@@ -1070,9 +1071,7 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
         const litryn_native_scene_ref ref = lines[k].owner;
         const child *c = &children[ref.story];
         const litryn_text_display_view *d = &c->display;
-        const litryn_publishing_frame *f =
-            &t->model->frames[litryn_text_display_line_frame(d, ref.local)];
-        if (f->page != page || f->paint != paint)
+        if (lines[k].page != page || lines[k].paint != paint)
         {
             break;
         }
@@ -1093,6 +1092,10 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
             ++k;
             continue;
         }
+        const litryn_publishing_frame *f =
+            litryn_publishing_frame_at(t->model->order,
+                                       litryn_text_display_line_frame(d, ref.local))
+                .definition;
         REQUIRE(run <= owner->box_runs.length);
         const litryn_native_box_run *r =
             &((const litryn_native_box_run *)owner->box_runs.data)[run - 1];
@@ -1535,7 +1538,9 @@ static void placed_image(const litryn_publishing_view *model,
 /* The side of the page being painted (LANGUAGE §7), which picks a decoration's box by side. */
 static unsigned stream_side(const paint_stream *t)
 {
-    return t->page < t->model->page_count ? t->model->pages[t->page].side : 0u;
+    return t->page < t->model->page_count
+               ? litryn_publishing_page_definition_at(t->model->order, t->page)->side
+               : 0u;
 }
 
 static litryn_result paint_artwork_placed(paint_stream *t, size_t owner, unsigned depth,
@@ -1584,7 +1589,7 @@ static size_t artwork_frame(const paint_stream *t, const litryn_publishing_place
     const litryn_publishing_instance *row = &model->instances[low];
     return row->page == t->page && row->placement == use && row->resolved.node == at &&
                    row->frame < model->frame_count
-               ? model->frames[row->frame].paint + 1u
+               ? litryn_publishing_frame_at(model->order, row->frame).paint + 1u
                : 0;
 }
 
@@ -1812,7 +1817,8 @@ static litryn_result text_place_of(const litryn_publishing_view *model,
         return LITRYN_OK;
     }
     /* Text repeated by a use holds none (the graph refuses it there, text_uses). */
-    REQUIRE(host < model->frame_count && !model->frames[host].instance);
+    REQUIRE(host < model->frame_count &&
+            !litryn_publishing_frame_at(model->order, host).definition->instance);
     litryn_layout_unit x;
     litryn_layout_unit y;
     litryn_affine turn;
@@ -1823,7 +1829,7 @@ static litryn_result text_place_of(const litryn_publishing_view *model,
     litryn_affine local;
     TRY(litryn_affine_multiply(&turn, &placed, &local));
     /* The host's own scope, which its lines and this figure's paint stand inside. */
-    const size_t node = model->frames[host].node;
+    const size_t node = litryn_publishing_frame_at(model->order, host).definition->node;
     litryn_affine scope = litryn_affine_identity();
     if (node < model->node_count && group_has_scope(model, &model->nodes[node]))
     {
@@ -1861,8 +1867,8 @@ static litryn_result collect_text_places(litryn_native_scene *s,
             bool found = false;
             const litryn_glyph_geometry_line line =
                 litryn_text_display_line_at(&c->display, list[f].line);
-            TRY(text_place_of(model, &list[f], &line, host, model->frames[host].page, &place,
-                              &found));
+            TRY(text_place_of(model, &list[f], &line, host,
+                              litryn_publishing_frame_at(model->order, host).page, &place, &found));
             if (found)
             {
                 TRY(litryn_vector_append(&s->text_places, &place, 1));
@@ -1957,14 +1963,14 @@ static litryn_result collect_anchor_wraps(litryn_native_scene *s,
                 return LITRYN_ERROR_LIMIT;
             }
             /* Its frame by its story's chain, which a graph at other counts keeps. */
-            const size_t story = model->frames[frame].story;
+            const size_t story = litryn_publishing_frame_at(model->order, frame).definition->story;
             REQUIRE(story < model->story_count);
             size_t link = 0;
             for (size_t at = model->stories[story].first_frame; at != frame; ++link)
             {
                 REQUIRE(at < model->frame_count);
                 TRY(charge(s, 1));
-                at = model->frames[at].next;
+                at = litryn_publishing_frame_at(model->order, at).next;
             }
             const litryn_publishing_anchor_wrap place = {.story = story,
                                                          .link = link,
@@ -2185,11 +2191,10 @@ static litryn_result line_figures(paint_stream *t, size_t at, size_t sorted)
             continue;
         }
 #if LITRYN_NATIVE_RASTER
-        const litryn_publishing_view *model = t->model;
         const litryn_glyph_geometry_line line_value =
             litryn_text_display_line_at(&owner->display, list[f].line);
         const litryn_glyph_geometry_line *line = &line_value;
-        t->page = model->frames[litryn_text_display_line_frame(&owner->display, list[f].line)].page;
+        t->page = lines[at].page;
         t->before = at;
         t->masks = 0;
         for (size_t k = 0; k < s->graphics.length; ++k)
@@ -2497,9 +2502,11 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
         } \
         ++t.before; \
     }
-        for (size_t row = 0; row < model->pages[page].layer_count; ++row)
+        const litryn_publishing_page_view sheet = litryn_publishing_page_at(model->order, page);
+        for (size_t row = 0; row < sheet.layer_count; ++row)
         {
-            const litryn_publishing_layer local = litryn_publishing_layer_at(model, page, row);
+            const litryn_publishing_layer local = litryn_publishing_layer_bind(
+                model->sequences, &sheet, model->layer_rows[sheet.first_layer + row]);
             const litryn_publishing_layer *layer = &local;
             /* What closes belongs to the rows before, in their document layer. */
             while (open_count && layer->depth <= open[open_count - 1].depth)
@@ -2578,9 +2585,11 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
                     /* Its lines are those between the scope's two records, after its own paint
                      * (LANGUAGE §5): fill and stroke behind its text. */
                     const litryn_publishing_node *node = &model->nodes[layer->node];
-                    const litryn_publishing_frame *frame = &model->frames[layer->object];
+                    const litryn_publishing_frame_view holder =
+                        litryn_publishing_frame_at(model->order, layer->object);
+                    const litryn_publishing_frame *frame = holder.definition;
                     const bool scoped = group_has_scope(model, node);
-                    if (scoped || frame->paint_box || frame->rule_box || t.boxes)
+                    if (scoped || frame->paint_box || holder.rule_box || t.boxes)
                     {
                         ADVANCE();
                     }
@@ -2590,7 +2599,7 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
                     }
                     t.frame = layer->paint + 1;
                     TRY(paint_frame_box(&t, frame->paint_box, frame->lengths));
-                    TRY(paint_frame_rules(&t, frame));
+                    TRY(paint_frame_rules(&t, holder));
                     TRY(paint_paragraph_boxes(&t, page, layer->paint));
                     t.frame = 0;
                     last = layer->paint;
@@ -2607,8 +2616,9 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
                     /* A region paints exactly as a frame does, its own fields included. */
                     const bool scoped = layer->node != SIZE_MAX &&
                                         group_has_scope(model, &model->nodes[layer->node]);
-                    const litryn_publishing_frame *region = &model->frames[layer->object];
-                    if (scoped || t.boxes || region->rule_box)
+                    const litryn_publishing_frame_view region =
+                        litryn_publishing_frame_at(model->order, layer->object);
+                    if (scoped || t.boxes || region.rule_box)
                     {
                         ADVANCE();
                     }

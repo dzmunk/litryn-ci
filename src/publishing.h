@@ -1039,11 +1039,36 @@ typedef struct litryn_publishing_paper
     litryn_publishing_edges margin_edges; /* Its own `margin:`, resolved by side once ordered. */
 } litryn_publishing_paper;
 
+/* Each page definition is also a sample in physical order. Consecutive
+ * samples with the same first page form one cycle, starting on either
+ * side. Only the leading sample carries the bindings for the cycle. */
+typedef struct litryn_publishing_page_binding
+{
+    size_t first_layer, layer_count;
+    size_t first_instance, instance_count;
+    size_t body_layer;
+} litryn_publishing_page_binding;
+
+typedef struct litryn_publishing_layer_run
+{
+    size_t first, count;
+    litryn_publishing_page_binding binding[2];
+} litryn_publishing_layer_run;
+
+typedef struct litryn_publishing_page_run
+{
+    size_t first, count, period;
+    unsigned occurrence;
+    const struct litryn_publishing_page_text *text;
+    litryn_publishing_layer_run layers;
+    size_t further, further_count;
+} litryn_publishing_page_run;
+
 /* Pages in resolved page order. A generated page is occurrence N (1-based) of
  * flow `sequence`; its derived ID is @flow/N and it has no source record. */
 typedef struct litryn_publishing_page
 {
-    const char *id;
+    const char *own_id; /* Written pages and spread blanks. */
     const litryn_publishing_paper *paper;
     /* Occurrences take the current flow's origin. Only other rows store one here. */
     litryn_authored_origin own_origin, declaration;
@@ -1051,9 +1076,8 @@ typedef struct litryn_publishing_page
     litryn_authored_origin decorations_origin; /* Its `decorations:` value, empty without one. */
     litryn_authored_origin margin_text_origins[2];      /* Its `header:` and `footer:` likewise. */
     litryn_publishing_margin_written margin_written[2]; /* And as an editor shows them. */
-    size_t sequence;     /* SIZE_MAX for a declared page; otherwise flow index. */
-    unsigned occurrence; /* One-based occurrence of a generated page, else zero. */
-    size_t owner;        /* The tree owner of a declared page, or of the page's flow. */
+    size_t sequence; /* SIZE_MAX for a declared page; otherwise flow index. */
+    size_t owner;    /* The tree owner of a declared page, or of the page's flow. */
     /* A page written inside a paginate's text (LANGUAGE §4 rule 3): 1 + that flow's index,
      * else zero. It follows the occurrence on which `anchor`, its call's start, falls. */
     size_t inserted, anchor;
@@ -1084,15 +1108,28 @@ typedef struct litryn_publishing_page
      * else the document's; the count goes on across producers until a `start:`. `label` is
      * NUL-terminated, held whole in the page range however long, and begins with the format's
      * `label_prefix` bytes of prefix. */
-    unsigned number;
     unsigned char label_style;
     size_t label_prefix;
-    const char *label;
-    /* Page-local paint order and its instance base. Consecutive occurrences
-     * may have the same layer rows even across inserted pages. */
+    litryn_publishing_page_run run; /* Read positions through page_at. */
+} litryn_publishing_page;
+
+/* Current position in physical page order. A definition can serve every
+ * occurrence of one side in a range. Numbering and instance bases are local. */
+typedef struct litryn_publishing_page_view
+{
+    const litryn_publishing_page *definition;
+    const char *id, *label;
+    unsigned number, occurrence;
     size_t first_layer, layer_count;
     size_t first_instance, instance_count;
-} litryn_publishing_page;
+    size_t body_layer; /* One plus the layer row for the flow's body. */
+} litryn_publishing_page_view;
+
+/* The same page's paper, side and source definition without binding its
+ * numbering and layers. */
+const litryn_publishing_page *litryn_publishing_page_definition_at(const litryn_publishing *,
+                                                                   size_t index);
+litryn_publishing_page_view litryn_publishing_page_at(const litryn_publishing *, size_t index);
 
 typedef enum litryn_publishing_sequence_field
 {
@@ -1625,17 +1662,20 @@ typedef enum litryn_publishing_first_baseline
     LITRYN_PUBLISHING_BASELINE_LENGTH
 } litryn_publishing_first_baseline;
 
+/* A frame definition contains geometry and source fields. Its own placement
+ * fields describe written and artwork frames only. A body definition samples
+ * one physical side. Read placement and paint through litryn_publishing_frame_at. */
 typedef struct litryn_publishing_frame
 {
-    const char *id;
-    const char *page_id;
+    const char *own_id;
+    const char *own_page_id;
     const char *story_id;
     const char *next_id; /* Empty means none. */
-    size_t page, story, next;
-    size_t instance;     /* Zero for source frames; otherwise parent instance index + 1. */
-    size_t column_set;   /* Index of the graph's exact width and rounded edges. */
-    size_t sequence;     /* Flow of a generated body frame or of a retained page. */
-    unsigned occurrence; /* One-based retained/generated occurrence, zero otherwise. */
+    size_t own_page, story, own_next;
+    size_t instance;         /* Zero for source frames; otherwise parent instance index + 1. */
+    size_t column_set;       /* Index of the graph's exact width and rounded edges. */
+    size_t sequence;         /* Flow of a generated body frame or of a retained page. */
+    unsigned own_occurrence; /* One-based retained/generated occurrence, zero otherwise. */
     unsigned columns;
     unsigned char area; /* litryn_publishing_area: its geometry is that box, not authored. */
     bool generated;     /* Derived flow body frame: no source record. */
@@ -1669,10 +1709,10 @@ typedef struct litryn_publishing_frame
     size_t grown;
     litryn_quantity_length written_y;
     litryn_authored_origin grow_value, grow_binding;
-    unsigned paint; /* Position in its page's flattened tree; derived, never authored. */
+    unsigned own_paint; /* Position in its page's flattened tree; derived, never authored. */
     bool shaped;
-    bool non_printing; /* On a non-printing document layer: its text lays out, never output. */
-    size_t node;       /* Its tree node; SIZE_MAX for a generated frame. */
+    bool own_non_printing; /* On a non-printing document layer: its text lays out, never output. */
+    size_t node;           /* Its tree node; SIZE_MAX for a generated frame. */
     /* Its own paint (LANGUAGE §5): one more than its row in the view's frame_paints, which a
      * copy of it shares; zero when it paints nothing of its own. */
     size_t paint_box;
@@ -1680,7 +1720,7 @@ typedef struct litryn_publishing_frame
      * columns, from its inset box's top to its bottom, painted after its own paint and before
      * its text; one more than its row in frame_paints (a line's stroke), zero for none. A
      * generated frame takes its paginate's. */
-    size_t rule_box;
+    size_t own_rule_box;
     litryn_authored_origin rule_value; /* `column-rule:`'s value as written, else empty. */
     litryn_quantity_length lengths[LITRYN_PUBLISHING_FRAME_LENGTHS];
     litryn_authored_origin origins[LITRYN_PUBLISHING_FRAME_LENGTHS];
@@ -1717,6 +1757,21 @@ typedef struct litryn_publishing_frame
         balance_binding;
     litryn_authored_origin style_value; /* Its own `style:` as written, else empty. */
 } litryn_publishing_frame;
+
+/* One frame in the resolved thread. Read placement and paint from this
+ * occurrence. The definition holds the source and geometry shared by all
+ * uses of a side, or the individual written or artwork frame. */
+typedef struct litryn_publishing_frame_view
+{
+    const litryn_publishing_frame *definition;
+    const char *id, *page_id;
+    size_t page, next, rule_box;
+    unsigned occurrence, paint;
+    bool non_printing;
+} litryn_publishing_frame_view;
+
+/* Graph-owned definition, NULL out of range. */
+litryn_publishing_frame_view litryn_publishing_frame_at(const litryn_publishing *, size_t index);
 
 /* Resolve a location against the sequences of the same graph. This is
  * diagnostic provenance. Editing still requires an authored owner. */
@@ -2905,12 +2960,11 @@ typedef struct litryn_publishing_view
     size_t placement_count;
     const litryn_publishing_placement_override *placement_overrides;
     size_t placement_override_count;
-    const litryn_publishing_page *pages;
+    const litryn_publishing *order; /* Current page and frame order. */
     /* Page indices for occurrences.after, in source order across all paginates. */
     const size_t *insertions;
     size_t insertion_count;
     const litryn_publishing_story *stories;
-    const litryn_publishing_frame *frames;
     const litryn_publishing_style *styles;
     const litryn_publishing_furniture *furniture;
     const litryn_publishing_instance *instances;
@@ -3083,11 +3137,11 @@ typedef struct litryn_publishing_view
  * instance by its position on this page. */
 static inline litryn_publishing_layer
 litryn_publishing_layer_bind(const litryn_publishing_sequence *flows,
-                             const litryn_publishing_page *p, litryn_publishing_layer row)
+                             const litryn_publishing_page_view *p, litryn_publishing_layer row)
 {
     if (row.kind == LITRYN_PUBLISHING_LAYER_REGION)
     {
-        row.object = flows[p->sequence].first_frame + (p->occurrence - 1);
+        row.object = flows[p->definition->sequence].first_frame + (p->occurrence - 1);
     }
     else if (row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
     {
@@ -3100,9 +3154,12 @@ litryn_publishing_layer_bind(const litryn_publishing_sequence *flows,
 static inline litryn_publishing_layer litryn_publishing_layer_at(const litryn_publishing_view *view,
                                                                  size_t page, size_t k)
 {
-    const litryn_publishing_page *p = view->pages + page;
-    return litryn_publishing_layer_bind(view->sequences, p, view->layer_rows[p->first_layer + k]);
+    const litryn_publishing_page_view p = litryn_publishing_page_at(view->order, page);
+    return litryn_publishing_layer_bind(view->sequences, &p, view->layer_rows[p.first_layer + k]);
 }
+
+/* The page tree and decoration selectors decide where this node stands. */
+bool litryn_publishing_node_on_page(const litryn_publishing *, size_t node, size_t page);
 
 /* The physical side for inside and outside alignment when known before composition.
  * Unbound pages all align like right pages. NONE means the line's page must decide. */

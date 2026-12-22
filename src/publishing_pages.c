@@ -47,12 +47,13 @@ litryn_publishing_geometry_range litryn_publishing_geometry_at(const litryn_publ
                                                                litryn_publishing_geometry_kind kind,
                                                                size_t page, size_t *boundary)
 {
-    if (!m || !boundary || page >= m->pages.length ||
+    if (!m || !boundary || page >= m->page_count ||
         (kind != LITRYN_PUBLISHING_PAPER_GEOMETRY && kind != LITRYN_PUBLISHING_BODY_GEOMETRY))
     {
         return (litryn_publishing_geometry_range){0};
     }
-    const litryn_publishing_page *p = (const litryn_publishing_page *)m->pages.data + page;
+    const litryn_publishing_page_view position = litryn_publishing_page_at(m, page);
+    const litryn_publishing_page *p = position.definition;
     if (p->sequence == SIZE_MAX)
     {
         return kind == LITRYN_PUBLISHING_PAPER_GEOMETRY
@@ -61,21 +62,21 @@ litryn_publishing_geometry_range litryn_publishing_geometry_at(const litryn_publ
     }
     const litryn_publishing_sequence *flow =
         (const litryn_publishing_sequence *)m->sequences.data + p->sequence;
-    const size_t index = p->occurrence == 1 ? 0 : *boundary;
+    const size_t index = position.occurrence == 1 ? 0 : *boundary;
     if (index > flow->boundary_count)
     {
         return (litryn_publishing_geometry_range){0};
     }
     const occurrence_range range = litryn_publish_occurrence_range(m, flow, index);
     if (page < range.page || page - range.page >= range.count ||
-        range.count > m->pages.length - range.page ||
-        p->occurrence != range.offset + (page - range.page) + 1)
+        range.count > m->page_count - range.page ||
+        position.occurrence != range.offset + (page - range.page) + 1)
     {
         return (litryn_publishing_geometry_range){0};
     }
     const unsigned remaining = range.count - (unsigned)(page - range.page);
     const unsigned count = kind == LITRYN_PUBLISHING_BODY_GEOMETRY
-                               ? body_count(m, page, p->occurrence, remaining)
+                               ? body_count(m, page, position.occurrence, remaining)
                                : remaining;
     *boundary = count == remaining ? index + 1 : index;
     return (litryn_publishing_geometry_range){.count = count,
@@ -122,21 +123,26 @@ static litryn_result generated_pages(collector *c, size_t sequence, occurrence_r
     litryn_publishing *m = c->model;
     const litryn_publishing_sequence *t =
         (const litryn_publishing_sequence *)m->sequences.data + sequence;
-    if (range.count > LITRYN_PUBLISHING_PAGE_NUMBERS - m->pages.length)
+    if (range.count > LITRYN_PUBLISHING_PAGE_NUMBERS - m->page_count)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    litryn_publishing_page p = {.id = "",
+    litryn_publishing_page p = {.own_id = "",
                                 .sequence = sequence,
                                 .decorated = SIZE_MAX,
                                 .call = litryn_authored_handle_null(),
                                 .opening = range.opening,
                                 .owner = t->owner};
-    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, range.count));
-    for (unsigned n = 0; n < range.count; ++n)
+    const size_t samples = m->binding && range.count > 1 ? 2 : 1;
+    p.run = (litryn_publishing_page_run){.first = range.page,
+                                         .count = range.count,
+                                         .period = samples,
+                                         .occurrence = range.offset + 1,
+                                         .layers = {.first = range.page, .count = range.count}};
+    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, samples));
+    for (size_t n = 0; n < samples; ++n)
     {
-        p.occurrence = range.offset + n + 1;
-        p.side = litryn_publish_page_side(m, m->pages.length);
+        p.side = litryn_publish_page_side(m, range.page + n);
         const size_t side = p.side == LITRYN_PUBLISHING_SIDE_LEFT;
         if (!sides[side])
         {
@@ -146,6 +152,18 @@ static litryn_result generated_pages(collector *c, size_t sequence, occurrence_r
         p.paper = sides[side];
         TRY(litryn_vector_push(&m->pages, &p, sizeof(p)));
     }
+    m->page_count += range.count;
+    return LITRYN_OK;
+}
+
+static litryn_result single_page(litryn_publishing *m, litryn_publishing_page *p)
+{
+    p->run = (litryn_publishing_page_run){.first = m->page_count,
+                                          .count = 1,
+                                          .period = 1,
+                                          .layers = {.first = m->page_count, .count = 1}};
+    TRY(litryn_vector_append(&m->pages, p, 1));
+    ++m->page_count;
     return LITRYN_OK;
 }
 
@@ -154,11 +172,11 @@ static litryn_result generated_pages(collector *c, size_t sequence, occurrence_r
 static litryn_result spread_blank(collector *c, const litryn_publishing_page *first, size_t number)
 {
     litryn_publishing *m = c->model;
-    if (m->pages.length >= LITRYN_PUBLISHING_PAGE_NUMBERS)
+    if (m->page_count >= LITRYN_PUBLISHING_PAGE_NUMBERS)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    litryn_publishing_page p = {.id = "",
+    litryn_publishing_page p = {.own_id = "",
                                 .paper = first->paper,
                                 .own_origin = first->spread,
                                 .declaration = first->spread,
@@ -168,15 +186,15 @@ static litryn_result spread_blank(collector *c, const litryn_publishing_page *fi
                                 .call = litryn_authored_handle_null(),
                                 .opening = LITRYN_PUBLISHING_PAGE_BLANK};
     TRY(litryn_publish_bind_paper(m, &p, SIZE_MAX));
-    TRY(litryn_publish_held_numbered(m, "@blank", number, &p.id));
+    TRY(litryn_publish_held_numbered(m, "@blank", number, &p.own_id));
     TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-    return litryn_vector_append(&m->pages, &p, 1);
+    return single_page(m, &p);
 }
 
 static bool needs_left(const litryn_publishing *m, const litryn_publishing_page *p)
 {
     return p->spread.length &&
-           litryn_publish_page_side(m, m->pages.length) == LITRYN_PUBLISHING_SIDE_RIGHT;
+           litryn_publish_page_side(m, m->page_count) == LITRYN_PUBLISHING_SIDE_RIGHT;
 }
 
 static litryn_result place_written(collector *c, page_order *order, size_t at)
@@ -187,18 +205,18 @@ static litryn_result place_written(collector *c, page_order *order, size_t at)
     {
         TRY(spread_blank(c, p, ++order->blanks));
     }
-    if (m->pages.length >= LITRYN_PUBLISHING_PAGE_NUMBERS)
+    if (m->page_count >= LITRYN_PUBLISHING_PAGE_NUMBERS)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    order->map[at] = m->pages.length;
+    order->map[at] = m->page_count;
     if (p->inserted)
     {
         TRY(litryn_vector_append(&m->insertions, order->map + at, 1));
     }
     litryn_publishing_page placed = *p;
     TRY(litryn_publish_bind_paper(m, &placed, at));
-    return litryn_vector_append(&m->pages, &placed, 1);
+    return single_page(m, &placed);
 }
 
 static unsigned insertion_after(const litryn_publishing_occurrences *o, size_t index, unsigned end)
@@ -252,7 +270,7 @@ static litryn_result place_flow(collector *c, page_order *order, size_t sequence
 {
     litryn_publishing *m = c->model;
     litryn_publishing_sequence *t = (litryn_publishing_sequence *)m->sequences.data + sequence;
-    t->first_page = t->occurrences ? m->pages.length : SIZE_MAX;
+    t->first_page = t->occurrences ? m->page_count : SIZE_MAX;
     t->first_boundary = m->page_boundaries.length;
     t->boundary_count = 0;
     if (!t->occurrences)
@@ -271,7 +289,7 @@ static litryn_result place_flow(collector *c, page_order *order, size_t sequence
                 ? insertion_after(c->occurrences, t->first_insertion + placed, t->occurrences)
                 : t->occurrences;
         /* A spread waiting for a left page lets the text fill the next page. */
-        const occurrence_range range = next_range(c->occurrences, order, sequence, m->pages.length,
+        const occurrence_range range = next_range(c->occurrences, order, sequence, m->page_count,
                                                   offset, end > offset ? end : offset + 1);
         if (!offset)
         {
@@ -319,14 +337,14 @@ static litryn_result remap_declared_pages(litryn_publishing *m, const size_t *ma
     litryn_publishing_frame *frames = m->frames.data;
     for (size_t i = 0; i < m->frames.length; ++i)
     {
-        if (frames[i].sequence == SIZE_MAX && (!map || frames[i].page >= count))
+        if (frames[i].sequence == SIZE_MAX && (!map || frames[i].own_page >= count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        frames[i].page =
+        frames[i].own_page =
             frames[i].sequence != SIZE_MAX
-                ? litryn_publish_occurrence_page(m, frames[i].sequence, frames[i].occurrence)
-                : map[frames[i].page];
+                ? litryn_publish_occurrence_page(m, frames[i].sequence, frames[i].own_occurrence)
+                : map[frames[i].own_page];
     }
     litryn_publishing_graphic *graphics = m->graphics.data;
     for (size_t i = 0; i < m->graphics.length; ++i)
@@ -444,10 +462,9 @@ litryn_result litryn_publish_expand_pages(collector *c)
         }
         return r;
     }
-    /* The graph knows both population sizes before placing anything. A spread
-     * blank can still extend the page table, never the body-frame table. */
     m->generated_frame_count = total - declared_count;
-    r = litryn_vector_reserve_exact(&m->pages, total);
+    /* Only the written rows are known before resolving side breaks. */
+    r = litryn_vector_reserve(&m->pages, declared_count);
     const litryn_publishing_page *written = declared.data;
     page_order order = {.written = written, .count = declared_count, .map = map};
     size_t flow = 0;

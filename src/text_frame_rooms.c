@@ -121,9 +121,12 @@ static litryn_result block_wraps(frame_composition *f, const litryn_publishing_v
         size_t column_at = 0;
         size_t at = 0;
         for (size_t holder = model->stories[input->story].first_frame;
-             holder != SIZE_MAX && holder < model->frame_count; holder = model->frames[holder].next)
+             holder != SIZE_MAX && holder < model->frame_count;
+             holder = litryn_publishing_frame_at(model->order, holder).next)
         {
-            for (size_t i = 0; i < model->frames[holder].columns; ++i, ++column_at)
+            for (size_t i = 0;
+                 i < litryn_publishing_frame_at(model->order, holder).definition->columns;
+                 ++i, ++column_at)
             {
                 /* Counted first, then read whole: however many wraps reach the column. */
                 size_t count = 0;
@@ -178,21 +181,23 @@ static litryn_result shaped_frames(frame_composition *f, const litryn_publishing
      * graph as pagination reads it (litryn_publishing_frame_outline, litryn_publishing_room). */
     size_t column_at = 0;
     for (size_t holder = model->stories[input->story].first_frame;
-         holder != SIZE_MAX && holder < model->frame_count; holder = model->frames[holder].next)
+         holder != SIZE_MAX && holder < model->frame_count;
+         holder = litryn_publishing_frame_at(model->order, holder).next)
     {
-        if (!model->frames[holder].shaped)
+        if (!litryn_publishing_frame_at(model->order, holder).definition->shaped)
         {
-            column_at += model->frames[holder].columns;
+            column_at += litryn_publishing_frame_at(model->order, holder).definition->columns;
             continue;
         }
         FRAME_TRY(rooms_open(f));
-        if (model->frames[holder].along)
+        if (litryn_publishing_frame_at(model->order, holder).definition->along)
         {
             /* A path frame: one region of one line at its reach,
              * searched as a shaped one; its identity holds that it is one. */
             litryn_publishing_column_box box;
             FRAME_TRY(litryn_publishing_column_materialize(input->publishing, holder, 0, &box));
-            if (column_at >= f->flow.region_count || model->frames[holder].columns != 1)
+            if (column_at >= f->flow.region_count ||
+                litryn_publishing_frame_at(model->order, holder).definition->columns != 1)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -209,7 +214,8 @@ static litryn_result shaped_frames(frame_composition *f, const litryn_publishing
         FRAME_TRY(
             litryn_publishing_frame_outline(input->publishing, holder, &f->outline_rings, &inset));
         const size_t count = f->outline_rings.length - first;
-        for (size_t i = 0; i < model->frames[holder].columns; ++i, ++column_at)
+        for (size_t i = 0; i < litryn_publishing_frame_at(model->order, holder).definition->columns;
+             ++i, ++column_at)
         {
             litryn_publishing_column_box box;
             FRAME_TRY(litryn_publishing_column_materialize(input->publishing, holder, i, &box));
@@ -252,9 +258,11 @@ static litryn_result outline_wraps(frame_composition *f, const litryn_publishing
      * coordinates, its gap and its side. Columns no outline reaches keep their route. */
     size_t column_at = 0;
     for (size_t holder = model->stories[input->story].first_frame;
-         holder != SIZE_MAX && holder < model->frame_count; holder = model->frames[holder].next)
+         holder != SIZE_MAX && holder < model->frame_count;
+         holder = litryn_publishing_frame_at(model->order, holder).next)
     {
-        for (size_t i = 0; i < model->frames[holder].columns; ++i, ++column_at)
+        for (size_t i = 0; i < litryn_publishing_frame_at(model->order, holder).definition->columns;
+             ++i, ++column_at)
         {
             if (!f->wrap_outlines.element_size)
             {

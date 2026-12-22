@@ -1632,10 +1632,10 @@ static litryn_result property_spelling(litryn_publishing_property_change change,
         }
         return litryn_spelling_add(spelling, size);
     }
-    else if (change.field == LITRYN_PRESENTATION_COLOR && change.length)
+    else if ((change.field == LITRYN_PRESENTATION_COLOR && change.length) ||
+             change.field == LITRYN_PRESENTATION_TEXT_STROKE)
     {
-        /* A paint spelled as source writes it (LANGUAGE §5): a colour's or a gradient's
-         * `\let` name, a colour record; the graph reads it as any written value. */
+        /* Source paint and text stroke spellings both exclude Booleans. */
         if (!text_line_spelling(change.text, change.length) ||
             (change.length == 4 && !memcmp(change.text, "true", 4)) ||
             (change.length == 5 && !memcmp(change.text, "false", 5)))
@@ -1690,12 +1690,13 @@ static litryn_result property_spelling(litryn_publishing_property_change change,
         }
         return litryn_spelling_add(spelling, "toggle");
     }
-    else if ((change.field == LITRYN_PRESENTATION_UNDERLINE ||
-              change.field == LITRYN_PRESENTATION_OVERLINE) &&
-             change.length)
+    else if (change.field == LITRYN_PRESENTATION_STRIKE ||
+             ((change.field == LITRYN_PRESENTATION_UNDERLINE ||
+               change.field == LITRYN_PRESENTATION_OVERLINE) &&
+              change.length))
     {
-        /* A line's name or record, `(skip: false)` (LANGUAGE §5), spelled as source writes
-         * it; true and false travel as a Boolean. */
+        /* Strike takes its spelling even for Booleans. Underline and overline
+         * carry Booleans separately and spell names and records. */
         if (!text_line_spelling(change.text, change.length))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1707,28 +1708,6 @@ static litryn_result property_spelling(litryn_publishing_property_change change,
              change.field == LITRYN_PRESENTATION_OVERLINE)
     {
         return litryn_spelling_add(spelling, change.boolean ? "true" : "false");
-    }
-    else if (change.field == LITRYN_PRESENTATION_STRIKE)
-    {
-        /* `true`, `false`, a line's name or a line record (LANGUAGE §5), spelled as
-         * source writes it; the graph reads it as any written value. */
-        if (!text_line_spelling(change.text, change.length))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        return litryn_spelling_append(spelling, change.text, change.length);
-    }
-    else if (change.field == LITRYN_PRESENTATION_TEXT_STROKE)
-    {
-        /* `none`, a paint, a line's name or a line record (LANGUAGE §5), spelled as
-         * source writes it; no Boolean, which a text line takes and a stroke does not. */
-        if (!text_line_spelling(change.text, change.length) ||
-            (change.length == 4 && !memcmp(change.text, "true", 4)) ||
-            (change.length == 5 && !memcmp(change.text, "false", 5)))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        return litryn_spelling_append(spelling, change.text, change.length);
     }
     else if (change.field == LITRYN_PRESENTATION_OVERPRINT)
     {
@@ -1869,7 +1848,8 @@ litryn_result litryn_publishing_style_property(const litryn_publishing *p,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_spelling spelling, previous;
+    litryn_spelling spelling;
+    litryn_spelling previous;
     litryn_spelling_init(&spelling, p->allocator);
     litryn_spelling_init(&previous, p->allocator);
     litryn_result r =
@@ -1924,7 +1904,7 @@ litryn_result litryn_publishing_frame_geometry(
     const size_t at = find(&p->frames, object);
     const litryn_publishing_frame *frames = p->frames.data;
     litryn_publishing_frame frame = {
-        .id = "", .page_id = "", .story_id = "", .next_id = "", .shape_id = ""};
+        .own_id = "", .own_page_id = "", .story_id = "", .next_id = "", .shape_id = ""};
     if (at == SIZE_MAX || at >= p->source_frame_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1987,7 +1967,8 @@ litryn_result litryn_publishing_frame_geometry(
     memcpy(written, values, sizeof(written));
     if (frame.grow == LITRYN_PUBLISHING_GROW_UP && (changed & (1u << LITRYN_PUBLISHING_Y)))
     {
-        litryn_quantity moved, edge;
+        litryn_quantity moved;
+        litryn_quantity edge;
         litryn_quantity_outcome outcome;
         TRY(litryn_quantity_binary(as_length(values[LITRYN_PUBLISHING_Y]),
                                    as_length(frames[at].lengths[LITRYN_PUBLISHING_Y]),
@@ -2176,7 +2157,9 @@ litryn_result litryn_publishing_font_add(const litryn_publishing *p, const litry
                                                                     : LITRYN_OK;
         }
         /* The line, its family and path whole: `\font("family", file: "path", ...)`. */
-        char index[32] = "", weight[32] = "", width[32] = "";
+        char index[32] = "";
+        char weight[32] = "";
+        char width[32] = "";
         const size_t path_length = strlen(f->path);
         if (path_length > 4 && (!strcmp(f->path + path_length - 4, ".ttc") ||
                                 !strcmp(f->path + path_length - 4, ".otc")))
@@ -2230,7 +2213,8 @@ litryn_result litryn_publishing_value_set(const litryn_publishing *p, const litr
     {
         /* Any length of expression (DEVELOPMENT "No artificial limits"); the caller sizes `bytes`
          * to it. */
-        static const char open[] = "\\let(", middle[] = ": ";
+        static const char open[] = "\\let(";
+        static const char middle[] = ": ";
         litryn_vector declared;
         TRY(litryn_vector_init(&declared, p->allocator, 1, 1));
         litryn_result s = litryn_vector_append(&declared, open, sizeof(open) - 1);
@@ -2463,7 +2447,8 @@ static bool text_line_spelling(const unsigned char *text, size_t length)
     {
         return false;
     }
-    int round = 0, square = 0;
+    int round = 0;
+    int square = 0;
     for (size_t i = 0; i < length; ++i)
     {
         const unsigned char ch = text[i];
@@ -2488,16 +2473,16 @@ static bool transform_spelling(litryn_presentation_property field, const unsigne
 {
     static const struct
     {
-        litryn_presentation_property field;
         const char *unit;
         litryn_u64 low, high; /* Whole units; low is a magnitude below zero. */
+        litryn_presentation_property field;
         bool negative;
-    } units[] = {{LITRYN_PRESENTATION_BASELINE_SHIFT, "pt", 1000, 1000, true},
-                 {LITRYN_PRESENTATION_BASELINE_SHIFT, "em", 100, 100, true},
-                 {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "%", 1, 1000, false},
-                 {LITRYN_PRESENTATION_VERTICAL_SCALE, "%", 1, 1000, false},
-                 {LITRYN_PRESENTATION_SLANT, "deg", 85, 85, true},
-                 {LITRYN_PRESENTATION_FONT_WIDTH, "%", 1, 1000, false}};
+    } units[] = {{"pt", 1000, 1000, LITRYN_PRESENTATION_BASELINE_SHIFT, true},
+                 {"em", 100, 100, LITRYN_PRESENTATION_BASELINE_SHIFT, true},
+                 {"%", 1, 1000, LITRYN_PRESENTATION_HORIZONTAL_SCALE, false},
+                 {"%", 1, 1000, LITRYN_PRESENTATION_VERTICAL_SCALE, false},
+                 {"deg", 85, 85, LITRYN_PRESENTATION_SLANT, true},
+                 {"%", 1, 1000, LITRYN_PRESENTATION_FONT_WIDTH, false}};
 
     if (!text || !length || length > 24)
     {
@@ -2516,8 +2501,10 @@ static bool transform_spelling(litryn_presentation_property field, const unsigne
         {
             return false;
         }
-        litryn_u64 value = 0, scale = 1;
-        size_t digits = 0, decimals = 0;
+        litryn_u64 value = 0;
+        litryn_u64 scale = 1;
+        size_t digits = 0;
+        size_t decimals = 0;
         bool point = false;
         for (size_t at = negative; at < length - suffix; ++at)
         {
@@ -2802,33 +2789,33 @@ bool litryn_publishing_value_write(const litryn_stop_table *stops, const litryn_
     }
 }
 
-int litryn_publishing_value_spell(const litryn_quantity *q, char *out, size_t size)
+int litryn_publishing_value_spell(const litryn_quantity *value, char *out, size_t size)
 {
     char a[64];
     char b[64];
-    switch (q->kind)
+    switch (value->kind)
     {
         case LITRYN_QUANTITY_SCALAR:
-            return litryn_publish_exact_number(out, size, q->as.scalar, "", 1);
+            return litryn_publish_exact_number(out, size, value->as.scalar, "", 1);
         case LITRYN_QUANTITY_RATIO:
-            return litryn_publish_exact_number(out, size, q->as.ratio, "%", 100);
+            return litryn_publish_exact_number(out, size, value->as.ratio, "%", 100);
         case LITRYN_QUANTITY_ANGLE:
-            return litryn_publish_exact_number(out, size, q->as.angle, "deg", 1);
+            return litryn_publish_exact_number(out, size, value->as.angle, "deg", 1);
         case LITRYN_QUANTITY_LENGTH:
-            if (!q->as.length.em.numerator)
+            if (!value->as.length.em.numerator)
             {
-                return litryn_publish_inch_spelling(out, size, "", q->as.length.absolute.negative,
-                                                    q->as.length.absolute.numerator,
-                                                    q->as.length.absolute.denominator);
+                return litryn_publish_inch_spelling(
+                    out, size, "", value->as.length.absolute.negative,
+                    value->as.length.absolute.numerator, value->as.length.absolute.denominator);
             }
-            if (!q->as.length.absolute.numerator)
+            if (!value->as.length.absolute.numerator)
             {
-                return litryn_publish_exact_number(out, size, q->as.length.em, "em", 1);
+                return litryn_publish_exact_number(out, size, value->as.length.em, "em", 1);
             }
-            if (litryn_publish_inch_spelling(a, sizeof(a), "", q->as.length.absolute.negative,
-                                             q->as.length.absolute.numerator,
-                                             q->as.length.absolute.denominator) < 0 ||
-                litryn_publish_exact_number(b, sizeof(b), q->as.length.em, "em", 1) < 0)
+            if (litryn_publish_inch_spelling(a, sizeof(a), "", value->as.length.absolute.negative,
+                                             value->as.length.absolute.numerator,
+                                             value->as.length.absolute.denominator) < 0 ||
+                litryn_publish_exact_number(b, sizeof(b), value->as.length.em, "em", 1) < 0)
             {
                 return -1;
             }

@@ -249,8 +249,10 @@ static bool qualified_value_functions(void)
     CHECK(report.outcome == LITRYN_PUBLISHING_READY);
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(report.result, &view) == LITRYN_OK && view.frame_count == 1);
-    const litryn_quantity_length x = view.frames[0].lengths[LITRYN_PUBLISHING_X];
-    const litryn_quantity_length y = view.frames[0].lengths[LITRYN_PUBLISHING_Y];
+    const litryn_quantity_length x =
+        litryn_publishing_frame_at(view.order, 0).definition->lengths[LITRYN_PUBLISHING_X];
+    const litryn_quantity_length y =
+        litryn_publishing_frame_at(view.order, 0).definition->lengths[LITRYN_PUBLISHING_Y];
     CHECK(x.absolute.numerator == 3 && x.absolute.denominator == 4 && !x.em.numerator);
     CHECK(y.absolute.numerator == 1 && y.absolute.denominator == 4);
     litryn_publishing_report_destroy(&report);
@@ -375,8 +377,9 @@ static bool library_values_arrive_whole(void)
           &view.values[width->record] == value_named(view.values, view.value_count, "house.card"));
     CHECK(value_named(view.fields, view.field_count, "house.card.edge")->kind ==
           LITRYN_PUBLISHING_VALUE_LINE);
-    CHECK(view.frame_count == 1 &&
-          view.frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 2);
+    CHECK(view.frame_count == 1 && litryn_publishing_frame_at(view.order, 0)
+                                           .definition->lengths[LITRYN_PUBLISHING_WIDTH]
+                                           .absolute.numerator == 2);
     litryn_publishing_report_destroy(&report);
     destroy(&f);
 

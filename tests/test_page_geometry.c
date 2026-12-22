@@ -103,7 +103,7 @@ static litryn_result reference_unit(litryn_quantity q, litryn_layout_unit *out)
             return reference_; \
     } while (0)
 
-static litryn_result reference_column(const litryn_publishing_frame *f, size_t column,
+static litryn_result reference_column(const litryn_publishing_frame *f, size_t page, size_t column,
                                       litryn_publishing_column_box *out)
 {
     litryn_quantity q[LITRYN_PUBLISHING_FRAME_LENGTHS];
@@ -132,7 +132,7 @@ static litryn_result reference_column(const litryn_publishing_frame *f, size_t c
     REFERENCE(reference_step(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET], add, &top));
     REFERENCE(reference_step(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT], add, &bottom));
     REFERENCE(reference_step(bottom, q[LITRYN_PUBLISHING_INSET], subtract, &bottom));
-    litryn_publishing_column_box box = {.page = f->page, .column = column};
+    litryn_publishing_column_box box = {.page = page, .column = column};
     litryn_layout_unit measure;
     REFERENCE(reference_unit(left, &box.left));
     REFERENCE(reference_unit(width, &measure));
@@ -149,7 +149,8 @@ static litryn_result reference_column(const litryn_publishing_frame *f, size_t c
 
 #undef REFERENCE
 
-static bool detached_graph(const char *text, litryn_publishing_report *graph)
+static bool detached_pages(const char *text, const litryn_publishing_occurrences *occurrences,
+                           litryn_publishing_report *graph)
 {
     litryn_allocator a = litryn_allocator_system();
     litryn_source *source = NULL;
@@ -163,14 +164,168 @@ static bool detached_graph(const char *text, litryn_publishing_report *graph)
     CHECK(litryn_syntax_tree_parse(syntax, source, tokens, 1) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
           LITRYN_OK);
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, NULL, NULL,
-                                            graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, occurrences,
+                                            NULL, graph) == LITRYN_OK &&
           graph->result);
     /* Materialization is detached from the parser/source owners. */
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
     litryn_source_destroy(source);
+    return true;
+}
+
+static bool detached_graph(const char *text, litryn_publishing_report *graph)
+{
+    return detached_pages(text, NULL, graph);
+}
+
+/* Paint and wrapping read the same decoration class, including the first
+ * page after a section break and the blank page before a side break. */
+static bool decoration_wraps(void)
+{
+    static const char text[] =
+        "\\artwork(bar){\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:black,wrap:bounds)}\n"
+        "\\paginate(t,width:4in,height:4in,margin:0.5in,decorations:(first:[bar],rest:[])){Flow.}"
+        "\n";
+    const unsigned counts[] = {7};
+    const litryn_publishing_page_mark marks[] = {{0, 4, LITRYN_PUBLISHING_PAGE_OPENED},
+                                                 {0, 5, LITRYN_PUBLISHING_PAGE_BLANK}};
+    const litryn_publishing_occurrences at = {
+        .counts = counts, .count = 1, .marks = marks, .mark_count = 2};
+    litryn_publishing_report graph;
+    CHECK(detached_pages(text, &at, &graph));
+    litryn_publishing_view v;
+    CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == 7);
+    for (size_t i = 0; i < v.page_count; ++i)
+    {
+        const bool decorated = i == 0 || i == 3;
+        const litryn_publishing_page_view page = litryn_publishing_page_at(v.order, i);
+        CHECK(page.layer_count == (decorated ? 2u : 1u));
+        litryn_publishing_wrap_block block;
+        size_t written = 0;
+        CHECK(litryn_publishing_wraps(graph.result, v.sequences[0].first_frame + i, 0, &block, 1,
+                                      &written) == LITRYN_OK);
+        CHECK(written == (size_t)decorated);
+    }
+    litryn_publishing_report_destroy(&graph);
+    return true;
+}
+
+/* The first page carries one running head. All later pages paint the
+ * same graphic. Neither placement nor its warning needs a visit per page. */
+static bool decoration_cycles(void)
+{
+    static const char text[] =
+        "\\document(binding:left)\n"
+        "\\artwork(head){\\frame(n,x:1in,y:1in,width:1in,height:1in){F}}\n"
+        "\\artwork(bar){\\rectangle(x:6in,y:1in,width:1in,height:1in,fill:black)}\n"
+        "\\paginate(t,width:4in,height:4in,margin:0.5in,decorations:(first:[head],rest:[bar])){"
+        "Flow.}\n";
+    const unsigned counts[] = {17, 103, 264};
+    litryn_stage_count fixed = {0};
+    for (size_t i = 0; i < sizeof(counts) / sizeof(*counts); ++i)
+    {
+        const litryn_publishing_occurrences at = {.counts = counts + i, .count = 1};
+        litryn_publishing_report graph;
+        CHECK(detached_pages(text, &at, &graph));
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == counts[i] &&
+              v.instance_count == 1 && v.instances[0].page == 0);
+        CHECK(v.warning_count == 1 && v.warnings[0].kind == LITRYN_PUBLISHING_WARNING_OFF_PAGE);
+        CHECK(litryn_publishing_page_at(v.order, 0).instance_count == 1);
+        CHECK(!litryn_publishing_page_at(v.order, counts[i] - 1).instance_count);
+        if (!i)
+        {
+            fixed = graph.work;
+        }
+        CHECK(graph.work.walked == fixed.walked && graph.work.made == fixed.made);
+        litryn_publishing_report_destroy(&graph);
+    }
+    return true;
+}
+
+/* Text places can be the only instances after a run of empty cycles.
+ * Preserve the order of multiple copies on a page even when composition
+ * supplies a later page first. */
+static bool sparse_text_places(void)
+{
+    static const char text[] =
+        "\\artwork(tag){\\frame(n,x:0in,y:0in,width:1in,height:1in){\\body}}\n"
+        "\\paginate(t,width:4in,height:4in,margin:0.5in){Flow \\tag{A} here.}\n";
+    const unsigned counts[] = {101};
+    litryn_publishing_text_place places[3] = {
+        {.page = 100, .frame = 100}, {.page = 56, .frame = 56}, {.page = 56, .frame = 56}};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        places[i].matrix = litryn_affine_identity();
+        places[i].matrix.e = (int64_t)i + 1;
+    }
+    const litryn_publishing_occurrences at = {
+        .counts = counts, .count = 1, .places = places, .place_count = 3};
+    litryn_publishing_report graph;
+    CHECK(detached_pages(text, &at, &graph));
+    litryn_publishing_view v;
+    CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == counts[0] &&
+          v.placement_count == 1 && v.instance_count == 3);
+    const size_t order[] = {1, 2, 0};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const litryn_publishing_text_place *place = &places[order[i]];
+        const litryn_publishing_instance *item = &v.instances[i];
+        CHECK(item->in_text && item->host == place->frame && item->page == place->page &&
+              item->matrix.e == place->matrix.e);
+    }
+    for (size_t i = 0; i < v.page_count; ++i)
+    {
+        const litryn_publishing_page_view page = litryn_publishing_page_at(v.order, i);
+        CHECK(page.instance_count == (i == 56 ? 2u : i == 100 ? 1u : 0u));
+        CHECK(page.first_instance == (i <= 56 ? 0u : 2u));
+    }
+    litryn_publishing_report_destroy(&graph);
+    return true;
+}
+
+/* A placement on every page after the first interrupts both sides of
+ * a single physical run. Read back in reverse after the ranges grow. */
+static bool repeated_artwork_text(void)
+{
+    static const char text[] = "\\document(binding:left)\n"
+                               "\\artwork(bar){\\frame(n,x:1in,y:1in,width:1in,height:1in){F}}\n"
+                               "\\paginate(t,width:4in,height:4in,margin:0.5in,decorations:(first:["
+                               "],rest:[bar])){Flow.}\n";
+    const unsigned counts[] = {101};
+    const litryn_publishing_occurrences at = {.counts = counts, .count = 1};
+    litryn_publishing_report graph;
+    CHECK(detached_pages(text, &at, &graph));
+    litryn_publishing_view v;
+    CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == counts[0] &&
+          v.instance_count + 1 == v.page_count);
+    for (size_t i = v.page_count; i-- > 0;)
+    {
+        const litryn_publishing_page_view page = litryn_publishing_page_at(v.order, i);
+        CHECK(page.definition == litryn_publishing_page_definition_at(v.order, i % 2));
+        CHECK(page.occurrence == i + 1 && page.instance_count == (size_t)(i != 0));
+        size_t bodies = 0, items = 0;
+        for (size_t k = 0; k < page.layer_count; ++k)
+        {
+            const litryn_publishing_layer row = litryn_publishing_layer_at(&v, i, k);
+            if (row.kind == LITRYN_PUBLISHING_LAYER_REGION)
+            {
+                CHECK(row.object == v.sequences[0].first_frame + i);
+                CHECK(litryn_publishing_frame_at(v.order, row.object).paint == row.paint);
+                ++bodies;
+            }
+            if (row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
+            {
+                CHECK(i && row.object == i - 1 && row.object == page.first_instance);
+                CHECK(v.instances[row.object].page == i);
+                ++items;
+            }
+        }
+        CHECK(bodies == 1 && items == page.instance_count);
+    }
+    litryn_publishing_report_destroy(&graph);
     return true;
 }
 
@@ -226,12 +381,17 @@ static bool paper_limits(void)
                          &graph));
     litryn_publishing_view v;
     CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == 3);
-    CHECK(v.pages[0].paper->trim_status == LITRYN_ERROR_LIMIT && paper_matches_reference(v.pages));
-    CHECK(v.pages[1].paper->trim_status == LITRYN_ERROR_INVALID_ARGUMENT &&
-          paper_matches_reference(v.pages + 1));
+    CHECK(litryn_publishing_page_definition_at(v.order, 0)->paper->trim_status ==
+              LITRYN_ERROR_LIMIT &&
+          paper_matches_reference(litryn_publishing_page_definition_at(v.order, 0)));
+    CHECK(litryn_publishing_page_definition_at(v.order, 1)->paper->trim_status ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          paper_matches_reference(litryn_publishing_page_definition_at(v.order, 1)));
     litryn_page_box box;
-    CHECK(v.pages[2].paper->extent_status == LITRYN_ERROR_LIMIT &&
-          litryn_publishing_page_materialize(v.pages + 2, &box) == LITRYN_OK);
+    CHECK(litryn_publishing_page_definition_at(v.order, 2)->paper->extent_status ==
+              LITRYN_ERROR_LIMIT &&
+          litryn_publishing_page_materialize(litryn_publishing_page_definition_at(v.order, 2),
+                                             &box) == LITRYN_OK);
     litryn_publishing_report_destroy(&graph);
     return true;
 }
@@ -278,23 +438,25 @@ static bool columns_equal_reference(const litryn_publishing *graph)
     CHECK(litryn_publishing_get(graph, &view) == LITRYN_OK && view.frame_count);
     for (size_t i = 0; i < view.page_count; ++i)
     {
-        CHECK(paper_matches_reference(view.pages + i));
+        CHECK(paper_matches_reference(litryn_publishing_page_definition_at(view.order, i)));
     }
     CHECK(!litryn_publishing_frame_bounds(NULL, 0) &&
           !litryn_publishing_frame_bounds(graph, view.frame_count));
     for (size_t f = 0; f < view.frame_count; ++f)
     {
-        CHECK(bounds_equal_reference(graph, view.frames + f, f));
-        for (size_t i = 0; i < view.frames[f].columns; ++i)
+        const litryn_publishing_frame_view position = litryn_publishing_frame_at(graph, f);
+        CHECK(bounds_equal_reference(graph, position.definition, f));
+        for (size_t i = 0; i < position.definition->columns; ++i)
         {
             litryn_publishing_column_box box = {0}, expected = {0};
             const litryn_result status = litryn_publishing_column_materialize(graph, f, i, &box);
-            CHECK(status == reference_column(&view.frames[f], i, &expected));
+            CHECK(status == reference_column(position.definition, position.page, i, &expected));
             CHECK(status != LITRYN_OK ||
                   (box.left == expected.left && box.right == expected.right &&
                    box.top == expected.top && box.bottom == expected.bottom &&
                    box.page == expected.page && box.frame == f && box.column == i &&
-                   box.page < view.page_count && box.side == view.pages[box.page].side));
+                   box.page < view.page_count &&
+                   box.side == litryn_publishing_page_definition_at(view.order, box.page)->side));
         }
     }
     return true;
@@ -359,6 +521,7 @@ static bool anchored_columns(litryn_allocator a, const litryn_source *source,
     /* Hold page construction fixed. The difference from the same graph with no
      * anchor is the work to find one wrap at the end of the generated thread. */
     const unsigned sizes[] = {17, 103, 264};
+    size_t fixed_records = 0;
     for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); ++i)
     {
         litryn_publishing_occurrences at = {.counts = sizes + i, .count = 1};
@@ -366,6 +529,19 @@ static bool anchored_columns(litryn_allocator a, const litryn_source *source,
                                                 NULL, &graph) == LITRYN_OK &&
               graph.outcome == LITRYN_PUBLISHING_READY);
         const litryn_stage_count without = graph.work;
+        /* A longer interval changes its length, never its number of samples. */
+        if (!i)
+        {
+            fixed_records = without.made;
+        }
+        CHECK(without.made == fixed_records);
+        const litryn_publishing_page_view head = litryn_publishing_page_at(graph.result, page);
+        const size_t last_same_side = page + (sizes[i] - 1) / 2 * 2;
+        const litryn_publishing_page_view tail =
+            litryn_publishing_page_at(graph.result, last_same_side);
+        CHECK(head.definition == tail.definition && head.occurrence == 1 &&
+              tail.occurrence == last_same_side - page + 1 && tail.number > head.number &&
+              strcmp(head.id, tail.id) && strcmp(head.label, tail.label));
         litryn_publishing_destroy(graph.result);
 
         const unsigned last = sizes[i] - 1;
@@ -451,19 +627,31 @@ static bool flow_columns(void)
                .count);
     for (size_t k = 0; k < span.count; ++k)
     {
-        const litryn_publishing_frame *f = &view.frames[body + k];
-        const litryn_publishing_frame *sample = &view.frames[body + k % span.period];
-        CHECK(f->page == page + k && f->occurrence == k + 1);
+        const litryn_publishing_frame_view f_position =
+            litryn_publishing_frame_at(view.order, body + k);
+        const litryn_publishing_frame *f = f_position.definition;
+        const litryn_publishing_frame *sample =
+            litryn_publishing_frame_at(view.order, body + k % span.period).definition;
+        CHECK(f == sample &&
+              f != litryn_publishing_frame_at(view.order, body + (k + 1) % span.period).definition);
+        CHECK(f_position.page == page + k && f_position.occurrence == k + 1);
+        CHECK(f_position.id == litryn_publishing_page_at(view.order, page + k).id &&
+              f_position.page_id == f_position.id);
+        CHECK(f_position.next == (k + 1 == span.count ? SIZE_MAX : body + k + 1));
         CHECK(litryn_publishing_frame_bounds(graph.result, body + k) ==
               litryn_publishing_frame_bounds(graph.result, body + k % span.period));
         for (size_t j = 0; j < LITRYN_PUBLISHING_FRAME_LENGTHS; ++j)
         {
             CHECK(litryn_quantity_length_same(f->lengths[j], sample->lengths[j]));
         }
-        const litryn_publishing_page *sheet = &view.pages[page + k];
-        const litryn_publishing_page *paper = &view.pages[page + k % span.period];
+        const litryn_publishing_page *sheet =
+            litryn_publishing_page_definition_at(view.order, page + k);
+        const litryn_publishing_page *paper =
+            litryn_publishing_page_definition_at(view.order, page + k % span.period);
         CHECK(sheet->paper == paper->paper &&
-              sheet->paper != view.pages[page + 1 - k % span.period].paper);
+              sheet->paper !=
+                  litryn_publishing_page_definition_at(view.order, page + 1 - k % span.period)
+                      ->paper);
         CHECK(sheet->side == paper->side &&
               litryn_quantity_length_same(sheet->paper->width, paper->paper->width) &&
               litryn_quantity_length_same(sheet->paper->height, paper->paper->height));
@@ -473,17 +661,20 @@ static bool flow_columns(void)
                   litryn_quantity_length_same(sheet->paper->slug[j], paper->paper->slug[j]));
         }
     }
-    CHECK(view.frames[body].column_set != view.frames[body + 1].column_set);
+    CHECK(litryn_publishing_frame_at(view.order, body).definition->column_set !=
+          litryn_publishing_frame_at(view.order, body + 1).definition->column_set);
     for (size_t n = 0; n < counts[0]; ++n)
     {
         litryn_quantity width;
-        CHECK(view.frames[body + n].column_set == view.frames[body + n % 2].column_set);
+        CHECK(litryn_publishing_frame_at(view.order, body + n).definition->column_set ==
+              litryn_publishing_frame_at(view.order, body + n % 2).definition->column_set);
         CHECK(litryn_publishing_column_width(graph.result, body + n, &width) == LITRYN_OK);
         CHECK(width.kind == LITRYN_QUANTITY_LENGTH && !width.as.length.absolute.negative &&
               width.as.length.absolute.numerator == 298 &&
               width.as.length.absolute.denominator == 189 && !width.as.length.em.numerator);
     }
-    const litryn_publishing_thread_columns *thread = &view.stories[view.frames[body].story].columns;
+    const litryn_publishing_thread_columns *thread =
+        &view.stories[litryn_publishing_frame_at(view.order, body).definition->story].columns;
     CHECK(!view.wrap_sources.blocks && !view.wrap_sources.outlines && !thread->shaped);
     CHECK(thread->status == LITRYN_OK && thread->regions == 21 && thread->minimum == 3 &&
           !thread->unequal && !thread->uneven_span && !thread->balanced &&
@@ -498,7 +689,7 @@ static bool flow_columns(void)
     litryn_publishing_column_box first[3] = {{0}};
     for (size_t f = 0, flow = 0; f < view.frame_count && flow < 3; ++f)
     {
-        if (view.frames[f].columns == 3)
+        if (litryn_publishing_frame_at(view.order, f).definition->columns == 3)
             CHECK(litryn_publishing_column_materialize(graph.result, f, 0, &first[flow++]) ==
                   LITRYN_OK);
     }
@@ -506,7 +697,7 @@ static bool flow_columns(void)
     CHECK(first[0].left != first[1].left && first[0].left == first[2].left &&
           first[0].right - first[0].left == first[1].right - first[1].left &&
           first[0].page != first[2].page);
-    const size_t story = view.frames[body].story;
+    const size_t story = litryn_publishing_frame_at(view.order, body).definition->story;
     litryn_publishing_destroy(graph.result);
     CHECK(anchored_columns(a, source, authored, story, body, page, first));
     litryn_authored_result_destroy(authored);
@@ -532,8 +723,10 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
     CHECK(detached_graph(text, &graph));
     CHECK(columns_equal_reference(graph.result));
     litryn_publishing_view view;
-    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
-          view.stories[view.frames[0].story].columns.status == status);
+    CHECK(
+        litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
+        view.stories[litryn_publishing_frame_at(view.order, 0).definition->story].columns.status ==
+            status);
     /* Failure to place or round an edge leaves the unrounded measure available. */
     litryn_quantity width;
     CHECK(litryn_publishing_column_width(graph.result, 0, &width) == LITRYN_OK &&
@@ -1149,7 +1342,8 @@ static bool thread_columns(void)
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(g, &v) == LITRYN_OK && v.story_count == 3 &&
               v.frame_count == 3);
-        const litryn_publishing_thread_columns *c = &v.stories[v.frames[0].story].columns;
+        const litryn_publishing_thread_columns *c =
+            &v.stories[litryn_publishing_frame_at(v.order, 0).definition->story].columns;
         CHECK(c->status == LITRYN_OK && c->regions == (i == 2 ? 3u : 4u) &&
               c->minimum == (i == 2 ? 1u : 2u) && c->balanced &&
               c->narrowest == LITRYN_LAYOUT_ONE_INCH && c->unequal == (i == 1) &&
@@ -1598,10 +1792,11 @@ static bool shaped_room(void)
                      "x:3in,y:1in,shape:tri");
     CHECK(g);
     litryn_publishing_view view;
-    CHECK(litryn_publishing_get(g, &view) == LITRYN_OK &&
-          view.stories[view.frames[0].story].columns.shaped && !view.wrap_sources.blocks &&
-          !view.wrap_sources.outlines);
-    CHECK(bounds_equal_reference(g, view.frames, 0));
+    CHECK(
+        litryn_publishing_get(g, &view) == LITRYN_OK &&
+        view.stories[litryn_publishing_frame_at(view.order, 0).definition->story].columns.shaped &&
+        !view.wrap_sources.blocks && !view.wrap_sources.outlines);
+    CHECK(bounds_equal_reference(g, litryn_publishing_frame_at(view.order, 0).definition, 0));
     /* The box is the bounds: from x 1in, the apex at 2in across it. A stretch narrower than a
      * quarter of the column (1in) is no room. */
     CHECK(room_is(g, 0, IN(1, 1), IN(1, 2), 1, IN(1, 1), IN(3, 1), 0, 0));
@@ -1638,9 +1833,10 @@ static bool shaped_room(void)
 int main(void)
 {
     return image_placement() && crop_equivalence() && graphic_geometry() && geometry() &&
-                   paper_limits() && publishing_columns() && flow_columns() && thread_columns() &&
-                   shaped_room() && refused_wrap() && outline_wrap_room() && image_outline_wrap() &&
-                   path_arithmetic()
+                   paper_limits() && decoration_wraps() && decoration_cycles() &&
+                   sparse_text_places() && repeated_artwork_text() && publishing_columns() &&
+                   flow_columns() && thread_columns() && shaped_room() && refused_wrap() &&
+                   outline_wrap_room() && image_outline_wrap() && path_arithmetic()
                ? 0
                : 1;
 }

@@ -448,16 +448,16 @@ static bool element_row(const litryn_publishing *m, size_t kind, size_t i, const
         case 0:
         {
             const litryn_publishing_page *row = (const litryn_publishing_page *)m->pages.data + i;
-            *id = row->id;
+            *id = row->own_id;
             *whole = row->own_origin;
-            return !row->occurrence;
+            return row->sequence == SIZE_MAX;
         }
         case 1:
         {
             const litryn_publishing_frame *row = frames + i;
-            *id = row->id;
+            *id = row->own_id;
             *whole = row->own_origin;
-            return !row->generated && !row->instance && !row->occurrence &&
+            return !row->generated && !row->instance && !row->own_occurrence &&
                    !litryn_publish_in_artwork(m, row->node);
         }
         case 2:
@@ -894,7 +894,7 @@ static litryn_result route_frames(collector *c)
             f[at].listed = listed;
             if (previous != SIZE_MAX)
             {
-                f[previous].next_id = f[at].id;
+                f[previous].next_id = f[at].own_id;
             }
             previous = at;
         }
@@ -917,7 +917,7 @@ static litryn_result link_frames(collector *c, size_t *incoming)
     for (size_t i = 0; i < c->model->frames.length; ++i)
     {
         c->report.origin = f[i].own_origin;
-        TRY(litryn_publish_page_reference(c, f[i].page_id, &f[i].page, &f[i].sequence));
+        TRY(litryn_publish_page_reference(c, f[i].own_page_id, &f[i].own_page, &f[i].sequence));
         f[i].story = litryn_publish_cfind(c, &c->model->stories, f[i].story_id);
         if (f[i].story == SIZE_MAX)
         {
@@ -925,9 +925,9 @@ static litryn_result link_frames(collector *c, size_t *incoming)
         }
         if (f[i].next_id[0])
         {
-            f[i].next = litryn_publish_cfind(c, &c->model->frames, f[i].next_id);
-            if (f[i].next == SIZE_MAX || strcmp(f[f[i].next].story_id, f[i].story_id) ||
-                ++incoming[f[i].next] > 1)
+            f[i].own_next = litryn_publish_cfind(c, &c->model->frames, f[i].next_id);
+            if (f[i].own_next == SIZE_MAX || strcmp(f[f[i].own_next].story_id, f[i].story_id) ||
+                ++incoming[f[i].own_next] > 1)
             {
                 c->report.origin = f[i].own_origin;
                 return refuse(c, LITRYN_PUBLISHING_REFERENCE, LITRYN_PUBLISHING_HINT_FRAME_THREAD);
@@ -964,7 +964,7 @@ static litryn_result link_frames(collector *c, size_t *incoming)
                 return refuse(c, LITRYN_PUBLISHING_CYCLE, LITRYN_PUBLISHING_HINT_FRAME_THREAD);
             }
             ++visited;
-            at = f[at].next;
+            at = f[at].own_next;
         }
     }
     if (visited != c->model->frames.length)
@@ -977,7 +977,7 @@ static litryn_result link_frames(collector *c, size_t *incoming)
             {
                 for (size_t at = s[k].first_frame, steps = 0;
                      at != SIZE_MAX && steps < c->model->frames.length && !reached;
-                     at = f[at].next, ++steps)
+                     at = f[at].own_next, ++steps)
                 {
                     reached = at == i;
                 }
@@ -1026,7 +1026,7 @@ litryn_result litryn_publish_bind_owners(litryn_publishing *m)
     {
         for (size_t i = 0; i < m->source_frame_count; ++i)
         {
-            TRY(bind_owner(m, rows + b, frames[i].own_origin, frames[i].id, SIZE_MAX));
+            TRY(bind_owner(m, rows + b, frames[i].own_origin, frames[i].own_id, SIZE_MAX));
         }
         for (size_t i = 0; i < m->source_graphic_count; ++i)
         {
@@ -1052,7 +1052,7 @@ litryn_result litryn_publish_bind_owners(litryn_publishing *m)
             /* Flow bindings already have their owner above. */
             if (pages[i].sequence == SIZE_MAX)
             {
-                TRY(bind_owner(m, rows + b, pages[i].own_origin, pages[i].id, SIZE_MAX));
+                TRY(bind_owner(m, rows + b, pages[i].own_origin, pages[i].own_id, SIZE_MAX));
             }
         }
     }
@@ -1137,8 +1137,9 @@ litryn_result litryn_publish_finish_graph(collector *c)
         TRY(litryn_publish_layers(c));
     }
     TRY(litryn_publish_shade_rows(c));
-    if (c->model->graphics.length > SIZE_MAX - c->model->frames.length ||
-        c->model->images.length > SIZE_MAX - c->model->frames.length - c->model->graphics.length)
+    if (c->model->graphics.length > SIZE_MAX - litryn_publish_frame_count(c->model) ||
+        c->model->images.length >
+            SIZE_MAX - litryn_publish_frame_count(c->model) - c->model->graphics.length)
     {
         return LITRYN_ERROR_LIMIT;
     }

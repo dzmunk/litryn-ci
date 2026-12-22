@@ -4,7 +4,7 @@
 #include "layout_unit.h"
 #include "page_box.h"
 
-/* Materialize six semantic lengths once. No source lifetime, fonts or providers.
+/* Oracle: independently materialize six lengths for comparison with graph trim.
  * Outputs unchanged on error. The uniform prototype has zero consumed flow;
  * emitted page descriptors fill that fact from pagination, never from ink. */
 litryn_result litryn_page_materialize(const litryn_page_spec *, litryn_page_box *);

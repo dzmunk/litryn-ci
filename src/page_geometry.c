@@ -603,7 +603,9 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
     }
     if (n->kind == LITRYN_PUBLISHING_NODE_FRAME && n->object < m->frame_count)
     {
-        return sized_box(m->frames[n->object].lengths + LITRYN_PUBLISHING_X, box);
+        return sized_box(litryn_publishing_frame_at(m->order, n->object).definition->lengths +
+                             LITRYN_PUBLISHING_X,
+                         box);
     }
     if (n->kind == LITRYN_PUBLISHING_NODE_TEXT && n->object < m->furniture_count &&
         !m->furniture[n->object].area)
@@ -721,32 +723,14 @@ static const litryn_publishing_wrap *node_wrap(const litryn_publishing_view *m, 
     }
 }
 
-/* Whether a page's tree node stands on page `page`: a decoration (an instance with no use of its
- * own) on the pages its owner's `decorations:` key gives it, as paint places it (`decoration_on`,
- * publishing_tree.c), any other node on its own page. A node inside an artwork stands on no page.
- */
+/* Descendants of a page group stand on their top-level ancestor's page. */
 static bool node_placed(const litryn_publishing_view *m, size_t node, size_t page)
 {
-    size_t top = node;
-    while (m->nodes[top].parent < m->node_count)
+    while (m->nodes[node].parent < m->node_count)
     {
-        top = m->nodes[top].parent;
+        node = m->nodes[node].parent;
     }
-    const litryn_publishing_node *t = &m->nodes[top];
-    const litryn_publishing_page *p = &m->pages[page];
-    if (t->owner >= m->owner_count)
-    {
-        return false;
-    }
-    if (t->kind == LITRYN_PUBLISHING_NODE_INSTANCE && t->object < m->placement_count &&
-        !m->placements[t->object].use)
-    {
-        const unsigned class_bit = (p->occurrence == 1 ? 0u : 3u) + p->side;
-        return ((t->on >> class_bit) & 1u) &&
-               (t->owner == p->owner || (t->owner == p->decorated && !t->margin_text));
-    }
-    return m->owners[t->owner].kind == LITRYN_PUBLISHING_OWNER_PAGE &&
-           !strcmp(m->owners[t->owner].id, p->id);
+    return litryn_publishing_node_on_page(m->order, node, page);
 }
 
 /* One use (or decoration) whose artwork a wrap stands in, outermost first: its node, and the page
@@ -835,7 +819,7 @@ static litryn_result wrap_block(wrap_reader *w, const litryn_publishing_wrap *wr
         r = r == LITRYN_OK ? wrap_box(&w->from_page, seen, placed) : r;
     }
     /* Its gap: inside and outside by the page's side, as margins are. */
-    const unsigned char side = w->m->pages[w->page].side;
+    const unsigned char side = litryn_publishing_page_definition_at(w->m->order, w->page)->side;
     litryn_layout_unit gap[4] = {0, 0, 0, 0};
     for (size_t e = 0; r == LITRYN_OK && e < 6; ++e)
     {
@@ -938,8 +922,9 @@ static litryn_result artwork_wraps(wrap_reader *w, wrap_level *levels, size_t de
         {
             litryn_layout_unit placed[4];
             bool hidden = false;
-            r = shown_box(m, k, &levels[depth - 1].map, placement, m->pages[w->page].side, 0,
-                          placed, &hidden);
+            r = shown_box(m, k, &levels[depth - 1].map, placement,
+                          litryn_publishing_page_definition_at(m->order, w->page)->side, 0, placed,
+                          &hidden);
             r = r == LITRYN_OK && !hidden ? level_clips(m, k, levels, depth, placed, &hidden) : r;
             r = r == LITRYN_OK && !hidden ? wrap_block(w, wrap, placed) : r;
         }
@@ -964,10 +949,10 @@ static litryn_result artwork_wraps(wrap_reader *w, wrap_level *levels, size_t de
 static litryn_result frame_map(const litryn_publishing_view *m, size_t frame, litryn_affine *out,
                                size_t *text)
 {
-    const size_t holder = m->frames[frame].node;
+    const size_t holder = litryn_publishing_frame_at(m->order, frame).definition->node;
     *text = SIZE_MAX;
     *out = holder < m->node_count ? m->nodes[holder].world : litryn_affine_identity();
-    const size_t instance = m->frames[frame].instance;
+    const size_t instance = litryn_publishing_frame_at(m->order, frame).definition->instance;
     if (instance && instance <= m->instance_count && holder < m->node_count &&
         m->instances[instance - 1].resolved.node < m->node_count)
     {
@@ -990,16 +975,18 @@ static litryn_result wrap_open(const litryn_publishing *p, size_t frame, size_t 
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (m->frames[frame].wrap_ignore || m->frames[frame].along ||
-        (m->frames[frame].grow && !m->frames[frame].grow_measured))
+    const litryn_publishing_frame_view location = litryn_publishing_frame_at(m->order, frame);
+    const litryn_publishing_frame *definition = location.definition;
+    if (definition->wrap_ignore || definition->along ||
+        (definition->grow && !definition->grow_measured))
     {
         /* An auto-size frame's provisional box reaches wraps its text never meets: its measured one
          * is checked in text layout. */
         return LITRYN_OK;
     }
     w->m = m;
-    w->page = m->frames[frame].page;
-    w->holder = m->frames[frame].node;
+    w->page = location.page;
+    w->holder = definition->node;
     w->text = SIZE_MAX;
     litryn_result r = litryn_publishing_column_materialize(p, frame, column, &w->c);
     if (r != LITRYN_OK || w->page >= m->page_count)
@@ -1076,7 +1063,9 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
         }
         litryn_layout_unit placed[4];
         bool hidden = false;
-        r = shown_box(&m, node, &page_map, NULL, m.pages[w.page].side, 0, placed, &hidden);
+        r = shown_box(&m, node, &page_map, NULL,
+                      litryn_publishing_page_definition_at(m.order, w.page)->side, 0, placed,
+                      &hidden);
         r = r == LITRYN_OK && !hidden ? level_clips(&m, node, NULL, 0, placed, &hidden) : r;
         r = r == LITRYN_OK && !hidden ? wrap_block(&w, wrap, placed) : r;
         if (r != LITRYN_OK)
@@ -1432,7 +1421,7 @@ litryn_result litryn_publishing_wrap_outlines(const litryn_publishing *p, size_t
         }
         /* Its gap: inside and outside by the page's side, as a block's. */
         litryn_publishing_wrap_outline o = {.first = first, .count = rings->length - first};
-        const unsigned char side = m.pages[w.page].side;
+        const unsigned char side = litryn_publishing_page_definition_at(m.order, w.page)->side;
         for (size_t e = 0; r == LITRYN_OK && e < 6; ++e)
         {
             if ((wrap->gap.set >> e) & 1u)
@@ -1489,13 +1478,12 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *p, size_t fr
                                            litryn_vector *chords, litryn_publishing_path *out)
 {
     litryn_publishing_view view;
-    if (!p || !chords || !out || litryn_publishing_get(p, &view) != LITRYN_OK ||
-        frame >= view.frame_count || !view.frames[frame].along ||
-        view.frames[frame].shape >= view.shape_count)
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(p, frame).definition;
+    if (!p || !chords || !out || litryn_publishing_get(p, &view) != LITRYN_OK || !f || !f->along ||
+        f->shape >= view.shape_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_frame *f = &view.frames[frame];
     const litryn_publishing_shape *shape = &view.shapes[f->shape];
     litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                          .as.length = f->lengths[LITRYN_PUBLISHING_X]};
@@ -1554,13 +1542,12 @@ litryn_result litryn_publishing_frame_outline(const litryn_publishing *p, size_t
                                               litryn_vector *rings, litryn_layout_unit *inset)
 {
     litryn_publishing_view view;
-    if (!p || !rings || !inset || litryn_publishing_get(p, &view) != LITRYN_OK ||
-        frame >= view.frame_count || !view.frames[frame].shaped || view.frames[frame].along ||
-        view.frames[frame].shape >= view.shape_count)
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(p, frame).definition;
+    if (!p || !rings || !inset || litryn_publishing_get(p, &view) != LITRYN_OK || !f ||
+        !f->shaped || f->along || f->shape >= view.shape_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_publishing_frame *f = &view.frames[frame];
     const litryn_publishing_shape *shape = &view.shapes[f->shape];
     litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                          .as.length = f->lengths[LITRYN_PUBLISHING_X]};

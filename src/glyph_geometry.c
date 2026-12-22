@@ -1,6 +1,7 @@
 #include "glyph_geometry.h"
 #include "fragment_measure.h"
 #include "glyph_inputs.h"
+#include "glyph_order.h"
 #include "glyph_origins.h"
 #include "turn_map.h"
 #include <stdlib.h>
@@ -116,10 +117,7 @@ typedef struct builder
     litryn_pagination_view pages;
     litryn_publishing_flow_view flow;
     litryn_publishing_view model;
-    size_t *frame_order;
-    /* Each frame's columns in the flow's order: the first (SIZE_MAX for none) of each frame, then
-     * the next of each column. */
-    size_t *frame_column, *next_column;
+    litryn_glyph_column_position *order;
     /* Block layout's paragraphs and lines, read through blocks (blocks_read's). */
     litryn_block_layout_reader blocks_read, *blocks;
     litryn_line_geometry_view geometry;
@@ -974,8 +972,11 @@ static litryn_result line_offset(builder *b, size_t page, size_t ci_line,
         (ci_line + 1 >= b->composed.line_count ||
          litryn_line_compose_line_at(&b->composed, ci_line + 1).paragraph != l->paragraph);
     unsigned placement = lone ? single - 1 : placed & 3u;
-    const bool left_page =
-        page < b->model.page_count && b->model.pages[page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+    const bool by_side = lone ? placement >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE
+                              : (placed & LITRYN_GLYPH_PLACEMENT_BY_SIDE) != 0;
+    const bool left_page = by_side && page < b->model.page_count &&
+                           litryn_publishing_page_definition_at(b->model.order, page)->side ==
+                               LITRYN_PUBLISHING_SIDE_LEFT;
     if (lone && placement >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
     {
         REQUIRE(placement <= LITRYN_TYPOGRAPHY_ALIGN_INSIDE);
@@ -1081,10 +1082,12 @@ static litryn_result place_line(builder *b, size_t page, const litryn_pagination
             TRY(add(out.inline_origin, shift, &out.inline_origin));
         }
     }
+    if (paragraph->side.object || paragraph->side.table)
     {
         const litryn_glyph_side_offset offset = paragraph->side;
-        const bool left_page =
-            page < b->model.page_count && b->model.pages[page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+        const bool left_page = page < b->model.page_count &&
+                               litryn_publishing_page_definition_at(b->model.order, page)->side ==
+                                   LITRYN_PUBLISHING_SIDE_LEFT;
         if (offset.object && (offset.object < 0) == left_page)
         {
             TRY(left_page ? subtract(out.inline_origin, offset.object, &out.inline_origin)
@@ -3307,6 +3310,7 @@ static litryn_result thread_topology(builder *b)
     REQUIRE(f->story < b->model.story_count && f->placed_lines <= f->line_count &&
             f->overset == (f->placed_lines < f->line_count) && (!f->column_count || f->columns) &&
             (!f->line_count || f->lines));
+    TRY(litryn_glyph_order_columns(b->result->allocator, &b->model, f, &b->order));
     /* Translate the two placement boundaries once. Looking up the paragraphs of each
      * column's first and last line would search the layout again for every column. */
     size_t from = 0;
@@ -3322,9 +3326,7 @@ static litryn_result thread_topology(builder *b)
     {
         const litryn_publishing_flow_column *column = &f->columns[ci];
         const litryn_publishing_column_box *box = &column->box;
-        REQUIRE(box->frame < b->model.frame_count && box->page < b->model.page_count &&
-                b->model.frames[box->frame].story == f->story && column->first_line == next &&
-                range(next, column->line_count, f->placed_lines));
+        REQUIRE(column->first_line == next && range(next, column->line_count, f->placed_lines));
         const bool placed = !column->line_count || (next < end && next + column->line_count > from);
         if (b->verify_take && f->taken_paragraphs && column->line_count)
         {
@@ -3662,71 +3664,46 @@ static litryn_result cell_blocks(builder *b, const litryn_publishing_flow_column
     return LITRYN_OK;
 }
 
-static bool frame_before(const litryn_publishing_frame *a, const litryn_publishing_frame *b)
+static size_t column_index(const builder *b, size_t at)
 {
-    return a->page < b->page || (a->page == b->page && a->paint < b->paint);
+    return b->order ? b->order[at].column : at;
 }
 
 static litryn_result build_thread(builder *b)
 {
     TRY(thread_topology(b));
-    for (size_t i = 0; i < b->model.frame_count; ++i)
-    {
-        b->frame_column[i] = SIZE_MAX;
-    }
-    for (size_t ci = b->flow.column_count; ci-- > 0;)
-    {
-        const size_t frame = b->flow.columns[ci].box.frame; /* thread_topology checked it. */
-        b->next_column[ci] = b->frame_column[frame];
-        b->frame_column[frame] = ci;
-    }
-    /* Only the frames with a column in this thread contribute lines. A
-     * running head can have just one among thousands. In model order,
-     * retain the same tie order for equal page and paint as the full scan. */
-    size_t count = 0;
-    for (size_t i = 0; i < b->model.frame_count; ++i)
-    {
-        if (b->frame_column[i] == SIZE_MAX)
-        {
-            continue;
-        }
-        size_t j = count++;
-        while (j && frame_before(&b->model.frames[i], &b->model.frames[b->frame_order[j - 1]]))
-        {
-            b->frame_order[j] = b->frame_order[j - 1];
-            --j;
-        }
-        b->frame_order[j] = i;
-    }
+    const size_t count = b->flow.column_count;
     litryn_glyph_geometry_view *v = &b->result->view;
     size_t output_line = 0;
-    size_t next_frame = 0;
+    size_t next_column = 0;
     for (size_t page = 0; page < b->model.page_count; ++page)
     {
         litryn_glyph_geometry_page p = {.input_page = page,
                                         .first_line = output_line,
                                         .first_cluster = v->cluster_count,
                                         .first_glyph = v->glyph_count};
-        TRY(litryn_layout_from_length(b->model.pages[page].paper->height, &p.block_extent));
+        TRY(litryn_layout_from_length(
+            litryn_publishing_page_definition_at(b->model.order, page)->paper->height,
+            &p.block_extent));
         REQUIRE(p.block_extent > 0);
         /* Its frames, and the input lines of their columns in paint order. */
-        size_t frames_end = next_frame;
+        size_t columns_end = next_column;
         size_t held = 0;
         b->ranges.length = 0;
-        for (; frames_end < count && b->model.frames[b->frame_order[frames_end]].page == page;
-             ++frames_end)
+        for (; columns_end < count; ++columns_end)
         {
-            const size_t frame = b->frame_order[frames_end];
-            for (size_t ci = b->frame_column[frame]; ci != SIZE_MAX; ci = b->next_column[ci])
+            const size_t ci = column_index(b, columns_end);
+            if (b->flow.columns[ci].box.page != page)
             {
-                const litryn_publishing_flow_column *column = &b->flow.columns[ci];
-                REQUIRE(column->line_count <= v->line_count - held);
-                held += column->line_count;
-                if (b->take && column->line_count)
-                {
-                    const size_t range[2] = {column->first_line, column->line_count};
-                    TRY(litryn_vector_append(&b->ranges, range, 1));
-                }
+                break;
+            }
+            const litryn_publishing_flow_column *column = &b->flow.columns[ci];
+            REQUIRE(column->line_count <= v->line_count - held);
+            held += column->line_count;
+            if (b->take && column->line_count)
+            {
+                const size_t range[2] = {column->first_line, column->line_count};
+                TRY(litryn_vector_append(&b->ranges, range, 1));
             }
         }
         REQUIRE(held <= v->line_count - output_line);
@@ -3740,41 +3717,37 @@ static litryn_result build_thread(builder *b)
         if (taken && !b->verify_take)
         {
             output_line += held;
-            next_frame = frames_end;
+            next_column = columns_end;
         }
-        for (; next_frame < frames_end; ++next_frame)
+        for (; next_column < columns_end; ++next_column)
         {
-            const size_t frame = b->frame_order[next_frame];
-            for (size_t ci = b->frame_column[frame]; ci != SIZE_MAX; ci = b->next_column[ci])
+            const size_t ci = column_index(b, next_column);
+            const litryn_publishing_flow_column *column = &b->flow.columns[ci];
+            b->geometry_reader = column->area_of ? &b->blocks->lines : &b->geometry_read;
+            const size_t column_first = output_line;
+            for (size_t i = 0; i < column->line_count; ++i)
             {
-                const litryn_publishing_flow_column *column = &b->flow.columns[ci];
-                b->geometry_reader = column->area_of ? &b->blocks->lines : &b->geometry_read;
-                const size_t column_first = output_line;
-                for (size_t i = 0; i < column->line_count; ++i)
+                const litryn_publishing_flow_line *line = &b->flow.lines[column->first_line + i];
+                const litryn_pagination_line placed = {.input_line = line->input_line,
+                                                       .page = page,
+                                                       .block_start = line->block_start,
+                                                       .baseline = line->baseline,
+                                                       .block_end = line->block_end};
+                REQUIRE(output_line < v->line_count);
+                litryn_glyph_geometry_line *out =
+                    (litryn_glyph_geometry_line *)v->lines + output_line;
+                TRY(place_line(b, page, &placed, line->left, out));
+                if (column->chord_count)
                 {
-                    const litryn_publishing_flow_line *line =
-                        &b->flow.lines[column->first_line + i];
-                    const litryn_pagination_line placed = {.input_line = line->input_line,
-                                                           .page = page,
-                                                           .block_start = line->block_start,
-                                                           .baseline = line->baseline,
-                                                           .block_end = line->block_end};
-                    REQUIRE(output_line < v->line_count);
-                    litryn_glyph_geometry_line *out =
-                        (litryn_glyph_geometry_line *)v->lines + output_line;
-                    TRY(place_line(b, page, &placed, line->left, out));
-                    if (column->chord_count)
-                    {
-                        REQUIRE(b->line_path);
-                        out->turned = true;
-                        b->line_path[output_line] = ci;
-                    }
-                    ++output_line;
+                    REQUIRE(b->line_path);
+                    out->turned = true;
+                    b->line_path[output_line] = ci;
                 }
-                if (b->line_cell)
-                {
-                    TRY(cell_blocks(b, column, column_first, output_line));
-                }
+                ++output_line;
+            }
+            if (b->line_cell)
+            {
+                TRY(cell_blocks(b, column, column_first, output_line));
             }
         }
         REQUIRE(output_line - p.first_line == p.line_count);
@@ -3950,8 +3923,6 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
     b.result->view.line_count = b.threaded ? b.flow.placed_lines : b.pages.line_count;
     b.result->cluster_capacity = b.composed.cluster_count;
     b.result->glyph_capacity = b.composed.glyph_count;
-    const size_t order_capacity =
-        b.model.frame_count < b.flow.column_count ? b.model.frame_count : b.flow.column_count;
     litryn_result status;
 #define ALLOCATE(field, count, type, unset) \
     do \
@@ -4034,25 +4005,6 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
     }
 #undef ALLOC
 #undef ALLOCATE
-    if (b.threaded)
-    {
-        status = allocate(a, order_capacity, sizeof(*b.frame_order), _Alignof(size_t),
-                          (void **)&b.frame_order);
-        if (status == LITRYN_OK)
-        {
-            status = allocate(a, b.model.frame_count, sizeof(*b.frame_column), _Alignof(size_t),
-                              (void **)&b.frame_column);
-        }
-        if (status == LITRYN_OK)
-        {
-            status = allocate(a, b.flow.column_count, sizeof(*b.next_column), _Alignof(size_t),
-                              (void **)&b.next_column);
-        }
-        if (status != LITRYN_OK)
-        {
-            goto done;
-        }
-    }
     status = build(&b);
     if (status == LITRYN_OK && b.too_wide)
     {
@@ -4073,11 +4025,11 @@ done:
                       _Alignof(cell_block));
     litryn_deallocate(a, b.line_path, b.result ? b.result->view.line_count * sizeof(size_t) : 0,
                       _Alignof(size_t));
-    litryn_deallocate(a, b.frame_order, order_capacity * sizeof(*b.frame_order), _Alignof(size_t));
-    litryn_deallocate(a, b.frame_column, b.model.frame_count * sizeof(*b.frame_column),
-                      _Alignof(size_t));
-    litryn_deallocate(a, b.next_column, b.flow.column_count * sizeof(*b.next_column),
-                      _Alignof(size_t));
+    if (b.order)
+    {
+        litryn_deallocate(a, b.order, b.flow.column_count * sizeof(*b.order),
+                          _Alignof(litryn_glyph_column_position));
+    }
     litryn_deallocate(a, b.facts, b.fact_capacity * sizeof(*b.facts), _Alignof(cluster_fact));
     litryn_vector_destroy(&b.spanning);
     litryn_vector_destroy(&b.ranges);

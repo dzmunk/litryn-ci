@@ -27,12 +27,14 @@ static litryn_result columns(frame_composition *f, const litryn_publishing_view 
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_publishing_frame *head = model->frames + at;
+        const litryn_publishing_frame_view head_position =
+            litryn_publishing_frame_at(model->order, at);
+        const litryn_publishing_frame *head = head_position.definition;
         litryn_publishing_geometry_range range = {.count = 1, .period = 1};
         if (head->generated)
         {
             range = litryn_publishing_geometry_at(
-                input->publishing, LITRYN_PUBLISHING_BODY_GEOMETRY, head->page, &boundary);
+                input->publishing, LITRYN_PUBLISHING_BODY_GEOMETRY, head_position.page, &boundary);
         }
         if (!range.period || range.period > range.count || range.count > model->frame_count - at ||
             !head->columns || range.count > (f->flow.region_count - logical) / head->columns)
@@ -58,7 +60,8 @@ static litryn_result columns(frame_composition *f, const litryn_publishing_view 
         }
         for (size_t frame = at; fill && frame < at + range.period; ++frame)
         {
-            for (size_t i = 0; i < model->frames[frame].columns; ++i)
+            for (size_t i = 0;
+                 i < litryn_publishing_frame_at(model->order, frame).definition->columns; ++i)
             {
                 if (region >= f->region_samples || !f->flow.regions)
                 {
@@ -81,12 +84,15 @@ static litryn_result columns(frame_composition *f, const litryn_publishing_view 
                 if (f->flow.balance)
                 {
                     ((unsigned char *)f->flow.balance)[region] =
-                        (unsigned char)(model->frames[frame].column_balance ? (i == 0 ? 3U : 1U)
-                                                                            : 0U);
+                        (unsigned char)(litryn_publishing_frame_at(model->order, frame)
+                                                .definition->column_balance
+                                            ? (i == 0 ? 3U : 1U)
+                                            : 0U);
                 }
                 if (f->first_kinds)
                 {
-                    const litryn_publishing_frame *framed = &model->frames[frame];
+                    const litryn_publishing_frame *framed =
+                        litryn_publishing_frame_at(model->order, frame).definition;
                     f->first_kinds[region] = framed->first_baseline;
                     f->first_lengths[region] = 0;
                     if (framed->first_baseline == LITRYN_PUBLISHING_BASELINE_LENGTH &&
@@ -100,9 +106,10 @@ static litryn_result columns(frame_composition *f, const litryn_publishing_view 
                     .measure = box.right - box.left, .extent = box.bottom - box.top};
             }
         }
-        const litryn_publishing_frame *last = head + range.count - 1;
-        previous_page = last->page;
-        at = last->next;
+        const litryn_publishing_frame_view last =
+            litryn_publishing_frame_at(model->order, at + range.count - 1);
+        previous_page = last.page;
+        at = last.next;
     }
     if (logical != f->flow.region_count ||
         (fill && (region != f->region_samples || runs != *range_count)))

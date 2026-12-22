@@ -1552,10 +1552,10 @@ static bool generated_page(litryn_editor_session *s, bool own, char *out)
     *out = 0;
     for (size_t i = 0; i < v.page_count && !*out; ++i)
     {
-        const size_t flow = v.pages[i].sequence;
+        const size_t flow = litryn_publishing_page_definition_at(v.order, i)->sequence;
         if (flow < v.sequence_count && (v.sequences[flow].whole.source_entry == 0) == own)
         {
-            snprintf(out, KEY, "%s", v.pages[i].id);
+            snprintf(out, KEY, "%s", litryn_publishing_page_at(v.order, i).id);
         }
     }
     litryn_publishing_report_destroy(&graph);

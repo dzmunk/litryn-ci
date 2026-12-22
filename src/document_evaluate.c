@@ -2532,7 +2532,7 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
             page_number = (litryn_u32)(page + 1);
             if (page < publishing.page_count)
             {
-                page_label = publishing.pages[page].label;
+                page_label = litryn_publishing_page_at(publishing.order, page).label;
             }
         }
         initial.identity.story_source = r->document.source;

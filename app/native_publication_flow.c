@@ -252,7 +252,8 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                     grow = true;
                 }
                 else if (r == LITRYN_OK && written && settling <= written && view.page_count &&
-                         view.pages[0].side != LITRYN_PUBLISHING_SIDE_NONE &&
+                         litryn_publishing_page_definition_at(view.order, 0)->side !=
+                             LITRYN_PUBLISHING_SIDE_NONE &&
                          memcmp(placed_after, report->after, written * sizeof(unsigned)))
                 {
                     /* With a binding the pages after a written page take their sides from where
@@ -305,7 +306,8 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
     litryn_result r = LITRYN_OK;
     for (size_t f = 0; r == LITRYN_OK && f < base->source_frame_count; ++f)
     {
-        const litryn_publishing_frame *frame = &base->frames[f];
+        const litryn_publishing_frame *frame =
+            litryn_publishing_frame_at(base->order, f).definition;
         if (!frame->grow || frame->grown >= report->grown_count)
         {
             continue;

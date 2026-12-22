@@ -706,10 +706,11 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     if (s->instance && s->instance <= graph->instance_count && graph->page_count)
     {
         const size_t page = graph->instances[s->instance - 1].page;
-        TRY(key_text(key, page < graph->page_count ? graph->pages[page].label : ""));
-        /* `align: outside` and `inside` read its side. */
-        TRY(key_word(key, page < graph->page_count ? graph->pages[page].side : 0));
-        TRY(key_text(key, graph->pages[graph->page_count - 1].label));
+        const litryn_publishing_page_view sheet = litryn_publishing_page_at(graph->order, page);
+        TRY(key_text(key, sheet.definition ? sheet.label : ""));
+        /* Inside and outside alignment read this page's side. */
+        TRY(key_word(key, sheet.definition ? sheet.definition->side : 0));
+        TRY(key_text(key, litryn_publishing_page_at(graph->order, graph->page_count - 1).label));
         const litryn_semantic_placement *at = placed ? placed->items : NULL;
         for (size_t k = 0; reads_index && placed && k < placed->count; ++k)
         {
@@ -734,13 +735,27 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
     }
     /* A reference may name a page, frame, story or paginate (LANGUAGE §8): whether an id is
      * one decides what it shows, so a story that refers to anything reads every such id. */
-    for (size_t i = 0; reads_index && i < graph->page_count; ++i)
+    if (reads_index)
     {
-        TRY(key_text(key, graph->pages[i].occurrence ? "" : graph->pages[i].id));
+        TRY(key_word(key, graph->page_count));
+    }
+    size_t boundary = 0;
+    for (size_t i = 0; reads_index && i < graph->page_count;)
+    {
+        const litryn_publishing_geometry_range range = litryn_publishing_geometry_at(
+            graph->order, LITRYN_PUBLISHING_PAPER_GEOMETRY, i, &boundary);
+        if (!range.count || range.count > graph->page_count - i)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_publishing_page_view first = litryn_publishing_page_at(graph->order, i);
+        TRY(key_word(key, range.count));
+        TRY(key_text(key, first.occurrence ? "" : first.id));
+        i += range.count;
     }
     for (size_t i = 0; reads_index && i < graph->source_frame_count; ++i)
     {
-        TRY(key_text(key, graph->frames[i].id));
+        TRY(key_text(key, litryn_publishing_frame_at(graph->order, i).id));
     }
     for (size_t i = 0; reads_index && i < graph->source_story_count; ++i)
     {

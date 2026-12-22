@@ -339,7 +339,8 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
         litryn_publishing_report_destroy(&graph);
         return r == LITRYN_OK ? json_put(out, cap, ",\"counted\":null") : r;
     }
-    unsigned command = 0, level = 0;
+    unsigned command = 0;
+    unsigned level = 0;
     const char *selected = litryn_editor_session_counted_kind(entry, &command, &level);
     r = json_put(out, cap, ",\"counted\":{\"element\":\"%s\",\"level\":%u,\"kind\":",
                  litryn_publishing_counted_command(command), level);
@@ -932,7 +933,8 @@ litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litry
     r = r == LITRYN_OK && report.outcome != LITRYN_PUBLISHING_READY ? LITRYN_ERROR_INVALID_ARGUMENT
         : r == LITRYN_OK ? litryn_publishing_get(report.result, &view)
                          : r;
-    litryn_vector v = {0}, options = {0};
+    litryn_vector v = {0};
+    litryn_vector options = {0};
     r = r == LITRYN_OK ? litryn_vector_init(&v, s->allocator, 1, 1) : r;
     r = r == LITRYN_OK ? litryn_vector_init(&options, s->allocator, sizeof(litryn_option_written),
                                             _Alignof(litryn_option_written))
@@ -959,7 +961,9 @@ litryn_result litryn_editor_session_text_objects(litryn_editor_session *s, litry
                     ? litryn_source_copy(litryn_live_source(s->live), revision, o.at, read, head)
                     : r;
             const size_t named = head[0] == '\\' ? strcspn(head + 1, "({ \t\r\n") : 0;
-            const size_t page = o.frame < view.frame_count ? view.frames[o.frame].page : SIZE_MAX;
+            const size_t page = o.frame < view.frame_count
+                                    ? litryn_publishing_frame_at(view.order, o.frame).page
+                                    : SIZE_MAX;
             r = r == LITRYN_OK ? json_put(&v, cap, "%s{\"story\":", comma) : r;
             r = r == LITRYN_OK
                     ? json_text(&v, cap, view.stories[story].id, strlen(view.stories[story].id))

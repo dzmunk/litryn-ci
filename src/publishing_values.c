@@ -2587,7 +2587,7 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
         const litryn_publishing_hint hint =
             along ? LITRYN_PUBLISHING_HINT_FRAME_ALONG : LITRYN_PUBLISHING_HINT_FRAME_SHAPE;
         litryn_publishing_frame f = {
-            .shape_id = "", .id = "", .page_id = "", .story_id = "", .next_id = ""};
+            .shape_id = "", .own_id = "", .own_page_id = "", .story_id = "", .next_id = ""};
         TRY(litryn_publish_field_binding(c, h, names[k], &f.shape_origin, &f.shape_binding));
         litryn_authored_node_info info;
         TRY(node(c, v[k], &info));
@@ -3720,7 +3720,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
         c->margin_texts[2][k] = v[11 + k];
     }
     litryn_publishing_paper paper = {0};
-    litryn_publishing_page p = {.id = "", .sequence = SIZE_MAX, .decorated = SIZE_MAX};
+    litryn_publishing_page p = {.own_id = "", .sequence = SIZE_MAX, .decorated = SIZE_MAX};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     const litryn_publishing_sequence defaults = c->producer_defaults;
     if (flow)
@@ -3750,7 +3750,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
         }
         TRY(litryn_publish_margin_written(c, v[11 + k], &p.margin_written[k]));
     }
-    TRY(optional_id(c, v[0], "page", &c->unnamed_pages, &p.id));
+    TRY(optional_id(c, v[0], "page", &c->unnamed_pages, &p.own_id));
     if (litryn_authored_handle_is_valid(v[9]))
     {
         TRY(litryn_publish_numbering_value(c, v[9], &p.numbering));
@@ -3838,7 +3838,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     p.call = !flow                   ? litryn_authored_handle_null()
              : c->spread_page.active ? c->spread_page.call
                                      : h;
-    const litryn_result read = litryn_publish_tree_owner(c, owner, p.id, 0, body);
+    const litryn_result read = litryn_publish_tree_owner(c, owner, p.own_id, 0, body);
     c->box.valid = false;
     TRY(read);
     if (!flow)

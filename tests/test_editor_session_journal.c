@@ -1778,8 +1778,9 @@ static bool frame_column_balance(void)
               graph.outcome == LITRYN_PUBLISHING_READY);
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK &&
-              v.frames[0].column_balance == cases[k].balance &&
-              v.frames[0].columns == cases[k].columns);
+              litryn_publishing_frame_at(v.order, 0).definition->column_balance ==
+                  cases[k].balance &&
+              litryn_publishing_frame_at(v.order, 0).definition->columns == cases[k].columns);
         litryn_publishing_report_destroy(&graph);
         CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.replayed);
         c.frame_balance = !c.frame_balance;
@@ -2596,8 +2597,9 @@ static bool free_graphic_journal(unsigned operation)
         CHECK(litryn_editor_session_publishing(session, 1, &graph) == LITRYN_OK &&
               graph.outcome == LITRYN_PUBLISHING_READY &&
               litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.page_count == 1 &&
-              view.pages[0].sequence != SIZE_MAX && strlen(view.pages[0].id) < sizeof(page));
-        strcpy(page, view.pages[0].id);
+              litryn_publishing_page_definition_at(view.order, 0)->sequence != SIZE_MAX &&
+              strlen(litryn_publishing_page_at(view.order, 0).id) < sizeof(page));
+        strcpy(page, litryn_publishing_page_at(view.order, 0).id);
         litryn_publishing_report_destroy(&graph);
         litryn_publishing_graphic g = {.id = "", .page_id = page, .kind = kinds[operation]};
         g.lengths[0] = (litryn_quantity_length){
@@ -4136,8 +4138,9 @@ static bool long_ids_held_whole(void)
               graph.outcome == LITRYN_PUBLISHING_READY);
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK);
-        CHECK(v.page_count == 1 && !strcmp(v.pages[0].id, page) && v.source_story_count == 1 &&
-              !strcmp(v.stories[0].id, story) && !strcmp(v.frames[0].id, frame));
+        CHECK(v.page_count == 1 && !strcmp(litryn_publishing_page_at(v.order, 0).id, page) &&
+              v.source_story_count == 1 && !strcmp(v.stories[0].id, story) &&
+              !strcmp(litryn_publishing_frame_at(v.order, 0).id, frame));
         bool found[4] = {false, false, false, false};
         for (size_t i = 0; i < v.style_count; ++i)
         {
@@ -4241,7 +4244,8 @@ static bool long_numbering_formats_held_whole(void)
         CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == 1 &&
               v.sequence_count == 1);
         snprintf(expected, n + 64, "%si", prefix);
-        CHECK(!strcmp(v.pages[0].label, expected) && v.pages[0].label_prefix == n &&
+        CHECK(!strcmp(litryn_publishing_page_at(v.order, 0).label, expected) &&
+              litryn_publishing_page_definition_at(v.order, 0)->label_prefix == n &&
               v.sequences[0].numbering.prefix_length == n &&
               !memcmp(v.sequences[0].numbering.prefix, prefix, n));
         litryn_publishing_report_destroy(&graph);

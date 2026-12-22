@@ -2554,7 +2554,9 @@ static bool decorations_by_page(void)
         {
             used += (size_t)snprintf(pages + used, sizeof(pages) - used, "%s", page ? " " : "");
             const size_t named = used;
-            for (size_t i = 0; i < view.pages[page].layer_count && used < sizeof(pages); ++i)
+            for (size_t i = 0; i < litryn_publishing_page_at(view.order, page).layer_count &&
+                               used < sizeof(pages);
+                 ++i)
             {
                 const litryn_publishing_layer local = litryn_publishing_layer_at(&view, page, i);
                 const litryn_publishing_layer *l = &local;

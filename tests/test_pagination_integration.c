@@ -1024,7 +1024,8 @@ static bool balanced_columns(void)
     destroy(&f);
     litryn_publishing_view graph;
     CHECK(litryn_publishing_get(model.result, &graph) == LITRYN_OK && graph.frame_count == 2 &&
-          graph.frames[0].column_balance && !graph.frames[1].column_balance);
+          litryn_publishing_frame_at(graph.order, 0).definition->column_balance &&
+          !litryn_publishing_frame_at(graph.order, 1).definition->column_balance);
     setup s = {0};
     backend b = {0};
     CHECK(prepare(&s, "a\n\nb\n\nc\n\nd", 0, &b, LITRYN_TYPESETTING_LTR));

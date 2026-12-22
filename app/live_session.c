@@ -3553,11 +3553,14 @@ static void composed_marks(litryn_live_session *s, const litryn_publishing *grap
         size_t page = SIZE_MAX;
         if (p->marked && p->mark_frame != SIZE_MAX)
         {
-            page = p->mark_frame < view.frame_count ? view.frames[p->mark_frame].page : SIZE_MAX;
+            page = p->mark_frame < view.frame_count
+                       ? litryn_publishing_frame_at(view.order, p->mark_frame).page
+                       : SIZE_MAX;
         }
         for (size_t k = 0; p->marked && p->mark_frame == SIZE_MAX && k < view.page_count; ++k)
         {
-            if (view.pages[k].owner == p->mark_owner && view.pages[k].sequence == SIZE_MAX)
+            if (litryn_publishing_page_definition_at(view.order, k)->owner == p->mark_owner &&
+                litryn_publishing_page_definition_at(view.order, k)->sequence == SIZE_MAX)
             {
                 page = k;
                 break;

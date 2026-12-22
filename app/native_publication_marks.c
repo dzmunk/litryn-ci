@@ -6,12 +6,11 @@
 unsigned litryn_native_frame_occurrence(const litryn_publishing_view *graph, size_t frame,
                                         size_t sequence)
 {
-    if (frame >= graph->frame_count || !graph->frames[frame].generated ||
-        graph->frames[frame].sequence != sequence)
-    {
-        return 0;
-    }
-    return graph->frames[frame].occurrence;
+    const litryn_publishing_frame_view position = litryn_publishing_frame_at(graph->order, frame);
+    return position.definition && position.definition->generated &&
+                   position.definition->sequence == sequence
+               ? position.occurrence
+               : 0;
 }
 
 /* Where a line's text stands in its text's order: a collected endnote's body where its \\endnotes
@@ -111,7 +110,9 @@ static litryn_result flow_anchors(const litryn_publishing_view *view, size_t seq
                      : 0;
         if (occurrence)
         {
-            while (end > first && start < view->pages[view->insertions[end - 1]].anchor)
+            while (end > first && start < litryn_publishing_page_definition_at(
+                                              view->order, view->insertions[end - 1])
+                                              ->anchor)
             {
                 after[--end] = occurrence;
             }

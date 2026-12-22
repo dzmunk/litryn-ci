@@ -6,12 +6,6 @@
 #include <limits.h>
 #include <string.h>
 
-typedef struct page_text
-{
-    const char *id, *label;
-    unsigned number;
-} page_text;
-
 typedef struct page_record
 {
     size_t holds, count;
@@ -89,13 +83,13 @@ typedef struct numbering
 
 static litryn_result inputs(numbering *n, litryn_publishing *m)
 {
-    const litryn_publishing_page *pages = m->pages.data;
     const litryn_publishing_sequence *flows = m->sequences.data;
     size_t boundary = 0;
     const char *stem = "";
-    for (size_t k = 0; k < m->pages.length;)
+    for (size_t k = 0; k < m->page_count;)
     {
-        const litryn_publishing_page *p = pages + k;
+        const litryn_publishing_page_view position = litryn_publishing_page_at(m, k);
+        const litryn_publishing_page *p = position.definition;
         const size_t flow = p->sequence != SIZE_MAX ? p->sequence
                             : p->inserted           ? p->inserted - 1
                                                     : SIZE_MAX;
@@ -110,7 +104,7 @@ static litryn_result inputs(numbering *n, litryn_publishing *m)
                                                           : &m->document_numbering;
         page_input in = {
             .field = {[COUNT] = 1,
-                      [OCCURRENCE] = p->occurrence,
+                      [OCCURRENCE] = position.occurrence,
                       [START] = p->numbering.start,
                       [STYLE] = chosen->style ? chosen->style : LITRYN_PUBLISHING_NUMBERING_ARABIC},
             .stem = "",
@@ -118,12 +112,12 @@ static litryn_result inputs(numbering *n, litryn_publishing *m)
             .prefix_length = chosen->prefix_length};
         if (p->sequence != SIZE_MAX)
         {
-            if (!parent || !p->occurrence)
+            if (!parent || !position.occurrence)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            in.field[START] = p->occurrence == 1 ? parent->numbering.start : 0;
-            if (p->occurrence == 1)
+            in.field[START] = position.occurrence == 1 ? parent->numbering.start : 0;
+            if (position.occurrence == 1)
             {
                 const char *parts[] = {"@", parent->id, "/"};
                 TRY(litryn_publish_held_join(m, parts, 3, &stem));
@@ -335,18 +329,22 @@ static litryn_result bind_pages(litryn_publishing *m, const numbering *n)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t j = 0; j < record->count; ++j)
+        for (size_t j = 0; j < record->count;)
         {
-            const page_text *row = record->rows + j;
-            litryn_publishing_page *p = pages + at++;
-            if (p->sequence != SIZE_MAX)
+            if (at >= m->pages.length || pages[at].run.count > record->count - j)
             {
-                p->id = row->id;
+                return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            p->label = row->label;
-            p->number = row->number;
-            p->label_style = (unsigned char)slots[i].field[STYLE];
-            p->label_prefix = slots[i].prefix_length;
+            litryn_publishing_page_run *range = &pages[at].run;
+            range->text = record->rows + j;
+            for (size_t side = 0; side < range->period; ++side)
+            {
+                litryn_publishing_page *p = pages + at + side;
+                p->label_style = (unsigned char)slots[i].field[STYLE];
+                p->label_prefix = slots[i].prefix_length;
+            }
+            at += range->period;
+            j += range->count;
         }
         litryn_driver_cursor_next(&cursor);
     }
@@ -356,7 +354,7 @@ static litryn_result bind_pages(litryn_publishing *m, const numbering *n)
 litryn_result litryn_publish_page_text(collector *c)
 {
     litryn_publishing *m = c->model;
-    if (!m->pages.length)
+    if (!m->page_count)
     {
         return LITRYN_OK;
     }

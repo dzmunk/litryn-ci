@@ -41,8 +41,9 @@ static litryn_result margin_place(const litryn_publishing *publishing,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t frame = litryn_text_display_line_frame(display, line);
-    const litryn_publishing_frame *f = &model.frames[frame];
-    if (f->page >= model.page_count || !f->columns)
+    const litryn_publishing_frame_view f_position = litryn_publishing_frame_at(model.order, frame);
+    const litryn_publishing_frame *f = f_position.definition;
+    if (f_position.page >= model.page_count || !f->columns)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -60,7 +61,8 @@ static litryn_result margin_place(const litryn_publishing *publishing,
         }
     }
     if (anchor != SIZE_MAX && litryn_text_display_line_frame(display, anchor) < model.frame_count &&
-        model.frames[litryn_text_display_line_frame(display, anchor)].page == f->page)
+        litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
+                .page == f_position.page)
     {
         top = litryn_text_display_line_placed(display, anchor)->block_start;
     }
@@ -69,7 +71,8 @@ static litryn_result margin_place(const litryn_publishing *publishing,
     TRY(litryn_publishing_column_materialize(publishing, frame, 0, &first));
     TRY(litryn_publishing_column_materialize(publishing, frame, f->columns - 1, &last));
     litryn_page_box paper;
-    TRY(litryn_publishing_page_materialize(&model.pages[f->page], &paper));
+    TRY(litryn_publishing_page_materialize(
+        litryn_publishing_page_definition_at(model.order, f_position.page), &paper));
     litryn_layout_unit gutter = 0;
     litryn_layout_unit width = 0;
     litryn_layout_unit height = 0;
@@ -80,18 +83,20 @@ static litryn_result margin_place(const litryn_publishing *publishing,
                                   &gutter));
     TRY(litryn_layout_from_length(figure->width, &width));
     TRY(litryn_layout_from_length(figure->height, &height));
-    const unsigned char side = model.pages[f->page].side;
+    const unsigned char side =
+        litryn_publishing_page_definition_at(model.order, f_position.page)->side;
     const bool right = side == LITRYN_PUBLISHING_SIDE_LEFT ? !outside : outside;
     const litryn_layout_unit x = right ? last.right + gutter : first.left - gutter - width;
     margin_reach *reaches = lowest->data;
     size_t at = 0;
-    while (at < lowest->length && (reaches[at].page != f->page || reaches[at].right != right))
+    while (at < lowest->length &&
+           (reaches[at].page != f_position.page || reaches[at].right != right))
     {
         ++at;
     }
     if (at == lowest->length)
     {
-        const margin_reach none = {.page = f->page, .right = right, .bottom = INT64_MIN};
+        const margin_reach none = {.page = f_position.page, .right = right, .bottom = INT64_MIN};
         TRY(litryn_vector_append(lowest, &none, 1));
         reaches = lowest->data;
     }
@@ -113,7 +118,7 @@ static litryn_result margin_place(const litryn_publishing *publishing,
         unfit->marked = true;
         unfit->mark_owner = SIZE_MAX;
         unfit->mark_page =
-            display->framed ? litryn_text_display_line_box(display, line).page : f->page;
+            display->framed ? litryn_text_display_line_box(display, line).page : f_position.page;
         unfit->mark_frame = frame;
         memcpy(unfit->mark, box, sizeof(box));
         return LITRYN_OK;
@@ -154,13 +159,15 @@ static litryn_result free_place(const litryn_publishing *publishing,
         }
     }
     if (litryn_text_display_line_frame(display, anchor) >= model.frame_count ||
-        model.frames[litryn_text_display_line_frame(display, anchor)].page !=
-            model.frames[litryn_text_display_line_frame(display, line)].page)
+        litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
+                .page !=
+            litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, line))
+                .page)
     {
         anchor = line;
     }
     const size_t frame = litryn_text_display_line_frame(display, anchor);
-    const litryn_publishing_frame *f = &model.frames[frame];
+    const litryn_publishing_frame *f = litryn_publishing_frame_at(model.order, frame).definition;
     const litryn_line_box box = litryn_text_display_line_box(display, anchor);
     litryn_layout_unit left = box.left;
     for (size_t k = 0; k < f->columns; ++k)
@@ -241,7 +248,8 @@ static litryn_result stand_place(const litryn_publishing *publishing,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const bool left = model.pages[column.page].side == LITRYN_PUBLISHING_SIDE_LEFT;
+        const bool left = litryn_publishing_page_definition_at(model.order, column.page)->side ==
+                          LITRYN_PUBLISHING_SIDE_LEFT;
         align = (align == LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE) != left ? 2 : 0;
     }
     litryn_layout_unit x = column.left;

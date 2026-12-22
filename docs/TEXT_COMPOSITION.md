@@ -886,7 +886,11 @@ expansion final + tracking deltas = tracking final = final physical pen
 `litryn_glyph_geometry_request.logical_start` sets right-to-left origins (`inline_origin`); an
 explicit fitting record sets optical ones. Positions are body-local; display capture adds the offset
 once. A frame flow emits placed lines in page, paint and column order, overset ones not at all.
-Invalid lower topology is INVALID_ARGUMENT.
+The glyph builder checks the thread's columns against their frames and current pages.
+If they already follow paint order it reads them directly. Otherwise it sorts an index
+of just those columns by page, paint position, frame and original column index. A frame's
+note areas and body columns keep their relative order. Invalid lower topology is
+INVALID_ARGUMENT.
 
 ## Maths
 

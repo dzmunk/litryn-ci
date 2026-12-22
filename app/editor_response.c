@@ -297,8 +297,9 @@ static bool write_margins(const litryn_publishing_view *view, litryn_editor_writ
             }
             for (size_t i = 0; ok && i < view->page_count; ++i)
             {
-                ok = write_margin(&view->pages[i].margin_written[f], 2, i, f, to, user, record,
-                                  &count);
+                ok = write_margin(
+                    &litryn_publishing_page_definition_at(view->order, i)->margin_written[f], 2, i,
+                    f, to, user, record, &count);
             }
         }
         if (!ok)
@@ -346,13 +347,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
     }
     for (size_t i = 0; i < view->page_count; ++i)
     {
-        const litryn_publishing_page *page = &view->pages[i];
+        const litryn_publishing_page_view page_place = litryn_publishing_page_at(view->order, i);
+        const litryn_publishing_page *page = page_place.definition;
         /* Its producer's numbering as written (LANGUAGE §7). */
         const litryn_publishing_numbering *numbering =
             page->sequence == SIZE_MAX ? &page->numbering
                                        : &view->sequences[page->sequence].numbering;
         /* Its id, its label and a format's prefix, each whole however long. */
-        if (!write_name(write, user, page->id) || !write_name(write, user, page->label) ||
+        if (!write_name(write, user, page_place.id) || !write_name(write, user, page_place.label) ||
             !write_bytes(write, user, numbering->prefix, numbering->prefix_length))
         {
             return false;
@@ -378,7 +380,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
                    (litryn_u64)litryn_publishing_margin_shown(view, i, 1) << 28);
         quantity(record + 72, page->paper->bleed[0]);
         encode(record + 96, 8, page->sequence == SIZE_MAX ? UINT64_MAX : page->sequence);
-        encode(record + 104, 8, page->occurrence);
+        encode(record + 104, 8, page_place.occurrence);
         /* Its numbering's style (plus 8 for a format) and start (zero for none). */
         encode(record + 112, 8, numbering->style + (numbering->format ? 8u : 0u));
         encode(record + 120, 8, numbering->start);
@@ -428,23 +430,25 @@ static bool write_publishing(const litryn_publishing_report *graph,
     }
     for (size_t i = 0; i < view->source_frame_count + generated; ++i)
     {
-        const litryn_publishing_frame *frame = &view->frames[i];
-        if (!write_name(write, user, frame->id))
+        const litryn_publishing_frame_view frame_position =
+            litryn_publishing_frame_at(view->order, i);
+        const litryn_publishing_frame *frame = frame_position.definition;
+        if (!write_name(write, user, frame_position.id))
         {
             return false;
         }
-        encode(record, 8, frame->page);
+        encode(record, 8, frame_position.page);
         encode(record + 8, 8, frame->story);
-        encode(record + 16, 8, frame->next == SIZE_MAX ? UINT64_MAX : frame->next);
+        encode(record + 16, 8, frame_position.next == SIZE_MAX ? UINT64_MAX : frame_position.next);
         encode(record + 24, 8, frame->columns);
-        encode(record + 32, 8, frame->paint);
+        encode(record + 32, 8, frame_position.paint);
         for (size_t j = 0; j < LITRYN_PUBLISHING_FRAME_LENGTHS; ++j)
         {
             quantity(record + 40 + j * 24, frame->lengths[j]);
         }
         encode(record + 184, 8, frame->generated);
         encode(record + 192, 8, frame->sequence == SIZE_MAX ? UINT64_MAX : frame->sequence);
-        encode(record + 200, 8, frame->occurrence);
+        encode(record + 200, 8, frame_position.occurrence);
         encode(record + 208, 8, frame->node == SIZE_MAX ? UINT64_MAX : frame->node);
         /* Bit 0 its column balance; bits 8 to 15 its shape (0 none, 1 an ellipse call, 2 a
          * rectangle call, 3 a declared outline, 4 another call; text on a path: 5 along a
@@ -584,7 +588,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
         {
             quantity(record + 16 + 24 * field, instance->resolved.lengths[field]);
         }
-        encode(record + 112, 8, view->frames[instance->frame].paint);
+        encode(record + 112, 8, litryn_publishing_frame_at(view->order, instance->frame).paint);
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_INSTANCE))
         {
             return false;
@@ -1025,9 +1029,10 @@ static bool write_publishing(const litryn_publishing_report *graph,
         const litryn_publishing_graphic *box = NULL;
         bool frame = false;
         if (node->kind == LITRYN_PUBLISHING_NODE_FRAME && node->object < view->frame_count &&
-            view->frames[node->object].paint_box)
+            litryn_publishing_frame_at(view->order, node->object).definition->paint_box)
         {
-            box = view->frame_paints + view->frames[node->object].paint_box - 1;
+            box = view->frame_paints +
+                  litryn_publishing_frame_at(view->order, node->object).definition->paint_box - 1;
             frame = true;
         }
         else if (node->kind == LITRYN_PUBLISHING_NODE_GRAPHIC &&
@@ -1129,9 +1134,11 @@ static bool write_publishing(const litryn_publishing_report *graph,
     }
     for (size_t page = 0; page < view->page_count; ++page)
     {
-        for (size_t i = 0; i < view->pages[page].layer_count; ++i)
+        const litryn_publishing_page_view sheet = litryn_publishing_page_at(view->order, page);
+        for (size_t i = 0; i < sheet.layer_count; ++i)
         {
-            const litryn_publishing_layer local = litryn_publishing_layer_at(view, page, i);
+            const litryn_publishing_layer local = litryn_publishing_layer_bind(
+                view->sequences, &sheet, view->layer_rows[sheet.first_layer + i]);
             const litryn_publishing_layer *layer = &local;
             const size_t object = layer->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC
                                       ? object_row(view, true, layer->object)

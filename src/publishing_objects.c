@@ -526,7 +526,8 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
         /* The document's `for:` styles, then a library's, below them (LANGUAGE §9): what the
          * object takes when nothing nearer gives it, and what a record merging by name lies
          * over. */
-        size_t chosen = SIZE_MAX, chosen_library = SIZE_MAX;
+        size_t chosen = SIZE_MAX;
+        size_t chosen_library = SIZE_MAX;
         litryn_authored_handle given = litryn_authored_handle_null();
         if (merges || (!litryn_authored_handle_is_valid(found) && from_library == SIZE_MAX))
         {
@@ -818,7 +819,8 @@ litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle 
         const litryn_publishing_graphic from = rows[library[1] - 1];
         if (from.edges && (!box || g->kind != LITRYN_PUBLISHING_RECTANGLE))
         {
-            litryn_authored_origin at, binding;
+            litryn_authored_origin at;
+            litryn_authored_origin binding;
             TRY(litryn_publish_field_binding(c, h, "style", &at, &binding));
             if (!at.length)
             {
@@ -1073,7 +1075,8 @@ static litryn_result grow_option(collector *c, litryn_authored_handle h,
     {
         return LITRYN_OK;
     }
-    litryn_authored_origin value, binding;
+    litryn_authored_origin value;
+    litryn_authored_origin binding;
     TRY(litryn_publish_field_binding(c, h, "grow", &value, &binding));
     TRY(litryn_publish_whole(c, v[27], &value));
     if (litryn_authored_handle_is_valid(v[9]) || litryn_authored_handle_is_valid(v[16]) ||
@@ -1110,7 +1113,8 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
     const litryn_authored_origin spelled = c->report.origin;
     TRY(litryn_publish_fields(c, h, names, 31, 0, v));
     litryn_u64 styled = 0;
-    size_t library[3], objects[28];
+    size_t library[3];
+    size_t objects[28];
     litryn_publish_object_stack stack;
     TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, library, objects,
                                     &stack));
@@ -1125,7 +1129,8 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
          * footnote area are the story's (LANGUAGE §4). */
         if (litryn_authored_handle_is_valid(v[k]))
         {
-            litryn_authored_origin value, binding;
+            litryn_authored_origin value;
+            litryn_authored_origin binding;
             TRY(litryn_publish_field_binding(c, h, names[k], &value, &binding));
             return hinted(c, binding, LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION);
         }
@@ -1204,20 +1209,20 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
         TRY(litryn_publish_field_binding(c, h, "grow", &at, &at));
         return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_GROW);
     }
-    litryn_publishing_frame f = {.id = "",
-                                 .page_id = "",
+    litryn_publishing_frame f = {.own_id = "",
+                                 .own_page_id = "",
                                  .story_id = "",
                                  .next_id = "",
                                  .shape_id = "",
-                                 .page = SIZE_MAX,
+                                 .own_page = SIZE_MAX,
                                  .story = SIZE_MAX,
-                                 .next = SIZE_MAX,
+                                 .own_next = SIZE_MAX,
                                  .sequence = SIZE_MAX,
                                  .node = c->model->nodes.length,
-                                 .occurrence = c->tree_number,
+                                 .own_occurrence = c->tree_number,
                                  .columns = 1};
-    f.page_id = c->tree_page;
-    TRY(litryn_publish_frame_id(c, v[0], &f.id));
+    f.own_page_id = c->tree_page;
+    TRY(litryn_publish_frame_id(c, v[0], &f.own_id));
     for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
     {
         f.lengths[i] = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
@@ -1368,7 +1373,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
     bool merged = false;
     TRY(litryn_publish_frame_paint(c, h, v + 11, library, &stack, 12, f.node, &f.paint_box,
                                    &merged));
-    TRY(litryn_publish_column_rule(c, v[25], f.node, &f.rule_box));
+    TRY(litryn_publish_column_rule(c, v[25], f.node, &f.own_rule_box));
     if (litryn_authored_handle_is_valid(v[25]))
     {
         TRY(litryn_publish_whole(c, v[25], &f.rule_value));
@@ -1413,7 +1418,7 @@ litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h, size_
                                      .declaration = f.declaration};
         s.composition = litryn_authored_handle_null();
         s.route = litryn_authored_handle_null();
-        const char *parts[] = {"@", f.id};
+        const char *parts[] = {"@", f.own_id};
         TRY(litryn_publish_held_join(c->model, parts, 2, &s.id));
         f.story_id = s.id;
         TRY(litryn_publish_text_wrapper(c, &s));
@@ -1550,8 +1555,9 @@ litryn_result litryn_publish_overprint_field(collector *c, litryn_authored_handl
     {
         TRY(litryn_publish_name(c, h, &named));
     }
-    const bool fill = !strcmp(named, "fill"), stroke = !strcmp(named, "stroke"),
-               both = !strcmp(named, "both");
+    const bool fill = !strcmp(named, "fill");
+    const bool stroke = !strcmp(named, "stroke");
+    const bool both = !strcmp(named, "both");
     if (n.issue_count || (!none && !fill && !stroke && !both) || (line && fill))
     {
         return hinted(c, spelled, LITRYN_PUBLISHING_HINT_OVERPRINT);
@@ -1877,7 +1883,8 @@ unsigned litryn_publish_stroke_ends_part(const litryn_publishing *m,
     }
     bool closed = g->kind != LITRYN_PUBLISHING_LINE, first_open = !closed, last_open = !closed;
     bool path_outline = g->kind == LITRYN_PUBLISHING_PATH;
-    size_t first = g->segments, count = g->segment_count;
+    size_t first = g->segments;
+    size_t count = g->segment_count;
     if (g->shape != SIZE_MAX)
     {
         const litryn_publishing_shape *row =
@@ -1950,7 +1957,8 @@ static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *
     const litryn_result read = litryn_publish_name(c, h, &spelled);
     c->own_ids = own;
     TRY(read);
-    const size_t at = find(&c->model->values, spelled), built_in = litryn_color_release_at(spelled);
+    const size_t at = find(&c->model->values, spelled);
+    const size_t built_in = litryn_color_release_at(spelled);
     *out = at != SIZE_MAX ? at + LITRYN_COLOR_NAMES + 1 : built_in != SIZE_MAX ? built_in + 1 : 0;
     return LITRYN_OK;
 }
@@ -2197,8 +2205,8 @@ litryn_result litryn_publish_shape_paint(collector *c, litryn_authored_handle fi
                                          litryn_publishing_parts *parts)
 {
     litryn_publishing_line_part *l = &parts->line;
-    litryn_gradient *fill_gradient = &parts->gradients.fill,
-                    *stroke_gradient = &parts->gradients.stroke;
+    litryn_gradient *fill_gradient = &parts->gradients.fill;
+    litryn_gradient *stroke_gradient = &parts->gradients.stroke;
     if (litryn_authored_handle_is_valid(fill))
     {
         bool painted;
@@ -2692,7 +2700,9 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         ++style_slot;
     }
     litryn_u64 styled = 0;
-    size_t library[3], objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
+    size_t library[3];
+    size_t objects[sizeof(boxed) / sizeof(boxed[0]) + 3];
+    size_t from[SLOTS];
     litryn_publish_object_stack stack;
     size_t stroke_at = SIZE_MAX;
     size_t corner_at = SIZE_MAX;
@@ -3423,7 +3433,7 @@ litryn_result litryn_publish_use_declaration(collector *c, litryn_authored_handl
         litryn_vector_destroy(&decoded);
         TRY(status);
     }
-    unsigned char pin[32];
+    unsigned char pin[32] = {0};
     if (litryn_authored_handle_is_valid(v[2]))
     {
         use.pinned = true;
