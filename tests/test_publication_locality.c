@@ -1288,96 +1288,6 @@ static bool edits_inside_keep_groups(void)
     return true;
 }
 
-/* Consecutive empty paragraphs share a logical offset. Their authored
- * owners and the driver's boundary counts still distinguish every cut. */
-static bool marker_edits(size_t count)
-{
-    static const char more[] = "\n\n\\blankline";
-    const size_t width = sizeof(more) - 1;
-    size_t n = (size_t)snprintf(source, CAP, "\\paginate(text){\\blankline");
-    for (size_t i = 1; i < count; ++i)
-    {
-        CHECK(n + width + 2 < CAP);
-        memcpy(source + n, more, width);
-        n += width;
-    }
-    memcpy(source + n, "}\n", 2);
-    litryn_stage_work work = {0};
-    const litryn_live_native_policy saved = session_native;
-    session_native.retention_allocator = litryn_allocator_system();
-    session_native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
-    session_native.work = &work;
-    session t;
-    CHECK(session_open(&t, source, n + 2, true, 0));
-    session_native = saved;
-    /* Advance with the body end, retreat, then edit in the middle. */
-    const size_t middle = n - count / 2 * width;
-    const size_t positions[] = {n, n + width, n + width, n, middle, middle};
-    for (size_t i = 0; i < sizeof(positions) / sizeof(*positions); ++i)
-    {
-        const size_t at = positions[i];
-        const bool remove = i == 2 || i == 3 || i == 5;
-        work = (litryn_stage_work){0};
-        CHECK(session_edit(&t, at, at + (remove ? width : 0), remove ? "" : more));
-        const litryn_stage_count realized = work.stage[LITRYN_STAGE_REALIZATION];
-        const litryn_stage_count targets = work.stage[LITRYN_STAGE_TARGETS];
-        CHECK(realized.made && realized.made <= 3 && targets.made && targets.made <= 2);
-        /* The first four edits are at the end and leave the page count unchanged.
-         * Even with empty paragraphs the composer starts at the stated change. */
-        if (i < 4)
-        {
-            const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
-            CHECK(plans.compared && plans.compared <= 2 && plans.copied <= 4 && plans.walked <= 2);
-        }
-        /* The two flat directories still move, and capture checks the
-         * parent of each retained marker. Count both costs. */
-        CHECK(realized.copied <= count * 2 + 8 && targets.copied <= count * 2 + 4 &&
-              targets.walked <= count + 64);
-    }
-    /* Growing and shrinking past a page boundary must leave earlier
-     * regions alone even when the changed paragraph is in the last one. */
-    if (count >= 400)
-    {
-        char batch[40 * (sizeof(more) - 1) + 1];
-        for (size_t i = 0; i < 40; ++i)
-        {
-            memcpy(batch + i * width, more, width);
-        }
-        batch[sizeof(batch) - 1] = 0;
-        for (size_t i = 0; i < 2; ++i)
-        {
-            work = (litryn_stage_work){0};
-            CHECK(session_edit(&t, n, n + (i ? sizeof(batch) - 1 : 0), i ? "" : batch));
-            const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
-            CHECK(plans.compared && plans.compared <= 110 && plans.copied <= 128);
-        }
-    }
-    size_t length = 0;
-    const unsigned char *restored = litryn_editor_session_bytes(t.s, &length);
-    CHECK(length == n + 2 && !memcmp(restored, source, length));
-    session_close(&t);
-    return true;
-}
-
-/* Publishing again changes nothing a reader sees: a blank story keeps its initial marker. */
-static bool retained_blank_keeps_marker(void)
-{
-    static const char text[] = "\\paginate(s,margin:0.75in){}\n";
-    session t;
-    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
-    WORK(1, 0);
-    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
-          t.report.phase == LITRYN_LIVE_READY);
-    WORK(0, 1);
-    litryn_live_snapshot snap;
-    CHECK(litryn_editor_session_snapshot(t.s, &snap) == LITRYN_OK);
-    const size_t found = snapshot_count(&snap, "\"relocation\":[0");
-    CHECK(found && found != SIZE_MAX);
-    session_close(&t);
-    puts("PASS a retained blank story keeps its initial marker");
-    return true;
-}
-
 /* Cache off is the independent cold route: nothing is retained, every time. */
 static bool cache_off(void)
 {
@@ -4309,7 +4219,7 @@ static bool numbered_open(session t[2], const char *text, size_t n)
 }
 
 /* One command of `count` changes and its publication. */
-static bool numbered_change(session *t, const litryn_editor_source_change *changes, size_t count)
+static bool session_change(session *t, const litryn_editor_source_change *changes, size_t count)
 {
     litryn_editor_command command = {.sequence = ++t->sequence,
                                      .revision = t->report.revision,
@@ -4341,7 +4251,7 @@ static bool numbered_edit(session t[2], const char *before, size_t removed, cons
         const size_t found = offset_of(t[i].s, before);
         CHECK(found != SIZE_MAX);
         const size_t at = found + strlen(before);
-        CHECK(numbered_change(
+        CHECK(session_change(
             &t[i], &(litryn_editor_source_change){at, at + removed, text, strlen(text)}, 1));
         CHECK(proof_equals_cold(t[i].s, &t[i].report));
     }
@@ -4465,7 +4375,7 @@ static bool first_pages_stand(void)
                               offset_of(t[i].s, "Below weir 1") + 5};
         const litryn_editor_source_change changes[2] = {{at[0], at[0], "x", 1},
                                                         {at[1], at[1], "y", 1}};
-        CHECK(numbered_change(&t[i], changes, 2) && t[i].report.first_pages_held);
+        CHECK(session_change(&t[i], changes, 2) && t[i].report.first_pages_held);
         CHECK(proof_equals_cold(t[i].s, &t[i].report));
         for (size_t k = 0; k < 2; ++k)
         {
@@ -4574,7 +4484,7 @@ static bool first_pages_stand(void)
                 " and the lock and the old mill and the long bars that stand clear", "x"};
             const size_t at = offset_of(t[i].s, "Below weir 0") + 12;
             const litryn_editor_source_change change = {at, at, words[k], strlen(words[k])};
-            CHECK(numbered_change(&t[i], &change, 1));
+            CHECK(session_change(&t[i], &change, 1));
             if (t[i].report.first_pages_held != (k != 0))
             {
                 fprintf(stderr, "stopped session %zu, edit %zu: held %d\n", i, k,
@@ -9857,6 +9767,7 @@ static bool stops_refused_by_cause(void)
 }
 
 #include "counted_work_checks.h"
+#include "empty_paragraph_checks.h"
 #include "glyph_run_session_checks.h"
 #include "publication_reveal_checks.h"
 #include "resumed_search_session_checks.h"

@@ -41,19 +41,27 @@ const frame = jsHook('preview.frame');
 async function watchListeners(b) {
     await b.evaluate(`(()=>{
         const w = document.querySelector(${frame}).contentWindow;
-        const field = w.document.getElementById('litryn-input');
+        const field = w.document.activeElement;
         const proto = w.EventTarget.prototype;
         const add = proto.addEventListener;
-        const seen = new WeakSet();
-        const counts = { bound: 0, released: 0, unowned: 0 };
+        const seen = new WeakMap();
+        const counts = { focus: 0, keydown: 0, bound: 0, released: 0, unowned: 0 };
         proto.addEventListener = function(type, callback, options) {
             if ((this === w && type === 'focus') || (this === field && type === 'keydown')) {
                 const signal = options?.signal;
                 if (!signal) ++counts.unowned;
-                else if (!signal.aborted && !seen.has(signal)) {
-                    seen.add(signal);
-                    ++counts.bound;
-                    add.call(signal, 'abort', () => ++counts.released, { once: true });
+                else if (!signal.aborted) {
+                    let types = seen.get(signal);
+                    if (!types) {
+                        types = new Set();
+                        seen.set(signal, types);
+                        ++counts.bound;
+                        add.call(signal, 'abort', () => ++counts.released, { once: true });
+                    }
+                    if (!types.has(type)) {
+                        types.add(type);
+                        ++counts[type];
+                    }
                 }
             }
             return add.call(this, type, callback, options);
@@ -63,7 +71,10 @@ async function watchListeners(b) {
 }
 
 async function checkListeners(b) {
-    const { bound, released, unowned } = await b.evaluate('window.previewListeners');
+    const { focus, keydown, bound, released, unowned } =
+        await b.evaluate('window.previewListeners');
+    assert.equal(focus, bound, 'each publication registered a focus listener');
+    assert.equal(keydown, bound, 'each publication registered a focused key handler');
     assert.equal(unowned, 0, 'unscoped preview listener');
     assert(released > 0, 'no preview callbacks retired');
     assert.equal(bound - released, 1, 'only the current publication owns handlers');

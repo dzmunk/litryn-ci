@@ -602,7 +602,13 @@ static bool table_turn_editing(void)
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
         CHECK(equals_cold(session, &report));
         CHECK(mode || turned_line_edges(session, 20));
+        /* A new pass starts from the unmeasured setup, even for the
+         * quarter turns it kept. Change a width, then keep it again. */
         CHECK(table_source_edit(session, "Text before.", "Text before, longer.", 2, &report));
+        CHECK(table_source_edit(session, "North pier", "North pier gate", 3, &report));
+        CHECK(table_source_edit(session, "After.", "After the table.", 4, &report));
+        CHECK(table_source_edit(session, "North pier gate", "Pier", 5, &report));
+        CHECK(table_source_edit(session, "Text before, longer.", "Text before.", 6, &report));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }

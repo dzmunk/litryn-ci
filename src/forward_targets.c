@@ -839,11 +839,10 @@ static bool translated(const litryn_evaluated_snapshot *now, const litryn_evalua
 
 /* The walk over a view's mappings that makes its targets (litryn_visual_targets_create), as one
  * mapping reads what those before it made: each occurrence's target (SIZE_MAX none yet, SIZE_MAX
- * - 1 a Text checked and not a target), the paragraph holding the mapping and the Content of the
- * authority last read. */
+ * - 1 a Text checked and not a target), and the paragraph holding the mapping. */
 typedef struct mapping_walk
 {
-    const litryn_forward_answering *c;
+    litryn_forward_answering *c;
     bool read_only, direct_source;
     size_t capacity;
     /* The targets being made (`out`, the first numbered `target_base`), and the target of each
@@ -856,8 +855,7 @@ typedef struct mapping_walk
      * `pairs`, the few one chunk holds. */
     size_t *index;
     litryn_vector *pairs;
-    size_t at, paragraph_at, content_of;
-    litryn_authored_handle scope;
+    size_t at, paragraph_at;
 } mapping_walk;
 
 /* Mapping i's target, made or lengthened, in t's mappings: SIZE_MAX when it is none. */
@@ -905,13 +903,8 @@ static litryn_result mapping_target(mapping_walk *w, litryn_forward_targets *t, 
         return LITRYN_OK;
     }
     const size_t authority = root ? v->forward_count : m->forward;
-    /* An authority's content depends on the authority alone: found once for a run of mappings
-     * under it (almost every mapping of a story is under one). */
-    if (authority != w->content_of)
-    {
-        TRY(litryn_visual_authority_content(t, v, authored, authority, &w->scope));
-        w->content_of = authority;
-    }
+    litryn_authored_handle scope;
+    TRY(litryn_forward_capture_content(w->c, t, authority, &scope));
     const size_t occurrence = m->source.owner.occurrence;
     if (occurrence >= v->occurrence_count)
     {
@@ -983,7 +976,7 @@ static litryn_result mapping_target(mapping_walk *w, litryn_forward_targets *t, 
         bool capable = false;
         litryn_authored_handle noted = litryn_authored_handle_null();
         litryn_u64 token = 0;
-        TRY(text_answer(w->c, t, m, occurrence, root, w->scope, &capable, &noted, &token));
+        TRY(text_answer(w->c, t, m, occurrence, root, scope, &capable, &noted, &token));
         if (!capable)
         {
             return LITRYN_OK;
@@ -1192,7 +1185,7 @@ static bool caret_paragraph(const litryn_text_paragraph *p)
  * begun in the one before it kept only after that one kept, and every Text made answered as
  * capable. *taken is false, and *t, the given answers and every counter as they were, when the
  * last ones cannot be taken. */
-static litryn_result chunks_taken(const litryn_forward_answering *c, litryn_forward_targets *t,
+static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_targets *t,
                                   mapping_walk *w, bool *taken)
 {
     *taken = false;
@@ -1306,8 +1299,7 @@ static litryn_result chunks_taken(const litryn_forward_answering *c, litryn_forw
                             .mapping_base = h.mapping,
                             .pairs = &index,
                             .at = i,
-                            .paragraph_at = i < v->paragraph_count ? i : v->paragraph_count,
-                            .content_of = SIZE_MAX};
+                            .paragraph_at = i < v->paragraph_count ? i : v->paragraph_count};
         for (size_t k = h.mapping; s == LITRYN_OK && k < m1; ++k)
         {
             s = mapping_target(w, t, k);
@@ -1615,21 +1607,21 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
     {
         goto done;
     }
-    const litryn_forward_answering answering = {.a = a,
-                                                .v = &v,
-                                                .source = source,
-                                                .syntax = syntax,
-                                                .authored = authored,
-                                                .limits = limits,
-                                                .admission = &admission,
-                                                .planner_bytes = planner_bytes,
-                                                .answers_domain = &answers_domain,
-                                                .given = &given};
+    litryn_forward_answering answering = {.a = a,
+                                          .content_of = SIZE_MAX,
+                                          .v = &v,
+                                          .source = source,
+                                          .syntax = syntax,
+                                          .authored = authored,
+                                          .limits = limits,
+                                          .admission = &admission,
+                                          .planner_bytes = planner_bytes,
+                                          .answers_domain = &answers_domain,
+                                          .given = &given};
     mapping_walk walk = {.c = &answering,
                          .read_only = read_only,
                          .direct_source = direct_source,
-                         .capacity = capacity,
-                         .content_of = SIZE_MAX};
+                         .capacity = capacity};
     if (admission.local && !read_only && direct_source && chunked)
     {
         bool taken = false;
@@ -1702,8 +1694,7 @@ litryn_visual_targets_create(litryn_allocator a, const litryn_evaluated_view *vi
                           .capacity = capacity,
                           .out = &flat,
                           .mapped = mapped_flat.data,
-                          .index = occurrences.data,
-                          .content_of = SIZE_MAX};
+                          .index = occurrences.data};
     size_t *index = occurrences.data;
     for (size_t i = 0; i < v.occurrence_count; ++i)
     {
@@ -1911,63 +1902,4 @@ done:
         *out = t;
     }
     return s;
-}
-
-litryn_result litryn_visual_authority_content(const litryn_forward_targets *targets,
-                                              const litryn_evaluated_snapshot *view,
-                                              const litryn_authored_result *authored, size_t index,
-                                              litryn_authored_handle *out)
-{
-    if (!targets || !view || !authored || !out || index >= targets->authorities.length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_visual_authority *authority =
-        &((const litryn_visual_authority *)targets->authorities.data)[index];
-    if (targets->story_authored)
-    {
-        if (targets->story_source != view->story_source || targets->story_authored != authored ||
-            !litryn_authored_handle_equal(view->story_content, targets->story_content) ||
-            view->story_authored != authored ||
-            targets->identity.publication != view->identity.publication ||
-            targets->identity.evaluation != view->identity.evaluation ||
-            targets->identity.revision != view->identity.revision ||
-            targets->identity.source_id.value != view->identity.source_id.value ||
-            targets->identity.source_length != view->identity.source_length)
-        {
-            return LITRYN_ERROR_REVISION_MISMATCH;
-        }
-    }
-    if (authority->kind == LITRYN_VISUAL_FORWARD_INPUT)
-    {
-        if (authority->scope.forward >= view->forward_count ||
-            view->forwards[authority->scope.forward].state != LITRYN_EVALUATED_FORWARD_UNIQUE)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        *out = view->forwards[authority->scope.forward].reference.content;
-        return LITRYN_OK;
-    }
-    if (authority->kind != LITRYN_VISUAL_DIRECT_STORY &&
-        authority->kind != LITRYN_VISUAL_MARGIN_TEXT)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (!targets->story_authored ||
-        !litryn_authored_handle_equal(authority->scope.content, targets->story_content))
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    litryn_authored_node_info node;
-    litryn_result s = litryn_authored_result_node(authored, targets->story_content, &node);
-    if (s != LITRYN_OK)
-    {
-        return s;
-    }
-    if (node.kind != LITRYN_AUTHORED_CONTENT)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = targets->story_content;
-    return LITRYN_OK;
 }

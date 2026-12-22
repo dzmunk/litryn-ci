@@ -798,6 +798,8 @@ DISPLAY_CONSUMERS = {
     "composition_policy.c",
     "composition_policy.h",
     "native_edit_bounds.c",
+    "native_edit_regions.c",
+    "native_edit_regions.h",
     "native_edit_capture.c",
     "native_edit_capture.h",
     "native_edit_sources.c",
@@ -1195,7 +1197,14 @@ def module_check() -> None:
         raise SystemExit("Content interface acquired an upward dependency")
     if dependencies(ROOT / "src/presentation_value.c") - {presentation_header, ROOT / "src/utf8.h"}:
         raise SystemExit("presentation value validation acquired an upward dependency")
+    if dependencies(ROOT / "src/content_range.c") - {
+        ROOT / "src/content_range.h",
+        ROOT / "src/text_flow.h",
+        ROOT / "src/typography_build.h",
+    }:
+        raise SystemExit("Content range placement acquired an upward dependency")
     if dependencies(ROOT / "src/content_realize.c") - {
+        ROOT / "src/content_range.h",
         ROOT / "src/content_realize.h",
         ROOT / "src/content_assembly.h",
         ROOT / "src/text_flow.h",
@@ -1290,6 +1299,7 @@ def module_check() -> None:
             "evaluated_view.c",
             "document_preview.c",
             "content_realize.c",
+            "content_range.c",
             "content_assembly.c",
             "document_evaluate.c",
             "glyph_geometry.c",
@@ -2879,8 +2889,11 @@ def module_check() -> None:
         "page_semantic_items.c": {"page_semantic_items.h"},
         "page_semantic_items.h": {"forward_targets.h"},
         "native_edit_bounds.c": {"native_edit_capture.h", "stage_work.h"},
+        "native_edit_regions.h": {"native_inspection.h"},
+        "native_edit_regions.c": {"native_edit_regions.h"},
         "native_edit_capture.c": {
             "native_edit_capture.h",
+            "native_edit_regions.h",
             "page_semantic_items.h",
             "native_edit_sources.h",
             "unicode_word.h",

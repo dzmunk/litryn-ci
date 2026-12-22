@@ -249,6 +249,7 @@ void litryn_standing_destroy(litryn_allocator a, standing_request *standing)
 
 void litryn_frame_destroy(frame_composition *f)
 {
+    litryn_driver_sequence_drop(f->measured);
     litryn_driver_sequence_drop(f->set.rows.sequence);
     litryn_vector_destroy(&f->changes);
     litryn_deallocate(f->allocator, f->first_kinds,

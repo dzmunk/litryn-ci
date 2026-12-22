@@ -1971,6 +1971,11 @@ at the numbers they had (`litryn_typography_store_take`), as many coming before 
 the walk goes on to the next such chunk. A box added or removed so walks on to the text's end. A
 gradient is kept once and a later chunk may name it, so a walk that pauses with as many gradients
 as the last realization had there but other ones realizes the story whole.
+Both kinds of walk use the realization's source edit index for empty paragraph markers,
+boundaries and mapped suppliers. A source position inside a replacement cannot be taken.
+The resumed walk passes the driver's exact cuts to `src/content_range.c`. It reserves
+space for each range and holds the shared chunks. It still copies the flat record arrays,
+including unchanged prefixes, and charges the copies to realization.
 A text walk pauses, at the latest, after the text's last item, before the footnotes' bodies; the
 footnotes whose marks the items it made hold wait there. A body is a chunk of its note's node, and
 its number a read of the semantic index, so the walk makes again the bodies of replaced notes, and
@@ -2022,8 +2027,11 @@ run. Otherwise a single line walk records page occupancy and the first occurrenc
 each break. A side break marks its preceding page blank only if that page has no lines.
 The same input rows flag block figures and paragraph boxes. The inline object inventory
 also participates in deciding whether to visit the display for figures.
-A quarter-turned cell's learnt
-width replaces its probe records through another walk. Under verification a single-window
+For quarter-turned cells, the first walk supplies the unmeasured rows for
+the width probe. Only this input sequence travels with shaping. A second driver walk
+applies the measured widths to the affected rows for composition and geometry.
+Both sequences count against frame storage and share the unchanged records.
+Under verification a single-window
 rebuild also checks the results across edit boundaries, independently of the retained rows.
 
 Setup travels with the shaping shared by a story's sizing and publication stores. Its
@@ -2152,7 +2160,9 @@ scope is read again), and its objects moved with its source; otherwise its targe
 moved, a note's scoped to its body as it stands now. A chunk made again is captured as the full
 capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
 capable, and the answers past it are the last ones under the tokens the Texts have now, held by
-chunk as the targets are. Otherwise the targets are captured whole. For a kept direct story marker, the previous
+chunk as the targets are. Otherwise the targets are captured whole. Within a capture,
+mappings and paragraph markers check an authority's Content against the current snapshot
+once per run of that authority. No lookup survives the capture. For a kept direct story marker, the previous
 capability is valid only for the same immutable node and lineage, at its current child slot
 in the story, with its entire source interval mapped intact. The current body and delimiters
 are checked once for these markers. Capture still copies each marker's record with its
@@ -2385,6 +2395,12 @@ numbers here come from the run's bases and from the composition's record of the 
 cluster. Other runs are made again; a turned run's chunk and one with gradient text are not keyed
 and never taken. A page taken from the last display without sharing its records is copied once into
 a chunk of its own, keyed by nothing.
+
+When building editing cells, a cursor reads the inspection's line, cluster,
+generated flag and edit target directly from the placed segment. It keeps
+the next region when checking whether two texts share a cluster. Passing
+a segment whose lines all precede the requested line still charges each
+skipped region to the construction limit.
 
 Each line also carries the greatest logical start of its clusters. The editing index
 uses both ends of this interval and the current text chunk's LF flag when bounding

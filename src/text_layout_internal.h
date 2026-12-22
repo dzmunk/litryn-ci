@@ -274,7 +274,10 @@ typedef struct frame_composition
     unsigned char *first_kinds;
     litryn_layout_unit *first_lengths;
     size_t first_framed;
+    /* Only the input setup travels with shaping. Widths derived from
+     * those rows belong to this layout's composition and geometry. */
     paragraph_set set;
+    litryn_driver_sequence *measured;
     litryn_driver_reader reader;
     litryn_vector changes; /* The setup edits, in the last numbering. */
     bool patched;

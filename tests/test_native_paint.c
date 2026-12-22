@@ -14,6 +14,7 @@
 #include "text_svg.h"
 #include "typesetting_harfbuzz.h"
 #ifdef LITRYN_TEST_EDITOR
+#include "edit_region_checks.h"
 #include "live_session.h"
 #include "native_presentation.h"
 #include "story_fixture.h"
@@ -2391,6 +2392,7 @@ static bool forwarded_pages(void)
     litryn_inspection_view d;
     litryn_inspection_work work;
     CHECK(litryn_native_inspection_get(frame.inspection, &d, &work) == LITRYN_OK && d.pages > 2);
+    CHECK(edit_region_checks(frame.inspection, d.region_count));
     size_t first[2] = {SIZE_MAX, SIZE_MAX};
     size_t last[2] = {0, 0};
     size_t checked = 0;

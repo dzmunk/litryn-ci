@@ -115,7 +115,7 @@ static bool marker_held(const litryn_forward_answering *c, const litryn_forward_
            litryn_authored_origin_same(origin, p->marker_origin);
 }
 
-litryn_result litryn_forward_capture_paragraph(const litryn_forward_answering *c,
+litryn_result litryn_forward_capture_paragraph(litryn_forward_answering *c,
                                                litryn_forward_targets *t, size_t i, size_t held,
                                                size_t capacity, bool direct_source,
                                                const litryn_forward_target *previous,
@@ -189,7 +189,7 @@ litryn_result litryn_forward_capture_paragraph(const litryn_forward_answering *c
         return LITRYN_OK;
     }
     litryn_authored_handle content;
-    TRY(litryn_visual_authority_content(t, v, authored, authority, &content));
+    TRY(litryn_forward_capture_content(c, t, authority, &content));
     litryn_u64 token = 0;
     TRY(marker_identity(c, t, p, authority, content, &token));
     litryn_authored_handle noted = litryn_authored_handle_null();

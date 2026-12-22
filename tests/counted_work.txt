@@ -10,7 +10,7 @@ prose letter view graph 0,0,0,0,534 0,0,0,0,3130 0,0,0,0,7950
 prose letter view pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 prose letter view glyph-geometry 49,16,6,0,2 49,102,6,0,2 49,263,6,0,2
 prose letter view display 93,78,0,0,41 93,250,0,0,248 93,572,0,0,635
-prose letter view targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+prose letter view targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 prose letter view inspection 1,0,0,0,659 1,0,0,0,662 1,0,0,0,663
 prose letter view serialization 0,0,16,4,215 0,0,102,4,387 0,0,263,4,709
 prose letter view html 0,0,0,741,31 0,0,0,928,203 0,0,0,1418,525
@@ -20,7 +20,7 @@ prose letter whole graph 0,0,0,0,534 0,0,0,0,3130 0,0,0,0,7950
 prose letter whole pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 prose letter whole glyph-geometry 49,16,6,0,2 49,102,6,0,2 49,263,6,0,2
 prose letter whole display 93,78,0,0,41 93,250,0,0,248 93,572,0,0,635
-prose letter whole targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+prose letter whole targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 prose letter whole page-semantics 1,60,0,0,45 1,146,0,0,45 1,307,0,0,45
 prose letter whole inspection 1,0,0,0,763 1,0,0,0,1567 1,0,0,0,3327
 prose letter whole serialization 0,0,16,4,896 0,0,102,4,5134 0,0,263,4,13008
@@ -31,7 +31,7 @@ prose enter view graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
 prose enter view pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter view glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
 prose enter view display 137,121,0,0,41 137,295,0,0,249 137,615,0,0,635
-prose enter view targets 2,248,0,0,0 2,1546,0,0,0 2,3956,0,0,0
+prose enter view targets 2,248,1,0,0 2,1546,1,0,0 2,3956,1,0,0
 prose enter view inspection 4,0,0,0,1893 4,0,0,0,1904 4,0,0,0,1909
 prose enter view serialization 0,0,16,7,213 0,0,103,7,387 0,0,263,7,707
 prose enter view html 0,0,0,742,31 0,0,0,929,205 0,0,0,1418,525
@@ -41,7 +41,7 @@ prose enter whole graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
 prose enter whole pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter whole glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
 prose enter whole display 137,121,0,0,41 137,295,0,0,249 137,615,0,0,635
-prose enter whole targets 2,248,0,0,0 2,1546,0,0,0 2,3956,0,0,0
+prose enter whole targets 2,248,1,0,0 2,1546,1,0,0 2,3956,1,0,0
 prose enter whole page-semantics 4,40,699,0,743 4,40,4593,0,4637 4,40,11823,0,11867
 prose enter whole inspection 4,0,0,0,2035 4,0,0,0,3036 4,0,0,0,5121
 prose enter whole serialization 0,0,16,7,897 0,0,103,7,5139 0,0,263,7,13009
@@ -52,7 +52,7 @@ prose backspace view graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
 prose backspace view pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace view glyph-geometry 100,16,13,0,2 100,103,13,0,2 100,263,13,0,2
 prose backspace view display 139,121,0,0,41 139,295,0,0,249 139,615,0,0,635
-prose backspace view targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+prose backspace view targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 prose backspace view inspection 4,0,0,0,2447 4,0,0,0,2456 4,0,0,0,2459
 prose backspace view serialization 0,0,16,7,213 0,0,103,7,387 0,0,263,7,707
 prose backspace view html 0,0,0,738,31 0,0,0,925,205 0,0,0,1414,525
@@ -62,7 +62,7 @@ prose backspace whole graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
 prose backspace whole pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace whole glyph-geometry 100,16,13,0,2 100,103,13,0,2 100,263,13,0,2
 prose backspace whole display 139,121,0,0,41 139,295,0,0,249 139,615,0,0,635
-prose backspace whole targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+prose backspace whole targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 prose backspace whole page-semantics 4,40,699,0,743 4,40,4593,0,4637 4,40,11823,0,11867
 prose backspace whole inspection 4,0,0,0,2595 4,0,0,0,3601 4,0,0,0,5691
 prose backspace whole serialization 0,0,16,7,897 0,0,103,7,5139 0,0,263,7,13009
@@ -80,7 +80,7 @@ prose replace-all view pagination 247,0,0,0,0 1545,0,0,0,0 3955,0,0,0,0
 prose replace-all view glyph-geometry 882,0,884,0,1 4664,0,3467,0,200 11882,0,8268,0,201
 prose replace-all view display 1579,760,0,0,41 9295,4741,0,0,249 23746,12131,0,0,635
 prose replace-all view semantics 216,0,2,0,743 304,0,2,0,4637 464,0,2,0,11867
-prose replace-all view targets 199,49,0,0,0 200,1346,0,0,0 200,3756,0,0,0
+prose replace-all view targets 199,49,1,0,0 200,1346,1,0,0 200,3756,1,0,0
 prose replace-all view page-semantics 34,79,0,0,113 6,128,0,0,134 3,131,0,0,134
 prose replace-all view inspection 34,0,0,0,22655 6,0,0,0,9194 3,0,0,0,14395
 prose replace-all view serialization 0,0,0,682,1535 0,0,1,4610,9577 0,0,1,11967,24457
@@ -98,7 +98,7 @@ prose replace-all whole pagination 247,0,0,0,0 1545,0,0,0,0 3955,0,0,0,0
 prose replace-all whole glyph-geometry 1682,0,11315,0,1 5440,1,3078,0,200 12670,64,7885,0,201
 prose replace-all whole display 2089,760,0,0,41 9874,4741,0,0,249 21469,12131,0,0,635
 prose replace-all whole semantics 216,0,2,0,743 303,0,2,0,4635 400,0,2,0,9063
-prose replace-all whole targets 199,49,0,0,0 200,1346,0,0,0 200,3756,0,0,0
+prose replace-all whole targets 199,49,1,0,0 200,1346,1,0,0 200,3756,1,0,0
 prose replace-all whole page-semantics 204,539,0,0,743 200,4434,3,0,4637 200,8799,2868,0,11867
 prose replace-all whole inspection 204,0,0,0,135610 200,0,0,0,132182 200,0,0,0,141567
 prose replace-all whole serialization 0,0,0,222,1535 0,0,1,305,9585 0,0,64,465,24588
@@ -109,7 +109,7 @@ notes letter view graph 0,0,0,0,852 0,0,0,0,4944 0,0,0,0,12591
 notes letter view pagination 1,368,0,0,0 1,2228,0,0,0 1,5704,0,0,0
 notes letter view glyph-geometry 53,16,6,0,2 53,102,6,0,2 53,263,6,0,2
 notes letter view display 101,82,0,0,43 101,254,0,0,257 101,576,0,0,657
-notes letter view targets 1,369,0,0,0 1,2229,0,0,0 1,5705,0,0,0
+notes letter view targets 1,369,1,0,0 1,2229,1,0,0 1,5705,1,0,0
 notes letter view inspection 1,0,0,0,663 1,0,0,0,666 1,0,0,0,667
 notes letter view serialization 0,0,16,4,227 0,0,102,4,399 0,0,263,4,721
 notes letter view html 0,0,0,735,31 0,0,0,1032,203 0,0,0,1387,525
@@ -119,7 +119,7 @@ notes letter whole graph 0,0,0,0,852 0,0,0,0,4944 0,0,0,0,12591
 notes letter whole pagination 1,368,0,0,0 1,2228,0,0,0 1,5704,0,0,0
 notes letter whole glyph-geometry 53,16,6,0,2 53,102,6,0,2 53,263,6,0,2
 notes letter whole display 101,82,0,0,43 101,254,0,0,257 101,576,0,0,657
-notes letter whole targets 1,369,0,0,0 1,2229,0,0,0 1,5705,0,0,0
+notes letter whole targets 1,369,1,0,0 1,2229,1,0,0 1,5705,1,0,0
 notes letter whole page-semantics 1,48,762,0,811 1,48,4854,0,4903 1,48,12502,0,12551
 notes letter whole inspection 1,0,0,0,767 1,0,0,0,1571 1,0,0,0,3331
 notes letter whole serialization 0,0,16,4,1687 0,0,102,4,10215 0,0,263,4,26155
@@ -136,7 +136,7 @@ notes enter view pagination 1855,0,0,0,0 2231,0,0,0,0 5707,0,0,0,0
 notes enter view glyph-geometry 2826,0,2583,0,53 4925,0,9552,0,208 12573,0,24609,0,530
 notes enter view display 6076,2357,0,0,142 9817,5008,0,0,257 25113,12817,0,0,657
 notes enter view semantics 20,0,6,0,813 105,0,2,0,4905 266,0,2,0,12553
-notes enter view targets 2,370,0,0,0 2,2230,0,0,0 2,5706,0,0,0
+notes enter view targets 2,370,1,0,0 2,2230,1,0,0 2,5706,1,0,0
 notes enter view page-semantics 24,71,0,0,95 13,82,0,0,95 13,82,0,0,95
 notes enter view inspection 22,0,0,0,3920 4,0,0,0,2165 4,0,0,0,2169
 notes enter view serialization 0,0,15,26,225 0,0,101,7,396 0,0,262,7,718
@@ -153,7 +153,7 @@ notes enter whole pagination 1855,0,0,0,0 2231,0,0,0,0 5707,0,0,0,0
 notes enter whole glyph-geometry 3003,0,2588,0,53 5597,0,8020,0,208 14319,0,20607,0,530
 notes enter whole display 6254,2357,0,0,142 10120,5008,0,0,257 25899,12817,0,0,657
 notes enter whole semantics 20,0,6,0,813 105,0,2,0,4905 266,0,2,0,12553
-notes enter whole targets 2,370,0,0,0 2,2230,0,0,0 2,5706,0,0,0
+notes enter whole targets 2,370,1,0,0 2,2230,1,0,0 2,5706,1,0,0
 notes enter whole page-semantics 232,581,0,0,813 548,4357,0,0,4905 1408,11145,0,0,12553
 notes enter whole inspection 200,0,0,0,37985 4,0,0,0,13541 4,0,0,0,32972
 notes enter whole serialization 0,0,0,219,1678 0,0,0,108,10117 0,0,0,269,25896
@@ -170,7 +170,7 @@ notes backspace view pagination 738,0,0,0,0 2229,0,0,0,0 5705,0,0,0,0
 notes backspace view glyph-geometry 911,0,1691,0,19 5171,0,10420,0,104 13141,0,26726,0,265
 notes backspace view display 1657,830,0,0,43 9840,5008,0,0,257 25136,12817,0,0,657
 notes backspace view semantics 21,0,4,0,813 107,0,2,0,4905 268,0,2,0,12553
-notes backspace view targets 4,367,0,0,0 4,2227,0,0,0 4,5703,0,0,0
+notes backspace view targets 4,367,1,0,0 4,2227,1,0,0 4,5703,1,0,0
 notes backspace view page-semantics 26,72,0,0,98 12,86,0,0,98 12,86,0,0,98
 notes backspace view inspection 25,0,0,0,5285 7,0,0,0,4028 7,0,0,0,4037
 notes backspace view serialization 0,0,15,28,230 0,0,101,10,402 0,0,262,10,724
@@ -187,7 +187,7 @@ notes backspace whole pagination 738,0,0,0,0 2229,0,0,0,0 5705,0,0,0,0
 notes backspace whole glyph-geometry 1435,0,1448,0,19 8743,0,11209,0,104 22379,0,42347,0,265
 notes backspace whole display 1919,830,0,0,43 11617,5008,0,0,257 29752,12817,0,0,657
 notes backspace whole semantics 21,0,4,0,813 107,0,2,0,4905 268,0,2,0,12553
-notes backspace whole targets 4,367,0,0,0 4,2227,0,0,0 4,5703,0,0,0
+notes backspace whole targets 4,367,1,0,0 4,2227,1,0,0 4,5703,1,0,0
 notes backspace whole page-semantics 241,572,0,0,813 645,4260,0,0,4905 1666,10887,0,0,12553
 notes backspace whole inspection 215,0,0,0,45211 307,0,0,0,161473 790,0,0,0,417564
 notes backspace whole serialization 0,0,0,233,1675 0,0,0,411,10117 0,0,0,1055,25896
@@ -205,7 +205,7 @@ notes replace-all view pagination 369,0,0,0,0 2229,0,0,0,0 5705,0,0,0,0
 notes replace-all view glyph-geometry 992,0,1143,0,0 4960,0,4999,0,224 12602,0,12273,0,385
 notes replace-all view display 1760,830,0,0,43 9860,5008,0,0,257 25152,12817,0,0,657
 notes replace-all view semantics 344,0,2,0,813 303,0,2,0,4905 464,0,2,0,12553
-notes replace-all view targets 391,42,0,0,0 334,2030,0,0,0 334,5506,0,0,0
+notes replace-all view targets 391,42,1,0,0 334,2030,1,0,0 334,5506,1,0,0
 notes replace-all view page-semantics 39,106,0,0,145 5,134,0,0,139 3,144,0,0,147
 notes replace-all view inspection 39,0,0,0,25084 5,0,0,0,9127 3,0,0,0,15358
 notes replace-all view serialization 0,0,0,725,1675 0,0,0,4875,10117 0,0,2,12611,25772
@@ -223,7 +223,7 @@ notes replace-all whole pagination 369,0,0,0,0 2229,0,0,0,0 5705,0,0,0,0
 notes replace-all whole glyph-geometry 1825,0,8789,0,0 6969,0,4589,0,224 16462,2,11698,0,385
 notes replace-all whole display 2380,830,0,0,43 11575,5008,0,0,257 28658,12817,0,0,657
 notes replace-all whole semantics 344,0,2,0,813 303,0,2,0,4905 462,0,2,0,12493
-notes replace-all whole targets 391,42,0,0,0 334,2030,0,0,0 334,5506,0,0,0
+notes replace-all whole targets 391,42,1,0,0 334,2030,1,0,0 334,5506,1,0,0
 notes replace-all whole page-semantics 204,609,0,0,813 278,4627,0,0,4905 277,12262,61,0,12553
 notes replace-all whole inspection 204,0,0,0,133185 278,0,0,0,178353 230,0,0,0,181492
 notes replace-all whole serialization 0,0,0,222,1675 0,0,0,382,10117 0,0,1,494,25897
@@ -237,7 +237,7 @@ contents letter view pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
 contents letter view glyph-geometry 45,17,6,0,2 49,109,6,0,2 45,281,6,0,2
 contents letter view display 85,76,0,0,42 93,264,0,0,260 85,604,0,0,666
 contents letter view semantics 2,12,2,0,42 2,78,2,0,47 2,197,2,0,43
-contents letter view targets 1,273,0,0,0 1,1701,0,0,0 1,4351,0,0,0
+contents letter view targets 1,273,1,0,0 1,1701,1,0,0 1,4351,1,0,0
 contents letter view page-semantics 1,41,0,0,41 1,45,41,0,86 1,42,0,0,41
 contents letter view inspection 1,0,0,0,657 1,0,0,0,614 1,0,0,0,714
 contents letter view serialization 0,0,17,4,205 0,0,109,3,398 0,0,281,3,917
@@ -251,7 +251,7 @@ contents letter whole pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
 contents letter whole glyph-geometry 45,17,6,0,2 49,109,6,0,2 45,281,6,0,2
 contents letter whole display 85,76,0,0,42 93,264,0,0,260 85,604,0,0,666
 contents letter whole semantics 2,12,2,0,42 2,78,2,0,47 2,197,2,0,43
-contents letter whole targets 1,273,0,0,0 1,1701,0,0,0 1,4351,0,0,0
+contents letter whole targets 1,273,1,0,0 1,1701,1,0,0 1,4351,1,0,0
 contents letter whole page-semantics 1,57,0,0,41 1,152,41,0,86 1,321,0,0,41
 contents letter whole inspection 1,0,0,0,769 1,0,0,0,1601 1,0,0,0,3542
 contents letter whole serialization 0,0,17,4,920 0,0,109,4,5316 0,0,281,4,13469
@@ -268,7 +268,7 @@ contents enter view pagination 550,0,0,0,0 3406,0,0,0,0 8706,0,0,0,0
 contents enter view glyph-geometry 1592,2,856,0,11 9887,1,328,0,7 24895,2,17081,0,86
 contents enter view display 3022,1574,0,0,86 19295,9808,0,0,522 49184,25090,0,0,1332
 contents enter view semantics 53,2,6,0,1454 305,1,6,0,9546 766,1,6,0,24442
-contents enter view targets 6,533,0,0,0 6,3324,0,0,0 6,8504,0,0,0
+contents enter view targets 6,533,2,0,0 6,3324,2,0,0 6,8504,2,0,0
 contents enter view page-semantics 10,76,86,0,172 82,136,0,0,217 168,52,0,0,218
 contents enter view inspection 17,0,0,0,5172 83,0,0,0,17694 169,0,0,0,55431
 contents enter view serialization 0,0,17,7,209 0,0,109,7,441 0,0,278,137,1048
@@ -285,7 +285,7 @@ contents enter whole pagination 550,0,0,0,0 3406,0,0,0,0 8706,0,0,0,0
 contents enter whole glyph-geometry 1592,34,856,0,11 9887,217,328,0,7 25185,556,17473,0,86
 contents enter whole display 1656,1574,0,0,86 9967,9808,0,0,522 25166,25090,0,0,1332
 contents enter whole semantics 21,24,6,0,88 89,155,6,0,220 212,395,6,0,351
-contents enter whole targets 6,533,0,0,0 6,3324,0,0,0 6,8504,0,0,0
+contents enter whole targets 6,533,2,0,0 6,3324,2,0,0 6,8504,2,0,0
 contents enter whole page-semantics 10,76,1452,0,1538 82,136,9328,0,9545 202,150,24004,0,24352
 contents enter whole inspection 17,0,0,0,5420 83,0,0,0,20227 203,0,0,0,46623
 contents enter whole serialization 0,0,17,7,924 0,0,109,8,5364 0,0,280,8,13517
@@ -302,7 +302,7 @@ contents backspace view pagination 546,0,0,0,0 3402,0,0,0,0 8702,0,0,0,0
 contents backspace view glyph-geometry 1593,0,850,0,13 9882,1,368,0,7 24847,2,17076,0,87
 contents backspace view display 3112,1574,0,0,86 19278,9808,0,0,522 49116,25090,0,0,1332
 contents backspace view semantics 53,0,6,0,1538 303,1,6,0,9546 764,1,6,0,24442
-contents backspace view targets 4,531,0,0,0 4,3322,0,0,0 4,8502,0,0,0
+contents backspace view targets 4,531,2,0,0 4,3322,2,0,0 4,8502,2,0,0
 contents backspace view page-semantics 13,159,0,0,172 86,132,0,0,217 96,124,0,0,218
 contents backspace view inspection 20,0,0,0,6904 86,0,0,0,19507 96,0,0,0,20859
 contents backspace view serialization 0,0,16,7,208 0,0,109,7,441 0,0,278,97,1006
@@ -319,7 +319,7 @@ contents backspace whole pagination 546,0,0,0,0 3402,0,0,0,0 8702,0,0,0,0
 contents backspace whole glyph-geometry 1593,32,850,0,13 9883,217,367,0,7 25182,556,17468,0,87
 contents backspace whole display 1746,1574,0,0,86 9950,9808,0,0,522 25137,25090,0,0,1332
 contents backspace whole semantics 21,22,6,0,174 87,155,6,0,220 210,395,6,0,351
-contents backspace whole targets 4,531,0,0,0 4,3322,0,0,0 4,8502,0,0,0
+contents backspace whole targets 4,531,2,0,0 4,3322,2,0,0 4,8502,2,0,0
 contents backspace whole page-semantics 13,159,1366,0,1538 86,132,9328,0,9545 206,146,24004,0,24352
 contents backspace whole inspection 20,0,0,0,7147 86,0,0,0,22087 206,0,0,0,48278
 contents backspace whole serialization 0,0,16,8,968 0,0,109,8,5364 0,0,280,8,13517
@@ -333,7 +333,7 @@ contents heading view pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
 contents heading view glyph-geometry 773,0,422,0,7 4800,2,125,0,5 12270,3,8349,0,44
 contents heading view display 1540,787,0,0,43 9506,4904,0,0,261 24402,12545,0,0,666
 contents heading view semantics 33,0,2,0,769 190,0,2,0,4750 481,0,2,0,12221
-contents heading view targets 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
+contents heading view targets 1,272,1,0,0 1,1700,1,0,0 1,4350,1,0,0
 contents heading view page-semantics 2,84,0,0,86 2,85,85,0,172 45,85,129,0,216
 contents heading view inspection 2,0,0,0,963 2,0,0,0,444 2,0,0,0,675
 contents heading view serialization 0,0,16,5,208 0,0,109,6,526 0,0,277,98,1179
@@ -347,7 +347,7 @@ contents heading whole pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
 contents heading whole glyph-geometry 773,16,422,0,7 4800,109,125,0,5 12270,280,8349,0,44
 contents heading whole display 857,787,0,0,43 4885,4904,0,0,261 12355,12545,0,0,666
 contents heading whole semantics 17,11,2,0,87 83,76,2,0,130 206,196,2,0,263
-contents heading whole targets 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
+contents heading whole targets 1,272,1,0,0 1,1700,1,0,0 1,4350,1,0,0
 contents heading whole page-semantics 2,84,683,0,769 2,85,4706,0,4793 45,85,12176,0,12263
 contents heading whole inspection 2,0,0,0,1086 2,0,0,0,1678 2,0,0,0,3521
 contents heading whole serialization 0,0,16,6,968 0,0,109,7,5404 0,0,279,9,13645
@@ -365,7 +365,7 @@ contents replace-all view pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
 contents replace-all view glyph-geometry 895,0,782,0,6 4801,1,3552,0,201 12270,3,8545,0,231
 contents replace-all view display 1622,787,0,0,43 9548,4904,0,0,261 24401,12545,0,0,666
 contents replace-all view semantics 241,0,2,0,769 321,0,2,0,4750 488,1,2,0,12134
-contents replace-all view targets 210,51,0,0,0 200,1502,0,0,0 200,4152,0,0,0
+contents replace-all view targets 210,51,1,0,0 200,1502,1,0,0 200,4152,1,0,0
 contents replace-all view page-semantics 31,86,0,0,117 2,82,44,0,128 1,42,131,0,174
 contents replace-all view inspection 31,0,0,0,20388 2,0,0,0,5965 1,0,0,0,12726
 contents replace-all view serialization 0,0,0,702,1590 0,0,2,4774,9867 0,0,4,12349,25242
@@ -383,7 +383,7 @@ contents replace-all whole pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
 contents replace-all whole glyph-geometry 1704,0,977,0,6 5599,2,3157,0,201 13165,82,8143,0,231
 contents replace-all whole display 2148,787,0,0,43 10145,4904,0,0,261 21667,12545,0,0,666
 contents replace-all whole semantics 241,0,2,0,769 320,0,2,0,4748 409,58,2,0,8796
-contents replace-all whole targets 210,51,0,0,0 200,1502,0,0,0 200,4152,0,0,0
+contents replace-all whole targets 210,51,1,0,0 200,1502,1,0,0 200,4152,1,0,0
 contents replace-all whole page-semantics 204,565,0,0,769 200,4546,47,0,4793 200,8517,3546,0,12263
 contents replace-all whole inspection 204,0,0,0,134413 200,0,0,0,132790 200,0,0,0,134924
 contents replace-all whole serialization 0,0,0,223,1590 0,0,2,311,9875 0,0,82,479,25276
@@ -394,7 +394,7 @@ overset letter view graph 0,0,0,0,862 0,0,0,0,5222 0,0,0,0,13318
 overset letter view pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 overset letter view glyph-geometry 46,15,6,0,2 46,99,6,0,2 46,255,6,0,2
 overset letter view display 87,73,0,0,37 87,241,0,0,232 87,553,0,0,592
-overset letter view targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+overset letter view targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 overset letter view inspection 3,0,0,0,1514 3,0,0,0,1520 3,0,0,0,1522
 overset letter view serialization 0,0,15,6,201 0,0,99,6,369 0,0,255,6,681
 overset letter view html 0,0,0,728,29 0,0,0,905,197 0,0,0,1284,509
@@ -404,7 +404,7 @@ overset letter whole graph 0,0,0,0,862 0,0,0,0,5222 0,0,0,0,13318
 overset letter whole pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 overset letter whole glyph-geometry 46,15,6,0,2 46,99,6,0,2 46,255,6,0,2
 overset letter whole display 87,73,0,0,37 87,241,0,0,232 87,553,0,0,592
-overset letter whole targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+overset letter whole targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 overset letter whole page-semantics 3,54,0,0,42 3,138,0,0,42 3,294,0,0,42
 overset letter whole inspection 3,0,0,0,1608 3,0,0,0,2391 3,0,0,0,4084
 overset letter whole serialization 0,0,15,6,817 0,0,99,6,4681 0,0,255,6,11857
@@ -415,7 +415,7 @@ overset enter view graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
 overset enter view pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter view glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
 overset enter view display 128,113,0,0,37 128,281,0,0,232 128,593,0,0,592
-overset enter view targets 2,248,0,0,0 2,1546,0,0,0 2,3956,0,0,0
+overset enter view targets 2,248,1,0,0 2,1546,1,0,0 2,3956,1,0,0
 overset enter view inspection 4,0,0,0,1613 4,0,0,0,1624 4,0,0,0,1629
 overset enter view serialization 0,0,15,7,199 0,0,99,7,367 0,0,255,7,679
 overset enter view html 0,0,0,729,29 0,0,0,907,197 0,0,0,1286,509
@@ -425,7 +425,7 @@ overset enter whole graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
 overset enter whole pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter whole glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
 overset enter whole display 128,113,0,0,37 128,281,0,0,232 128,593,0,0,592
-overset enter whole targets 2,248,0,0,0 2,1546,0,0,0 2,3956,0,0,0
+overset enter whole targets 2,248,1,0,0 2,1546,1,0,0 2,3956,1,0,0
 overset enter whole page-semantics 4,37,630,0,671 4,37,4158,0,4199 4,37,10710,0,10751
 overset enter whole inspection 4,0,0,0,1744 4,0,0,0,2706 4,0,0,0,4720
 overset enter whole serialization 0,0,15,7,815 0,0,99,7,4679 0,0,255,7,11855
@@ -439,7 +439,7 @@ overset backspace view pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
 overset backspace view glyph-geometry 689,0,455,0,6 4217,0,2807,0,6 10769,0,7175,0,6
 overset backspace view display 1355,688,0,0,37 8411,4300,0,0,232 21515,11008,0,0,592
 overset backspace view semantics 17,0,2,0,672 101,0,2,0,4200 257,0,2,0,10752
-overset backspace view targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+overset backspace view targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 overset backspace view inspection 5,0,0,0,3302 5,0,0,0,3316 5,0,0,0,3322
 overset backspace view serialization 0,0,14,8,200 0,0,98,8,368 0,0,254,8,680
 overset backspace view html 0,0,0,813,28 0,0,0,997,196 0,0,0,1376,508
@@ -452,7 +452,7 @@ overset backspace whole pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
 overset backspace whole glyph-geometry 692,0,454,0,6 4220,0,2806,0,6 10772,0,7174,0,6
 overset backspace whole display 1355,688,0,0,37 8411,4300,0,0,232 21515,11008,0,0,592
 overset backspace whole semantics 17,0,2,0,672 101,0,2,0,4200 257,0,2,0,10752
-overset backspace whole targets 1,247,0,0,0 1,1545,0,0,0 1,3955,0,0,0
+overset backspace whole targets 1,247,1,0,0 1,1545,1,0,0 1,3955,1,0,0
 overset backspace whole page-semantics 63,609,0,0,672 399,3801,0,0,4200 1023,9729,0,0,10752
 overset backspace whole inspection 5,0,0,0,4449 5,0,0,0,11910 5,0,0,0,26228
 overset backspace whole serialization 0,0,0,22,1390 0,0,0,106,8698 0,0,0,262,22270
@@ -470,7 +470,7 @@ overset replace-all view pagination 247,0,0,0,0 1545,0,0,0,0 3955,0,0,0,0
 overset replace-all view glyph-geometry 778,0,803,0,0 4216,0,3570,0,182 10760,0,8584,0,182
 overset replace-all view display 1414,688,0,0,37 8412,4300,0,0,232 21510,11008,0,0,592
 overset replace-all view semantics 215,0,2,0,672 300,0,2,0,4200 456,0,2,0,10752
-overset replace-all view targets 199,49,0,0,0 200,1346,0,0,0 200,3756,0,0,0
+overset replace-all view targets 199,49,1,0,0 200,1346,1,0,0 200,3756,1,0,0
 overset replace-all view page-semantics 38,46,0,0,84 8,76,0,0,84 4,80,0,0,84
 overset replace-all view inspection 38,0,0,0,21576 8,0,0,0,4953 4,0,0,0,2827
 overset replace-all view serialization 0,0,14,41,200 0,0,98,11,368 0,0,254,7,680
@@ -488,7 +488,7 @@ overset replace-all whole pagination 247,0,0,0,0 1545,0,0,0,0 3955,0,0,0,0
 overset replace-all whole glyph-geometry 1525,0,9857,0,0 4928,0,3214,0,182 11480,74,8238,0,182
 overset replace-all whole display 1891,688,0,0,37 8946,4300,0,0,232 18942,11008,0,0,592
 overset replace-all whole semantics 215,0,2,0,672 300,0,2,0,4200 382,0,2,0,7718
-overset replace-all whole targets 199,49,0,0,0 200,1346,0,0,0 200,3756,0,0,0
+overset replace-all whole targets 199,49,1,0,0 200,1346,1,0,0 200,3756,1,0,0
 overset replace-all whole page-semantics 298,374,0,0,672 303,3897,0,0,4200 229,7415,3108,0,10752
 overset replace-all whole inspection 298,0,0,0,182517 303,0,0,0,197153 229,0,0,0,163829
 overset replace-all whole serialization 0,0,0,315,1390 0,0,0,404,8698 0,0,74,486,22344
@@ -502,7 +502,7 @@ table letter view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table letter view glyph-geometry 925,1,229,0,5 4819,1,229,0,5 12049,1,229,0,5
 table letter view display 1728,940,0,0,48 9516,4920,0,0,256 23976,12311,0,0,643
 table letter view semantics 19,1,2,0,805 105,1,2,0,4699 266,1,2,0,11929
-table letter view targets 1,427,0,0,0 1,1725,0,0,0 1,4135,0,0,0
+table letter view targets 1,427,1,0,0 1,1725,1,0,0 1,4135,1,0,0
 table letter view inspection 1,0,0,0,678 1,0,0,0,680 1,0,0,0,681
 table letter view serialization 0,0,18,4,399 0,0,104,4,571 0,0,265,4,893
 table letter view html 0,0,0,876,35 0,0,0,1060,207 0,0,0,1550,529
@@ -514,7 +514,7 @@ table letter whole line-geometry 720,0,200,0,311 720,0,200,0,1609 720,0,200,0,40
 table letter whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table letter whole glyph-geometry 925,18,229,0,5 4819,104,229,0,5 12049,265,229,0,5
 table letter whole display 987,940,0,0,48 4881,4920,0,0,256 12111,12311,0,0,643
-table letter whole targets 1,427,0,0,0 1,1725,0,0,0 1,4135,0,0,0
+table letter whole targets 1,427,1,0,0 1,1725,1,0,0 1,4135,1,0,0
 table letter whole page-semantics 1,62,858,0,921 1,62,4752,0,4815 1,62,11982,0,12045
 table letter whole inspection 1,0,0,0,798 1,0,0,0,1605 1,0,0,0,3369
 table letter whole serialization 0,0,18,4,1174 0,0,104,4,5412 0,0,265,4,13286
@@ -528,7 +528,7 @@ table enter view pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
 table enter view glyph-geometry 938,0,167,0,4 4832,0,167,0,4 12062,0,167,0,4
 table enter view display 1855,942,0,0,48 9643,4922,0,0,256 24103,12313,0,0,643
 table enter view semantics 21,0,2,0,923 107,0,2,0,4817 268,0,2,0,12047
-table enter view targets 2,428,0,0,0 2,1726,0,0,0 2,4136,0,0,0
+table enter view targets 2,428,1,0,0 2,1726,1,0,0 2,4136,1,0,0
 table enter view inspection 1,0,0,0,1386 1,0,0,0,1388 1,0,0,0,1389
 table enter view serialization 0,0,17,4,390 0,0,103,4,562 0,0,264,4,884
 table enter view html 0,0,0,1102,34 0,0,0,1286,206 0,0,0,1776,528
@@ -540,7 +540,7 @@ table enter whole line-geometry 471,0,299,0,369 471,0,299,0,1667 471,0,299,0,407
 table enter whole pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
 table enter whole glyph-geometry 941,16,170,0,4 4835,102,170,0,4 12065,263,170,0,4
 table enter whole display 1182,942,0,0,48 5076,4922,0,0,256 12306,12313,0,0,643
-table enter whole targets 2,428,0,0,0 2,1726,0,0,0 2,4136,0,0,0
+table enter whole targets 2,428,1,0,0 2,1726,1,0,0 2,4136,1,0,0
 table enter whole page-semantics 5,240,678,0,923 5,240,4572,0,4817 5,240,11802,0,12047
 table enter whole inspection 1,0,0,0,1731 1,0,0,0,2565 1,0,0,0,4359
 table enter whole serialization 0,0,16,6,1284 0,0,102,6,5522 0,0,263,6,13396
@@ -554,7 +554,7 @@ table backspace view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table backspace view glyph-geometry 1040,2,164,0,7 4934,2,164,0,7 12164,2,164,0,7
 table backspace view display 1739,942,0,0,48 9527,4922,0,0,256 23987,12313,0,0,643
 table backspace view semantics 200,0,2,0,923 286,0,2,0,4817 447,0,2,0,12047
-table backspace view targets 181,247,0,0,0 181,1545,0,0,0 181,3955,0,0,0
+table backspace view targets 181,247,1,0,0 181,1545,1,0,0 181,3955,1,0,0
 table backspace view inspection 69,0,0,0,17489 69,0,0,0,17610 69,0,0,0,17679
 table backspace view serialization 0,0,18,71,355 0,0,104,71,527 0,0,265,71,849
 table backspace view html 0,0,0,775,36 0,0,0,959,208 0,0,0,1449,530
@@ -566,7 +566,7 @@ table backspace whole line-geometry 513,0,206,0,364 513,0,206,0,1662 513,0,206,0
 table backspace whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table backspace whole glyph-geometry 932,18,164,0,4 4826,104,164,0,4 12056,265,164,0,4
 table backspace whole display 999,942,0,0,48 4893,4922,0,0,256 12123,12313,0,0,643
-table backspace whole targets 181,247,0,0,0 181,1545,0,0,0 181,3955,0,0,0
+table backspace whole targets 181,247,1,0,0 181,1545,1,0,0 181,3955,1,0,0
 table backspace whole page-semantics 4,65,854,0,923 4,65,4748,0,4817 4,65,11978,0,12047
 table backspace whole inspection 4,0,0,0,2198 4,0,0,0,3015 4,0,0,0,4800
 table backspace whole serialization 0,0,18,7,1110 0,0,104,7,5348 0,0,265,7,13222
@@ -584,7 +584,7 @@ table replace-all view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table replace-all view glyph-geometry 1024,1,902,0,4 4829,1,3654,0,202 12055,1,8452,0,202
 table replace-all view display 1795,942,0,0,48 9526,4922,0,0,256 23983,12313,0,0,643
 table replace-all view semantics 398,0,2,0,923 304,1,2,0,4701 465,1,2,0,11931
-table replace-all view targets 379,49,0,0,0 200,1526,0,0,0 200,3936,0,0,0
+table replace-all view targets 379,49,1,0,0 200,1526,1,0,0 200,3936,1,0,0
 table replace-all view page-semantics 25,79,117,0,221 3,83,117,0,203 2,102,117,0,221
 table replace-all view inspection 25,0,0,0,15476 3,0,0,0,7439 2,0,0,0,13775
 table replace-all view serialization 0,0,2,743,1895 0,0,1,4723,9948 0,0,3,12036,24775
@@ -602,7 +602,7 @@ table replace-all whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table replace-all whole glyph-geometry 1863,2,10943,0,4 5618,1,3260,0,202 12848,66,8068,0,202
 table replace-all whole display 2330,942,0,0,48 10118,4922,0,0,256 21686,12313,0,0,643
 table replace-all whole semantics 397,0,2,0,921 304,1,2,0,4701 400,1,2,0,9103
-table replace-all whole targets 379,49,0,0,0 200,1526,0,0,0 200,3936,0,0,0
+table replace-all whole targets 379,49,1,0,0 200,1526,1,0,0 200,3936,1,0,0
 table replace-all whole page-semantics 204,599,120,0,923 200,4500,117,0,4817 200,8838,3009,0,12047
 table replace-all whole inspection 204,0,0,0,135717 200,0,0,0,128988 200,0,0,0,135357
 table replace-all whole serialization 0,0,2,224,1903 0,0,1,306,9948 0,0,66,466,24944
@@ -680,7 +680,7 @@ list letter view graph 0,0,0,0,776 0,0,0,0,4535 0,0,0,0,11520
 list letter view pagination 1,326,0,0,0 1,2024,0,0,0 1,5179,0,0,0
 list letter view glyph-geometry 51,16,6,0,2 51,105,6,0,2 51,271,6,0,2
 list letter view display 97,80,0,0,42 97,258,0,0,260 97,590,0,0,666
-list letter view targets 25,327,0,0,0 146,2025,0,0,0 371,5180,0,0,0
+list letter view targets 25,327,1,0,0 146,2025,1,0,0 371,5180,1,0,0
 list letter view inspection 3,0,0,0,753 3,0,0,0,755 3,0,0,0,757
 list letter view serialization 0,0,16,6,221 0,0,105,6,399 0,0,271,6,731
 list letter view html 0,0,0,836,31 0,0,0,989,209 0,0,0,1571,541
@@ -690,7 +690,7 @@ list letter whole graph 0,0,0,0,776 0,0,0,0,4535 0,0,0,0,11520
 list letter whole pagination 1,326,0,0,0 1,2024,0,0,0 1,5179,0,0,0
 list letter whole glyph-geometry 51,16,6,0,2 51,105,6,0,2 51,271,6,0,2
 list letter whole display 97,80,0,0,42 97,258,0,0,260 97,590,0,0,666
-list letter whole targets 25,327,0,0,0 146,2025,0,0,0 371,5180,0,0,0
+list letter whole targets 25,327,1,0,0 146,2025,1,0,0 371,5180,1,0,0
 list letter whole page-semantics 1,46,742,0,789 1,46,4868,0,4915 1,46,12533,0,12580
 list letter whole inspection 3,0,0,0,860 3,0,0,0,1696 3,0,0,0,3531
 list letter whole serialization 0,0,16,6,947 0,0,105,6,5429 0,0,271,6,13758
@@ -702,7 +702,7 @@ list enter view composer 104,218,11,0,6 104,1154,11,0,6 104,2894,11,0,6
 list enter view pagination 10,319,0,0,0 10,2017,0,0,0 10,5172,0,0,0
 list enter view glyph-geometry 102,17,22,0,4 102,106,22,0,4 102,271,22,0,4
 list enter view display 144,126,0,0,43 144,304,0,0,261 144,634,0,0,666
-list enter view targets 26,328,0,0,0 147,2026,0,0,0 372,5181,0,0,0
+list enter view targets 26,328,1,0,0 147,2026,1,0,0 372,5181,1,0,0
 list enter view inspection 6,0,0,0,2119 6,0,0,0,2131 6,0,0,0,2135
 list enter view serialization 0,0,17,9,221 0,0,106,9,399 0,0,271,9,729
 list enter view html 0,0,0,838,33 0,0,0,2800,211 0,0,0,6501,541
@@ -713,7 +713,7 @@ list enter whole composer 104,218,11,0,6 104,1154,11,0,6 104,2894,11,0,6
 list enter whole pagination 10,319,0,0,0 10,2017,0,0,0 10,5172,0,0,0
 list enter whole glyph-geometry 102,17,22,0,4 102,106,22,0,4 102,271,22,0,4
 list enter whole display 144,126,0,0,43 144,304,0,0,261 144,634,0,0,666
-list enter whole targets 26,328,0,0,0 147,2026,0,0,0 372,5181,0,0,0
+list enter whole targets 26,328,1,0,0 147,2026,1,0,0 372,5181,1,0,0
 list enter whole page-semantics 4,42,745,0,791 4,42,4871,0,4917 4,42,12536,0,12582
 list enter whole inspection 6,0,0,0,2356 6,0,0,0,3891 6,0,0,0,6960
 list enter whole serialization 0,0,17,9,952 0,0,106,9,5434 0,0,271,9,13759
@@ -725,7 +725,7 @@ list backspace view composer 261,310,25,0,7 261,1246,25,0,7 261,2986,25,0,7
 list backspace view pagination 23,304,0,0,0 23,2002,0,0,0 23,5157,0,0,0
 list backspace view glyph-geometry 149,15,41,0,4 149,104,41,0,4 149,269,41,0,4
 list backspace view display 284,171,0,0,43 284,349,0,0,261 284,679,0,0,666
-list backspace view targets 26,323,0,0,0 147,2021,0,0,0 372,5176,0,0,0
+list backspace view targets 26,323,1,0,0 147,2021,1,0,0 372,5176,1,0,0
 list backspace view inspection 7,0,0,0,2763 7,0,0,0,2769 7,0,0,0,2775
 list backspace view serialization 0,0,16,10,220 0,0,105,10,398 0,0,270,10,728
 list backspace view html 0,0,0,925,32 0,0,0,2887,210 0,0,0,6588,540
@@ -736,7 +736,7 @@ list backspace whole composer 261,310,25,0,7 261,1246,25,0,7 261,2986,25,0,7
 list backspace whole pagination 23,304,0,0,0 23,2002,0,0,0 23,5157,0,0,0
 list backspace whole glyph-geometry 149,16,41,0,4 149,105,41,0,4 149,270,41,0,4
 list backspace whole display 238,171,0,0,43 238,349,0,0,261 238,679,0,0,666
-list backspace whole targets 26,323,0,0,0 147,2021,0,0,0 372,5176,0,0,0
+list backspace whole targets 26,323,1,0,0 147,2021,1,0,0 372,5176,1,0,0
 list backspace whole page-semantics 4,88,699,0,791 4,88,4825,0,4917 4,88,12490,0,12582
 list backspace whole inspection 7,0,0,0,3007 7,0,0,0,4553 7,0,0,0,7629
 list backspace whole serialization 0,0,16,11,997 0,0,105,11,5479 0,0,270,11,13804
@@ -754,7 +754,7 @@ list replace-all view pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0
 list replace-all view glyph-geometry 939,0,762,0,25 4946,0,3846,0,200 12600,0,9237,0,202
 list replace-all view display 1687,809,0,0,43 9855,5024,0,0,261 25179,12854,0,0,666
 list replace-all view semantics 288,0,2,0,791 307,0,2,0,4917 472,0,2,0,12582
-list replace-all view targets 240,58,0,0,0 345,1826,0,0,0 570,4981,0,0,0
+list replace-all view targets 240,58,1,0,0 345,1826,1,0,0 570,4981,1,0,0
 list replace-all view page-semantics 39,99,0,0,138 5,134,0,0,139 3,136,0,0,139
 list replace-all view inspection 43,0,0,0,25980 10,0,0,0,9232 8,0,0,0,15402
 list replace-all view serialization 0,0,1,710,1625 0,0,1,4892,10146 0,0,1,12705,25941
@@ -772,7 +772,7 @@ list replace-all whole pagination 327,0,0,0,0 2025,0,0,0,0 5180,0,0,0,0
 list replace-all whole glyph-geometry 1662,1,586,0,25 5732,1,3457,0,200 13391,72,8851,0,202
 list replace-all whole display 2178,809,0,0,43 10440,5024,0,0,261 22461,12854,0,0,666
 list replace-all whole semantics 287,0,2,0,788 306,0,2,0,4915 400,0,2,0,9342
-list replace-all whole targets 240,58,0,0,0 345,1826,0,0,0 570,4981,0,0,0
+list replace-all whole targets 240,58,1,0,0 345,1826,1,0,0 570,4981,1,0,0
 list replace-all whole page-semantics 204,583,4,0,791 200,4714,3,0,4917 200,9070,3312,0,12582
 list replace-all whole inspection 227,0,0,0,140329 345,0,0,0,148538 471,0,0,0,168787
 list replace-all whole serialization 0,0,1,246,1635 0,0,1,453,10154 0,0,72,744,26050
@@ -785,7 +785,7 @@ list marker view composer 4,495,6,0,4 4,2855,6,0,4 4,4649,6,0,4
 list marker view pagination 5,322,0,0,0 5,2020,0,0,0 5,5175,0,0,0
 list marker view glyph-geometry 100,17,11,0,3 100,106,11,0,3 100,271,11,0,3
 list marker view display 146,126,0,0,43 146,304,0,0,261 146,634,0,0,666
-list marker view targets 26,323,0,0,0 147,2021,0,0,0 372,5176,0,0,0
+list marker view targets 26,323,1,0,0 147,2021,1,0,0 372,5176,1,0,0
 list marker view page-semantics 1,46,91,0,138 1,46,92,0,139 1,46,92,0,139
 list marker view inspection 4,0,0,0,4067 4,0,0,0,6468 4,0,0,0,13521
 list marker view serialization 0,0,17,6,1550 0,0,106,6,10159 0,0,271,6,26119
@@ -798,7 +798,7 @@ list marker whole composer 4,495,6,0,4 4,2855,6,0,4 4,4649,6,0,4
 list marker whole pagination 5,322,0,0,0 5,2020,0,0,0 5,5175,0,0,0
 list marker whole glyph-geometry 100,17,11,0,3 100,106,11,0,3 100,271,11,0,3
 list marker whole display 146,126,0,0,43 146,304,0,0,261 146,634,0,0,666
-list marker whole targets 26,323,0,0,0 147,2021,0,0,0 372,5176,0,0,0
+list marker whole targets 26,323,1,0,0 147,2021,1,0,0 372,5176,1,0,0
 list marker whole page-semantics 1,46,744,0,791 1,46,4870,0,4917 1,46,12535,0,12582
 list marker whole inspection 4,0,0,0,4035 4,0,0,0,3895 4,0,0,0,6388
 list marker whole serialization 0,0,17,6,907 0,0,106,6,5389 0,0,271,6,13714

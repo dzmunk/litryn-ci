@@ -176,14 +176,42 @@ static inline void litryn_inspection_chunk_region_box(const litryn_inspection_ch
     box[3] = box[1] + (litryn_i64)c->height;
 }
 
+/* The global line of region i of a segment: litryn_inspection_segment_region's, unboxed. */
+static inline size_t litryn_inspection_segment_line(const litryn_inspection_segment *s, size_t i)
+{
+    return s->line + s->regions[i].line;
+}
+
+/* The fields an editing reader uses, without reconstructing the hit box or
+ * contributor interval. A binding has exactly the full region's numbers. */
+typedef struct litryn_inspection_binding
+{
+    size_t line, cluster, edit_target;
+    litryn_inspection_edit_state edit_state;
+    bool layout_generated;
+} litryn_inspection_binding;
+
+static inline litryn_inspection_binding
+litryn_inspection_segment_binding(const litryn_inspection_segment *s, size_t i)
+{
+    const litryn_inspection_chunk_region *c = &s->regions[i];
+    const unsigned edit_state = (unsigned)c->kind >> 3;
+    return (litryn_inspection_binding){
+        .line = litryn_inspection_segment_line(s, i),
+        .cluster = c->cluster == UINT32_MAX ? SIZE_MAX : s->cluster + c->cluster,
+        .layout_generated = (c->flags & 2u) != 0,
+        .edit_state = (litryn_inspection_edit_state)edit_state,
+        .edit_target =
+            edit_state == (unsigned)LITRYN_INSPECTION_EDIT_TARGET ? s->target + c->edit_target : 0};
+}
+
 /* Region i of a segment with every number made global. Inline: a caller reading two fields of
  * it pays for two. */
 static inline litryn_inspection_region
 litryn_inspection_segment_region(const litryn_inspection_segment *s, size_t i)
 {
     const litryn_inspection_chunk_region *c = &s->regions[i];
-    const unsigned edit_state = (unsigned)c->kind >> 3;
-    const bool targeted = edit_state == (unsigned)LITRYN_INSPECTION_EDIT_TARGET;
+    const litryn_inspection_binding binding = litryn_inspection_segment_binding(s, i);
     litryn_i64 box[4];
     litryn_inspection_chunk_region_box(s->chunk, c, box);
     /* Each sum is a number the chunk was built from, so each fits its field again. */
@@ -192,24 +220,18 @@ litryn_inspection_segment_region(const litryn_inspection_segment *s, size_t i)
         .top = box[1] + s->y,
         .right = box[2] + s->x,
         .bottom = box[3] + s->y,
-        .cluster = c->cluster == UINT32_MAX ? SIZE_MAX : s->cluster + c->cluster,
+        .cluster = binding.cluster,
         .page = (litryn_u32)s->page,
-        .line = (litryn_u32)(s->line + c->line),
+        .line = (litryn_u32)binding.line,
         .first_contributor =
             (litryn_u32)(s->first_contributor + c->first_contributor - s->contributor_shift),
         .contributor_count = c->contributor_count,
         .kind = (litryn_inspection_region_kind)(c->kind & 7u),
         .ordinary = (c->flags & 1u) != 0,
-        .layout_generated = (c->flags & 2u) != 0,
+        .layout_generated = binding.layout_generated,
         .direct_source = (c->flags & 4u) != 0,
-        .edit_state = (litryn_inspection_edit_state)edit_state,
-        .edit_target = targeted ? s->target + c->edit_target : 0};
-}
-
-/* The global line of region i of a segment: litryn_inspection_segment_region's, unboxed. */
-static inline size_t litryn_inspection_segment_line(const litryn_inspection_segment *s, size_t i)
-{
-    return s->line + s->regions[i].line;
+        .edit_state = binding.edit_state,
+        .edit_target = binding.edit_target};
 }
 
 typedef struct litryn_inspection_limits
@@ -353,21 +375,24 @@ typedef struct litryn_inspection_reader
  * it to its inspection first; refuses an index past the inspection's. */
 litryn_result litryn_inspection_reader_seek(litryn_inspection_reader *, size_t i, bool contributor);
 
+static inline litryn_result litryn_inspection_bind_region(litryn_inspection_reader *r, size_t i)
+{
+    const litryn_inspection_segment *g = r->regions;
+    return !g || i < g->first_region || i - g->first_region >= g->region_count
+               ? litryn_inspection_reader_seek(r, i, false)
+               : LITRYN_OK;
+}
+
 static inline litryn_result litryn_inspection_read_region(litryn_inspection_reader *r, size_t i,
                                                           litryn_inspection_region *out)
 {
-    const litryn_inspection_segment *g = r->regions;
-    if (!g || i < g->first_region || i - g->first_region >= g->region_count)
+    const litryn_result status = litryn_inspection_bind_region(r, i);
+    if (status == LITRYN_OK)
     {
-        const litryn_result s = litryn_inspection_reader_seek(r, i, false);
-        if (s != LITRYN_OK)
-        {
-            return s;
-        }
-        g = r->regions;
+        const litryn_inspection_segment *g = r->regions;
+        *out = litryn_inspection_segment_region(g, i - g->first_region);
     }
-    *out = litryn_inspection_segment_region(g, i - g->first_region);
-    return LITRYN_OK;
+    return status;
 }
 
 static inline litryn_result litryn_inspection_read_contributor(litryn_inspection_reader *r,

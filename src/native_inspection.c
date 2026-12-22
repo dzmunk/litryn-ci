@@ -764,11 +764,12 @@ static litryn_result held_check(litryn_allocator a, held *h, size_t page, size_t
     }
     if (h->count >= h->slots / 2)
     {
-        const size_t slots = h->slots ? 2 * h->slots : 16;
-        if (slots > SIZE_MAX / sizeof(size_t) / 2)
+        /* Check both arrays at twice the capacity before doubling. */
+        if (h->slots > SIZE_MAX / sizeof(size_t) / 4)
         {
             return LITRYN_ERROR_LIMIT;
         }
+        const size_t slots = h->slots ? 2 * h->slots : 16;
         held g = {.slots = slots, .count = h->count, .page = page};
         TRY(allocate(a, NULL, slots, sizeof(size_t), _Alignof(size_t), (void **)&g.keys));
         litryn_result s =

@@ -30,7 +30,8 @@ static const litryn_driver_records setup_records = {.hold = setup_hold, .drop = 
 
 static const setup_row *read_row(frame_composition *f, size_t i)
 {
-    return litryn_driver_record_at(f->set.rows.sequence, &f->reader, i);
+    const litryn_driver_sequence *rows = f->measured ? f->measured : f->set.rows.sequence;
+    return litryn_driver_record_at(rows, &f->reader, i);
 }
 
 const litryn_paragraph_record *litryn_frame_record_at(void *user, size_t paragraph)
@@ -840,6 +841,29 @@ static litryn_result build_set(setup_walk *w, const litryn_rows *last,
     return litryn_rows_build(&stage, last, changes, count, remade, work, out);
 }
 
+static litryn_result charge_rows(frame_composition *f, size_t count)
+{
+    const size_t limit = f->request->limits.storage_bytes;
+    if (f->storage > limit || count > (limit - f->storage) / sizeof(setup_row))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    f->storage += count * sizeof(setup_row);
+    return LITRYN_OK;
+}
+
+static litryn_result charge_sequence(frame_composition *f, const litryn_driver_sequence *sequence)
+{
+    const size_t bytes = litryn_driver_sequence_bytes(sequence);
+    const size_t limit = f->request->limits.storage_bytes;
+    if (f->storage > limit || bytes > limit - f->storage)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    f->storage += bytes;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_paragraph_set_build(frame_composition *f,
                                          const litryn_typesetting_report *shape,
                                          const litryn_typesetting_view *view,
@@ -848,12 +872,7 @@ litryn_result litryn_paragraph_set_build(frame_composition *f,
                                          litryn_stage_count *work)
 {
     const litryn_text_layout_frames *input = f->request->frames;
-    const size_t limit = f->request->limits.storage_bytes;
-    if (f->storage > limit || f->paragraphs > (limit - f->storage) / sizeof(setup_row))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    f->storage += f->paragraphs * sizeof(setup_row);
+    FRAME_TRY(charge_rows(f, f->paragraphs));
     f->set = (paragraph_set){.generation = litryn_typesetting_generation(shape->result),
                              .has = input->inputs_has,
                              .narrowest = f->flow.split_count ? narrowest : 0,
@@ -901,17 +920,12 @@ litryn_result litryn_paragraph_set_build(frame_composition *f,
     }
     litryn_vector_destroy(&between);
     FRAME_TRY(s);
-    const size_t bytes = litryn_driver_sequence_bytes(f->set.rows.sequence);
-    if (bytes > limit - f->storage)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    f->storage += bytes;
-    return LITRYN_OK;
+    return charge_sequence(f, f->set.rows.sequence);
 }
 
-/* Once the cell widths are known, publish new rows only for quarter turns.
- * Readers of the probe's sequence never observe an in-place replacement. */
+/* The next shaping pass needs the input rows with the same unmeasured
+ * widths it will start with. Keep that sequence intact. Compose with a
+ * derived sequence that shares its records outside quarter turns. */
 static litryn_result measured_set(frame_composition *f, litryn_stage_count *work)
 {
     litryn_text_itemization_view items;
@@ -921,6 +935,7 @@ static litryn_result measured_set(frame_composition *f, litryn_stage_count *work
     FRAME_TRY(litryn_vector_init(&changes, f->allocator, sizeof(litryn_edit_range),
                                  _Alignof(litryn_edit_range)));
     litryn_result s = LITRYN_OK;
+    size_t replaced = 0;
     for (size_t i = 0; s == LITRYN_OK && i < f->paragraphs;)
     {
         i = litryn_driver_sequence_find_flagged(f->set.rows.sequence, i, SETUP_QUARTER);
@@ -934,7 +949,12 @@ static litryn_result measured_set(frame_composition *f, litryn_stage_count *work
             ++i;
         }
         const litryn_edit_range r = {first, i, i - first};
+        replaced += r.length;
         s = i == first ? LITRYN_ERROR_INVALID_ARGUMENT : litryn_vector_append(&changes, &r, 1);
+    }
+    if (s == LITRYN_OK)
+    {
+        s = charge_rows(f, replaced);
     }
     litryn_rows rows = {0};
     if (s == LITRYN_OK)
@@ -947,10 +967,9 @@ static litryn_result measured_set(frame_composition *f, litryn_stage_count *work
         litryn_driver_sequence_drop(rows.sequence);
         return s;
     }
-    litryn_driver_sequence_drop(f->set.rows.sequence);
-    f->set.rows = rows;
+    f->measured = rows.sequence;
     f->reader = (litryn_driver_reader){0};
-    return LITRYN_OK;
+    return charge_sequence(f, f->measured);
 }
 
 /* Quarter-turned cells' measures (`rotation: 90deg | 270deg`, LANGUAGE §8): each such cell's

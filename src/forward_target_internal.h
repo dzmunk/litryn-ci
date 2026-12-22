@@ -28,9 +28,38 @@ typedef struct litryn_forward_answering
     litryn_forward_limits limits;
     const litryn_visual_admission *admission;
     size_t planner_bytes;
+    size_t content_of; /* Last authority resolved in this capture, initially SIZE_MAX. */
+    litryn_authored_handle content;
     const void **answers_domain;
     litryn_vector *given; /* Token and answer pairs, for the next capture. */
 } litryn_forward_answering;
+
+/* Mappings and paragraph markers share the same fixed authority table and
+ * authored snapshot throughout one capture. Never carry the lookup across
+ * captures or use it for the planner's fresh dispatch check. */
+static inline litryn_result litryn_forward_capture_content(litryn_forward_answering *c,
+                                                           litryn_forward_targets *targets,
+                                                           size_t authority,
+                                                           litryn_authored_handle *out)
+{
+    if (authority == SIZE_MAX || c->content_of != authority)
+    {
+        const litryn_result s =
+            litryn_visual_authority_content(targets, c->v, c->authored, authority, out);
+        if (s != LITRYN_OK)
+        {
+            return s;
+        }
+        ++targets->work.compared;
+        c->content_of = authority;
+        c->content = *out;
+    }
+    else
+    {
+        *out = c->content;
+    }
+    return LITRYN_OK;
+}
 
 static inline litryn_result litryn_forward_charge(size_t *value, size_t n, size_t cap)
 {
@@ -53,7 +82,7 @@ typedef struct litryn_forward_markers
     litryn_authored_handle content;
 } litryn_forward_markers;
 
-litryn_result litryn_forward_capture_paragraph(const litryn_forward_answering *c,
+litryn_result litryn_forward_capture_paragraph(litryn_forward_answering *c,
                                                litryn_forward_targets *t, size_t i, size_t held,
                                                size_t capacity, bool direct_source,
                                                const litryn_forward_target *previous,

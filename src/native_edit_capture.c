@@ -1,4 +1,5 @@
 #include "native_edit_capture.h"
+#include "native_edit_regions.h"
 #include "native_edit_sources.h"
 #include "page_semantic_items.h"
 #include "turn_map.h"
@@ -1550,42 +1551,6 @@ static litryn_result caret_cell(const litryn_text_display_view *d,
     return empty_cell(cell, end, edges, cells, bends, sources);
 }
 
-/* The first region past page p, from *region on: regions are in page order, one inspection
- * segment for each page with regions. A page passed through reads none of its own. */
-static litryn_result regions_after(litryn_inspection_reader *r, size_t region_count, size_t p,
-                                   size_t *region)
-{
-    if (*region >= region_count)
-    {
-        return LITRYN_OK;
-    }
-    TRY(litryn_inspection_reader_seek(r, *region, false));
-    const litryn_inspection_segment *g = r->segments;
-    size_t lo = (size_t)(r->regions - g);
-    size_t hi = r->segment_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (g[mid].page <= p)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    if (lo == r->segment_count)
-    {
-        *region = region_count;
-    }
-    else if (g[lo].first_region > *region)
-    {
-        *region = g[lo].first_region;
-    }
-    return LITRYN_OK;
-}
-
 /* Page p's cells and their stop sources from page q of the last capture, rebased. Their word edges
  * stand when the last capture classified every target (annotate_words classifies again only the
  * segments a new cell shares); otherwise they are cleared and classified with the rest. */
@@ -1935,7 +1900,8 @@ litryn_result litryn_native_edit_capture_create(
     litryn_text_display_reader d_read = litryn_text_display_read(&d);
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_native_inspection_get(inspection, &in, &w));
-    litryn_inspection_reader reader = {.inspection = inspection};
+    litryn_native_edit_regions regions = {.reader = {.inspection = inspection},
+                                          .count = in.region_count};
     if (targets->view != litryn_render_frame_semantics(frame) ||
         in.identity.frame != d.publication || in.identity.evaluation != s.identity.evaluation ||
         in.identity.resources != d.resource_namespace ||
@@ -1999,7 +1965,6 @@ litryn_result litryn_native_edit_capture_create(
      * it outlives every capture that may hold them (litryn_native_source_pass checks each chunk's).
      */
     const litryn_allocator share = records;
-    size_t region = 0;
     /* The inline maths broken into pieces being gathered on a line: its line, target and left. */
     size_t piece_line = SIZE_MAX;
     size_t piece_target = SIZE_MAX;
@@ -2100,7 +2065,7 @@ litryn_result litryn_native_edit_capture_create(
         if (!litryn_text_display_page_exact(&d, physical->page))
         {
             /* A pending page between exact ones: no cells, regions or gaps. */
-            r = regions_after(&reader, in.region_count, physical->page, &region);
+            r = litryn_native_edit_regions_after(&regions, physical->page);
             const size_t end = litryn_text_display_page_at(&d, physical->page).first_line +
                                litryn_text_display_page_at(&d, physical->page).line_count;
             while (gaps && gap_cursor < gaps->placements.length &&
@@ -2127,7 +2092,7 @@ litryn_result litryn_native_edit_capture_create(
             }
             if (r == LITRYN_OK)
             {
-                r = regions_after(&reader, in.region_count, physical->page, &region);
+                r = litryn_native_edit_regions_after(&regions, physical->page);
             }
             const size_t end = line_id + litryn_text_display_page_at(&d, physical->page).line_count;
             while (gaps && gap_cursor < gaps->placements.length &&
@@ -2247,22 +2212,8 @@ litryn_result litryn_native_edit_capture_create(
                 litryn_text_display_page_cluster(shown, i - shown->first_cluster);
             const litryn_text_display_cluster *c = &c_value;
             const litryn_glyph_geometry_cluster *g = &c->geometry;
-            litryn_inspection_region at = {0};
-            while (region < in.region_count)
-            {
-                r = litryn_inspection_read_region(&reader, region, &at);
-                if (r != LITRYN_OK ||
-                    !(at.line < line_id || (at.line == line_id && at.cluster < i)))
-                {
-                    break;
-                }
-                if (visits++ == limits.construction_visits)
-                {
-                    r = LITRYN_ERROR_LIMIT;
-                    break;
-                }
-                ++region;
-            }
+            r = litryn_native_edit_regions_seek(&regions, line_id, i, &visits,
+                                                limits.construction_visits);
             if (r != LITRYN_OK)
             {
                 break;
@@ -2277,11 +2228,12 @@ litryn_result litryn_native_edit_capture_create(
              * hyphen). The bridge has no stops and no highlight; adjacency passes over it, so
              * Backspace and Delete beside it take it whole. Any other cluster is admitted by its
              * own region's edit target alone. */
-            const bool regioned = region < in.region_count && at.cluster == i;
+            const litryn_inspection_binding *at = &regions.first;
+            const bool regioned = regions.have_first && at->cluster == i;
             litryn_glyph_turn turn = {0};
             const bool bent = turned && litryn_text_display_cluster_turn(shown, c, &turn);
             bool bridge = g->suppressed || g->display_empty ||
-                          (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
+                          (regioned ? at->layout_generated : g->inline_start == g->inline_end) ||
                           (turned && !bent);
             /* The space a soft wrap hangs at its line's end shows nothing, but the place after it
              * is that line's end (litryn_native_edit_hanging): a cell of its own, after the
@@ -2297,7 +2249,7 @@ litryn_result litryn_native_edit_capture_create(
              * with its two stops, so Delete at the paragraph's start takes it as the grapheme it
              * is (EDITING "Unicode boundaries"). */
             const bool opening_empty = bridge && !g->suppressed &&
-                                       !(regioned && at.layout_generated) && !(turned && !bent) &&
+                                       !(regioned && at->layout_generated) && !(turned && !bent) &&
                                        c->logical_start == p->logical_start;
             size_t target = SIZE_MAX;
             if (bridge)
@@ -2314,9 +2266,9 @@ litryn_result litryn_native_edit_capture_create(
                                         litryn_forward_target_at(targets, &near, target).kind ==
                                             LITRYN_FORWARD_TARGET_TEXT);
             }
-            else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
+            else if (regioned && at->edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
-                target = at.edit_target;
+                target = at->edit_target;
             }
             if (target == SIZE_MAX)
             {
@@ -2324,17 +2276,13 @@ litryn_result litryn_native_edit_capture_create(
             }
             /* A cluster whose regions are two texts' (piece_regions, inspection_capture.c). */
             bool split = false;
-            if (!bridge && regioned && region + 1 < in.region_count)
+            if (!bridge && regioned)
             {
-                litryn_inspection_region beside = {0};
-                r = litryn_inspection_read_region(&reader, region + 1, &beside);
+                r = litryn_native_edit_regions_split(&regions, line_id, i, target, &split);
                 if (r != LITRYN_OK)
                 {
                     break;
                 }
-                split = beside.line == line_id && beside.cluster == i &&
-                        beside.edit_state == LITRYN_INSPECTION_EDIT_TARGET &&
-                        beside.edit_target != target;
             }
             if (split)
             {

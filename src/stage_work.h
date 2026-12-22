@@ -29,6 +29,7 @@ typedef enum litryn_stage
     LITRYN_STAGE_GLYPH_GEOMETRY,
     LITRYN_STAGE_DISPLAY,
     LITRYN_STAGE_SEMANTICS,
+    /* Compared counts the authorities checked against the capture's snapshot. */
     LITRYN_STAGE_TARGETS,
     LITRYN_STAGE_PAGE_SEMANTICS,
     LITRYN_STAGE_INSPECTION,
