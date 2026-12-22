@@ -16,7 +16,7 @@ typedef litryn_optimizer_evaluated evaluated;
  * its first indent too, and its second to its cap's last line less its drop cap's width
  * (LANGUAGE §4); a split paragraph's lane measures in every region, its first line's less its
  * first indent. */
-static litryn_layout_unit region_measure(const builder *b, size_t region, size_t ordinal)
+static litryn_layout_unit sample_measure(const builder *b, size_t slot, size_t ordinal)
 {
     const litryn_paragraph_flow *f = b->request->flow;
     if (b->split_lanes)
@@ -28,10 +28,7 @@ static litryn_layout_unit region_measure(const builder *b, size_t region, size_t
         return b->request->max_inline_advance;
     }
     /* A spanning paragraph has its span's measure wherever it stands (span_measures). */
-    const litryn_layout_unit measure =
-        b->span_measure
-            ? b->span_measure
-            : f->regions[region < f->region_count ? region : f->region_count - 1].measure;
+    const litryn_layout_unit measure = b->span_measure ? b->span_measure : f->regions[slot].measure;
     litryn_layout_unit indent = b->paragraph_indent;
     if (ordinal && ordinal < b->cap_lines && b->cap_width < INT64_MAX - indent)
     {
@@ -43,6 +40,13 @@ static litryn_layout_unit region_measure(const builder *b, size_t region, size_t
     }
     /* An indent as wide as the measure leaves one unit: lines stay visibly overfull. */
     return measure > indent ? measure - indent : 1;
+}
+
+static litryn_layout_unit region_measure(const builder *b, size_t region, size_t ordinal)
+{
+    const litryn_paragraph_flow *f = b->request->flow;
+    const size_t at = !f->region_count || region < f->region_count ? region : f->region_count - 1;
+    return sample_measure(b, litryn_paragraph_region_slot(f->region_map, at), ordinal);
 }
 
 /* An edge from the paragraph's start to a candidate other than its first line's end
@@ -244,7 +248,7 @@ static litryn_result wrap_room(const builder *b, size_t region, litryn_layout_un
     {
         return LITRYN_OK;
     }
-    const litryn_layout_unit full = f->regions[region].measure;
+    const litryn_layout_unit full = litryn_paragraph_flow_region(f, region).measure;
     const litryn_layout_unit band = height > 0 ? height : 1;
     /* The blocks meeting the band: one run of the list, which ascends by region. */
     size_t first = 0;
@@ -379,9 +383,10 @@ static litryn_result where_line(const builder *b, const litryn_optimizer_cursor 
                                 litryn_layout_unit measure, wrap_where *out)
 {
     *out = (wrap_where){.action = WHERE_PLACE, .top = top, .measure = measure};
-    const litryn_layout_unit full = cursor->region < b->request->flow->region_count
-                                        ? b->request->flow->regions[cursor->region].measure
-                                        : 0;
+    const litryn_layout_unit full =
+        cursor->region < b->request->flow->region_count
+            ? litryn_paragraph_flow_region(b->request->flow, cursor->region).measure
+            : 0;
     const litryn_layout_unit indents = full - region_measure(b, cursor->region, ordinal);
     wrap_band band;
     if (!v.above && !v.below && !cursor->row_next)
@@ -944,11 +949,11 @@ static litryn_layout_unit flow_widest(const builder *b, size_t ordinal)
 {
     const litryn_paragraph_flow *f = b->request->flow;
     size_t widest = 0;
-    for (size_t i = 1; i < f->region_count; ++i)
+    for (size_t i = 1; i < litryn_paragraph_region_samples(f); ++i)
     {
         widest = f->regions[i].measure > f->regions[widest].measure ? i : widest;
     }
-    return region_measure(b, widest, ordinal);
+    return sample_measure(b, widest, ordinal);
 }
 
 /* Glyph scaling or letter spacing with lines of unequal measures (per-line measures, or a flow's
@@ -970,9 +975,13 @@ static bool scaled_unequal(const litryn_paragraph_optimizer_request *q)
     }
     const litryn_paragraph_flow *f = q->flow;
     bool unequal = f && f->wrap_count;
-    for (size_t i = 0; f && !unequal && i < f->region_count; ++i)
+    for (size_t i = 1; f && !unequal && i < litryn_paragraph_region_samples(f); ++i)
     {
-        unequal = f->regions[i].measure != f->regions[0].measure || (f->shaped && f->shaped[i]);
+        unequal = f->regions[i].measure != f->regions[0].measure;
+    }
+    for (size_t i = 0; f && f->shaped && !unequal && i < f->region_count; ++i)
+    {
+        unequal = f->shaped[i] != 0;
     }
     return unequal;
 }
@@ -1019,13 +1028,13 @@ static void window_open(builder *b, const litryn_optimizer_cursor *at)
     {
         return;
     }
-    const litryn_layout_unit measure = f->regions[at->region].measure;
+    const litryn_layout_unit measure = litryn_paragraph_flow_region(f, at->region).measure;
     size_t end = at->region;
     size_t w = 0;
     litryn_layout_unit limit = 0;
     for (; end < f->region_count; ++end)
     {
-        if (f->regions[end].measure != measure)
+        if (litryn_paragraph_flow_region(f, end).measure != measure)
         {
             break;
         }
@@ -1059,7 +1068,9 @@ static void window_open(builder *b, const litryn_optimizer_cursor *at)
     b->window = true;
     b->window_first = at->region;
     b->window_end = end;
-    b->window_limit = end < f->region_count && f->regions[end].measure == measure ? limit : 0;
+    b->window_limit =
+        end < f->region_count && litryn_paragraph_flow_region(f, end).measure == measure ? limit
+                                                                                         : 0;
 }
 
 /* Whether the windowed search's best complete state is the full search's. Lines no taller than

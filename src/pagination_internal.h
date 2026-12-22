@@ -49,6 +49,32 @@ typedef struct placement_inputs
     size_t area_count, note_count, notes_from, paragraphs;
 } placement_inputs;
 
+typedef struct column_wraps
+{
+    size_t first, count;
+    bool read;
+} column_wraps;
+
+/* Text wrap, placed apart from the optimizer: the blocks of column `column`,
+ * read from the graph (litryn_publishing_wraps), and the stretches a band of `height` from `used`
+ * leaves: its room (the column, or a shaped frame's stretches) less every block meeting it, those
+ * at least a quarter of the column's width, left to right, in stretches[0..2 * *count).
+ * PLACE_WRAP_ROOM with one or more, PLACE_WRAP_DOWN to *below with none, PLACE_WRAP_NEXT when a
+ * jump-column block meets it, PLACE_WRAP_NONE when no block does (and the frame is not shaped). */
+typedef enum wrap_room
+{
+    PLACE_WRAP_NONE,
+    PLACE_WRAP_ROOM,
+    PLACE_WRAP_DOWN,
+    PLACE_WRAP_NEXT
+} wrap_room;
+
+litryn_result litryn_flow_wrap_room(litryn_publishing_flow_result *r, size_t column,
+                                    litryn_layout_unit used, litryn_layout_unit height,
+                                    wrap_room *out,
+                                    litryn_layout_unit stretches[2 * LITRYN_PUBLISHING_STRETCHES],
+                                    size_t *count, litryn_layout_unit *below);
+
 struct litryn_publishing_flow_result
 {
     litryn_allocator allocator;
@@ -69,6 +95,7 @@ struct litryn_publishing_flow_result
      * and `wrap_blocks` their blocks. The model is immutable while the flow is built, so a
      * column's blocks are the same at each of its lines. */
     litryn_vector wrap_reads, wrap_blocks;
+    litryn_publishing_wrap_sources wrap_sources;
     bool wraps_ignored;           /* The request's: no wrap is read. */
     litryn_layout_unit narrowest; /* The thread's narrowest column, which sets lane widths. */
     /* With footnotes, while the text is placed: the thread's columns, past which it goes on in

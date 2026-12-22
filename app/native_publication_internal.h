@@ -1,6 +1,6 @@
 /* The native publication's state and the calls its files make into each other: the publication
  * (native_publication.c), its story store (native_story_store.c), the keys
- * (native_publication_keys.c), the sizing of its flows
+ * (native_publication_keys.c, native_publication_geometry.c), the sizing of its flows
  * (native_publication_flow.c) and its output (native_publication_output.c). */
 #ifndef LITRYN_NATIVE_PUBLICATION_INTERNAL_H
 #define LITRYN_NATIVE_PUBLICATION_INTERNAL_H
@@ -204,10 +204,14 @@ bool litryn_native_publication_locate_text(void *user, litryn_authored_handle te
 void litryn_native_publication_search_work_take(litryn_native_search_work *work,
                                                 const litryn_text_layout_report *layout);
 
-/* native_publication_keys.c: the inputs a retained story result depends on, compared exactly. */
+/* The inputs a retained story result depends on, compared exactly. */
 /* The pages and the number of stories, apart from the rest of the shared key. */
-litryn_result litryn_native_publication_pages_key(const litryn_publishing_view *graph,
+litryn_result litryn_native_publication_pages_key(const litryn_publishing *model,
+                                                  const litryn_publishing_view *graph,
                                                   litryn_vector *key);
+litryn_result litryn_native_publication_frames_key(const litryn_publishing *model,
+                                                   const litryn_publishing_view *graph,
+                                                   size_t first, litryn_vector *key);
 /* The key every story shares. */
 litryn_result litryn_native_publication_shared_key(const litryn_native_publication_request *q,
                                                    const litryn_publishing_view *graph,

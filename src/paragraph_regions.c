@@ -14,7 +14,7 @@ static litryn_layout_unit region_extent(const builder *b, size_t region)
 {
     return b->limited && region >= b->limit_first && region < b->limit_end
                ? b->limit_extent
-               : b->request->flow->regions[region].extent;
+               : litryn_paragraph_flow_region(b->request->flow, region).extent;
 }
 
 /* A path frame's region (litryn_paragraph_flow.along). */
@@ -48,7 +48,8 @@ bool litryn_optimizer_region_holds(const builder *b, size_t region, size_t lines
     }
     /* The region's own extent, not a balancing trial's (region_extent). */
     return height <= 0 ||
-           (litryn_layout_unit)lines <= b->request->flow->regions[region].extent / height;
+           (litryn_layout_unit)lines <=
+               litryn_paragraph_flow_region(b->request->flow, region).extent / height;
 }
 
 /* Its one line placed, a path frame's region is full. */
@@ -137,11 +138,12 @@ litryn_result litryn_optimizer_grid_top(const builder *b, size_t paragraph, size
     if (!used && !litryn_paragraph_flow_lanes(f, paragraph) &&
         !litryn_paragraph_flow_anchor(f, paragraph) && !litryn_optimizer_region_origin(b, region))
     {
-        const unsigned char kind = f->first_kinds ? f->first_kinds[region] : 0;
+        const size_t slot = litryn_paragraph_region_slot(f->region_map, region);
+        const unsigned char kind = f->first_kinds ? f->first_kinds[slot] : 0;
         if (kind && paragraph < f->first_count)
         {
             stand = kind == LITRYN_FLOW_FIRST_LENGTH
-                        ? f->first_lengths[region]
+                        ? f->first_lengths[slot]
                         : litryn_paragraph_flow_first_metric(f, paragraph, kind);
         }
         else if (!kind && litryn_paragraph_flow_first_floor(f, paragraph) >= 0 &&
@@ -510,7 +512,8 @@ litryn_result litryn_optimizer_table_open(builder *b, size_t pi,
             !litryn_paragraph_flow_keep(f, pi - 1).with_next && b->cursor.region != before &&
             b->cursor.region < f->region_count && !b->cursor.used)
         {
-            const litryn_layout_unit extent = f->regions[b->cursor.region].extent;
+            const litryn_layout_unit extent =
+                litryn_paragraph_flow_region(f, b->cursor.region).extent;
             if ((b->table_header && b->table_header >= extent) ||
                 b->table_reserve >= extent - b->table_header)
             {
@@ -586,7 +589,7 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
         litryn_optimizer_cursor end = b->turn_top;
         end.used += b->turn_inset + measure + after;
         if (end.region < f->region_count &&
-            end.used > f->regions[end.region].extent - b->turn_top.area)
+            end.used > litryn_paragraph_flow_region(f, end.region).extent - b->turn_top.area)
         {
             b->table_overflow = true;
         }
@@ -629,7 +632,7 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
             end += litryn_paragraph_flow_spacing(f, pi).after;
             /* Above its region's footnote area (the row's carried notes). */
             if (last->region < f->region_count &&
-                end > f->regions[last->region].extent - b->cursor.area)
+                end > litryn_paragraph_flow_region(f, last->region).extent - b->cursor.area)
             {
                 b->table_overflow = true;
             }
@@ -678,10 +681,11 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
             {
                 end.used = bottom;
             }
-            if (end.region < f->region_count && end.used > f->regions[end.region].extent - end.area)
+            if (end.region < f->region_count &&
+                end.used > litryn_paragraph_flow_region(f, end.region).extent - end.area)
             {
                 b->table_overflow = true;
-                end.used = f->regions[end.region].extent - end.area;
+                end.used = litryn_paragraph_flow_region(f, end.region).extent - end.area;
             }
         }
         const litryn_paragraph_optimizer_line *ls = b->result->lines.data;
@@ -737,7 +741,8 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
         const unsigned char role = row_role(f, pi);
         const bool last = (cell & LITRYN_FLOW_TABLE_CLOSES) || row_role(f, pi + 1) != role;
         if (role == LITRYN_FLOW_ROW_BODY && b->table_reserve && end.region < f->region_count &&
-            end.used + end.area > f->regions[end.region].extent - b->table_reserve)
+            end.used + end.area >
+                litryn_paragraph_flow_region(f, end.region).extent - b->table_reserve)
         {
             b->table_overflow = true;
         }
@@ -754,7 +759,8 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
                 b->table_header = extent;
                 if ((!extent && !top.used && top.region < f->region_count) ||
                     (extent && b->table_reserve && end.region < f->region_count &&
-                     b->table_reserve >= f->regions[end.region].extent - extent))
+                     b->table_reserve >=
+                         litryn_paragraph_flow_region(f, end.region).extent - extent))
                 {
                     b->report.outcome = LITRYN_PARAGRAPH_OPTIMIZER_TABLE_ROWS;
                     b->report.paragraph = b->table_first;

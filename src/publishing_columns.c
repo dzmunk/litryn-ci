@@ -211,6 +211,7 @@ static litryn_result thread_columns(const litryn_publishing *p, size_t story, si
             out->first_baseline = i;
         }
         out->balanced |= f->column_balance && f->columns > 1;
+        out->shaped |= f->shaped;
         multiple |= f->columns > 1;
         if (i == first || f->columns < out->minimum)
         {

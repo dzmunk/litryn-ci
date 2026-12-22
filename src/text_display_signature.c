@@ -38,13 +38,13 @@ litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model,
 {
     REQUIRE(i < model->page_count);
     const litryn_publishing_page *trim = &model->pages[i];
-    if (!cache->held || !same_length(cache->width, trim->width) ||
-        !same_length(cache->height, trim->height))
+    if (!cache->held || !same_length(cache->width, trim->paper->width) ||
+        !same_length(cache->height, trim->paper->height))
     {
         TRY(litryn_publishing_page_materialize(trim, &cache->box));
         cache->held = true;
-        cache->width = trim->width;
-        cache->height = trim->height;
+        cache->width = trim->paper->width;
+        cache->height = trim->paper->height;
     }
     litryn_page_box box = cache->box;
     box.consumed_flow_extent = box.body_bottom - box.body_top;

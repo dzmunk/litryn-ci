@@ -208,7 +208,8 @@ static litryn_result facts_graphics(const litryn_native_scene *s,
                                     unsigned *renumbered, size_t most)
 {
     const litryn_text_svg_graphic *graphics = s->graphics.data;
-    unsigned seen = 0, written = 0;
+    unsigned seen = 0;
+    unsigned written = 0;
     size_t on = SIZE_MAX;
     for (size_t i = 0; i < s->graphics.length; ++i)
     {
@@ -397,27 +398,28 @@ static litryn_result facts_emit(const litryn_native_scene *s, const litryn_publi
         const litryn_publishing_page *p = &model->pages[i];
         const litryn_page_box *b = &inspection.page_boxes[i];
         TRY(facts_name(w, p->id));
-        TRY(facts_length(w, p->width));
-        TRY(facts_length(w, p->height));
+        TRY(facts_length(w, p->paper->width));
+        TRY(facts_length(w, p->paper->height));
         /* Its bleed by edge, and its slug when it has one. */
-        bool uniform = !p->slug[0].absolute.numerator && !p->slug[1].absolute.numerator &&
-                       !p->slug[2].absolute.numerator && !p->slug[3].absolute.numerator;
+        bool uniform =
+            !p->paper->slug[0].absolute.numerator && !p->paper->slug[1].absolute.numerator &&
+            !p->paper->slug[2].absolute.numerator && !p->paper->slug[3].absolute.numerator;
         for (size_t k = 1; k < 4; ++k)
         {
-            const litryn_quantity_rational *edge = &p->bleed[k].absolute,
-                                           *top = &p->bleed[0].absolute;
+            const litryn_quantity_rational *edge = &p->paper->bleed[k].absolute;
+            const litryn_quantity_rational *top = &p->paper->bleed[0].absolute;
             uniform = uniform && edge->numerator == top->numerator &&
                       edge->denominator == top->denominator && edge->negative == top->negative &&
-                      !p->bleed[k].em.numerator;
+                      !p->paper->bleed[k].em.numerator;
         }
-        TRY(facts_length(w, p->bleed[0]));
+        TRY(facts_length(w, p->paper->bleed[0]));
         for (size_t k = 1; !uniform && k < 4; ++k)
         {
-            TRY(facts_length(w, p->bleed[k]));
+            TRY(facts_length(w, p->paper->bleed[k]));
         }
         for (size_t k = 0; !uniform && k < 4; ++k)
         {
-            TRY(facts_length(w, p->slug[k]));
+            TRY(facts_length(w, p->paper->slug[k]));
         }
         FACTS((litryn_u64)b->paper_width, (litryn_u64)b->paper_height, (litryn_u64)b->body_left,
               (litryn_u64)b->body_top, (litryn_u64)b->body_right, (litryn_u64)b->body_bottom,
@@ -1106,7 +1108,8 @@ litryn_result litryn_native_scene_face_uses(const litryn_native_scene *s, litryn
             last = face;
             /* A sorted set by binary search: a document draws in few faces. */
             const litryn_u64 *held = faces.data;
-            size_t low = 0, high = faces.length;
+            size_t low = 0;
+            size_t high = faces.length;
             while (low < high)
             {
                 const size_t mid = low + (high - low) / 2;
@@ -1150,7 +1153,8 @@ litryn_result litryn_native_scene_image_uses(const litryn_native_scene *s, litry
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_text_svg_graphic *records = s->graphics.data;
-    litryn_vector maps, uses;
+    litryn_vector maps;
+    litryn_vector uses;
     TRY(litryn_vector_init(&maps, a, sizeof(litryn_affine), _Alignof(litryn_affine)));
     litryn_result r = litryn_vector_init(&uses, a, sizeof(litryn_native_image_use),
                                          _Alignof(litryn_native_image_use));

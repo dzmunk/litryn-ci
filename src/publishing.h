@@ -871,6 +871,14 @@ typedef struct litryn_publishing_wrap
     litryn_authored_origin value, binding, gap_value, gap_binding, side_value, side_binding;
 } litryn_publishing_wrap;
 
+/* Kinds of wrap a reader can encounter. A present kind still needs the
+ * column's exact placement. An absent kind has no records anywhere. */
+typedef struct litryn_publishing_wrap_sources
+{
+    bool blocks;
+    bool outlines;
+} litryn_publishing_wrap_sources;
+
 /* Whether two owners, origins, edges or wraps are the same, field by field: a record's padding is
  * never written, so its bytes may differ where every field is equal. */
 static inline bool litryn_flow_owner_same(litryn_flow_owner a, litryn_flow_owner b)
@@ -1011,20 +1019,28 @@ typedef struct litryn_publishing_margin_written
     const char *spelled[LITRYN_PUBLISHING_MARGIN_SLOTS];
 } litryn_publishing_margin_written;
 
-/* The header (field 0) or footer (1) page `page` shows (LANGUAGE "Headers and footers"), as
- * litryn_publishing_owner's margin_shown: the level writing it and its slot, a slot holding `none`
- * among them; zero where no level writes one, or on a blank page. */
-/* Pages in resolved page order. A generated page is occurrence N (1-based) of
- * flow `sequence`; its derived ID is @flow/N and it has no source record. */
-typedef struct litryn_publishing_page
+/* One resolved sheet per written page or spread blank. All generated
+ * occurrences of a flow on a given side share that side's sheet. */
+typedef struct litryn_publishing_paper
 {
-    const char *id;
     litryn_quantity_length width, height;
     /* Beyond its trim, top, right, bottom, left (LANGUAGE §7): its bleed (its own `bleed:`,
      * else its paginate's, else the document's, by edge, inside and outside by its side) and
      * the document's slug, both measured from the trim. */
     litryn_quantity_length bleed[4], slug[4];
     litryn_publishing_edges bleed_edges; /* Its own `bleed:` as written. */
+    /* Its margins, top, right, bottom, left: its own `margin:`, else its paginate's for a page
+     * written in one, else the language default (LANGUAGE §4 rule 6). */
+    litryn_quantity_length margins[4];
+    litryn_publishing_edges margin_edges; /* Its own `margin:`, resolved by side once ordered. */
+} litryn_publishing_paper;
+
+/* Pages in resolved page order. A generated page is occurrence N (1-based) of
+ * flow `sequence`; its derived ID is @flow/N and it has no source record. */
+typedef struct litryn_publishing_page
+{
+    const char *id;
+    const litryn_publishing_paper *paper;
     /* Occurrences take the current flow's origin. Only other rows store one here. */
     litryn_authored_origin own_origin, declaration;
     litryn_authored_origin body_origin;        /* Its body, empty without braces. */
@@ -1037,10 +1053,6 @@ typedef struct litryn_publishing_page
     /* A page written inside a paginate's text (LANGUAGE §4 rule 3): 1 + that flow's index,
      * else zero. It follows the occurrence on which `anchor`, its call's start, falls. */
     size_t inserted, anchor;
-    /* Its margins, top, right, bottom, left: its own `margin:`, else its paginate's for a page
-     * written in one, else the language default (LANGUAGE §4 rule 6). */
-    litryn_quantity_length margins[4];
-    litryn_publishing_edges margin_edges; /* Its own `margin:`, resolved by side once ordered. */
     unsigned char side; /* litryn_publishing_side, from its place in page order. */
     /* What a break made of it (LANGUAGE §4 rules 3 and 7, §7): LITRYN_PUBLISHING_PAGE_OPENED,
      * a paginate's page a `break-before:` page break opens, which takes `first:` decorations (a
@@ -1399,6 +1411,7 @@ typedef struct litryn_publishing_thread_columns
     unsigned minimum;
     int64_t narrowest;
     bool balanced;
+    bool shaped;          /* At least one shaped or path frame. */
     bool unequal;         /* A split needs equal widths. */
     bool uneven_span;     /* A span also needs equal column counts and gutters. */
     litryn_result status; /* A refused geometry remains local to queries. */
@@ -2957,7 +2970,8 @@ typedef struct litryn_publishing_view
     size_t effect_count;
     const litryn_publishing_wrap *wraps;
     size_t wrap_count;
-    const litryn_publishing_layer *layer_rows; /* Local to the page. Read with layer_at. */
+    litryn_publishing_wrap_sources wrap_sources; /* Objects and anchored blocks. */
+    const litryn_publishing_layer *layer_rows;   /* Local to the page. Read with layer_at. */
     size_t layer_row_count, layer_count; /* Stored and resolved. Both zero in a sizing graph. */
     /* The document's layers, bottom first, and the default's index (none without them). */
     const char *const *document_layers;
@@ -3379,6 +3393,43 @@ litryn_result litryn_publishing_build_values(
 litryn_publishing_derivation
 litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *source,
                           litryn_source_id id, const litryn_authored_result *authored, bool verify);
+
+/* The graph keeps anchor_wraps in composition order. This sparse directory
+ * addresses the same records by physical page, preserving order within a page.
+ * next is the next page with anchors, SIZE_MAX past the last one. */
+typedef struct litryn_publishing_anchor_entry
+{
+    size_t page, row;
+} litryn_publishing_anchor_entry;
+
+typedef struct litryn_publishing_anchor_range
+{
+    const litryn_publishing_anchor_entry *entries;
+    size_t count, next;
+} litryn_publishing_anchor_range;
+
+litryn_publishing_anchor_range litryn_publishing_page_anchors(const litryn_publishing *,
+                                                              size_t page);
+
+/* A range repeats its first period records through count pages. Paper reads
+ * width, height, bleed and slug. Body reads frame geometry and wraps, advancing
+ * the page, frame and occurrence by one each time. Written and spread pages
+ * stand alone. Start boundary at zero and pass it on across successive ranges
+ * of the same kind for a flow or the whole graph. Zero count means invalid. */
+typedef enum litryn_publishing_geometry_kind
+{
+    LITRYN_PUBLISHING_PAPER_GEOMETRY,
+    LITRYN_PUBLISHING_BODY_GEOMETRY
+} litryn_publishing_geometry_kind;
+
+typedef struct litryn_publishing_geometry_range
+{
+    unsigned count, period;
+} litryn_publishing_geometry_range;
+
+litryn_publishing_geometry_range litryn_publishing_geometry_at(const litryn_publishing *,
+                                                               litryn_publishing_geometry_kind kind,
+                                                               size_t page, size_t *boundary);
 /* Numbering chunks of a ready graph, held by it. */
 const struct litryn_driver_sequence *litryn_publishing_page_chunks_of(const litryn_publishing *);
 /* The text chunks of a ready graph, held by it: *count of them. */

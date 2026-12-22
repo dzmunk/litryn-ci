@@ -3662,7 +3662,7 @@ static litryn_result build_thread(builder *b)
                                         .first_line = output_line,
                                         .first_cluster = v->cluster_count,
                                         .first_glyph = v->glyph_count};
-        TRY(litryn_layout_from_length(b->model.pages[page].height, &p.block_extent));
+        TRY(litryn_layout_from_length(b->model.pages[page].paper->height, &p.block_extent));
         REQUIRE(p.block_extent > 0);
         /* Its frames, and the input lines of their columns in paint order. */
         size_t frames_end = next_frame;

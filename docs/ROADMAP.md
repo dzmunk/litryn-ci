@@ -473,10 +473,23 @@ reader still scans an unaffected range.
   follows its prefix until it agrees again. Each flow supplies exact column
   widths and rounded edges once per used side within a graph. Stories
   supply column measures for tables, splits, spans and text setup.
-- Open first. Pass stable page, frame and layer ranges from the graph to its readers.
+  Retained story keys read paper and generated body geometry by range.
+  Body ranges and wrap queries share the graph's index of anchored objects.
+  The graph identifies absent wrap kinds and threads without shaped frames.
+  Building the anchor index and checking decorations still read unchanged objects.
+  Narrow the graph's wrap summary to the pages and threads that can read each wrap.
+- Done. Frame setup and the optimizer share the graph's column ranges.
+  Balance, spanning bands, first baselines and retained placements use the same
+  logical positions. Expanded column tests cover a side change and equal suffix.
+- Done. Within the graph a flow shares paper geometry by physical side,
+  including when an insertion changes the side of every later occurrence.
+- Open first. Keep page, frame and layer geometry by range across graph updates.
+  Bound explicit spanning continuations and queries for present wraps.
   Carry changes from page order to numbering without reading every range.
   A moved source span still needs its current owner and revision. Check the first
   changed page, a shifted insertion and the first equal suffix against a full graph.
+- Done. The typography store supplies the presence of marks, nested scripts
+  and paint from fresh and retained contexts. Verify checks the full fold.
 - Open. Bound semantic reading, realization and projection. Track readers of generated
   numbers, notes, heading keeps, wrappers and objects whose counts shift.
 - Open. Replace whole walks for diagnostics, maths, missing values, code fonts and
@@ -501,7 +514,7 @@ reader still scans an unaffected range.
   plans and reject mixed generations. Retain note measurements across region changes.
 - Open. Trace the near-start split with notes at 17, 103 and 264 pages. For each
   sizing pass compare note placement and the first equal cursor, optimizer replay,
-  loading retained states and newly composed lines. Check final output against cold
+  loading retained states, placing retained lines and newly composed lines. Check final output against cold
   composition and identify why the smallest fixture takes more work than the middle one.
 - Open. Bound note, area, origin and piece scans. Reuse tails and failed passes up to
   hyphenation breaks. Check against [cost to go](PARAGRAPH_OPTIMIZATION.md#cost-to-go).

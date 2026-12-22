@@ -333,8 +333,8 @@ static litryn_result by_page(litryn_native_scene *s, child *children,
         size_t end = i + 1;
         /* A chunk can cover any of this story's lines here. Take it only for the
          * whole story on this page, even if another story paints between two frames. */
-        const litryn_glyph_geometry_page held = litryn_text_display_page_at(&c0->display, page),
-                                         *part = &held;
+        const litryn_glyph_geometry_page held = litryn_text_display_page_at(&c0->display, page);
+        const litryn_glyph_geometry_page *part = &held;
         bool run = part->first_line == lines[i].owner.local;
         for (; end < line_count && lines[end].owner.story == story; ++end)
         {
@@ -809,14 +809,14 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         for (size_t k = 0; k < 4 && s->bleed_status == LITRYN_OK; ++k)
         {
             litryn_layout_unit slug = 0;
-            if (model.pages[p].bleed[k].absolute.numerator)
+            if (model.pages[p].paper->bleed[k].absolute.numerator)
             {
                 s->bleed_status =
-                    litryn_layout_from_length(model.pages[p].bleed[k], &units.bleed[k]);
+                    litryn_layout_from_length(model.pages[p].paper->bleed[k], &units.bleed[k]);
             }
-            if (model.pages[p].slug[k].absolute.numerator && s->bleed_status == LITRYN_OK)
+            if (model.pages[p].paper->slug[k].absolute.numerator && s->bleed_status == LITRYN_OK)
             {
-                s->bleed_status = litryn_layout_from_length(model.pages[p].slug[k], &slug);
+                s->bleed_status = litryn_layout_from_length(model.pages[p].paper->slug[k], &slug);
             }
             units.media[k] = slug > units.bleed[k] ? slug : units.bleed[k];
         }
@@ -1125,7 +1125,7 @@ void litryn_native_scene_destroy(litryn_native_scene *s)
     litryn_path_segment *const *blocks = s->windows.data;
     for (size_t i = 0; i < s->windows.length; ++i)
     {
-        litryn_deallocate(s->allocator, blocks[i], WINDOW_BLOCK * 5 * sizeof(litryn_path_segment),
+        litryn_deallocate(s->allocator, blocks[i], sizeof(litryn_path_segment) * WINDOW_BLOCK * 5,
                           _Alignof(litryn_path_segment));
     }
     litryn_vector_destroy(&s->windows);

@@ -39,7 +39,22 @@ service does not choose frame membership or derive measures from line heights.
 An optional `flow` request instead supplies finite positive-width/height regions,
 a deterministic vertical-measure callback over each actually composed line, and
 optional per-paragraph before/after spacing. It is mutually exclusive with a width
-prefix. The exact search state retains both region and used
+prefix. A flow can supply explicit columns or ordered ranges of repeating
+columns. The first range starts at zero. Each stores one nonempty cycle
+in order and ends at the next range or the logical region count. Width,
+height, page and frame starts, balance flags and first baselines share a
+sample index. Positions, wraps and shaped rooms use the logical index.
+Spanning bands derive their own columns and read first baselines from
+their first physical column. They still expand the continuation.
+
+The retained placement inputs own their samples and boundaries
+(`src/paragraph_region_store.c`). Reuse compares the logical prefix and,
+for equal counts, the suffix, even if the boundaries moved. One cycle
+suffices for matching periods. For periods p and q, agreement over p+q
+positions proves the q-cycle agrees with its shift by p. Shorter overlaps
+are checked in full. Placement keys start at the cursor's actual phase.
+
+The exact search state retains both region and used
 height, as well as line count and the existing fitness/prefix state. A candidate is
 recomposed at each attempted region's real width before its height can establish
 fit. Forced/display-only continuations consume their own region width and height.

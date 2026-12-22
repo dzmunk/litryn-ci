@@ -10,6 +10,37 @@
 /* The most hyphens one paragraph's `hyphenate-across` bars, one composition each. */
 #define LITRYN_OPTIMIZER_ACROSS_BARS 4
 
+typedef struct litryn_optimizer_region_sample
+{
+    litryn_layout_unit measure, extent;
+    litryn_u64 start;
+    /* Its first line's baseline (litryn_paragraph_flow.first_kinds): the kind and the length. */
+    litryn_u64 first;
+    litryn_layout_unit first_length;
+    /* The end of the run of regions equal to this one from it. */
+    size_t run_end;
+} litryn_optimizer_region_sample;
+
+/* A staged generation owns the same region samples and range partition
+ * supplied by its flow, independently of the borrowed input's lifetime. */
+typedef struct litryn_optimizer_region_store
+{
+    litryn_vector samples, ranges;
+    size_t count;
+} litryn_optimizer_region_store;
+
+litryn_result litryn_optimizer_region_store_init(litryn_optimizer_region_store *, litryn_allocator);
+void litryn_optimizer_region_store_destroy(litryn_optimizer_region_store *);
+litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *,
+                                             const litryn_paragraph_flow *,
+                                             const litryn_optimizer_region_store *old,
+                                             size_t *prefix, size_t *suffix);
+const litryn_optimizer_region_sample *
+litryn_optimizer_region_at(const litryn_optimizer_region_store *, size_t position);
+litryn_result litryn_optimizer_region_key(const litryn_optimizer_region_store *,
+                                          const litryn_paragraph_flow *, size_t first,
+                                          litryn_vector *key, size_t cap);
+
 typedef struct litryn_optimizer_range
 {
     size_t start, end;
@@ -276,13 +307,16 @@ typedef struct litryn_optimizer_builder
      * and body_measure are its lanes' (litryn_paragraph_flow.split_measures). */
     unsigned split_lanes;
     /* With spans (litryn_paragraph_flow.span_columns): the builder's own flow, whose regions,
-     * region_starts and balance are the bands made so far and the default continuation past the
-     * cursor (result->regions, band_starts, band_balance); the flow's frames as given (`band
-     * frames`: first region, columns, extent, page start, balanced), and the given regions. A
-     * spanning paragraph's measure is span_measure in every region (zero: none). */
+     * region_starts, balance and first baselines are the bands made so far and the default
+     * continuation past the cursor (result->regions, band_starts, band_balance); the flow's frames
+     * as given (`band frames`: first region, columns, extent, page start, balanced), and the given
+     * regions. A spanning paragraph's measure is span_measure in every region (zero: none). */
     litryn_paragraph_flow *band_flow;
-    litryn_vector band_frames, band_starts, band_balance;
+    litryn_vector band_frames, band_starts, band_balance, band_kinds, band_lengths;
+    const unsigned char *given_kinds;
+    const litryn_layout_unit *given_lengths;
     const litryn_paragraph_region *given_regions;
+    litryn_paragraph_region_map given_map;
     litryn_layout_unit span_measure;
     /* The measure the indexed edge facts target: the uniform measure less this
      * paragraph's indent (its first line's for an edge from its start), or the region measure

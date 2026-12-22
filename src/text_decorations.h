@@ -15,16 +15,6 @@ enum
     LITRYN_TEXT_STRIKE_KINDS = 3
 };
 
-/* What the contexts of a typography result draw at all: their decorations' bits, and whether
- * any is coloured (or overprints) or stroked; everything for a context it cannot read. */
-typedef struct litryn_text_draws
-{
-    litryn_u32 decorations;
-    bool colored, stroked;
-} litryn_text_draws;
-
-litryn_text_draws litryn_text_draws_of(const litryn_typography_result *t);
-
 /* The pieces with each of `decorations`' bits, every kind in one scan. */
 litryn_result
 litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_view *v,

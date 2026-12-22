@@ -1,0 +1,209 @@
+/* The ordered geometry a retained publication reads. Each range names its length
+ * and the exact records that repeat, with physical bases on the first frame. */
+#include "native_publication_key.h"
+#include <stdint.h>
+
+/* The pages and the number of stories, apart from the rest of the shared key: an edit that adds
+ * or removes a page changes them (a page's furniture is a story of its own), and the stories' last
+ * results, found by id, stay a source of proven pages and lines. */
+litryn_result litryn_native_publication_pages_key(const litryn_publishing *model,
+                                                  const litryn_publishing_view *graph,
+                                                  litryn_vector *key)
+{
+    TRY(key_word(key, graph->story_count));
+    TRY(key_word(key, graph->page_count));
+    size_t boundary = 0;
+    for (size_t page = 0; page < graph->page_count;)
+    {
+        const litryn_publishing_geometry_range range =
+            litryn_publishing_geometry_at(model, LITRYN_PUBLISHING_PAPER_GEOMETRY, page, &boundary);
+        if (!range.count || range.count > graph->page_count - page)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(key_word(key, range.count));
+        TRY(key_word(key, range.period));
+        for (size_t i = page; i < page + range.period; ++i)
+        {
+            TRY(key_length(key, graph->pages[i].paper->width));
+            TRY(key_length(key, graph->pages[i].paper->height));
+            for (size_t k = 0; k < 4; ++k)
+            {
+                TRY(key_length(key, graph->pages[i].paper->bleed[k]));
+                TRY(key_length(key, graph->pages[i].paper->slug[k]));
+            }
+        }
+        page += range.count;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result frame_key(const litryn_publishing *model, const litryn_publishing_view *graph,
+                               size_t at, litryn_vector *key)
+{
+    const litryn_publishing_frame *f = &graph->frames[at];
+    TRY(key_word(key, at));
+    TRY(key_word(key, f->page));
+    TRY(key_word(key, f->occurrence));
+    TRY(key_word(key, f->columns));
+    TRY(key_word(key, f->column_balance));
+    TRY(key_word(key, f->vertical_align)); /* Its lines' place. */
+    TRY(key_word(key, f->first_baseline));
+    TRY(key_length(key, f->first_baseline_length));
+    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    {
+        TRY(key_length(key, f->lengths[i]));
+    }
+    /* A shaped frame's outline: its segments and bounds; a path
+     * frame's reach, side, alignment and effect too. */
+    TRY(key_word(key, f->shaped));
+    TRY(key_word(key, f->along));
+    if (f->along)
+    {
+        TRY(key_word(key, f->path_bottom));
+        TRY(key_word(key, f->path_align));
+        TRY(key_word(key, f->path_effect));
+        const int64_t reach[3] = {f->along_start, f->along_end, f->along_length};
+        for (size_t j = 0; j < 3; ++j)
+        {
+            /* Each in two halves, whatever a size's width. */
+            TRY(key_word(key, (size_t)((litryn_u64)reach[j] >> 32)));
+            TRY(key_word(key, (size_t)((litryn_u64)reach[j] & 0xffffffffu)));
+        }
+    }
+    if (f->shaped && f->shape < graph->shape_count)
+    {
+        const litryn_publishing_shape *outline = &graph->shapes[f->shape];
+        TRY(key_word(key, outline->segment_count));
+        for (size_t k = 0; k < outline->segment_count; ++k)
+        {
+            const litryn_path_segment *g = &graph->path_segments[outline->segments + k];
+            TRY(key_word(key, g->verb));
+            for (size_t j = 0; j < 3; ++j)
+            {
+                TRY(key_word(key, (size_t)g->x[j]));
+                TRY(key_word(key, (size_t)g->y[j]));
+            }
+        }
+        for (size_t j = 0; j < 4; ++j)
+        {
+            TRY(key_word(key, (size_t)f->shape_box[j]));
+        }
+    }
+    /* The text wraps reaching its columns: a shape moved on its page
+     * recomposes the stories it wraps. */
+    for (size_t column = 0; column < f->columns; ++column)
+    {
+        /* Every one, however many: up to 16 read in place, as most columns are, more
+         * counted and then read whole. */
+        litryn_publishing_wrap_block small[16];
+        litryn_publishing_wrap_block *blocks = small;
+        size_t count = 0;
+        if (graph->wrap_sources.blocks)
+        {
+            TRY(litryn_publishing_wraps(model, at, column, small, sizeof(small) / sizeof(*small),
+                                        &count));
+        }
+        TRY(key_word(key, count));
+        litryn_result read = LITRYN_OK;
+        if (count > sizeof(small) / sizeof(*small))
+        {
+            if (count > SIZE_MAX / sizeof(*blocks))
+            {
+                return LITRYN_ERROR_OVERFLOW;
+            }
+            blocks = NULL;
+            read = litryn_allocate(key->allocator, count * sizeof(*blocks),
+                                   _Alignof(litryn_publishing_wrap_block), (void **)&blocks);
+            size_t written = 0;
+            read = read == LITRYN_OK
+                       ? litryn_publishing_wraps(model, at, column, blocks, count, &written)
+                       : read;
+            read = read == LITRYN_OK && written != count ? LITRYN_ERROR_INVALID_ARGUMENT : read;
+        }
+        for (size_t k = 0; read == LITRYN_OK && k < count; ++k)
+        {
+            read = key_word(key, (size_t)blocks[k].top);
+            read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].bottom) : read;
+            read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].left) : read;
+            read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].right) : read;
+            read = read == LITRYN_OK ? key_word(key, blocks[k].column) : read;
+        }
+        if (blocks && blocks != small)
+        {
+            litryn_deallocate(key->allocator, blocks, count * sizeof(*blocks),
+                              _Alignof(litryn_publishing_wrap_block));
+        }
+        TRY(read);
+        /* Its outline wraps: their rings in the frame's coordinates, gaps and sides. */
+        if (!graph->wrap_sources.outlines)
+        {
+            TRY(key_word(key, 0));
+            continue;
+        }
+        litryn_vector rings;
+        litryn_vector outlines;
+        TRY(litryn_vector_init(&rings, key->allocator, sizeof(litryn_path_segment),
+                               _Alignof(litryn_path_segment)));
+        litryn_result r =
+            litryn_vector_init(&outlines, key->allocator, sizeof(litryn_publishing_wrap_outline),
+                               _Alignof(litryn_publishing_wrap_outline));
+        r = r == LITRYN_OK ? litryn_publishing_wrap_outlines(model, at, column, &rings, &outlines)
+                           : r;
+        r = r == LITRYN_OK ? key_word(key, outlines.length) : r;
+        const litryn_publishing_wrap_outline *o = outlines.data;
+        for (size_t k = 0; r == LITRYN_OK && k < outlines.length; ++k)
+        {
+            r = key_word(key, o[k].keep);
+            for (size_t g = 0; r == LITRYN_OK && g < 4; ++g)
+            {
+                r = key_word(key, (size_t)o[k].gap[g]);
+            }
+            r = r == LITRYN_OK ? key_word(key, o[k].count) : r;
+        }
+        const litryn_path_segment *seg = rings.data;
+        for (size_t k = 0; r == LITRYN_OK && k < rings.length; ++k)
+        {
+            r = key_word(key, (size_t)seg[k].verb);
+            r = r == LITRYN_OK ? key_word(key, (size_t)seg[k].x[0]) : r;
+            r = r == LITRYN_OK ? key_word(key, (size_t)seg[k].y[0]) : r;
+        }
+        litryn_vector_destroy(&rings);
+        litryn_vector_destroy(&outlines);
+        TRY(r);
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_native_publication_frames_key(const litryn_publishing *model,
+                                                   const litryn_publishing_view *graph,
+                                                   size_t first, litryn_vector *key)
+{
+    size_t boundary = 0;
+    for (size_t at = first; at != SIZE_MAX;)
+    {
+        if (at >= graph->frame_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_publishing_frame *f = graph->frames + at;
+        litryn_publishing_geometry_range range = {.count = 1, .period = 1};
+        if (f->generated)
+        {
+            range = litryn_publishing_geometry_at(model, LITRYN_PUBLISHING_BODY_GEOMETRY, f->page,
+                                                  &boundary);
+            if (!range.period || range.count > graph->frame_count - at)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        TRY(key_word(key, range.count));
+        TRY(key_word(key, range.period));
+        for (size_t i = 0; i < range.period; ++i)
+        {
+            TRY(frame_key(model, graph, at + i, key));
+        }
+        at = f[range.count - 1].next;
+    }
+    return key_word(key, 0);
+}

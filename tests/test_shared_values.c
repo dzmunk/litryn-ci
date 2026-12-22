@@ -110,7 +110,7 @@ static bool resolves_relationships(void)
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_WIDTH], 20, 9));
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_X], 107, 36));
     CHECK(same_inches(f->lengths[LITRYN_PUBLISHING_Y], 3, 4));
-    CHECK(same_inches(d.view.pages[0].width, 17, 2));
+    CHECK(same_inches(d.view.pages[0].paper->width, 17, 2));
     /* measure, margin twice... every read is an edge of the graph, at its own bytes. */
     CHECK(d.view.value_use_count == 8);
     doc_close(&d);

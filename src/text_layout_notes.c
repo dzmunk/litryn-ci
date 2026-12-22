@@ -110,6 +110,11 @@ litryn_result litryn_layout_first_footnote(const litryn_text_layout_request *q, 
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if (!litryn_typography_summary_of(iv.typography).footnote_marks)
+    {
+        *out = SIZE_MAX;
+        return LITRYN_OK;
+    }
     mark_cursor cursor = {0};
     (void)next_mark(&iv, &cursor, out);
     return LITRYN_OK;
@@ -160,15 +165,7 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    /* A story none of whose contexts is a mark's has none: its mappings are not read. */
-    bool marked = false;
-    const size_t contexts = litryn_typography_context_count(iv.typography);
-    for (size_t i = 0; i < contexts && !marked; ++i)
-    {
-        const litryn_typography_context *c = litryn_typography_context_at(iv.typography, i);
-        marked = c && c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK;
-    }
-    if (!marked)
+    if (!litryn_typography_summary_of(iv.typography).footnote_marks)
     {
         return LITRYN_OK;
     }

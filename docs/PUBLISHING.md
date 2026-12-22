@@ -2133,6 +2133,14 @@ drop cap, styled first line and placement. The driver's bitwise OR over the rows
 decide which features are needed with the current story defaults. An unindexed layout
 folds the paragraphs directly. Verify repeats that fold and checks the summary before use.
 
+The typography store summarizes its current contexts as it appends them
+(`src/typography_contexts.c`). Fresh and retained contexts contribute
+decorations, colour or overprint, stroke, nested scripts and footnote marks.
+A derived store starts with an empty summary. A result holding the whole
+store also keeps the summary. Layout skips absent features. A mark still
+requires its current mapping and body. Verify scans every context and
+compares the result before layout.
+
 No capture keeps its paragraphs' placements (the
 composer's floor, keep and break before each, and the authored bytes it holds): an explanation makes
 them when asked, from the layout's records the capture holds and its view's mappings. A table's cells are paragraphs, so chunks, of their own;
@@ -2343,6 +2351,37 @@ and whether the pages are ordinary, opened by a break or blank. Random access
 searches the boundaries. Body layout reads ranges in order, resolves width
 once per side and suppresses column rules throughout a blank range. The graph
 supplies its count of generated frames directly to the editor.
+
+The graph also describes the geometry that repeats within each range
+(`litryn_publishing_geometry_at`). Paper dimensions, margins, bleed and slug
+belong to one graph-owned paper record per used physical side of each flow
+(`src/publishing_paper.c`). The actual page position selects the side across
+insertions and breaks. A written page and a spread blank each have their own
+record. The graph reserves all paper storage before placing the first page.
+Origins, ids, numbering and layer bindings belong to the individual pages.
+The body frames advance by one page, frame and occurrence at
+a time, repeating their column geometry by side. Numbering and the retained
+story keys consume the same boundaries. The keys record counts and periods
+and compare the exact values of each distinct position in the period
+(`app/native_publication_geometry.c`). A written page or frame stands alone.
+A decoration can distinguish the first occurrence and the two sides.
+A wrap anchored in text splits the body range at its page without changing
+the paper range. The graph resolves a link into a generated frame by offset
+and indexes anchors by page and composition order (`src/publishing_anchors.c`).
+Both body ranges and column wrap queries use that index. Frame setup
+(`src/text_frame_columns.c`) gives the optimizer the logical column count
+and one cycle of samples per body range. Written frames follow their thread
+order. Range changes preserve page starts and sides, balanced columns
+and first baselines. Wraps and shaped rooms still refer to the actual column.
+The graph still materializes each page and frame and rebuilds the anchor index.
+
+While resolving object wraps, the graph records whether any blocks or
+outlines can reach text. Placed anchors add blocks. The thread column
+summary records whether any frame is shaped. Composition
+(`src/text_frame_rooms.c`), pagination (`src/pagination_wrap.c`) and the
+publication keys use these facts to omit absent geometry. Presence still
+requires exact column queries. The current summary of wraps spans the
+graph, so an unrelated wrap can still cause column queries.
 
 Numbering uses the same driver (`src/publishing_page_text.c`). Each physical
 range reads its count, first occurrence, numbering restart, counter style,

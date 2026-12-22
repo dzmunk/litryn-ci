@@ -364,7 +364,7 @@ static litryn_result composition_references(collector *c)
         }
     }
     TRY(litryn_publish_frame_shapes(c));
-    TRY(litryn_publish_outline_wraps(c));
+    TRY(litryn_publish_object_wraps(c));
     {
         litryn_publishing_placement *placements = m->placements.data;
         const litryn_publishing_node *rows = m->nodes.data;

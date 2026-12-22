@@ -1215,7 +1215,7 @@ static litryn_result produce(litryn_native_publication *p,
         }
         if (r == LITRYN_OK)
         {
-            r = litryn_native_publication_pages_key(graph, &pages);
+            r = litryn_native_publication_pages_key(q->document.document.publishing, graph, &pages);
         }
         if (r == LITRYN_OK && !same_key(&shared, &store->shared))
         {

@@ -56,63 +56,6 @@ litryn_result litryn_publish_text_places(collector *c)
     return LITRYN_OK;
 }
 
-/* The places of objects in text with a wrap composition found
- * (litryn_publishing_occurrences.litryn_publish_anchor_wraps), each kept that names a frame of this
- * graph (its story's `link`th), its row found, in the order given. */
-litryn_result litryn_publish_anchor_wraps(collector *c)
-{
-    const litryn_publishing_occurrences *o = c->occurrences;
-    litryn_publishing *m = c->model;
-    const litryn_publishing_story *stories = m->stories.data;
-    const litryn_publishing_frame *frames = m->frames.data;
-    for (size_t k = 0; o && o->anchor_wraps && k < o->anchor_wrap_count; ++k)
-    {
-        litryn_publishing_anchor_wrap at = o->anchor_wraps[k];
-        if (at.story >= m->stories.length || !at.wrap.kind)
-        {
-            continue;
-        }
-        size_t frame = stories[at.story].first_frame;
-        for (size_t step = 0; step < at.link && frame < m->frames.length; ++step)
-        {
-            TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-            frame = frames[frame].next;
-        }
-        if (frame >= m->frames.length)
-        {
-            continue;
-        }
-        at.frame = frame;
-        TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_RECORDS, 1));
-        TRY(litryn_vector_append(&m->anchor_wraps, &at, 1));
-    }
-    return LITRYN_OK;
-}
-
-bool litryn_publishing_anchor_wraps_equal(const litryn_publishing_anchor_wrap *a,
-                                          const litryn_publishing_anchor_wrap *b, size_t count)
-{
-    for (size_t k = 0; k < count; ++k)
-    {
-        const litryn_publishing_wrap *x = &a[k].wrap;
-        const litryn_publishing_wrap *y = &b[k].wrap;
-        if (a[k].story != b[k].story || a[k].link != b[k].link ||
-            memcmp(a[k].box, b[k].box, sizeof(a[k].box)) || x->kind != y->kind ||
-            x->side != y->side || x->gap.set != y->gap.set)
-        {
-            return false;
-        }
-        for (size_t e = 0; e < 6; ++e)
-        {
-            if (((x->gap.set >> e) & 1u) && !same_length(x->gap.v[e], y->gap.v[e]))
-            {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 bool litryn_publishing_text_places_equal(const litryn_publishing_text_place *a,
                                          const litryn_publishing_text_place *b, size_t count)
 {
@@ -534,9 +477,12 @@ static litryn_result frame_shape(collector *c, litryn_publishing_frame *f)
     return LITRYN_OK;
 }
 
-litryn_result litryn_publish_outline_wraps(collector *c)
+/* After uses and decorations have resolved, summarize the same wrap inputs
+ * we validate, including images which hold their wrap directly. */
+litryn_result litryn_publish_object_wraps(collector *c)
 {
-    const litryn_publishing *m = c->model;
+    litryn_publishing *m = c->model;
+    m->object_wraps = (litryn_publishing_wrap_sources){0};
     const litryn_publishing_node *nodes = m->nodes.data;
     const litryn_publishing_owner *owners = m->owners.data;
     const litryn_publishing_graphic *graphics = m->graphics.data;
@@ -556,10 +502,16 @@ litryn_result litryn_publish_outline_wraps(collector *c)
             : n->kind == LITRYN_PUBLISHING_NODE_GROUP || n->kind == LITRYN_PUBLISHING_NODE_INSTANCE
                 ? litryn_publish_wrap_of(m, n)
                 : NULL;
-        if (!wrap || wrap->kind != LITRYN_PUBLISHING_WRAP_OUTLINE)
+        if (!wrap || !wrap->kind)
         {
             continue;
         }
+        if (wrap->kind != LITRYN_PUBLISHING_WRAP_OUTLINE)
+        {
+            m->object_wraps.blocks = true;
+            continue;
+        }
+        m->object_wraps.outlines = true;
         bool admitted =
             n->owner < m->owners.length && owners[n->owner].kind == LITRYN_PUBLISHING_OWNER_PAGE &&
             (n->kind == LITRYN_PUBLISHING_NODE_GRAPHIC || n->kind == LITRYN_PUBLISHING_NODE_GROUP ||
@@ -2833,13 +2785,13 @@ static litryn_result decorated_box(collector *c, size_t on, unsigned char kind,
             return hinted(c, spelled, LITRYN_PUBLISHING_HINT_AREA);
         }
         const litryn_publishing_page *row = pages + page;
-        width = row->width;
-        height = row->height;
+        width = row->paper->width;
+        height = row->paper->height;
         const litryn_publishing_sequence *flow = row->inserted ? flows + row->inserted - 1 : NULL;
         const litryn_publishing_edges *margin[] = {
-            &m->document_margin, flow ? &flow->margin_edges : NULL, &row->margin_edges};
+            &m->document_margin, flow ? &flow->margin_edges : NULL, &row->paper->margin_edges};
         const litryn_publishing_edges *bleeds[] = {
-            &m->document_bleed, flow ? &flow->bleed_edges : NULL, &row->bleed_edges};
+            &m->document_bleed, flow ? &flow->bleed_edges : NULL, &row->paper->bleed_edges};
         litryn_publish_margins_for(margin, 3, side, width, height, margins);
         litryn_publish_edges_for(bleeds, 3, side, zero, bleed);
         litryn_publish_spine_bleed(row->spine, bleed);

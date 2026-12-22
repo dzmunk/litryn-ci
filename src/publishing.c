@@ -1709,10 +1709,12 @@ void litryn_publishing_destroy(litryn_publishing *p)
         litryn_vector_destroy(&p->furniture);
         litryn_vector_destroy(&p->instances);
         litryn_vector_destroy(&p->places);
+        litryn_vector_destroy(&p->anchor_pages);
         litryn_vector_destroy(&p->anchor_wraps);
         litryn_vector_destroy(&p->styles);
         litryn_vector_destroy(&p->frames);
         litryn_vector_destroy(&p->stories);
+        litryn_vector_destroy(&p->papers);
         litryn_vector_destroy(&p->pages);
         litryn_deallocate(p->allocator, p, sizeof(*p), _Alignof(litryn_publishing));
     }
@@ -1909,6 +1911,11 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     litryn_result status = litryn_semantic_index_init(&p->semantics, allocator);
     if (status == LITRYN_OK)
     {
+        status = litryn_vector_init(&p->papers, allocator, sizeof(litryn_publishing_paper),
+                                    _Alignof(litryn_publishing_paper));
+    }
+    if (status == LITRYN_OK)
+    {
         status = litryn_vector_init(&p->pages, allocator, sizeof(litryn_publishing_page),
                                     _Alignof(litryn_publishing_page));
     }
@@ -1949,6 +1956,12 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
         status =
             litryn_vector_init(&p->anchor_wraps, allocator, sizeof(litryn_publishing_anchor_wrap),
                                _Alignof(litryn_publishing_anchor_wrap));
+    }
+    if (status == LITRYN_OK)
+    {
+        status =
+            litryn_vector_init(&p->anchor_pages, allocator, sizeof(litryn_publishing_anchor_entry),
+                               _Alignof(litryn_publishing_anchor_entry));
     }
     if (status == LITRYN_OK)
     {
@@ -3220,6 +3233,8 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_publishing_wrap_sources sources = p->object_wraps;
+    sources.blocks |= p->anchor_pages.length != 0;
     *out =
         (litryn_publishing_view){.owners = p->owners.data,
                                  .owner_count = p->owners.length,
@@ -3229,6 +3244,7 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .effect_count = p->effects.length,
                                  .wraps = p->wraps.data,
                                  .wrap_count = p->wraps.length,
+                                 .wrap_sources = sources,
                                  .gradients = p->gradients.data,
                                  .gradient_count = p->gradients.length,
                                  .line_parts = p->line_parts.data,

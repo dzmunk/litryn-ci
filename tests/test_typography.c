@@ -101,6 +101,7 @@ static bool resolved(fixture *f, litryn_typography_resolution *out)
                 out->subject.index, (int)out->property);
     CHECK(out->outcome == LITRYN_TYPOGRAPHY_RESOLVED && out->result != NULL);
     CHECK(litryn_typography_authored(out->result) == f->authored);
+    CHECK(litryn_typography_summary_matches(out->result));
     litryn_authored_source_entry source;
     CHECK(litryn_typography_source(out->result, &source) == LITRYN_OK &&
           source.id.value == source_id.value &&

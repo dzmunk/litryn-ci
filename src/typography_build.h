@@ -86,9 +86,13 @@ struct litryn_typography_store
     litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
     litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
     litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
-    /* A context of a script in a script was made in it (litryn_typography_nested_scripts). */
-    bool nested_scripts;
+    litryn_typography_summary summary;
 };
+
+/* Fresh and retained contexts use the same insertion. Their caller owns
+ * interning and reference counts. */
+litryn_result litryn_typography_context_append(litryn_typography_store *,
+                                               const litryn_typography_context *);
 
 /* Operation-local staging shared by authored and explicit Content adapters. */
 struct litryn_typography_result
@@ -416,12 +420,10 @@ litryn_result litryn_typography_build_init(litryn_typography_builder *b, litryn_
 litryn_result litryn_typography_build_init_on(litryn_typography_builder *b,
                                               litryn_allocator allocator, litryn_allocator contexts,
                                               litryn_typography_store *store);
-/* A store reading `base`'s records (litryn_typography_records), its first `contexts` contexts
- * and its text and strings copied, but none of its boxes, tables and gradients
- * (litryn_typography_store_take): a builder appends contexts to it
- * (litryn_typography_build_init_on) as to `base` after them. `base` lives on unchanged but for
- * the records the derived store adds. Refused for a store of distinct records. */
-litryn_result litryn_typography_store_derive(const litryn_typography_store *base, size_t contexts,
+/* An empty context sequence sharing the base's records. Its text and
+ * strings are copied. The builder appends new and retained contexts and
+ * their numbered records in current order. Refused with distinct records. */
+litryn_result litryn_typography_store_derive(const litryn_typography_store *base,
                                              litryn_typography_store **out);
 
 /* How many boxes, tables, table parts, column widths, row cells and gradients a store holds: the

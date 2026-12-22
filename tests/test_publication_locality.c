@@ -6764,6 +6764,21 @@ static bool section_transport_allocation_failures(void)
     return true;
 }
 
+/* The only contexts carrying paint, a footnote mark and nested scripts
+ * enter, survive a change before them and disappear. Verify folds all the
+ * current contexts again and each publication must also equal cold. */
+static bool context_summary_edits(void)
+{
+    static const char text[] = "\\paginate(s){Before.\n\nMiddle.\n\nAfter.}";
+    static const char marked[] = "\\strike{Middle} x^{a^{b}}\\footnote{Only note.}.";
+    session t[3];
+    CHECK(open_three(t, text, sizeof(text) - 1, true));
+    CHECK(edit_all(t, 3, "Middle.", marked, "first marked context"));
+    CHECK(edit_all(t, 3, "Before.", "Earlier.", "keep marked contexts"));
+    CHECK(edit_all(t, 3, marked, "Middle.", "remove last marked context"));
+    return close_three(t);
+}
+
 /* A letter leaves the snapshot's later paragraph chunks as they were written, with a note in them
  * or not: a chunk's source base is its least source position, a note's mark (generated, at no
  * source position) written as it is. Two documents of 40 paragraphs, the second with a note in
@@ -9905,7 +9920,8 @@ int main(int argc, char **argv)
                     resources_invalidate() && cache_off() && retained_story_edits() &&
                     sections_refer_to_retained_units() && unit_read_encodes_its_page() &&
                     an_edit_collects_its_paragraphs() && moved_lines_keep_their_paint_units() &&
-                    notes_keep_their_lines() && letters_by_notes_take_the_realization() &&
+                    context_summary_edits() && notes_keep_their_lines() &&
+                    letters_by_notes_take_the_realization() &&
                     letters_by_maths_take_the_realization() &&
                     letters_by_contents_take_the_realization() &&
                     letters_by_pictures_take_the_realization() &&

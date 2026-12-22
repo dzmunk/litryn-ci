@@ -99,11 +99,12 @@ struct litryn_publishing
     const litryn_authored_result *authored; /* Association only, never dereferenced detached. */
     litryn_source_id id;
     litryn_u64 revision;
-    litryn_vector pages, stories, frames, styles, furniture, instances, graphics, frame_paints,
-        styled_paints, box_edges, style_objects, images, resources, sequences, declarations, uses,
-        owners, nodes, layers, shapes, path_segments, placements, placement_overrides, values,
-        value_uses, value_bindings, warnings, fonts, inputs, use_arguments, input_strings, strings,
-        page_boundaries, insertions, identity, spots, element_paragraphs, outline_spans;
+    litryn_vector pages, papers, stories, frames, styles, furniture, instances, graphics,
+        frame_paints, styled_paints, box_edges, style_objects, images, resources, sequences,
+        declarations, uses, owners, nodes, layers, shapes, path_segments, placements,
+        placement_overrides, values, value_uses, value_bindings, warnings, fonts, inputs,
+        use_arguments, input_strings, strings, page_boundaries, insertions, identity, spots,
+        element_paragraphs, outline_spans;
     /* The items of each root child's text (litryn_publishing_text_chunks), in root child order:
      * what the walks over the text read of each item (PUBLISHING "The graph's text chunks"). */
     litryn_vector text_chunks;
@@ -132,10 +133,11 @@ struct litryn_publishing
     size_t text_uses;
     /* The places of objects in text with a wrap it was built with and kept
      * (litryn_publishing_anchor_wrap). */
-    litryn_vector anchor_wraps;
+    litryn_vector anchor_wraps, anchor_pages;
     /* The nodes' own effects and text wraps, which most nodes do not have
      * (litryn_publishing_node.effect, .wrap). */
     litryn_vector effects, wraps;
+    litryn_publishing_wrap_sources object_wraps;
     /* The tab stop lists of its paragraph records (litryn_publishing_paragraph.tab_stops). */
     litryn_tab_table tab_lists;
     /* The lists its lines' dashes and its gradients name (litryn_line_value.dash,
@@ -1234,6 +1236,12 @@ occurrence_range litryn_publish_occurrence_range(const litryn_publishing *model,
 size_t litryn_publish_occurrence_page(const litryn_publishing *model, size_t sequence,
                                       unsigned occurrence);
 
+litryn_result litryn_publish_written_page(litryn_publishing *, litryn_publishing_page *,
+                                          const litryn_publishing_paper *);
+litryn_result litryn_publish_prepare_papers(litryn_publishing *);
+unsigned char litryn_publish_page_side(const litryn_publishing *, size_t page);
+litryn_result litryn_publish_bind_paper(litryn_publishing *, litryn_publishing_page *,
+                                        size_t written);
 litryn_result litryn_publish_expand_pages(collector *c);
 litryn_result litryn_publish_page_layout(collector *c);
 litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publishing_frame *f,
@@ -1262,7 +1270,7 @@ litryn_result litryn_publish_fixed_ratio(litryn_quantity_rational value, int64_t
 litryn_result litryn_publish_resolve_shape(collector *c, size_t at, unsigned depth, bool *active,
                                            bool *done);
 
-litryn_result litryn_publish_outline_wraps(collector *c);
+litryn_result litryn_publish_object_wraps(collector *c);
 
 litryn_result litryn_publish_frame_shapes(collector *c);
 

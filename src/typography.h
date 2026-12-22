@@ -837,9 +837,18 @@ litryn_result litryn_typography_resolve(litryn_allocator allocator,
                                         litryn_typography_resolution *out);
 void litryn_typography_destroy(litryn_typography_result *result);
 size_t litryn_typography_context_count(const litryn_typography_result *result);
-/* Whether its store has made a context for a script in a script (script_depth above 1), here or
- * for a result sharing it: false means no context of it is one. */
-bool litryn_typography_nested_scripts(const litryn_typography_result *result);
+
+/* The union over the store's contexts. An absent feature rules out all
+ * of its suppliers. A present one still needs its actual text mappings. */
+typedef struct litryn_typography_summary
+{
+    litryn_u32 decorations;
+    bool colored, stroked, nested_scripts, footnote_marks;
+} litryn_typography_summary;
+
+litryn_typography_summary litryn_typography_summary_of(const litryn_typography_result *);
+/* Verification only: rebuild from every resolved context. */
+bool litryn_typography_summary_matches(const litryn_typography_result *);
 size_t litryn_typography_fragment_count(const litryn_typography_result *result);
 const unsigned char *litryn_typography_semantic_text(const litryn_typography_result *result,
                                                      const litryn_typography_context *context);

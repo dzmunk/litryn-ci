@@ -2,24 +2,6 @@
 
 #include <string.h>
 
-litryn_text_draws litryn_text_draws_of(const litryn_typography_result *t)
-{
-    litryn_text_draws d = {0};
-    const size_t count = litryn_typography_context_count(t);
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_typography_context *context = litryn_typography_context_at(t, i);
-        if (!context)
-        {
-            return (litryn_text_draws){UINT32_MAX, true, true};
-        }
-        d.decorations |= context->values->decoration;
-        d.colored |= context->values->color || context->values->overprint;
-        d.stroked |= context->values->stroked;
-    }
-    return d;
-}
-
 /* Whether a scan for decoration bits `decorations` (or, with `color`, for any color or overprint)
  * can pass chunk c over: none of its suppliers' contexts has any, so each of its mappings with
  * bytes closes an open interval and none opens one (*closes: it has such a mapping). False, to scan

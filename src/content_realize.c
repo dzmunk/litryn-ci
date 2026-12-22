@@ -3741,7 +3741,7 @@ static litryn_result start(resumed *rd)
     b->typography.root_content = litryn_authored_handle_null();
     b->typography.configuration = litryn_authored_handle_null();
     litryn_typography_store *store = NULL;
-    DRIVE_TRY(litryn_typography_store_derive(d->last->store, 0, &store));
+    DRIVE_TRY(litryn_typography_store_derive(d->last->store, &store));
     DRIVE_TRY(litryn_typography_build_init_on(&b->typography, bounded, d->chunk_allocator, store));
     d->result->typography = b->typography.result;
     WALK_TRY(litryn_typography_build_root(&b->typography));

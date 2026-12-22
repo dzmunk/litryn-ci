@@ -1123,7 +1123,8 @@ static litryn_result aligned_frames(const litryn_text_layout_frames *input,
         }
         const bool justify = held->vertical_align == LITRYN_PUBLISHING_ALIGN_JUSTIFY;
         size_t blocks = 0;
-        if (!column->wrap_count && !column->outline_count && !input->wraps_ignored)
+        if (!column->wrap_count && !column->outline_count && !input->wraps_ignored &&
+            model.wrap_sources.blocks)
         {
             FRAME_TRY(litryn_publishing_wraps(input->publishing, column->box.frame,
                                               column->box.column, NULL, 0, &blocks));
@@ -1495,7 +1496,7 @@ static litryn_result capped_scripts(const litryn_text_itemization_view *items,
                                     litryn_vector *stand_ins, size_t *refused)
 {
     *refused = SIZE_MAX;
-    const bool nested = litryn_typography_nested_scripts(items->typography);
+    const bool nested = litryn_typography_summary_of(items->typography).nested_scripts;
     size_t at = 0;
     size_t last = SIZE_MAX;
     for (size_t i = 0; nested && i < items->item_count; ++i)
@@ -2079,6 +2080,10 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
                                 (q->frames->inputs_has & LITRYN_PARAGRAPH_HAS_LINE_INDENTS)
                             ? q->frames->input_count
                             : 0};
+    if (q->verify_reuse && !litryn_typography_summary_matches(items.typography))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     /* The input rows fold each paragraph's own requests. The same fold
      * over the itemization verifies a splice or supplies an unindexed layout. */
     litryn_u32 features =
@@ -3367,7 +3372,7 @@ shaping:
     }
     /* What any context of the story draws: a decoration, colour or stroke none has gives no span,
      * and the walk over the story that finds spans is not made for it. */
-    const litryn_text_draws drawn = litryn_text_draws_of(items.typography);
+    const litryn_typography_summary drawn = litryn_typography_summary_of(items.typography);
     /* Decorations and the display request come first: with plan identities, a signer reads them
      * as geometry places each page, and a page matching the story's last display is taken from it
      * instead of built. */

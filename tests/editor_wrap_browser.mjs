@@ -18,11 +18,12 @@
 // The beacon's star, a PNG with wrap: outline, takes Around what it shows and Around its outline
 // again from Layers, one Undo step each.
 // Every step checks the exact source bytes.
-// argv: worker, browser.
+// argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
+import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     chooseFromMenu,
     chooseValue,
@@ -32,16 +33,19 @@ import {
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
-const [worker, browser = 'google-chrome'] = process.argv.slice(2);
-const app = await launchEditor({
-    worker,
-    editorAssets: process.env.LITRYN_EDITOR_ASSETS,
-    inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
-    family: 'Tinos',
-    fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
-    ),
-});
+const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
+const app =
+    route === 'wasm'
+        ? await launchBrowserEditor(process.env.LITRYN_BROWSER_ASSETS)
+        : await launchEditor({
+              worker,
+              editorAssets: process.env.LITRYN_EDITOR_ASSETS,
+              inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
+              family: 'Tinos',
+              fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+              ),
+          });
 const example = await fs.readFile('examples/text-wrap.litryn', 'utf8');
 const office = '\\rectangle(x: 60mm, y: 40mm, width: 35mm, height: 30mm, fill: sand, wrap: bounds,';
 assert(example.includes(office));

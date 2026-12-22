@@ -2,61 +2,36 @@
 #include "litryn/vector.h"
 #include "publishing_internal.h"
 
-static litryn_result page_sides(collector *c)
+static litryn_result place_area_leaves(collector *c)
 {
     litryn_publishing *m = c->model;
-    /* With a binding, a page's side follows from its place (LANGUAGE §7), and its margins are
-     * those of its side. */
+    const litryn_publishing_page *all = m->pages.data;
+    /* A page's leaf placed by `area:` was read as on a right page: on a left page it takes
+     * that box of its own side (LANGUAGE §5, §7). */
+    litryn_publishing_frame *placed_frames = m->frames.data;
+    for (size_t i = 0; m->binding && i < m->frames.length; ++i)
     {
-        litryn_publishing_page *all = m->pages.data;
-        const litryn_publishing_sequence *flows = m->sequences.data;
-        for (size_t k = 0; m->binding && k < m->pages.length; ++k)
+        litryn_publishing_frame *f = placed_frames + i;
+        if (f->area && !f->generated && !litryn_publish_in_artwork(m, f->node) &&
+            f->page < m->pages.length && all[f->page].side == LITRYN_PUBLISHING_SIDE_LEFT &&
+            !litryn_publish_area_rect(f->area, all[f->page].paper->width,
+                                      all[f->page].paper->height, all[f->page].paper->bleed,
+                                      all[f->page].paper->margins, f->lengths))
         {
-            all[k].side = (k % 2 == 0) != m->first_page_left ? LITRYN_PUBLISHING_SIDE_RIGHT
-                                                             : LITRYN_PUBLISHING_SIDE_LEFT;
-            const size_t flow = all[k].sequence != SIZE_MAX ? all[k].sequence
-                                : all[k].inserted           ? all[k].inserted - 1
-                                                            : SIZE_MAX;
-            const litryn_publishing_edges *levels[] = {
-                &m->document_margin, flow != SIZE_MAX ? &flows[flow].margin_edges : NULL,
-                all[k].sequence == SIZE_MAX ? &all[k].margin_edges : NULL};
-            litryn_publish_margins_for(levels, 3, all[k].side, all[k].width, all[k].height,
-                                       all[k].margins);
-            /* Its bleed and slug by edge too: inside and outside follow the side. */
-            const litryn_publishing_edges *bleeds[] = {
-                &m->document_bleed, flow != SIZE_MAX ? &flows[flow].bleed_edges : NULL,
-                all[k].sequence == SIZE_MAX ? &all[k].bleed_edges : NULL};
-            const litryn_publishing_edges *slug[] = {&m->document_slug};
-            const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-            litryn_publish_edges_for(bleeds, 3, all[k].side, zero, all[k].bleed);
-            litryn_publish_edges_for(slug, 1, all[k].side, zero, all[k].slug);
-            litryn_publish_spine_bleed(all[k].spine, all[k].bleed);
+            return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
         }
-        /* A page's leaf placed by `area:` was read as on a right page: on a left page it takes
-         * that box of its own side (LANGUAGE §5, §7). */
-        litryn_publishing_frame *placed_frames = m->frames.data;
-        for (size_t i = 0; m->binding && i < m->frames.length; ++i)
+    }
+    litryn_publishing_graphic *placed_graphics = m->graphics.data;
+    for (size_t i = 0; m->binding && i < m->graphics.length; ++i)
+    {
+        litryn_publishing_graphic *g = placed_graphics + i;
+        if (g->area && !litryn_publish_in_artwork(m, g->node) && g->page < m->pages.length &&
+            all[g->page].side == LITRYN_PUBLISHING_SIDE_LEFT &&
+            !litryn_publish_area_rect(g->area, all[g->page].paper->width,
+                                      all[g->page].paper->height, all[g->page].paper->bleed,
+                                      all[g->page].paper->margins, g->lengths))
         {
-            litryn_publishing_frame *f = placed_frames + i;
-            if (f->area && !f->generated && !litryn_publish_in_artwork(m, f->node) &&
-                f->page < m->pages.length && all[f->page].side == LITRYN_PUBLISHING_SIDE_LEFT &&
-                !litryn_publish_area_rect(f->area, all[f->page].width, all[f->page].height,
-                                          all[f->page].bleed, all[f->page].margins, f->lengths))
-            {
-                return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
-            }
-        }
-        litryn_publishing_graphic *placed_graphics = m->graphics.data;
-        for (size_t i = 0; m->binding && i < m->graphics.length; ++i)
-        {
-            litryn_publishing_graphic *g = placed_graphics + i;
-            if (g->area && !litryn_publish_in_artwork(m, g->node) && g->page < m->pages.length &&
-                all[g->page].side == LITRYN_PUBLISHING_SIDE_LEFT &&
-                !litryn_publish_area_rect(g->area, all[g->page].width, all[g->page].height,
-                                          all[g->page].bleed, all[g->page].margins, g->lengths))
-            {
-                return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
-            }
+            return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
         }
     }
     return LITRYN_OK;
@@ -66,7 +41,7 @@ static litryn_result page_sides(collector *c)
 litryn_result litryn_publish_page_layout(collector *c)
 {
     litryn_publishing *m = c->model;
-    TRY(page_sides(c));
+    TRY(place_area_leaves(c));
     TRY(litryn_publish_page_text(c));
     if (m->generated_frame_count > SIZE_MAX - m->frames.length)
     {

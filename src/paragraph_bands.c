@@ -37,10 +37,13 @@ static unsigned span_of(const litryn_paragraph_flow *f, size_t pi, bool *right)
 static void refresh(builder *b)
 {
     litryn_paragraph_flow *f = b->band_flow;
+    f->region_map = (litryn_paragraph_region_map){0};
     f->regions = b->result->regions.data;
     f->region_count = b->result->regions.length;
     f->region_starts = b->band_starts.data;
     f->balance = f->balance ? b->band_balance.data : NULL;
+    f->first_kinds = b->band_kinds.data;
+    f->first_lengths = b->band_lengths.data;
 }
 
 /* Keeps the first `keep` regions and makes the continuation for a class from `frame`'s `top`. */
@@ -49,6 +52,10 @@ static litryn_result generate(builder *b, size_t keep, size_t frame, litryn_layo
 {
     b->result->regions.length = b->result->bands.length = keep;
     b->band_starts.length = b->band_balance.length = keep;
+    if (b->given_kinds)
+    {
+        b->band_kinds.length = b->band_lengths.length = keep;
+    }
     const band_frame *fs = b->band_frames.data;
     for (size_t at = frame; at < b->band_frames.length; ++at)
     {
@@ -62,14 +69,23 @@ static litryn_result generate(builder *b, size_t keep, size_t frame, litryn_layo
         const size_t count = span ? 1 : fr->columns;
         for (size_t c = 0; c < count; ++c)
         {
-            const litryn_paragraph_region region = {
-                .measure = span ? measure : b->given_regions[fr->first + c].measure,
-                .extent = fr->extent - from};
             const litryn_paragraph_band band = {.frame = at,
                                                 .first_column =
                                                     span ? (right ? fr->columns - columns : 0) : c,
                                                 .columns = span ? columns : 1,
                                                 .top = from};
+            const size_t slot =
+                litryn_paragraph_region_slot(b->given_map, fr->first + band.first_column);
+            const litryn_paragraph_region region = {
+                .measure = span ? measure : b->given_regions[slot].measure,
+                .extent = fr->extent - from};
+            /* A span consumes several columns. Its band belongs to its first
+             * physical column, including when aligned to the right. */
+            if (b->given_kinds)
+            {
+                TRY(litryn_vector_append(&b->band_kinds, b->given_kinds + slot, 1));
+                TRY(litryn_vector_append(&b->band_lengths, b->given_lengths + slot, 1));
+            }
             const unsigned char start = (unsigned char)(c == 0 && from == 0 ? 1u | fr->page : 0u);
             const unsigned char balance =
                 (unsigned char)(!span && fr->balanced ? (c == 0 ? 3u : 1u) : 0u);
@@ -107,12 +123,13 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
     /* The frames: each begins at a group start, its columns one height. */
     for (size_t i = 0; i < f->region_count; ++i)
     {
-        if (f->region_starts[i] & 1u)
+        if (litryn_paragraph_flow_region_start(f, i) & 1u)
         {
-            const band_frame fr = {.first = i,
-                                   .extent = f->regions[i].extent,
-                                   .page = (unsigned char)(f->region_starts[i] & 14u),
-                                   .balanced = f->balance && (f->balance[i] & 1u)};
+            const band_frame fr = {
+                .first = i,
+                .extent = litryn_paragraph_flow_region(f, i).extent,
+                .page = (unsigned char)(litryn_paragraph_flow_region_start(f, i) & 14u),
+                .balanced = f->balance && (litryn_paragraph_flow_balance(f, i) & 1u)};
             TRY(litryn_vector_append(&b->band_frames, &fr, 1));
         }
         else if (!b->band_frames.length)
@@ -120,7 +137,7 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         band_frame *fr = (band_frame *)b->band_frames.data + b->band_frames.length - 1;
-        if (f->regions[i].extent != fr->extent)
+        if (litryn_paragraph_flow_region(f, i).extent != fr->extent)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -135,7 +152,16 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
+    if (f->first_kinds)
+    {
+        TRY(litryn_vector_init(&b->band_kinds, a, 1, 1));
+        TRY(litryn_vector_init(&b->band_lengths, a, sizeof(litryn_layout_unit),
+                               _Alignof(litryn_layout_unit)));
+        b->given_kinds = f->first_kinds;
+        b->given_lengths = f->first_lengths;
+    }
     b->given_regions = f->regions;
+    b->given_map = f->region_map;
     b->band_flow = f;
     return generate(b, 0, 0, 0, 0, false, 0);
 }

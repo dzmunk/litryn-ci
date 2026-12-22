@@ -103,7 +103,7 @@
         {"name": "editor_jpeg_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_placed_pdf_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_placed_svg_browser", "lane": "acceptance", "seconds": 30},
-        {"name": "editor_wrap_browser", "lane": "acceptance", "seconds": 30},
+        {"name": "editor_wrap_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 30},
         {"name": "editor_keyboard_owner_browser", "lane": "acceptance", "seconds": 30},
         {"name": "editor_press_turn_browser", "lane": "acceptance", "seconds": 60},
         {"name": "editor_carried_keys_browser", "lane": "acceptance", "seconds": 30},

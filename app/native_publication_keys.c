@@ -1,13 +1,8 @@
 /* The keys of story results (native_publication_internal.h): every input a retained story's
  * result depends on, compared exactly. */
-#include "native_publication_internal.h"
+#include "native_publication_key.h"
 #include <stdint.h>
 #include <string.h>
-
-static litryn_result key_word(litryn_vector *key, litryn_u64 word)
-{
-    return litryn_vector_append(key, &word, sizeof(word));
-}
 
 static litryn_result key_bytes(litryn_vector *key, const void *bytes, size_t length)
 {
@@ -18,16 +13,6 @@ static litryn_result key_bytes(litryn_vector *key, const void *bytes, size_t len
 static litryn_result key_text(litryn_vector *key, const char *text)
 {
     return key_bytes(key, text, strlen(text));
-}
-
-static litryn_result key_length(litryn_vector *key, litryn_quantity_length q)
-{
-    TRY(key_word(key, q.absolute.numerator));
-    TRY(key_word(key, q.absolute.denominator));
-    TRY(key_word(key, q.absolute.negative));
-    TRY(key_word(key, q.em.numerator));
-    TRY(key_word(key, q.em.denominator));
-    return key_word(key, q.em.negative);
 }
 
 static litryn_result key_source(litryn_vector *key, const litryn_source *source,
@@ -484,27 +469,6 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
     return key_word(key, q->document.registrations);
 }
 
-/* The pages and the number of stories, apart from the rest of the shared key: an edit that adds
- * or removes a page changes them (a page's furniture is a story of its own), and the stories' last
- * results, found by id, stay a source of proven pages and lines. */
-litryn_result litryn_native_publication_pages_key(const litryn_publishing_view *graph,
-                                                  litryn_vector *key)
-{
-    TRY(key_word(key, graph->story_count));
-    TRY(key_word(key, graph->page_count));
-    for (size_t i = 0; i < graph->page_count; ++i)
-    {
-        TRY(key_length(key, graph->pages[i].width));
-        TRY(key_length(key, graph->pages[i].height));
-        for (size_t k = 0; k < 4; ++k)
-        {
-            TRY(key_length(key, graph->pages[i].bleed[k]));
-            TRY(key_length(key, graph->pages[i].slug[k]));
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* Excluded ranges, in source order, in storage sized to the graph (DEVELOPMENT "No artificial
  * limits"). */
 litryn_result litryn_native_publication_shared_key(const litryn_native_publication_request *q,
@@ -576,7 +540,8 @@ static litryn_result text_mentions(const litryn_native_publication_request *q,
     }
     litryn_authored_node_info info;
     TRY(litryn_authored_result_node(authored, text, &info));
-    size_t start = SIZE_MAX, end = 0;
+    size_t start = SIZE_MAX;
+    size_t end = 0;
     litryn_u32 entry = 0;
     for (size_t i = 0; i < info.origin_count; ++i)
     {
@@ -700,132 +665,8 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
             TRY(key_reading(key, &graph->lua_readings[i]));
         }
     }
-    for (size_t at = s->first_frame; at != SIZE_MAX; at = graph->frames[at].next)
-    {
-        const litryn_publishing_frame *f = &graph->frames[at];
-        TRY(key_word(key, at));
-        TRY(key_word(key, f->page));
-        TRY(key_word(key, f->occurrence));
-        TRY(key_word(key, f->columns));
-        TRY(key_word(key, f->column_balance));
-        TRY(key_word(key, f->vertical_align)); /* Its lines' place. */
-        TRY(key_word(key, f->first_baseline));
-        TRY(key_length(key, f->first_baseline_length));
-        for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
-        {
-            TRY(key_length(key, f->lengths[i]));
-        }
-        /* A shaped frame's outline: its segments and bounds; a path
-         * frame's reach, side, alignment and effect too. */
-        TRY(key_word(key, f->shaped));
-        TRY(key_word(key, f->along));
-        if (f->along)
-        {
-            TRY(key_word(key, f->path_bottom));
-            TRY(key_word(key, f->path_align));
-            TRY(key_word(key, f->path_effect));
-            const int64_t reach[3] = {f->along_start, f->along_end, f->along_length};
-            for (size_t j = 0; j < 3; ++j)
-            {
-                /* Each in two halves, whatever a size's width. */
-                TRY(key_word(key, (size_t)((litryn_u64)reach[j] >> 32)));
-                TRY(key_word(key, (size_t)((litryn_u64)reach[j] & 0xffffffffu)));
-            }
-        }
-        if (f->shaped && f->shape < graph->shape_count)
-        {
-            const litryn_publishing_shape *outline = &graph->shapes[f->shape];
-            TRY(key_word(key, outline->segment_count));
-            for (size_t k = 0; k < outline->segment_count; ++k)
-            {
-                const litryn_path_segment *g = &graph->path_segments[outline->segments + k];
-                TRY(key_word(key, g->verb));
-                for (size_t j = 0; j < 3; ++j)
-                {
-                    TRY(key_word(key, (size_t)g->x[j]));
-                    TRY(key_word(key, (size_t)g->y[j]));
-                }
-            }
-            for (size_t j = 0; j < 4; ++j)
-            {
-                TRY(key_word(key, (size_t)f->shape_box[j]));
-            }
-        }
-        /* The text wraps reaching its columns: a shape moved on its page
-         * recomposes the stories it wraps. */
-        for (size_t column = 0; column < f->columns; ++column)
-        {
-            /* Every one, however many: up to 16 read in place, as most columns are, more
-             * counted and then read whole. */
-            litryn_publishing_wrap_block small[16], *blocks = small;
-            size_t count = 0;
-            TRY(litryn_publishing_wraps(q->document.document.publishing, at, column, small,
-                                        sizeof(small) / sizeof(*small), &count));
-            TRY(key_word(key, count));
-            litryn_result read = LITRYN_OK;
-            if (count > sizeof(small) / sizeof(*small))
-            {
-                if (count > SIZE_MAX / sizeof(*blocks))
-                {
-                    return LITRYN_ERROR_OVERFLOW;
-                }
-                blocks = NULL;
-                read = litryn_allocate(key->allocator, count * sizeof(*blocks),
-                                       _Alignof(litryn_publishing_wrap_block), (void **)&blocks);
-                size_t written = 0;
-                read = read == LITRYN_OK
-                           ? litryn_publishing_wraps(q->document.document.publishing, at, column,
-                                                     blocks, count, &written)
-                           : read;
-                read = read == LITRYN_OK && written != count ? LITRYN_ERROR_INVALID_ARGUMENT : read;
-            }
-            for (size_t k = 0; read == LITRYN_OK && k < count; ++k)
-            {
-                read = key_word(key, (size_t)blocks[k].top);
-                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].bottom) : read;
-                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].left) : read;
-                read = read == LITRYN_OK ? key_word(key, (size_t)blocks[k].right) : read;
-                read = read == LITRYN_OK ? key_word(key, blocks[k].column) : read;
-            }
-            if (blocks && blocks != small)
-            {
-                litryn_deallocate(key->allocator, blocks, count * sizeof(*blocks),
-                                  _Alignof(litryn_publishing_wrap_block));
-            }
-            TRY(read);
-            /* Its outline wraps: their rings in the frame's coordinates, gaps and sides. */
-            litryn_vector rings, outlines;
-            TRY(litryn_vector_init(&rings, key->allocator, sizeof(litryn_path_segment),
-                                   _Alignof(litryn_path_segment)));
-            litryn_result r = litryn_vector_init(&outlines, key->allocator,
-                                                 sizeof(litryn_publishing_wrap_outline),
-                                                 _Alignof(litryn_publishing_wrap_outline));
-            r = r == LITRYN_OK ? litryn_publishing_wrap_outlines(q->document.document.publishing,
-                                                                 at, column, &rings, &outlines)
-                               : r;
-            r = r == LITRYN_OK ? key_word(key, outlines.length) : r;
-            const litryn_publishing_wrap_outline *o = outlines.data;
-            for (size_t k = 0; r == LITRYN_OK && k < outlines.length; ++k)
-            {
-                r = key_word(key, o[k].keep);
-                for (size_t g = 0; r == LITRYN_OK && g < 4; ++g)
-                {
-                    r = key_word(key, (size_t)o[k].gap[g]);
-                }
-                r = r == LITRYN_OK ? key_word(key, o[k].count) : r;
-            }
-            const litryn_path_segment *seg = rings.data;
-            for (size_t k = 0; r == LITRYN_OK && k < rings.length; ++k)
-            {
-                r = key_word(key, (size_t)seg[k].verb);
-                r = r == LITRYN_OK ? key_word(key, (size_t)seg[k].x[0]) : r;
-                r = r == LITRYN_OK ? key_word(key, (size_t)seg[k].y[0]) : r;
-            }
-            litryn_vector_destroy(&rings);
-            litryn_vector_destroy(&outlines);
-            TRY(r);
-        }
-    }
+    TRY(litryn_native_publication_frames_key(q->document.document.publishing, graph, s->first_frame,
+                                             key));
     /* Evaluated when any story can generate: a call elsewhere renumbers this story. */
     const litryn_semantic_index *index =
         q->document.document.semantics

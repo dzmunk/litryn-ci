@@ -71,6 +71,27 @@ The layer count measures stored rows. Each page still binds and outputs its own
 rows. Collector visits exclude work inside other readers such as semantic
 indexing. Count their outputs separately and keep checking instructions.
 
+In a thread of 17, 103 or 264 generated pages, placing one anchored wrap
+on the last page adds one visit and two records at every size. The
+`litryn.page_geometry` test subtracts the same graph with no anchor and
+checks the last page's wrap and the preceding range. Building the
+pages themselves still grows with page count.
+
+The column input test repeats an alternating pattern, changes phase and
+restores it at the next boundary. Eight samples suffice at every size,
+including 100,000,001 logical columns. It checks the retained representation.
+The actual editor still builds a record per page and body frame.
+
+At `7dc4ab53b`, on the letter workload below, frame setup cost 0.045, 0.049
+and 0.049 million instructions in prose. With notes it cost 0.170, 0.815 and
+2.011 million. Column setup and staging the retained regions took about
+0.002 and 0.001 million respectively at all sizes in both stories. Finding
+and pairing marks with bodies still took 0.125, 0.767 and 1.960 million with
+notes. Splits in the shortest notes story averaged three frame setup calls
+per edit (ten in the three-edit run, four in the one-edit run), against one
+at each larger size (six and four). Count the passes as well as work per pass, including the cost of placing retained
+lines at their new columns.
+
 A single Enter after 10,500 blanks writes five target tuples, even when
 the targets have the same logical offset. Check the directory entries and
 target tuples independently of whole publication costs. Follow the
@@ -79,7 +100,7 @@ and installation timings at each handoff.
 
 **Instructions outside the record counts**
 
-Steady Callgrind instructions in millions on `b8a62f268`, GCC 13.3 Release, near
+Steady Callgrind instructions in millions on `032df3e86`, GCC 13.3 Release, near
 the start with every page exact. Subtract the one-edit run from the three-edit run
 and divide by two. Each cell gives the whole profile followed by the part in
 `litryn_vector_append`, including its callees. The sizes use 247, 1,545 and 3,955
@@ -87,31 +108,30 @@ paragraphs. Check every size independently.
 
 | Edit | 17 pages | 103 pages | 264 pages |
 | --- | ---: | ---: | ---: |
-| Prose letter | 19.22 / 2.21 | 41.65 / 5.76 | 83.80 / 12.89 |
-| Notes letter | 24.68 / 2.92 | 75.95 / 9.49 | 171.98 / 22.86 |
-| Prose split | 37.73 / 2.33 | 147.22 / 7.94 | 352.10 / 18.55 |
-| Notes split | 379.45 / 14.66 | 222.15 / 12.37 | 531.11 / 30.62 |
-| Prose join | 37.19 / 2.51 | 62.78 / 5.85 | 109.81 / 12.07 |
-| Notes join | 43.28 / 3.56 | 99.39 / 9.44 | 203.80 / 21.58 |
+| Prose letter | 18.80 / 1.98 | 39.13 / 4.50 | 76.38 / 8.74 |
+| Notes letter | 24.09 / 2.66 | 72.32 / 8.07 | 162.14 / 18.71 |
+| Prose split | 37.26 / 2.08 | 144.63 / 6.62 | 344.49 / 14.44 |
+| Notes split | 377.59 / 13.88 | 218.41 / 10.98 | 520.30 / 26.12 |
+| Prose join | 36.76 / 2.27 | 60.19 / 4.55 | 102.54 / 7.95 |
+| Notes join | 42.68 / 3.29 | 95.76 / 8.03 | 194.03 / 17.50 |
 
 Direct caller edges assign the cost to the code requesting the append. Selected
 edges for a letter at 264 pages follow, in millions. The vector function itself
-uses 3.79 and 7.77 million excluding descendants. Count each call once, including
+uses 2.69 and 6.51 million excluding descendants. Count each call once, including
 the ones in shared helpers under the stage requesting them.
 
 | Step | Caller | Prose | Notes |
 | --- | --- | ---: | ---: |
-| 2 | Realization | 2.46 | 3.89 |
-| 2 | Page expansion | 2.23 | 2.26 |
+| 2 | Realization | 2.41 | 3.81 |
 | 2 | Reading order | 0.005 | 1.02 |
 | 2 | Taking places | 0.38 | 0.63 |
-| 2 | Flow suffix | 0.34 | 0.53 |
+| 2 | Flow suffix | 0.35 | 0.53 |
 | 4 | Optimizer inputs | 0.89 | 1.55 |
 | 5 | Box collection | 0 | 1.62 |
 | 5 | Line moves | 0.68 | 0.83 |
-| 5 | Story capture key | 0.14 | 1.32 |
-| 5 | Page capture key | 0.71 | 0.81 |
-| 5 | Scene stream | 0 | 0.81 |
+| 5 | Story capture key | <0.001 | 1.63 |
+| 5 | Page capture key | 0.008 | 0.008 |
+| 5 | Scene stream | 0 | 0.80 |
 | 6 | Visual targets | 0.001 | 0.65 |
 | 6 | Edit capture | 0.58 | 0.57 |
 | 7 | Snapshot source cuts | 0.44 | 0.44 |

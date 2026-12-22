@@ -127,10 +127,10 @@ static litryn_result inputs(numbering *n, litryn_publishing *m)
             {
                 const char *parts[] = {"@", parent->id, "/"};
                 TRY(litryn_publish_held_join(m, parts, 3, &stem));
-                boundary = 0;
             }
-            const occurrence_range range = litryn_publish_occurrence_range(m, parent, boundary++);
-            if (range.page != k || !range.count || range.count > m->pages.length - k)
+            const litryn_publishing_geometry_range range =
+                litryn_publishing_geometry_at(m, LITRYN_PUBLISHING_PAPER_GEOMETRY, k, &boundary);
+            if (!range.count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }

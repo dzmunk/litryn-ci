@@ -731,8 +731,8 @@ static bool output_box(const litryn_publishing_page *p, int64_t box[4])
     {
         int64_t bleed;
         int64_t slug;
-        if (litryn_publish_signed_units(p->bleed[k], &bleed) != LITRYN_OK ||
-            litryn_publish_signed_units(p->slug[k], &slug) != LITRYN_OK)
+        if (litryn_publish_signed_units(p->paper->bleed[k], &bleed) != LITRYN_OK ||
+            litryn_publish_signed_units(p->paper->slug[k], &slug) != LITRYN_OK)
         {
             return false;
         }
@@ -740,8 +740,8 @@ static bool output_box(const litryn_publishing_page *p, int64_t box[4])
     }
     int64_t width;
     int64_t height;
-    if (litryn_publish_signed_units(p->width, &width) != LITRYN_OK ||
-        litryn_publish_signed_units(p->height, &height) != LITRYN_OK ||
+    if (litryn_publish_signed_units(p->paper->width, &width) != LITRYN_OK ||
+        litryn_publish_signed_units(p->paper->height, &height) != LITRYN_OK ||
         width > INT64_MAX - edge[1] || height > INT64_MAX - edge[2])
     {
         return false;
@@ -756,12 +756,12 @@ static bool output_box(const litryn_publishing_page *p, int64_t box[4])
 /* Whether two pages have the same paper, bleed and slug, as they are written. */
 static bool same_output_box(const litryn_publishing_page *a, const litryn_publishing_page *b)
 {
-    bool same = litryn_quantity_length_same(a->width, b->width) &&
-                litryn_quantity_length_same(a->height, b->height);
-    for (size_t i = 0; same && i < sizeof(a->bleed) / sizeof(*a->bleed); ++i)
+    bool same = litryn_quantity_length_same(a->paper->width, b->paper->width) &&
+                litryn_quantity_length_same(a->paper->height, b->paper->height);
+    for (size_t i = 0; same && i < sizeof(a->paper->bleed) / sizeof(*a->paper->bleed); ++i)
     {
-        same = litryn_quantity_length_same(a->bleed[i], b->bleed[i]) &&
-               litryn_quantity_length_same(a->slug[i], b->slug[i]);
+        same = litryn_quantity_length_same(a->paper->bleed[i], b->paper->bleed[i]) &&
+               litryn_quantity_length_same(a->paper->slug[i], b->paper->slug[i]);
     }
     return same;
 }
@@ -1052,8 +1052,9 @@ litryn_result litryn_publish_collect_warnings(collector *c)
         litryn_quantity_length reach[4];
         for (size_t k = 0; k < 4; ++k)
         {
-            reach[k] =
-                litryn_publish_length_before(p->bleed[k], p->slug[k]) ? p->slug[k] : p->bleed[k];
+            reach[k] = litryn_publish_length_before(p->paper->bleed[k], p->paper->slug[k])
+                           ? p->paper->slug[k]
+                           : p->paper->bleed[k];
         }
         bool ok = true, sum = true;
         const litryn_quantity_length zero = {{0, 1, false}, {0, 1, false}};
@@ -1061,10 +1062,10 @@ litryn_result litryn_publish_collect_warnings(collector *c)
         const litryn_quantity_length top = litryn_publish_length_sum(zero, reach[0], true, &sum);
         ok = ok && sum;
         const litryn_quantity_length right =
-            litryn_publish_length_sum(p->width, reach[1], false, &sum);
+            litryn_publish_length_sum(p->paper->width, reach[1], false, &sum);
         ok = ok && sum;
         const litryn_quantity_length bottom =
-            litryn_publish_length_sum(p->height, reach[2], false, &sum);
+            litryn_publish_length_sum(p->paper->height, reach[2], false, &sum);
         ok = ok && sum;
         const litryn_quantity_length end = litryn_publish_length_sum(
             f[i].lengths[LITRYN_PUBLISHING_X], f[i].lengths[LITRYN_PUBLISHING_WIDTH], false, &sum);

@@ -250,12 +250,6 @@ litryn_result litryn_pagination_get(const litryn_pagination_result *r, litryn_pa
     return LITRYN_OK;
 }
 
-typedef struct column_wraps
-{
-    size_t first, count;
-    bool read;
-} column_wraps;
-
 static litryn_result composition(litryn_block_layout_reader *blocks, litryn_line_compose_view *out)
 {
     litryn_line_geometry_view geometry;
@@ -316,7 +310,7 @@ static litryn_result columns(litryn_publishing_flow_result *r, const litryn_publ
             TRY(litryn_publishing_column_materialize(r->view.publishing, frame, i, &c.box));
             /* The outline wraps reaching it, read as text layout reads them. */
             c.wrap_first = r->wrap_outlines.length;
-            if (!r->wraps_ignored)
+            if (r->wrap_sources.outlines)
             {
                 TRY(litryn_publishing_wrap_outlines(r->view.publishing, frame, i, &r->rings,
                                                     &r->wrap_outlines));
@@ -1546,189 +1540,6 @@ static bool first_risen(const litryn_publishing_flow_result *r,
            !c->used && !c->area_of;
 }
 
-/* Text wrap, placed apart from the optimizer: the blocks of column `column`,
- * read from the graph (litryn_publishing_wraps), and the stretches a band of `height` from `used`
- * leaves: its room (the column, or a shaped frame's stretches) less every block meeting it, those
- * at least a quarter of the column's width, left to right, in stretches[0..2 * *count).
- * PLACE_WRAP_ROOM with one or more, PLACE_WRAP_DOWN to *below with none, PLACE_WRAP_NEXT when a
- * jump-column block meets it, PLACE_WRAP_NONE when no block does (and the frame is not shaped). */
-enum
-{
-    PLACE_WRAP_NONE,
-    PLACE_WRAP_ROOM,
-    PLACE_WRAP_DOWN,
-    PLACE_WRAP_NEXT
-};
-
-/* The blocks the wraps make in column `column`, read from the model at its first call. */
-static litryn_result column_wrap_blocks(litryn_publishing_flow_result *r, size_t column,
-                                        const litryn_publishing_wrap_block **out, size_t *count)
-{
-    const column_wraps unread = {0};
-    while (r->wrap_reads.length <= column)
-    {
-        TRY(litryn_vector_append(&r->wrap_reads, &unread, 1));
-    }
-    if (!((const column_wraps *)r->wrap_reads.data)[column].read)
-    {
-        const litryn_publishing_flow_column *c =
-            &((const litryn_publishing_flow_column *)r->columns.data)[column];
-        /* However many wraps reach the column: up to 16 read in place, as most columns are,
-         * more counted and then read into place. */
-        litryn_publishing_wrap_block small[16];
-        size_t block_count = 0;
-        const size_t first = r->wrap_blocks.length;
-        if (!r->wraps_ignored)
-        {
-            TRY(litryn_publishing_wraps(r->view.publishing, c->box.frame, c->box.column, small,
-                                        sizeof(small) / sizeof(*small), &block_count));
-        }
-        if (block_count <= sizeof(small) / sizeof(*small))
-        {
-            TRY(litryn_vector_append(&r->wrap_blocks, small, block_count));
-        }
-        else
-        {
-            TRY(litryn_vector_reserve(&r->wrap_blocks, first + block_count));
-            size_t read = 0;
-            TRY(litryn_publishing_wraps(r->view.publishing, c->box.frame, c->box.column,
-                                        (litryn_publishing_wrap_block *)r->wrap_blocks.data + first,
-                                        block_count, &read));
-            if (read != block_count)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            r->wrap_blocks.length = first + block_count;
-        }
-        ((column_wraps *)r->wrap_reads.data)[column] =
-            (column_wraps){.first = first, .count = block_count, .read = true};
-    }
-    const column_wraps *read = (const column_wraps *)r->wrap_reads.data + column;
-    *out = (const litryn_publishing_wrap_block *)r->wrap_blocks.data + read->first;
-    *count = read->count;
-    return LITRYN_OK;
-}
-
-static litryn_result place_wrap(litryn_publishing_flow_result *r, size_t column,
-                                litryn_layout_unit used, litryn_layout_unit height, int *out,
-                                litryn_layout_unit stretches[2 * LITRYN_PUBLISHING_STRETCHES],
-                                size_t *count, litryn_layout_unit *below)
-{
-    const litryn_publishing_flow_column *c =
-        &((const litryn_publishing_flow_column *)r->columns.data)[column];
-    *count = 0;
-    *below = used;
-    const litryn_publishing_wrap_block *reaching = NULL;
-    size_t block_count = 0;
-    TRY(column_wrap_blocks(r, column, &reaching, &block_count));
-    if (c->area_of)
-    {
-        /* A footnote area takes no wrap; one reaching into it, which text layout refuses
-         * (3159), is the plan's error. Its blocks are its column's, from that column's top. */
-        const litryn_publishing_flow_column *owner =
-            &((const litryn_publishing_flow_column *)r->columns.data)[c->area_of - 1];
-        const litryn_layout_unit top = c->box.top - owner->box.top;
-        for (size_t k = 0; k < block_count; ++k)
-        {
-            if (reaching[k].bottom > top && reaching[k].top < top + (c->box.bottom - c->box.top))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        *out = PLACE_WRAP_NONE;
-        return LITRYN_OK;
-    }
-    const litryn_layout_unit width = c->box.right - c->box.left;
-    const litryn_layout_unit band = height > 0 ? height : 1;
-    *count = 0;
-    *below = used;
-    bool met = false, next = false;
-    /* Only the blocks meeting the band count from here on. */
-    for (size_t k = 0; k < block_count; ++k)
-    {
-        if (used >= reaching[k].bottom || used + band <= reaching[k].top)
-        {
-            continue;
-        }
-        met = true;
-        next |= reaching[k].column;
-        *below = reaching[k].bottom > *below ? reaching[k].bottom : *below;
-    }
-    litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES] = {0, width};
-    size_t rooms = 1;
-    if ((c->outline_count || c->wrap_count) && !next)
-    {
-        /* In a shaped frame: its outline's stretches at this band, less
-         * the outline wraps across it, which the blocks cut; without room one step down,
-         * counted from the column's top. */
-        room[0] = c->box.left;
-        room[1] = c->box.right;
-        if (c->outline_count)
-        {
-            TRY(litryn_publishing_room(
-                (const litryn_path_segment *)r->rings.data + c->outline_first, c->outline_count,
-                c->outline_inset, c->box.left, c->box.right, c->box.top + used,
-                c->box.top + used + height, r->allocator, room, &rooms));
-        }
-        if (c->wrap_count)
-        {
-            TRY(litryn_publishing_outline_cut(
-                (const litryn_path_segment *)r->rings.data,
-                (const litryn_publishing_wrap_outline *)r->wrap_outlines.data + c->wrap_first,
-                c->wrap_count, c->box.left, c->box.right, c->box.top + used,
-                c->box.top + used + height, r->allocator, room, &rooms));
-        }
-        for (size_t k = 0; k < 2 * rooms; ++k)
-        {
-            room[k] -= c->box.left;
-        }
-        met = true;
-        *below = used - used % LITRYN_PUBLISHING_ROOM_STEP + LITRYN_PUBLISHING_ROOM_STEP;
-    }
-    if (!met || next)
-    {
-        *out = !met ? PLACE_WRAP_NONE : PLACE_WRAP_NEXT;
-        return LITRYN_OK;
-    }
-    /* Each room cut by the blocks: what no block covers, a piece at a time. */
-    for (size_t k = 0; k < rooms; ++k)
-    {
-        litryn_layout_unit x = room[2 * k];
-        while (x < room[2 * k + 1])
-        {
-            litryn_layout_unit y = room[2 * k + 1];
-            bool covered = false;
-            for (size_t i = 0; i < block_count; ++i)
-            {
-                const litryn_publishing_wrap_block *b = &reaching[i];
-                if (used >= b->bottom || used + band <= b->top)
-                {
-                    continue; /* Not meeting the band. */
-                }
-                if (b->left <= x && b->right > x)
-                {
-                    covered = true;
-                    y = b->right; /* Past it, at least. */
-                    break;
-                }
-                if (b->left > x && b->left < y)
-                {
-                    y = b->left;
-                }
-            }
-            if (!covered && (y - x) * 4 >= width && *count < LITRYN_PUBLISHING_STRETCHES)
-            {
-                stretches[2 * *count] = x;
-                stretches[2 * *count + 1] = y;
-                ++*count;
-            }
-            x = y;
-        }
-    }
-    *out = *count ? PLACE_WRAP_ROOM : PLACE_WRAP_DOWN;
-    return LITRYN_OK;
-}
-
 /* Text on both sides: the row a paragraph's line opened in its first
  * stretch, in column `column`, whose stretch `next` the paragraph's next line may take at the
  * row's baseline; `next` zero when none is open. */
@@ -2135,15 +1946,15 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 litryn_layout_unit to = full_width;
                 bool seated = false;
                 size_t stretch_count = 0;
-                int wrap = PLACE_WRAP_NONE;
+                wrap_room wrap = PLACE_WRAP_NONE;
                 litryn_layout_unit stretches[2 * LITRYN_PUBLISHING_STRETCHES];
                 if (stretch_row.next && stretch_row.column == column &&
                     above <= stretch_row.above && height - above <= stretch_row.below)
                 {
                     litryn_layout_unit below = 0;
-                    TRY(place_wrap(r, column, stretch_row.top,
-                                   stretch_row.above + stretch_row.below, &wrap, stretches,
-                                   &stretch_count, &below));
+                    TRY(litryn_flow_wrap_room(r, column, stretch_row.top,
+                                              stretch_row.above + stretch_row.below, &wrap,
+                                              stretches, &stretch_count, &below));
                     if (wrap == PLACE_WRAP_ROOM && stretch_row.next < stretch_count &&
                         stretches[2 * stretch_row.next + 1] - stretches[2 * stretch_row.next] -
                                 narrowed >=
@@ -2171,8 +1982,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                     for (unsigned moved = 0; !full; ++moved)
                     {
                         litryn_layout_unit below = 0;
-                        TRY(place_wrap(r, column, c->used, height, &wrap, stretches, &stretch_count,
-                                       &below));
+                        TRY(litryn_flow_wrap_room(r, column, c->used, height, &wrap, stretches,
+                                                  &stretch_count, &below));
                         if (wrap == PLACE_WRAP_ROOM && stretches[1] - stretches[0] - narrowed < 1)
                         {
                             wrap = PLACE_WRAP_DOWN;
@@ -2462,12 +2273,12 @@ static litryn_result place_anchors(litryn_publishing_flow_result *r,
             const litryn_layout_unit height = ls[i].block_end - ls[i].block_start;
             for (int k = 0; k < 2; ++k)
             {
-                int wrap = PLACE_WRAP_NONE;
+                wrap_room wrap = PLACE_WRAP_NONE;
                 litryn_layout_unit stretches[2 * LITRYN_PUBLISHING_STRETCHES];
                 litryn_layout_unit below = 0;
                 size_t count = 0;
-                TRY(place_wrap(r, ls[i].column, walked[i] + (k ? moved[i] : 0), height, &wrap,
-                               stretches, &count, &below));
+                TRY(litryn_flow_wrap_room(r, ls[i].column, walked[i] + (k ? moved[i] : 0), height,
+                                          &wrap, stretches, &count, &below));
                 if (wrap != PLACE_WRAP_NONE)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2978,7 +2789,10 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
                                                   .first_width_mismatch = SIZE_MAX,
                                                   .mismatch_column = SIZE_MAX},
                                          .text_columns = SIZE_MAX,
-                                         .wraps_ignored = q->wraps_ignored};
+                                         .wraps_ignored = q->wraps_ignored,
+                                         .wrap_sources = q->wraps_ignored
+                                                             ? (litryn_publishing_wrap_sources){0}
+                                                             : model.wrap_sources};
     litryn_result status =
         litryn_vector_init(&r->columns, allocator, sizeof(litryn_publishing_flow_column),
                            _Alignof(litryn_publishing_flow_column));

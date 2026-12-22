@@ -682,7 +682,7 @@ static bool document_defaults(void)
     CHECK(drawn(&d, 0, "[a] @t/1"));
     CHECK(drawn(&d, 1, "[a] @u/1"));
     CHECK(drawn(&d, 2, "[b]"));
-    CHECK(d.view.pages[2].width.absolute.numerator == 740);
+    CHECK(d.view.pages[2].paper->width.absolute.numerator == 740);
     doc_close(&d);
     /* `rest` there is u's own: its first page keeps the document's `first`. */
     const unsigned counts[] = {1, 2};
@@ -702,8 +702,8 @@ static bool document_defaults(void)
     doc_close(&d);
     /* Without a document paper, a designed page writing none is A4, 210 by 297 mm. */
     CHECK(doc_open(&d, "\\page(p)\n") && d.report.outcome == LITRYN_PUBLISHING_READY &&
-          d.view.page_count == 1 && d.view.pages[0].width.absolute.numerator == 1050 &&
-          d.view.pages[0].width.absolute.denominator == 127);
+          d.view.page_count == 1 && d.view.pages[0].paper->width.absolute.numerator == 1050 &&
+          d.view.pages[0].paper->width.absolute.denominator == 127);
     doc_close(&d);
     puts("PASS document defaults: paper, margins by edge, columns and decorations by key");
     return true;
@@ -1061,8 +1061,10 @@ static bool binding_sides(void)
     for (size_t i = 0; i < 3; ++i)
     {
         const litryn_publishing_page *page = &unbound.view.pages[i], *bound = &d.view.pages[i];
-        const litryn_quantity_length *edges[] = {page->margins, page->bleed, page->slug};
-        const litryn_quantity_length *turned[] = {bound->margins, bound->bleed, bound->slug};
+        const litryn_quantity_length *edges[] = {page->paper->margins, page->paper->bleed,
+                                                 page->paper->slug};
+        const litryn_quantity_length *turned[] = {bound->paper->margins, bound->paper->bleed,
+                                                  bound->paper->slug};
         CHECK(page->side == LITRYN_PUBLISHING_SIDE_NONE);
         for (size_t k = 0; k < 3; ++k)
         {
@@ -1137,7 +1139,7 @@ static bool break_pages(void)
     CHECK(!strcmp(d.view.pages[2].id, "@blank1") &&
           d.view.pages[2].opening == LITRYN_PUBLISHING_PAGE_BLANK &&
           d.view.pages[2].side == LITRYN_PUBLISHING_SIDE_RIGHT &&
-          d.view.pages[2].width.absolute.numerator == 3 &&
+          d.view.pages[2].paper->width.absolute.numerator == 3 &&
           d.view.pages[3].side == LITRYN_PUBLISHING_SIDE_LEFT && !strcmp(d.view.pages[3].id, "l"));
     CHECK(drawn(&d, 2, "") && drawn(&d, 3, "gl"));
     /* A blank page the sides rule inserts is the document's own rule: it warns of nothing. */
@@ -1813,7 +1815,8 @@ static bool spread_in_text(void)
     static const char *const source =
         "\\paginate(t,width:5in,height:7in){a\n\n\\spread{\\page(l)\n\\page(r)}\n\nb}\n";
     static const char *const bound =
-        "\\document(binding:left)\n"
+        "\\document(binding:left,margin:(inside:1in,outside:0.5in),bleed:(inside:0in,outside:1in/"
+        "8),slug:(outside:1in/4))\n"
         "\\paginate(t,width:5in,height:7in){a\n\n\\spread{\\page(l)\n\\page(r)}\n\nb}\n";
 
     struct
@@ -1847,10 +1850,28 @@ static bool spread_in_text(void)
         for (size_t k = 0; k < d.view.page_count; ++k)
         {
             const litryn_publishing_page *p = d.view.pages + k;
+            CHECK(p->paper);
+            for (size_t j = 0; j < k; ++j)
+            {
+                const litryn_publishing_page *q = d.view.pages + j;
+                const bool share =
+                    p->sequence != SIZE_MAX && p->sequence == q->sequence && p->side == q->side;
+                CHECK((p->paper == q->paper) == share);
+            }
+            if (p->side)
+            {
+                const size_t outside = p->side == LITRYN_PUBLISHING_SIDE_LEFT ? 3u : 1u;
+                CHECK(inches(p->paper->slug[outside], 1, 4, false));
+                if (p->sequence != SIZE_MAX)
+                {
+                    CHECK(inches(p->paper->margins[outside], 1, 2, false));
+                    CHECK(inches(p->paper->bleed[outside], 1, 8, false));
+                }
+            }
             if (p->id[0] == 'l' || p->id[0] == 'r')
             {
                 /* The paginate's paper, and the spread's call for its text to skip. */
-                CHECK(p->in_spread && p->inserted == 1 && inches(p->width, 5, 1, false) &&
+                CHECK(p->in_spread && p->inserted == 1 && inches(p->paper->width, 5, 1, false) &&
                       litryn_authored_handle_is_valid(p->call));
                 CHECK(p->id[0] == 'r' || p->spread.length);
                 CHECK(!d.view.pages[0].side ||
@@ -1875,6 +1896,11 @@ static bool spread_in_text(void)
         d.counts = &resolved;
         CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY);
         CHECK(page_order(&d, "@t/1 before @t/2 l r last @t/3"));
+        /* Each odd number of inserted pages returns the next occurrence
+         * to the same physical side, even across a spread. */
+        CHECK(d.view.pages[0].paper == d.view.pages[2].paper &&
+              d.view.pages[2].paper == d.view.pages[6].paper &&
+              d.view.pages[1].paper != d.view.pages[0].paper);
         CHECK(d.view.insertion_count == 4 && d.view.insertions[0] == 1 &&
               d.view.insertions[1] == 3 && d.view.insertions[2] == 4 && d.view.insertions[3] == 5);
         doc_close(&d);
@@ -1976,12 +2002,12 @@ static bool spreads(void)
                    "\\page(alone,width:4in,height:4in)\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
     CHECK(d.view.pages[0].spine == 2 && d.view.pages[1].spine == 10 && d.view.pages[2].spine == 8);
-    CHECK(inches(d.view.pages[0].bleed[1], 0, 1, false) &&
-          inches(d.view.pages[0].bleed[3], 1, 8, false) &&
-          inches(d.view.pages[1].bleed[3], 0, 1, false) &&
-          inches(d.view.pages[1].bleed[0], 1, 8, false) &&
-          inches(d.view.pages[2].bleed[1], 1, 8, false) &&
-          inches(d.view.pages[3].bleed[1], 1, 8, false) && !d.view.pages[3].in_spread);
+    CHECK(inches(d.view.pages[0].paper->bleed[1], 0, 1, false) &&
+          inches(d.view.pages[0].paper->bleed[3], 1, 8, false) &&
+          inches(d.view.pages[1].paper->bleed[3], 0, 1, false) &&
+          inches(d.view.pages[1].paper->bleed[0], 1, 8, false) &&
+          inches(d.view.pages[2].paper->bleed[1], 1, 8, false) &&
+          inches(d.view.pages[3].paper->bleed[1], 1, 8, false) && !d.view.pages[3].in_spread);
     CHECK(inches(d.view.graphics[0].lengths[0], 1, 8, true) &&
           inches(d.view.graphics[0].lengths[2], 33, 8, false) &&
           inches(d.view.graphics[0].lengths[3], 17, 4, false));

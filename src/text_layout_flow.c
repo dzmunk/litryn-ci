@@ -65,7 +65,8 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_layout_unit extent = frames->flow.regions[region].extent;
+        const litryn_layout_unit extent =
+            litryn_paragraph_flow_region(&frames->flow, region).extent;
         const litryn_layout_unit top = extent - selected->areas[k].height - frames->flow.note_gap;
         bool reached = false;
         for (size_t w = 0; w < frames->flow.wrap_count; ++w)
@@ -78,7 +79,8 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
             litryn_layout_unit room[2 * LITRYN_PARAGRAPH_STRETCHES];
             size_t rooms = 0;
             TRY(litryn_frame_room(frames, region, top, extent - top, room, &rooms));
-            reached = rooms != 1 || room[0] != 0 || room[1] != frames->flow.regions[region].measure;
+            reached = rooms != 1 || room[0] != 0 ||
+                      room[1] != litryn_paragraph_flow_region(&frames->flow, region).measure;
         }
         if (reached)
         {

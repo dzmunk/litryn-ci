@@ -3338,9 +3338,9 @@ static bool readable_declarations(void)
     CHECK(x.page_count == y.page_count && x.story_count == y.story_count &&
           x.frame_count == y.frame_count);
     CHECK(!strcmp(x.pages[0].id, y.pages[0].id));
-    CHECK(x.pages[0].width.absolute.numerator == y.pages[0].width.absolute.numerator);
-    CHECK(y.pages[0].bleed[0].absolute.numerator == 0 &&
-          y.pages[0].bleed[0].absolute.denominator == 1);
+    CHECK(x.pages[0].paper->width.absolute.numerator == y.pages[0].paper->width.absolute.numerator);
+    CHECK(y.pages[0].paper->bleed[0].absolute.numerator == 0 &&
+          y.pages[0].paper->bleed[0].absolute.denominator == 1);
     for (size_t i = 0; i < x.story_count; ++i)
     {
         CHECK(!strcmp(x.stories[i].id, y.stories[i].id));
@@ -5147,14 +5147,17 @@ static bool page_box_by_edge(void)
         /* Top from the document, bottom from the paginate, outside 1/16 and inside none. */
         const bool left = page->side == LITRYN_PUBLISHING_SIDE_LEFT;
         CHECK(page->side != LITRYN_PUBLISHING_SIDE_NONE);
-        CHECK(page->bleed[0].absolute.numerator == 1 && page->bleed[0].absolute.denominator == 8);
-        CHECK(page->bleed[2].absolute.numerator == 1 && page->bleed[2].absolute.denominator == 4);
-        CHECK(page->bleed[left ? 3 : 1].absolute.numerator == 1 &&
-              page->bleed[left ? 3 : 1].absolute.denominator == 16);
-        CHECK(!page->bleed[left ? 1 : 3].absolute.numerator);
+        CHECK(page->paper->bleed[0].absolute.numerator == 1 &&
+              page->paper->bleed[0].absolute.denominator == 8);
+        CHECK(page->paper->bleed[2].absolute.numerator == 1 &&
+              page->paper->bleed[2].absolute.denominator == 4);
+        CHECK(page->paper->bleed[left ? 3 : 1].absolute.numerator == 1 &&
+              page->paper->bleed[left ? 3 : 1].absolute.denominator == 16);
+        CHECK(!page->paper->bleed[left ? 1 : 3].absolute.numerator);
         for (size_t k = 0; k < 4; ++k)
         {
-            CHECK(page->slug[k].absolute.numerator == 1 && page->slug[k].absolute.denominator == 4);
+            CHECK(page->paper->slug[k].absolute.numerator == 1 &&
+                  page->paper->slug[k].absolute.denominator == 4);
         }
     }
     litryn_publishing_report_destroy(&r);
@@ -5236,18 +5239,18 @@ static bool paper_and_margins(void)
         if (!strcmp(page->id, "w") || !strcmp(page->id, "@t/1"))
         {
             /* The paginate's paper, margins and bleed. */
-            CHECK(page->width.absolute.numerator == 1050 &&
-                  page->margins[0].absolute.numerator == 2 &&
-                  page->bleed[0].absolute.numerator == 1 &&
-                  page->bleed[0].absolute.denominator == 8);
+            CHECK(page->paper->width.absolute.numerator == 1050 &&
+                  page->paper->margins[0].absolute.numerator == 2 &&
+                  page->paper->bleed[0].absolute.numerator == 1 &&
+                  page->paper->bleed[0].absolute.denominator == 8);
         }
         if (!strcmp(page->id, "p"))
         {
-            CHECK(page->width.absolute.numerator == 740 &&
-                  page->height.absolute.numerator == 1050 &&
-                  page->margins[3].absolute.numerator == 1 &&
-                  page->margins[3].absolute.denominator == 2 &&
-                  page->margins[0].absolute.numerator == 185);
+            CHECK(page->paper->width.absolute.numerator == 740 &&
+                  page->paper->height.absolute.numerator == 1050 &&
+                  page->paper->margins[3].absolute.numerator == 1 &&
+                  page->paper->margins[3].absolute.denominator == 2 &&
+                  page->paper->margins[0].absolute.numerator == 185);
         }
     }
     litryn_publishing_report_destroy(&r);
@@ -8890,6 +8893,7 @@ static bool occurrence_positions(void)
             CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 29 &&
                   v.sequence_count == 2 && v.frame_count == 24 && v.generated_frame_count == 24);
             CHECK(v.layer_count == 24 && v.layer_row_count == 2);
+            size_t boundary = 0;
             for (size_t t = 0; t < v.sequence_count; ++t)
             {
                 const litryn_publishing_sequence *flow = v.sequences + t;
@@ -8901,6 +8905,10 @@ static bool occurrence_positions(void)
                     const occurrence_range range =
                         litryn_publish_occurrence_range(r.result, flow, n);
                     CHECK(range.offset == offset && range.count);
+                    const litryn_publishing_geometry_range geometry = litryn_publishing_geometry_at(
+                        r.result, LITRYN_PUBLISHING_PAPER_GEOMETRY, range.page, &boundary);
+                    CHECK(geometry.count == range.count && geometry.period == 1 &&
+                          boundary == n + 1);
                     CHECK(range.page >= end &&
                           (!n || range.page != end || range.opening != previous));
                     previous = range.opening;
@@ -8998,7 +9006,8 @@ static bool written_pages(void)
         CHECK(v.sequences[0].boundary_count == (place < 3));
         CHECK(v.insertion_count == 1 && v.insertions[0] == place);
         CHECK(!strcmp(v.pages[place].id, "map") && v.pages[place].inserted == 1 &&
-              v.pages[place].width.absolute.numerator == 4 && !strcmp(v.pages[4].id, "back"));
+              v.pages[place].paper->width.absolute.numerator == 4 &&
+              !strcmp(v.pages[4].id, "back"));
         /* Its paper is the paginate's unless it says otherwise; it is no root page to reorder. */
         const char *const order[] = {"back", "text"};
         litryn_publishing_page_plan plan = {0};

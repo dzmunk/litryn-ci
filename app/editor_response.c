@@ -357,8 +357,8 @@ static bool write_publishing(const litryn_publishing_report *graph,
         {
             return false;
         }
-        quantity(record, page->width);
-        quantity(record + 24, page->height);
+        quantity(record, page->paper->width);
+        quantity(record + 24, page->paper->height);
         /* A page written in a paginate's text: 1 + that paginate, and whether it paints the
          * paginate's decorations for want of its own. */
         encode(record + 48, 8, page->inserted);
@@ -376,7 +376,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
                    (page->in_spread && page->spread.length ? 1u << 17 : 0u) |
                    (litryn_u64)litryn_publishing_margin_shown(view, i, 0) << 24 |
                    (litryn_u64)litryn_publishing_margin_shown(view, i, 1) << 28);
-        quantity(record + 72, page->bleed[0]);
+        quantity(record + 72, page->paper->bleed[0]);
         encode(record + 96, 8, page->sequence == SIZE_MAX ? UINT64_MAX : page->sequence);
         encode(record + 104, 8, page->occurrence);
         /* Its numbering's style (plus 8 for a format) and start (zero for none). */
@@ -386,16 +386,16 @@ static bool write_publishing(const litryn_publishing_report *graph,
          * each edge from the trim). */
         for (size_t k = 1; k < 4; ++k)
         {
-            quantity(record + 128 + (k - 1) * 24, page->bleed[k]);
+            quantity(record + 128 + (k - 1) * 24, page->paper->bleed[k]);
         }
         for (size_t k = 0; k < 4; ++k)
         {
-            quantity(record + 200 + k * 24, page->slug[k]);
+            quantity(record + 200 + k * 24, page->paper->slug[k]);
         }
         /* Its margins, top to left, each from the trim on its side (LANGUAGE §7). */
         for (size_t k = 0; k < 4; ++k)
         {
-            quantity(record + 296 + k * 24, page->margins[k]);
+            quantity(record + 296 + k * 24, page->paper->margins[k]);
         }
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_PAGE))
         {

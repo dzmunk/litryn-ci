@@ -64,8 +64,8 @@ litryn_result litryn_publishing_page_materialize(const litryn_publishing_page *p
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_page_spec spec = {.present = true};
-    spec.values[LITRYN_PAGE_WIDTH] = page->width;
-    spec.values[LITRYN_PAGE_HEIGHT] = page->height;
+    spec.values[LITRYN_PAGE_WIDTH] = page->paper->width;
+    spec.values[LITRYN_PAGE_HEIGHT] = page->paper->height;
     /* A fixed page has no margins of its own: frames carry their coordinates. */
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     spec.values[LITRYN_PAGE_TOP] = zero;
@@ -1152,13 +1152,10 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
     }
     /* Then each object written in text with a wrap, where composition stood it on this page
      * (litryn_publishing_anchor_wrap): its box from its own frame's coordinates. */
-    for (size_t k = 0; k < m.anchor_wrap_count; ++k)
+    const litryn_publishing_anchor_range anchors = litryn_publishing_page_anchors(p, page);
+    for (size_t k = 0; k < anchors.count; ++k)
     {
-        const litryn_publishing_anchor_wrap *a = &m.anchor_wraps[k];
-        if (a->frame >= m.frame_count || m.frames[a->frame].page != page)
-        {
-            continue;
-        }
+        const litryn_publishing_anchor_wrap *a = &m.anchor_wraps[anchors.entries[k].row];
         litryn_affine map;
         size_t text;
         litryn_layout_unit placed[4] = {a->box[0], a->box[1], a->box[2], a->box[3]};

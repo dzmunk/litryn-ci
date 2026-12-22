@@ -208,6 +208,7 @@ typedef struct frame_composition
     const litryn_text_layout_request *request;
     const litryn_linebreak_result *linebreak;
     litryn_paragraph_flow flow;
+    size_t region_samples;
     size_t paragraphs, storage;
     bool line_oriented;
     bool *start_aligned, *fitting, *justify_last;
@@ -316,6 +317,9 @@ typedef struct standing_request
     size_t count;
 } standing_request;
 
+litryn_result litryn_frame_columns(frame_composition *f, const litryn_publishing_view *model,
+                                   bool turns);
+litryn_result litryn_frame_prepare_rooms(frame_composition *f, const litryn_publishing_view *model);
 litryn_result litryn_frame_room(void *user, size_t region, litryn_layout_unit top,
                                 litryn_layout_unit height,
                                 litryn_layout_unit out[2 * LITRYN_PARAGRAPH_STRETCHES],

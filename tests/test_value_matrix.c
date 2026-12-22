@@ -1384,13 +1384,13 @@ static void digest_graph(litryn_vector *out, const litryn_publishing_view *v)
     for (size_t i = 0; i < v->page_count; ++i)
     {
         const litryn_publishing_page *p = &v->pages[i];
-        digest_length(out, p->width);
-        digest_length(out, p->height);
+        digest_length(out, p->paper->width);
+        digest_length(out, p->paper->height);
         for (size_t k = 0; k < 4; ++k)
         {
-            digest_length(out, p->bleed[k]);
-            digest_length(out, p->slug[k]);
-            digest_length(out, p->margins[k]);
+            digest_length(out, p->paper->bleed[k]);
+            digest_length(out, p->paper->slug[k]);
+            digest_length(out, p->paper->margins[k]);
         }
         DIGEST(p->sequence != SIZE_MAX);
         DIGEST(p->occurrence);

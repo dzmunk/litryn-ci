@@ -208,15 +208,11 @@ typedef struct job
     litryn_vector diagnostics; /* diagnostic, however many the run reports. */
     /* The diagnostics' texts and the paths a run tried, whole, for the run. */
     litryn_held_text texts;
-    bool diagnostic_lost; /* One could not be recorded: the run fails as out of memory. */
     /* The document's problems, each standing in where it is (LANGUAGE "Problems and their
      * stand-ins"): composition goes on, and output is refused unless --allow-problems. `meaning`
      * counts the rest of its meaning's issues (a reference with no target, a duplicate label),
      * which block output likewise. */
     size_t problems, meaning;
-    /* The output cannot take the publication, whatever its problems: a drawn face whose licence
-     * keeps it out of output, or what PDF/X-4 cannot take. */
-    bool output_refused;
     litryn_vector input;
     litryn_platform_status input_stat;
     /* With --watch, every file this run reads, so that a save of one runs it again. */
@@ -242,31 +238,22 @@ typedef struct job
     litryn_vector story_starts, uses;
     litryn_held_text use_names; /* The kept uses' library names, held again here. */
     effective declared_profile;
-    bool declared_kept;
     /* The publication graph of the source, its authored result and its libraries, built once
      * when the libraries are settled (load_libraries) and read by every gate after it
      * (declared_graph); graph_declared takes its result as `declared`. */
     litryn_publishing_report graph;
-    bool graph_built;
     litryn_publication_compiled compiled;
     litryn_publication_compile_report report;
     litryn_plan_stores plans; /* Until the document is composed (compose). */
     litryn_document_request policy;
-    uint32_t date; /* The date given to the composition (given_date). */
     litryn_native_preflight preflight;
     litryn_library_bank *libraries;
     litryn_project project;
-    bool from_project;
-    bool preflighted, wrote, source_hashed;
     size_t output_bytes;
     unsigned char source_digest[32], output_digest[32];
     unsigned char (
         *font_digests)[32]; /* One per face, sized to them (DEVELOPMENT "No artificial limits"). */
     size_t font_digest_count;
-    bool fonts_hashed;
-    /* Which loaded faces are the release's (LANGUAGE §7): the default family's four at the
-     * start of font_digests, and the maths face's at math_digest (SIZE_MAX when none). */
-    bool default_family;
     size_t math_digest;
     /* Where the maths face came from, for messages: its file, or the project. */
     const char *math_from;
@@ -274,8 +261,21 @@ typedef struct job
     unsigned char *licensed;
     char resources_identity[65], build_identity[65];
     litryn_compatibility_report compatibility;
-    bool compatibility_checked;
     litryn_vector explanations;
+    uint32_t date;        /* The date given to the composition (given_date). */
+    bool diagnostic_lost; /* One could not be recorded: the run fails as out of memory. */
+    /* The output cannot take the publication, whatever its problems: a drawn face whose licence
+     * keeps it out of output, or what PDF/X-4 cannot take. */
+    bool output_refused;
+    bool declared_kept;
+    bool graph_built;
+    bool from_project;
+    bool preflighted, wrote, source_hashed;
+    bool fonts_hashed;
+    /* Which loaded faces are the release's (LANGUAGE §7): the default family's four at the
+     * start of font_digests, and the maths face's at math_digest (SIZE_MAX when none). */
+    bool default_family;
+    bool compatibility_checked;
 } job;
 
 static bool font_digests_reserve(job *j, size_t count);
@@ -1755,6 +1755,10 @@ static bool digest_append(job *j, const unsigned char *bytes, size_t length, con
 {
     unsigned char digest[32];
     const size_t before = j->font_digest_count;
+    if (before >= SIZE_MAX / 32)
+    {
+        return false;
+    }
     unsigned char (*kept)[32] = NULL;
     bool done = true;
     for (size_t i = 0; pinned && i < 32; ++i)
@@ -2017,17 +2021,14 @@ static int load_release_fonts(job *j)
     {
         if (litryn_vector_init(&bytes, j->allocator, 1, 1) != LITRYN_OK ||
             litryn_vector_append(&bytes, carried_maths->entry->bytes,
-                                 carried_maths->entry->length) != LITRYN_OK)
+                                 carried_maths->entry->length) != LITRYN_OK ||
+            !digest_append(j, bytes.data, bytes.length, NULL))
         {
             status = operational(j, "loading the maths font", LITRYN_ERROR_OUT_OF_MEMORY);
-        }
-        else if (digest_append(j, bytes.data, bytes.length, NULL))
-        {
-            j->math_digest = j->font_digest_count - 1;
         }
         else
         {
-            status = operational(j, "loading the maths font", LITRYN_ERROR_OUT_OF_MEMORY);
+            j->math_digest = j->font_digest_count - 1;
         }
     }
     else if (status == EXIT_DONE && math)
@@ -3108,7 +3109,8 @@ static int compose(job *j)
 static int pdfx_check(job *j, const litryn_native_scene *scene)
 {
     /* Counted first, then each one read: every problem and warning, however many. */
-    size_t count = 0, warned = 0;
+    size_t count = 0;
+    size_t warned = 0;
     if (litryn_native_scene_pdfx(scene, j->compiled.graph, j->allocator, NULL, 0, &count, NULL, 0,
                                  &warned) != LITRYN_OK)
     {
@@ -3116,7 +3118,8 @@ static int pdfx_check(job *j, const litryn_native_scene *scene)
     }
     litryn_native_output_problem *problems = NULL;
     litryn_native_pdfx_warning *warnings = NULL;
-    const size_t asked = count, warnings_asked = warned;
+    const size_t asked = count;
+    const size_t warnings_asked = warned;
     litryn_result r = LITRYN_OK;
     if (asked)
     {
@@ -4057,8 +4060,8 @@ static effective profile_of(const job *j, const litryn_publishing *graph)
     if (graph && litryn_publishing_get(graph, &view) == LITRYN_OK && view.page_count)
     {
         e.page_known = true;
-        e.page_width_pt = points(&view.pages[0].width);
-        e.page_height_pt = points(&view.pages[0].height);
+        e.page_width_pt = points(&view.pages[0].paper->width);
+        e.page_height_pt = points(&view.pages[0].paper->height);
         /* A document-wide report: true only when every story agrees, none speaks for all. */
         e.line_composer = view.source_story_count != 0;
         for (size_t i = 0; e.line_composer && i < view.source_story_count; ++i)

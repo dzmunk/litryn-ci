@@ -179,7 +179,7 @@ litryn_result litryn_content_range_take(const litryn_content_range *range, bool 
         x.paragraph_scope = moved_context(&m, x.paragraph_scope);
         x.first_line = x.first_line ? 1 + moved_context(&m, x.first_line - 1) : 0;
         x.identity.occurrence = moved_occurrence(&m, x.identity.occurrence);
-        TRY(litryn_vector_push(&store->contexts, &x, sizeof(x)));
+        TRY(litryn_typography_context_append(store, &x));
         litryn_typography_context_hold(&x);
     }
     /* Occurrences, and their chunks' nodes, which no walk reads. */

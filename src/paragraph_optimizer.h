@@ -180,6 +180,56 @@ typedef struct litryn_paragraph_region
     litryn_layout_unit measure, extent;
 } litryn_paragraph_region;
 
+/* Ordered logical regions. Each range starts at start and repeats period
+ * samples from first up to the next start or the logical count. A sequence
+ * without ranges stores one sample per region. Room and placement identities
+ * always use logical positions, even when their column dimensions repeat. */
+typedef struct litryn_paragraph_region_range
+{
+    size_t start, first, period;
+} litryn_paragraph_region_range;
+
+typedef struct litryn_paragraph_region_map
+{
+    const litryn_paragraph_region_range *ranges;
+    size_t count;
+} litryn_paragraph_region_map;
+
+/* For a position in a validated, nonempty map. */
+static inline size_t litryn_paragraph_region_range_at(litryn_paragraph_region_map map, size_t i)
+{
+    size_t low = 0;
+    size_t high = map.count;
+    while (high - low > 1)
+    {
+        const size_t mid = low + (high - low) / 2;
+        if (map.ranges[mid].start <= i)
+        {
+            low = mid;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    return low;
+}
+
+static inline size_t litryn_paragraph_region_slot(litryn_paragraph_region_map map, size_t i)
+{
+    if (!map.count)
+    {
+        return i;
+    }
+    const litryn_paragraph_region_range *r = map.ranges + litryn_paragraph_region_range_at(map, i);
+    const size_t offset = i - r->start;
+    if (r->period <= 1)
+    {
+        return r->first;
+    }
+    return r->first + (offset < r->period ? offset : offset % r->period);
+}
+
 /* A line's extents about its baseline, its strut's or its content's where that reaches further,
  * and `ascent`, its content's own height above the baseline (its faces' ascent, its objects'
  * heights) without the strut, which a column's first line stands by (first_floors). */
@@ -282,8 +332,11 @@ typedef const litryn_paragraph_setup *(*litryn_paragraph_setup_fn)(void *user, s
  * Borrowed only during build. Incompatible with width prefixes. */
 typedef struct litryn_paragraph_flow
 {
+    /* regions, region_starts, balance, first_kinds and first_lengths share
+     * the same samples. All other per-region arrays are logical. */
     const litryn_paragraph_region *regions;
     size_t region_count;
+    litryn_paragraph_region_map region_map;
     /* Spacing never crosses a region's end: the part that does not fit is cut, and the flow
      * goes on at the next region's top. Before-space is dropped at a region's top (nothing used
      * there yet), except a paragraph's whose transition is 3 (a section: an explicit page break),
@@ -326,7 +379,7 @@ typedef struct litryn_paragraph_flow
      * (a left or a right page). A transition the cursor already satisfies
      * does nothing: nothing used yet in a region that starts what it asks for
      * (any region for 1). In the virtual suffix it is a no-op.
-     * region_starts has region_count bytes: bit0 starts a group, bit1 a section,
+     * region_starts has one byte per sample: bit0 starts a group, bit1 a section,
      * bit2 and bit3 a section of parity 4 or 5 (bit (kind - 2) for kind 2 to 5).
      * NULL marks no group/section starts; absent destinations yield overset.
      * Before-spacing is consumed after the transition. All inputs are immutable
@@ -370,7 +423,7 @@ typedef struct litryn_paragraph_flow
      * Immutable; enters reuse through the shaping's paragraph record. */
     const size_t *first_line_ends;
     size_t first_line_count;
-    /* Optional, region_count bytes: the frames whose columns balance (`column-balance`, LANGUAGE
+    /* Optional, one byte per sample: the frames whose columns balance (`column-balance`, LANGUAGE
      * §5). Bit 0 marks each column of such a frame, bit 1 its first column. Only the frame holding
      * the text's last line balances, and only with nothing overset: its lines, as selected, are
      * placed again by the rules above with every column of the frame cut to the least extent at
@@ -463,7 +516,7 @@ typedef struct litryn_paragraph_flow
     const bool *grid_align;
     size_t grid_count;
     /* Optional, with first_count the input paragraphs (`first-baseline`, LANGUAGE §5; LANGUAGE
-     * "Frame alignment"): per region first_kinds (LITRYN_FLOW_FIRST_*; zero, ascent, the line's own
+     * "Frame alignment"): per sample first_kinds (LITRYN_FLOW_FIRST_*; zero, ascent, the line's own
      * height above its baseline) and first_lengths (LITRYN_FLOW_FIRST_LENGTH's baseline offset,
      * zero for the others); per input paragraph three first_metrics: its cap height, its x-height
      * and its leading. A line standing at the top of a region whose grid origin is zero (a frame's
@@ -574,6 +627,33 @@ typedef struct litryn_paragraph_flow
      * presence the composer reads, not only their values. */
     unsigned setup_has;
 } litryn_paragraph_flow;
+
+static inline size_t litryn_paragraph_region_samples(const litryn_paragraph_flow *f)
+{
+    if (!f->region_map.count)
+    {
+        return f->region_count;
+    }
+    const litryn_paragraph_region_range *last = f->region_map.ranges + f->region_map.count - 1;
+    return last->first + last->period;
+}
+
+static inline litryn_paragraph_region litryn_paragraph_flow_region(const litryn_paragraph_flow *f,
+                                                                   size_t i)
+{
+    return f->regions[litryn_paragraph_region_slot(f->region_map, i)];
+}
+
+static inline unsigned char litryn_paragraph_flow_region_start(const litryn_paragraph_flow *f,
+                                                               size_t i)
+{
+    return f->region_starts ? f->region_starts[litryn_paragraph_region_slot(f->region_map, i)] : 0;
+}
+
+static inline unsigned char litryn_paragraph_flow_balance(const litryn_paragraph_flow *f, size_t i)
+{
+    return f->balance ? f->balance[litryn_paragraph_region_slot(f->region_map, i)] : 0;
+}
 
 /* Whether a setup record holds valid values (what the composer otherwise checks in a flow's
  * arrays): non-negative spacing, kept_before within the before-space, a cap of at most ten lines

@@ -3676,7 +3676,7 @@ static litryn_result numbering_bindings(collector *c, litryn_authored_handle h,
 
 /* Whether a page written in a paginate's text has its paginate's paper, bleed and margins, so the
  * boxes its paginate's decorations were placed by are its own. */
-static bool same_paper(const litryn_publishing_page *p, const litryn_publishing_sequence *flow)
+static bool same_paper(const litryn_publishing_paper *p, const litryn_publishing_sequence *flow)
 {
     bool same = same_length(p->width, flow->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH]) &&
                 same_length(p->height, flow->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT]);
@@ -3719,25 +3719,24 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
         c->margin_texts[1][k] = flow ? flow->margin_texts[k] : litryn_authored_handle_null();
         c->margin_texts[2][k] = v[11 + k];
     }
+    litryn_publishing_paper paper = {0};
     litryn_publishing_page p = {.id = "", .sequence = SIZE_MAX, .decorated = SIZE_MAX};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     const litryn_publishing_sequence defaults = c->producer_defaults;
-    const litryn_publishing_sequence *paper_from = flow ? flow : &defaults;
-    memcpy(p.margins, paper_from->lengths + LITRYN_PUBLISHING_MARGIN_TOP, sizeof(p.margins));
     if (flow)
     {
         p.inserted = index + 1;
         litryn_authored_origin at;
         TRY(litryn_publish_whole(c, h, &at));
         p.anchor = at.start;
-        p.width = flow->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-        p.height = flow->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
+        paper.width = flow->lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
+        paper.height = flow->lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     }
     else
     {
         /* The document's paper, else A4 (LANGUAGE §7), unless the page writes its own. */
-        p.width = defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
-        p.height = defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
+        paper.width = defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_WIDTH];
+        paper.height = defaults.lengths[LITRYN_PUBLISHING_SEQUENCE_HEIGHT];
     }
     if (litryn_authored_handle_is_valid(v[6]))
     {
@@ -3762,42 +3761,42 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     }
     TRY(numbering_bindings(c, h, &p.numbering));
     litryn_authored_origin size_spelled = {0};
-    TRY(litryn_publish_paper(c, v[1], v[2], v[3], &p.width, &p.height, &size_spelled));
+    TRY(litryn_publish_paper(c, v[1], v[2], v[3], &paper.width, &paper.height, &size_spelled));
     if (litryn_authored_handle_is_valid(v[4]))
     {
         litryn_authored_origin edges[4] = {{0}};
         bool record = false;
-        TRY(litryn_publish_insets(c, v[4], &p.margin_edges, edges, &record));
+        TRY(litryn_publish_insets(c, v[4], &paper.margin_edges, edges, &record));
     }
     /* Its margins on its side once page order is known; here, as on a right page. */
-    const litryn_publishing_edges *levels[] = {&c->model->document_margin,
-                                               flow ? &flow->margin_edges : NULL, &p.margin_edges};
+    const litryn_publishing_edges *levels[] = {
+        &c->model->document_margin, flow ? &flow->margin_edges : NULL, &paper.margin_edges};
     litryn_publish_margins_for(
         levels, 3, c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT : LITRYN_PUBLISHING_SIDE_NONE,
-        p.width, p.height, p.margins);
+        paper.width, paper.height, paper.margins);
     if (litryn_authored_handle_is_valid(v[5]))
     {
         litryn_authored_origin edges[4] = {{0}};
         bool record = false;
-        TRY(litryn_publish_insets(c, v[5], &p.bleed_edges, edges, &record));
+        TRY(litryn_publish_insets(c, v[5], &paper.bleed_edges, edges, &record));
     }
     /* Its bleed and slug by edge, as its margins; a side resolves them again once ordered. */
     {
         const unsigned side =
             c->model->binding ? LITRYN_PUBLISHING_SIDE_RIGHT : LITRYN_PUBLISHING_SIDE_NONE;
         const litryn_publishing_edges *bleeds[] = {
-            &c->model->document_bleed, flow ? &flow->bleed_edges : NULL, &p.bleed_edges};
+            &c->model->document_bleed, flow ? &flow->bleed_edges : NULL, &paper.bleed_edges};
         const litryn_publishing_edges *slug[] = {&c->model->document_slug};
-        litryn_publish_edges_for(bleeds, 3, side, zero, p.bleed);
-        litryn_publish_edges_for(slug, 1, side, zero, p.slug);
+        litryn_publish_edges_for(bleeds, 3, side, zero, paper.bleed);
+        litryn_publish_edges_for(slug, 1, side, zero, paper.slug);
         if (c->spread_page.active)
         {
             p.spine = c->spread_page.spine;
-            litryn_publish_spine_bleed(p.spine, p.bleed);
+            litryn_publish_spine_bleed(p.spine, paper.bleed);
         }
     }
-    if (!litryn_publish_fits(p.width, zero, zero, 1) ||
-        !litryn_publish_fits(p.height, zero, zero, 1))
+    if (!litryn_publish_fits(paper.width, zero, zero, 1) ||
+        !litryn_publish_fits(paper.height, zero, zero, 1))
     {
         return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
     }
@@ -3817,7 +3816,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
                                            .body = p.body_origin};
     p.owner = c->model->owners.length;
     p.decorated = flow && !litryn_authored_handle_is_valid(c->decorations) ? flow->owner : SIZE_MAX;
-    if (p.decorated != SIZE_MAX && !same_paper(&p, flow))
+    if (p.decorated != SIZE_MAX && !same_paper(&paper, flow))
     {
         /* On other paper its paginate's decorations are placed for it, by its own boxes. */
         p.decorated = SIZE_MAX;
@@ -3829,13 +3828,13 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     c->box.sided = c->model->binding && sided_margins(levels, 3);
     {
         const litryn_publishing_edges *bleeds[] = {
-            &c->model->document_bleed, flow ? &flow->bleed_edges : NULL, &p.bleed_edges};
+            &c->model->document_bleed, flow ? &flow->bleed_edges : NULL, &paper.bleed_edges};
         c->box.sided_bleed = c->model->binding && sided_margins(bleeds, 3);
     }
-    c->box.width = p.width;
-    c->box.height = p.height;
-    memcpy(c->box.bleed, p.bleed, sizeof(c->box.bleed));
-    memcpy(c->box.margins, p.margins, sizeof(c->box.margins));
+    c->box.width = paper.width;
+    c->box.height = paper.height;
+    memcpy(c->box.bleed, paper.bleed, sizeof(c->box.bleed));
+    memcpy(c->box.margins, paper.margins, sizeof(c->box.margins));
     p.call = !flow                   ? litryn_authored_handle_null()
              : c->spread_page.active ? c->spread_page.call
                                      : h;
@@ -3846,7 +3845,7 @@ litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
     {
         ++c->declared_pages;
     }
-    return litryn_vector_append(&c->model->pages, &p, 1);
+    return litryn_publish_written_page(c->model, &p, &paper);
 }
 
 litryn_result litryn_publish_page(collector *c, litryn_authored_handle h)

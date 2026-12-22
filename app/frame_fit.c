@@ -174,7 +174,7 @@ static litryn_result fit_height(search *m, const litryn_publishing_view *view,
     litryn_quantity_rational y = tail->lengths[LITRYN_PUBLISHING_Y].absolute;
     const bool raised = y.negative;
     y.negative = false;
-    if (!to_grid(page->height.absolute, false, &paper) ||
+    if (!to_grid(page->paper->height.absolute, false, &paper) ||
         !to_grid(y, !raised, raised ? &above : &top) ||
         !to_grid(tail->lengths[LITRYN_PUBLISHING_INSET].absolute, true, &inset) ||
         inset > UINT64_MAX / 2 - 1 || top >= paper || above > UINT64_MAX - paper ||

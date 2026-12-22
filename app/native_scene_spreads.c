@@ -56,8 +56,8 @@ litryn_result litryn_native_scene_spread_places(litryn_native_scene *s,
                 litryn_layout_unit size[2];
                 TRY(signed_units(page->spread_at[0], &at[0]));
                 TRY(signed_units(page->spread_at[1], &at[1]));
-                TRY(litryn_layout_from_length(page->width, &size[0]));
-                TRY(litryn_layout_from_length(page->height, &size[1]));
+                TRY(litryn_layout_from_length(page->paper->width, &size[0]));
+                TRY(litryn_layout_from_length(page->paper->height, &size[1]));
                 if (!pass)
                 {
                     for (size_t axis = 0; axis < 2; ++axis)

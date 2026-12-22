@@ -689,7 +689,8 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
                 !at || litryn_paragraph_optimizer_line_at(b->result, at - 1).flow.region != region;
             if (top && region < f->region_count &&
                 (region + 1 >= f->region_count ||
-                 f->regions[region + 1].extent <= f->regions[region].extent))
+                 litryn_paragraph_flow_region(f, region + 1).extent <=
+                     litryn_paragraph_flow_region(f, region).extent))
             {
                 top_region = region;
             }
@@ -938,7 +939,8 @@ static size_t across_violation(const builder *b, size_t first)
         bool turn = b->request->scoring.across == 1;
         for (size_t r = from + 1; !turn && f->region_starts && r <= to; ++r)
         {
-            turn = (f->region_starts[r] & 2u) && !(f->region_starts[r] & 8u);
+            turn = (litryn_paragraph_flow_region_start(f, r) & 2u) &&
+                   !(litryn_paragraph_flow_region_start(f, r) & 8u);
         }
         if (turn)
         {
@@ -1267,7 +1269,8 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
         /* A body's measure, wherever it is set: the regions' own in a uniform story, whose route
          * it then takes, else the narrowest. */
         if (flow && flow->note_count && st->pi >= b->notes_from && flow->note_measure &&
-            !(b->uniform_flow && flow->note_measure == flow->regions[0].measure))
+            !(b->uniform_flow &&
+              flow->note_measure == litryn_paragraph_flow_region(flow, 0).measure))
         {
             b->span_measure = flow->note_measure;
         }
@@ -1361,13 +1364,15 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
         const unsigned kind = flow ? litryn_paragraph_flow_break(flow, st->pi) : 0;
         if (kind && b->cursor.region < flow->region_count &&
             !(b->cursor.used == 0 &&
-              (kind == 1 || (flow->region_starts &&
-                             (flow->region_starts[b->cursor.region] & (1u << (kind - 2)))))))
+              (kind == 1 ||
+               (flow->region_starts && (litryn_paragraph_flow_region_start(flow, b->cursor.region) &
+                                        (1u << (kind - 2)))))))
         {
             litryn_optimizer_next_region(b, &b->cursor);
             while (kind > 1 && b->cursor.region < flow->region_count &&
                    (!flow->region_starts ||
-                    !(flow->region_starts[b->cursor.region] & (1u << (kind - 2)))))
+                    !(litryn_paragraph_flow_region_start(flow, b->cursor.region) &
+                      (1u << (kind - 2)))))
             {
                 litryn_optimizer_next_region(b, &b->cursor);
             }
@@ -1667,8 +1672,8 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
                 size_t floor = region + 1;
                 const unsigned transition = litryn_paragraph_flow_break(flow, st->group);
                 while (transition > 1 && floor < flow->region_count &&
-                       (!flow->region_starts ||
-                        !(flow->region_starts[floor] & (1u << (transition - 2)))))
+                       (!flow->region_starts || !(litryn_paragraph_flow_region_start(flow, floor) &
+                                                  (1u << (transition - 2)))))
                 {
                     ++floor;
                 }
@@ -2088,6 +2093,29 @@ static litryn_result unbroken_all(builder *b, litryn_layout_unit *widths)
     return LITRYN_OK;
 }
 
+/* First region of the final measure. Check one cycle from the actual
+ * end of each range, including a partial final cycle. */
+static size_t stable_measure_from(const litryn_paragraph_flow *f)
+{
+    const litryn_layout_unit last = litryn_paragraph_flow_region(f, f->region_count - 1).measure;
+    size_t end = f->region_count;
+    size_t k = f->region_map.count;
+    while (end)
+    {
+        const litryn_paragraph_region_range *range = k ? f->region_map.ranges + --k : NULL;
+        const size_t period = range ? range->period : end;
+        for (size_t i = 0; i < period; ++i)
+        {
+            if (litryn_paragraph_flow_region(f, end - 1 - i).measure != last)
+            {
+                return end - i;
+            }
+        }
+        end = range ? range->start : 0;
+    }
+    return 0;
+}
+
 litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                                             const litryn_paragraph_optimizer_request *request,
                                             const litryn_paragraph_interactive_options *options,
@@ -2140,7 +2168,25 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; i < flow->region_count; ++i)
+        const litryn_paragraph_region_map map = flow->region_map;
+        if (map.count > flow->region_count || (map.count && !map.ranges))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        size_t stored = 0;
+        for (size_t i = 0; i < map.count; ++i)
+        {
+            const litryn_paragraph_region_range *range = map.ranges + i;
+            const size_t end = i + 1 < map.count ? range[1].start : flow->region_count;
+            if ((!i && range->start) || range->first != stored || end > flow->region_count ||
+                range->start >= end || !range->period || range->period > end - range->start)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            stored += range->period;
+        }
+        const size_t samples = litryn_paragraph_region_samples(flow);
+        for (size_t i = 0; i < samples; ++i)
         {
             if (flow->regions[i].measure <= 0 || flow->regions[i].extent <= 0 ||
                 (flow->region_starts && (flow->region_starts[i] & ~15u)) ||
@@ -2188,7 +2234,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
             const litryn_paragraph_wrap *w = &flow->wraps[i];
             if (w->region >= flow->region_count || (i && w->region < flow->wraps[i - 1].region) ||
                 w->top >= w->bottom || w->left < 0 || w->left >= w->right ||
-                w->right > flow->regions[w->region].measure)
+                w->right > litryn_paragraph_flow_region(flow, w->region).measure)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -2200,7 +2246,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        for (size_t i = 0; flow->first_kinds && i < flow->region_count; ++i)
+        for (size_t i = 0; flow->first_kinds && i < samples; ++i)
         {
             if (flow->first_kinds[i] > LITRYN_FLOW_FIRST_LENGTH || flow->first_lengths[i] < 0 ||
                 flow->first_lengths[i] > (INT64_C(1) << 52))
@@ -2426,7 +2472,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
             b.request = request;
         }
     }
-    for (size_t i = 0; request->flow && i < request->flow->region_count; ++i)
+    for (size_t i = 0; request->flow && i < litryn_paragraph_region_samples(request->flow); ++i)
     {
         const litryn_layout_unit measure = request->flow->regions[i].measure;
         b.narrowest = !b.narrowest || measure < b.narrowest ? measure : b.narrowest;
@@ -2440,11 +2486,12 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
         {
             b.uniform_flow &= !flow->shaped[i]; /* A shaped frame's lines too. */
         }
-        for (size_t i = 1; i < flow->region_count; ++i)
+        for (size_t i = 1; i < litryn_paragraph_region_samples(flow); ++i)
         {
             b.uniform_flow &= flow->regions[i].measure == flow->regions[0].measure;
         }
-        if (b.uniform_flow && request->max_inline_advance != flow->regions[0].measure)
+        if (b.uniform_flow &&
+            request->max_inline_advance != litryn_paragraph_flow_region(flow, 0).measure)
         {
             if (request != &effective)
             {
@@ -2452,7 +2499,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
                 request = &effective;
                 b.request = request;
             }
-            effective.max_inline_advance = flow->regions[0].measure;
+            effective.max_inline_advance = litryn_paragraph_flow_region(flow, 0).measure;
         }
     }
     /* Unequal measures, or a drop cap, whose lines have their own (cap_lines). */
@@ -2663,17 +2710,11 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     {
         status = interactive ? litryn_optimizer_fast_create(&b) : LITRYN_OK;
     }
-    if (b.fast && request->flow && b.indexed_flow)
+    if (b.fast && request->flow && request->flow->region_count && b.indexed_flow)
     {
         const litryn_paragraph_flow *flow = request->flow;
         b.has_stable_region = true;
-        b.stable_region = flow->region_count - 1;
-        while (b.stable_region > 0 && flow->regions[b.stable_region - 1].measure ==
-                                          flow->regions[flow->region_count - 1].measure)
-        {
-            --b.stable_region;
-        }
-        /* A line's measure there follows its place in a region holding a wrap. */
+        b.stable_region = stable_measure_from(flow);
         if (flow->wrap_count && flow->wraps[flow->wrap_count - 1].region + 1 > b.stable_region)
         {
             b.stable_region = flow->wraps[flow->wrap_count - 1].region + 1;
@@ -2730,6 +2771,8 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     litryn_vector_destroy(&b.entries);
     litryn_vector_destroy(&b.band_frames);
     litryn_vector_destroy(&b.band_starts);
+    litryn_vector_destroy(&b.band_lengths);
+    litryn_vector_destroy(&b.band_kinds);
     litryn_vector_destroy(&b.band_balance);
     litryn_note_measurements_drop(b.notes);
     litryn_vector_destroy(&b.floor_reason_store);

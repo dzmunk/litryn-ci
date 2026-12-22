@@ -2438,6 +2438,7 @@ static litryn_result refused_region_height(void *user, const litryn_line_compose
     return LITRYN_OK;
 }
 
+#include "paragraph_optimizer_region_cases.h"
 #include "paragraph_optimizer_selection_cases.h"
 
 static bool region_state_admission(void)
@@ -5154,6 +5155,10 @@ static bool span_bands(void)
             litryn_hyphenation_destroy(oh);
             cleanup(&o);
         }
+        /* Both frames have the same columns. Make the interactive search
+         * read one frame's samples, against the expanded reference above. */
+        const litryn_paragraph_region_range repeated = {0, 0, columns};
+        flow.region_map = (litryn_paragraph_region_map){&repeated, 1};
         CHECK(differential(&q, true, false, NULL));
         litryn_paragraph_optimizer_report complete;
         litryn_paragraph_optimizer_view z;
@@ -5183,6 +5188,7 @@ static bool span_bands(void)
             litryn_paragraph_optimizer_destroy(r.result);
         }
         q.reuse = NULL;
+        flow.region_map = (litryn_paragraph_region_map){0};
         litryn_paragraph_reuse_destroy(reuse);
         if (k == 0)
         {
@@ -7370,7 +7376,7 @@ static bool measured_search(void)
            measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
            first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&
-           paragraph_composers() && kept_regions() && column_balance() &&
+           paragraph_composers() && repeated_regions() && kept_regions() && column_balance() &&
            keep_groups_keep_their_uniform_breaks() && split_lanes() && span_bands() &&
            grid_lines() && footnote_areas() && footnote_balance();
 }

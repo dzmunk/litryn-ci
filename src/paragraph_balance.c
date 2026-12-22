@@ -122,13 +122,14 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
         if (kind && b->cursor.region < f->region_count &&
             !(b->cursor.used == 0 &&
               (kind == 1 ||
-               (f->region_starts && (f->region_starts[b->cursor.region] & (1u << (kind - 2)))))))
+               (f->region_starts &&
+                (litryn_paragraph_flow_region_start(f, b->cursor.region) & (1u << (kind - 2)))))))
         {
             litryn_optimizer_next_region(b, &b->cursor);
             b->limit_cut = false;
-            while (
-                kind > 1 && b->cursor.region < f->region_count &&
-                (!f->region_starts || !(f->region_starts[b->cursor.region] & (1u << (kind - 2)))))
+            while (kind > 1 && b->cursor.region < f->region_count &&
+                   (!f->region_starts || !(litryn_paragraph_flow_region_start(f, b->cursor.region) &
+                                           (1u << (kind - 2)))))
             {
                 litryn_optimizer_next_region(b, &b->cursor);
             }
@@ -188,9 +189,9 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
                 }
                 size_t raised = ls[at].flow.region + 1;
                 const unsigned transition = litryn_paragraph_flow_break(f, group);
-                while (
-                    transition > 1 && raised < f->region_count &&
-                    (!f->region_starts || !(f->region_starts[raised] & (1u << (transition - 2)))))
+                while (transition > 1 && raised < f->region_count &&
+                       (!f->region_starts || !(litryn_paragraph_flow_region_start(f, raised) &
+                                               (1u << (transition - 2)))))
                 {
                     ++raised;
                 }
@@ -302,16 +303,17 @@ litryn_result litryn_optimizer_balance(builder *b)
         return LITRYN_OK;
     }
     const size_t last = ls[text - 1].flow.region;
-    if (last >= f->region_count || !(f->balance[last] & 1u))
+    if (last >= f->region_count || !(litryn_paragraph_flow_balance(f, last) & 1u))
     {
         return LITRYN_OK; /* Overset, or the last line's frame does not balance. */
     }
     balance_frame t = {.first = last, .end = last + 1};
-    while (t.first > 0 && !(f->balance[t.first] & 2u) && (f->balance[t.first - 1] & 1u))
+    while (t.first > 0 && !(litryn_paragraph_flow_balance(f, t.first) & 2u) &&
+           (litryn_paragraph_flow_balance(f, t.first - 1) & 1u))
     {
         --t.first;
     }
-    while (t.end < f->region_count && f->balance[t.end] == 1u)
+    while (t.end < f->region_count && litryn_paragraph_flow_balance(f, t.end) == 1u)
     {
         ++t.end;
     }
@@ -355,10 +357,11 @@ static litryn_result balance_regions(builder *b, size_t first, size_t end, litry
     {
         return LITRYN_OK; /* One column is balanced already. */
     }
-    const litryn_paragraph_region frame = f->regions[t.first];
+    const litryn_paragraph_region frame = litryn_paragraph_flow_region(f, t.first);
     for (size_t i = t.first + 1; i < t.end; ++i)
     {
-        if (f->regions[i].measure != frame.measure || f->regions[i].extent != frame.extent)
+        if (litryn_paragraph_flow_region(f, i).measure != frame.measure ||
+            litryn_paragraph_flow_region(f, i).extent != frame.extent)
         {
             return LITRYN_OK;
         }

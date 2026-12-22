@@ -12,7 +12,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
     target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_text_display PRIVATE src/text_layout_display.c src/text_layout_flow.c src/text_frame_setup.c src/text_paragraph_setup.c)
+        target_sources(litryn_text_display PRIVATE src/text_layout_display.c src/text_layout_flow.c src/text_frame_setup.c src/text_frame_columns.c src/text_frame_rooms.c src/text_paragraph_setup.c)
         target_link_libraries(litryn_text_display PUBLIC litryn::paragraph_optimizer)
         target_compile_definitions(litryn_text_display PUBLIC LITRYN_TEXT_OPTIMIZER=1)
         if(LITRYN_BUILD_HYPHENATION_LIANG)
@@ -118,7 +118,8 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_sources(litryn_live_session PRIVATE app/native_publication.c
-            app/native_publication_keys.c app/native_publication_flow.c app/native_publication_marks.c
+            app/native_publication_keys.c app/native_publication_geometry.c
+            app/native_publication_flow.c app/native_publication_marks.c
             app/native_publication_output.c app/page_paint.c app/paint_cuts.c app/native_story_store.c app/plan_stores.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
