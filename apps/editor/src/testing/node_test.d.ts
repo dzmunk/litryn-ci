@@ -1,7 +1,10 @@
 // The part of Node's test runner and strict assertions that unit tests (`*.test.ts`) use. The app
 // has no Node types (no @types/node), and tests/editor_units.mjs runs these files in Node.
 declare module 'node:test' {
-    export function test(name: string, run: () => void | Promise<void>): Promise<void>;
+    export function test(
+        name: string,
+        run: (context: { mock: typeof mock }) => void | Promise<void>,
+    ): Promise<void>;
     /** A clock of the test's own: timers set while it is enabled run as it is ticked. */
     export const mock: {
         timers: {

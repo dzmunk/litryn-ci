@@ -128,6 +128,94 @@ static size_t expected_flagged(const test_record *records, size_t count, size_t 
     return SIZE_MAX;
 }
 
+/* Group the same slices as (A B) C and A (B C). Compare each result
+ * with the flat records, including searches on both sides of each cut. */
+static bool regroup(const litryn_blocks *source, const test_record *records, size_t a, size_t b)
+{
+    const size_t count = source->count;
+    for (size_t right = 0; right < 2; ++right)
+    {
+        litryn_blocks pair = {0}, all = {0};
+        CHECK(litryn_blocks_init(&pair, source->allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        CHECK(litryn_blocks_init(&all, source->allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        const size_t first = right ? a : 0;
+        const size_t middle = right ? b : a;
+        const size_t end = right ? count : b;
+        CHECK(litryn_blocks_share(&pair, source, first, middle - first) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&pair, source, middle, end - middle) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&all, source, 0, first) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&all, &pair, 0, pair.count) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&all, source, end, count - end) == LITRYN_OK);
+        litryn_blocks_destroy(&pair);
+        CHECK(verify_sequence(&all, records, count));
+        CHECK(!all.work.payload_records_copied && !all.work.payload_records_appended);
+        const size_t at[] = {0, a - 1, a, a + 1, b - 1, b, b + 1, count};
+        for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); ++i)
+        {
+            for (uint64_t mask = 1; mask < 8; ++mask)
+            {
+                CHECK(litryn_blocks_find_flagged(&all, at[i], mask) ==
+                      expected_flagged(records, count, at[i], mask));
+            }
+            for (size_t ceiling = 0; ceiling < 15; ++ceiling)
+            {
+                CHECK(litryn_blocks_find_previous_minimum(&all, at[i], ceiling) ==
+                      expected_previous(records, at[i], ceiling));
+            }
+        }
+        litryn_blocks_destroy(&all);
+    }
+    return true;
+}
+
+/* A valid slice can overflow a sum when joined to another. Refuse
+ * the same way as appending its record, leaving both inputs usable. */
+static bool sum_limits(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        litryn_blocks left = {0}, right = {0};
+        CHECK(litryn_blocks_init(&left, allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        CHECK(litryn_blocks_init(&right, allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        test_record full = {.metric = {.minimum = UINT64_MAX}};
+        test_record extra = {.id = 1, .metric = {.flags = UINT64_MAX}};
+        full.metric.sum[metric] = SIZE_MAX;
+        extra.metric.sum[metric] = 1;
+        CHECK(litryn_blocks_append(&left, &full) == LITRYN_OK);
+        CHECK(litryn_blocks_append(&left, &extra) == LITRYN_ERROR_OVERFLOW);
+        CHECK(litryn_blocks_finish(&left) == LITRYN_OK);
+        CHECK(litryn_blocks_append(&right, &extra) == LITRYN_OK);
+        CHECK(litryn_blocks_finish(&right) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&left, &right, 0, 1) == LITRYN_ERROR_OVERFLOW);
+        CHECK(verify_sequence(&left, &full, 1) && verify_sequence(&right, &extra, 1));
+        CHECK(left.flags == 0 && right.flags == UINT64_MAX);
+        CHECK(litryn_blocks_find(&left, metric, SIZE_MAX - 1) == 0);
+        CHECK(litryn_blocks_find(&left, metric, SIZE_MAX) == 1);
+        /* Force the join through an internal node as well. */
+        const test_record zero = {.metric = {.minimum = UINT64_MAX}};
+        const size_t records = LITRYN_BLOCK_CAPACITY * LITRYN_BLOCK_VIEW_LEAF_CAPACITY + 1;
+        for (size_t i = 1; i < records; ++i)
+        {
+            CHECK(litryn_blocks_append(&right, &zero) == LITRYN_OK);
+        }
+        CHECK(litryn_blocks_finish(&right) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&left, &right, 0, records) == LITRYN_ERROR_OVERFLOW);
+        CHECK(verify_sequence(&left, &full, 1));
+        CHECK(right.count == records && right.total[metric] == 1 &&
+              litryn_blocks_check(&right) == LITRYN_OK);
+        litryn_blocks_destroy(&left);
+        litryn_blocks_destroy(&right);
+        CHECK(!state.metadata_error && state.live_count == 0);
+    }
+    return true;
+}
+
 static bool metric_queries(void)
 {
     enum
@@ -143,6 +231,8 @@ static bool metric_queries(void)
         records[index] = make_record(index);
     CHECK(build_records(&blocks, litryn_allocator_system(), 0, COUNT));
     CHECK(verify_sequence(&blocks, records, COUNT));
+    CHECK(regroup(&blocks, records, LITRYN_BLOCK_CAPACITY - 1, 4321));
+    CHECK(regroup(&blocks, records, 4321, 4321));
     for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
     {
         for (size_t unit = 0; unit <= blocks.total[metric]; ++unit)
@@ -560,6 +650,7 @@ static bool held_entries(void)
 static bool test_blocks(void)
 {
     CHECK(empty_sequence());
+    CHECK(sum_limits());
     CHECK(metric_queries());
     CHECK(slices_and_ownership());
     CHECK(append_after_share());

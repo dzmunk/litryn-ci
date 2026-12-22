@@ -135,6 +135,7 @@ void litryn_evaluated_seek(litryn_evaluated_cursor *cursor, size_t i)
     {
         cursor->first = r->first;
         cursor->end = start;
+        cursor->was_first = r->count == r->was_count ? r->was_first : SIZE_MAX;
         cursor->kept = false;
         return;
     }
@@ -157,6 +158,7 @@ void litryn_evaluated_seek(litryn_evaluated_cursor *cursor, size_t i)
     {
         cursor->first = i;
         cursor->end = i + 1;
+        cursor->was_first = r ? r->was_first + r->was_count + (i - start) : i;
         cursor->kept = false;
         return;
     }

@@ -185,8 +185,8 @@ typedef struct litryn_evaluated_report
     litryn_stage_count stage;
 } litryn_evaluated_report;
 
-/* Borrow everything only during creation. Own all exported records/bytes afterward, items and
- * mappings by holding the sealed source index (its chunk allocator must outlive the view).
+/* Borrow everything only during creation. Own all exported records/bytes afterward. Hold the
+ * sealed text and its source index (the chunk allocator must outlive the view).
  * Publication must be a nonreused host token, not an address/revision. Source
  * handles/origins are metadata only. Caller allocator remains alive. Invalid
  * descriptors and operational failures preserve *out; limits publish no view. */
@@ -235,7 +235,10 @@ typedef struct litryn_evaluated_taken
 
 /* Unaltered chunks between the runs and the individually rebuilt chunks.
  * A cursor borrows one change and can read in any order, including the
- * chunk after the final paragraph. Movement never grants edit authority. */
+ * chunk after the final paragraph. After seek, [first,end) is either
+ * held or rebuilt. was_first names its previous position, SIZE_MAX for
+ * a resized replacement. On rebuilt intervals a position is only a
+ * candidate for comparison. Movement never grants edit authority. */
 typedef struct litryn_evaluated_cursor
 {
     const litryn_evaluated_taken *taken;

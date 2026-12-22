@@ -72,6 +72,7 @@ typedef struct line_head
 typedef struct writer
 {
     litryn_vector bytes;
+    size_t taken_key_bytes; /* Key bytes handed off with their pages. */
     size_t taken; /* Bytes of pages' paint taken out of `bytes` (litryn_text_svg_paging.take). */
     litryn_text_svg_limits limits;
     litryn_text_svg_work work;

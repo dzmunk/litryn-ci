@@ -80,16 +80,12 @@ litryn_result litryn_driver_backdate(walk *w)
     if (stage->equal && n)
     {
         TRY(litryn_vector_reserve(&w->candidates, end - at));
-        for (size_t j = at; j < end; ++j)
-        {
-            litryn_driver_chunk was;
-            litryn_driver_chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
-            candidate c = {.chunk = j};
-            stage->shape(stage->user, &was, &c.shape);
-            TRY(litryn_vector_append(&w->candidates, &c, 1));
-        }
+        w->candidates.length = end - at;
         candidate *c = w->candidates.data;
-        const size_t m = w->candidates.length;
+        for (size_t i = 0; i < end - at; ++i)
+        {
+            c[i].next = 0;
+        }
         /* Claim old occurrences before sorting. An equal record made
          * earlier must never take an id already retained further on. */
         for (size_t i = 0; i < n; ++i)
@@ -128,7 +124,27 @@ litryn_result litryn_driver_backdate(walk *w)
             p[i].backdated = true;
             ++w->report->backdated;
         }
-        if (m > 1)
+        /* Index only the unclaimed occurrences. Compact toward the front so
+         * each old claim is read before that slot can be overwritten. */
+        size_t m = 0;
+        bool ordered = true;
+        for (size_t j = at; j < end; ++j)
+        {
+            if (c[j - at].next)
+            {
+                continue;
+            }
+            litryn_driver_chunk was;
+            litryn_driver_chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
+            c[m] = (candidate){.chunk = j};
+            stage->shape(stage->user, &was, &c[m].shape);
+            if (m && c[m - 1].shape > c[m].shape)
+            {
+                ordered = false;
+            }
+            ++m;
+        }
+        if (!ordered)
         {
             qsort(c, m, sizeof(*c), by_shape);
         }
@@ -165,7 +181,7 @@ litryn_result litryn_driver_backdate(walk *w)
                 ++w->report->candidate_visits;
                 if (c[lo].next)
                 {
-                    lo = c[lo].next == SIZE_MAX ? lo + 1 : c[lo].next;
+                    lo = c[lo].next;
                     c[run].next = lo;
                     continue;
                 }
@@ -198,20 +214,26 @@ litryn_result litryn_driver_backdate(walk *w)
                 break;
             }
         }
+        /* Restore old order in the space of the dead shape keys. An
+         * occurrence excluded from the index was claimed explicitly. */
+        if (m < end - at)
+        {
+            for (size_t i = 0; i < end - at; ++i)
+            {
+                c[i].matched = true;
+            }
+        }
+        for (size_t i = 0; i < m; ++i)
+        {
+            c[c[i].chunk - at].matched = c[i].next != 0;
+        }
     }
-    /* The sorted shape keys are dead. Use their space to return claims
-     * to old chunk order, so a later move needs only a binary search. */
-    candidate *c = w->candidates.data;
-    const size_t m = w->candidates.length;
-    for (size_t i = 0; i < m; ++i)
-    {
-        c[c[i].chunk - at].matched = c[i].next != 0;
-    }
+    const candidate *c = w->candidates.data;
     for (size_t j = at; j < end; ++j)
     {
         const entry *e = litryn_blocks_get(&w->last->chunks, j);
         const litryn_u64 id = e->extra ? e->extra->id : 0;
-        if (id && !(m && c[j - at].matched))
+        if (id && !(w->candidates.length && c[j - at].matched))
         {
             const displaced item = {.index = j, .id = id};
             TRY(litryn_vector_append(&w->gone, &item, 1));

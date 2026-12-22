@@ -128,15 +128,15 @@ export interface SessionState {
     trustWaiting: number;
     // The work in flight is a render or a history step, which Undo and Redo wait out.
     busyYields: boolean;
-    // Completing pages left pending once the session has been quiet a while (session_queue.ts):
-    // the timer, how many more times it looks again while a publication installs, whether the
+    // Completing pages left pending once the session has been quiet a while (session_completion.ts):
+    // the timer, whether a wait for installation is already registered, whether the
     // view holds a page left pending (then it does not wait), the publication whose completion
     // failed, not asked again, what holds it back (a canvas gesture
     // under way, which a new publication would end, or a field in use), and the gesture whose end
     // an answered completion waits for before it is installed.
     completion: {
         timer: number;
-        looks: number;
+        waiting: boolean;
         inView: boolean;
         failed: string | null;
         held: () => boolean;
@@ -191,7 +191,7 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             busyYields: false,
             completion: {
                 timer: 0,
-                looks: 0,
+                waiting: false,
                 inView: false,
                 failed: null,
                 held: () => false,

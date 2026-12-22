@@ -4137,9 +4137,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     if (r == LITRYN_OK)
     {
-        r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
-                                                s->policy.html_bytes, &s->post, s->typed_page,
-                                                &produced->total, s->policy.native->serialization);
+        r = litryn_native_publication_serialize(
+            p->complete, s->policy.native->update_sections, &change, s->policy.html_bytes, &s->post,
+            s->typed_page, &produced->total, s->policy.native->serialization);
         native_report_copy(s, report, &produced->total);
     }
     if (r == LITRYN_OK)

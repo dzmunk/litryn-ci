@@ -24,5 +24,27 @@ struct litryn_forward_chunk
 
 litryn_result litryn_forward_spine_create(litryn_allocator, size_t, litryn_forward_spine **);
 void litryn_forward_spine_drop(litryn_forward_spine *);
+
+/* The caller holds the same chunk at both positions, with one authority. */
+static inline litryn_result litryn_forward_run_append(litryn_vector *runs,
+                                                      const litryn_forward_held *now,
+                                                      const litryn_forward_held *was)
+{
+    if (runs->length)
+    {
+        litryn_forward_run *last = (litryn_forward_run *)runs->data + runs->length - 1;
+        if (now->target == last->first + last->count &&
+            was->target == last->previous + last->count &&
+            now->logical - last->logical == was->logical - last->was_logical)
+        {
+            last->count += now->count;
+            return LITRYN_OK;
+        }
+    }
+    const litryn_forward_run run = {now->target, was->target, now->count, now->logical,
+                                    was->logical};
+    return litryn_vector_append(runs, &run, 1);
+}
+
 void litryn_forward_chunk_hold(litryn_forward_chunk *);
 #endif

@@ -965,44 +965,6 @@ void litryn_driver_made_chunk(const litryn_driver_build *b, size_t i, litryn_dri
     memcpy(out->count, p->count, sizeof(out->count));
 }
 
-/* Whether two chunks are made from the same nodes and read the same names. */
-static bool same_keys(const litryn_driver_records *records, const litryn_driver_chunk *x,
-                      const litryn_driver_chunk *y)
-{
-    if (records && records->key && x->record != y->record)
-    {
-        litryn_u64 a = 0;
-        litryn_u64 b = 0;
-        for (size_t i = 0;; ++i)
-        {
-            const bool indexed = record_key(records, x->record, i, &a);
-            if (indexed != record_key(records, y->record, i, &b) || (indexed && a != b))
-            {
-                return false;
-            }
-            if (!indexed)
-            {
-                break;
-            }
-        }
-    }
-    if (x->identity != y->identity || x->identity_count != y->identity_count ||
-        (x->identity_count > 1 &&
-         memcmp(x->identities, y->identities, (x->identity_count - 1) * sizeof(litryn_u64))) ||
-        x->read_count != y->read_count)
-    {
-        return false;
-    }
-    for (size_t r = 0; r < x->read_count; ++r)
-    {
-        if (x->reads[r].name != y->reads[r].name)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Last chunks [at, *end) made again by the stage, as any number of chunks; *end as far as the
  * stage made them. */
 static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *made)
@@ -1039,7 +1001,7 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
             litryn_driver_chunk_of(w->last, litryn_blocks_get(&w->last->chunks, at + i), at + i,
                                    &was);
             same = same && litryn_driver_same_chunk(&now, &was, w->last->prefix_size);
-            keyed = same_keys(w->last->records, &now, &was);
+            keyed = litryn_driver_same_keys(w->last->records, &now, &was);
         }
         for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
         {
@@ -1055,44 +1017,14 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
         const entry *replaced = litryn_blocks_get(&w->last->chunks, j);
         w->replaced_bytes += replaced->extra ? replaced->extra->bytes : 0;
     }
-    /* Equal-length replacements keep their order labels. The index can
-     * then retain every key that still names the same position. Spread a
-     * resized run between its neighbours, relabelling on commit if needed. */
-    pending *placed = (pending *)w->build.chunks.data + waiting;
-    if (count == end - at)
-    {
-        for (size_t i = 0; i < count; ++i)
-        {
-            placed[i].label = label_of(&w->last->chunks, at + i);
-        }
-    }
-    else if (count)
-    {
-        const litryn_u64 next =
-            end < w->last->chunks.count ? label_of(&w->last->chunks, end) : LABEL_END;
-        const litryn_u64 step = (next - w->label) / ((litryn_u64)count + 1);
-        if (!step)
-        {
-            TRY(litryn_vector_append(&w->crowded, &before, 1));
-        }
-        for (size_t i = 0; i < count; ++i)
-        {
-            placed[i].label = w->label + (i + 1) * step;
-        }
-    }
-    w->label = count ? placed[count - 1].label : w->label;
+    TRY(litryn_driver_label(w, (splice){.at = at, .end = end, .made_at = before, .made = count},
+                            waiting, keyed));
     w->same = w->same && same;
     if (w->region == SIZE_MAX)
     {
         w->region = at;
     }
     w->region_end = end;
-    if (!keyed)
-    {
-        w->index_same = false;
-        const splice made_here = {.at = at, .end = end, .made_at = before, .made = count};
-        TRY(litryn_vector_append(&w->splices, &made_here, 1));
-    }
     w->report->made += count;
     return LITRYN_OK;
 }

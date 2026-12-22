@@ -1132,8 +1132,9 @@ part has a 30-second deadline. The three reads share one abort controller. Each 
 own timer and clears it on success or failure, including when a replay is needed.
 Each part and its source delta are checked before reading the next part. A malformed
 part ends the stream, releases the reader and cancels outstanding delivery without
-waiting for the peer to close. The state
-check (5 seconds) and a separate publication fetch (15 seconds) use the same deadline owner
+waiting for the peer to close. The page and service worker share one request channel
+owner. A failed send, unreadable message or invalid stream frame ends delivery and
+detaches the abort listener immediately. The state check (5 seconds) and a separate publication fetch (15 seconds) use the same deadline owner
 (`apps/editor/src/deadline.ts`). A missed update leaves the render valid and allows a separate
 fetch. `LITRYN_RENDER_AHEAD=off` on the native host is the same-build
 control (`tests/editor_update_host.mjs`).

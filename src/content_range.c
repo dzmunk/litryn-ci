@@ -10,6 +10,18 @@
             return s_; \
     } while (0)
 
+litryn_result litryn_content_source_map(litryn_edit_map *map, const litryn_content_splice *splices,
+                                        size_t count)
+{
+    litryn_edit_map_clear(map);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_content_splice *s = &splices[i];
+        TRY(litryn_edit_map_state(map, LITRYN_EDIT_SOURCE, s->start, s->end, s->length));
+    }
+    return LITRYN_OK;
+}
+
 static size_t moved_occurrence(const litryn_content_shift *m, size_t o)
 {
     return o != SIZE_MAX && o >= m->occurrence ? o + m->occurrences : o; /* Modular. */

@@ -2,6 +2,7 @@
  * independent flat reconstruction used by verification. */
 #include "chunk_driver_internal.h"
 #include <stdlib.h>
+#include <string.h>
 
 #define TRY(expression) \
     do \
@@ -10,6 +11,117 @@
         if (status_ != LITRYN_OK) \
             return status_; \
     } while (0)
+
+/* Whether two chunks are made from the same nodes and read the same names. */
+bool litryn_driver_same_keys(const litryn_driver_records *records, const litryn_driver_chunk *x,
+                             const litryn_driver_chunk *y)
+{
+    if (records && records->key && x->record != y->record)
+    {
+        litryn_u64 a = 0;
+        litryn_u64 b = 0;
+        for (size_t i = 0;; ++i)
+        {
+            const bool indexed = record_key(records, x->record, i, &a);
+            if (indexed != record_key(records, y->record, i, &b) || (indexed && a != b))
+            {
+                return false;
+            }
+            if (!indexed)
+            {
+                break;
+            }
+        }
+    }
+    if (x->identity != y->identity || x->identity_count != y->identity_count ||
+        (x->identity_count > 1 &&
+         memcmp(x->identities, y->identities, (x->identity_count - 1) * sizeof(litryn_u64))) ||
+        x->read_count != y->read_count)
+    {
+        return false;
+    }
+    for (size_t r = 0; r < x->read_count; ++r)
+    {
+        if (x->reads[r].name != y->reads[r].name)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A replacement can change the number of chunks while leaving the index
+ * keys on either side unchanged. Those positions can keep their labels
+ * regardless of whether the stage can also keep their records. */
+static bool keep_label(walk *w, size_t old, size_t made)
+{
+    const entry *e = litryn_blocks_get(&w->last->chunks, old);
+    litryn_driver_chunk was;
+    litryn_driver_chunk now;
+    litryn_driver_chunk_of(w->last, e, old, &was);
+    litryn_driver_made_chunk(&w->build, made, &now);
+    if (!litryn_driver_same_keys(w->last->records, &now, &was))
+    {
+        return false;
+    }
+    ((pending *)w->build.chunks.data)[made].label = e->label;
+    return true;
+}
+
+litryn_result litryn_driver_label(walk *w, splice change, size_t waiting, bool keyed)
+{
+    pending *p = w->build.chunks.data;
+    const size_t past = waiting + change.made;
+    const litryn_blocks *last = &w->last->chunks;
+    if (change.made == change.end - change.at)
+    {
+        for (size_t i = 0; i < change.made; ++i)
+        {
+            p[waiting + i].label = label_of(last, change.at + i);
+        }
+    }
+    else
+    {
+        litryn_u64 left = w->label;
+        while (change.at < change.end && change.made && keep_label(w, change.at, waiting))
+        {
+            left = p[waiting++].label;
+            ++change.at;
+            ++change.made_at;
+            --change.made;
+        }
+        while (change.at < change.end && change.made &&
+               keep_label(w, change.end - 1, waiting + change.made - 1))
+        {
+            --change.end;
+            --change.made;
+        }
+        if (change.made)
+        {
+            const litryn_u64 right =
+                change.end < last->count ? label_of(last, change.end) : LABEL_END;
+            const litryn_u64 step = (right - left) / ((litryn_u64)change.made + 1);
+            if (!step)
+            {
+                TRY(litryn_vector_append(&w->crowded, &change.made_at, 1));
+            }
+            for (size_t i = 0; i < change.made; ++i)
+            {
+                p[waiting + i].label = left + (i + 1) * step;
+            }
+        }
+    }
+    if (past)
+    {
+        w->label = p[past - 1].label;
+    }
+    if (!keyed)
+    {
+        w->index_same = false;
+        TRY(litryn_vector_append(&w->splices, &change, 1));
+    }
+    return LITRYN_OK;
+}
 
 /* Index identities, reads and content independently, each under the chunk's label. */
 static litryn_result chunk_ops(const entry *e, litryn_u64 label, bool insert,

@@ -510,6 +510,10 @@ litryn_result litryn_text_itemization_seal(litryn_text_itemization *r)
         litryn_deallocate(x->allocator, x, sizeof(*x), _Alignof(litryn_text_source_index));
         return made;
     }
+    /* The open paragraph is now in the chunks. A view holding the sealed
+     * text does not need the builder's high-water item and mapping buffers. */
+    litryn_vector_destroy(&r->items);
+    litryn_vector_destroy(&r->mappings);
     r->index = x;
     return LITRYN_OK;
 }

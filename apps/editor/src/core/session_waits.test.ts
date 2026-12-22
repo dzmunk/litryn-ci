@@ -28,7 +28,13 @@ function session(): Session {
         busyYields: false,
         barrierWaiters: [],
         renderSchedule: { pending: false },
-        completion: { timer: 0, looks: 0, failed: null, held: () => false, gesture: () => false },
+        completion: {
+            timer: 0,
+            waiting: false,
+            failed: null,
+            held: () => false,
+            gesture: () => false,
+        },
     };
     const deps = {
         source: { composing: false },

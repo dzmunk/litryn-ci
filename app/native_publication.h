@@ -180,7 +180,8 @@ size_t litryn_native_publication_raised_stop(const litryn_native_publication *);
 /* Per-page paint and packet bytes of the last complete publication. A later
  * serialization reuses a page's bytes only when its complete key or relative packet
  * bytes are equal to the retained ones, after the full reflow has produced them. The
- * owner is explicit and caller-created; it holds bytes, never authority or identity. */
+ * owner is explicit and caller-created; it holds bytes and their source revision, never editing
+ * authority. */
 typedef struct litryn_publication_retention litryn_publication_retention;
 
 litryn_result litryn_publication_retention_create(litryn_allocator,
@@ -427,9 +428,11 @@ litryn_result litryn_native_publication_source(const litryn_native_publication *
  * The optional request-local profile observes packet, SVG, parts, HTML and
  * temporaries; the source was copied once at creation and is not re-entered. */
 /* `page`: the page the edit was typed on, whose story a caret placed in repeated text on several
- * pages is left in (SIZE_MAX for none). */
+ * pages is left in (SIZE_MAX for none). The optional change must describe edits in this
+ * retention owner's single source. Borrowed only for the call. Without it the writer cuts
+ * and encodes the complete source. A revision only has meaning within this owner. */
 litryn_result litryn_native_publication_serialize(litryn_native_publication *, bool sections,
-                                                  size_t html_cap,
+                                                  const litryn_document_change *, size_t html_cap,
                                                   const litryn_authored_edit_post_selection *,
                                                   size_t page, litryn_native_report *,
                                                   litryn_serialization_profile *);

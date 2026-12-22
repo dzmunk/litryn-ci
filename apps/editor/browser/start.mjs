@@ -1,5 +1,6 @@
 import { contentNamed, hashedName } from './hashed_name.mjs';
 import { engineFetch } from './engine_fetch.mjs';
+import { forwardEngineRequest } from './engine_response.mjs';
 
 // What the start says: in the page's start mark (index.html) until the app shows its shell, calm
 // while it waits, an alert when the start cannot complete; then in the app's message line. Returns
@@ -289,16 +290,7 @@ async function start() {
             event.ports.length !== 1
         )
             return;
-        // Refused with the engine's start, as the page shows: answered, so the service worker
-        // holds no request open.
-        ready.then(
-            () => engine.postMessage({ kind: 'request', request: event.data.request }, event.ports),
-            (error) =>
-                event.ports[0].postMessage({
-                    status: 503,
-                    body: `Local engine could not start: ${error.message}`,
-                }),
-        );
+        void forwardEngineRequest(ready, engine, event.data.request, event.ports[0]);
     });
     // This page's own requests go straight to its engine worker: the service worker would add
     // two thread hops to every command, render and transfer. It still serves the frame's

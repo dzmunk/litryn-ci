@@ -277,6 +277,14 @@ litryn_stage_count litryn_content_realization_work(const litryn_content_realizat
  * (litryn_driver_change). */
 litryn_result litryn_content_item_nodes(const litryn_authored_result *authored,
                                         litryn_authored_handle item, litryn_vector *out);
+/* Hold sealed text, including its source index, while a projection uses its records.
+ * Only itemization data is retained. The source and typography are construction inputs.
+ * The chunk allocator must outlive every holder. Returns NULL for unsealed text. */
+typedef struct litryn_sealed_text litryn_sealed_text;
+litryn_sealed_text *litryn_content_realization_hold_text(const litryn_content_realization *,
+                                                         size_t *bytes);
+void litryn_sealed_text_drop(litryn_sealed_text *);
+
 void litryn_content_realization_destroy(litryn_content_realization *result);
 const litryn_text_itemization *
 litryn_content_realization_items(const litryn_content_realization *result);

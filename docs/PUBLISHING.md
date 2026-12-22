@@ -1707,8 +1707,11 @@ paragraph takes the paragraph-local edit again.
   unread, and so does a page holding no records (a pending page) whose retained page held none,
   with the same page box and line boxes (their reading orders counted from the page's first): its
   units are those boxes alone. Snapshot chunks use the evaluated view's change from
-  the prior publication. A resize takes its correspondences from the driver's runs.
-  Two cursors traverse the runs and test the values the corresponding chunks write.
+  the prior publication. The same evaluated cursor that supplies editing targets
+  identifies held intervals, rebuilt intervals of equal length and replacements
+  that changed length. The writer takes units directly, testing serialized values
+  for moves and equal-length replacements. A changed length gives no candidate
+  inside that replacement. Verify checks every candidate against the full records.
   Without a trusted view transition a story writes its chunks in full. Equal chunks
   and context, bindings and edit targets units of equal values keep
   their written units (`litryn_section_unit`), so a letter writes only the snapshot units of its own
@@ -1733,15 +1736,23 @@ paragraph takes the paragraph-local edit again.
   Under `verify` the sections the segments make must be the cold output exactly. Outside the pages
   and runs taken whole the writer still writes every unit with its piece and directory entry and
   the segments are found by walking every entry; every holder (the capture, the segments, the retention) holds each
-  unit it keeps, the source's chunks are cut and kept again, and every pending page writes its
-  section. The worker builds no index it never queries.
+  unit it keeps. Every pending page writes its section.
+- The source writer retains the previous encoded units, cuts and revision. It uses the
+  session's ordered splices from exactly that revision through the current one. The
+  [realization](#realization-by-chunk) and writer use the same source map builder.
+  A cut ends at a blank line, 4 KiB or end of file. The writer recuts changed bytes
+  until it reaches a complete mapped interval, including between disjoint edits.
+  A final interval cut short by end of file cannot extend into an append. Without
+  a complete transition it cuts and writes the source in full. Only fresh chunks
+  supply buffer offsets. Known chunks retain their own units even inside a single
+  segment. Verify checks the cuts and the reconstructed bytes against a full write.
 
 #### The paragraph-local edit
 
 The change reported by the evaluated view names the replaced paragraphs and the
 corresponding ranges in its predecessor. It can describe several changes, an
 insertion with no predecessor or a deletion with no successor. The snapshot writer
-matches the corresponding units once (`litryn_snapshot_chunks_build`). A change
+takes the corresponding units directly (`litryn_snapshot_chunks_take`). A change
 in paragraph count requires the driver’s mapping. Context units compare the
 values and suppliers they write. Their result affects only those units.
 
@@ -1954,14 +1965,16 @@ were replaced form one run, which the stage makes as any number of chunks: a par
 joined, an item added or removed replace k chunks with m. A chunk made because a value it reads or
 is handed changed is made one for one. A sequence whose every made chunk is made from and reads
 what the one it replaced did shares the last one's index when its record keys also agree.
-Equal-length replacements preserve order labels. Each index receives the difference of the
-old and new key sets at each label, so changing a placement key leaves the paragraph's node
+Equal-length replacements preserve order labels. When a replacement changes length, the
+driver keeps labels from both ends while all the keys at each position still agree.
+This narrows only the index change. The stage must still prove any record it keeps.
+Each index receives the difference of the old and new key sets at each label, so changing a placement key leaves the paragraph's node
 and content keys alone. Repeated keys at one label count once. The driver's `index_ops`
 counts distinct insertions and removals. Each chunk has an order label,
 increasing with its place and folded in the sequence, so a key names its chunk by label wherever
 the chunk moves, found in time logarithmic in the chunks; the index is a persistent B+ tree of
 (key, label) whose nodes never change once made, a commit making new nodes only along its changed
-keys' paths and sharing the rest with the sequences it was made from. Resized runs get labels
+keys' paths and sharing the rest with the sequences it was made from. The remaining positions get labels
 between their neighbours'; when none is free, the smallest surrounding range of labels sparse
 enough is labelled again (order maintenance, at most 248 chunks per chunk made, amortized; Enter
 held at one place relabels on about one walk in ten), its chunks' entries and keys made anew. The realization moves a taken chunk's records by what the
@@ -2025,7 +2038,8 @@ the current replacement or an earlier one when it knows the inputs are identical
 The driver keeps unmatched occurrences in old index order for the walk. It can find
 one by index across an untouched gap. Claiming it removes its id from the changes
 sent downstream. A shared, matched or already claimed occurrence is unavailable. The driver checks the occurrence,
-counts, flags, reads and prefix, then reserves that occurrence before matching by value.
+counts, flags, reads and prefix, then reserves that occurrence before matching by value. Only unclaimed
+occurrences enter the shape index. Already ordered shapes need no sorting.
 An inserted twin cannot take the retained record's id. Each old occurrence can be claimed
 once. A made chunk equal to an available one stands for it, backdated:
 it keeps that chunk's record and id, its own record is dropped and no id is drawn. Within a
@@ -2088,8 +2102,11 @@ bases and its source origins moved through the edit map. Replaying a paragraph a
 resuming an item walk both append the places and suppliers of each retained run
 through the same operation. It copies the suppliers together and checks their
 source positions against the edit before retaining each chunk. Both full and incremental views
-retain the realization's sealed source index. It owns the chunk places, suppliers and
-chunk references together and stays alive after the realization is destroyed.
+hold the realization's sealed text. Its bytes, paragraphs, boundaries, inline objects,
+artwork names and maths notation stay alive with its source index, chunk places and suppliers.
+The realization charges their storage as it builds them. Each view charges the retained text
+storage and the same logical records, bytes and visits as a full projection. The chunk allocator
+outlives the holders. Only the realization owns the temporary construction data.
 The view compares the old and current
 source offsets of each kept chunk's mapped suppliers (`src/evaluated_ranges.c`).
 If they all moved by the same amount, it shifts the chunk's source bases once.
@@ -2582,9 +2599,14 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   follow, using their paragraph numbers at the same cuts. Shared logical offsets
   therefore do not collapse empty paragraphs into one unit. Forwarded gaps come last.
   This partitions the existing target order without changing target numbers.
-  The next write compares each unit's values with the unit at the same place and the one as far from the end, refers to
-  an equal one unread and writes only the others, so a letter writes the units of its own
-  paragraph and the bindings unit after it. One walk over a story's chunks finds every unit's cuts
+  The forward capture reports runs of unchanged mapping targets with one displacement
+  and a single authority in each capture. A run names offsets in the immediately preceding
+  capture. Its write stays separate from the current write. For a whole unit within a run,
+  the writer checks the old unit's start and count and compares the first target's relative
+  start, length and kind (including header or footer). Only this first delta can depend on
+  targets outside the run. The last target supplies the next base. Without a match, and for
+  bindings, the writer compares all values at the same unit index and the same distance
+  from the end. Equal units keep their bytes. One walk over a story's chunks finds every unit's cuts
   and bases, a chunk's records ending where the next chunk's begin, so no chunk is read for them. A
   unit holding a forwarded input's target is always written. A unit kept so is the same unit in
   the reply's segments, so the host is sent it by reference ([Retained pages](#update-transport)).
@@ -2658,8 +2680,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   lengths of skipped pages but emits only the requested page and line units. The packet's head and
   component units are already held; a skipped page is read only for its bindings, which the next
   page's head is relative to. The unit ends still refer to the complete packet. The last call's bytes are let go, so the packet
-  never stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
-  finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
+  never stands whole in memory. The SVG writer offers a page's paint and exact comparison key
+  together when it finishes that page. One retained unit owns both. The writer can reuse both
+  buffers immediately (`litryn_text_svg_paging.take`), so the SVG
   never holds every page's paint beside those units. A unit's bytes, kept or encoded again,
   are only ever its own publication's: a render is never replayed, and a render of an older
   revision is refused. Under `verify` each release first encodes the units again and compares them
@@ -2692,7 +2715,8 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   directory entries and all their payload from the same consecutive base units. It clips
   to both copies and the remaining unit counts, including empty units at the boundary.
   `sharedEntries` counts entries whose lengths and kinds this proves after the first.
-  Verification still includes the complete incoming directory and every digest in order.
+  The reader passes consecutive matches directly to verification, including adjacent
+  matches proved individually. Verification includes the complete directory and every digest in order.
   A unit a delta copied
   whole from a unit of the verified base, at the same distance into the copy and with the same kind
   and length, is that unit: its digests are copied by run, and its key and decoded unit are the
@@ -2799,7 +2823,10 @@ fieldset work in flight disables, taking its focus), the page asks for the next 
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
 which doubles the exact pages before the first pending one, the last batch whole
-(`core/session_queue.ts`). A page left pending that the view holds does not wait for the quiet:
+(`core/session_completion.ts`). If the publication is installing when the wait
+ends, the session waits once for installation to end and reads the pages then shown.
+A new edit restarts the quiet period, and finishing an installation cannot shorten it.
+A page left pending that the view holds does not wait for the quiet:
 the person sees it and may press it. Once the view has stood still a frame after an
 installation, a scroll or a change of scale, the page tells the editor. As soon as nothing else
 waits on the session, the editor asks for a sections publication of the current viewport.

@@ -290,11 +290,15 @@ static litryn_result leaf_create(litryn_blocks *blocks, const litryn_block_view 
     {
         litryn_block_view view = source[index];
         if (view.count == 0 || view.first > view.block->count ||
-            view.count > view.block->count - view.first ||
-            view.count > SIZE_MAX - leaf->base.records ||
-            !add_metric(&leaf->base.total, view.total))
+            view.count > view.block->count - view.first)
         {
             status = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        if (view.count > SIZE_MAX - leaf->base.records ||
+            !add_metric(&leaf->base.total, view.total))
+        {
+            status = LITRYN_ERROR_OVERFLOW;
             break;
         }
         if (leaf->count != 0)

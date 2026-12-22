@@ -4,6 +4,7 @@
 import { ChangeSet, Text } from '@codemirror/state';
 import { fault, refusal, say, shown } from '../messages/say';
 import type { Exchange } from '../transport';
+import { awaitQuiet } from './session_completion';
 import { adopt } from './session_adopt';
 import type { Places } from './source_queue';
 import { type Session, disconnect, releaseWaits, renderAsked, sectioned } from './session_state';
@@ -153,7 +154,7 @@ async function sendRender(s: Session) {
  * work and of a composition runs it. */
 export async function pump(s: Session) {
     const { state, deps } = s;
-    awaitQuiet(s);
+    awaitQuiet(s, sendCompletion);
     if (state.disconnected) return releaseWaits(s);
     if (state.busy || state.querying || deps.source.composing || !state.current) return;
     if (state.pending.length) await sendSource(s);
@@ -162,78 +163,15 @@ export async function pump(s: Session) {
     else releaseWaits(s);
 }
 
-// Pages left pending (PUBLISHING "Pending pages") are completed once the session has been quiet
-// this long, in batches that double the exact pages, the last one whole: a batch runs between
-// requests, so input waits at most for the one in flight. A page the view holds is asked for as
-// soon as nothing waits on the session: the person sees it and may press it. How often it looks again while the
-// publication it answers installs, and how many times.
-export const QUIET = 250;
-const LOOK = 25;
-const LOOKS = 400;
-
-/** Restarts the wait for quiet: every turn of the pump is activity. */
-function awaitQuiet(s: Session) {
-    const { completion } = s.state;
-    clearTimeout(completion.timer);
-    completion.looks = LOOKS;
-    completion.timer = window.setTimeout(
-        () => void completeBatch(s),
-        completion.inView ? 0 : QUIET,
-    );
-}
-
 /** The shown page told whether its view holds a page left pending: one that does is asked for
  * now, unless something waits on the session, whose next turn asks for it. */
 export function pendingInView(s: Session, pending: boolean) {
     const { completion } = s.state;
     completion.inView = pending;
-    if (pending && quiet(s)) awaitQuiet(s);
+    if (pending) awaitQuiet(s, sendCompletion);
 }
 
-/** Whether nothing waits on the session: no input, request, render or query. */
-function quiet({ state, deps }: Session) {
-    return (
-        !state.busy &&
-        !state.querying &&
-        !state.disconnected &&
-        !deps.source.composing &&
-        !!state.current &&
-        !state.pending.length &&
-        !state.wantedRender &&
-        !state.renderSchedule.pending &&
-        !state.historyWaiting &&
-        !state.trustWaiting &&
-        !deps.input.active &&
-        !deps.input.holding
-    );
-}
-
-/** Asks for the next batch of the shown publication's pending pages, while all is quiet. */
-async function completeBatch(s: Session) {
-    const { state, deps } = s;
-    state.completion.timer = 0;
-    const pending = deps.publication.pendingPages();
-    const held = !!window.litrynCompletionHeld || state.completion.held();
-    if (held || !quiet(s)) {
-        // Not every end of activity turns the pump (typing on the page that waits for its caret
-        // ends without a request), so while pages are pending it looks again later.
-        if (held || (pending && state.current && !state.disconnected))
-            state.completion.timer = window.setTimeout(() => void completeBatch(s), QUIET);
-        return;
-    }
-    if (pending && state.completion.failed === state.current!.artifact?.publication) return;
-    if (!pending) {
-        // The publication may still be installing: look again, for a while.
-        if (!deps.publication.upToDate() && state.completion.looks-- > 0)
-            state.completion.timer = window.setTimeout(() => void completeBatch(s), LOOK);
-        return;
-    }
-    // Every sections request already carries the viewport. When a scroll or
-    // reveal exposes a pending page, leave unrelated pages for the quiet batch.
-    if (state.completion.inView) return sendCompletion(s);
-    const twice = Math.max(1, pending.exact) * 2;
-    await sendCompletion(s, { complete: twice >= pending.pages ? 0 : twice });
-}
+const GESTURE_CHECK = 25;
 
 /** Render the current viewport. A batch or explicit action can also require the
  * first pages (zero means all) or a specific range outside the view. */
@@ -257,7 +195,7 @@ async function sendCompletion(
         // A gesture begun while it was asked keeps the publication it started on: a new one
         // would end it. Input waits behind it as behind the request.
         while (state.completion.gesture())
-            await new Promise<void>((resolve) => setTimeout(resolve, LOOK));
+            await new Promise<void>((resolve) => setTimeout(resolve, GESTURE_CHECK));
         adopt(s, completed);
     } catch (error) {
         deps.message(shown(error));

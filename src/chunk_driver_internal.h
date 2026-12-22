@@ -182,6 +182,9 @@ void litryn_driver_chunk_of(const litryn_driver_sequence *s, const entry *e, siz
 bool litryn_driver_same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *y,
                               size_t prefix_size);
 void litryn_driver_made_chunk(const litryn_driver_build *b, size_t i, litryn_driver_chunk *out);
+bool litryn_driver_same_keys(const litryn_driver_records *, const litryn_driver_chunk *,
+                             const litryn_driver_chunk *);
+litryn_result litryn_driver_label(walk *, splice, size_t waiting, bool keyed);
 litryn_result litryn_driver_backdate(walk *w);
 size_t litryn_driver_unclaimed(litryn_vector *gone);
 

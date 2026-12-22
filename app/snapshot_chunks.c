@@ -1,4 +1,5 @@
 #include "snapshot_chunks.h"
+#include "section_units.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -176,90 +177,85 @@ static void next_bounds(const litryn_evaluated_snapshot *v, size_t i, chunk_rang
     bounds[1] = chunk_end(v, i < v->paragraph_count ? &v->paragraphs[i] : NULL, bounds[0]);
 }
 
-litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now,
-                                           const litryn_evaluated_taken *taken,
-                                           const litryn_evaluated_run *runs, size_t run_count,
-                                           bool verify, litryn_snapshot_chunks *out)
+litryn_result litryn_snapshot_chunks_take(const litryn_evaluated_view *last,
+                                          const litryn_evaluated_view *now,
+                                          const litryn_evaluated_taken *taken, bool verify,
+                                          const litryn_vector *previous, litryn_vector *units)
 {
-    *out = (litryn_snapshot_chunks){0};
-    if (!taken)
-    {
-        return LITRYN_OK;
-    }
     litryn_evaluated_snapshot x;
     litryn_evaluated_snapshot y;
     if (litryn_evaluated_get(last, &x) != LITRYN_OK || litryn_evaluated_get(now, &y) != LITRYN_OK)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const bool resize = x.paragraph_count != y.paragraph_count;
-    if (resize && !run_count)
+    if (!litryn_evaluated_ranges_fit(taken, x.paragraph_count, y.paragraph_count))
     {
         return LITRYN_OK;
     }
-    if (y.paragraph_count >= SIZE_MAX / sizeof(size_t))
+    if (y.paragraph_count == SIZE_MAX)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
     const size_t count = y.paragraph_count + 1;
-    litryn_result result =
-        litryn_allocate(a, count * sizeof(size_t), _Alignof(size_t), (void **)&out->match);
+    const litryn_result result = litryn_vector_reserve_exact(units, count);
     if (result != LITRYN_OK)
     {
         return result;
     }
-    out->count = count;
+    const size_t available = previous ? previous->length : 0;
+    litryn_section_unit *const *old = available ? previous->data : NULL;
+    litryn_section_unit **out = units->data;
+    litryn_evaluated_cursor cursor = {.taken = taken};
     chunk_range xs[2] = {{0}};
     chunk_range ys[2] = {{0}};
-    size_t made = 0;
-    size_t r = 0;
-    size_t j = 0;
-    size_t stop = 0;
-    for (size_t i = 0; i < count; ++i)
+    size_t before = 0;
+    for (size_t i = 0; i < count;)
     {
-        next_bounds(&y, i, ys);
-        if (r < run_count && i == runs[r].first)
+        litryn_evaluated_seek(&cursor, i);
+        const size_t end = cursor.end < count ? cursor.end : count;
+        if (cursor.was_first == SIZE_MAX)
         {
-            const litryn_evaluated_run run = runs[r++];
-            if (i < stop || j != run.was_first || j > x.paragraph_count ||
-                run.was_count > x.paragraph_count - j || run.count > y.paragraph_count - i)
+            for (; i < end; ++i)
+            {
+                next_bounds(&y, i, ys);
+                out[i] = NULL;
+            }
+            units->length = end;
+            continue;
+        }
+        /* The shared cursor pairs intervals. Advance the old paragraph
+         * boundaries over skipped or deleted records only when needed. */
+        const size_t first = cursor.was_first + (i - cursor.first);
+        while (before < first)
+        {
+            next_bounds(&x, before++, xs);
+        }
+        for (; i < end; ++i)
+        {
+            const size_t j = before++;
+            next_bounds(&y, i, ys);
+            next_bounds(&x, j, xs);
+            const bool equal =
+                (cursor.kept && !taken->moved) || chunk_equal(&y, ys, i, &x, xs, j, true);
+            if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            /* A same-width replacement (for example, two note bodies
-             * following a join) still has corresponding positions. Check
-             * their serialized values, just as in an unresized story. */
-            if (run.count != run.was_count)
+            litryn_section_unit *u = equal && j < available ? old[j] : NULL;
+            if (u)
             {
-                stop = i + run.count;
-                for (size_t k = 0; k < run.was_count; ++k)
-                {
-                    next_bounds(&x, j++, xs);
-                }
+                litryn_section_unit_hold(u);
             }
+            out[i] = u;
+            units->length = i + 1;
         }
-        if (i < stop)
-        {
-            out->match[i] = SIZE_MAX;
-            continue;
-        }
-        if (j > x.paragraph_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        next_bounds(&x, j, xs);
-        const bool again = made < taken->made_count && taken->made[made] == i;
-        made += again;
-        const bool equal = (!taken->moved && !again) || chunk_equal(&y, ys, i, &x, xs, j, true);
-        if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        out->match[i] = equal ? j : SIZE_MAX;
-        ++j;
     }
-    return j == x.paragraph_count + 1 && r == run_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+    if (!available)
+    {
+        /* Verification without a shareable previous write held no units. */
+        units->length = 0;
+    }
+    return LITRYN_OK;
 }
 
 /* A cut after the paragraph depends on its first 16 bytes or the unit
@@ -387,6 +383,33 @@ void litryn_snapshot_outline_free(litryn_allocator a, const litryn_evaluated_sna
     {
         litryn_deallocate(a, o, (v->paragraph_count + 2) * sizeof(*o), _Alignof(outline_chunk));
     }
+}
+
+size_t litryn_snapshot_target_position(litryn_snapshot_target_cursor *cursor,
+                                       const litryn_vector *runs, const litryn_vector *firsts,
+                                       size_t first, size_t end)
+{
+    const litryn_forward_run *r = runs->data;
+    while (cursor->run < runs->length && first >= r[cursor->run].first + r[cursor->run].count)
+    {
+        ++cursor->run;
+    }
+    if (cursor->run == runs->length)
+    {
+        return SIZE_MAX;
+    }
+    r += cursor->run;
+    if (first < r->first || end > r->first + r->count)
+    {
+        return SIZE_MAX;
+    }
+    const size_t was = r->previous + (first - r->first);
+    const size_t *at = firsts->data;
+    while (cursor->unit < firsts->length && at[cursor->unit] < was)
+    {
+        ++cursor->unit;
+    }
+    return cursor->unit < firsts->length && at[cursor->unit] == was ? cursor->unit : SIZE_MAX;
 }
 
 /* Mapping targets follow the capture's chunk order. Paragraph targets

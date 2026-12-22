@@ -1,6 +1,7 @@
 #include "block_geometry_fixture.h"
 #include "glyph_geometry.h"
 #include "glyph_inputs.h"
+#include "glyph_origins.h"
 
 #include "glyph_geometry_checks.h"
 #ifdef LITRYN_TEST_TEXT_DISPLAY
@@ -1696,9 +1697,43 @@ static bool frame_paint(void)
     return true;
 }
 
+/* One plan line continues across a page. Neither side alone can supply the run,
+ * even when page order puts an unrelated line beside it. */
+static bool whole_origins(void)
+{
+    const litryn_line_compose_line lines[] = {
+        {.origin = {.making = 4, .lines = 1}},
+        {.origin = {.making = 4, .lines = 1}},
+        {.origin = {.making = 5, .lines = 2}},
+        {.origin = {.making = 5, .lines = 2, .index = 1}},
+    };
+    const litryn_line_compose_view c = {.line_array = lines, .line_count = 4};
+    litryn_glyph_geometry_line placed[] = {
+        {.composition_line = 0},
+        {.composition_line = 1, .page = 1},
+        {.composition_line = 2, .page = 1},
+        {.composition_line = 3, .page = 1},
+    };
+    litryn_glyph_geometry_view v = {.lines = placed, .line_count = 4};
+    size_t count = 0;
+    CHECK(litryn_glyph_chunk_at(&c, &v, 0, &count) == 4 && count == 2);
+    CHECK(!litryn_glyph_run_start(&c, &v, 1));
+    CHECK(litryn_glyph_chunk_at(&c, &v, 2, &count) == 5 && count == 2);
+    placed[3].turned = true;
+    CHECK(!litryn_glyph_whole_run(&c, &v, 2, &count));
+    placed[3].turned = false;
+    placed[1] = placed[2];
+    placed[2] = placed[3];
+    placed[3] = (litryn_glyph_geometry_line){.composition_line = 1, .page = 1};
+    CHECK(!litryn_glyph_chunk_at(&c, &v, 0, &count) && count == 1);
+    CHECK(litryn_glyph_chunk_at(&c, &v, 1, &count) == 5 && count == 2);
+    CHECK(!litryn_glyph_whole_run(&c, &v, 3, &count));
+    return true;
+}
+
 int main(void)
 {
-    if (!frame_paint() || !optical_origins() || !logical_start())
+    if (!whole_origins() || !frame_paint() || !optical_origins() || !logical_start())
     {
         return 1;
     }

@@ -20,6 +20,7 @@ typedef struct litryn_serialization_profile
                                     may supply a failed one. */
     litryn_u64 revision, publication, source_id;
     size_t source_bytes, packet_bytes, svg_bytes, output_bytes;
+    size_t source_chunks, encoded_chunks; /* Sectioned source cuts, and those made afresh. */
     bool sections, invoked;
     litryn_result result;
 } litryn_serialization_profile;

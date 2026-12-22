@@ -52,16 +52,16 @@ export function engineFetch(network, location, token, engine, started) {
             init.signal?.throwIfAborted();
         }
         if (failure) throw failure;
-        const channel = new MessageChannel();
-        const response = engineResponse(channel.port1, url.href, init.signal);
         // The installed base an update may be a delta against (see publication.ts), and the
         // source the page holds, which a reply may replace (source_delta.mjs).
         const headers = new Headers(init.headers),
             base = headers.get('X-Litryn-Base') ?? undefined,
             source = headers.get('X-Litryn-Source') ?? undefined;
-        engine.postMessage({ kind: 'request', request: { route, method, body, base, source } }, [
-            channel.port2,
-        ]);
-        return response;
+        return engineResponse(
+            engine,
+            { kind: 'request', request: { route, method, body, base, source } },
+            url.href,
+            init.signal,
+        );
     };
 }

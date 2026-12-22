@@ -2941,8 +2941,12 @@ static litryn_result page_key_glyphs(writer *w, const litryn_text_display_view *
         }
         if (paging && paging->line_keys)
         {
-            paging->line_keys[2 * line] = started;
-            paging->line_keys[2 * line + 1] = key->length;
+            if (key->length > SIZE_MAX - w->taken_key_bytes)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            paging->line_keys[2 * line] = w->taken_key_bytes + started;
+            paging->line_keys[2 * line + 1] = w->taken_key_bytes + key->length;
         }
         i = j;
     }
@@ -3697,7 +3701,6 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                 {
                     w->paging->states[p] = (unsigned char)(1u | (blank ? 2u : 0u));
                 }
-                w->paging->key_ends[p] = w->paging->keys->length;
             }
             else if (w->paging)
             {
@@ -3751,7 +3754,6 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
                 {
                     keys->length = key_start;
                 }
-                w->paging->key_ends[p] = keys->length;
             }
             TRY(literal(w, "<section data-page=\""));
             TRY(integer(w, p));
@@ -4006,15 +4008,30 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         if (w->paging)
         {
             w->paging->spans[2 * p + 1] = w->taken + w->bytes.length;
-            /* Offered whole, so the output never holds every page's paint at once. */
+            /* The paint and its comparison bytes have the same owner. The next
+             * page can use both buffers again if that owner accepts them. */
+            litryn_vector *keys = w->paging->keys;
+            if (keys->length > SIZE_MAX - w->taken_key_bytes)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            const size_t key_end = w->taken_key_bytes + keys->length;
+            const size_t key_start = p ? w->paging->key_ends[p - 1] : 0;
+            w->paging->key_ends[p] = key_end;
             const size_t start = w->paging->spans[2 * p] - w->taken;
             if (w->paging->take && w->bytes.length > start &&
                 w->paging->take(w->paging->take_user, p,
                                 (const unsigned char *)w->bytes.data + start,
-                                w->bytes.length - start))
+                                w->bytes.length - start,
+                                key_end == key_start ? NULL
+                                                     : (const unsigned char *)keys->data +
+                                                           (key_start - w->taken_key_bytes),
+                                key_end - key_start))
             {
                 w->taken += w->bytes.length - start;
                 w->bytes.length = start;
+                w->taken_key_bytes += key_end - key_start;
+                keys->length -= key_end - key_start;
             }
         }
         if (!proof && page->overfull)

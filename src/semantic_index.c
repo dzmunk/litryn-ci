@@ -155,93 +155,18 @@ static litryn_result issue(litryn_semantic_index *x, litryn_semantic_issue_kind 
     return litryn_vector_append(&x->issues, &item, 1);
 }
 
-/* The Symbol, Boolean or scalar value of a named option; null when absent. `id`, `to` and `file`
- * are subjects (LANGUAGE §2), written first without a name, as in `\\heading(method){…}`,
- * `\\ref(method)` and `\\image("map.png")`; an option spelled with their name is no subject. */
 static litryn_result option(const walker *w, litryn_authored_handle node, const char *key,
                             litryn_authored_handle *out)
 {
-    *out = litryn_authored_handle_null();
-    litryn_authored_node_info info;
-    TRY(litryn_authored_result_node(w->authored, node, &info));
-    const size_t length = strlen(key);
-    const bool subject = !strcmp(key, "id") || !strcmp(key, "target") || !strcmp(key, "file");
-    for (size_t i = 0; !subject && i < info.entry_count; ++i)
-    {
-        litryn_authored_entry entry;
-        TRY(litryn_authored_result_entry(w->authored, node, i, &entry));
-        if (entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
-        {
-            continue;
-        }
-        litryn_authored_node_info binding;
-        TRY(litryn_authored_result_node(w->authored, entry.target, &binding));
-        if (binding.kind != LITRYN_AUTHORED_BINDING || binding.entry_count != 1)
-        {
-            continue;
-        }
-        litryn_authored_name name;
-        size_t segments;
-        TRY(litryn_authored_result_name(w->authored, entry.target, &name));
-        TRY(litryn_authored_result_name_segment_count(w->authored, name, &segments));
-        if (segments != 1)
-        {
-            continue;
-        }
-        litryn_authored_origin segment;
-        TRY(litryn_authored_result_name_segment(w->authored, name, 0, &segment));
-        if (segment.length != length)
-        {
-            continue;
-        }
-        char bytes[32];
-        if (length >= sizeof(bytes))
-        {
-            continue;
-        }
-        TRY(litryn_authored_result_copy_origin(w->authored, &segment, w->source_id, w->source,
-                                               bytes));
-        if (memcmp(bytes, key, length) == 0)
-        {
-            litryn_authored_entry value;
-            TRY(litryn_authored_result_entry(w->authored, entry.target, 0, &value));
-            *out = value.target;
-            return LITRYN_OK;
-        }
-    }
-    if (!subject)
-    {
-        return LITRYN_OK;
-    }
-    for (size_t i = 0; i < info.entry_count; ++i)
-    {
-        litryn_authored_entry entry;
-        TRY(litryn_authored_result_entry(w->authored, node, i, &entry));
-        if (entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
-        {
-            continue;
-        }
-        litryn_authored_node_info argument;
-        TRY(litryn_authored_result_node(w->authored, entry.target, &argument));
-        if (argument.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT && argument.entry_count == 1)
-        {
-            litryn_authored_entry value;
-            TRY(litryn_authored_result_entry(w->authored, entry.target, 0, &value));
-            *out = value.target;
-        }
-        break; /* Only the first argument is a subject. */
-    }
-    return LITRYN_OK;
+    return litryn_semantic_option_value(w->source, w->source_id, w->authored, node, key, out);
 }
 
 /* Where a named option's Symbol is written, its one optional qualifier included (a library's
  * generated label is `house.name`): empty when absent or no Symbol. */
-static litryn_result symbol_at(const walker *w, litryn_authored_handle node, const char *key,
-                               litryn_authored_origin *where)
+static litryn_result symbol_value(const walker *w, litryn_authored_handle value,
+                                  litryn_authored_origin *where)
 {
     *where = (litryn_authored_origin){0};
-    litryn_authored_handle value;
-    TRY(option(w, node, key, &value));
     if (!litryn_authored_handle_is_valid(value))
     {
         return LITRYN_OK;
@@ -269,12 +194,20 @@ static litryn_result symbol_at(const walker *w, litryn_authored_handle node, con
     return LITRYN_OK;
 }
 
+static litryn_result symbol_at(const walker *w, litryn_authored_handle node, const char *key,
+                               litryn_authored_origin *where)
+{
+    litryn_authored_handle value;
+    TRY(option(w, node, key, &value));
+    return symbol_value(w, value, where);
+}
+
 /* A named option's Symbol, held whole in the index's text: "" when absent. */
-static litryn_result symbol_option(const walker *w, litryn_authored_handle node, const char *key,
-                                   const char **out, litryn_authored_origin *where)
+static litryn_result hold_symbol(const walker *w, litryn_authored_handle value, const char **out,
+                                 litryn_authored_origin *where)
 {
     *out = "";
-    TRY(symbol_at(w, node, key, where));
+    TRY(symbol_value(w, value, where));
     if (!where->length)
     {
         return LITRYN_OK;
@@ -286,13 +219,21 @@ static litryn_result symbol_option(const walker *w, litryn_authored_handle node,
     return LITRYN_OK;
 }
 
+static litryn_result symbol_option(const walker *w, litryn_authored_handle node, const char *key,
+                                   const char **out, litryn_authored_origin *where)
+{
+    litryn_authored_handle value;
+    TRY(option(w, node, key, &value));
+    return hold_symbol(w, value, out, where);
+}
+
 /* A keyword option's Symbol (`kind: numbered`, `show: title`, a counter's name) into `word`, ""
  * when absent or longer than any keyword `word` can hold: such a word is none of them. */
-static litryn_result symbol_word(const walker *w, litryn_authored_handle node, const char *key,
-                                 char *word, size_t capacity)
+static litryn_result word_value(const walker *w, litryn_authored_handle value, char *word,
+                                size_t capacity)
 {
     litryn_authored_origin where;
-    TRY(symbol_at(w, node, key, &where));
+    TRY(symbol_value(w, value, &where));
     word[0] = '\0';
     if (where.length && where.length < capacity)
     {
@@ -320,12 +261,10 @@ static litryn_result symbol_spells(const walker *w, litryn_authored_origin where
     return LITRYN_OK;
 }
 
-static litryn_result bool_option(const walker *w, litryn_authored_handle node, const char *key,
-                                 bool fallback, bool *out)
+static litryn_result bool_value(const walker *w, litryn_authored_handle value, bool fallback,
+                                bool *out)
 {
     *out = fallback;
-    litryn_authored_handle value;
-    TRY(option(w, node, key, &value));
     if (!litryn_authored_handle_is_valid(value))
     {
         return LITRYN_OK;
@@ -348,12 +287,10 @@ static unsigned next_count(unsigned n)
     return n < UINT_MAX ? n + 1 : n;
 }
 
-static litryn_result integer_option(const walker *w, litryn_authored_handle node, const char *key,
-                                    unsigned fallback, unsigned *out)
+static litryn_result integer_value(const walker *w, litryn_authored_handle value, unsigned fallback,
+                                   unsigned *out)
 {
     *out = fallback;
-    litryn_authored_handle value;
-    TRY(option(w, node, key, &value));
     if (!litryn_authored_handle_is_valid(value))
     {
         return LITRYN_OK;
@@ -385,12 +322,10 @@ static litryn_result integer_option(const walker *w, litryn_authored_handle node
  * at its place, so here it is simply unset. A format holding a placeholder its element does not
  * take (`takes`, a list's or another's), or a brace opening or closing none, is a problem located
  * at those bytes, and the default label stands in (LANGUAGE §8). */
-static litryn_result numbering_option(const walker *w, litryn_authored_handle node, unsigned takes,
-                                      litryn_semantic_numbering *out)
+static litryn_result numbering_value(const walker *w, litryn_authored_handle value, unsigned takes,
+                                     litryn_semantic_numbering *out)
 {
     *out = (litryn_semantic_numbering){0};
-    litryn_authored_handle value;
-    TRY(option(w, node, "numbering", &value));
     if (!litryn_authored_handle_is_valid(value))
     {
         return LITRYN_OK;
@@ -407,7 +342,7 @@ static litryn_result numbering_option(const walker *w, litryn_authored_handle no
     if (info.kind == LITRYN_AUTHORED_SYMBOL)
     {
         char name[64];
-        TRY(symbol_word(w, node, "numbering", name, sizeof(name)));
+        TRY(word_value(w, value, name, sizeof(name)));
         (void)litryn_semantic_numbering_read(name, strlen(name), false, out);
         return LITRYN_OK;
     }
@@ -444,6 +379,50 @@ static litryn_result numbering_option(const walker *w, litryn_authored_handle no
     }
     litryn_vector_destroy(&text);
     return r;
+}
+
+static litryn_result element_options(const walker *w, litryn_authored_handle node, size_t entries,
+                                     litryn_semantic_entry *entry)
+{
+    litryn_authored_handle label;
+    litryn_authored_handle style;
+    litryn_authored_handle numbering;
+    litryn_authored_handle start;
+    litryn_authored_handle contents;
+    litryn_authored_handle level;
+    litryn_authored_handle kind;
+    const bool heading = entry->kind == LITRYN_SEMANTIC_HEADING;
+    const bool figure = entry->kind == LITRYN_SEMANTIC_FIGURE;
+    const bool listed = heading || figure || entry->kind == LITRYN_SEMANTIC_TABLE;
+    litryn_semantic_option options[6] = {
+        {"style", &style}, {"numbering", &numbering}, {"start", &start}};
+    size_t count = 3;
+    if (listed)
+    {
+        options[count++] = (litryn_semantic_option){"contents", &contents};
+        options[count++] = (litryn_semantic_option){"level", &level};
+    }
+    if (figure)
+    {
+        options[count++] = (litryn_semantic_option){"kind", &kind};
+    }
+    TRY(litryn_semantic_options_read(w->source, w->source_id, w->authored, node, entries, &label,
+                                     options, count));
+    litryn_authored_origin where;
+    TRY(hold_symbol(w, label, &entry->label, &entry->label_origin));
+    TRY(hold_symbol(w, style, &entry->style, &where));
+    TRY(numbering_value(w, numbering, LITRYN_COUNTER_TAKES_ELEMENT, &entry->numbering));
+    TRY(integer_value(w, start, 0, &entry->start));
+    if (listed)
+    {
+        TRY(bool_value(w, contents, true, &entry->listed));
+        TRY(integer_value(w, level, heading ? 1 : 0, &entry->level));
+    }
+    if (figure)
+    {
+        TRY(hold_symbol(w, kind, &entry->figure_kind, &where));
+    }
+    return LITRYN_OK;
 }
 
 /* A caption's own `label-separator:` (LANGUAGE §8): one litryn_counter_separator_valid refuses,
@@ -967,18 +946,26 @@ static litryn_result visit_list(walker *w, litryn_authored_handle node,
         TRY(whole(w, node, &origin));
         return issue(w->index, LITRYN_SEMANTIC_LIST_DEPTH, origin, NULL);
     }
+    litryn_authored_handle kind_value;
+    litryn_authored_handle start;
+    litryn_authored_handle numbering;
+    litryn_authored_handle style;
+    const litryn_semantic_option options[] = {
+        {"kind", &kind_value}, {"start", &start}, {"numbering", &numbering}, {"style", &style}};
+    TRY(litryn_semantic_options_read(w->source, w->source_id, w->authored, node, info.entry_count,
+                                     NULL, options, sizeof(options) / sizeof(*options)));
     /* `kind: numbered` numbers the items; `bulleted`, the default, marks them. */
     char kind[16];
-    TRY(symbol_word(w, node, "kind", kind, sizeof(kind)));
+    TRY(word_value(w, kind_value, kind, sizeof(kind)));
     const bool ordered = !strcmp(kind, "numbered");
     unsigned counter;
-    TRY(integer_option(w, node, "start", 1, &counter));
+    TRY(integer_value(w, start, 1, &counter));
     const litryn_semantic_numbering outer = w->list_numbering;
-    TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_LIST, &w->list_numbering));
+    TRY(numbering_value(w, numbering, LITRYN_COUNTER_TAKES_LIST, &w->list_numbering));
     /* Its items' numbering comes from its own style before any `for: \\list` style. */
     const char *outer_style = w->list_style;
     litryn_authored_origin style_at;
-    TRY(symbol_option(w, node, "style", &w->list_style, &style_at));
+    TRY(hold_symbol(w, style, &w->list_style, &style_at));
     ++w->list_depth;
     /* Items are found through the single body's paragraphs and bare constructs. */
     for (size_t i = 0; i < info.entry_count; ++i)
@@ -1031,12 +1018,18 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
                                     bool *present, litryn_semantic_reference *out)
 {
     litryn_semantic_reference r = {.link = link, .story = w->story};
-    TRY(symbol_option(w, node, "target", &r.label, &r.target));
+    litryn_authored_handle target;
+    litryn_authored_handle show_value;
+    const litryn_semantic_option show_option = {"show", &show_value};
+    litryn_authored_node_info command;
+    TRY(litryn_authored_result_node(w->authored, node, &command));
+    TRY(litryn_semantic_options_read(w->source, w->source_id, w->authored, node,
+                                     command.entry_count, &target, &show_option, link ? 0 : 1));
+    TRY(hold_symbol(w, target, &r.label, &r.target));
     if (!r.label[0] && r.link)
     {
         /* A link's target written as a string is an address: \\link("https://…"). */
-        litryn_authored_handle url;
-        TRY(option(w, node, "target", &url));
+        const litryn_authored_handle url = target;
         if (litryn_authored_handle_is_valid(url))
         {
             litryn_authored_node_info info;
@@ -1054,7 +1047,7 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
         /* `show: label`, the default, `number` and `label-title` read the target's number;
          * `title` and `label-title` its title. */
         char show[16];
-        TRY(symbol_word(w, node, "show", show, sizeof(show)));
+        TRY(word_value(w, show_value, show, sizeof(show)));
         r.numbered = !show[0] || !strcmp(show, "label") || !strcmp(show, "number") ||
                      !strcmp(show, "label-title");
         r.titled = !strcmp(show, "title") || !strcmp(show, "label-title");
@@ -1235,26 +1228,16 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
                                                : construct.core_form == LITRYN_AUTHORED_CORE_TABLE
                                                    ? LITRYN_SEMANTIC_TABLE
                                                    : LITRYN_SEMANTIC_FIGURE};
-            TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
-            litryn_authored_origin style_at;
-            TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
-            TRY(integer_option(w, node, "start", 0, &entry.start));
-            /* Headings, tables and figures are listed by `\\contents` unless `contents: false`
-             * (LANGUAGE §8 "Numbered elements"). */
-            TRY(bool_option(w, node, "contents", true, &entry.listed));
+            TRY(element_options(w, node, info.entry_count, &entry));
             if (construct.core_form == LITRYN_AUTHORED_CORE_FIGURE)
             {
                 TRY(litryn_semantic_figure_visual(w->authored, node, &w->picture));
                 entry.pictureless = !litryn_authored_handle_is_valid(w->picture);
-                litryn_authored_origin kind_at;
-                TRY(symbol_option(w, node, "kind", &entry.figure_kind, &kind_at));
                 if (!strcmp(entry.figure_kind, "figure"))
                 {
                     entry.figure_kind = ""; /* The default kind, written out. */
                 }
             }
-            TRY(integer_option(w, node, "level", heading ? 1 : 0, &entry.level));
             if (heading && (entry.level < 1 || entry.level > 6))
             {
                 entry.level = 1; /* Typography owns the located refusal. */
@@ -1278,11 +1261,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
                 break;
             }
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_EQUATION};
-            TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
-            litryn_authored_origin style_at;
-            TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
-            TRY(integer_option(w, node, "start", 0, &entry.start));
+            TRY(element_options(w, node, info.entry_count, &entry));
             TRY(add_entry(w, &entry, node));
             return LITRYN_OK;
         }
@@ -1298,11 +1277,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             TRY(litryn_semantic_note_footnote(w->source, w->source_id, w->authored, node,
                                               &footnote));
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_NOTE, .level = footnote ? 1 : 2};
-            TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
-            litryn_authored_origin style_at;
-            TRY(symbol_option(w, node, "style", &entry.style, &style_at));
-            TRY(numbering_option(w, node, LITRYN_COUNTER_TAKES_ELEMENT, &entry.numbering));
-            TRY(integer_option(w, node, "start", 0, &entry.start));
+            TRY(element_options(w, node, info.entry_count, &entry));
             TRY(add_entry(w, &entry, node));
             /* A body is read where it is entered: an endnote's where \\endnotes collects it, a
              * footnote's at the end of its text. */
@@ -2273,15 +2248,6 @@ litryn_result litryn_semantic_rename_plan(const litryn_source *source, litryn_so
         }
     }
     return LITRYN_OK;
-}
-
-litryn_result litryn_semantic_option_value(const litryn_source *source, litryn_source_id id,
-                                           const litryn_authored_result *authored,
-                                           litryn_authored_handle node, const char *key,
-                                           litryn_authored_handle *out)
-{
-    const walker w = {.source = source, .source_id = id, .authored = authored};
-    return option(&w, node, key, out);
 }
 
 litryn_result litryn_semantic_target_label(const litryn_source *source, litryn_source_id id,

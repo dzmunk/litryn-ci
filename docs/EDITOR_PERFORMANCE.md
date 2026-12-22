@@ -52,6 +52,44 @@ bindings it compares and each page or line it reads past. HTML counts each secti
 entry it writes, each page whose entries are the last sections', and each edit target tuple
 written (made) or supplied to the unit comparison (compared).
 
+**Reading the exceptions.** Sums of rows in `tests/counted_work.txt` omit flat
+stages. The five fields have different costs. Compare like fields with the same
+instrumentation and use instruction counts and browser time to judge cost.
+
+On `37c4ed5ac` the growing rows for a prose letter in the viewport total 4,488,
+18,553 and 44,819. The largest includes 3,955 target tuples compared and 20 made.
+Those fields were absent from the 40,843 recorded on `cae428d76`. One extra graph
+record accounts for the rest. The table isolates that accounting change on those two builds.
+
+| Viewport edit at 264 pages | Change in sum | Newly counted target tuples | Change in other fields |
+| --- | ---: | ---: | ---: |
+| Prose letter | +3,976 | 3,975 | +1 |
+| Notes letter | +6,902 | 6,854 | +48 |
+| List letter | +4,581 | 4,464 | +117 |
+| List Backspace | +4,756 | 4,462 | +294 |
+| Contents letter | +3,841 | 4,174 | −333 |
+
+With held mapping ranges, the three prose totals are 4,269, 17,076 and 40,995.
+The writer compares 28, 68 and 131 tuples. Work still grows with the number of
+units. At 264 pages the corresponding totals are 61,441 for a notes letter,
+54,745 for a list letter, 76,362 for list Backspace and 45,650 for a contents letter.
+
+Keep the owner boundaries. They let a single Enter after 10,500 blanks write five
+target tuples, even when the targets have the same logical offset. The list pays
+116 extra directory entries in both edits. The notes letter adds 47 serialization
+records. List Backspace also adds 84 composer and 108 inspection records while
+saving 15 glyph geometry records. Check these independently of improvements in
+whole publications. Follow the [dependency order](ROADMAP.md#one-incremental-design)
+and check the writer and installation timings at each handoff.
+
+**Largest individual costs at 264 pages**
+
+| Workload | Growing rows combined | Dominant records | Next comparison |
+| --- | ---: | --- | --- |
+| Prose Replace All, 200 matches, viewport | 2,127,774 | Projection 1,855,920 | Hold match count fixed and grow the intervening source |
+| Long words, letter, viewport | 920,865 | Composer 908,897 | Compare work per pass and break candidate with unchanged glyph input |
+| Single paragraph, letter, whole | 1,280,547 | Composer 698,083 and inspection 564,335 | Count retained lines and regions across a shifted break |
+
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
 plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one
 per shared range for justification and expansion and one per kept line outside those ranges.
@@ -532,30 +570,36 @@ CMYK output profiles are the app's.
 
 ## Typing latency
 
-Keystroke to usable visual caret on the 100-page story, against the [targets](#responsiveness):
-ten characters typed one at a time into the middle paragraph of `numbered-prose-1545` (A4, Tinos).
-On 21 December 2026 the second machine ran two sessions per lane per build, one at a time
-with the [frozen schedule's setup](#frozen-schedule). Each lane ran the build sharing
-page signatures and checking pending lines by range (`19d95b314`), its baseline (`722f7e90c`) twice,
-then the sharing build again. All sixteen sessions passed the source, history and caret checks.
-One-minute load averages at launch ranged from 1.73 to 2.83.
+On 22 December 2026 the Linux desktop ran the 103-page `numbered-prose-1545`
+story (A4, Tinos) in Firefox 162.0 and Chrome 159.0.8154.58. Four rounds per lane
+alternated which build ran first. Each session typed ten characters one at a time
+into the middle paragraph. All 32 sessions passed the source, history and caret checks.
+Each cell gives the median and nearest-rank p95 of 40 keys in ms. The candidate
+tree equals `37c4ed5ac` and the baseline tree equals `cae428d76`. Setup installs
+the observer before dispatch. Inclusive includes that setup.
 
-Times in ms pool 20 visual samples per lane. Caret runs from dispatch, after the test has
-installed its observer with the expected source, to the usable frame. Setup measures that
-observer installation. Inclusive starts before setup. Each pair is median / nearest-rank p95
-over the individual samples. Separating setup changes the measurement alone.
-**All four medians miss. Native Chrome and Wasm Firefox met p95.**
-Medians fell by 0.2 to 2.5 ms. Wasm Firefox's p95 rose by 2 ms. Two short sessions per
-build cannot establish a lasting improvement. In Wasm Firefox the median layout and
-capture interval was 16 ms, transfer 5 ms and staging 5 ms. The medians describe
-separate intervals and need not add up.
-
-| Lane | Target | Baseline caret | Shared caret | Setup | Inclusive |
+| Lane | Target | Baseline caret | Candidate caret | Setup | Inclusive |
 | --- | --- | --- | --- | --- | --- |
-| Native, Chrome | 16 / 33 | 21.7 / 36.6 | 21.1 / 31.9 | 7.75 / 8.2 | 28.6 / 40 |
-| Native, Firefox | 20 / 40 | 36.5 / 47 | 35 / 45 | 9 / 10 | 44 / 55 |
-| Wasm, Chrome | 25 / 50 | 30.6 / 56.4 | 30.4 / 54.1 | 6.75 / 7.9 | 37.15 / 60.8 |
-| Wasm, Firefox | 30 / 60 | 39.5 / 45 | 37 / 47 | 8 / 11 | 45 / 57 |
+| Wasm, Firefox | 30 / 60 | 37 / 44 | 37 / 48 | 8 / 11 | 45.5 / 57 |
+| Wasm, Chrome | 25 / 50 | 31.1 / 55.8 | 30.2 / 55.8 | 6.9 / 7.4 | 37.4 / 63 |
+| Native, Firefox | 20 / 40 | 30.5 / 44 | 32 / 40 | 9 / 11 | 41 / 49 |
+| Native, Chrome | 16 / 33 | 20 / 33.2 | 19.6 / 32.2 | 7.8 / 8.4 | 27.6 / 39.8 |
+
+**All four medians miss. Wasm Chrome also misses p95.** The paired sessions
+do not establish a consistent latency improvement. These are typing measurements
+only. The [frozen schedule](#frozen-schedule) also covers other actions and fixtures.
+
+All 160 candidate keys have a complete timing partition. Columns below are
+medians in ms. The first includes dispatch, commit and scheduling. Handoff includes
+the queue. The last includes adoption and the wait for the usable caret frame.
+Medians of intervals need not add to the median total.
+
+| Lane | Through scheduling | Layout and capture | Handoff | Transfer | Staging | Install commit | To caret |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wasm, Firefox | 8 | 14.5 | 1 | 6 | 5 | 1 | 2 |
+| Wasm, Chrome | 3.5 | 12.15 | 0.7 | 2.55 | 2.9 | 0.6 | 4.4 |
+| Native, Firefox | 9 | 9 | 0 | 4 | 5 | 1 | 2 |
+| Native, Chrome | 4.4 | 7.8 | 0.4 | 1.5 | 2.8 | 0.6 | 1.7 |
 
 A separate session per lane on `5704d39a2` measured ten Enter edits
 (`numbered-prose-1544`, visual split).
@@ -574,124 +618,66 @@ with `a82bef37f` showed all four native first keys overlapping a render of the p
 revision there. With the destination viewport each key had a single render. All first
 keys count in the table.
 
-With shared page signatures, median layout and capture took
-8.2 ms in native Chrome, 9 ms in native Firefox, 13.6 ms in Wasm Chrome
-and 16 ms in Wasm Firefox.
-Median staging took 2.9 to 5.5 ms.
-All 20 samples in each lane have a complete timing partition.
-The two browsers stage different amounts of the document as background pages become
-exact. The largest represented packet was 54.9 MB in Firefox and 2.9 MB in Chrome,
-counting reused bytes.
-
 A typed command is one exchange carrying its reply, its render and the render's update, streamed as
 each is ready ([EDITOR_APP](EDITOR_APP.md#rendering-ahead)). The rest of the caret is the page's.
 
 ### The worker's part of a keystroke
 
-The [paragraph-local fast path](PUBLISHING.md#proportionate-updates)
-proves a plain one-paragraph edit and takes the other paragraphs' results by it. Through the native
-worker alone at 1,545 paragraphs, typing into the middle paragraph two passes of a sentence,
-deleting thirty characters and pressing Enter, the proof takes 93 of 94 letters (one adds a line),
-24 of 24 spaces (a space beside a space included), 30 of 30 deletions and none of the paragraph
-breaks (each adds the space between paragraphs, moving every later line). Its stage bounds, against the worker's `usage.cpuUs` stages in ms:
+The driver follows [paragraph edits](PUBLISHING.md#the-paragraph-local-edit).
+The following bounds apply to groups of the worker's `usage.cpuUs` stages in ms.
 
-| Worker stage | Fast-path stages | Bound |
-| --- | --- | --- |
-| semantic | authored update, graph, semantics, realization | 0.3 |
-| shape | shaping, line analyses | 0.2 |
-| linebreak, discovery, replay | composition, justification, expansion, tracking, protrusion | 0.4 |
-| geometry | line and glyph geometry, display | 0.6 |
-| capture, inspection | editing capture, inspection, page semantics, visual targets | 1.5 |
-| outlines, serialization | presentation lists, scene, serialization | 1.7 |
+| Worker stage | Work | Bound |
+| --- | --- | ---: |
+| Semantic | Semantic preview | 0.3 |
+| Shape | Shaping, line analyses | 0.2 |
+| Line break, discovery, replay | Composition, justification, expansion, tracking, protrusion | 0.4 |
+| Geometry | Line and glyph geometry | 0.6 |
+| Capture, inspection | Display capture, inspection, page semantics, visual targets | 1.5 |
+| Outlines, serialization | Presentation lists, scene, serialization | 1.7 |
 | Sum | | 4.7 |
 
-**Native Chrome alone met the 4.7 ms bound on the median sum.** The same twenty visual keys per lane
-as in [Typing latency](#typing-latency) on `19d95b314` give these medians in ms. The
-sum column takes the median of the per-key sums. The stage clocks begin after story
-evaluation and exclude the rest of the trip to the visible caret. Native builds use
-thread CPU time here. Wasm uses `clock()`, with coarse readings in Firefox, where a
-zero does not establish that the stage did no work.
+The same 40 candidate keys per lane give these stage medians. Sum is the median
+of per-key sums. The stage clocks start after story evaluation and cover only
+part of the interval to the usable caret. Native uses thread CPU time. The Wasm
+clock has coarse resolution in Firefox. A zero can include work. Serialization
+is included in the preceding column. Do not add it again.
 
-| Lane | Semantic | Shape | Line breaks through replay | Geometry | Capture and inspection | Outlines and serialization | Sum |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Native, Chrome | 0.402 | 0.128 | 1.220 | 0.613 | 1.047 | 1.026 | 4.587 |
-| Native, Firefox | 0.350 | 0.133 | 1.292 | 0.628 | 1.270 | 1.479 | 5.426 |
-| Wasm, Chrome | 0.40 | 0.15 | 1.60 | 0.70 | 1.20 | 1.50 | 5.70 |
-| Wasm, Firefox | 0.00 | 0.00 | 2.00 | 1.00 | 2.00 | 2.00 | 7.50 |
+| Lane | Semantic | Shape | Line break through replay | Geometry | Capture and inspection | Outlines and serialization | Serialization alone | Sum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wasm, Firefox | 0 | 0 | 1 | 1 | 2 | 2 | 2 | 6 |
+| Wasm, Chrome | 0.20 | 0.20 | 0.90 | 0.80 | 1.10 | 1.50 | 1.50 | 4.65 |
+| Native, Firefox | 0.139 | 0.110 | 0.646 | 0.649 | 1.369 | 1.268 | 1.266 | 4.434 |
+| Native, Chrome | 0.154 | 0.107 | 0.664 | 0.702 | 0.994 | 1.060 | 1.058 | 3.747 |
 
-The compile builds one graph a keystroke, at the last counts, for the faces and the composition
-([PUBLISHING](PUBLISHING.md#the-paragraph-local-edit)). Its thread CPU per typed character, from
-`/proc` (the worker's one thread), paired and interleaved with the commit before it, four rounds of
-twenty characters at 1,545 paragraphs (laptop, loaded): renders 34.3 ms [32.5..36.4] before and
-31.8 [30.3..32.9] after, paired difference −1.9 ms [−5.4..−1.4]; `LITRYN_PARAGRAPH_EDITS=full`
-52.0. At 386 paragraphs 12.6 and 12.0 ms. Two rounds of twenty edits of each kind at 1,545
-paragraphs, loaded, took the fast path for every letter, space and deletion (renders 68, 67 and 75
-ms against 144, 140 and 145 under `LITRYN_PARAGRAPH_EDITS=full`) and for no paragraph break (38
-refused as `records`, 2 as `paragraphs`: 124 against 146 ms). From 386 to 1,545 paragraphs a
-keystroke's render grows by the optimizer 2.4 ms, serialization 1.5, scene 1.2, line geometry 0.9,
-glyph geometry 0.7 and shaping 0.6.
-
-What the worker still spends, by share of its samples with the proof (profiled with frame
-pointers, twenty characters at 1,545 paragraphs, laptop): the line optimizer 15 %, the rest of text
-layout 8 %, the presentation capture 8 %, the graph 2.4 % (built once), serialization 5 %, the
-snapshot's HTML 3 %, the face selection's literal walk (the source scan for the release fallback's
-families is 0.03 %), the edit capture, glyph and line geometry, scene and display 4 to
-5 % each, and shaping 4 %. Each of those visits the whole story; the edited paragraph's own work is
-a small part. A typed character's publication directory refers to runs of the host's last units and
-holds thirteen literal units, against 8,142 entries
-([PUBLISHING](PUBLISHING.md#update-transport)). Its literal bytes at 1,545 paragraphs are about
-141 KB: the edited page's paint 107 KB, its packet lines 26 KB, its paragraph's chunk 5 KB and
-the snapshot's frame, one unit of edit targets and two of bindings 2.5 KB. With the snapshot's
-bindings and edit targets written whole (version 4) they were 221 KB, 82 KB of it those lists.
-
-A paragraph split or join is taken as a range of paragraphs replaced when its lines keep their
-places, which needs text with no space between paragraphs: a split adds one line wherever space
-separates them, moving every later line. Counted in instructions retired by the worker alone (load
-independent; two runs each differed by under 0.2 %), sixteen splits each joined again at 386
-plain paragraphs, all taken, cost 174.7 M instructions an edit against 223.7 M before the range was
-taken (−22 %); a letter typed and deleted at the same places 121.1 M against 122.2 M; and with
-6pt after each paragraph, every split refused as `lines`, 774.9 M against 782.2 M, so a refused
-range costs no more than the full build it falls back to. Paired, interleaved thread CPU (four
-pairs, laptop at load 5 to 11) agrees with no change for refused splits (−0.4, −0.1, −1.7 and
-+38.8 ms, the last pair's control run faster in every kind).
+Wasm Firefox exceeded the median sum bound. Every lane exceeded the composition
+bound. Whole publication on the 3,955-paragraph prose fixture takes 85.04 million
+instructions for a letter and 353.36 million for an early split. With notes the
+figures are 173.42 and 532.65 million. Both split ratios exceed the 1.5 goal.
+These worker measurements use the [instruction protocol](ROADMAP.md#one-incremental-design).
+They have different scope from the browser timings.
 
 ### The page's part of a keystroke
 
-From the render's arrival to the caret the page spends 18 to 25 ms natively. The same journey,
-native lanes, commit `c56261d8`, medians in ms:
+Each candidate sample parsed at most one page. In Wasm Firefox the median
+verification inside transfer was 2 ms and installation keys inside staging took
+2 ms. The install commit includes page replacement. The frame endpoint does
+not isolate SVG insertion, browser style, layout or paint. Use a separate browser
+trace to attribute those costs. Keep trace overhead out of acceptance samples.
 
-| Phase | Chrome | Firefox |
-| --- | ---: | ---: |
-| Host: reading the render | 1.7 | 1.7 |
-| Queue | 0.3 | 0.0 |
-| Transfer (of it, until the update arrived) | 6.2 (2.1) | 9.0 (1.0) |
-| Staging | 5.6 | 8.5 |
-| Commit and adoption | 1.5 | 5.0 |
-| Caret placed | 4.3 | 2.0 |
+**Completion state matters.** Two additional Wasm sessions of ten keys per
+browser per state used the same candidate and story. One state held background
+completion after opening. The other waited for every page before typing.
+The pending count stayed fixed through each session. These diagnostic controls
+do not change the normal schedule.
 
-The update's verification walks all 8,042 directory entries and fills a digest map by unit start
-(2.7 ms Chrome, 6 Firefox); staging keys the units that arrived and loads the reader's changed lines
-(5.5 to 8.5 ms); the frame after it waits for the browser's next frame (7 to 13 ms).
+| State | Pending pages | Median units | Median wire bytes | Firefox caret | Chrome caret |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Viewport | 98 | 6,356 | 34,252 | 28 / 42 | 24.6 / 50.1 |
+| Complete | 0 | 17,471 | 76,148 | 37.5 / 49 | 28.1 / 53.4 |
 
-Verification and staging go by the update's runs and copies, as the host reads them
-([PUBLISHING](PUBLISHING.md#update-transport)): a unit the delta copies whole from a unit of the
-base takes the base's digest, key and decoded unit, one copy of digests for each run of such
-units, and only the units that arrived are hashed and decoded; staging keeps a kept page's section
-tag and its last attributes, and the reader finds its base lines in step
-([OUTPUT](OUTPUT.md#changed-page-loads)). The page's verification and decoding of each typed
-character's update on the 1,545-paragraph story, in one process over fourteen keystrokes (process
-CPU, median), fell from 22.5 ms to 13.9 ms, about 10 once warm; of the update's 8,042 units 12
-arrive, and the text decoded falls from 1.1 ms to 0.3 (the transfer's counters `units`,
-`arrivedUnits` and `arrivedBytes`). What remains is the units that arrive: 278 KB a keystroke, the
-snapshot's literal parts (its edit targets and story bindings, resent whole), whose hashing is the
-largest self time left in the installation (1.3 ms in Chrome's profile). A kept page's section, svg
-and overlays stay as they stand ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse));
-the caret is drawn in the task that installs its page; while typing on the page lands, the shell is
-rebuilt once after the frame that paints the caret
-([EDITOR_APP](EDITOR_APP.md#calm-while-typing)). Firefox's dispatch interval, from
-the key to its command's request, varies from 14.5 to 30 ms between runs of the same code, the
-largest noise in its caret. Rendering (style, layout, paint and compositing over the frames from key
-to caret) is about 10 ms in Chrome, with no forced synchronous layout.
+Keep the [update transport](PUBLISHING.md#update-transport) and installation
+proportional to changed ranges in either state. Deferring the background batch
+would leave the cost of typing after completion unchanged.
 
 ### Line-adding edits
 

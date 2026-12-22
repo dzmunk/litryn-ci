@@ -1,6 +1,7 @@
 #include "glyph_geometry.h"
 #include "fragment_measure.h"
 #include "glyph_inputs.h"
+#include "glyph_origins.h"
 #include "turn_map.h"
 #include <stdlib.h>
 #include <string.h>
@@ -405,8 +406,6 @@ static litryn_result topology(builder *b)
                 litryn_line_geometry_read_paragraph(b->geometry_reader, gl->paragraph)
                     .input_paragraph;
             REQUIRE(input_paragraph == litryn_line_compose_line_at(c, gl->input_line).paragraph);
-            REQUIRE(litryn_block_layout_paragraph_at(b->blocks, bl->paragraph).input_paragraph ==
-                    input_paragraph);
             REQUIRE(bl->block_start >= flow && bl->block_end <= p->flow_end &&
                     bl->block_start <= bl->baseline && bl->baseline <= bl->block_end);
             REQUIRE(pl->block_start == bl->block_start - flow &&
@@ -414,6 +413,7 @@ static litryn_result topology(builder *b)
             const litryn_block_layout_paragraph bp_at =
                 litryn_block_layout_paragraph_at(b->blocks, bl->paragraph);
             const litryn_block_layout_paragraph *bp = &bp_at;
+            REQUIRE(bp->input_paragraph == input_paragraph);
             int64_t translated;
             int64_t content;
             TRY(add(stack.start, bp->content_start, &content));
@@ -916,12 +916,10 @@ static litryn_result emit_glyphs(builder *b, size_t ci, size_t output_cluster,
 
 /* Its paragraph's drop cap (LANGUAGE §4) at a line, from its line geometry record: the cap's
  * lines, zero for none; and the line's place in its paragraph. */
-static unsigned line_cap(const builder *b, size_t geometry_line, size_t *ordinal)
+static unsigned line_cap(const builder *b, size_t geometry_line, size_t paragraph, size_t *ordinal)
 {
-    const litryn_line_geometry_line g =
-        litryn_line_geometry_line_at(b->geometry_reader, geometry_line);
     const litryn_line_geometry_paragraph p =
-        litryn_line_geometry_read_paragraph(b->geometry_reader, g.paragraph);
+        litryn_line_geometry_read_paragraph(b->geometry_reader, paragraph);
     *ordinal = geometry_line - p.first_line;
     const size_t pi = p.input_paragraph;
     return pi < b->cap_count && pi < b->shaped.paragraph_count ? record(b, pi)->setup.cap.lines : 0;
@@ -1039,8 +1037,10 @@ static litryn_result place_line(builder *b, size_t page, const litryn_pagination
         .cluster_count = l->visual_cluster_count};
     TRY(line_offset(b, page, ci_line, &input, out.right_to_left, &out.inline_origin));
     TRY(add(out.inline_origin, left, &out.inline_origin));
-    size_t ordinal;
-    const unsigned cap = line_cap(b, geometry_line, &ordinal);
+    size_t ordinal = 0;
+    const unsigned cap = b->cap_count || (b->record_has & LITRYN_PARAGRAPH_HAS_INDENTS)
+                             ? line_cap(b, geometry_line, geometry.paragraph, &ordinal)
+                             : 0;
     if (ordinal && ordinal < cap && !out.right_to_left)
     {
         /* A drop cap's next lines start after it (LANGUAGE §4); a right-to-left paragraph's
@@ -1498,10 +1498,17 @@ static litryn_result empty_turns(builder *b)
 static litryn_result cap_place(builder *b, const litryn_glyph_geometry_line *out, bool *cap,
                                litryn_layout_unit *shift, litryn_layout_unit *drop)
 {
-    size_t ordinal;
-    const unsigned lines = line_cap(b, out->input_line, &ordinal);
-    *cap = lines && !ordinal;
+    *cap = false;
     *shift = *drop = 0;
+    if (!b->cap_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_line_geometry_line g =
+        litryn_line_geometry_line_at(b->geometry_reader, out->input_line);
+    size_t ordinal;
+    const unsigned lines = line_cap(b, out->input_line, g.paragraph, &ordinal);
+    *cap = lines && !ordinal;
     if (!*cap)
     {
         return LITRYN_OK;
@@ -2157,85 +2164,6 @@ static litryn_line_origin line_origin(const builder *b, size_t li)
         .origin;
 }
 
-/* Whether a run of the composition's origins starts at line li and stands whole from it, its
- * lines in order and upright: *count its lines. */
-static bool same_origin(litryn_line_origin x, litryn_line_origin y)
-{
-    return x.making == y.making && x.index == y.index && x.lines == y.lines;
-}
-
-static bool whole_run(const builder *b, size_t li, size_t *count)
-{
-    const litryn_glyph_geometry_view *v = &b->result->view;
-    const litryn_line_origin o = line_origin(b, li);
-    if (!litryn_line_origin_run_id(o) || v->lines[li].turned)
-    {
-        return false;
-    }
-    litryn_u32 first;
-    litryn_u32 end;
-    litryn_line_origin_run(o.lines, o.index, &first, &end);
-    if (o.index != first || (li && same_origin(line_origin(b, li - 1), o)))
-    {
-        return false;
-    }
-    /* Each origin in turn, a line continued past a break keeping its plan line's. */
-    size_t k = 1;
-    for (litryn_u32 index = o.index; li + k < v->line_count; ++k)
-    {
-        const litryn_line_origin x = line_origin(b, li + k);
-        const bool continued = same_origin(
-            x, (litryn_line_origin){.making = o.making, .index = index, .lines = o.lines});
-        if (!continued && (index + 1 == end || x.making != o.making || x.lines != o.lines ||
-                           x.index != index + 1))
-        {
-            break;
-        }
-        if (v->lines[li + k].turned ||
-            v->lines[li + k].composition_line != v->lines[li + k - 1].composition_line + 1)
-        {
-            return false;
-        }
-        index = x.index;
-    }
-    /* Its lines are all the composition's of its origins: none continued apart from it. */
-    const size_t first_line = v->lines[li].composition_line;
-    const size_t last_line = v->lines[li + k - 1].composition_line;
-    const litryn_line_origin tail = line_origin(b, li + k - 1);
-    if (tail.index + 1 != end ||
-        (first_line &&
-         same_origin(litryn_line_compose_line_at(&b->composed, first_line - 1).origin, o)) ||
-        (last_line + 1 < b->composed.line_count &&
-         same_origin(litryn_line_compose_line_at(&b->composed, last_line + 1).origin, tail)))
-    {
-        return false;
-    }
-    *count = k;
-    return true;
-}
-
-/* The chunk of the runs starting at line li: a whole run of the composition's origins (whole_run),
- * known by the run's id; else lines of li's paragraph up to the next line starting one, at most
- * LITRYN_GLYPH_RUN_LINES of them, known by zero. */
-static void chunk_at(const builder *b, size_t li, litryn_u64 *identity, size_t *count)
-{
-    const litryn_glyph_geometry_view *v = &b->result->view;
-    if (whole_run(b, li, count))
-    {
-        *identity = litryn_line_origin_run_id(line_origin(b, li));
-        return;
-    }
-    size_t n = 1;
-    size_t ignored;
-    while (li + n < v->line_count && n < LITRYN_GLYPH_RUN_LINES &&
-           v->lines[li + n].paragraph == v->lines[li].paragraph && !whole_run(b, li + n, &ignored))
-    {
-        ++n;
-    }
-    *identity = 0;
-    *count = n;
-}
-
 /* Room for the records of lines [first, first + count), emitted together and numbered from
  * zero. */
 static litryn_result hold_room(builder *b, size_t first, size_t count)
@@ -2395,16 +2323,9 @@ static litryn_result run_read(void *user, litryn_u64 name, const unsigned char *
         litryn_vector_clear(&b->run_starts);
         for (size_t li = 0; li < v->line_count; ++li)
         {
-            const litryn_line_origin o = line_origin(b, li);
-            litryn_u32 first;
-            litryn_u32 end;
-            if (!litryn_line_origin_run_id(o))
-            {
-                continue;
-            }
-            litryn_line_origin_run(o.lines, o.index, &first, &end);
-            const run_start at = {.identity = litryn_line_origin_run_id(o), .line = li};
-            if (o.index == first && !(li && same_origin(line_origin(b, li - 1), o)))
+            const run_start at = {.identity = litryn_glyph_run_start(&b->composed, v, li),
+                                  .line = li};
+            if (at.identity)
             {
                 TRY(litryn_vector_append(&b->run_starts, &at, 1));
             }
@@ -2421,7 +2342,7 @@ static litryn_result run_read(void *user, litryn_u64 name, const unsigned char *
             ? bsearch(&key, b->run_starts.data, b->run_starts.length, sizeof(run_start), by_start)
             : NULL;
     size_t count;
-    if (!at || !whole_run(b, at->line, &count))
+    if (!at || litryn_glyph_whole_run(&b->composed, v, at->line, &count) != name)
     {
         return LITRYN_OK;
     }
@@ -2544,9 +2465,8 @@ static litryn_result run_make(void *user, litryn_driver_build *build, size_t at,
         {
             return LITRYN_OK; /* The one chunk checked. */
         }
-        litryn_u64 identity;
         size_t count;
-        chunk_at(b, li, &identity, &count);
+        const litryn_u64 identity = litryn_glyph_chunk_at(&b->composed, v, li, &count);
         if (identity && identity == next.identity && !(why & LITRYN_DRIVER_VERIFY))
         {
             return LITRYN_OK;
@@ -2822,16 +2742,21 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
     const litryn_glyph_geometry_view *v = &b->result->view;
     const litryn_u64 zero = 0;
     litryn_driver_reader reader = {0};
-    litryn_vector held;
-    TRY(litryn_vector_init(&held, b->result->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
+    /* Whole runs have unique origins. Follow the previous sequence in order,
+     * marking old positions directly so a move needs no sort of identities. */
+    litryn_driver_cursor cursor = {0};
+    const size_t chunks = litryn_driver_sequence_count(b->last_runs);
+    void *marks = NULL;
+    TRY(allocate(b->result->allocator, chunks, sizeof(bool), _Alignof(bool), &marks));
+    bool *held = marks;
+    size_t previous_index = SIZE_MAX;
     litryn_result s = litryn_vector_append(change, &zero, 1);
     litryn_u64 previous = 0;
     size_t last_named = 0;
     bool any_named = false;
     for (size_t li = 0, count = 0; s == LITRYN_OK && li < v->line_count; li += count)
     {
-        litryn_u64 id;
-        chunk_at(b, li, &id, &count);
+        const litryn_u64 id = litryn_glyph_chunk_at(&b->composed, v, li, &count);
         ++b->work.counted.compared;
         const litryn_u64 before = previous;
         previous = id;
@@ -2841,12 +2766,11 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
              * one opens a gap, start at the old chunk just after the left
              * anchor. It may already be named for removal. At the end,
              * include the anchor itself so there is a chunk to remake. */
-            const size_t left =
-                before ? litryn_driver_sequence_named(b->last_runs, before) : SIZE_MAX;
-            const size_t n = litryn_driver_sequence_count(b->last_runs);
-            if (n && (!li || left != SIZE_MAX))
+            const size_t left = previous_index;
+            previous_index = SIZE_MAX;
+            if (chunks && (!li || left != SIZE_MAX))
             {
-                const size_t at = !li ? 0 : left + 1 < n ? left + 1 : left;
+                const size_t at = !li ? 0 : left + 1 < chunks ? left + 1 : left;
                 litryn_u64 old;
                 s = litryn_driver_identity_at(b->last_runs, &reader, at, &old);
                 if (s == LITRYN_OK && old)
@@ -2856,19 +2780,22 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
             }
             continue;
         }
-        s = litryn_vector_append(&held, &id, 1);
-        const size_t named = litryn_driver_sequence_named(b->last_runs, id);
-        if (s == LITRYN_OK && named != SIZE_MAX && any_named && named <= last_named)
+        litryn_driver_chunk was;
+        const size_t named =
+            chunks && litryn_driver_cursor_read_unique(b->last_runs, &cursor, id, &was) ? was.index
+                                                                                        : SIZE_MAX;
+        previous_index = named;
+        if (named != SIZE_MAX)
+        {
+            held[named] = true;
+        }
+        if (named != SIZE_MAX && any_named && named <= last_named)
         {
             /* Before a run it followed: made again, with the run before it, where it stands. */
             s = litryn_vector_append(change, &id, 1);
             s = s == LITRYN_OK && before ? litryn_vector_append(change, &before, 1) : s;
             continue;
         }
-        litryn_driver_chunk was = {.identity = 0};
-        s = s == LITRYN_OK && named != SIZE_MAX
-                ? litryn_driver_sequence_chunk(b->last_runs, named, &was)
-                : s;
         bool composed = false;
         for (size_t k = li; named != SIZE_MAX && k < li + count && !composed; ++k)
         {
@@ -2895,23 +2822,21 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
         const litryn_u64 from = li ? before : first;
         s = s == LITRYN_OK && from ? litryn_vector_append(change, &from, 1) : s;
     }
-    if (s == LITRYN_OK && held.length)
-    {
-        qsort(held.data, held.length, sizeof(litryn_u64), by_id);
-    }
-    const size_t chunks = litryn_driver_sequence_count(b->last_runs);
     for (size_t k = 0; s == LITRYN_OK && k < chunks; ++k)
     {
+        ++b->work.counted.compared;
+        if (held[k])
+        {
+            continue;
+        }
         litryn_u64 id;
         s = litryn_driver_identity_at(b->last_runs, &reader, k, &id);
-        ++b->work.counted.compared;
-        if (s == LITRYN_OK && id &&
-            !(held.length && bsearch(&id, held.data, held.length, sizeof(litryn_u64), by_id)))
+        if (s == LITRYN_OK && id)
         {
             s = litryn_vector_append(change, &id, 1);
         }
     }
-    litryn_vector_destroy(&held);
+    litryn_deallocate(b->result->allocator, held, chunks * sizeof(bool), _Alignof(bool));
     return s;
 }
 
@@ -2977,12 +2902,8 @@ static litryn_result runs_stand(builder *b, const litryn_driver_sequence *s, boo
              litryn_driver_cursor_next(&c))
         {
             size_t count = 0;
-            const bool whole = whole_run(b, chunk.base[0], &count);
-            *stands = chunk.count[0] &&
-                      (chunk.identity ? whole && count == chunk.count[0] &&
-                                            chunk.identity == litryn_line_origin_run_id(
-                                                                  line_origin(b, chunk.base[0]))
-                                      : !whole);
+            const litryn_u64 id = litryn_glyph_whole_run(&b->composed, v, chunk.base[0], &count);
+            *stands = chunk.count[0] && chunk.identity == id && (!id || count == chunk.count[0]);
         }
     }
     return LITRYN_OK;
@@ -3427,16 +3348,32 @@ static litryn_result thread_topology(builder *b)
         for (size_t i = 0; i < column->line_count; ++i, ++next)
         {
             const litryn_publishing_flow_line *line = &f->lines[next];
-            const litryn_block_layout_line bl_at = litryn_block_layout_line_at(b->blocks, next);
-            const litryn_block_layout_line *bl = &bl_at;
             const litryn_line_geometry_line glv =
                 litryn_line_geometry_line_at(b->geometry_reader, next);
             const litryn_line_geometry_line *gl = &glv;
             const litryn_margin_protrusion_line mv =
                 litryn_margin_protrusion_line_at(&b->protrusion, next);
             const litryn_margin_protrusion_line *m = &mv;
-            const size_t composed_paragraph =
-                litryn_line_compose_line_at(&b->composed, next).paragraph;
+            const litryn_line_compose_line composed =
+                litryn_line_compose_read_line(&b->inputs.composition, next);
+            const size_t composed_paragraph = composed.paragraph;
+            /* Block layout adds spacing to these very lines. Its paragraph and
+             * input indices come directly from this geometry. Verify the projection
+             * separately when checking the placement against the full build. */
+            REQUIRE(gl->input_line == next && gl->paragraph < b->geometry.paragraph_count &&
+                    gl->paragraph < b->blocks->paragraph_count);
+            const litryn_line_geometry_paragraph gp =
+                litryn_line_geometry_read_paragraph(b->geometry_reader, gl->paragraph);
+            REQUIRE(gp.input_paragraph == composed_paragraph && gp.first_line <= next &&
+                    next - gp.first_line < gp.line_count);
+            if (b->verify_take)
+            {
+                const litryn_block_layout_line bl = litryn_block_layout_line_at(b->blocks, next);
+                REQUIRE(bl.input_line == next && bl.paragraph == gl->paragraph &&
+                        litryn_block_layout_paragraph_at(b->blocks, bl.paragraph).input_paragraph ==
+                            gp.input_paragraph);
+            }
+            const size_t ordinal = next - gp.first_line;
             const litryn_paragraph_record *paragraph = record(b, composed_paragraph);
             const bool marker =
                 (b->record_has & LITRYN_PARAGRAPH_HAS_INDENTS) && paragraph->hanging_end;
@@ -3474,9 +3411,7 @@ static litryn_result thread_topology(builder *b)
             if (composed_paragraph < b->cap_count)
             {
                 /* A drop cap narrows its next lines (litryn_paragraph_flow.cap_lines). */
-                size_t ordinal;
-                (void)line_cap(b, next, &ordinal);
-                const litryn_paragraph_flow_cap cap = record(b, composed_paragraph)->setup.cap;
+                const litryn_paragraph_flow_cap cap = paragraph->setup.cap;
                 if (ordinal && ordinal < cap.lines)
                 {
                     TRY(add(indent, cap.width, &indent));
@@ -3485,24 +3420,12 @@ static litryn_result thread_topology(builder *b)
             if ((b->record_has & LITRYN_PARAGRAPH_HAS_LINE_INDENTS) && !marker)
             {
                 /* A first indent narrows its paragraph's first line (LANGUAGE §4). */
-                size_t ordinal;
-                (void)line_cap(b, next, &ordinal);
                 TRY(add(indent, ordinal ? 0 : paragraph->setup.line_indents[0], &indent));
                 REQUIRE(indent >= 0);
             }
             REQUIRE(line->input_line == next && line->column == ci &&
                     line->required_measure == (width > indent ? width - indent : 1) &&
-                    litryn_line_compose_line_at(&b->composed, next).max_inline_advance ==
-                        line->required_measure);
-            REQUIRE(bl->input_line == next && gl->input_line == next &&
-                    bl->paragraph == gl->paragraph && gl->paragraph < b->geometry.paragraph_count &&
-                    bl->paragraph < b->blocks->paragraph_count &&
-                    litryn_line_geometry_read_paragraph(b->geometry_reader, gl->paragraph)
-                            .input_paragraph ==
-                        litryn_line_compose_line_at(&b->composed, next).paragraph &&
-                    litryn_block_layout_paragraph_at(b->blocks, bl->paragraph).input_paragraph ==
-                        litryn_line_geometry_read_paragraph(b->geometry_reader, gl->paragraph)
-                            .input_paragraph);
+                    composed.max_inline_advance == line->required_measure);
             const unsigned char cell = paragraph->setup.cell;
             const unsigned row_span = cell ? paragraph->setup.row_span : 0;
             const bool opens =

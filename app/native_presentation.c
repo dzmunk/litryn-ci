@@ -960,6 +960,8 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     }
     litryn_vector_destroy(&p->context_units);
     litryn_vector_destroy(&p->context_firsts);
+    litryn_vector_destroy(&p->target_runs);
+    litryn_snapshot_written_drop(p->previous_write);
     litryn_snapshot_written_drop(p->written);
     litryn_native_inspection_destroy(p->inspection);
     litryn_forward_targets_destroy(&p->edits);
@@ -1793,12 +1795,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     }
     const litryn_evaluated_run *runs = edit_runs.data;
     const size_t run_count = ranged ? edit_runs.length : 0;
-    litryn_snapshot_chunks snapshot_units = {0};
-    if (s == LITRYN_OK && capture && inherited)
-    {
-        s = litryn_snapshot_chunks_build(a, last_view, semantics.view, &view_kept, runs, run_count,
-                                         policy->verify_pages, &snapshot_units);
-    }
     size_t hold_count = 0;
     if (s == LITRYN_OK && policy->hold_lines)
     {
@@ -2581,8 +2577,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                 litryn_evaluated_get(last_view, &was_view) == LITRYN_OK;
             if (taking)
             {
-                moved = (litryn_visual_local){
-                    .previous = &recent->edits, .view = &was_view, .taken = &view_kept};
+                moved = (litryn_visual_local){.previous = &recent->edits,
+                                              .view = &was_view,
+                                              .taken = &view_kept,
+                                              .runs = recent->written ? &p.target_runs : NULL};
                 /* The edit in the source: the realization's map, when the driver made it from the
                  * last one. */
                 const size_t *made = NULL;
@@ -2928,41 +2926,21 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             s = litryn_vector_init(&p.context_firsts, a, sizeof(size_t), _Alignof(size_t));
         }
     }
-    if (s == LITRYN_OK && capture && recent && recent->frame && recent->chunk_units.length)
+    const bool share = s == LITRYN_OK && capture && recent && policy->records_allocator.allocate &&
+                       p.records.allocate == recent->records.allocate &&
+                       p.records.user == recent->records.user;
+    if (s == LITRYN_OK && capture && inherited &&
+        (policy->verify_pages || (share && recent->chunk_units.length)))
     {
-        if (snapshot_units.count && policy->records_allocator.allocate &&
-            p.records.allocate == recent->records.allocate &&
-            p.records.user == recent->records.user)
-        {
-            const size_t count = snapshot_units.count;
-            const size_t *match = snapshot_units.match;
-            s = litryn_vector_reserve_exact(&p.chunk_units, count);
-            /* An equal chunk's unit is taken by reference, unread. */
-            litryn_section_unit *const *old = recent->chunk_units.data;
-            litryn_section_unit **equal = p.chunk_units.data;
-            for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
-            {
-                litryn_section_unit *u =
-                    match[i] < recent->chunk_units.length ? old[match[i]] : NULL;
-                if (u)
-                {
-                    litryn_section_unit_hold(u);
-                }
-                equal[i] = u;
-            }
-            if (s == LITRYN_OK)
-            {
-                p.chunk_units.length = count;
-            }
-        }
+        s = litryn_snapshot_chunks_take(last_view, litryn_render_frame_semantics(p.frame),
+                                        &view_kept, policy->verify_pages,
+                                        share ? &recent->chunk_units : NULL, &p.chunk_units);
     }
     /* What the last presentation's write left, which the next write compares its units with. */
-    if (s == LITRYN_OK && capture && recent && recent->written &&
-        policy->records_allocator.allocate && p.records.allocate == recent->records.allocate &&
-        p.records.user == recent->records.user)
+    if (s == LITRYN_OK && share && recent->written)
     {
         litryn_snapshot_written_hold(recent->written);
-        p.written = recent->written;
+        p.previous_write = recent->written;
     }
     /* Context units that write what one of the last presentation's did keep its unit. */
     if (s == LITRYN_OK && capture && recent && recent->frame && recent->context_units.length &&
@@ -3152,8 +3130,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_placements);
     litryn_vector_destroy(&edit_runs);
     litryn_vector_destroy(&stood);
-    litryn_deallocate(a, snapshot_units.match, snapshot_units.count * sizeof(size_t),
-                      _Alignof(size_t));
     litryn_evaluated_destroy(semantics.view);
     litryn_text_display_destroy(layout->display);
     if (policy->work)

@@ -239,19 +239,19 @@ function route(event, url, token, route) {
                     );
                 }
             }
-            const channel = new MessageChannel();
             // A page gone before it answers (reloaded or closed) leaves no request open here: an
             // open one would hold this release's worker busy, and a newer release waiting to take
             // over (which Chrome lets in only once this one is idle) would wait with it.
             const abandoned = new AbortController();
-            const response = engineResponse(channel.port1, undefined, abandoned.signal);
-            owner.postMessage(
+            const response = engineResponse(
+                owner,
                 {
                     kind: 'litryn-request',
                     token,
                     request: { route, method: event.request.method, body },
                 },
-                [channel.port2],
+                undefined,
+                abandoned.signal,
             );
             const watch = setInterval(async () => {
                 if (!(await self.clients.get(owner.id))) abandoned.abort(Error('The page is gone'));

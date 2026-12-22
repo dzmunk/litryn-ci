@@ -3,6 +3,11 @@
 #include "content_realize.h"
 #include "litryn/vector.h"
 
+/* Reset an initialized map to the source byte ranges of these ordered
+ * splices. No splices leaves the map empty. Unknown ranges stay unknown. */
+litryn_result litryn_content_source_map(litryn_edit_map *map, const litryn_content_splice *splices,
+                                        size_t count);
+
 /* Where chunk `j` of the last realization starts in each numbering, and with an item of the text
  * first in it, that item's occurrence, place among the text's items and first context: the
  * contexts each item appends follow the ones before it, its own first. Past the last chunk, the

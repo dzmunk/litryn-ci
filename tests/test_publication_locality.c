@@ -1930,7 +1930,11 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
             n += (size_t)snprintf(source + n, CAP - n, "Paragraph %zu has a few words.\n\n", p);
         }
         n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+        litryn_stage_work work = {0};
         t.native = session_native;
+        t.native.work = &work;
+        litryn_serialization_profile profile_data = {0};
+        t.native.serialization = &profile_data;
         t.native.reuse_plans = true;
         t.native.update_sections = true;
         t.native.publication_reuse =
@@ -1942,11 +1946,20 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
                                                       source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
         CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
               t.report.phase == LITRYN_LIVE_READY);
+        /* Most targets stay in intact units after both a letter and an
+         * inserted paragraph. Compare only the boundary target there. */
         const size_t letter = offset_of(t.s, "Paragraph 200 ") + 10;
         CHECK(session_edit(&t, letter, letter, "x"));
+        CHECK(profile_data.source_chunks == 401 && profile_data.encoded_chunks == 1);
         litryn_vector before = {0};
         CHECK(snapshot_units_hold(t.s, &before));
+        work = (litryn_stage_work){0};
         CHECK(session_edit(&t, letter, letter, "y"));
+        /* The first edit took whole segments. Its cuts and units must
+         * survive for the very next edit, including the next revision. */
+        CHECK(profile_data.source_chunks == 401 && profile_data.encoded_chunks == 1);
+        CHECK(work.stage[LITRYN_STAGE_HTML].compared > 0 &&
+              work.stage[LITRYN_STAGE_HTML].compared < 200);
         size_t bindings = 0;
         size_t targets = 0;
         size_t written[2] = {0};
@@ -1957,10 +1970,14 @@ static bool a_letter_writes_its_own_bindings_and_targets(void)
         snapshot_units_drop(&before);
         CHECK(snapshot_units_hold(t.s, &before));
         const size_t at = offset_of(t.s, "Paragraph 300 ");
+        work = (litryn_stage_work){0};
         CHECK(session_edit(&t, at, at, "A paragraph inserted.\n\n"));
+        CHECK(work.stage[LITRYN_STAGE_HTML].compared > 0 &&
+              work.stage[LITRYN_STAGE_HTML].compared < 200);
         CHECK(written_units(t.s, &before, "[[\"", NULL, &bindings, &written[0]));
         CHECK(written_units(t.s, &before, "[[", "-0123456789", &targets, &written[1]));
         CHECK(written[0] <= 3 && written[1] <= 2);
+        CHECK(profile_data.source_chunks == 402 && profile_data.encoded_chunks == 1);
         snapshot_units_drop(&before);
         session_close(&t);
         CHECK(!t.memory.live_count && !t.memory.metadata_error);

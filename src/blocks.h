@@ -92,6 +92,9 @@ litryn_result litryn_blocks_finish(litryn_blocks *blocks);
 litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry);
 litryn_result litryn_blocks_copy(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
                                  size_t count);
+/* Appended and shared counts have the same limits. If any sum would
+ * overflow, sharing returns LITRYN_ERROR_OVERFLOW and leaves both
+ * sequences' logical contents intact. */
 litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
                                   size_t count);
 /* Whether `blocks` may share `old`'s records (litryn_blocks_share): one allocator and one record

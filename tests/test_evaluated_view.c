@@ -136,7 +136,9 @@ static bool projection(unsigned mode)
     realize.assembly = assembly;
     realize.document = &a.document;
     litryn_content_realize_report realized;
-    CHECK(litryn_content_realize(litryn_allocator_system(), &realize, &realized) == LITRYN_OK &&
+    test_allocator_state scratch = {0}, lasting = {0};
+    realize.text.chunks = test_allocator_make(&lasting);
+    CHECK(litryn_content_realize(test_allocator_make(&scratch), &realize, &realized) == LITRYN_OK &&
           realized.outcome == LITRYN_CONTENT_REALIZED);
     CHECK(realization_text(realized.result, "Before Note: A.", "B. after."));
     litryn_evaluated_request request = {.realization = realized.result,
@@ -231,19 +233,23 @@ static bool projection(unsigned mode)
                   (offset == 0 ? LITRYN_EVALUATED_LIMIT : LITRYN_EVALUATED_PROJECTED));
             litryn_evaluated_destroy(trial.view);
         }
-    /* The view holds the typography store and the sealed source index. Read
+    /* The view holds the typography store and the sealed text. Read
      * their records again after the realization and its inputs are gone. */
     litryn_text_itemization_view made;
     CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized.result), &made) ==
           LITRYN_OK);
     CHECK(made.chunk_count && made.supplier_count && v.records.chunks == made.chunks &&
           v.records.suppliers == made.suppliers);
+    CHECK(made.utf8_length && made.paragraph_count && v.text == made.utf8 &&
+          v.paragraphs == made.paragraphs && v.records.boundaries == made.boundaries &&
+          v.records.objects == made.objects && v.records.math_bytes == made.math_bytes);
     const size_t origin = made.suppliers[0].origin_base;
     size_t made_count = 0;
     const litryn_typography_context *made_contexts =
         litryn_typography_store_contexts(litryn_typography_store_of(made.typography), &made_count);
     CHECK(made_count && v.contexts == made_contexts && v.context_count == made_count);
     litryn_content_realization_destroy(realized.result);
+    CHECK(scratch.live_count == 0 && !scratch.metadata_error && lasting.live_count > 0);
     litryn_content_assembly_destroy(assembly);
     for (size_t i = 0; i < count; ++i)
     {
@@ -256,6 +262,8 @@ static bool projection(unsigned mode)
           memcmp(v.text, "Before Note: A.B. after.", v.text_length) == 0);
     CHECK(v.records.chunks == made.chunks && v.records.chunk_count == made.chunk_count &&
           v.records.suppliers == made.suppliers && v.records.supplier_count == made.supplier_count);
+    CHECK(v.records.utf8 == made.utf8 && v.records.paragraphs == made.paragraphs &&
+          v.boundaries == made.boundaries && v.records.typography == NULL && !v.records.has_source);
     CHECK(v.records.chunks[0].chunk && v.records.chunks[0].mapping == 0 &&
           v.records.suppliers[0].origin_base == origin);
     CHECK(v.contexts == made_contexts && v.context_count == made_count);
@@ -270,6 +278,7 @@ static bool projection(unsigned mode)
     printf("preview work mode=%u bytes=%zu records=%zu visits=%zu peak=%zu allocations=%zu\n", mode,
            bytes_used, records, visits, peak, attempts);
     litryn_evaluated_destroy(result.view);
+    CHECK(lasting.live_count == 0 && !lasting.metadata_error);
     CHECK(allocation.live_count == 0 && !allocation.metadata_error);
     return true;
 }
@@ -335,6 +344,7 @@ static bool retained_intervals(void)
     CHECK(!litryn_evaluated_ranges_fit(&taken, 11, 10));
     const size_t prior[] = {0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 2,  SIZE_MAX, 4,       5,
                             9, 10,       SIZE_MAX, 12,       13, 14,       SIZE_MAX};
+    const size_t candidate[] = {0, 1, SIZE_MAX, SIZE_MAX, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 15};
     litryn_evaluated_cursor cursor = {.taken = &taken};
     for (size_t step = 1; step <= 14; step += 13)
     {
@@ -342,6 +352,10 @@ static bool retained_intervals(void)
         {
             const size_t i = k * step % 15;
             CHECK(litryn_evaluated_kept(&cursor, i) == prior[i]);
+            CHECK(cursor.first <= i && i < cursor.end);
+            CHECK(
+                (cursor.was_first == SIZE_MAX ? SIZE_MAX : cursor.was_first + (i - cursor.first)) ==
+                candidate[i]);
             if (prior[i] != SIZE_MAX)
             {
                 const size_t shift = i < 2 ? 0 : i < 8 ? 3 : i < 10 ? SIZE_MAX : 4;

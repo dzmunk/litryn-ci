@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import { engineResponse, forwardEngineRequest } from '../apps/editor/browser/engine_response.mjs';
 import { engineFetch } from '../apps/editor/browser/engine_fetch.mjs';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
 import { sessionPhase } from '../apps/editor/src/core/session_phase.ts';
@@ -71,6 +72,82 @@ const { createTransport } = await import(
     await assert.rejects(pending, refused);
     await assert.rejects(broken(url), refused);
     assert.equal(getEventListeners(second.signal, 'abort').length, 0);
+}
+
+// The page and service worker share the same response reader. Errors before
+// opening reject the request. Later errors break the body, even if the
+// worker never sends the missing end message.
+{
+    const location = new URL('https://example.test/'),
+        token = 'b'.repeat(36),
+        url = '/' + token + '/command';
+    const send = (postMessage, signal) =>
+        engineFetch(
+            assert.fail,
+            location,
+            token,
+            { postMessage },
+            Promise.resolve(),
+        )(url, { signal });
+    const control = new AbortController();
+    const { signal } = control;
+    const clean = () => assert.equal(getEventListeners(signal, 'abort').length, 0);
+    const failed = new Error('worker unavailable');
+    await assert.rejects(
+        send(() => {
+            throw failed;
+        }, signal),
+        (error) => error === failed,
+    );
+    clean();
+    for (const started of [true, false]) {
+        const ready = started ? Promise.resolve() : Promise.reject(failed);
+        const owner = {
+            postMessage(request, [port]) {
+                void forwardEngineRequest(
+                    ready,
+                    {
+                        postMessage() {
+                            throw failed;
+                        },
+                    },
+                    request,
+                    port,
+                );
+            },
+        };
+        const refused = await engineResponse(owner, {}, undefined, signal);
+        assert.equal(refused.status, 503);
+        assert.match(await refused.text(), /worker unavailable/);
+        clean();
+    }
+    const reply = (...messages) =>
+        send((_, [port]) => {
+            for (const message of messages) port.postMessage(message);
+            port.close();
+        }, signal);
+    const opening = () => ({ status: 200, streaming: true, body: Uint8Array.of(7).buffer });
+    await assert.rejects(reply({ ...opening(), status: 999 }), RangeError);
+    clean();
+    await assert.rejects(reply({ chunk: new ArrayBuffer(0) }), /Invalid engine response/);
+    clean();
+    const malformed = await reply(opening(), { chunk: 'bad' });
+    await assert.rejects(malformed.arrayBuffer(), /Invalid engine response/);
+    clean();
+    const broken = await reply(opening(), { failed: 'worker stopped' });
+    await assert.rejects(broken.arrayBuffer(), /worker stopped/);
+    clean();
+    const good = await reply(opening(), { chunk: Uint8Array.of(8).buffer }, { done: true });
+    assert.deepEqual(new Uint8Array(await good.arrayBuffer()), Uint8Array.of(7, 8));
+    clean();
+    const cancelled = await reply(opening());
+    await cancelled.body.cancel();
+    clean();
+    const stalled = await reply(opening());
+    const body = stalled.arrayBuffer();
+    control.abort(new DOMException('deadline', 'TimeoutError'));
+    await assert.rejects(body, (error) => error === signal.reason);
+    clean();
 }
 
 // The editor's lost connection (messages/say.ts), as the composition root gives it.

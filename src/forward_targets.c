@@ -1151,6 +1151,11 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
         return LITRYN_OK;
     }
     const void *domain_of = was_answers ? was_answers->domain : NULL;
+    if (local->runs)
+    {
+        TRY(litryn_vector_init(local->runs, c->a, sizeof(litryn_forward_run),
+                               _Alignof(litryn_forward_run)));
+    }
     const size_t visits = t->visits;
     const size_t kept = t->answers_kept;
     const size_t records = t->planner_records;
@@ -1199,6 +1204,10 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
             total += h.chunk ? h.chunk->target_count : 0;
             moved_targets += h.chunk ? h.chunk->target_count : 0;
             spine->held[i] = held_view(h);
+            if (s == LITRYN_OK && local->runs && k && h.chunk == k && k->target_count)
+            {
+                s = litryn_forward_run_append(local->runs, &spine->held[i], was);
+            }
             ++t->work.copied;
             shared_objects += k && k->objects && h.chunk == k;
             kept_from = j;
@@ -1338,6 +1347,10 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
         return LITRYN_OK;
     }
     litryn_forward_spine_drop(spine);
+    if (local->runs)
+    {
+        local->runs->length = 0;
+    }
     /* Not taken: as it was. */
     t->work = (litryn_stage_count){0};
     t->visits = visits;

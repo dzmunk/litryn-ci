@@ -1,6 +1,7 @@
 #include "content_realize.h"
 #include "content_assembly.h"
 #include "content_range.h"
+#include "content_storage.h"
 #include "text_flow.h"
 #include "typography_build.h"
 #include <stdint.h>
@@ -16,9 +17,7 @@ typedef struct command_copy
 
 struct litryn_content_realization
 {
-    litryn_allocator allocator;
-    size_t live, peak, allocations, cap;
-    bool storage_limit, allocation_failed;
+    litryn_content_storage storage;
     litryn_typography_result *typography;
     litryn_text_itemization *items;
     litryn_vector occurrences;
@@ -157,39 +156,6 @@ static litryn_result root_style(const builder *b, litryn_authored_handle node, b
                                            b->type_request.source, spelled));
     *out = !memcmp(spelled, "style", sizeof(spelled));
     return LITRYN_OK;
-}
-
-static void *allocate(void *user, size_t size, size_t alignment)
-{
-    litryn_content_realization *r = user;
-    if (size > r->cap - r->live)
-    {
-        r->storage_limit = true;
-        return NULL;
-    }
-    void *memory = NULL;
-    if (litryn_allocate(r->allocator, size, alignment, &memory) != LITRYN_OK)
-    {
-        r->allocation_failed = true;
-        return NULL;
-    }
-    ++r->allocations;
-    r->live += size;
-    if (r->live > r->peak)
-    {
-        r->peak = r->live;
-    }
-    return memory;
-}
-
-static void release(void *user, void *memory, size_t size, size_t alignment)
-{
-    litryn_content_realization *r = user;
-    if (memory != NULL)
-    {
-        r->live -= size;
-        litryn_deallocate(r->allocator, memory, size, alignment);
-    }
 }
 
 static litryn_result refuse(builder *b, litryn_content_realize_outcome outcome)
@@ -1031,10 +997,10 @@ static litryn_result enter(builder *b, frame *f)
             {
                 const litryn_result copied = litryn_content_command_copy(
                     b->result->commands.allocator, occurrence.generator.command,
-                    b->result->cap - b->result->live, &copy->value, &copy->bytes);
+                    b->result->storage.cap - b->result->storage.live, &copy->value, &copy->bytes);
                 if (copied == LITRYN_ERROR_LIMIT)
                 {
-                    b->result->storage_limit = true;
+                    b->result->storage.storage_limit = true;
                 }
                 TRY(copied);
             }
@@ -1974,10 +1940,10 @@ static litryn_result build(builder *b, litryn_allocator allocator)
     b->typography.configuration = litryn_authored_handle_null();
     /* Its contexts may be held past this realization (a view): as for chunks below, never the
      * bounded allocator, and charged to it once built. */
-    TRY(litryn_typography_build_init(&b->typography, allocator,
-                                     litryn_allocator_is_valid(b->request->text.chunks)
+    const litryn_allocator lasting = litryn_allocator_is_valid(b->request->text.chunks)
                                          ? b->request->text.chunks
-                                         : b->result->allocator));
+                                         : b->result->storage.allocator;
+    TRY(litryn_typography_build_init(&b->typography, allocator, lasting));
     TRY(litryn_typography_build_baseline(&b->typography));
     size_t initial = 0;
     if (b->request->document != NULL)
@@ -1999,15 +1965,13 @@ static litryn_result build(builder *b, litryn_allocator allocator)
     b->flow.source = b->type_request.source;
     b->flow.budget = &b->report.work.flow;
     b->flow.inline_only = b->request->inline_only;
-    TRY(litryn_text_flow_init(&b->flow, allocator, b->typography.result));
+    litryn_allocator text;
+    TRY(litryn_content_storage_text(&b->result->storage, lasting, &text));
+    TRY(litryn_text_flow_init(&b->flow, text, b->typography.result));
     b->flow.previous = b->request->text.previous;
     b->flow.locate = b->request->text.locate;
     b->flow.locate_user = b->request->text.locate_user;
-    /* Never the bounded allocator, whose state is this realization: a view may hold a chunk
-     * past it. The chunks are charged to it below, as it holds them. */
-    TRY(litryn_text_itemization_lasting(
-        b->flow.result, litryn_allocator_is_valid(b->request->text.chunks) ? b->request->text.chunks
-                                                                           : b->result->allocator));
+    TRY(litryn_text_itemization_lasting(b->flow.result, lasting));
     return b->request->assembly != NULL ? walk_assembly(b, initial) : walk(b, initial);
 }
 
@@ -2288,12 +2252,9 @@ static litryn_result realize(litryn_allocator allocator,
     {
         return status;
     }
-    *result = (litryn_content_realization){.allocator = allocator,
-                                           .live = sizeof(*result),
-                                           .peak = sizeof(*result),
-                                           .allocations = 1,
-                                           .cap = request->limits.storage_bytes};
-    const litryn_allocator bounded = {.user = result, .allocate = allocate, .deallocate = release};
+    *result = (litryn_content_realization){0};
+    const litryn_allocator bounded = litryn_content_storage_init(
+        &result->storage, allocator, sizeof(*result), request->limits.storage_bytes);
     builder b = {
         .request = request,
         .context_only = context_only,
@@ -2357,31 +2318,32 @@ static litryn_result realize(litryn_allocator allocator,
     const size_t chunked =
         (b.flow.result ? litryn_text_itemization_lasting_bytes(b.flow.result) : 0) +
         litryn_typography_store_bytes(litryn_typography_store_of(result->typography));
-    if (chunked > result->cap - result->live)
+    if (chunked > result->storage.cap - result->storage.live)
     {
-        result->storage_limit = true;
+        result->storage.storage_limit = true;
     }
     else
     {
-        result->live += chunked;
-        result->peak = result->live > result->peak ? result->live : result->peak;
+        result->storage.live += chunked;
+        result->storage.peak = result->storage.live > result->storage.peak ? result->storage.live
+                                                                           : result->storage.peak;
     }
     release_building(&b);
-    b.report.work.allocations = result->allocations;
-    b.report.work.peak_bytes = result->peak;
+    b.report.work.allocations = result->storage.allocations;
+    b.report.work.peak_bytes = result->storage.peak;
     b.report.work.source_bytes = b.flow.report.work.source_bytes;
     b.report.work.typography = b.typography.resolution.work;
     b.report.authored_subject = b.typography.resolution.subject;
     b.report.typography_outcome = b.typography.resolution.outcome;
     b.report.quantity_outcome = b.typography.resolution.quantity_outcome;
     b.report.property = b.typography.resolution.property;
-    if (!result->allocation_failed &&
-        (b.report.work.flow.exceeded != LITRYN_FLOW_LIMIT_NONE || result->storage_limit))
+    if (!result->storage.allocation_failed &&
+        (b.report.work.flow.exceeded != LITRYN_FLOW_LIMIT_NONE || result->storage.storage_limit))
     {
         status = LITRYN_OK;
         b.report.outcome = LITRYN_CONTENT_REALIZE_LIMIT;
         b.report.limit =
-            result->storage_limit ? LITRYN_FLOW_LIMIT_STORAGE : b.report.work.flow.exceeded;
+            result->storage.storage_limit ? LITRYN_FLOW_LIMIT_STORAGE : b.report.work.flow.exceeded;
     }
     else if (b.typography.resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
     {
@@ -2402,15 +2364,17 @@ static litryn_result realize(litryn_allocator allocator,
         status = record_chunks(&b, result);
         /* Counted as its storage, as its chunks are. */
         const size_t held = litryn_driver_sequence_bytes(result->chunks);
-        if (held > result->cap - result->live)
+        if (held > result->storage.cap - result->storage.live)
         {
             litryn_driver_sequence_drop(result->chunks);
             result->chunks = NULL;
         }
         else
         {
-            result->live += held;
-            result->peak = result->live > result->peak ? result->live : result->peak;
+            result->storage.live += held;
+            result->storage.peak = result->storage.live > result->storage.peak
+                                       ? result->storage.live
+                                       : result->storage.peak;
         }
     }
     litryn_vector_destroy(&b.identities);
@@ -2444,13 +2408,23 @@ static litryn_result realize(litryn_allocator allocator,
     return status;
 }
 
+litryn_sealed_text *litryn_content_realization_hold_text(const litryn_content_realization *r,
+                                                         size_t *bytes)
+{
+    if (!r || !litryn_text_itemization_source_index(r->items))
+    {
+        return NULL;
+    }
+    return litryn_content_storage_hold(&r->storage, bytes);
+}
+
 void litryn_content_realization_destroy(litryn_content_realization *r)
 {
     if (r == NULL)
     {
         return;
     }
-    litryn_text_itemization_destroy(r->items);
+    litryn_content_storage_finish(&r->storage, r->items);
     litryn_typography_destroy(r->typography);
     const command_copy *copies = r->commands.data;
     for (size_t i = 0; i < r->commands.length; ++i)
@@ -2463,7 +2437,7 @@ void litryn_content_realization_destroy(litryn_content_realization *r)
     litryn_vector_destroy(&r->made);
     litryn_edit_map_destroy(&r->map);
     litryn_driver_sequence_drop(r->chunks);
-    litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_content_realization));
+    litryn_deallocate(r->storage.allocator, r, sizeof(*r), _Alignof(litryn_content_realization));
 }
 
 const litryn_driver_sequence *litryn_content_realization_chunks(const litryn_content_realization *r)
@@ -2705,18 +2679,6 @@ static bool item_made(const drive *d, size_t child)
         }
     }
     return lo && child - now[lo - 1].item < d->splices[lo - 1].made;
-}
-
-/* The edit in the source, a run of the map's for each splice. */
-static litryn_result state_source(const drive *d, litryn_edit_map *map)
-{
-    litryn_edit_map_clear(map);
-    for (size_t k = 0; k < d->splice_count; ++k)
-    {
-        const litryn_content_splice *x = &d->splices[k];
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_SOURCE, x->start, x->end, x->length));
-    }
-    return LITRYN_OK;
 }
 
 /* The ranges a stage states (litryn_driver_stage.changed): NULL when the request states no
@@ -3788,8 +3750,12 @@ static litryn_result start(resumed *rd)
     b->typography.root_content = litryn_authored_handle_null();
     b->flow.source = b->type_request.source;
     b->flow.budget = &b->report.work.flow;
-    DRIVE_TRY(litryn_text_flow_init(&b->flow, bounded, b->typography.result));
+    litryn_allocator retained;
+    DRIVE_TRY(litryn_content_storage_text(&d->result->storage, d->chunk_allocator, &retained));
+    const litryn_result initialized =
+        litryn_text_flow_init(&b->flow, retained, b->typography.result);
     d->result->items = b->flow.result;
+    DRIVE_TRY(initialized);
     b->flow.previous = q->reuse.previous;
     b->flow.locate = q->reuse.locate;
     b->flow.locate_user = q->reuse.locate_user;
@@ -4661,7 +4627,7 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_ITEM);
     }
     d->result = result;
-    DRIVE_TRY(state_source(d, &result->map));
+    DRIVE_TRY(litryn_content_source_map(&result->map, d->splices, d->splice_count));
     d->source_index = litryn_edit_map_index(&result->map, LITRYN_EDIT_SOURCE);
     /* Items made again node for node, one for one, each then remade in place; else walked, as
      * is any edit in a story holding inline objects or maths: a chunk holding one replays no
@@ -4727,16 +4693,19 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
         return status;
     }
     result->chunks = chunks;
+    litryn_allocator retained;
+    DRIVE_TRY(litryn_content_storage_text(&result->storage, d->chunk_allocator, &retained));
     /* The new itemization. */
     litryn_text_itemization *r = NULL;
-    DRIVE_TRY(litryn_allocate(bounded, sizeof(*r), _Alignof(litryn_text_itemization), (void **)&r));
+    DRIVE_TRY(
+        litryn_allocate(retained, sizeof(*r), _Alignof(litryn_text_itemization), (void **)&r));
     *r = (litryn_text_itemization){
-        .allocator = bounded, .typography = t, .chunk_allocator = d->chunk_allocator};
+        .allocator = retained, .typography = t, .chunk_allocator = d->chunk_allocator};
     result->items = r;
     DRIVE_TRY(litryn_typography_source(t, &r->source));
     r->has_source = true;
 #define INIT(name, type) \
-    DRIVE_TRY(litryn_vector_init(&r->name, bounded, sizeof(type), _Alignof(type)))
+    DRIVE_TRY(litryn_vector_init(&r->name, retained, sizeof(type), _Alignof(type)))
     INIT(bytes, unsigned char);
     INIT(paragraphs, litryn_text_paragraph);
     INIT(items, litryn_text_item);
@@ -4862,12 +4831,9 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     {
         return status;
     }
-    *result = (litryn_content_realization){.allocator = allocator,
-                                           .live = sizeof(*result),
-                                           .peak = sizeof(*result),
-                                           .allocations = 1,
-                                           .cap = request->limits.storage_bytes};
-    const litryn_allocator bounded = {.user = result, .allocate = allocate, .deallocate = release};
+    *result = (litryn_content_realization){0};
+    const litryn_allocator bounded = litryn_content_storage_init(
+        &result->storage, allocator, sizeof(*result), request->limits.storage_bytes);
     const litryn_content_realize_limits *l = &request->limits;
     drive d = {.request = request,
                .last = request->last,
@@ -4957,24 +4923,27 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
         litryn_driver_sequence_bytes(result->chunks);
     if (status == LITRYN_OK && d.outcome == LITRYN_CONTENT_DRIVE_TAKEN)
     {
-        if (chunked > result->cap - result->live)
+        if (chunked > result->storage.cap - result->storage.live)
         {
-            result->storage_limit = true;
+            result->storage.storage_limit = true;
         }
         else
         {
-            result->live += chunked;
-            result->peak = result->live > result->peak ? result->live : result->peak;
+            result->storage.live += chunked;
+            result->storage.peak = result->storage.live > result->storage.peak
+                                       ? result->storage.live
+                                       : result->storage.peak;
         }
     }
     if (status == LITRYN_OK && d.outcome == LITRYN_CONTENT_DRIVE_TAKEN && !result->typography)
     {
         status = LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (status != LITRYN_OK || d.outcome != LITRYN_CONTENT_DRIVE_TAKEN || result->storage_limit)
+    if (status != LITRYN_OK || d.outcome != LITRYN_CONTENT_DRIVE_TAKEN ||
+        result->storage.storage_limit)
     {
         /* Not taken, or past its storage, which the full realization then reports: it decides. */
-        const bool limited = result->storage_limit && !result->allocation_failed;
+        const bool limited = result->storage.storage_limit && !result->storage.allocation_failed;
         litryn_content_realization_destroy(result);
         *outcome = d.outcome == LITRYN_CONTENT_DRIVE_TAKEN || d.outcome == LITRYN_CONTENT_DRIVE_NONE
                        ? LITRYN_CONTENT_DRIVE_STORY

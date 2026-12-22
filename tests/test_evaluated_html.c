@@ -2,6 +2,7 @@
 #include "document_preview.h"
 #include "evaluated_html.h"
 #include "snapshot_chunks.h"
+#include "snapshot_source.h"
 #include <stdio.h>
 
 /* The immutable comparison key outlives a release and restore of the
@@ -326,7 +327,103 @@ static bool target_ranges(void)
     return true;
 }
 
+/* Only complete intervals at an old unit boundary are candidates.
+ * A literal gap or a change in displacement splits a retained run. */
+static bool moved_target_units(void)
+{
+    size_t starts[] = {0, 3, 5, 9, 12};
+    litryn_forward_run spans[] = {{.first = 1, .previous = 3, .count = 6},
+                                  {.first = 8, .previous = 9, .count = 2},
+                                  {.first = 10, .previous = 11, .count = 3}};
+    const litryn_vector runs = {.data = spans, .length = 3};
+    const litryn_vector firsts = {.data = starts, .length = 5};
+    litryn_snapshot_target_cursor cursor = {0};
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 0, 1) == SIZE_MAX);
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 1, 3) == 1);
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 3, 7) == 2);
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 7, 8) == SIZE_MAX);
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 8, 11) == SIZE_MAX);
+    CHECK(litryn_snapshot_target_position(&cursor, &runs, &firsts, 11, 13) == 4);
+    return true;
+}
+
+/* Digits identify the old unit held at each cold cut, zero for fresh bytes. */
+static bool source_check(const litryn_document_change *change, litryn_u64 revision, const char *now,
+                         size_t length, const char *expected)
+{
+    test_allocator_state a = {0};
+    const litryn_allocator allocator = test_allocator_make(&a);
+    const unsigned char old[] = "a\n\n\0\xff\n\nb\n\nc";
+    size_t before[] = {0, 3, 7, 10, 11};
+    litryn_section_unit one = {0}, two = {0}, three = {0}, four = {0};
+    litryn_section_unit *units[] = {&one, &two, &three, &four};
+    const litryn_snapshot_source last = {6, before, units, 4};
+    litryn_vector cuts, kept;
+    CHECK(litryn_vector_init(&cuts, allocator, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
+    CHECK(litryn_vector_init(&kept, allocator, sizeof(*units), _Alignof(litryn_section_unit *)) ==
+          LITRYN_OK);
+    const unsigned char *source = (const unsigned char *)now;
+    CHECK(litryn_snapshot_source_cuts(&last, change, revision, source, length, &cuts, &kept) ==
+          LITRYN_OK);
+    CHECK(kept.length == strlen(expected) && cuts.length == kept.length + 1);
+    const size_t *at = cuts.data;
+    litryn_section_unit *const *held = kept.data;
+    CHECK(!at[0] && at[kept.length] == length);
+    for (size_t i = 0; i < kept.length; ++i)
+    {
+        CHECK(at[i + 1] == litryn_source_chunk_end(source, length, at[i]));
+        const size_t k = (size_t)(expected[i] - '0');
+        CHECK(held[i] == (k ? units[k - 1] : NULL));
+        if (k)
+        {
+            CHECK(at[i + 1] - at[i] == before[k] - before[k - 1]);
+            CHECK(!memcmp(source + at[i], old + before[k - 1], at[i + 1] - at[i]));
+        }
+    }
+    litryn_vector_destroy(&kept);
+    litryn_vector_destroy(&cuts);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
+static bool source_cuts(void)
+{
+    const char original[] = "a\n\n\0\xff\n\nb\n\nc";
+    litryn_document_change edit = {.stated = true, .since = 6, .revision = 6};
+    CHECK(source_check(&edit, 6, original, 11, "1234"));
+    CHECK(source_check(NULL, 6, original, 11, "0000"));
+    litryn_content_splice changes[] = {{.start = 0, .end = 0, .length = 3},
+                                       {.start = 7, .end = 10}};
+    edit.splices = changes;
+    edit.splice_count = 2;
+    edit.revision = 8;
+    const char between[] = "x\n\na\n\n\0\xff\n\nc";
+    CHECK(source_check(&edit, 8, between, 11, "0124"));
+    CHECK(source_check(&edit, 9, between, 11, "0000"));
+    edit.since = 5;
+    CHECK(source_check(&edit, 8, between, 11, "0000"));
+    edit.since = 6;
+    edit.splice_count = 1;
+    CHECK(source_check(&edit, 8, between, 11, "0000"));
+    changes[0] = (litryn_content_splice){.start = 3, .end = 4, .length = 1};
+    CHECK(source_check(&edit, 8, "a\n\nX\xff\n\nb\n\nc", 11, "1034"));
+    edit.splice_count = 2;
+    changes[1] = changes[0];
+    CHECK(source_check(&edit, 8, original, 11, "0000"));
+    edit.splice_count = 1;
+    changes[0] = (litryn_content_splice){.start = 11, .end = 11, .length = 1};
+    CHECK(source_check(&edit, 8, "a\n\n\0\xff\n\nb\n\ncd", 12, "1230"));
+    changes[0] = (litryn_content_splice){.start = 2, .end = 3};
+    CHECK(source_check(&edit, 8, "a\n\0\xff\n\nb\n\nc", 10, "034"));
+    changes[0] = (litryn_content_splice){.start = 0, .end = 11};
+    CHECK(source_check(&edit, 8, "", 0, ""));
+    return true;
+}
+
 int main(void)
 {
-    return unit_key() && context_cuts() && target_ranges() && html_publication() ? 0 : 1;
+    return unit_key() && source_cuts() && context_cuts() && target_ranges() &&
+                   moved_target_units() && html_publication()
+               ? 0
+               : 1;
 }

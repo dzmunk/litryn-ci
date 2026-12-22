@@ -1,7 +1,7 @@
 #include "section_units.h"
 #include <string.h>
 
-/* A snapshot's comparison values follow its immutable header. Releasing
+/* A unit's comparison values follow its immutable header. Releasing
  * the wire bytes cannot release those values or expose them as output. */
 static litryn_result create(litryn_allocator a, size_t length, const void *key, size_t size,
                             litryn_section_unit **out)

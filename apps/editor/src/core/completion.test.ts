@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionState } from './session_state';
-import { completePages, pendingInView, pump, QUIET } from './session_queue';
+import { completePages, pendingInView, pump } from './session_queue';
+import { QUIET } from './session_completion';
 import { inSlot } from './session_slot';
 
 // The session's completion of pages left pending (PUBLISHING "Pending pages"), over a page whose
@@ -114,6 +115,87 @@ test('a visible pending page is requested immediately without advancing the back
     } finally {
         s.state.current = null;
     }
+});
+
+for (const loading of ['installation', 'preparedFrame']) {
+    test(`a quiet batch waits once for the ${loading} and reads the pages then shown`, async ({
+        mock,
+    }) => {
+        mock.timers.enable({ apis: ['setTimeout'] });
+        const { s, asked, shown } = setup(15);
+        let release!: () => void;
+        let waits = 0;
+        const loadingFrame = new Promise<void>((resolve) => (release = resolve));
+        Object.assign(s.deps.publication, {
+            [loading]: {},
+            installed: () => {
+                waits++;
+                return loadingFrame;
+            },
+        });
+        shown.upToDate = false;
+        shown.pending = null;
+        await pump(s);
+        mock.timers.tick(QUIET);
+        await pump(s);
+        mock.timers.tick(QUIET);
+        mock.timers.tick(60_000);
+        assert.equal(waits, 1);
+        assert.equal(s.state.completion.timer, 0);
+        assert.deepEqual(asked, []);
+        Object.assign(s.deps.publication, { [loading]: null });
+        shown.upToDate = true;
+        shown.pending = { exact: 4, pages: 15 };
+        release();
+        await Promise.resolve();
+        assert.deepEqual(asked, [8]);
+    });
+}
+
+test('installation ending cannot shorten a newer quiet period', async ({ mock }) => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const { s, asked, shown } = setup(15);
+    let release!: () => void;
+    Object.assign(s.deps.publication, {
+        installation: {},
+        installed: () => new Promise<void>((resolve) => (release = resolve)),
+    });
+    shown.pending = null;
+    shown.upToDate = false;
+    await pump(s);
+    mock.timers.tick(QUIET);
+    await pump(s);
+    Object.assign(s.deps.publication, { installation: null });
+    shown.upToDate = true;
+    shown.pending = { exact: 2, pages: 15 };
+    release();
+    await Promise.resolve();
+    mock.timers.tick(QUIET - 1);
+    assert.deepEqual(asked, []);
+    mock.timers.tick(1);
+    assert.deepEqual(asked, [4]);
+});
+
+test('an installation ending after disconnect releases the waiter without sending', async ({
+    mock,
+}) => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const { s, asked } = setup(15);
+    let release!: () => void;
+    Object.assign(s.deps.publication, {
+        preparedFrame: {},
+        installed: () => new Promise<void>((resolve) => (release = resolve)),
+    });
+    pendingInView(s, true);
+    mock.timers.tick(0);
+    assert.equal(s.state.completion.waiting, true);
+    s.state.disconnected = true;
+    Object.assign(s.deps.publication, { preparedFrame: null });
+    release();
+    await Promise.resolve();
+    assert.equal(s.state.completion.waiting, false);
+    assert.equal(s.state.completion.timer, 0);
+    assert.deepEqual(asked, []);
 });
 
 test('a request in flight, a gesture or completion held asks nothing; a release completes', async () => {

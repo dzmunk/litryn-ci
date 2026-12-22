@@ -46,20 +46,15 @@ chunk_bases litryn_snapshot_bases(const litryn_evaluated_snapshot *v, size_t c, 
                                   size_t item_end, size_t first_mapping, size_t mapping_end,
                                   litryn_i64 shift);
 
-/* For every paragraph and the trailing chunk, the corresponding prior
- * snapshot unit, or SIZE_MAX when it must be written. Empty without a
- * trusted view transition. The caller owns count entries allocated with a. */
-typedef struct litryn_snapshot_chunks
-{
-    size_t *match;
-    size_t count;
-} litryn_snapshot_chunks;
+/* Hold previous units at matching chunks in the initialized empty
+ * vector, leaving NULL where bytes must be written. The caller drops
+ * all appended references even on verification failure. A NULL
+ * previous checks the transition without retaining any units. */
+litryn_result litryn_snapshot_chunks_take(const litryn_evaluated_view *last,
+                                          const litryn_evaluated_view *now,
+                                          const litryn_evaluated_taken *taken, bool verify,
+                                          const litryn_vector *previous, litryn_vector *units);
 
-litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now,
-                                           const litryn_evaluated_taken *taken,
-                                           const litryn_evaluated_run *runs, size_t run_count,
-                                           bool verify, litryn_snapshot_chunks *out);
 /* One outline supplies the bindings, context and target units. Only the
  * first chunk of a unit names the first chunk past it in limit. */
 #define UNIT_PARAGRAPHS 128u
@@ -79,6 +74,18 @@ litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_eval
                                            litryn_i64 shift, outline_chunk **out);
 void litryn_snapshot_outline_free(litryn_allocator a, const litryn_evaluated_snapshot *v,
                                   outline_chunk *o);
+
+/* The unit in the preceding write covering this same retained range,
+ * or SIZE_MAX. Both cursors advance in order, starting at zero. */
+typedef struct litryn_snapshot_target_cursor
+{
+    size_t run, unit;    /* Retained range and matching unit in the preceding write. */
+    size_t hint;         /* Chunk holding the latest target visited. */
+    size_t index, count; /* Unit in this write and total for an end-relative match. */
+} litryn_snapshot_target_cursor;
+
+size_t litryn_snapshot_target_position(litryn_snapshot_target_cursor *, const litryn_vector *runs,
+                                       const litryn_vector *firsts, size_t first, size_t end);
 
 /* With *paragraph initially zero, return consecutive nonempty ranges in
  * target order. first is a target index below litryn_forward_target_count. */

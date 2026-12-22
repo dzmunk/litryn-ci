@@ -1130,7 +1130,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
           unchanged == 123);
     litryn_native_report report = {0};
     const size_t before = memory->attempts;
-    CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, SIZE_MAX,
+    CHECK(litryn_native_publication_serialize(publication, false, NULL, 16000000, &post, SIZE_MAX,
                                               &report, NULL) == LITRYN_OK &&
           report.phase == LITRYN_NATIVE_READY && report.packet_bytes && report.svg_bytes);
     const size_t sites = memory->attempts - before;
@@ -1153,7 +1153,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
     CHECK(scene_occurrences(&copy, relocation) == 1 &&
           scene_occurrences(&copy, "\"version\":6") == 1);
     litryn_native_publication_one_buffer(publication, true);
-    CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, SIZE_MAX,
+    CHECK(litryn_native_publication_serialize(publication, false, NULL, 16000000, &post, SIZE_MAX,
                                               &report, NULL) == LITRYN_OK);
     CHECK(litryn_native_publication_pieces(publication, &pieces, &piece_count, &whole_length) ==
               LITRYN_OK &&
@@ -1161,17 +1161,17 @@ static bool publication_output_checks(litryn_native_publication *publication,
           litryn_native_publication_html(publication, &html, &length) == LITRYN_OK &&
           length == copy.length && !memcmp(html, copy.data, length));
     litryn_native_publication_one_buffer(publication, false);
-    CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, SIZE_MAX,
+    CHECK(litryn_native_publication_serialize(publication, false, NULL, 16000000, &post, SIZE_MAX,
                                               &report, NULL) == LITRYN_OK &&
           litryn_native_publication_html(publication, &html, &length) == LITRYN_OK);
     const size_t live = memory->live_count;
-    CHECK(litryn_native_publication_serialize(publication, false, copy.length - 1, &post, SIZE_MAX,
-                                              &report, NULL) == LITRYN_ERROR_LIMIT);
+    CHECK(litryn_native_publication_serialize(publication, false, NULL, copy.length - 1, &post,
+                                              SIZE_MAX, &report, NULL) == LITRYN_ERROR_LIMIT);
     for (size_t i = 1; i <= sites; ++i)
     {
         memory->fail_on_attempt = memory->attempts + i;
         const litryn_result status = litryn_native_publication_serialize(
-            publication, false, 16000000, &post, SIZE_MAX, &report, NULL);
+            publication, false, NULL, 16000000, &post, SIZE_MAX, &report, NULL);
         CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && memory->live_count == live &&
               !memory->metadata_error);
         const unsigned char *retained;
@@ -1184,7 +1184,7 @@ static bool publication_output_checks(litryn_native_publication *publication,
         litryn_vector_destroy(&kept);
         memory->fail_on_attempt = 0;
     }
-    CHECK(litryn_native_publication_serialize(publication, false, 16000000, &post, SIZE_MAX,
+    CHECK(litryn_native_publication_serialize(publication, false, NULL, 16000000, &post, SIZE_MAX,
                                               &report, NULL) == LITRYN_OK);
     litryn_vector again;
     CHECK(publication_whole(publication, &again));
@@ -1192,8 +1192,8 @@ static bool publication_output_checks(litryn_native_publication *publication,
     litryn_vector_destroy(&again);
     litryn_vector_destroy(&copy);
     ++post.revision;
-    CHECK(litryn_native_publication_serialize(publication, true, 16000000, &post, SIZE_MAX, &report,
-                                              NULL) == LITRYN_OK);
+    CHECK(litryn_native_publication_serialize(publication, true, NULL, 16000000, &post, SIZE_MAX,
+                                              &report, NULL) == LITRYN_OK);
     CHECK(litryn_native_publication_html(publication, &html, &length) != LITRYN_OK);
     litryn_vector sections;
     CHECK(publication_whole(publication, &sections) && sections.length > 48 &&

@@ -280,6 +280,16 @@ void litryn_visual_answers_destroy(litryn_visual_answers *);
 typedef bool (*litryn_visual_locate_fn)(const void *user, litryn_authored_handle text,
                                         const void **domain, litryn_u64 *token);
 
+/* Mapping targets retained together by the evaluated cursor. Each target
+ * has the same length and the same logical displacement as its neighbours
+ * in this range. The authority is single in both captures. A consumer still
+ * checks its kind and any value relative to the preceding range. */
+typedef struct litryn_forward_run
+{
+    size_t first, previous, count;
+    size_t logical, was_logical;
+} litryn_forward_run;
+
 /* The story's previous capture, its evaluated snapshot and the change
  * to this one. Targets follow only chunks retained by the evaluated view.
  * Capture rechecks owners and scope. Verify compares a fresh capture. */
@@ -291,6 +301,9 @@ typedef struct litryn_visual_local
     /* The edit in the source (litryn_edit_map), or NULL: an object's construct origin moves
      * through it. Unknown, a story with objects is captured in full. */
     const litryn_edit_map *map;
+    /* Optional empty output. The caller destroys the vector of litryn_forward_run
+     * even after a failed capture. Applies only to this exact previous capture. */
+    litryn_vector *runs;
 } litryn_visual_local;
 
 typedef struct litryn_visual_admission

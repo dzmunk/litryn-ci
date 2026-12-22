@@ -602,6 +602,7 @@ static void a_retained_occurrence_claims_its_record_first(void)
     litryn_driver_sequence *now = NULL;
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
     CHECK(report.backdated == 1 && !report.gone.count && ids.next == ITEMS + 1);
+    CHECK(report.candidate_visits == 0);
     litryn_u64 id = 0;
     CHECK(record_at(now, 7, &id) != old.record && id == ITEMS + 1);
     CHECK(record_at(now, 8, &id) == old.record && id == old.id);
@@ -614,6 +615,52 @@ static void a_retained_occurrence_claims_its_record_first(void)
           !now);
     litryn_driver_sequence_drop(last);
     CHECK(!state.live_count && !state.metadata_error);
+}
+
+/* A wider invalidation includes unchanged records around a growth or shrink.
+ * The index sees only the inserted or removed node and its two record keys. */
+static void resized_keys(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    for (size_t edge = 0; edge < 3; ++edge)
+    {
+        runs_model m;
+        runs_init(&m, a);
+        litryn_record_ids ids = {0};
+        litryn_driver_sequence *last = NULL;
+        CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+        const litryn_driver_stage stage = runs_stage(&m, &ids, true);
+        const size_t gap = edge * (ITEMS / 2);
+        for (size_t remove = 0; remove < 2; ++remove)
+        {
+            litryn_u64 named[ITEMS + 1];
+            for (size_t i = 0; i < m.count; ++i)
+            {
+                named[i] = m.items[i].identity;
+            }
+            item made[ITEMS + 1];
+            for (size_t i = 0; i < ITEMS; ++i)
+            {
+                made[i + (!remove && i >= gap)] = m.items[i + (remove && i >= gap)];
+            }
+            if (!remove)
+            {
+                made[gap] = (item){.identity = 4000, .content = 7777};
+            }
+            const litryn_driver_change change = {.identities = named, .count = m.count};
+            runs_replace(&m, 0, m.count, made, ITEMS + !remove);
+            litryn_driver_sequence *now = NULL;
+            litryn_driver_report report;
+            CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+            runs_check(&m, now);
+            CHECK(report.index_ops == 3 && !report.index_shared && !report.relabelled);
+            litryn_driver_sequence_drop(last);
+            last = now;
+        }
+        litryn_driver_sequence_drop(last);
+        CHECK(!state.live_count && !state.metadata_error);
+    }
 }
 
 static void changed_record_keys_keep_the_other_indexes(void)
@@ -1446,6 +1493,7 @@ int main(void)
     repeated_records_skip_claimed_candidates();
     a_retained_occurrence_claims_its_record_first();
     a_moved_record_leaves_the_change_once();
+    resized_keys();
     changed_record_keys_keep_the_other_indexes();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();

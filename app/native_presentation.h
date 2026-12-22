@@ -430,10 +430,10 @@ typedef struct litryn_native_presentation
      * whole once a publication has written them; made in `records`. */
     litryn_vector context_firsts;
     litryn_vector context_units;
-    /* What its snapshot's last write left (litryn_native_html_story.written): the last
-     * presentation's at capture, held, and its own once a publication has written it; made in
-     * `records`. NULL: none. */
-    litryn_snapshot_written *written;
+    /* Only a completed write can serve as the next capture's predecessor.
+     * target_runs relates mapping targets to previous_write alone. */
+    litryn_snapshot_written *previous_write, *written;
+    litryn_vector target_runs;
     litryn_vector source, html;
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */

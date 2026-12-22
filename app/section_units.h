@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Bytes of a publication kept for later ones: a page's paint or key, a packet unit, a story's
+/* Bytes of a publication kept for later ones: a page's paint with its key, a packet unit, a story's
  * snapshot chunk. Immutable once made and reference counted. Its allocator outlives every holder
  * (a story store's, or the publication's caller's). A unit whose bytes its publication can make
  * again from records it holds may let them go between uses (litryn_section_unit_release): then

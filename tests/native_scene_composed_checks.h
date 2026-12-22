@@ -1551,6 +1551,74 @@ static litryn_text_svg_page_retained paged_retained(const paged *p, size_t page)
         .key_length = p->key_ends[page] - key_start};
 }
 
+/* Take either page, both or neither. Declined pages keep their bytes in
+ * the two output buffers. Every offset still names the whole output. */
+typedef struct page_offer
+{
+    const paged *whole;
+    unsigned accept, seen;
+} page_offer;
+
+static bool offer_page(void *user, size_t page, const unsigned char *bytes, size_t length,
+                       const unsigned char *key, size_t key_length)
+{
+    page_offer *offer = user;
+    if (page >= 2 || (offer->seen & (1u << page)))
+    {
+        return false;
+    }
+    const litryn_text_svg_page_retained expected = paged_retained(offer->whole, page);
+    if (length != expected.paint_length || key_length != expected.key_length || !key ||
+        memcmp(bytes, expected.paint, length) || memcmp(key, expected.key, key_length))
+    {
+        return false;
+    }
+    offer->seen |= 1u << page;
+    return (offer->accept & (1u << page)) != 0;
+}
+
+static bool paint_offers(const composed *c, const paged *whole)
+{
+    for (unsigned accept = 0; accept < 4; ++accept)
+    {
+        paged made = {0};
+        page_offer offer = {.whole = whole, .accept = accept};
+        CHECK(litryn_vector_init(&made.keys, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+        litryn_text_svg_paging paging = {.spans = made.spans,
+                                         .keys = &made.keys,
+                                         .key_ends = made.key_ends,
+                                         .take = offer_page,
+                                         .take_user = &offer};
+        litryn_text_svg_work work;
+        CHECK(litryn_native_scene_svg_paged(litryn_native_publication_scene(c->publication),
+                                            litryn_allocator_system(), svg_limits(), &made.out,
+                                            &work, &paging) == LITRYN_OK);
+        CHECK(offer.seen == 3 && !memcmp(whole->spans, made.spans, sizeof(made.spans)) &&
+              !memcmp(whole->key_ends, made.key_ends, sizeof(made.key_ends)));
+        size_t taken = 0;
+        size_t kept = 0;
+        for (size_t page = 0; page < 2; ++page)
+        {
+            const litryn_text_svg_page_retained expected = paged_retained(whole, page);
+            if (accept & (1u << page))
+            {
+                taken += expected.paint_length;
+                continue;
+            }
+            CHECK(kept + expected.key_length <= made.keys.length &&
+                  !memcmp((const unsigned char *)made.keys.data + kept, expected.key,
+                          expected.key_length));
+            kept += expected.key_length;
+            CHECK(whole->spans[2 * page + 1] - taken <= made.out.length &&
+                  !memcmp((const unsigned char *)made.out.data + (whole->spans[2 * page] - taken),
+                          expected.paint, expected.paint_length));
+        }
+        CHECK(kept == made.keys.length && made.out.length == whole->out.length - taken);
+        paged_destroy(&made);
+    }
+    return true;
+}
+
 /* A page key is every paint input by value: independent builds agree on it, a change to one
  * page's clip or mask misses that page only, and a retained page next to a repainted one leaves
  * the same bytes a cold paint writes, every per-page ordinal included. */
@@ -1586,6 +1654,7 @@ static bool composed_page_keys(litryn_font_opentype *fonts)
     CHECK(composed_create(&other, changed, fonts, litryn_allocator_system()));
     paged a = {0}, b = {0}, cold = {0}, mixed = {0};
     CHECK(paged_paint(&first, NULL, &a) && !a.reused);
+    CHECK(paint_offers(&again, &a));
     CHECK(paged_paint(&again, NULL, &b));
     CHECK(a.keys.length == b.keys.length && !memcmp(a.keys.data, b.keys.data, a.keys.length));
     CHECK(a.out.length == b.out.length && !memcmp(a.out.data, b.out.data, a.out.length));

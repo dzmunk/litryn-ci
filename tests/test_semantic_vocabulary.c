@@ -710,6 +710,10 @@ static bool empty_body_as_typed(const char *before, const char *after)
 
 static bool notes(void)
 {
+    CHECK(note_labels(IN_STORY("A\\endnote(first, start: 5, numbering: roman){x}"
+                               "\\endnote(second, numbering: roman, start: 9){y}"
+                               "\\endnote{z}\n\n\\endnotes\n"),
+                      "v|ix|10|", 0));
     CHECK(note_labels(IN_STORY("A\\endnote{x} b\\endnote{y}.\n\n\\endnotes\n"), "1|2|", 0));
     CHECK(note_labels("\\style(for: \\endnote, numbering: symbols)\n" IN_STORY(
                           "A\\endnote{a}\\endnote{b}\\endnote{c}\\endnote{d}\\endnote{e}"

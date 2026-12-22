@@ -452,7 +452,20 @@ litryn_result litryn_semantic_figure_plan(const litryn_source *, litryn_source_i
                                           litryn_semantic_figure_field, const char *value,
                                           size_t length, litryn_vector *bytes,
                                           litryn_source_edit *);
-/* The value of a named option; a null handle when absent. */
+
+/* Collect a command's subject and first binding of each requested name in one walk.
+ * Outputs are distinct, and absent arguments leave null handles. */
+typedef struct litryn_semantic_option
+{
+    const char *name;
+    litryn_authored_handle *value;
+} litryn_semantic_option;
+
+litryn_result litryn_semantic_options_read(const litryn_source *, litryn_source_id,
+                                           const litryn_authored_result *, litryn_authored_handle,
+                                           size_t entries, litryn_authored_handle *subject,
+                                           const litryn_semantic_option *, size_t count);
+/* Read one option, including a positional subject; a null handle when absent. */
 litryn_result litryn_semantic_option_value(const litryn_source *, litryn_source_id,
                                            const litryn_authored_result *, litryn_authored_handle,
                                            const char *key, litryn_authored_handle *);

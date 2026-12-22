@@ -144,9 +144,10 @@ typedef struct litryn_native_html_parts
     const size_t *source_cuts;
     litryn_section_unit *const *source_units;
     size_t source_chunk_count;
-    /* Optional out, an initialized vector of size_t: each source chunk's [start, end) in the
-     * output. */
-    litryn_vector *source_ranges;
+    /* Triples of size_t for newly encoded chunks only, in cut order.
+     * Each gives the logical start and the buffer interval [first, end).
+     * Known units may travel together as one segment. */
+    litryn_vector *fresh_source;
     /* Optional, sections: [start, end) within svg of each file's picture definition, after the
      * outline definitions and before the pages (litryn_text_svg_paging.image_units). */
     const size_t *image_spans;
@@ -237,6 +238,8 @@ typedef struct litryn_native_html_story
      * whose values equal those of the unit as many units from the start, or from the end, of that
      * write's is referred to (a piece of kind 3), unread; the others are written. */
     const litryn_snapshot_written *written;
+    /* Borrowed litryn_forward_run ranges from exactly this write's capture. */
+    const litryn_vector *target_runs;
     /* Optional out, sections: what this write leaves, in written_allocator, the units it wrote
      * made of their bytes and listed in `made` (an initialized vector of litryn_snapshot_made, by
      * ascending offset), the units it referred to held. NULL when it could not all be kept, which
