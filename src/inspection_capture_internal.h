@@ -21,6 +21,13 @@ typedef struct passing_hint
     litryn_inspection_segment g;
 } passing_hint;
 
+/* The intersection of one item and its sole mapping in this capture's snapshot. */
+typedef struct contributor_interval
+{
+    size_t start, end, component, target;
+    litryn_inspection_edit_state state;
+} contributor_interval;
+
 typedef struct capture
 {
     litryn_allocator allocator;
@@ -42,6 +49,7 @@ typedef struct capture
     const litryn_native_gap_placements *gaps;
     const litryn_inspection_band *bands; /* In line order; band_next the next to place. */
     size_t band_count, band_next;
+    contributor_interval contributor;
     size_t edit_target;
     size_t near;           /* The chunk of the target read last (litryn_forward_target_at). */
     size_t item;           /* The last cluster's first item: where the next one's search starts. */

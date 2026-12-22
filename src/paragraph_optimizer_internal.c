@@ -1344,8 +1344,8 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
          * search, whose lines are composed at their measure (flow_measure) and never read the
          * index: its paragraph is not indexed. Its candidates are collected only if that search
          * runs, its lines not set without it (litryn_optimizer_reuse_restack). */
-        const bool forced_exact = replayed && b->uniform_flow && b->fast && compose == segment &&
-                                  !b->cap_lines && !b->span_measure && b->first_end == SIZE_MAX;
+        const bool forced_exact = replayed && b->uniform_flow && b->fast && !b->cap_lines &&
+                                  !b->span_measure && b->first_end == SIZE_MAX;
         if (!forced_exact)
         {
             TRY(replayed ? litryn_optimizer_reuse_forced(b, st->pi)
@@ -1420,19 +1420,15 @@ static litryn_result place(builder *b, litryn_optimizer_segment_fn segment, plac
              * index's, and a first line's break is forced: placed by the exact search. A split
              * paragraph's plan found elsewhere (replayed) is its forced path there, at its lanes'
              * measure. */
-            if (replayed && b->split_lanes && b->uniform_flow && b->fast && compose == segment &&
-                !b->cap_lines && !b->span_measure && b->first_end == SIZE_MAX)
+            if (forced_exact)
             {
                 flow_compose = litryn_optimizer_exact_segment;
             }
             else if (b->uniform_flow && b->fast && compose == segment && !b->cap_lines &&
                      !b->span_measure && !b->split_lanes && b->first_end == SIZE_MAX)
             {
-                if (!replayed)
-                {
-                    TRY(group_uniform_breaks(b, st->pi, segment, start, &p, &before, &safe_before,
-                                             &breaks_counted));
-                }
+                TRY(group_uniform_breaks(b, st->pi, segment, start, &p, &before, &safe_before,
+                                         &breaks_counted));
                 if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
                 {
                     return LITRYN_OK;

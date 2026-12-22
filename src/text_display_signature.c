@@ -22,31 +22,13 @@ litryn_result litryn_text_display_uniform_box(const litryn_page_box *prototype,
     return LITRYN_OK;
 }
 
-static bool same_rational(litryn_quantity_rational x, litryn_quantity_rational y)
-{
-    return x.numerator == y.numerator && x.denominator == y.denominator && x.negative == y.negative;
-}
-
-static bool same_length(litryn_quantity_length x, litryn_quantity_length y)
-{
-    return same_rational(x.absolute, y.absolute) && same_rational(x.em, y.em);
-}
-
 litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model, size_t i,
                                             const litryn_glyph_geometry_page *page,
-                                            page_box_cache *cache, litryn_page_box *out)
+                                            litryn_page_box *out)
 {
     REQUIRE(i < model->page_count);
-    const litryn_publishing_page *trim = &model->pages[i];
-    if (!cache->held || !same_length(cache->width, trim->paper->width) ||
-        !same_length(cache->height, trim->paper->height))
-    {
-        TRY(litryn_publishing_page_materialize(trim, &cache->box));
-        cache->held = true;
-        cache->width = trim->paper->width;
-        cache->height = trim->paper->height;
-    }
-    litryn_page_box box = cache->box;
+    litryn_page_box box;
+    TRY(litryn_publishing_page_materialize(model->pages + i, &box));
     box.consumed_flow_extent = box.body_bottom - box.body_top;
     box.blank = page->blank;
     REQUIRE(litryn_page_box_valid(box));
@@ -760,7 +742,7 @@ static litryn_result page_box_of(litryn_text_display_signer *g, size_t page,
     }
     if (g->framed)
     {
-        return litryn_text_display_frame_box(&g->model, page, record, &g->trims, box);
+        return litryn_text_display_frame_box(&g->model, page, record, box);
     }
     return litryn_text_display_uniform_box(g->q->page, g->q->inline_measure, record, box);
 }
@@ -1055,7 +1037,7 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     litryn_page_box box = {0};
     if (g->framed)
     {
-        TRY(litryn_text_display_frame_box(&g->model, page, record, &g->trims, &box));
+        TRY(litryn_text_display_frame_box(&g->model, page, record, &box));
     }
     else
     {

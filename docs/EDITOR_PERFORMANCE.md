@@ -43,7 +43,9 @@ from the previous projection (zero for shared text) and compares in the patch, l
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
 visited for language warnings (walked), line geometry the adjustments checked for
 alignment outside matching plan ranges (walked), the editing targets each made target and each chunk's held targets moved, and the page
-semantics per line (its extent walked, its piece made or copied, its items compared).
+semantics per line (extent walked, items compared and signature made or copied).
+A contiguous slice held from an immutable signature block counts one reference copied,
+as does a page chunk held whole. A line copied across allocators counts individually.
 The separate `shared_object_chunks` count records target chunks with source-relative object
 origins held by reference. In the notes fixture a letter in the second paragraph keeps at
 least one such chunk per note. The display counts a reference per held signature block and individual line signatures copied
@@ -58,10 +60,10 @@ written (made) or supplied to the unit comparison (compared).
 stages. The five fields have different costs. Compare like fields with the same
 instrumentation and use instruction counts and browser time to judge cost.
 
-For a prose letter in the viewport the growing rows total 4,060, 14,443 and
-33,864. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
-totals are 50,810 for a notes letter, 52,314 for a list letter, 73,919 for list
-Backspace and 39,152 for a contents letter.
+For a prose letter in the viewport the growing rows total 3,816, 14,199 and
+33,620. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
+totals are 50,566 for a notes letter, 52,070 for a list letter, 69,605 for list
+Backspace and 38,870 for a contents letter.
 
 The graph counts visits and records across all attempts, including those before
 recovery. For a prose letter the collector visits 290 at each size and makes
@@ -100,7 +102,7 @@ and installation timings at each handoff.
 
 **Instructions outside the record counts**
 
-Steady Callgrind instructions in millions on `032df3e86`, GCC 13.3 Release, near
+Steady Callgrind instructions in millions with body-based sizing, GCC 13.3 Release, near
 the start with every page exact. Subtract the one-edit run from the three-edit run
 and divide by two. Each cell gives the whole profile followed by the part in
 `litryn_vector_append`, including its callees. The sizes use 247, 1,545 and 3,955
@@ -108,15 +110,15 @@ paragraphs. Check every size independently.
 
 | Edit | 17 pages | 103 pages | 264 pages |
 | --- | ---: | ---: | ---: |
-| Prose letter | 18.80 / 1.98 | 39.13 / 4.50 | 76.38 / 8.74 |
-| Notes letter | 24.09 / 2.66 | 72.32 / 8.07 | 162.14 / 18.71 |
-| Prose split | 37.26 / 2.08 | 144.63 / 6.62 | 344.49 / 14.44 |
-| Notes split | 377.59 / 13.88 | 218.41 / 10.98 | 520.30 / 26.12 |
-| Prose join | 36.76 / 2.27 | 60.19 / 4.55 | 102.54 / 7.95 |
-| Notes join | 42.68 / 3.29 | 95.76 / 8.03 | 194.03 / 17.50 |
+| Prose letter | 18.69 / 1.95 | 38.83 / 4.47 | 75.80 / 8.76 |
+| Notes letter | 23.98 / 2.63 | 72.02 / 8.04 | 161.49 / 18.76 |
+| Prose split | 36.89 / 1.99 | 143.01 / 6.22 | 340.56 / 13.46 |
+| Notes split | 63.22 / 4.23 | 218.27 / 10.70 | 520.27 / 25.43 |
+| Prose join | 36.57 / 2.25 | 59.94 / 4.52 | 102.15 / 7.93 |
+| Notes join | 42.50 / 3.27 | 95.59 / 8.00 | 194.36 / 17.48 |
 
 Direct caller edges assign the cost to the code requesting the append. Selected
-edges for a letter at 264 pages follow, in millions. The vector function itself
+edges for a letter at 264 pages on `032df3e86` follow, in millions. The vector function itself
 uses 2.69 and 6.51 million excluding descendants. Count each call once, including
 the ones in shared helpers under the stage requesting them.
 
@@ -136,18 +138,21 @@ the ones in shared helpers under the stage requesting them.
 | 6 | Edit capture | 0.58 | 0.57 |
 | 7 | Snapshot source cuts | 0.44 | 0.44 |
 
-The notes split spends 59.25 million in optimizer replay and 48.62 million
-loading retained states at 17 pages, against 9.89 and 9.13 at 103. These calls
-are inside composition. Trace sizing passes and note positions before attributing
-the difference to moved notes. Verify output independently of instruction cost.
+The column headings give prose pages. With notes the same inputs open at
+19, 119 and 305 pages. Split before the numbers 2, 5 and 8 in turn. On the second
+split the short story places 740 lines, all body text. The 909 selected lines
+include deferred notes. The body rate projects 20 pages and placement must prove
+that count on the next attempt. Both larger stories keep their original count
+on all three edits. Check the stopped attempt separately from the work of
+placing retained lines and compare the resulting pages with cold composition.
 
 **Largest individual costs at 264 pages**
 
 | Workload | Growing rows combined | Dominant records | Next comparison |
 | --- | ---: | --- | --- |
-| Prose Replace All, 200 matches, viewport | 2,127,774 | Projection 1,855,920 | Hold match count fixed and grow the intervening source |
-| Long words, letter, viewport | 920,865 | Composer 908,897 | Compare work per pass and break candidate with unchanged glyph input |
-| Single paragraph, letter, whole | 1,280,547 | Composer 698,083 and inspection 564,335 | Count retained lines and regions across a shifted break |
+| Prose Replace All, 200 matches, viewport | 2,119,681 | Projection 1,855,920 | Hold match count fixed and grow the intervening source |
+| Long words, letter, viewport | 920,841 | Composer 908,897 | Compare work per pass and break candidate with unchanged glyph input |
+| Single paragraph, letter, whole | 1,039,571 | Composer 698,083 and inspection 323,027 | Count retained lines and regions across a shifted break |
 
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
 plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one

@@ -1215,10 +1215,9 @@ static litryn_result rank_exact_lines(litryn_text_display *r)
 static litryn_result frame_paper(litryn_text_display *r, const litryn_publishing_view *model)
 {
     REQUIRE(model->page_count == r->view.page_count);
-    page_box_cache trims = {0};
     for (size_t i = 0; i < model->page_count; ++i)
     {
-        TRY(litryn_text_display_frame_box(model, i, &r->view.page_store[i], &trims,
+        TRY(litryn_text_display_frame_box(model, i, &r->view.page_store[i],
                                           (litryn_page_box *)r->view.page_boxes + i));
     }
     return LITRYN_OK;

@@ -2,38 +2,7 @@
 #include "layout_unit.h"
 #include "litryn/vector.h"
 #include "publishing_internal.h"
-
-static litryn_result column_exact(litryn_quantity left, litryn_quantity right,
-                                  litryn_authored_operator op, litryn_quantity *out)
-{
-    litryn_quantity_outcome outcome;
-    TRY(litryn_quantity_binary(left, right, op, &outcome, out));
-    if (outcome == LITRYN_QUANTITY_OVERFLOW)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    return outcome == LITRYN_QUANTITY_EVALUATED ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-/* An edge in layout units, either sign: a frame may stand off its page's top left. */
-static litryn_result column_coordinate(litryn_quantity q, int64_t *out)
-{
-    if (q.kind != LITRYN_QUANTITY_LENGTH || !litryn_quantity_is_valid(q) ||
-        q.as.length.em.numerator)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (!q.as.length.absolute.numerator)
-    {
-        *out = 0;
-        return LITRYN_OK;
-    }
-    litryn_quantity_length magnitude = q.as.length;
-    magnitude.absolute.negative = false;
-    TRY(litryn_layout_from_length(magnitude, out));
-    *out = q.as.length.absolute.negative ? -*out : *out;
-    return LITRYN_OK;
-}
+#include <string.h>
 
 static litryn_result exact_width(const litryn_quantity *q, unsigned columns, litryn_quantity *out)
 {
@@ -44,14 +13,16 @@ static litryn_result exact_width(const litryn_quantity *q, unsigned columns, lit
     litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {2, 1, false}};
     litryn_quantity used;
     litryn_quantity width;
-    TRY(column_exact(q[LITRYN_PUBLISHING_INSET], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
-    TRY(column_exact(q[LITRYN_PUBLISHING_WIDTH], used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_INSET], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                            &used));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_WIDTH], used, LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                            &width));
     scalar.as.scalar.numerator = columns - 1;
-    TRY(column_exact(q[LITRYN_PUBLISHING_GUTTER], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
-                     &used));
-    TRY(column_exact(width, used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_GUTTER], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                            &used));
+    TRY(litryn_layout_exact(width, used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
     scalar.as.scalar.numerator = columns;
-    TRY(column_exact(width, scalar, LITRYN_AUTHORED_OPERATOR_DIVIDE, out));
+    TRY(litryn_layout_exact(width, scalar, LITRYN_AUTHORED_OPERATOR_DIVIDE, out));
     return LITRYN_OK;
 }
 
@@ -64,8 +35,8 @@ static litryn_result column_compute(const litryn_publishing_frame *f, const litr
     litryn_quantity left;
     litryn_quantity top;
     litryn_quantity bottom;
-    TRY(column_exact(q[LITRYN_PUBLISHING_X], q[LITRYN_PUBLISHING_INSET],
-                     LITRYN_AUTHORED_OPERATOR_ADD, &left));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_X], q[LITRYN_PUBLISHING_INSET],
+                            LITRYN_AUTHORED_OPERATOR_ADD, &left));
     if (column)
     {
         /* Column zero has no offset. An unused gutter must not introduce an
@@ -73,32 +44,33 @@ static litryn_result column_compute(const litryn_publishing_frame *f, const litr
         litryn_quantity step;
         litryn_quantity used;
         litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {column, 1, false}};
-        TRY(column_exact(width, q[LITRYN_PUBLISHING_GUTTER], LITRYN_AUTHORED_OPERATOR_ADD, &step));
-        TRY(column_exact(step, scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
-        TRY(column_exact(left, used, LITRYN_AUTHORED_OPERATOR_ADD, &left));
+        TRY(litryn_layout_exact(width, q[LITRYN_PUBLISHING_GUTTER], LITRYN_AUTHORED_OPERATOR_ADD,
+                                &step));
+        TRY(litryn_layout_exact(step, scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
+        TRY(litryn_layout_exact(left, used, LITRYN_AUTHORED_OPERATOR_ADD, &left));
     }
-    TRY(column_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET],
-                     LITRYN_AUTHORED_OPERATOR_ADD, &top));
-    TRY(column_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT],
-                     LITRYN_AUTHORED_OPERATOR_ADD, &bottom));
-    TRY(column_exact(bottom, q[LITRYN_PUBLISHING_INSET], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
-                     &bottom));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET],
+                            LITRYN_AUTHORED_OPERATOR_ADD, &top));
+    TRY(litryn_layout_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT],
+                            LITRYN_AUTHORED_OPERATOR_ADD, &bottom));
+    TRY(litryn_layout_exact(bottom, q[LITRYN_PUBLISHING_INSET], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                            &bottom));
     litryn_publishing_column_edges box = {0};
-    TRY(column_coordinate(left, &box.left));
+    TRY(litryn_layout_coordinate(left, &box.left));
     {
         /* A frame's columns share one measure, the column width rounded once rather than each
          * edge: balancing moves a line between them unchanged, and a story set in them has one
          * measure, which the paragraph composer's uniform route needs. */
         int64_t measure;
-        TRY(column_coordinate(width, &measure));
+        TRY(litryn_layout_coordinate(width, &measure));
         if (box.left > 0 && measure > INT64_MAX - box.left)
         {
             return LITRYN_ERROR_LIMIT;
         }
         box.right = box.left + measure;
     }
-    TRY(column_coordinate(top, &box.top));
-    TRY(column_coordinate(bottom, &box.bottom));
+    TRY(litryn_layout_coordinate(top, &box.top));
+    TRY(litryn_layout_coordinate(bottom, &box.bottom));
     if (f->shaped)
     {
         /* A shaped frame's box is its outline's bounds where its origin stands (LANGUAGE §5):
@@ -138,6 +110,54 @@ static litryn_result column_compute(const litryn_publishing_frame *f, const litr
     return LITRYN_OK;
 }
 
+/* The text's gradient spans the outer painted box even when the frame
+ * has columns or an inset. Its absence cannot refuse text layout. */
+static void frame_bounds(const litryn_publishing_frame *f, int64_t out[4])
+{
+    int64_t box[4];
+    if (f->shaped)
+    {
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const litryn_quantity start = {.kind = LITRYN_QUANTITY_LENGTH,
+                                           .as.length = f->lengths[i]};
+            int64_t origin;
+            if (litryn_layout_coordinate(start, &origin) != LITRYN_OK)
+            {
+                return;
+            }
+            for (size_t j = i; j < 4; j += 2)
+            {
+                const int64_t edge = f->shape_box[j];
+                if ((edge > 0 && origin > INT64_MAX - edge) ||
+                    (edge < 0 && origin < INT64_MIN - edge))
+                {
+                    return;
+                }
+                box[j] = origin + edge;
+            }
+        }
+    }
+    else if (litryn_layout_endpoints(f->lengths, false, box) != LITRYN_OK || box[0] >= box[2] ||
+             box[1] >= box[3])
+    {
+        return;
+    }
+    memcpy(out, box, sizeof(box));
+}
+
+const int64_t *litryn_publishing_frame_bounds(const litryn_publishing *p, size_t frame)
+{
+    if (!p || frame >= p->frames.length)
+    {
+        return NULL;
+    }
+    const litryn_publishing_frame *frames = p->frames.data;
+    const column_set *sets = p->column_sets.data;
+    const size_t index = frames[frame].column_set;
+    return index < p->column_sets.length ? sets[index].outer : NULL;
+}
+
 litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publishing_frame *f,
                                          size_t *out)
 {
@@ -148,6 +168,7 @@ litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publ
     }
     column_set set = {
         .first = p->column_edges.length, .count = 1, .next = f->generated ? SIZE_MAX : f->next};
+    frame_bounds(f, set.outer);
     set.status = exact_width(q, f->columns, &set.width);
     if (f->columns > SIZE_MAX - set.first)
     {

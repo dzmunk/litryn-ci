@@ -128,6 +128,8 @@ bool litryn_driver_build_displaced(const litryn_driver_build *b, const litryn_dr
 /* Take the unchanged record of a named chunk within this replacement or
  * displaced by an earlier one. Identity, counts and dependencies must stand. That chunk
  * is reserved before matching other records, even when some are equal.
+ * A sequence without automatic ids may retain a named occurrence without
+ * a record or id. The driver still checks every structural field.
  * The stage checks the record against a fresh make under verify. */
 litryn_result litryn_driver_build_retain(litryn_driver_build *b, const litryn_driver_chunk *prior);
 /* The flags of the chunk added last: bits the stage chooses, which a sequence folds by OR, so
@@ -247,6 +249,10 @@ typedef struct litryn_driver_change
 {
     const litryn_u64 *identities;
     size_t count;
+    /* A stage with exact positions in the walked sequence can also state
+     * those occurrences directly, in strictly increasing order. */
+    const size_t *positions;
+    size_t position_count;
 } litryn_driver_change;
 
 /* What a stage declares to the walk. */

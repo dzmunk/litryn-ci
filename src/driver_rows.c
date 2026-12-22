@@ -183,21 +183,27 @@ static bool retained(const litryn_rows *last, size_t i, const litryn_rows *rows,
 }
 
 litryn_result litryn_rows_tighten(const litryn_rows *last, const litryn_rows *rows,
-                                  litryn_edit_range input, litryn_edit_range *remade)
+                                  litryn_edit_range input, size_t first, litryn_edit_range *remade)
 {
-    if (remade->start > input.start || input.start >= input.end || input.end > remade->end ||
-        remade->length < input.length ||
+    if (remade->start > input.start || input.start > input.end || input.end > remade->end ||
+        first < input.start - remade->start || remade->length < input.length ||
         remade->length - input.length != (remade->end - input.end) + (input.start - remade->start))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    while (remade->start < input.start && retained(last, remade->start, rows, remade->start))
+    size_t at = first - (input.start - remade->start);
+    if (remade->length > SIZE_MAX - at)
     {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    while (remade->start < input.start && retained(last, remade->start, rows, at))
+    {
+        ++at;
         ++remade->start;
         --remade->length;
     }
     while (remade->end > input.end &&
-           retained(last, remade->end - 1, rows, remade->start + remade->length - 1))
+           retained(last, remade->end - 1, rows, at + remade->length - 1))
     {
         --remade->end;
         --remade->length;

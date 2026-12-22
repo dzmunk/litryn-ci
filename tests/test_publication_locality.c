@@ -5,6 +5,7 @@
 #include "native_publication.h"
 #include "paint_cuts.h"
 #include "paragraph_optimizer.h"
+#include "publication_compile.h"
 #include "test.h"
 #include "test_live_native.h"
 #include "test_output_whole.h"
@@ -9958,6 +9959,7 @@ int main(int argc, char **argv)
                     repeated_paragraphs_find_their_plan() && repeated_plans_have_bounded_probes() &&
                     plans_found_elsewhere_are_placed_without_their_search(false) &&
                     plans_found_elsewhere_are_placed_without_their_search(true) &&
+                    split_past_last_body_line() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && graph_text_chunks_follow_edits() &&
                     cells_follow_the_exact_lines() && hard_breaks_bound_their_cells() &&

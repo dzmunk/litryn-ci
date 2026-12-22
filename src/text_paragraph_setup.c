@@ -717,17 +717,41 @@ static bool covered(const litryn_edit_range *edits, size_t count,
  * have had to revisit neighbours, for instance to resolve a keep. A row outside the
  * text edit must still be the same in every input the plan reads. The optimizer checks
  * the shaping, candidates, flow and plan generation before taking any plans. */
-litryn_result litryn_frame_plan_change(const frame_composition *f, const paragraph_set *last,
-                                       litryn_u64 plan_was, litryn_edit_range *change,
+litryn_result litryn_frame_plan_change(frame_composition *f, const paragraph_set *last,
+                                       const litryn_typesetting_report *shape, litryn_u64 plan_was,
+                                       litryn_edit_range *change,
                                        litryn_paragraph_reuse_splice *across,
                                        litryn_stage_work *work)
 {
     const litryn_text_layout_request *q = f->request;
-    if (!plan_was || !q->text.from || q->text.count != 1 || !q->text.change)
+    if (!plan_was || !q->text.from || !q->text.count || !q->text.change)
     {
         return LITRYN_OK;
     }
     const litryn_edit_range edit = q->text.change(q->text.ranges, 0);
+    if (q->text.count > 1)
+    {
+        /* A source change can also invalidate a forwarded range whose text
+         * did not change. Only propose the first replacement when every other
+         * range keeps its indices. The patched setup below checks all its rows,
+         * and the optimizer must certify every paragraph outside this edit. */
+        if (!q->frames || !f->patched || !last)
+        {
+            return LITRYN_OK;
+        }
+        for (size_t i = 1; i < q->text.count; ++i)
+        {
+            const litryn_edit_range other = q->text.change(q->text.ranges, i);
+            if (other.start >= other.end || other.end - other.start != other.length)
+            {
+                return LITRYN_OK;
+            }
+        }
+        if (last->inputs == q->text.from && !covered(&edit, 1, shape))
+        {
+            return LITRYN_OK;
+        }
+    }
     if (!q->frames)
     {
         /* No frame inputs to reconcile. The optimizer still checks the
@@ -796,6 +820,30 @@ litryn_result litryn_frame_plan_change(const frame_composition *f, const paragra
             }
         }
     }
+    /* Once the splice is proved, spacing and struts only depend on the
+     * setup rows within it. A sizing pass may have placed the same inputs
+     * already. Omit a range only if all of its rows were retained. */
+    litryn_edit_range *changed = f->changes.data;
+    size_t kept = 0;
+    shift = 0;
+    for (size_t r = 0; r < f->changes.length; ++r)
+    {
+        const litryn_edit_range x = changed[r];
+        if (x.end - x.start == x.length)
+        {
+            litryn_edit_range checked = x;
+            const litryn_edit_range empty = {x.end, x.end, 0};
+            FRAME_TRY(
+                litryn_rows_tighten(&last->rows, &f->set.rows, empty, x.end + shift, &checked));
+            if (!checked.length)
+            {
+                continue;
+            }
+        }
+        changed[kept++] = x;
+        shift += x.length - (x.end - x.start);
+    }
+    f->changes.length = kept;
     const size_t from = litryn_paragraph_reuse_start(
         q->reuse, &f->composed, edit.start,
         (litryn_driver_sequence_flags(f->set.rows.sequence) & SETUP_WITH_NEXT) != 0,

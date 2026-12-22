@@ -9,7 +9,7 @@
  * emitted page descriptors fill that fact from pagination, never from ink. */
 litryn_result litryn_page_materialize(const litryn_page_spec *, litryn_page_box *);
 
-/* Same paper/body materialization for an authored publishing page. Bleed does
+/* Use the graph's resolved trim for a written or generated page. Bleed does
  * not alter text geometry; this is not a proof/export boundary. */
 litryn_result litryn_publishing_page_materialize(const litryn_publishing_page *, litryn_page_box *);
 

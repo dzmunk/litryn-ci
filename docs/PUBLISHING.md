@@ -217,6 +217,13 @@ at most once more than there are written pages, until their sides settle. Each p
 the count of unplaced stories. A refused evaluation stops sizing with the final report. No outcome
 relaxes typography, shrinks text or drops content; source and Save stay available.
 
+Sizing and the single retry at an estimated count use the same placement rate.
+When any body line is overset, pagination defers all footnote lines, including those
+whose marks fit. Their areas already reduce the available space for body text.
+Project only the body lines at the observed body rate in this case. Once the whole
+body fits, both totals include note lines. Counts guide allocation and retries.
+Only the resulting placement proves the count.
+
 **Exact counts first.** With plan reuse, sizing tries the last ready counts; the composition is kept
 only when every line is placed with no spare occurrence. Else the counts it implies are tried once (a
 text that stopped short keeps the occurrences it used, an overset one adds what its unplaced lines would
@@ -1469,13 +1476,15 @@ paragraph takes the paragraph-local edit again.
   the key and placement equal the entry's the plan is restored without hashing. The store's retained
   composition is patched in place when nothing else holds it: front paragraphs stay, back ones move,
   the rest are built and spliced, and a paragraph with the same identity and lines takes its records
-  as a piece of the composition that built them; a mismatch refuses rather than falls back. The
-  composition is asked for runs of taken paragraphs, not a map over every paragraph: after a
-  paragraph-local walk, the paragraphs before the edited range and after those it placed are two
-  runs of the store's composition (whose paragraphs are the plan sequence's), each placed paragraph
-  that kept its plan is compared with the one it stood for, and the plan lines read are those of
-  the placed paragraphs alone, so line composition costs the runs and the placed paragraphs, not
-  the story; a whole build finds each paragraph by its plan's identity.
+  as a piece of the composition that built them; a mismatch refuses rather than falls back.
+  A local walk compares each placed paragraph with its earlier plan. The composer takes
+  adjacent paragraphs in one run wherever both sequences are contiguous, even across a
+  placement boundary. It reads plan lines only for the intersection with the placed range.
+  Verification checks that intersection and compares the entire result with fresh composition.
+  A whole build finds each paragraph by its plan's identity.
+  A source edit can also invalidate a forwarded range. A local splice requires the other
+  ranges to keep their lengths, shaping to cover the same change and all setup records
+  outside the splice to agree. Geometry can skip a setup interval held unchanged by the driver.
   A key holds a generated number in a run of its own by its shaped glyphs and the hang of its edge
   digits, not by its digits ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#generated-numbers)), so a mark
   renumbered to digits of the same glyphs and hangs finds its paragraph's plan; a plan found so with
@@ -1564,6 +1573,11 @@ paragraph takes the paragraph-local edit again.
   also checks the decision against the paragraphs at each column's ends. In page order the text
   and note columns each advance their own line geometry reader. A pending page whose earlier
   records were not kept asks about line reuse when built, as a page left undecided does.
+  When glyph runs change order, the driver handles each union of crossed intervals as
+  one replacement. The glyph walk supplies the previous sequence's known positions
+  directly. The driver merges them with changes named by identity and dependency reads.
+  An unchanged occurrence can retain its record there. A deferred
+  occurrence with no record or id must still match its full structure and be claimed once.
 - **Stamps.** A stage taking from its previous output publishes a session-unique stamp, the stamp it
   took from and each kept region's base differences; a consumer skips a content check for a unit only
   when its own previous output was built from that stamp and the unit lies in one kept region. A
@@ -1601,13 +1615,16 @@ paragraph takes the paragraph-local edit again.
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
-  in segments holding a new cell. The semantic signature's items are signed a piece per line, each
-  piece relative to itself and followed by its origin and first numbers relative to the page's.
-  Each piece holds its line's own item interval relative to the run. The next capture reads that
-  interval from the preceding page signature, checks it by searching the preceding view under
-  verify and compares the items with the new line's as usual. A line the display took from the last display whose piece reads
-  the same items moved (`same_items`) takes that piece's bytes unread, its first numbers moved
-  (`taken_pieces`, `pageReuse`'s seventh count), and under verify every piece is signed and a taken one must be equal.
+  in segments holding a new cell. Each line's item signature is relative to that line.
+  A page stores its newly signed bytes in one immutable block. A moved line can take a
+  slice of the original block with the same long-lived allocator. Adjacent slices in
+  order share one reference. No block retains a capture or another block. Other allocators
+  copy the line bytes. The page records each piece's line, origin and first numbers relative
+  to the page and each line's item interval relative to its run. A move proves only that
+  line's own items. The remaining items must also agree under the same displacements
+  before the signature can be taken (`taken_pieces`, `pageReuse`'s seventh count).
+  Verification finds the intervals independently, signs each piece afresh and compares
+  the bytes and bases. Equality compares the page records and every line signature.
   Each page's signature is a page chunk holding its pieces relative to the page: a page whose items
   are the last page's moved takes that chunk by reference when its paragraph kinds and gaps sign the
   same (with a records allocator; else a copy). Only a gap between line extents needs a lookup of
@@ -2358,9 +2375,16 @@ belong to one graph-owned paper record per used physical side of each flow
 (`src/publishing_paper.c`). The actual page position selects the side across
 insertions and breaks. A written page and a spread blank each have their own
 record. The graph reserves all paper storage before placing the first page.
+Each record holds the exact dimensions and the rounded trim, bleed and media
+edges in layout units. Display and scene assembly read the same trim.
+A failure to represent the trim is reported when materializing the page.
+A failure to represent bleed or slug affects only consumers of the print extent.
 Origins, ids, numbering and layer bindings belong to the individual pages.
 The body frames advance by one page, frame and occurrence at
-a time, repeating their column geometry by side. Numbering and the retained
+a time, repeating their column geometry by side. Each set of columns
+also stores the outer frame bounds for text paint. Exact far edges round
+by the same rule as rectangles. A shaped frame uses the outline at the
+placed origin. Its inset and individual columns do not shrink this span. Numbering and the retained
 story keys consume the same boundaries. The keys record counts and periods
 and compare the exact values of each distinct position in the period
 (`app/native_publication_geometry.c`). A written page or frame stands alone.

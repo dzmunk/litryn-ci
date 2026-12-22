@@ -254,12 +254,16 @@ litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *rec
 
 litryn_result litryn_driver_build_retain(litryn_driver_build *b, const litryn_driver_chunk *prior)
 {
-    if (!prior || !prior->identity || !prior->record || !prior->id || prior->index == SIZE_MAX)
+    if (!b || !b->chunks.length || !prior || !prior->identity || prior->index == SIZE_MAX ||
+        (prior->record && !prior->id) || (!prior->record && (prior->id || b->ids)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(litryn_driver_build_record(b, prior->record));
-    TRY(litryn_driver_build_id(b, prior->id));
+    if (prior->record)
+    {
+        TRY(litryn_driver_build_record(b, prior->record));
+        TRY(litryn_driver_build_id(b, prior->id));
+    }
     pending *p = (pending *)b->chunks.data + b->chunks.length - 1;
     p->retained = prior->index + 1;
     return LITRYN_OK;
@@ -1043,6 +1047,16 @@ static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, l
 {
     const litryn_driver_sequence *last = w->last;
     litryn_key_cursor c;
+    for (size_t k = 0; k < change->position_count; ++k)
+    {
+        const size_t at = change->positions[k];
+        if (at >= last->chunks.count || (k && change->positions[k - 1] >= at))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const dirty d = {.chunk = at, .why = LITRYN_DRIVER_NAMED};
+        TRY(litryn_vector_append(out, &d, 1));
+    }
     for (size_t k = 0; k < change->count; ++k)
     {
         const litryn_u64 id = change->identities[k];
@@ -1095,6 +1109,10 @@ static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, l
             done = name == UINT64_MAX;
             floor = done ? name : name + 1;
         }
+    }
+    if (out->length == change->position_count)
+    {
+        return LITRYN_OK;
     }
     dirty *d = out->data;
     if (out->length > 1)
@@ -1211,9 +1229,9 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
                                  litryn_driver_sequence **out)
 {
     if (!litryn_allocator_is_valid(allocator) || !last || !change ||
-        (change->count && !change->identities) || !stage || !stage->make || !stage->read ||
-        !stage->shape != !stage->equal || (stage->verify && last->records && !stage->equal) ||
-        !report || !out)
+        (change->count && !change->identities) || (change->position_count && !change->positions) ||
+        !stage || !stage->make || !stage->read || !stage->shape != !stage->equal ||
+        (stage->verify && last->records && !stage->equal) || !report || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }

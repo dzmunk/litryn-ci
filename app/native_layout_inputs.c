@@ -1576,14 +1576,27 @@ litryn_result litryn_layout_inputs_collect(const inputs_context *c, const layout
         s = litryn_rows_build(&stage, was ? &was->rows : NULL, windows.data, windows.length, remade,
                               counted, &in->rows);
     }
-    /* Placement of one splice needs to know which neighbours have
-     * independent changes. Keep the entire text interval even when two
-     * paragraphs share identical settings. */
-    if (s == LITRYN_OK && was && remade && remade->length == 1 && run_count == 1)
+    /* Keep a multi-edit window intact. For a single splice or a change
+     * moving later paragraph indices, trim the retained neighbours of
+     * each isolated run. The whole changed text interval stays visible. */
+    size_t r = 0;
+    for (size_t i = 0; s == LITRYN_OK && was && remade && i < remade->length &&
+                       (run_count == 1 || was->count != in->count);
+         ++i)
     {
-        const litryn_edit_range text = {runs->was_first, runs->was_first + runs->was_count,
-                                        runs->count};
-        s = litryn_rows_tighten(&was->rows, &in->rows, text, remade->data);
+        litryn_edit_range *range = (litryn_edit_range *)remade->data + i;
+        const size_t first = r;
+        while (r < run_count && runs[r].was_first < range->end)
+        {
+            ++r;
+        }
+        if (r - first == 1)
+        {
+            const litryn_evaluated_run *run = &runs[first];
+            const litryn_edit_range text = {run->was_first, run->was_first + run->was_count,
+                                            run->count};
+            s = litryn_rows_tighten(&was->rows, &in->rows, text, run->first, range);
+        }
     }
     litryn_vector_destroy(&windows);
     return s;

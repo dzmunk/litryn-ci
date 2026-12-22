@@ -1024,6 +1024,10 @@ typedef struct litryn_publishing_margin_written
 typedef struct litryn_publishing_paper
 {
     litryn_quantity_length width, height;
+    /* Q31.32 inches. A consumer that only needs the trim need not realize the
+     * surrounding media. Each status governs its own rounded values. */
+    litryn_result trim_status, extent_status;
+    int64_t trim_width, trim_height, bleed_units[4], media_units[4];
     /* Beyond its trim, top, right, bottom, left (LANGUAGE §7): its bleed (its own `bleed:`,
      * else its paginate's, else the document's, by edge, inside and outside by its side) and
      * the document's slug, both measured from the trim. */
@@ -3476,6 +3480,11 @@ size_t litryn_publishing_next_column_frame(const litryn_publishing *, size_t fra
  * its columns. Frames whose columns are as wide have equal ones. */
 litryn_result litryn_publishing_column_width(const litryn_publishing *, size_t frame,
                                              litryn_quantity *out);
+
+/* The span of the frame's paint, including the inset. A shaped frame
+ * spans its outline at its placed origin. Four zeroes when collapsed
+ * or unrepresentable. The graph owns the returned left, top, right, bottom. */
+const int64_t *litryn_publishing_frame_bounds(const litryn_publishing *, size_t frame);
 
 /* Column `column` of frame `frame`; INVALID_ARGUMENT past the frames or the frame's columns. */
 litryn_result litryn_publishing_column_edges_at(const litryn_publishing *, size_t frame,

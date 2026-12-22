@@ -343,8 +343,9 @@ litryn_result litryn_paragraph_set_build(frame_composition *f,
                                          litryn_stage_count *work);
 /* The driver's change, in the coordinates of the last display, if the
  * setup and the plan store agree on the inputs outside it. */
-litryn_result litryn_frame_plan_change(const frame_composition *f, const paragraph_set *last,
-                                       litryn_u64 plan_was, litryn_edit_range *change,
+litryn_result litryn_frame_plan_change(frame_composition *f, const paragraph_set *last,
+                                       const litryn_typesetting_report *shape, litryn_u64 plan_was,
+                                       litryn_edit_range *change,
                                        litryn_paragraph_reuse_splice *across,
                                        litryn_stage_work *work);
 const litryn_line_geometry_strut *litryn_frame_strut_at(frame_composition *f, size_t i);

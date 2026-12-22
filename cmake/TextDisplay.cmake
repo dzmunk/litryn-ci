@@ -7,7 +7,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
         message(FATAL_ERROR "TEXT_DISPLAY requires GLYPH_GEOMETRY")
     endif()
     add_library(litryn_text_display STATIC
-        src/font_resources.c src/text_display.c src/text_display_pages.c src/text_display_signature.c src/display_signatures.c src/text_layout.c src/text_layout_diagnostics.c src/text_layout_faces.c src/text_layout_features.c src/text_layout_notes.c src/text_decorations.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/inspection_segments.c src/native_edit_bounds.c src/native_edit_regions.c src/native_edit_capture.c src/native_line_moves.c src/page_semantics.c src/page_semantic_items.c src/page_semantic_runs.c src/native_edit_sources.c src/native_gap.c)
+        src/font_resources.c src/text_display.c src/text_display_pages.c src/text_display_signature.c src/display_signatures.c src/text_layout.c src/text_layout_diagnostics.c src/text_layout_faces.c src/text_layout_features.c src/text_layout_notes.c src/text_decorations.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/inspection_segments.c src/native_edit_bounds.c src/native_edit_regions.c src/native_edit_capture.c src/native_line_moves.c src/page_semantics.c src/page_semantic_storage.c src/page_semantic_items.c src/page_semantic_runs.c src/native_edit_sources.c src/native_gap.c)
     add_library(litryn::text_display ALIAS litryn_text_display)
     target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)
@@ -119,7 +119,8 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_sources(litryn_live_session PRIVATE app/native_publication.c
             app/native_publication_keys.c app/native_publication_geometry.c
-            app/native_publication_flow.c app/native_publication_marks.c
+            app/native_publication_counts.c app/native_publication_flow.c
+            app/native_publication_marks.c
             app/native_publication_output.c app/page_paint.c app/paint_cuts.c app/native_story_store.c app/plan_stores.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)

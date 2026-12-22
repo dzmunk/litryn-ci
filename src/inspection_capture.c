@@ -111,6 +111,16 @@ static litryn_result contributors(capture *b, const litryn_evaluated_snapshot *s
         *ordinary = true;
         return LITRYN_OK;
     }
+    /* Consecutive clusters often lie wholly in the same source mapping. Its
+     * contributors and edit evidence are fixed within this snapshot. */
+    const contributor_interval *cached = &b->contributor;
+    if (start >= cached->start && start < cached->end && length <= cached->end - start)
+    {
+        b->edit_state = cached->state;
+        b->edit_target = cached->target;
+        *ordinary = cached->component == SIZE_MAX;
+        return *ordinary ? LITRYN_OK : litryn_capture_append(b, &b->scratch, &cached->component, 1);
+    }
     /* Item logical intervals are ordered and nonoverlapping. Binary search
      * bypasses unrelated paragraphs; only intersecting items/maps are visited. */
     size_t end = start + length;
@@ -161,6 +171,18 @@ static litryn_result contributors(capture *b, const litryn_evaluated_snapshot *s
             {
                 edit = LITRYN_INSPECTION_EDIT_TARGET;
                 target = held;
+            }
+            if (t->mapping_count == 1)
+            {
+                const size_t first_byte = m->source.logical_start;
+                const size_t last_byte = first_byte + m->source.logical_length;
+                const size_t item_end = t->logical_start + t->logical_length;
+                b->contributor = (contributor_interval){
+                    .start = first_byte > t->logical_start ? first_byte : t->logical_start,
+                    .end = last_byte < item_end ? last_byte : item_end,
+                    .component = m->component,
+                    .target = target,
+                    .state = edit};
             }
             if (first)
             {

@@ -44,40 +44,6 @@ static void release(void *user, void *memory, size_t size, size_t alignment)
     }
 }
 
-/* The box a gradient colour of a frame's text spans (LANGUAGE §12 "a gradient spans its object's
- * bounding box"; the text's object is the frame it stands in, as InDesign spans a text frame):
- * the frame's box materialized as its own paint's rectangle is, or a shaped frame's outline
- * bounds where they stand, so the frame's gradient fill and its text's share one span. */
-static litryn_result frame_gradient_box(const litryn_publishing_frame *f, litryn_layout_unit out[4])
-{
-    litryn_publishing_graphic g = {
-        .id = "", .page_id = "", .kind = LITRYN_PUBLISHING_RECTANGLE, .shape = SIZE_MAX};
-    memcpy(g.lengths, f->lengths, 4 * sizeof(*g.lengths));
-    if (f->shaped)
-    {
-        const litryn_quantity_length one = {.absolute = {1, 1, false}, .em = {0, 1, false}};
-        g.lengths[LITRYN_PUBLISHING_WIDTH] = g.lengths[LITRYN_PUBLISHING_HEIGHT] = one;
-    }
-    const litryn_publishing_corner square = {0};
-    litryn_publishing_graphic_box box;
-    if (litryn_publishing_graphic_materialize(&g, &square, &box) != LITRYN_OK)
-    {
-        /* No box of its own (none collapses for a frame that sets text): no span. */
-        memset(out, 0, 4 * sizeof(*out));
-        return LITRYN_OK;
-    }
-    out[0] = box.left;
-    out[1] = box.top;
-    out[2] = f->shaped ? box.left + f->shape_box[2] : box.right;
-    out[3] = f->shaped ? box.top + f->shape_box[3] : box.bottom;
-    if (f->shaped)
-    {
-        out[0] += f->shape_box[0];
-        out[1] += f->shape_box[1];
-    }
-    return LITRYN_OK;
-}
-
 static bool line_less(const litryn_native_scene_line *a, const litryn_native_scene_line *b)
 {
     if (a->page != b->page)
@@ -806,19 +772,18 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         litryn_page_box box;
         TRY(litryn_publishing_page_materialize(&model.pages[p], &box));
         litryn_text_svg_page_extent units = {{0}, {0}};
-        for (size_t k = 0; k < 4 && s->bleed_status == LITRYN_OK; ++k)
+        const litryn_publishing_paper *paper = model.pages[p].paper;
+        if (s->bleed_status == LITRYN_OK)
         {
-            litryn_layout_unit slug = 0;
-            if (model.pages[p].paper->bleed[k].absolute.numerator)
+            s->bleed_status = paper->extent_status;
+        }
+        if (s->bleed_status == LITRYN_OK)
+        {
+            for (size_t k = 0; k < 4; ++k)
             {
-                s->bleed_status =
-                    litryn_layout_from_length(model.pages[p].paper->bleed[k], &units.bleed[k]);
+                units.bleed[k] = paper->bleed_units[k];
+                units.media[k] = paper->media_units[k];
             }
-            if (model.pages[p].paper->slug[k].absolute.numerator && s->bleed_status == LITRYN_OK)
-            {
-                s->bleed_status = litryn_layout_from_length(model.pages[p].paper->slug[k], &slug);
-            }
-            units.media[k] = slug > units.bleed[k] ? slug : units.bleed[k];
         }
         ((litryn_text_svg_page_extent *)s->bleed.data)[s->bleed.length++] = units;
         if (model.pages[p].in_spread)
@@ -859,8 +824,6 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
             entry.end += c->components;
             ((litryn_inspection_component *)components->data)[components->length++] = entry;
         }
-        size_t boxed = SIZE_MAX;
-        litryn_layout_unit box[4] = {0};
         litryn_text_display_reader lines_read = litryn_text_display_read(&c->display);
         /* The story's indexes hold the display's page box chunks: its boxes are read once. */
         for (size_t k = 0; k < c->display.line_count; ++k)
@@ -870,16 +833,13 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
             const size_t frame = line_box.frame;
             REQUIRE(frame < model.frame_count && model.frames[frame].story == i &&
                     model.frames[frame].page == line_box.page);
-            if (frame != boxed)
-            {
-                TRY(frame_gradient_box(&model.frames[frame], box));
-                boxed = frame;
-            }
+            const int64_t *box = litryn_publishing_frame_bounds(publishing, frame);
+            REQUIRE(box);
             litryn_native_scene_line entry = {.owner = {i, k},
                                               .page = model.frames[frame].page,
                                               .paint = model.frames[frame].paint,
                                               .non_printing = model.frames[frame].non_printing};
-            memcpy(entry.box, box, sizeof(box));
+            memcpy(entry.box, box, sizeof(entry.box));
             ((litryn_native_scene_line *)s->lines.data)[s->lines.length++] = entry;
         }
     }

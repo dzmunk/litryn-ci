@@ -29,14 +29,6 @@ litryn_result litryn_text_display_exact_pages(const litryn_text_display_request 
                                               size_t *exact_pages, size_t *sources_exact,
                                               bool *pending);
 
-/* The last page box materialized and the trim it was of: a page of the same trim has its box. */
-typedef struct page_box_cache
-{
-    bool held;
-    litryn_quantity_length width, height;
-    litryn_page_box box;
-} page_box_cache;
-
 /* `count` items of `width` bytes at `src` copied into new memory (NULL with none); src NULL:
  * zeroed. */
 litryn_result litryn_text_display_copy(litryn_allocator a, const void *src, size_t count,
@@ -46,10 +38,10 @@ litryn_result litryn_text_display_uniform_box(const litryn_page_box *prototype,
                                               litryn_layout_unit measure,
                                               const litryn_glyph_geometry_page *page,
                                               litryn_page_box *out);
-/* Page i's box from its trim in the document model; cache keeps the last trim's. */
+/* Page i's box from the rounded trim in the document model. */
 litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model, size_t i,
                                             const litryn_glyph_geometry_page *page,
-                                            page_box_cache *cache, litryn_page_box *out);
+                                            litryn_page_box *out);
 litryn_result litryn_text_display_frame_line_box(const litryn_publishing_flow_view *flow,
                                                  const litryn_glyph_geometry_line *line,
                                                  litryn_line_box *out, litryn_line_box *column_out);
@@ -113,7 +105,6 @@ struct litryn_text_display_signer
      * request's `local` holds for it, and a page or line is compared with the one at its index
      * alone, no table made. */
     bool comparable, indexed;
-    page_box_cache trims;
     litryn_stage_count counted; /* Signatures made and taken (view.counted). */
 };
 

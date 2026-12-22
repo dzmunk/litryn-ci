@@ -483,6 +483,8 @@ reader still scans an unaffected range.
   logical positions. Expanded column tests cover a side change and equal suffix.
 - Done. Within the graph a flow shares paper geometry by physical side,
   including when an insertion changes the side of every later occurrence.
+  Scene and display take the rounded trim from the same paper. The scene
+  uses the outer bounds kept with the frame's column geometry.
 - Open first. Keep page, frame and layer geometry by range across graph updates.
   Bound explicit spanning continuations and queries for present wraps.
   Carry changes from page order to numbering without reading every range.
@@ -512,10 +514,11 @@ reader still scans an unaffected range.
   at a keep boundary. Failure restores the plan generation with its story.
 - Open. Carry multiple ranges through placement, keep each sizing pass's inputs with its
   plans and reject mixed generations. Retain note measurements across region changes.
-- Open. Trace the near-start split with notes at 17, 103 and 264 pages. For each
-  sizing pass compare note placement and the first equal cursor, optimizer replay,
-  loading retained states, placing retained lines and newly composed lines. Check final output against cold
-  composition and identify why the smallest fixture takes more work than the middle one.
+- Done. Sizing and the estimated retry use body progress while notes are deferred.
+  A split carrying the body to another page checks the estimate against cold composition.
+- Open. Count work through the first equal cursor for the same splits at all three
+  sizes. Bound optimizer replay, loading retained states and placing retained lines,
+  including the first attempt when the previous page count proves too small.
 - Open. Bound note, area, origin and piece scans. Reuse tails and failed passes up to
   hyphenation breaks. Check against [cost to go](PARAGRAPH_OPTIMIZATION.md#cost-to-go).
 

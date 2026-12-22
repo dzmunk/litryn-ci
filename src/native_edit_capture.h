@@ -165,8 +165,9 @@ typedef struct litryn_page_semantics
     size_t shared; /* Of them, pages whose whole chunk was the last capture's, by reference. */
     /* Line pieces taken from the last capture's (under verify, those that would be). */
     size_t taken_pieces;
-    /* Per line: its extent read (walked); its piece signed (made) or copied from the last
-     * capture's; its items compared with the last capture's line. */
+    /* Per line: extent read (walked), piece signed (made) or copied across
+     * allocators, and items compared. Each shared page or contiguous slice
+     * of an immutable block counts one reference copied. */
     litryn_stage_count work;
 } litryn_page_semantics;
 

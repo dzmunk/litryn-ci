@@ -2578,7 +2578,8 @@ shaping:
         }
         RUN(litryn_frame_records(&frames));
     }
-    RUN(litryn_frame_plan_change(&frames, prior_setup, plan_was, &change, &across, &r.work));
+    RUN(litryn_frame_plan_change(&frames, prior_setup, &shape, plan_was, &change, &across,
+                                 &r.work));
 #endif
     /* A footnote is set at the foot of a column of a story's frames: text set in no thread of
      * frames, a frame's own or a page's repeated text, has no column for it (LANGUAGE §8). */
@@ -3256,6 +3257,7 @@ shaping:
             }
         }
         r.overset = view.overset;
+        r.body_lines = frames.note_mark_lines ? frames.note_starts[0] : view.line_count;
         r.placed_lines = view.placed_lines;
         r.grown = view.grown;
         if (view.overset)
@@ -3289,7 +3291,7 @@ shaping:
                 const size_t frame = view.columns[view.lines[i - 1].column].box.frame;
                 r.last_frame =
                     r.last_frame == SIZE_MAX || frame > r.last_frame ? frame : r.last_frame;
-                if (!frames.note_mark_lines || i - 1 < frames.note_starts[0])
+                if (i <= r.body_lines)
                 {
                     break;
                 }
@@ -3298,13 +3300,8 @@ shaping:
         if (view.overset)
         {
             /* The text's lines come first, each column's in order. */
-            size_t text = view.line_count;
-            if (frames.note_mark_lines && frames.note_starts[0] < text)
-            {
-                text = frames.note_starts[0];
-            }
             size_t last = SIZE_MAX;
-            for (size_t i = text; i > 0; --i)
+            for (size_t i = r.body_lines; i > 0; --i)
             {
                 const size_t column = view.lines[i - 1].column;
                 if (column == SIZE_MAX)
@@ -3344,6 +3341,7 @@ shaping:
         }
         RUN(litryn_pagination_build(a, &(litryn_pagination_request){blocks.result, q->page_extent},
                                     &pages));
+        r.body_lines = block_view.line_count;
         r.placed_lines = block_view.line_count;
     }
     /* Where each paragraph's unjustified lines sit: a placement is its own, never inherited. A

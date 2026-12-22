@@ -80,8 +80,9 @@ typedef struct page_boundary
 typedef struct column_set
 {
     size_t first;
-    size_t count; /* Frames sharing this geometry in the thread. */
-    size_t next;  /* First frame of the following geometry, else SIZE_MAX. */
+    int64_t outer[4]; /* Rounded paint bounds, zero if no span. */
+    size_t count;     /* Frames sharing this geometry in the thread. */
+    size_t next;      /* First frame of the following geometry, else SIZE_MAX. */
     litryn_quantity width;
     litryn_result status; /* Width and placement can refuse independently. */
 } column_set;

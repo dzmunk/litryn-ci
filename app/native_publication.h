@@ -337,8 +337,8 @@ bool litryn_native_publication_flow_exact(const litryn_native_publication *,
 
 /* After a composition whose counts were not exact: counts to try instead, one per flow of the
  * graph it was composed on. A flow whose story stopped short keeps the occurrences it used; an
- * overset one adds the pages its unplaced lines would fill at the rate of its placed ones. False
- * when no flow says (a story overset before its last occurrence, or with no line placed). The
+ * overset one projects at the placed rate, counting only body lines until the whole body fits.
+ * False when no flow says (a story overset before its last occurrence, or with no line placed). The
  * counts are only a guess: a composition at them is accepted by the check above alone. */
 bool litryn_native_publication_flow_estimate(const litryn_native_publication *,
                                              const litryn_publishing_view *, unsigned *counts);

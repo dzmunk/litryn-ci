@@ -182,6 +182,8 @@ typedef struct builder
     /* The first walk's change, sorted: runs the last sequence holds that are made again here. */
     const litryn_u64 *changing;
     size_t changing_count;
+    size_t *positions;
+    size_t position_count;
     bool threaded;
     bool logical_start;
     bool verify_take;
@@ -2379,8 +2381,26 @@ static int by_id(const void *x, const void *y)
 }
 
 /* Whether the first walk makes the run named identity again. */
-static bool changing(const builder *b, litryn_u64 identity)
+static bool changing(const builder *b, litryn_u64 identity, size_t position)
 {
+    size_t lo = 0;
+    size_t hi = b->position_count;
+    while (lo < hi)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (b->positions[mid] == position)
+        {
+            return true;
+        }
+        if (b->positions[mid] < position)
+        {
+            lo = mid + 1;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
     return b->changing_count &&
            bsearch(&identity, b->changing, b->changing_count, sizeof(litryn_u64), by_id);
 }
@@ -2476,7 +2496,10 @@ static litryn_result run_make(void *user, litryn_driver_build *build, size_t at,
         litryn_driver_chunk prior;
         const bool found =
             walking && litryn_driver_cursor_read_unique(walked, &cursor, identity, &prior);
-        const size_t held = found && !changing(b, identity) ? prior.index : SIZE_MAX;
+        const size_t held = found && (prior.index < at || prior.index >= *end) &&
+                                    !changing(b, identity, prior.index)
+                                ? prior.index
+                                : SIZE_MAX;
         if (held != SIZE_MAX && held >= *end)
         {
             *end = held;
@@ -2494,11 +2517,19 @@ static litryn_result run_make(void *user, litryn_driver_build *build, size_t at,
         {
             records = b->records_page[v->lines[li + k].page];
         }
+        /* A deferred chunk keeps just its identity and line count. Claim
+         * that occurrence directly, with the same checks as a held run. */
+        const bool available = found && prior.index < *end &&
+                               (prior.index >= at || litryn_driver_build_displaced(build, &prior));
+        if (!records && available && !prior.record && !prior.id && !prior.read_count &&
+            prior.count[0] == count)
+        {
+            TRY(litryn_driver_build_retain(build, &prior));
+        }
         if (records)
         {
             bool retained = false;
-            if (found && prior.index < *end &&
-                (prior.index >= at || litryn_driver_build_displaced(build, &prior)))
+            if (available)
             {
                 TRY(retain_run(b, build, &prior, li, count, &retained));
             }
@@ -2576,7 +2607,10 @@ static litryn_result make_runs(builder *b, litryn_driver_sequence **out)
 static litryn_result walk(builder *b, const litryn_driver_sequence *last,
                           const litryn_vector *change, litryn_driver_sequence **out)
 {
-    const litryn_driver_change named = {.identities = change->data, .count = change->length};
+    const litryn_driver_change named = {.identities = change->data,
+                                        .count = change->length,
+                                        .positions = b->positions,
+                                        .position_count = b->position_count};
     const litryn_driver_stage stage = runs_stage(b);
     litryn_driver_report report;
     b->walked = last;
@@ -2747,8 +2781,8 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
     litryn_driver_cursor cursor = {0};
     const size_t chunks = litryn_driver_sequence_count(b->last_runs);
     void *marks = NULL;
-    TRY(allocate(b->result->allocator, chunks, sizeof(bool), _Alignof(bool), &marks));
-    bool *held = marks;
+    TRY(allocate(b->result->allocator, chunks, sizeof(size_t), _Alignof(size_t), &marks));
+    size_t *through = marks;
     size_t previous_index = SIZE_MAX;
     litryn_result s = litryn_vector_append(change, &zero, 1);
     litryn_u64 previous = 0;
@@ -2787,14 +2821,15 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
         previous_index = named;
         if (named != SIZE_MAX)
         {
-            held[named] = true;
-        }
-        if (named != SIZE_MAX && any_named && named <= last_named)
-        {
-            /* Before a run it followed: made again, with the run before it, where it stands. */
-            s = litryn_vector_append(change, &id, 1);
-            s = s == LITRYN_OK && before ? litryn_vector_append(change, &before, 1) : s;
-            continue;
+            /* The two sides of a transposition form one replacement. Keep
+             * their records by identity inside it. Store the end of each
+             * crossed interval at its start and merge them in the walk below. */
+            if (any_named && named <= last_named)
+            {
+                through[named] = last_named + 1;
+                continue;
+            }
+            through[named] = named + 1;
         }
         bool composed = false;
         for (size_t k = li; named != SIZE_MAX && k < li + count && !composed; ++k)
@@ -2822,21 +2857,23 @@ static litryn_result change_whole(builder *b, litryn_vector *change)
         const litryn_u64 from = li ? before : first;
         s = s == LITRYN_OK && from ? litryn_vector_append(change, &from, 1) : s;
     }
+    size_t past = 0;
     for (size_t k = 0; s == LITRYN_OK && k < chunks; ++k)
     {
         ++b->work.counted.compared;
-        if (held[k])
+        if (through[k] > k + 1 && through[k] > past)
+        {
+            past = through[k];
+        }
+        if (through[k] && k >= past)
         {
             continue;
         }
-        litryn_u64 id;
-        s = litryn_driver_identity_at(b->last_runs, &reader, k, &id);
-        if (s == LITRYN_OK && id)
-        {
-            s = litryn_vector_append(change, &id, 1);
-        }
+        /* Compact the old positions in place. Sending their identities
+         * would make the driver search its index for the same positions. */
+        through[b->position_count++] = k;
     }
-    litryn_deallocate(b->result->allocator, held, chunks * sizeof(bool), _Alignof(bool));
+    b->positions = through;
     return s;
 }
 
@@ -3105,6 +3142,14 @@ static litryn_result walk_changed(builder *b, litryn_result (*find)(builder *, l
         status = walk(b, b->last_runs, &change, &s);
         b->changing = NULL;
         b->changing_count = 0;
+    }
+    if (b->positions)
+    {
+        litryn_deallocate(b->result->allocator, b->positions,
+                          litryn_driver_sequence_count(b->last_runs) * sizeof(size_t),
+                          _Alignof(size_t));
+        b->positions = NULL;
+        b->position_count = 0;
     }
     litryn_vector_destroy(&change);
     if (status == LITRYN_ERROR_INVALID_ARGUMENT && b->verify_runs && find == change_near)

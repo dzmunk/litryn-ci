@@ -326,6 +326,24 @@ static void an_unchanged_walk_holds_the_last_sequence(void)
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK);
     CHECK(now == last && report.made == 1 && report.replaced == 1 && report.read_dirty == 0);
     litryn_driver_sequence_drop(now);
+    /* The walked occurrence and its identity name the same chunk. */
+    const size_t slots[] = {2, 2};
+    litryn_driver_change both = change;
+    both.positions = slots;
+    both.position_count = 1;
+    CHECK(litryn_driver_walk(a, last, &both, &stage, &report, &now) == LITRYN_OK);
+    CHECK(now == last && report.made == 1 && report.replaced == 1);
+    litryn_driver_sequence_drop(now);
+    both.position_count = 2;
+    CHECK(litryn_driver_walk(a, last, &both, &stage, &report, &now) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!now);
+    const size_t past = litryn_driver_sequence_count(last);
+    both.positions = &past;
+    both.position_count = 1;
+    CHECK(litryn_driver_walk(a, last, &both, &stage, &report, &now) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!now);
     /* A chunk the stage cannot make alone: the whole is the stage's, nothing made. */
     m.refuse = 2;
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK);

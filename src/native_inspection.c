@@ -439,7 +439,7 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_inspection_regi
     }
     const size_t boxed_end = wide ? boxes + wide * sizeof(wide_box) : packed;
     /* The line table after them, at its alignment. */
-    runs = tiled && runs > 1 ? runs : 0;
+    runs = tiled ? runs : 0;
     const size_t table =
         (boxed_end + _Alignof(chunk_line) - 1) / _Alignof(chunk_line) * _Alignof(chunk_line);
     if (table < boxed_end || runs > (SIZE_MAX - table) / sizeof(chunk_line))

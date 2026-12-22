@@ -487,9 +487,9 @@ source handle, source offset, occurrence permission or publication is cached as
 identity. Those values are deliberately reacquired by ordinary current-owner replay.
 
 In uniform flow (every region and the virtual suffix one measure, the interactive fast
-index, a paragraph composed paragraph-wide), the uniform search selects breaks without the
-cursor, so the key names the one measure, the paragraph's transition, spacing and environment
-words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. Each
+index), both paragraph-wide and line-oriented composition can select breaks independently
+of placement. The key names the composer, the measure, the paragraph's transition, spacing
+and environment words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. Each
 entry also keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the
 region count, the remaining regions' widths, heights and starts, its floor and its cut; a keep that
 moves it finds its plan, replayed at the move. Equal ones restore the
@@ -2347,7 +2347,9 @@ it and set nothing.
 A replayed plan whose lines are the plan's it replayed (it keeps that plan's identity: equal
 inputs, breaks and measures) keeps their origins where it owns them, compared line by line
 under `reuse_verify`. In a local walk a plan found at another occurrence supplies breaks
-and measures only ([PUBLISHING](PUBLISHING.md#line-origins)). Its
+and measures only ([PUBLISHING](PUBLISHING.md#line-origins)). A placement from the
+sizing store may use the displayed occurrence's origins when the plan identity and line
+count agree. The display store still checks that occurrence's ownership and single claim. Its
 other lines, and the lines of the runs a kept stretch only partly covers, take one new origin for
 the paragraph (`litryn_optimizer_reuse_origins`). Under `reuse_verify` a line found kept but set
 otherwise refuses the build. A search from the paragraph's start that resumed nothing keeps no

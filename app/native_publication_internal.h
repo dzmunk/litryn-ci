@@ -229,7 +229,10 @@ unsigned litryn_native_frame_occurrence(const litryn_publishing_view *, size_t f
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const litryn_text_layout_frames *inputs);
-/* native_publication_flow.c */
+/* native_publication_counts.c */
+/* Next sizing capacity for a flow still overset at its last occurrence. */
+unsigned litryn_native_publication_flow_capacity(const litryn_text_layout_report *,
+                                                 unsigned capacity, unsigned most);
 /* Whether the story's placed lines leave its flows' counts exact. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout);
 

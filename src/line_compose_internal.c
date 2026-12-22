@@ -2615,9 +2615,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
         const size_t was = paragraphs_of(reuse->previous);
         if (!x->count || x->paragraph > now || x->count > now - x->paragraph || x->earlier > was ||
             x->count > was - x->earlier ||
-            (t && x->paragraph < takes[t - 1].paragraph + takes[t - 1].count) ||
-            (x->paragraph < plan_to && x->paragraph + x->count > plan_to) ||
-            (x->paragraph < plan_from && x->paragraph + x->count > plan_from))
+            (t && x->paragraph < takes[t - 1].paragraph + takes[t - 1].count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2664,10 +2662,24 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 size_t count = 0;
-                TRY(run_lines(b, shared, plan, planned ? &at : NULL, run, &count));
+                /* Take a contiguous run once. Validate exactly its intersection
+                 * with the available plan, including under full verification. */
+                const size_t end = pi + run->count;
+                const size_t first = pi > plan_from ? pi : plan_from;
+                const size_t past = end < plan_to ? end : plan_to;
+                const bool all = first == pi && past == end;
+                TRY(run_lines(b, shared, plan, all ? &at : NULL, run, &count));
+                if (!all && first < past)
+                {
+                    const litryn_line_compose_take part = {.paragraph = first,
+                                                           .earlier = run->earlier + (first - pi),
+                                                           .count = past - first};
+                    size_t inside;
+                    TRY(run_lines(b, shared, plan, &at, &part, &inside));
+                }
                 b->report.work.lines += count;
             }
-            else if (!planned)
+            else if (!planned || run->count > plan_to - pi)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT; /* A copy reads its plan lines. */
             }

@@ -56,7 +56,8 @@ static inline size_t litryn_line_compose_earlier(const litryn_line_compose_take 
  * paragraph's records are that paragraph's, every index moved and its logical and display offsets
  * shifted. The plan holds the lines of paragraphs [plan_from, plan_to) (with `plan_to` zero:
  * of every paragraph); each paragraph outside that range must be taken and reads no plan line. A
- * taken paragraph inside it must have as many plan lines as its earlier lines, and under `verify`
+ * run may cross either boundary. Each taken paragraph inside must have as many
+ * plan lines as its earlier lines, and under `verify`
  * match them in extent and end, or the build refuses. The earlier composition is read only through
  * its records: it may outlive the inputs it borrowed. */
 typedef struct litryn_line_compose_reuse

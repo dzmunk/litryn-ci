@@ -740,13 +740,19 @@ static void a_made_chunk_equal_to_one_it_replaced_stands_for_it(void)
     litryn_edit_range widened = {8, 16, 10};
     const litryn_rows old_rows = {.sequence = last};
     const litryn_rows new_rows = {.sequence = now};
-    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 5}, &widened) ==
+    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 5}, 10, &widened) ==
           LITRYN_OK);
     CHECK(widened.start == 10 && widened.end == 13 && widened.length == 5);
-    CHECK(litryn_rows_tighten(&new_rows, &old_rows, (litryn_edit_range){10, 15, 3},
+    CHECK(litryn_rows_tighten(&new_rows, &old_rows, (litryn_edit_range){10, 15, 3}, 10,
                               &(litryn_edit_range){8, 18, 8}) == LITRYN_OK);
-    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 4}, &widened) ==
+    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 4}, 10, &widened) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
+    /* The next window follows an insertion of two rows. Its neighbours
+     * must be checked two rows farther on in the new sequence. */
+    litryn_edit_range after = {17, 22, 5};
+    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){19, 20, 1}, 21, &after) ==
+          LITRYN_OK);
+    CHECK(after.start == 19 && after.end == 20 && after.length == 1);
     /* Candidates are the three replaced alone, found by shape. */
     CHECK(report.equal_calls >= 3 && report.equal_calls <= 15);
     CHECK(ids.next == ITEMS + 2);

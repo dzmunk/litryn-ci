@@ -51,6 +51,81 @@ litryn_result litryn_layout_from_length(litryn_quantity_length length, litryn_la
     return status;
 }
 
+litryn_result litryn_layout_exact(litryn_quantity left, litryn_quantity right,
+                                  litryn_authored_operator op, litryn_quantity *out)
+{
+    litryn_quantity_outcome outcome;
+    litryn_result result = litryn_quantity_binary(left, right, op, &outcome, out);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    if (outcome == LITRYN_QUANTITY_OVERFLOW)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    return outcome == LITRYN_QUANTITY_EVALUATED ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_layout_coordinate(litryn_quantity q, litryn_layout_unit *out)
+{
+    if (q.kind != LITRYN_QUANTITY_LENGTH || !litryn_quantity_is_valid(q) ||
+        q.as.length.em.numerator)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const bool negative = q.as.length.absolute.negative;
+    q.as.length.absolute.negative = false;
+    litryn_layout_unit value;
+    if (!q.as.length.absolute.numerator)
+    {
+        *out = 0;
+        return LITRYN_OK;
+    }
+    litryn_result result = litryn_layout_from_length(q.as.length, &value);
+    if (result == LITRYN_OK)
+    {
+        *out = negative ? -value : value;
+    }
+    return result;
+}
+
+litryn_result litryn_layout_endpoints(const litryn_quantity_length lengths[4], bool line,
+                                      litryn_layout_unit out[4])
+{
+    litryn_layout_unit positions[4];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const litryn_quantity start = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = lengths[i]};
+        const litryn_quantity second = {.kind = LITRYN_QUANTITY_LENGTH,
+                                        .as.length = lengths[i + 2]};
+        if (!litryn_quantity_is_valid(second) || second.as.length.em.numerator ||
+            (!line && (second.as.length.absolute.negative || !second.as.length.absolute.numerator)))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        litryn_quantity end;
+        litryn_result r = litryn_layout_exact(start, second, LITRYN_AUTHORED_OPERATOR_ADD, &end);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_layout_coordinate(start, &positions[i]);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_layout_coordinate(end, &positions[i + 2]);
+        }
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    for (size_t i = 0; i < 4; ++i)
+    {
+        out[i] = positions[i];
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quantity_length end,
                                       litryn_layout_unit *advance)
 {

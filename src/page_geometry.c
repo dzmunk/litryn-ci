@@ -59,36 +59,22 @@ litryn_result litryn_page_materialize(const litryn_page_spec *spec, litryn_page_
 litryn_result litryn_publishing_page_materialize(const litryn_publishing_page *page,
                                                  litryn_page_box *out)
 {
-    if (!page)
+    if (!page || !page->paper || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_page_spec spec = {.present = true};
-    spec.values[LITRYN_PAGE_WIDTH] = page->paper->width;
-    spec.values[LITRYN_PAGE_HEIGHT] = page->paper->height;
+    const litryn_publishing_paper *paper = page->paper;
+    if (paper->trim_status != LITRYN_OK)
+    {
+        return paper->trim_status;
+    }
     /* A fixed page has no margins of its own: frames carry their coordinates. */
-    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
-    spec.values[LITRYN_PAGE_TOP] = zero;
-    spec.values[LITRYN_PAGE_RIGHT] = zero;
-    spec.values[LITRYN_PAGE_BOTTOM] = zero;
-    spec.values[LITRYN_PAGE_LEFT] = zero;
-    return litryn_page_materialize(&spec, out);
-}
-
-static litryn_result exact_binary(litryn_quantity left, litryn_quantity right,
-                                  litryn_authored_operator op, litryn_quantity *out)
-{
-    litryn_quantity_outcome outcome;
-    litryn_result result = litryn_quantity_binary(left, right, op, &outcome, out);
-    if (result != LITRYN_OK)
-    {
-        return result;
-    }
-    if (outcome == LITRYN_QUANTITY_OVERFLOW)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    return outcome == LITRYN_QUANTITY_EVALUATED ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+    *out = (litryn_page_box){.paper_width = paper->trim_width,
+                             .paper_height = paper->trim_height,
+                             .body_right = paper->trim_width,
+                             .body_bottom = paper->trim_height,
+                             .source_page = true};
+    return LITRYN_OK;
 }
 
 static litryn_result coordinate(litryn_quantity q, litryn_layout_unit *out)
@@ -169,24 +155,6 @@ litryn_result litryn_publishing_column_materialize(const litryn_publishing *mode
     return r;
 }
 
-static litryn_result signed_coordinate(litryn_quantity q, litryn_layout_unit *out)
-{
-    if (q.kind != LITRYN_QUANTITY_LENGTH || !litryn_quantity_is_valid(q) ||
-        q.as.length.em.numerator)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const bool negative = q.as.length.absolute.negative;
-    q.as.length.absolute.negative = false;
-    litryn_layout_unit value;
-    litryn_result result = coordinate(q, &value);
-    if (result == LITRYN_OK)
-    {
-        *out = negative ? -value : value;
-    }
-    return result;
-}
-
 litryn_result litryn_publishing_graphic_materialize(const litryn_publishing_graphic *g,
                                                     const litryn_publishing_corner *corner,
                                                     litryn_publishing_graphic_box *out)
@@ -206,23 +174,7 @@ litryn_result litryn_publishing_graphic_materialize(const litryn_publishing_grap
     } while (0)
     const bool line = g->kind == LITRYN_PUBLISHING_LINE;
     litryn_layout_unit positions[4];
-    for (size_t i = 0; i < 2; ++i)
-    {
-        /* A box's far edge is its start plus its size, a line's end its start plus its `to:`,
-         * summed exactly. */
-        const litryn_quantity start = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = g->lengths[i]};
-        const litryn_quantity second = {.kind = LITRYN_QUANTITY_LENGTH,
-                                        .as.length = g->lengths[i + 2]};
-        if (!litryn_quantity_is_valid(second) || second.as.length.em.numerator ||
-            (!line && (second.as.length.absolute.negative || !second.as.length.absolute.numerator)))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        litryn_quantity end;
-        GRAPHIC_TRY(exact_binary(start, second, LITRYN_AUTHORED_OPERATOR_ADD, &end));
-        GRAPHIC_TRY(signed_coordinate(start, &positions[i]));
-        GRAPHIC_TRY(signed_coordinate(end, &positions[i + 2]));
-    }
+    GRAPHIC_TRY(litryn_layout_endpoints(g->lengths, line, positions));
     litryn_layout_unit stroke = 0;
     if (line || (g->paints & LITRYN_PUBLISHING_STROKED))
     {
@@ -294,7 +246,7 @@ litryn_result litryn_publishing_edges_materialize(const litryn_publishing_graphi
         {
             const litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH,
                                           .as.length = g->lengths[axis + 2]};
-            EDGE_TRY(exact_binary(at, size, LITRYN_AUTHORED_OPERATOR_ADD, &at));
+            EDGE_TRY(litryn_layout_exact(at, size, LITRYN_AUTHORED_OPERATOR_ADD, &at));
         }
         if (line->align != LITRYN_LINE_ALIGN_CENTER)
         {
@@ -302,12 +254,12 @@ litryn_result litryn_publishing_edges_materialize(const litryn_publishing_graphi
              * bottom, right from the left) when inside, the other way when outside. */
             const bool forward = (k == 0 || k == 3) == (line->align == LITRYN_LINE_ALIGN_INSIDE);
             litryn_quantity shift;
-            EDGE_TRY(exact_binary(width, half, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &shift));
-            EDGE_TRY(exact_binary(
+            EDGE_TRY(litryn_layout_exact(width, half, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &shift));
+            EDGE_TRY(litryn_layout_exact(
                 at, shift,
                 forward ? LITRYN_AUTHORED_OPERATOR_ADD : LITRYN_AUTHORED_OPERATOR_SUBTRACT, &at));
         }
-        EDGE_TRY(signed_coordinate(at, &box.at[k]));
+        EDGE_TRY(litryn_layout_coordinate(at, &box.at[k]));
         box.painted |= 1u << k;
     }
     *out = box;
@@ -334,12 +286,14 @@ static litryn_result image_box(const litryn_quantity origin[2], const litryn_qua
     {
         litryn_quantity frame_end;
         litryn_quantity image_end;
-        IMAGE_TRY(exact_binary(origin[axis], box[axis], LITRYN_AUTHORED_OPERATOR_ADD, &frame_end));
-        IMAGE_TRY(exact_binary(start[axis], size[axis], LITRYN_AUTHORED_OPERATOR_ADD, &image_end));
-        IMAGE_TRY(signed_coordinate(origin[axis], &result.frame[axis]));
-        IMAGE_TRY(signed_coordinate(frame_end, &result.frame[axis + 2]));
-        IMAGE_TRY(signed_coordinate(start[axis], &result.image[axis]));
-        IMAGE_TRY(signed_coordinate(image_end, &result.image[axis + 2]));
+        IMAGE_TRY(
+            litryn_layout_exact(origin[axis], box[axis], LITRYN_AUTHORED_OPERATOR_ADD, &frame_end));
+        IMAGE_TRY(
+            litryn_layout_exact(start[axis], size[axis], LITRYN_AUTHORED_OPERATOR_ADD, &image_end));
+        IMAGE_TRY(litryn_layout_coordinate(origin[axis], &result.frame[axis]));
+        IMAGE_TRY(litryn_layout_coordinate(frame_end, &result.frame[axis + 2]));
+        IMAGE_TRY(litryn_layout_coordinate(start[axis], &result.image[axis]));
+        IMAGE_TRY(litryn_layout_coordinate(image_end, &result.image[axis + 2]));
         if (result.image[axis] >= result.image[axis + 2] ||
             result.frame[axis] >= result.frame[axis + 2])
         {
@@ -413,8 +367,8 @@ litryn_result litryn_publishing_picture_materialize(const litryn_quantity_length
         frame[axis] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = box[axis]};
         natural[axis] =
             (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = file->natural[axis]};
-        IMAGE_TRY(exact_binary(frame[axis], natural[axis], LITRYN_AUTHORED_OPERATOR_DIVIDE,
-                               &scales[axis]));
+        IMAGE_TRY(litryn_layout_exact(frame[axis], natural[axis], LITRYN_AUTHORED_OPERATOR_DIVIDE,
+                                      &scales[axis]));
     }
     litryn_quantity start[2] = {zero, zero};
     litryn_quantity size[2] = {natural[0], natural[1]};
@@ -442,12 +396,12 @@ litryn_result litryn_publishing_picture_materialize(const litryn_quantity_length
             litryn_quantity free_space;
             const litryn_quantity share = {.kind = LITRYN_QUANTITY_SCALAR,
                                            .as.scalar = shares[position[axis]]};
-            IMAGE_TRY(
-                exact_binary(scale, natural[axis], LITRYN_AUTHORED_OPERATOR_MULTIPLY, &size[axis]));
-            IMAGE_TRY(exact_binary(frame[axis], size[axis], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
-                                   &free_space));
-            IMAGE_TRY(
-                exact_binary(free_space, share, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &start[axis]));
+            IMAGE_TRY(litryn_layout_exact(scale, natural[axis], LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                          &size[axis]));
+            IMAGE_TRY(litryn_layout_exact(frame[axis], size[axis],
+                                          LITRYN_AUTHORED_OPERATOR_SUBTRACT, &free_space));
+            IMAGE_TRY(litryn_layout_exact(free_space, share, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                          &start[axis]));
         }
     }
     return image_box(origin, frame, start, size, clip, out);
@@ -555,7 +509,8 @@ static litryn_result sized_box(const litryn_quantity_length lengths[4], litryn_l
     for (size_t k = 0; r == LITRYN_OK && k < 4; ++k)
     {
         const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = lengths[k]};
-        r = k < 2 ? signed_coordinate(q, &box[k]) : litryn_layout_from_length(lengths[k], &box[k]);
+        r = k < 2 ? litryn_layout_coordinate(q, &box[k])
+                  : litryn_layout_from_length(lengths[k], &box[k]);
     }
     if (r == LITRYN_OK)
     {
@@ -622,7 +577,7 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
                 litryn_layout_unit origin = 0;
                 const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                                            .as.length = g.lengths[k & 1u]};
-                r = signed_coordinate(q, &origin);
+                r = litryn_layout_coordinate(q, &origin);
                 box[k] = extent[k] + origin; /* Within the grid's range plus a page coordinate. */
             }
             return r;
@@ -1201,7 +1156,7 @@ static litryn_result outline_leaf(const litryn_publishing_view *m, size_t node,
         for (size_t k = 0; r == LITRYN_OK && k < 2; ++k)
         {
             const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = g->lengths[k]};
-            r = signed_coordinate(q, &origin[k]);
+            r = litryn_layout_coordinate(q, &origin[k]);
         }
     }
     else if (g->kind == LITRYN_PUBLISHING_RECTANGLE || g->kind == LITRYN_PUBLISHING_ELLIPSE)
@@ -1545,9 +1500,9 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *p, size_t fr
     litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                          .as.length = f->lengths[LITRYN_PUBLISHING_X]};
     litryn_layout_unit origin[2];
-    litryn_result r = signed_coordinate(q, &origin[0]);
+    litryn_result r = litryn_layout_coordinate(q, &origin[0]);
     q.as.length = f->lengths[LITRYN_PUBLISHING_Y];
-    r = r == LITRYN_OK ? signed_coordinate(q, &origin[1]) : r;
+    r = r == LITRYN_OK ? litryn_layout_coordinate(q, &origin[1]) : r;
     if (r != LITRYN_OK)
     {
         return r;
@@ -1610,9 +1565,9 @@ litryn_result litryn_publishing_frame_outline(const litryn_publishing *p, size_t
     litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                          .as.length = f->lengths[LITRYN_PUBLISHING_X]};
     litryn_layout_unit origin[2];
-    litryn_result r = signed_coordinate(q, &origin[0]);
+    litryn_result r = litryn_layout_coordinate(q, &origin[0]);
     q.as.length = f->lengths[LITRYN_PUBLISHING_Y];
-    r = r == LITRYN_OK ? signed_coordinate(q, &origin[1]) : r;
+    r = r == LITRYN_OK ? litryn_layout_coordinate(q, &origin[1]) : r;
     q.as.length = f->lengths[LITRYN_PUBLISHING_INSET];
     r = r == LITRYN_OK ? coordinate(q, inset) : r;
     if (r != LITRYN_OK)

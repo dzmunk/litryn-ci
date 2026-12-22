@@ -149,13 +149,142 @@ static litryn_result reference_column(const litryn_publishing_frame *f, size_t c
 
 #undef REFERENCE
 
+static bool detached_graph(const char *text, litryn_publishing_report *graph)
+{
+    litryn_allocator a = litryn_allocator_system();
+    litryn_source *source = NULL;
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *syntax = NULL;
+    litryn_authored_result *authored = NULL;
+    CHECK(litryn_source_create(a, text, strlen(text), &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(a, &tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(a, &syntax) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(syntax, source, tokens, 1) == LITRYN_OK);
+    CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
+          LITRYN_OK);
+    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, NULL, NULL,
+                                            graph) == LITRYN_OK &&
+          graph->result);
+    /* Materialization is detached from the parser/source owners. */
+    litryn_authored_result_destroy(authored);
+    litryn_syntax_tree_destroy(syntax);
+    litryn_token_stream_destroy(tokens);
+    litryn_source_destroy(source);
+    return true;
+}
+
+/* The uniform materializer is independent of the graph's rounding and
+ * the output boundary still decides whether an extent is needed. */
+static bool paper_matches_reference(const litryn_publishing_page *page)
+{
+    const litryn_publishing_paper *p = page->paper;
+    litryn_page_spec spec = {.present = true};
+    for (size_t i = 0; i < LITRYN_PAGE_PROPERTY_COUNT; ++i)
+    {
+        spec.values[i] = inches(0, 1);
+    }
+    spec.values[LITRYN_PAGE_WIDTH] = p->width;
+    spec.values[LITRYN_PAGE_HEIGHT] = p->height;
+    litryn_page_box box = {.paper_width = 77}, expected = {0};
+    const litryn_result result = litryn_page_materialize(&spec, &expected);
+    CHECK(litryn_publishing_page_materialize(page, &box) == result);
+    if (result == LITRYN_OK)
+    {
+        CHECK(box.source_page && !box.body_left && !box.body_top &&
+              box.paper_width == expected.paper_width &&
+              box.paper_height == expected.paper_height && box.body_right == expected.body_right &&
+              box.body_bottom == expected.body_bottom);
+    }
+    else
+    {
+        CHECK(box.paper_width == 77);
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_layout_unit bleed = 0, slug = 0;
+        if (p->bleed[k].absolute.numerator)
+        {
+            CHECK(litryn_layout_from_length(p->bleed[k], &bleed) == LITRYN_OK);
+        }
+        if (p->slug[k].absolute.numerator)
+        {
+            CHECK(litryn_layout_from_length(p->slug[k], &slug) == LITRYN_OK);
+        }
+        CHECK(p->extent_status == LITRYN_OK && p->bleed_units[k] == bleed &&
+              p->media_units[k] == (bleed > slug ? bleed : slug));
+    }
+    return true;
+}
+
+static bool paper_limits(void)
+{
+    litryn_publishing_report graph;
+    CHECK(detached_graph("\\page(huge,width:2147483648in,height:8in){}\n"
+                         "\\page(tiny,width:1in/8589934592,height:8in){}\n"
+                         "\\page(proof,width:7in/3,height:8in,bleed:2147483648in){}\n",
+                         &graph));
+    litryn_publishing_view v;
+    CHECK(litryn_publishing_get(graph.result, &v) == LITRYN_OK && v.page_count == 3);
+    CHECK(v.pages[0].paper->trim_status == LITRYN_ERROR_LIMIT && paper_matches_reference(v.pages));
+    CHECK(v.pages[1].paper->trim_status == LITRYN_ERROR_INVALID_ARGUMENT &&
+          paper_matches_reference(v.pages + 1));
+    litryn_page_box box;
+    CHECK(v.pages[2].paper->extent_status == LITRYN_ERROR_LIMIT &&
+          litryn_publishing_page_materialize(v.pages + 2, &box) == LITRYN_OK);
+    litryn_publishing_report_destroy(&graph);
+    return true;
+}
+
+/* Compare the graph's shared outer bounds with the paint rectangle, including
+ * columns with an inset, positioned outlines and collapsed coordinates. */
+static bool bounds_equal_reference(const litryn_publishing *graph, const litryn_publishing_frame *f,
+                                   size_t index)
+{
+    const int64_t *span = litryn_publishing_frame_bounds(graph, index);
+    CHECK(span);
+    litryn_publishing_graphic g = {.kind = LITRYN_PUBLISHING_RECTANGLE, .shape = SIZE_MAX};
+    memcpy(g.lengths, f->lengths, 4 * sizeof(*g.lengths));
+    if (f->shaped)
+    {
+        g.lengths[LITRYN_PUBLISHING_WIDTH] = inches(1, 1);
+        g.lengths[LITRYN_PUBLISHING_HEIGHT] = inches(1, 1);
+    }
+    const litryn_publishing_corner square = {0};
+    litryn_publishing_graphic_box box;
+    if (litryn_publishing_graphic_materialize(&g, &square, &box) != LITRYN_OK)
+    {
+        CHECK(!span[0] && !span[1] && !span[2] && !span[3]);
+    }
+    else if (f->shaped)
+    {
+        for (size_t i = 0; i < 4; ++i)
+        {
+            CHECK(span[i] == (i % 2 ? box.top : box.left) + f->shape_box[i]);
+        }
+    }
+    else
+    {
+        CHECK(span[0] == box.left && span[1] == box.top && span[2] == box.right &&
+              span[3] == box.bottom);
+    }
+    return true;
+}
+
 /* Every column of every frame of the graph equals the reference rule, refusals included. */
 static bool columns_equal_reference(const litryn_publishing *graph)
 {
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph, &view) == LITRYN_OK && view.frame_count);
+    for (size_t i = 0; i < view.page_count; ++i)
+    {
+        CHECK(paper_matches_reference(view.pages + i));
+    }
+    CHECK(!litryn_publishing_frame_bounds(NULL, 0) &&
+          !litryn_publishing_frame_bounds(graph, view.frame_count));
     for (size_t f = 0; f < view.frame_count; ++f)
     {
+        CHECK(bounds_equal_reference(graph, view.frames + f, f));
         for (size_t i = 0; i < view.frames[f].columns; ++i)
         {
             litryn_publishing_column_box box = {0}, expected = {0};
@@ -270,7 +399,7 @@ static bool anchored_columns(litryn_allocator a, const litryn_source *source,
 static bool flow_columns(void)
 {
     static const char text[] =
-        "\\document(binding: left)\n"
+        "\\document(binding: left, bleed:(inside:1in/8,outside:1in/6), slug:1in/7)\n"
         "\\page(cover,width:8in,height:10in){\n"
         "  \\frame(f,x:1in,y:1in,width:3in,height:2in,columns:2,gutter:1in / 7)\n"
         "}\n"
@@ -325,6 +454,8 @@ static bool flow_columns(void)
         const litryn_publishing_frame *f = &view.frames[body + k];
         const litryn_publishing_frame *sample = &view.frames[body + k % span.period];
         CHECK(f->page == page + k && f->occurrence == k + 1);
+        CHECK(litryn_publishing_frame_bounds(graph.result, body + k) ==
+              litryn_publishing_frame_bounds(graph.result, body + k % span.period));
         for (size_t j = 0; j < LITRYN_PUBLISHING_FRAME_LENGTHS; ++j)
         {
             CHECK(litryn_quantity_length_same(f->lengths[j], sample->lengths[j]));
@@ -397,27 +528,8 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
                           "\n",
                           geometry);
     CHECK(length > 0 && (size_t)length < sizeof(text));
-    litryn_allocator a = litryn_allocator_system();
-    litryn_source *source = NULL;
-    litryn_token_stream *tokens = NULL;
-    litryn_syntax_tree *syntax = NULL;
-    litryn_authored_result *authored = NULL;
-    CHECK(litryn_source_create(a, text, (size_t)length, &source) == LITRYN_OK);
-    CHECK(litryn_token_stream_create(a, &tokens) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_create(a, &syntax) == LITRYN_OK);
-    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
-    CHECK(litryn_syntax_tree_parse(syntax, source, tokens, 1) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(a, source, syntax, (litryn_source_id){1}, &authored) ==
-          LITRYN_OK);
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, NULL, NULL,
-                                            &graph) == LITRYN_OK &&
-          graph.result);
-    /* Materialization is detached from the parser/source owners. */
-    litryn_authored_result_destroy(authored);
-    litryn_syntax_tree_destroy(syntax);
-    litryn_token_stream_destroy(tokens);
-    litryn_source_destroy(source);
+    CHECK(detached_graph(text, &graph));
     CHECK(columns_equal_reference(graph.result));
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
@@ -1489,6 +1601,7 @@ static bool shaped_room(void)
     CHECK(litryn_publishing_get(g, &view) == LITRYN_OK &&
           view.stories[view.frames[0].story].columns.shaped && !view.wrap_sources.blocks &&
           !view.wrap_sources.outlines);
+    CHECK(bounds_equal_reference(g, view.frames, 0));
     /* The box is the bounds: from x 1in, the apex at 2in across it. A stretch narrower than a
      * quarter of the column (1in) is no room. */
     CHECK(room_is(g, 0, IN(1, 1), IN(1, 2), 1, IN(1, 1), IN(3, 1), 0, 0));
@@ -1525,8 +1638,8 @@ static bool shaped_room(void)
 int main(void)
 {
     return image_placement() && crop_equivalence() && graphic_geometry() && geometry() &&
-                   publishing_columns() && flow_columns() && thread_columns() && shaped_room() &&
-                   refused_wrap() && outline_wrap_room() && image_outline_wrap() &&
+                   paper_limits() && publishing_columns() && flow_columns() && thread_columns() &&
+                   shaped_room() && refused_wrap() && outline_wrap_room() && image_outline_wrap() &&
                    path_arithmetic()
                ? 0
                : 1;

@@ -1,4 +1,5 @@
 /* Paper geometry is independent of page identity and numbering. */
+#include "layout_unit.h"
 #include "litryn/vector.h"
 #include "publishing_internal.h"
 
@@ -67,6 +68,41 @@ unsigned char litryn_publish_page_side(const litryn_publishing *m, size_t page)
                                                  : LITRYN_PUBLISHING_SIDE_LEFT;
 }
 
+/* The exact graph remains usable even if an output coordinate is out of
+ * range. Defer that refusal to the consumer of the corresponding box. */
+static litryn_result trim(litryn_publishing_paper *paper)
+{
+    TRY(litryn_layout_from_length(paper->width, &paper->trim_width));
+    TRY(litryn_layout_from_length(paper->height, &paper->trim_height));
+    return paper->trim_width && paper->trim_height ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+static litryn_result extent(litryn_publishing_paper *paper)
+{
+    for (size_t i = 0; i < 4; ++i)
+    {
+        litryn_layout_unit bleed = 0;
+        litryn_layout_unit slug = 0;
+        if (paper->bleed[i].absolute.numerator)
+        {
+            TRY(litryn_layout_from_length(paper->bleed[i], &bleed));
+        }
+        if (paper->slug[i].absolute.numerator)
+        {
+            TRY(litryn_layout_from_length(paper->slug[i], &slug));
+        }
+        paper->bleed_units[i] = bleed;
+        paper->media_units[i] = slug > bleed ? slug : bleed;
+    }
+    return LITRYN_OK;
+}
+
+static void measure(litryn_publishing_paper *paper)
+{
+    paper->trim_status = trim(paper);
+    paper->extent_status = extent(paper);
+}
+
 /* A declaration keeps its own slot. A spread blank starts with the paper
  * of the spread's first page but has its own side and no spine. */
 litryn_result litryn_publish_bind_paper(litryn_publishing *m, litryn_publishing_page *p,
@@ -85,6 +121,7 @@ litryn_result litryn_publish_bind_paper(litryn_publishing *m, litryn_publishing_
         p->side = litryn_publish_page_side(m, m->pages.length);
         if (!m->binding)
         {
+            measure(paper);
             return LITRYN_OK;
         }
     }
@@ -126,5 +163,6 @@ litryn_result litryn_publish_bind_paper(litryn_publishing *m, litryn_publishing_
     litryn_publish_edges_for(bleeds, 3, p->side, zero, paper->bleed);
     litryn_publish_edges_for(slug, 1, p->side, zero, paper->slug);
     litryn_publish_spine_bleed(p->spine, paper->bleed);
+    measure(paper);
     return LITRYN_OK;
 }

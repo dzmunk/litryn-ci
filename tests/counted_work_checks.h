@@ -169,6 +169,26 @@ static size_t work_source(size_t document, size_t paragraphs, bool blank)
     return n < CAP ? n : 0;
 }
 
+/* The second split pushes the body onto one more page. Its notes are all deferred
+ * on the short attempt, even those whose marks fit. A single projected count must
+ * suffice, verified against the same edits with full recomputation. */
+static bool split_past_last_body_line(void)
+{
+    const size_t n = work_source(1, 247, false);
+    session t[3];
+    CHECK(n && open_three(t, source, n, true));
+    CHECK(edit_all(t, 3, "2. Typography", "\n\n2. Typography", "split before the last body line"));
+    CHECK(t[0].report.flow_speculation == LITRYN_PUBLICATION_SPECULATION_EXACT);
+    CHECK(edit_all(t, 3, "5. Typography", "\n\n5. Typography", "carry one more body line"));
+    CHECK(t[0].report.flow_speculation == LITRYN_PUBLICATION_SPECULATION_ESTIMATED &&
+          t[0].report.flow_speculation_stops == 1 && !t[0].report.flow_passes);
+    CHECK(edit_all(t, 3, "8. Typography", "\n\n8. Typography", "split on the longer flow"));
+    CHECK(t[0].report.flow_speculation == LITRYN_PUBLICATION_SPECULATION_EXACT);
+    CHECK(close_three(t));
+    puts("PASS deferred notes do not inflate the projected page count for overset text");
+    return true;
+}
+
 /* One source edit: `deleted` UTF-16 units before the first `needle` replaced by `insert`. */
 static bool work_edit(litryn_editor_session *s, litryn_u64 *revision, litryn_u64 sequence,
                       const char *needle, size_t deleted, const char *insert)

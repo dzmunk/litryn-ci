@@ -35,10 +35,11 @@ litryn_result litryn_row_emit(litryn_row_writer *writer, const void *record, lit
 litryn_result litryn_rows_build(const litryn_row_stage *stage, const litryn_rows *last,
                                 const litryn_edit_range *changes, size_t count,
                                 litryn_vector *remade, litryn_stage_count *work, litryn_rows *out);
-/* Trim the edges of a single replacement to rows the driver did not
- * retain at their corresponding position. Always include the input change. */
+/* Trim the edges of a replacement to rows the driver did not retain at
+ * the corresponding position. Keep the input interval, which now begins
+ * at first after accounting for all preceding replacements. */
 litryn_result litryn_rows_tighten(const litryn_rows *last, const litryn_rows *rows,
-                                  litryn_edit_range input, litryn_edit_range *remade);
+                                  litryn_edit_range input, size_t first, litryn_edit_range *remade);
 /* Two passes can each have an edit from the same base. Return changes from
  * a to b by excluding only the intervals both kept from the base. Both
  * lists are ordered edits of nonempty base ranges, as made by rows_build.

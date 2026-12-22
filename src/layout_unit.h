@@ -6,6 +6,16 @@
 typedef int64_t litryn_layout_unit;
 #define LITRYN_LAYOUT_ONE_INCH INT64_C(4294967296)
 
+/* Exact length arithmetic before conversion. Map arithmetic overflow to the
+ * layout limit. Coordinates may be signed. A box has positive dimensions,
+ * a line a signed displacement. Sum each far coordinate before rounding.
+ * The caller decides which collapsed boxes or lines are allowed. */
+litryn_result litryn_layout_exact(litryn_quantity left, litryn_quantity right,
+                                  litryn_authored_operator op, litryn_quantity *out);
+litryn_result litryn_layout_coordinate(litryn_quantity q, litryn_layout_unit *out);
+litryn_result litryn_layout_endpoints(const litryn_quantity_length lengths[4], bool line,
+                                      litryn_layout_unit out[4]);
+
 /* Private Q31.32 inches. Nearest, ties-even; no saturation. A valid
  * positive absolute semantic size may round to zero. Invalid encodings return
  * INVALID_ARGUMENT, representational overflow LIMIT; outputs are untouched. */

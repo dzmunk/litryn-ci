@@ -334,9 +334,10 @@ typedef struct litryn_text_layout_request
     void (*observe_optimizer)(void *, unsigned, size_t);
     void *observe_optimizer_user;
     /* Optional, with frames: asked once the lines are placed in them (the report's overset,
-     * placed_lines, last_frame and grown set), before geometry. False stops the layout there with
-     * no display (the report's placement_stopped): a caller composing at page counts that hold
-     * only if the text takes them wants nothing more of a layout that shows they do not. */
+     * body_lines, placed_lines, last_frame and grown set), before geometry. False stops the layout
+     * there with no display (the report's placement_stopped): a caller composing at page counts
+     * that hold only if the text takes them wants nothing more of a layout that shows they do not.
+     */
     bool (*placed)(void *, const struct litryn_text_layout_report *);
     void *placed_user;
     /* Optimized policy only, no uniform page/extent or geometry-dependent
@@ -461,6 +462,9 @@ typedef struct litryn_text_layout_report
     /* With overset frames, the logical start of the paragraph holding the text's first unplaced
      * line; SIZE_MAX otherwise. */
     size_t overset_start;
+    /* The main text precedes any footnote bodies. Until all body_lines fit, placed_lines
+     * counts only main text. After that it includes any notes placed as well. */
+    size_t body_lines;
     size_t placed_lines;
     size_t last_frame; /* Graph frame of the last placed line; SIZE_MAX without frames/lines. */
     /* With overset frames: the graph frame of the last text line placed in a column before the

@@ -24,7 +24,7 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 
 ## Next task
 
-1. Finish [steps 1–8](ROADMAP.md#one-incremental-design) in dependency order before workspace work. Check counts and instructions by size. Step 2 rebuilds page and frame arrays and layer bindings. Bound wraps, semantics, realization and the evaluated view. Check one change stream at each handoff. Keep [typing](EDITOR_PERFORMANCE.md#typing-latency), long inputs and Replace All in the workload.
+1. Finish [steps 1–8](ROADMAP.md#one-incremental-design) in dependency order before UI work. Check counts and instructions by size. Step 2 rebuilds page and frame arrays and layer bindings. Bound wraps, semantics, realization and the evaluated view. Step 4 sizes by body progress while notes wait. Keep [typing](EDITOR_PERFORMANCE.md#typing-latency), long inputs and Replace All in the workload.
 2. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).

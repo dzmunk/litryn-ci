@@ -24,21 +24,6 @@ litryn_result litryn_native_flow_graph(litryn_allocator a, const litryn_document
     return r;
 }
 
-/* The story owns at most one flow. Check its count as soon as the lines are placed. */
-bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout)
-{
-    const counts_check *c = user;
-    const size_t t = c->graph->stories[c->story].sequence;
-    if (t == SIZE_MAX)
-    {
-        return true;
-    }
-    const litryn_publishing_sequence *sequence = &c->graph->sequences[t];
-    const unsigned used = litryn_native_frame_occurrence(c->graph, layout->last_frame, t);
-    const unsigned floor = sequence->minimum;
-    return !layout->overset && (used > floor ? used : floor) == sequence->occurrences;
-}
-
 static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publication_request *q,
                                    const litryn_publishing *graph, size_t story,
                                    litryn_text_layout_report *out, litryn_native_flow_report *flow)
@@ -263,21 +248,7 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                 if (r == LITRYN_OK && layout.overset && used >= capacity && capacity < most &&
                     !stuck)
                 {
-                    /* At least double; more when the lines composed say how many pages the
-                     * placed ones took, with an eighth to spare. */
-                    size_t next = (size_t)capacity * 2;
-                    if (layout.placed_lines && layout.selected_lines > layout.placed_lines &&
-                        layout.selected_lines / layout.placed_lines < most)
-                    {
-                        const litryn_u64 estimate =
-                            (litryn_u64)capacity * layout.selected_lines / layout.placed_lines;
-                        const litryn_u64 spared = estimate + estimate / 8 + 1;
-                        if (spared > next)
-                        {
-                            next = spared > most ? most : (size_t)spared;
-                        }
-                    }
-                    capacity = next > most ? most : (unsigned)next;
+                    capacity = litryn_native_publication_flow_capacity(&layout, capacity, most);
                     grow = true;
                 }
                 else if (r == LITRYN_OK && written && settling <= written && view.page_count &&
@@ -649,164 +620,6 @@ litryn_result litryn_native_flow_report_grown(litryn_native_flow_report *report,
     }
     report->grown_count = count;
     return LITRYN_OK;
-}
-
-/* Whether each auto-size frame's story took the text area the graph was built with: its
- * measured area (litryn_text_layout_report.grown) the one sized, one unit at least. */
-static bool grown_held(const litryn_native_publication *p, const litryn_publishing_view *graph,
-                       const int64_t *grown, size_t count, bool exact)
-{
-    if (graph->grown_count != count || (count && !grown))
-    {
-        return false;
-    }
-    const publication_child *children = p->children.data;
-    for (size_t f = 0; f < graph->source_frame_count; ++f)
-    {
-        const litryn_publishing_frame *frame = &graph->frames[f];
-        if (!frame->grow)
-        {
-            continue;
-        }
-        if (frame->grown >= count || frame->story >= p->children.length ||
-            !children[frame->story].current)
-        {
-            return false;
-        }
-        const litryn_text_layout_report *layout = &children[frame->story].current->layout;
-        const int64_t taken = layout->grown > 1 ? layout->grown : 1;
-        const int64_t sized = grown[frame->grown] > 1 ? grown[frame->grown] : 1;
-        if (!frame->grow_measured || taken != sized || (exact && layout->overset))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-litryn_result litryn_native_publication_flow_check(const litryn_native_publication *p,
-                                                   const litryn_publishing_view *graph,
-                                                   const litryn_native_flow_report *flow)
-{
-    if (!p || !graph || !flow || flow->count != graph->sequence_count ||
-        p->children.length != graph->story_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const publication_child *children = p->children.data;
-    for (size_t t = 0; t < graph->sequence_count; ++t)
-    {
-        const litryn_publishing_sequence *sequence = &graph->sequences[t];
-        if (sequence->occurrences != flow->counts[t])
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        /* The final composition must use exactly the sized occurrences. */
-        const unsigned used = litryn_native_frame_occurrence(
-            graph, children[sequence->story].current->layout.last_frame, t);
-        const unsigned floor = sequence->minimum;
-        if ((used > floor ? used : floor) != sequence->occurrences)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    return grown_held(p, graph, flow->grown, flow->grown_count, false)
-               ? LITRYN_OK
-               : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-bool litryn_native_publication_flow_exact(const litryn_native_publication *p,
-                                          const litryn_publishing_view *graph,
-                                          const litryn_native_flow_report *flow)
-{
-    if (litryn_native_publication_flow_check(p, graph, flow) != LITRYN_OK)
-    {
-        return false;
-    }
-    const publication_child *children = p->children.data;
-    for (size_t t = 0; t < graph->sequence_count; ++t)
-    {
-        if (children[graph->sequences[t].story].current->layout.overset)
-        {
-            return false;
-        }
-    }
-    return grown_held(p, graph, flow->grown, flow->grown_count, true);
-}
-
-/* Counts for flow `t` from its story's layout (litryn_native_publication_flow_estimate). */
-static bool sequence_estimate(const litryn_publishing_view *graph, size_t t,
-                              const litryn_text_layout_report *layout, unsigned *count)
-{
-    const litryn_publishing_sequence *sequence = &graph->sequences[t];
-    const unsigned used = litryn_native_frame_occurrence(graph, layout->last_frame, t);
-    const unsigned floor = sequence->minimum;
-    if (!layout->overset)
-    {
-        *count = used > floor ? used : floor;
-        return true;
-    }
-    if (used < sequence->occurrences || !used || !layout->placed_lines ||
-        layout->selected_lines <= layout->placed_lines)
-    {
-        return false;
-    }
-    const litryn_u64 rest = layout->selected_lines - layout->placed_lines;
-    if (rest > (UINT64_MAX - layout->placed_lines) / used)
-    {
-        return false;
-    }
-    const litryn_u64 more = (rest * used + layout->placed_lines - 1) / layout->placed_lines;
-    const litryn_u64 most =
-        (litryn_u64)LITRYN_PUBLISHING_PAGE_NUMBERS - graph->page_count + sequence->occurrences;
-    if (more > most - used)
-    {
-        return false;
-    }
-    *count = (unsigned)(used + more);
-    return true;
-}
-
-bool litryn_native_publication_flow_estimate(const litryn_native_publication *p,
-                                             const litryn_publishing_view *graph, unsigned *counts)
-{
-    if (!p || !graph || !counts || p->children.length != graph->story_count)
-    {
-        return false;
-    }
-    const publication_child *children = p->children.data;
-    for (size_t t = 0; t < graph->sequence_count; ++t)
-    {
-        if (!sequence_estimate(graph, t, &children[graph->sequences[t].story].current->layout,
-                               &counts[t]))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool litryn_native_publication_flow_estimate_stopped(const litryn_publishing_view *graph,
-                                                     size_t story,
-                                                     const litryn_text_layout_report *layout,
-                                                     unsigned *counts)
-{
-    if (!graph || !layout || !counts || !layout->placement_stopped || story >= graph->story_count)
-    {
-        return false;
-    }
-    for (size_t t = 0; t < graph->sequence_count; ++t)
-    {
-        if (graph->sequences[t].story != story)
-        {
-            counts[t] = graph->sequences[t].occurrences;
-        }
-        else if (!sequence_estimate(graph, t, layout, &counts[t]))
-        {
-            return false;
-        }
-    }
-    return true;
 }
 
 size_t litryn_native_publication_raised_stop(const litryn_native_publication *p)

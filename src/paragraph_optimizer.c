@@ -183,7 +183,9 @@ static litryn_result flow_measure(builder *b, candidate *c, size_t start, size_t
     const bool forced_first =
         b->first_end != SIZE_MAX &&
         start == litryn_typesetting_paragraph_at(&b->text, c->line.paragraph).logical_start;
-    if (indexed && b->fast && !forced_first &&
+    /* A replayed path already selected its breaks. Placement has no search
+     * index for that paragraph, including under line-oriented composition. */
+    if (indexed && b->fast && !forced_first && (!b->forced.length || b->forced_capture) &&
         (!b->uniform_flow || b->cap_lines || b->first_end != SIZE_MAX ||
          litryn_optimizer_line_oriented(b, c->line.paragraph)))
     {
