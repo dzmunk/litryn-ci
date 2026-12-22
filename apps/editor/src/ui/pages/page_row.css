@@ -74,3 +74,21 @@
     border: 0;
     background: var(--k-thumb-image);
 }
+/* A text flow's head: a quiet button that folds its pages away (its chevron says which way). */
+#page-list button.page-row__group {
+    flex-direction: row;
+    justify-content: flex-start;
+    margin: var(--s-3) 0 0;
+    padding: 0;
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+    text-align: start;
+    cursor: pointer;
+}
+#page-list button.page-row__group::after {
+    content: '▾';
+    margin-inline-start: auto;
+}
+#page-list button.page-row__group[aria-expanded='false']::after {
+    content: '▸';
+}

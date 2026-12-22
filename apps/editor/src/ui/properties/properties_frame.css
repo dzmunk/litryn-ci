@@ -19,8 +19,11 @@
     font-weight: var(--w-strong);
     white-space: nowrap;
 }
+/* The summary keeps its words: where Find would cut it, Find takes the next line. Only a summary
+   longer than the whole line ends in an ellipsis. */
 .properties-frame__where {
-    flex: 1;
+    flex: 1 0 auto;
+    max-width: 100%;
     min-width: 0;
     overflow: hidden;
     color: var(--c-fg-3);

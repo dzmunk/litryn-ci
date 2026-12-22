@@ -68,7 +68,7 @@
 }
 
 .text-toolbar__wide {
-    display: var(--toolbar-wide);
+    display: inline-flex;
     gap: var(--s-2);
 }
 .text-toolbar__caps {

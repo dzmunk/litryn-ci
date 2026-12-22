@@ -8,10 +8,13 @@ import { guarded } from './document_commands';
 import { setParagraph } from './paragraph_commands';
 import { refused } from './property_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
-import { pickReference } from './reference_commands';
+import { tableSpecs } from './table_commands';
+import { textMenuSpecs } from './text_menu_commands';
 import {
+    editHere,
     heading,
     headingStep,
+    listLevel,
     insertStructure,
     markCode,
     mergeCells,
@@ -49,7 +52,10 @@ const format = (id: string, label: string, keys: string[], name: FormatName): Co
 function insertion(name: string): (context: CommandContext) => unknown {
     if (name === 'code') return markCode;
     if (name === 'reference' || name === 'page-reference')
-        return (context) => pickReference(context, name === 'page-reference');
+        return (context) =>
+            loadPart(() => import('./reference_commands')).then((m) =>
+                m.pickReference(context, name === 'page-reference'),
+            );
     if (name === 'date')
         return (context) =>
             loadPart(() => import('./date_commands')).then((m) => m.pickDate(context));
@@ -57,8 +63,16 @@ function insertion(name: string): (context: CommandContext) => unknown {
         return (context) => toggleScript(context, name === 'superscript');
     if (name === 'heading-promote' || name === 'heading-demote')
         return (context) => headingStep(context, name === 'heading-promote' ? -1 : 1);
+    if (name === 'level-decrease' || name === 'level-increase')
+        return (context) => listLevel(context, name === 'level-increase');
     if (name.startsWith('heading-')) return (context) => heading(context, Number(name.slice(-1)));
     if (name === 'merge-cells') return mergeCells;
+    // Its edit loads with the first use, as the structures' do.
+    if (name === 'body-text')
+        return async (context) => {
+            const { bodyTextChanges } = await loadPart(() => import('../edits/body_text'));
+            return editHere(context, bodyTextChanges, 'input.vocabulary');
+        };
     return (context) => insertStructure(context, name);
 }
 /** What an insert makes, as its disabled reason names it. */
@@ -69,6 +83,9 @@ const MADE: Record<string, string> = {
     'merge-cells': 'merge table cells',
     code: 'mark code',
     'heading-promote': 'promote a heading',
+    'body-text': 'make body text',
+    'level-decrease': 'change a list item’s level',
+    'level-increase': 'change a list item’s level',
     'heading-demote': 'demote a heading',
     link: 'insert a link',
     reference: 'insert a reference',
@@ -171,10 +188,16 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'type.one-half',
     }),
     paragraphPreset('Double Spacing', 'Ctrl+2', 'leading', '2.4em', { menuTest: 'type.double' }),
-    format('format.strong', 'Strong', ['Ctrl+B'], 'strong'),
-    format('format.emphasis', 'Emphasis', ['Ctrl+I'], 'emphasis'),
-    format('format.underline', 'Underline', ['Ctrl+U'], 'underline'),
-    format('format.strike', 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
+    { ...format('format.strong', 'Strong', ['Ctrl+B'], 'strong'), menuTest: 'menu.strong' },
+    { ...format('format.emphasis', 'Emphasis', ['Ctrl+I'], 'emphasis'), menuTest: 'menu.emphasis' },
+    {
+        ...format('format.underline', 'Underline', ['Ctrl+U'], 'underline'),
+        menuTest: 'menu.underline',
+    },
+    {
+        ...format('format.strike', 'Strike', ['Alt+Shift+5', 'Ctrl+Shift+X'], 'strike'),
+        menuTest: 'menu.strike',
+    },
     turnInto('format.superscript', 'superscript', 'Superscript', {
         menuTest: 'menu.superscript',
         keys: ['Ctrl+Shift+='],
@@ -201,11 +224,24 @@ export const textSpecs: readonly CommandSpec[] = [
         menuTest: 'insert.heading-3',
         keys: ['Ctrl+Alt+3'],
     }),
+    // Word's Normal: a heading or quote made ordinary paragraphs again.
+    turnInto('paragraph.body-text', 'body-text', 'Body Text', {
+        menuTest: 'menu.body-text',
+        keys: ['Ctrl+Shift+N'],
+    }),
     turnInto('heading.promote', 'heading-promote', 'Promote Heading', {
         menuTest: 'menu.heading-promote',
     }),
     turnInto('heading.demote', 'heading-demote', 'Demote Heading', {
         menuTest: 'menu.heading-demote',
+    }),
+    turnInto('list.decrease-level', 'level-decrease', 'Decrease List Level', {
+        menuTest: 'menu.list-decrease-level',
+        keys: ['Alt+Shift+Left'],
+    }),
+    turnInto('list.increase-level', 'level-increase', 'Increase List Level', {
+        menuTest: 'menu.list-increase-level',
+        keys: ['Alt+Shift+Right'],
     }),
     turnInto('insert.list', 'list', 'List', { menuTest: 'insert.list' }),
     turnInto('insert.numbered-list', 'numbered-list', 'Numbered List', {
@@ -258,7 +294,7 @@ export const textSpecs: readonly CommandSpec[] = [
     insert('insert.frame-break', 'frame-break', 'Frame Break', {
         menuTest: 'menu.frame-break',
     }),
-    insert('insert.contents', 'contents', 'Contents'),
+    insert('insert.contents', 'contents', 'Contents', { menuTest: 'menu.contents' }),
     insert('insert.title', 'title', 'Title', { menuTest: 'menu.title' }),
     insert('insert.date', 'date', 'Date…', { menuTest: 'menu.date' }),
     insert('insert.figure-contents', 'figure-contents', 'List of Figures', {
@@ -267,4 +303,6 @@ export const textSpecs: readonly CommandSpec[] = [
     insert('insert.table-contents', 'table-contents', 'List of Tables', {
         menuTest: 'menu.table-contents',
     }),
+    ...textMenuSpecs,
+    ...tableSpecs,
 ];

@@ -27,7 +27,10 @@
     overflow: hidden;
     clip-path: inset(50%);
 }
-/* Texts give way (ellipsis) before the controls do: zoom and the save state stay whole. */
+/* Texts give way before the controls do, zoom and the save state staying whole. The bar's height
+   never follows its texts, so the page's opening fit and the pane above stay still as hints and
+   notices change: below 1280px (a narrow or zoomed window; style.css) the bar has room for two
+   lines, and a text short of room takes its second line, so none is cut off. */
 .status-bar > * {
     flex: none;
 }

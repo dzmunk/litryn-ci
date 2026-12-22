@@ -831,7 +831,7 @@ try {
                     b.evaluate(
                         `document.querySelectorAll(${jsHook('layers.list', ' li[data-locked]')}).length`,
                     );
-                await click(`${hook('pages.list')} li:first-child button`);
+                await click(`${hook('pages.list')} li:first-child ${hook('pages.select')}`);
                 await b.wait(() =>
                     b.evaluate(
                         `document.querySelector(${jsHook('layers.page')}).textContent==='page 1'`,
@@ -873,7 +873,7 @@ try {
                 const cursor = (await state()).cursor;
                 const opened = await showPages();
                 await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(1) button`);
+                await click(`${hook('pages.list')} li:nth-child(1) ${hook('pages.select')}`);
                 // Page 1 is layout: Decorations shows its own list.
                 await click(hook('decoration.open'));
                 await chooseFromMenu(b, fieldControl('decoration.artwork'), 'furniture');
@@ -913,7 +913,7 @@ try {
                 const cursor = (await state()).cursor;
                 const opened = await showPages();
                 await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(1) button`);
+                await click(`${hook('pages.list')} li:nth-child(1) ${hook('pages.select')}`);
                 await b.evaluate(
                     `document.querySelector(${jsHook('pages.list', ' li:nth-child(1) button')}).focus()`,
                 );
@@ -930,7 +930,7 @@ try {
                 await b.wait(async () => (await source()) === masterExample);
                 await ready();
                 await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(2) button`);
+                await click(`${hook('pages.list')} li:nth-child(2) ${hook('pages.select')}`);
                 await click(hook('menu.page'));
                 await click(hook('page-menu.delete'));
                 await b.wait(

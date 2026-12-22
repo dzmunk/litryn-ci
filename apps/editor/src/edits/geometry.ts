@@ -79,15 +79,26 @@ export const treeShape = (graph: PublishingState | null) =>
 // written before it renumbers it (PUBLISHING "Paginate and page order").
 export const ordinalKey = (key: string) =>
     /@(?:frame|page|paginate|spread)[1-9][0-9]*(?![A-Za-z0-9_-])/.test(key);
-// What every ordinal name is numbered against: the tree's shape, its owners (pages, paginates,
-// artworks and spreads, in source order, with their ids) and the source's frames. An ordinal
-// name is kept while this holds; after it changes, the name may stand for another element.
-// Generated frames and pages are left out, so text flowing onto another page keeps it.
+// The owners (pages, paginates, artworks and spreads, in source order, with their ids): what a
+// page's, paginate's or spread's ordinal name is numbered against, kept while the tree inside
+// them changes.
+const ownerShape = (graph: PublishingState | null) =>
+    graph?.outcome === 0 ? (graph.owners ?? []).map((o) => `${o.kind}:${o.id}`).join(',') : '';
+/** Whether a page's ordinal name (`@pageN`) still holds in each graph read: false once the owners
+ * changed from the graph read before. */
+export function ownersKept() {
+    let last = '';
+    return (graph: PublishingState | null) => last === (last = ownerShape(graph));
+}
+// What every ordinal name is numbered against: the tree's shape, its owners and the source's
+// frames. An ordinal name is kept while this holds; after it changes, the name may stand for
+// another element. Generated frames and pages are left out, so text flowing onto another page
+// keeps it.
 export const ordinalShape = (graph: PublishingState | null) =>
     graph?.outcome === 0
         ? [
               treeShape(graph),
-              (graph.owners ?? []).map((o) => `${o.kind}:${o.id}`).join(','),
+              ownerShape(graph),
               (graph.frames ?? [])
                   .filter((f) => !f.generated)
                   .map((f) => f.id)

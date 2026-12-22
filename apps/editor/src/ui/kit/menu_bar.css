@@ -28,4 +28,7 @@
     top: calc(100% + var(--s-1));
     left: 0;
     min-width: var(--kit-menu-bar-min);
+    /* A menu longer than the window scrolls rather than running off its foot. */
+    max-height: calc(100dvh - var(--h-menu-bar) - var(--s-4));
+    overflow-y: auto;
 }

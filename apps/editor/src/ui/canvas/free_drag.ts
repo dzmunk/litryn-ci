@@ -15,7 +15,7 @@ export type FreeMode = 'move' | 'size' | 'scale' | 'run';
 export type FreeDrag = BoxDrag;
 export type Box = { x: number; y: number; width: number; height: number };
 /** A line's two ends, its start and the end its `to` reaches. */
-type Run = { x1: number; y1: number; x2: number; y2: number };
+export type Run = { x1: number; y1: number; x2: number; y2: number };
 
 /** The grips of a box, each named for its compass point, with its cursor. */
 export const GRIPS: readonly (Grip & { name: string; cursor: string })[] = [

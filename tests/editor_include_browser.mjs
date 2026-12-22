@@ -28,7 +28,6 @@ import {
     openLayers,
     openSourcePane,
     queriesQuiet,
-    selectObject,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
@@ -180,7 +179,7 @@ try {
             await click(hook('pages.toggle'));
         // A page chosen in Pages: Properties shows its numbering, on the page's producer.
         const ownerOf = async (i) => {
-            await click(`${hook('pages.list')} li:nth-child(${i}) button`);
+            await click(`${hook('pages.list')} li:nth-child(${i}) ${hook('pages.select')}`);
             await b.wait(() =>
                 b.evaluate(
                     `!document.querySelector(${jsHook('page-numbering.style', ' .kit-dropdown__trigger')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
@@ -423,7 +422,7 @@ try {
             b.evaluate(`document.querySelectorAll(${jsHook('pages.list', ' > li')}).length===6`),
         );
         await openLayers(b);
-        await click(`${hook('pages.list')} li:nth-child(1) button`);
+        await click(`${hook('pages.list')} li:nth-child(1) ${hook('pages.select')}`);
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHook('layers.list', ' li[data-kind=group]')})&&!!document.querySelector(${jsHook('layers.list', ' li[data-layer=slip]')})`,
@@ -444,6 +443,12 @@ try {
             ),
         );
         await click(`${hook('layers.list')} li[data-layer=slip] ${hook('layers.select')}`);
+        // Rename… from the row's menu (Shift+F10) shows the Name form.
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(`${hook('layers.list')} li[data-layer=slip] ${hook('layers.select')}`)}).focus()`,
+        );
+        await b.key('F10', ['Shift']);
+        await click(hook('layers.menu-rename'));
         await b.evaluate(
             `(()=>{const n=document.querySelector(${jsHook('object.name')});n.value='note';n.dispatchEvent(new Event('input',{bubbles:true}))})()`,
         );
@@ -476,7 +481,7 @@ try {
             ))
         )
             await click(hook('pages.toggle'));
-        await click(`${hook('pages.list')} li:nth-child(${river}) button`);
+        await click(`${hook('pages.list')} li:nth-child(${river}) ${hook('pages.select')}`);
         await click(hook('pages.add'));
         await b.wait(async () => (await source()) !== book);
         const added = await source();
@@ -557,7 +562,30 @@ try {
         await b.wait(async () => (await source()) === slipped);
         await ready();
         await openProperties();
-        await selectObject(b, 'note');
+        // Review lists the overset story among the problems; Select Frame chooses the frame it
+        // runs out of, where Properties' Story section offers Fit frame to text.
+        const pressed = (hooked) =>
+            b.evaluate(
+                `[...document.querySelectorAll(${JSON.stringify(hooked)})].some(e=>e.getAttribute('aria-pressed')==='true'||e.getAttribute('aria-checked')==='true'||e.checked)`,
+            );
+        const workspace = (await pressed(hook('view.workspace-design')))
+            ? hook('view.workspace-design')
+            : hook('view.workspace-write');
+        await click(hook('view.workspace-review'));
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(hook('problems.capacity') + ' [data-test-key="notes"]')})?.textContent.includes('overset')`,
+            ),
+        );
+        await ready();
+        await click(
+            `${hook('problems.capacity')} [data-test-key="notes"] ${hook('problems.capacity-show')}`,
+        );
+        await b.wait(() =>
+            b.evaluate(
+                `[...document.querySelectorAll(${JSON.stringify(hookKey('properties.object', 'note'))})].some(e=>!e.hidden)`,
+            ),
+        );
         await click(hook('story.fit-frame'));
         const fitted = /height: 5mm\)/;
         await b.wait(async () => {
@@ -576,6 +604,7 @@ try {
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === book);
         await ready();
+        await click(workspace);
 
         stage = 'a font added from Dependencies is declared in the main file';
         // The file joins the project and one \\font follows the main file's last declaration,
@@ -958,7 +987,7 @@ try {
             ))
         )
             await click(hook('pages.toggle'));
-        await click(`${hook('pages.list')} li:last-child button`);
+        await click(`${hook('pages.list')} li:last-child ${hook('pages.select')}`);
         // This page was loaded again since Layers last showed (a reloaded chapter session).
         await click(hook('left.layers'));
         await b.wait(() =>

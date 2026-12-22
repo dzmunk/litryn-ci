@@ -321,11 +321,12 @@ match records or walk unchanged ranges. Finish through step 8 before resuming th
 
 **Work order**
 
-Work in dependency order, one stage at a time. Start with the persistent sequence,
-then graph, realization and the evaluated view. Continue through steps 3–7 in order.
-Apply step 8 at each handoff and audit the whole chain at the end. Use the
-[four browser measurements](EDITOR_PERFORMANCE.md#typing-latency) to check product
-impact and choose among tasks within the current stage.
+Work on one stage at a time in dependency order. Start with the persistent sequence,
+then graph, realization and the evaluated view. A later stage can start when its real
+inputs exist. Supply a missing input at its owner. Never bridge the gap with a second
+search or temporary cache. Among ready tasks choose by measured cost and the
+[four browser measurements](EDITOR_PERFORMANCE.md#typing-latency). Keep unfinished
+stages open. Apply step 8 at each handoff and audit the whole chain at the end.
 
 A stage is complete when all of the following hold.
 
@@ -337,6 +338,10 @@ A stage is complete when all of the following hold.
 - Work on unchanged data meets the [counted limits](EDITOR_PERFORMANCE.md#incremental-work-at-semantic-boundaries)
   in each field at all sizes. Explain genuine dependencies with tests. An exception
   still owned by this stage keeps it open.
+- Steady instruction counts for fixed local work are flat at **all three** sizes for
+  prose and notes. Include calls to shared helpers, copies and uncounted work.
+  Isolate and test any growth due to persistent index depth or changed dependencies.
+  Unexplained growth keeps the stage open even when the counted fields pass.
 - Record the result in the owning contract and the next open stage in STATUS.
   Run the [release checks](VALIDATION.md) before publishing.
 
@@ -368,6 +373,10 @@ For each performance change record before and after instruction counts for the a
 functions in the commit, with the build, fixtures, positions and scope. Use steady Callgrind
 counts (three edits less one, divided by two) for a letter at each size, split and join near
 the start, and `tests/counted_work.txt` for every stage. Report prose and notes separately.
+Read exclusive costs and direct caller edges for shared helpers such as
+`litryn_vector_append`. Attribute each edge to the reader requesting the work.
+Inclusive totals contain descendants. Never add nested totals, or charge a copy again
+at its caller. Check the whole profile for work moved across a boundary.
 Aim for Enter at most 1.5 times the letter at the same size and scope. Check absolute work
 as well as the ratio. A flat count for an owner requires every measured field to meet the
 counted-work test, including the middle size. Raw numbers of exception rows alone do not
@@ -486,6 +495,10 @@ reader still scans an unaffected range.
   at a keep boundary. Failure restores the plan generation with its story.
 - Open. Carry multiple ranges through placement, keep each sizing pass's inputs with its
   plans and reject mixed generations. Retain note measurements across region changes.
+- Open. Trace the near-start split with notes at 17, 103 and 264 pages. For each
+  sizing pass compare note placement and the first equal cursor, optimizer replay,
+  loading retained states and newly composed lines. Check final output against cold
+  composition and identify why the smallest fixture takes more work than the middle one.
 - Open. Bound note, area, origin and piece scans. Reuse tails and failed passes up to
   hyphenation breaks. Check against [cost to go](PARAGRAPH_OPTIMIZATION.md#cost-to-go).
 
@@ -517,6 +530,9 @@ reader still scans an unaffected range.
   [Pending pages](PUBLISHING.md#pending-pages) complete by viewport or quiet batch.
 - Open. Reuse whole stretches through producer, verification and installation. Avoid
   outlining every story, holding each unit individually and rebuilding every page frame.
+- Open. Own dispatch through scheduling, handoff, transfer, staging, installation
+  and caret adoption in both browsers on both routes. Track the
+  [phase goals](EDITOR_PERFORMANCE.md#typing-latency) alongside end-to-end latency.
 - Open. Bound background batch work and typing cost after completion. Preserve the
   full directory digest, exact bytes and independent reconstruction.
 

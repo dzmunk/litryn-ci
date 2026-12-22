@@ -1,4 +1,4 @@
-// Page › Add Paginate (PUBLISHING "Paginate and page order"): a paginate with an empty text after the file's last
+// Page › Add Text Flow (PUBLISHING "Paginate and page order"): a paginate with an empty text after the file's last
 // declaration, as large as the page the selection is about (the size written only where it is
 // not the one a paginate writing none takes, `\document`'s else A4, as the engine resolves it),
 // one Undo step; the page's caret then stands in its text.
@@ -46,7 +46,7 @@ async function addPaginate(context: CommandContext): Promise<Outcome> {
 export const paginateSpecs: readonly CommandSpec[] = [
     {
         id: 'page-menu.add-paginate',
-        label: 'Add Paginate',
+        label: 'Add Text Flow',
         scope: 'application',
         shows: true,
         menuTest: 'page-menu.add-paginate',

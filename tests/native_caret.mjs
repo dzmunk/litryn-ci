@@ -2,7 +2,9 @@
 // reader places, on a synthetic page with a manual clock and frames: typing glides it along its
 // line and holds a step back against the typing while the edit lands, drawing that step once the
 // hold ends; an edit that replaced a selection moves it from the range's end at once, whichever
-// way it goes. The browser journey editor_selection_delete_browser.mjs proves it on real pages.
+// way it goes. Text of several characters sent at once hides it until the page places it anew, or
+// the hold ends with no place. The browser journeys editor_selection_delete_browser.mjs and
+// editor_paste_caret_browser.mjs prove it on real pages.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -128,6 +130,42 @@ frame();
 assert.equal(drawn(), 133, 'typing after the deletion holds a step back');
 elapse(1000);
 assert.equal(drawn(), 131);
+elapse(500);
+caret.rested();
+
+// A paste: hidden from its dispatch, through the page's own redraw of the same line and a page
+// retired meanwhile, then drawn at once where the page places it, with no glide from the start.
+caret.place(line(140));
+frame();
+assert.equal(drawn(), 140);
+caret.inserted('a');
+assert.equal(drawn(), 140, 'one letter keeps the caret drawn');
+caret.inserted('e\u0301');
+assert.equal(drawn(), 140, 'one character of two code points keeps it drawn');
+caret.inserted('a paragraph');
+assert.equal(drawn(), undefined, 'hidden from the dispatch');
+frame();
+elapse(200);
+assert.equal(drawn(), undefined, 'still hidden while the edit lands');
+caret.place(null);
+frame();
+assert.equal(drawn(), undefined, 'a page retired meanwhile keeps it hidden');
+caret.place(line(300));
+frame();
+assert.equal(drawn(), 300, "drawn at the paste's end in the frame the page places it");
+elapse(2000);
+assert.equal(drawn(), 300);
+
+// A paste that is never placed anew (refused, or its reply lost): drawn again where the page has
+// it once the hold ends, never hidden for good.
+const kept = line(300);
+caret.place(kept);
+frame();
+caret.inserted('pasted');
+elapse(999);
+assert.equal(drawn(), undefined);
+elapse(1);
+assert.equal(drawn(), 300, 'the hold ends: drawn where the page has it');
 console.log(
-    'PASS the caret glides with typing, holds a step back only while the edit lands, and leaves a selection at once',
+    "PASS the caret glides with typing, holds a step back only while the edit lands, leaves a selection at once, and waits hidden for a paste's end",
 );

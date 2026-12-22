@@ -23,7 +23,7 @@ import type { SourceViews } from './core/source';
 import type { StageTiming } from './core/stage_timing';
 import { languagesKept } from './edits/languages';
 import { createStoreMirror } from './core/store_mirror';
-import { commandServices, type Owners } from './root/command_services';
+import { commandServices, type Owners, steadyShow } from './root/command_services';
 import { mountDialogs } from './root/dialogs';
 import { createServices, type Parts } from './root/services';
 import { createEvents, type DialogName, type Events } from './state/events';
@@ -41,6 +41,7 @@ import { createProperties } from './ui/properties/properties_sections';
 import type { UiContext } from './ui/shell/context';
 import { mountPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
+import { mountPageMenus } from './ui/shell/text_menu';
 import { mountRecoveryItem } from './ui/shell/recovery_item';
 import { unsentText } from './ui/shell/unsent_text';
 import { completionOnInput } from './ui/source/completion_loader';
@@ -70,6 +71,8 @@ let drawUnsent = () => {};
 // The services, filled in creation order, and the owners not yet moved to components.
 const parts = {} as Parts;
 const owners = {} as Owners;
+// Format controls keep their state while an edit lands.
+const showFormats = steadyShow(parts, selection.formats, store);
 const stageTiming: StageTiming = {};
 
 // The elements the services and owners render into, looked up here only (when first asked for).
@@ -161,7 +164,7 @@ function wirePageButtons(commands: Registry, events: Events) {
 function createCommands(): Registry {
     const services = commandServices(parts, owners, {
         hosts,
-        showFormats: selection.formats,
+        showFormats,
         selectInText: (subject) => selection.inText(subject, true),
     });
     return createRegistry(
@@ -193,6 +196,7 @@ function createRoot(): RootPorts {
         mountShell(shell, sourcePane);
         // The page's find bar stands over the pages.
         mountPageFind(ui, element('document-pane'));
+        mountPageMenus(ui, element('document-pane'));
         mountProperties(ui);
         mountLeftPanel(ui);
         mountDialogs(ui, (style) => void parts.queries.style(style));
@@ -295,7 +299,7 @@ function composeServices(root: RootPorts) {
             ui: () => owners.ui,
             commands: () => root.commands,
             declarations: () => store.get().workspace.declarations,
-            showFormats: selection.formats,
+            showFormats,
             showSourceCaret() {
                 selection.source();
                 parts.queries.followParagraph();

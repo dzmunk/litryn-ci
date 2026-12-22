@@ -12,6 +12,16 @@ const objectSelected = (state: EditorState): Availability =>
 const pageChosen = (state: EditorState): Availability =>
     state.selection.page ? true : say('commands.needs-pages');
 
+/** Whether the chosen page is a text flow's (made by its text, or written in it): its verbs then
+ * act on the whole flow, and say so (EDITOR_APP "Pages: text flows and pages"). */
+function flowChosen(state: EditorState) {
+    const graph = state.model.publishing?.graph;
+    const page = graph?.pages.find((p) => p.id === state.selection.page);
+    return !!page && (page.flow ?? page.written) !== null;
+}
+const byOwner = (page: string, flow: string) => (state: EditorState) =>
+    flowChosen(state) ? flow : page;
+
 /** Hands the verb to its owner and reports what it said. */
 function hand(
     context: CommandContext,
@@ -44,7 +54,7 @@ const objectVerb = (
 });
 /** A verb Pages acts on; its id is its menu item's hook. */
 const pageVerb = (
-    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows'>,
+    spec: Pick<CommandSpec, 'id' | 'label' | 'title' | 'menuTest' | 'shows'>,
     action: PageAction,
 ): CommandSpec => ({
     ...spec,
@@ -56,6 +66,7 @@ export const objectSpecs: readonly CommandSpec[] = [
     {
         id: 'object.duplicate',
         label: 'Duplicate',
+        menuTest: 'object-menu.duplicate',
         keys: ['Ctrl+D'],
         scope: 'object',
         shows: false,
@@ -155,6 +166,7 @@ export const pageMenuSpecs: readonly CommandSpec[] = [
         {
             id: 'page-menu.earlier',
             label: 'Move Page Earlier',
+            title: byOwner('Move Page Earlier', 'Move Text Flow Earlier'),
             menuTest: 'page-menu.earlier',
             shows: false,
         },
@@ -164,6 +176,7 @@ export const pageMenuSpecs: readonly CommandSpec[] = [
         {
             id: 'page-menu.later',
             label: 'Move Page Later',
+            title: byOwner('Move Page Later', 'Move Text Flow Later'),
             menuTest: 'page-menu.later',
             shows: false,
         },
@@ -181,6 +194,7 @@ export const pageMenuSpecs: readonly CommandSpec[] = [
     {
         id: 'page-menu.settings',
         label: 'Page Settings',
+        title: byOwner('Page Settings', 'Text Flow Settings'),
         scope: 'application',
         shows: false,
         menuTest: 'page-menu.settings',

@@ -3,7 +3,6 @@
 // on the page or in Source, each one checked edit and one Undo step. The paragraph at the page's
 // caret takes it through `paragraph.set-style`. The target is the one the page or the source
 // holds when the command runs, once typed input has landed.
-import { elementStyleChanges, enclosingHeader } from '../edits/heading_source';
 import { say, shown } from '../messages/say';
 import type { PublishingChange } from '../protocol';
 import type { Outcome } from '../state/slices';
@@ -11,6 +10,7 @@ import { settled } from './composition_commands';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 import { editAt, textPlace } from './text_place';
+import { loadPart } from '../state/code_parts';
 
 /** The style to give, with the document it was chosen in; '' takes an element's own style
  * away. */
@@ -91,7 +91,13 @@ function styleStory(context: CommandContext, arg: unknown) {
 
 /** The edit giving `style` to the heading, list, item or figure whose header holds the caret, or
  * else whose body does (the page's caret is always in a body). */
-function elementEdit(source: string, from: number, to: number, style: string) {
+function elementEdit(
+    { elementStyleChanges, enclosingHeader }: typeof import('../edits/heading_source'),
+    source: string,
+    from: number,
+    to: number,
+    style: string,
+) {
     try {
         return elementStyleChanges(source, from, to, style);
     } catch (error) {
@@ -108,10 +114,13 @@ async function styleElement(context: CommandContext, arg: unknown): Promise<Outc
     if (style && !declared(context, style)) return refused(say('styles.choose-declared'));
     const blocked = await settled(context, document);
     if (blocked) return refused(blocked);
+    // The heading edits load with the first style given to an element.
+    const headings = await loadPart(() => import('../edits/heading_source'));
     const place = await textPlace(context);
     if (typeof place === 'string') return refused(place);
     try {
-        const changes = elementEdit(context.services.source.text(), place.from, place.to, style);
+        const source = context.services.source.text();
+        const changes = elementEdit(headings, source, place.from, place.to, style);
         if (changes.length) await editAt(context, place, changes, undefined, 'input.heading');
         return { kind: 'ok' };
     } catch (error) {

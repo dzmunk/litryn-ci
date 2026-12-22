@@ -23,8 +23,10 @@ import {
     type FreeDrag,
     type FreeMode,
     type Grip,
+    type Run,
 } from './free_drag';
 import type { Gestures, Installation } from './installation';
+import { inTextObjectMenu } from './object_menu_keys';
 import { focusStroke, pagePoint, paintedBox, setAttributes } from './svg';
 
 type Drag = FreeDrag & { pointer: number; x: number; y: number };
@@ -155,7 +157,10 @@ function drawer(
     };
 }
 
+/** An object in text's keys: Delete removes it, Enter and Space select it, and the Menu key or
+ * Shift+F10, like a right click, select it and open its menu (object_menu_keys.ts). */
 export function objectKeys(inst: Installation, layer: SVGGElement, key: string) {
+    inTextObjectMenu(inst, layer, key);
     layer.addEventListener(
         'keydown',
         (event) => {
@@ -320,6 +325,28 @@ function move(h: Handle, event: PointerEvent) {
 
 // Keep the preview in place while the one checked move lands. An installation
 // replaced meanwhile has already restored its own paint.
+/** A line in text dragged across, up or left (`ends` from its `run`): written held in a group sized
+ * to it, its preview kept until that lands. Refused, the old publication is still current: the line
+ * goes back as it was. */
+function turnLine(h: Handle, drag: FreeDrag, run: Run, ends: Run) {
+    const { inst } = h;
+    if (!inst.ports.lineInGroup) {
+        reset(h);
+        inst.report(say('canvas.line-turned'));
+        return;
+    }
+    h.preview?.(drag);
+    const move = {
+        sx: ends.x1 - run.x1,
+        sy: ends.y1 - run.y1,
+        ex: ends.x2 - run.x2,
+        ey: ends.y2 - run.y2,
+    };
+    void inst.ports.lineInGroup(`${h.story} ${h.figure}`, move, inst.context).finally(() => {
+        if (inst.kept()) reset(h);
+    });
+}
+
 function finish(h: Handle, event: PointerEvent, gestures: Gestures) {
     const drag = h.drag;
     if (!drag || drag.pointer !== event.pointerId) return;
@@ -343,19 +370,18 @@ function finish(h: Handle, event: PointerEvent, gestures: Gestures) {
         return;
     }
     // A line written in text has a size of its own only running right of and below its start
-    // (LANGUAGE "Anchored objects", 3310): one turned up or left is drawn, and refused here.
+    // (LANGUAGE "Anchored objects", 3310): one dragged across, down, up or left is written held
+    // in a group sized to it, as the language asks, its preview kept until that lands.
     const ends = draggedRun(run, drag);
-    if (mode === 'run' && gripped && (ends.x2 - ends.x1 < 1 / 128 || ends.y2 - ends.y1 < 1 / 128)) {
-        reset(h);
-        inst.report(say('canvas.line-turned'));
-        return;
-    }
+    const turned =
+        mode === 'run' && gripped && (ends.x2 - ends.x1 < 1 / 128 || ends.y2 - ends.y1 < 1 / 128);
     if (!inst.kept()) {
         reset(h);
         inst.report(say('canvas.select-again'));
         return;
     }
     inst.report('');
+    if (turned) return turnLine(h, drag, run, ends);
     const grip = dragWord(drag, mode);
     gestures.focusFree = h.layer.dataset.publishingFree;
     h.preview?.(drag);

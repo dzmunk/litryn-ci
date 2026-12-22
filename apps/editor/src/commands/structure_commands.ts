@@ -2,18 +2,70 @@
 import { breakChanges } from '../edits/break_source';
 import { titleChanges } from '../edits/title_source';
 import * as v from '../edits/vocabulary_source';
-import { pictures } from './picture_commands';
+import { figuresAsking, pictures } from './picture_commands';
 import { plain, type Maker } from './text_place';
 
-/** Asks the person for a value; null when they cancel. */
-const asked = (question: string, value?: string) => window.prompt(question, value);
+/** What an insert asks before it is made: the Ask dialog's title, label, first value and action,
+ * the check that refuses a place before asking, and the change made with the answer. */
+export interface Asked {
+    title: string;
+    label: string;
+    value: string;
+    action: string;
+    check?: (source: string, from: number, to: number) => void;
+    make(source: string, from: number, to: number, answer: string): ReturnType<Maker>;
+}
 
-const prompted =
-    (question: string, value: string | undefined, make: typeof v.tableChanges): Maker =>
-    (source, from, to) => {
-        const answer = asked(question, value);
-        return answer === null ? null : { changes: make(source, from, to, answer) };
-    };
+const changes =
+    (
+        make: (
+            source: string,
+            from: number,
+            to: number,
+            answer: string,
+        ) => ReturnType<typeof v.tableChanges>,
+    ) =>
+    (source: string, from: number, to: number, answer: string) => ({
+        changes: make(source, from, to, answer),
+    });
+
+/** The inserts that ask for a value, by name. */
+export const asking: Record<string, Asked> = {
+    ...figuresAsking,
+    link: {
+        title: 'Link',
+        label: 'Address, or the id of a heading, page, frame or story',
+        value: 'https://',
+        action: 'Link',
+        check: v.linkableRange,
+        // The caret follows the link, as Word leaves it, so the next letter is after it.
+        make(source, from, to, answer) {
+            const made = v.linkChanges(source, from, to, answer);
+            return { changes: made, caret: from + made[0]!.insert.length };
+        },
+    },
+    table: {
+        title: 'Table',
+        label: 'Columns x rows',
+        value: '3 x 3',
+        action: 'Insert',
+        // The first cell's word selected, to type over, as Tab selects each next one.
+        make(source, from, to, answer) {
+            const made = v.tableChanges(source, from, to, answer);
+            const { from: at, insert } = made[0]!;
+            const word = /\\row\{(\w+)/.exec(insert)!;
+            const start = at + word.index + '\\row{'.length;
+            return { changes: made, caret: start, selectTo: start + word[1]!.length };
+        },
+    },
+    'cell-rotation': {
+        title: 'Turn Cell',
+        label: 'Degrees counter-clockwise: 0, 90, 180 or 270',
+        value: '90',
+        action: 'Turn',
+        make: changes(v.cellRotationChanges),
+    },
+};
 
 const contents = (kind: 'headings' | 'tables' | 'figures') =>
     plain((source, from, to) => v.contentsChanges(source, from, to, kind));
@@ -30,18 +82,7 @@ export const structures: Record<string, Maker> = {
     contents: contents('headings'),
     'table-contents': contents('tables'),
     'figure-contents': contents('figures'),
-    link: prompted(
-        'Link address, or the id of a heading, page, frame or story',
-        undefined,
-        v.linkChanges,
-    ),
     tab: plain(v.tabChanges),
-    table: prompted('Columns x rows', '3 x 3', v.tableChanges),
-    'cell-rotation': prompted(
-        'Turn the cell by 0, 90, 180 or 270 degrees, counter-clockwise',
-        '90',
-        v.cellRotationChanges,
-    ),
     'discretionary-hyphen': plain(v.discretionaryHyphenChanges),
     'page-break': (source, from, to) => breakChanges(source, from, to, 'page'),
     'column-break': (source, from, to) => breakChanges(source, from, to, 'column'),

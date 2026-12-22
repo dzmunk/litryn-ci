@@ -17,10 +17,21 @@ edits.crop-empty Keep some of the picture inside the crop.
 edits.code-select Select text to mark it as code, or whole lines to make a listing.
 edits.listing-lines Select whole lines to make a listing, or text within one line to mark it as code.
 edits.heading-caret Put the caret in a heading to promote or demote it.
+edits.body-text-none The caret's paragraph is body text already: put it in a heading or a quote to make it body text.
+edits.body-text-id This heading is named {id}, which references may use: make it body text in Source, where the name can be kept or removed.
 edits.heading-level This heading's level is not a number from 1 to 6: change it in Source.
 edits.heading-top A level 1 heading is the highest: it cannot be promoted.
 edits.heading-bottom A level 6 heading is the lowest: it cannot be demoted.
+edits.level-needs-item Put the caret in a list item to change its level.
+edits.level-first-item The first item of a list has no item above it to go under.
+edits.level-outermost This item is in an outermost list: it has no level above it.
+edits.level-literal This item holds literal text: change its level in Source.
 edits.link-plain Select plain text within one line to link it.
+edits.link-none Put the caret in a link first.
+edits.table-caret Put the caret in a table cell first.
+edits.table-row-span This table has a cell spanning rows, whose rows and columns are changed in Source.
+edits.table-last-row This is the table's only row: choose Delete Table to take the table away.
+edits.table-last-column This is the table's only column: choose Delete Table to take the table away.
 edits.no-selection Put the caret where it goes, with nothing selected.
 edits.maths-one-line Select maths within one line, or put the caret where it goes.
 edits.table-size Give the size as columns x rows, such as 3 x 4 (up to 20 x 50).

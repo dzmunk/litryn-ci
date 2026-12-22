@@ -70,18 +70,6 @@ function paired(fields: HTMLElement[]) {
     return rows;
 }
 
-/** Highlight, which Litryn does not yet write: shown disabled, saying so. */
-function highlight() {
-    const field = selectField({
-        label: 'Highlight',
-        choices: [{ value: 'none', label: 'None' }],
-        value: 'none',
-    });
-    field.setDisabled(true);
-    field.control.dataset.tooltip = 'Highlight: not yet available';
-    return field.element;
-}
-
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void) {
     if (spec.kind === 'check')
@@ -143,8 +131,5 @@ export function ownFields(section: string, actions: FieldActions, bound: Bound[]
         sides.add(spec.name, field);
         return field.element;
     });
-    // Highlight stands after Colour.
-    const colour = fields.findIndex((f) => f.dataset.testKey === 'color');
-    if (colour >= 0) fields.splice(colour + 1, 0, highlight());
     return paired(fields);
 }

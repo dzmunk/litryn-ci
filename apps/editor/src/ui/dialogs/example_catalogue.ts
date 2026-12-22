@@ -295,7 +295,7 @@ export const examples: Example[] = [
         filename: 'Continuous pages.litryn',
         source: continuation,
         tryThis:
-            'Type at the end of the guide until its last page fills: a new guide page appears before the back page, and Undo takes it away. Click a guide page in Pages and type 4in in Top margin under Pages of paginate: every guide page follows.',
+            'Type at the end of the guide until its last page fills: a new guide page appears before the back page, and Undo takes it away. Click a guide page in Pages and type 4in in Top margin under Text flow: every guide page follows.',
     },
     {
         name: 'Fixed capacity',
@@ -331,7 +331,7 @@ export const examples: Example[] = [
         filename: 'Page settings.litryn',
         source: pageSettings,
         tryThis:
-            'The document says the paper, margins, decorations and footer once, and the notes say only what differs. Click a notes page in Pages and choose A4 in Paper under Pages of paginate: only the notes’ pages turn A4; in Source change size: a5 to a4 and every page follows.',
+            'The document says the paper, margins, decorations and footer once, and the notes say only what differs. Click a notes page in Pages and choose A4 in Paper under Text flow: only the notes’ pages turn A4; in Source change size: a5 to a4 and every page follows.',
     },
     {
         name: 'Spread',
@@ -485,7 +485,7 @@ export const examples: Example[] = [
         filename: 'Balanced columns.litryn',
         source: columnBalance,
         tryThis:
-            'Page 2’s two columns end level. Choose a notes page in Pages and turn off Properties › Pages of paginate › Balance the last page: page 2 fills its left column first. With Select objects, click the summary frame and choose black for Column rule: its gutters hold rules.',
+            'Page 2’s two columns end level. Choose a notes page in Pages and turn off Properties › Text flow › Balance the last page: page 2 fills its left column first. With Select objects, click the summary frame and choose black for Column rule: its gutters hold rules.',
     },
     {
         name: 'Tracking',

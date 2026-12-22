@@ -3,12 +3,15 @@
 // there is one Undo step, and the page's caret then goes to the place the edit leaves it.
 // Generated text maps to no source range, so nothing is inserted in it.
 import type { ChangeSpec } from '@codemirror/state';
-import { say } from '../messages/say';
+import { caretCandidates } from '../edits/caret_after_edit';
+import { say, shown } from '../messages/say';
 import type { CommandContext } from './registry';
 import { settle } from './settle';
 import { shellHoldsKeyboard } from '../core/shell_keyboard';
 
-export type Made = { changes: ChangeSpec; caret?: number } | null;
+/** An edit's changes, and where it leaves the caret: at `caret`, or selecting `caret`–`selectTo`
+ * (a word to type over). */
+export type Made = { changes: ChangeSpec; caret?: number; selectTo?: number } | null;
 export type Maker = (source: string, from: number, to: number) => Made;
 
 export const plain =
@@ -129,12 +132,38 @@ async function placeOnPage(
     return true;
 }
 
-/** Where the text that stood just before `at` now ends, found from `from` on: the caret's place
- * after an edit that wrapped or moved it. */
-function after(before: string, text: string, from: number) {
-    if (!before) return null;
-    const found = text.indexOf(before, Math.max(0, from));
-    return found < 0 ? null : found + before.length;
+/** The command that opened a dialog has finished. Give its answer a turn of its own,
+ * including the return to the page's caret. A key after confirmation then waits even
+ * when the new publication is current before its selection has been revealed. */
+export function dialogEdit(context: CommandContext, place: Place) {
+    const { session, input, source } = context.services;
+    const owner = session.current?.document;
+    const revision = session.current?.revision;
+    const text = source.text();
+    return (make: Maker) => {
+        const apply = async () => {
+            const current = session.current;
+            if (
+                !current ||
+                current.document !== owner ||
+                current.revision !== revision ||
+                source.text() !== text
+            )
+                return context.notify(say('editor.changed-meanwhile'));
+            const made = make(text, place.from, place.to);
+            if (made)
+                await editAt(
+                    context,
+                    place,
+                    made.changes,
+                    made.caret,
+                    'input.vocabulary',
+                    made.selectTo,
+                );
+        };
+        const answer = place.page ? input.inTurn(apply, { onPage: true }) : apply();
+        void answer.catch((error) => context.notify(shown(error)));
+    };
 }
 
 /** One source edit at `place`, as the person's own input; the keyboard stays where it was,
@@ -146,36 +175,42 @@ export async function editAt(
     changes: ChangeSpec,
     caret: number | undefined,
     userEvent: string,
+    selectTo?: number,
 ) {
     const { source } = context.services;
     const old = source.text();
     source.show(place.from, place.to);
     source.edit(changes, caret, userEvent, true);
     if (!place.page) return source.focus();
-    await caretBack(context, place, old, caret);
+    await caretBack(context, place, old, caret, selectTo);
 }
 
-/** The page's caret where an edit at `place` left it, the source having read `old` before it: at
- * `caret` when the edit names one, else after the text that stood before the caret (or before the
- * selection), else at the end of Source's selection. */
+/** The page's caret where an edit at `place` left it, the source having read `old` before it: the
+ * first place the page has of those `caretCandidates` gives (the edit's own `caret`, the text that
+ * stood round the caret, Source's mapped selection). */
 export async function caretBack(
     context: CommandContext,
     place: Place,
     old: string,
     caret?: number,
+    selectTo?: number,
 ) {
     const { source } = context.services;
-    const near = (at: number) => old.slice(Math.max(0, at - 16), at);
-    const text = source.text(),
-        mapped = source.selection();
-    const start = Math.max(0, place.from - 16);
-    const candidates = [
+    // A word to type over is selected, where the page has it.
+    if (
+        caret !== undefined &&
+        selectTo !== undefined &&
+        (await showOnPage(context, caret, selectTo))
+    )
+        return;
+    const candidates = caretCandidates(
+        old,
+        source.text(),
+        place.from,
+        place.to,
         caret,
-        after(near(place.to), text, start),
-        after(near(place.from), text, start),
-        mapped.to,
-    ];
+        source.selection().to,
+    );
     const asked = keyboardAt();
-    for (const at of new Set(candidates))
-        if (at !== undefined && at !== null && (await showOnPage(context, at, at, asked))) return;
+    for (const at of candidates) if (await showOnPage(context, at, at, asked)) return;
 }

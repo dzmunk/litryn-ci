@@ -88,6 +88,18 @@ function extended(
     });
 }
 
+/** The field's value, written, shows in the well too. */
+function wellFollows(field: object, well: { value: string | null }) {
+    const text = Object.getOwnPropertyDescriptor(field, 'value')!;
+    Object.defineProperty(field, 'value', {
+        get: text.get,
+        set: (value: string) => {
+            text.set!.call(field, value);
+            well.value = wellValue(value);
+        },
+    });
+}
+
 export function paintField(
     options: Hooked & {
         label: string;
@@ -96,8 +108,12 @@ export function paintField(
     },
 ): KitPaintField {
     let offered: Offered = { swatches: [], none: false };
+    // A hint ("#1e3c5a or a colour name") is longer than the field: it is the field's tooltip,
+    // and the field stays empty, or muted with the paint in force, until a paint is written.
+    const hint = options.placeholder?.includes(' ') ? options.placeholder : undefined;
     const field = textField({
         ...options,
+        placeholder: hint ? undefined : options.placeholder,
         onCommit: (value) => {
             well.value = wellValue(value);
             options.onCommit?.(value);
@@ -123,14 +139,8 @@ export function paintField(
     well.classList.add('kit-paint-field__well');
     field.control.after(menu, well);
     field.element.classList.add('kit-paint-field');
-    const text = Object.getOwnPropertyDescriptor(field, 'value')!;
-    Object.defineProperty(field, 'value', {
-        get: text.get,
-        set: (value: string) => {
-            text.set!.call(field, value);
-            well.value = wellValue(value);
-        },
-    });
+    if (hint) field.control.title = hint;
+    wellFollows(field, well);
     return extended(
         field,
         well,

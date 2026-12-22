@@ -15,7 +15,7 @@ const press = (key: string, code: string, mods: string[] = [], extra = {}): KeyE
 const bindings = commandSpecs.flatMap((s) =>
     (s.keys ?? []).map((keys) => ({ id: s.id, keys, scope: s.scope })),
 );
-const run = (event: KeyEventLike, context: 'text' | 'field' | 'object' = 'text') =>
+const run = (event: KeyEventLike, context: 'page' | 'text' | 'field' | 'object' = 'text') =>
     resolveKey(bindings, event, context);
 
 test('the ruled map: Word and Docs keys for undo, redo, link and export', () => {
@@ -25,6 +25,15 @@ test('the ruled map: Word and Docs keys for undo, redo, link and export', () => 
     assert.equal(run(press('k', 'KeyK', ['Ctrl'])), 'insert.link');
     assert.equal(run(press('p', 'KeyP', ['Ctrl'])), 'file.export');
     assert.equal(run(press('h', 'KeyH', ['Ctrl'])), 'edit.replace');
+});
+
+test("Tab is the page's (next cell, list level, tab) and Source keeps its own", () => {
+    assert.equal(run(press('Tab', 'Tab'), 'page'), 'text.tab');
+    assert.equal(run(press('Tab', 'Tab', ['Shift']), 'page'), 'text.shift-tab');
+    assert.equal(run(press('Tab', 'Tab'), 'text'), null);
+    assert.equal(run(press('Tab', 'Tab'), 'field'), null);
+    assert.equal(run(press('b', 'KeyB', ['Ctrl']), 'page'), 'format.strong');
+    assert.equal(run(press('N', 'KeyN', ['Ctrl', 'Shift']), 'page'), 'paragraph.body-text');
 });
 
 test('⌘ stands for Ctrl, except ⌘Y, which stays the browser’s', () => {

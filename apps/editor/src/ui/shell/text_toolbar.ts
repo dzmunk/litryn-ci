@@ -1,7 +1,7 @@
 // The Text tool's context toolbar (the workspace design's §4): the paragraph's style; its font,
 // weight and size; the character formats; its colour; its alignment and leading; lists; links,
-// notes, references and inserts; in a wide window also tracking, capitals, the spaces round the
-// paragraph and hyphenation. Each control is the Properties field or the menu command of the
+// notes, references and inserts; then character style, tracking, capitals, the spaces round the
+// paragraph and hyphenation, under » More controls when the window is too narrow for them. Each control is the Properties field or the menu command of the
 // same name: a field (text_fields.ts) writes on the caret's paragraph and shows the value in
 // force; a format verb runs its command and is pressed while the format is in force. A control
 // whose command does not exist yet is disabled with the reason. Values are read from the
@@ -12,11 +12,16 @@ import { insertVerbItems } from '../../commands/menus';
 import { loadPart } from '../../state/code_parts';
 import type { EditorState } from '../../state/slices';
 import { button, type KitButton } from '../kit/button';
-import { colourWell } from '../kit/colour_well';
 import { make } from '../kit/dom';
 import { menuButton } from '../kit/menu';
-import { tooltip } from '../kit/tooltip';
-import { type Fields, listsOf, paragraphFields, showFields, type wideFields } from './text_fields';
+import {
+    type Fields,
+    listsOf,
+    paragraphFields,
+    showCharacterStyle,
+    showFields,
+    type wideFields,
+} from './text_fields';
 import { type UiContext, runCommand } from './context';
 import { toolbarOverflow } from './toolbar_overflow';
 
@@ -26,8 +31,6 @@ interface Verb {
      * `x^` and `x_` for superscript and subscript. */
     icon?: string;
     letter?: string;
-    /** Keeps the keyboard in the text it acts on (a format does). */
-    keepsFocus?: boolean;
     test?: string;
 }
 const FORMATS: Verb[] = [
@@ -50,6 +53,8 @@ const FACES: Record<string, () => (Node | string)[]> = {
 const LISTS: Verb[] = [
     { id: 'insert.list', icon: 'bullets' },
     { id: 'insert.numbered-list', icon: 'numbered' },
+    { id: 'list.decrease-level', icon: 'outdent', test: 'toolbar.decrease-level' },
+    { id: 'list.increase-level', icon: 'indent', test: 'toolbar.increase-level' },
 ];
 const NOTES: Verb[] = [
     { id: 'insert.link', icon: 'link', test: 'insert.link' },
@@ -57,7 +62,7 @@ const NOTES: Verb[] = [
     { id: 'insert.reference', icon: 'reference', test: 'insert.reference' },
 ];
 /** A verb as an icon or a letter: its command's label is its name and its tooltip with the keys.
- * A format keeps the keyboard in the text it acts on, so the selection it acts on stays. */
+ * It keeps the keyboard in the text it acts on, so the selection it acts on stays. */
 export function verbButton(ui: UiContext, verb: Verb) {
     const b = button({
         label: ui.commands.spec(verb.id)!.label.replace(/…$/, ''),
@@ -75,8 +80,9 @@ export function verbButton(ui: UiContext, verb: Verb) {
         face.append(...FACES[verb.letter]!());
         b.append(face);
     }
-    if (verb.letter || verb.keepsFocus)
-        b.addEventListener('pointerdown', (event) => event.preventDefault());
+    // The keyboard stays in the text it acts on, as a word processor's ribbon leaves it; a verb
+    // asking a value moves it to its dialog itself.
+    b.addEventListener('pointerdown', (event) => event.preventDefault());
     return b;
 }
 
@@ -93,15 +99,6 @@ export function showVerb(ui: UiContext, id: string, b: KitButton, state: EditorS
         if (pressed === null) b.removeAttribute('aria-pressed');
         else b.setAttribute('aria-pressed', pressed);
     }
-}
-
-/** A control the toolbar shows but no command writes yet. */
-function pending(label: string, icon: string, reason: string) {
-    const b = button({ label, icon, iconOnly: true, variant: 'quiet' });
-    b.disabled = true;
-    b.dataset.tooltip = `${label}: ${reason}`;
-    b.classList.add('text-toolbar__verb');
-    return b;
 }
 
 const group = (...parts: HTMLElement[]) => {
@@ -139,25 +136,18 @@ function insertMenu(ui: UiContext) {
  * alignment and leading; lists and levels; links, notes, references and Insert. */
 function layout(ui: UiContext, c: Fields, button: (id: string) => HTMLElement) {
     const root = make('div', 'text-toolbar');
-    const highlight = colourWell({ label: 'Highlight', kind: 'highlight' });
-    highlight.setDisabled(true);
-    tooltip(highlight, 'Highlight: not yet available');
     root.append(
         group(c.style),
         rule(),
         group(c.font, c.weight, c.size.element),
         rule(),
         group(...FORMATS.map((v) => button(v.id))),
-        group(c.colour, highlight),
+        group(c.colour),
         rule(),
         group(...c.aligns.map(([, b]) => b), c.more),
         group(c.leading.element),
         rule(),
-        group(
-            ...LISTS.map((v) => button(v.id)),
-            pending('Decrease level', 'outdent', 'not yet available'),
-            pending('Increase level', 'indent', 'not yet available'),
-        ),
+        group(...LISTS.map((v) => button(v.id))),
         rule(),
         group(...NOTES.map((v) => button(v.id)), insertMenu(ui)),
         wideGroup(c.wide),
@@ -165,7 +155,8 @@ function layout(ui: UiContext, c: Fields, button: (id: string) => HTMLElement) {
     return root;
 }
 
-/** Shown only in a wide window (the design's 1600 pixels and over). */
+/** Last in the row: where the window is too narrow they are under » More controls, as every
+ * group that does not fit is (toolbar_overflow.ts). */
 function wideGroup(w: ReturnType<typeof wideFields>) {
     const g = group(
         rule(),
@@ -191,6 +182,7 @@ export function createTextToolbar(ui: UiContext) {
     // What does not fit the window moves into the » panel.
     const { root, destroy } = toolbarOverflow(
         layout(ui, c, (id) => verbs.find(([v]) => v.id === id)![1]),
+        { test: 'toolbar.more' },
     );
     let facts: ((s: EditorState) => TextFacts) | null = null;
     const show = () => {
@@ -218,6 +210,8 @@ export function createTextToolbar(ui: UiContext) {
             () => {
                 const state = ui.store.get();
                 for (const [verb, b] of verbs) showVerb(ui, verb.id, b, state);
+                // Character style acts on a selected range, which the formats' reading names.
+                showCharacterStyle(c, state);
             },
         ),
     ];

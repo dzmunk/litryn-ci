@@ -99,13 +99,14 @@ publishing.detach-designed Detach works on a page you designed, not on one a pag
 publishing.choose-artwork Choose an artwork first.
 
 # Pages: their order and their titles.
-publishing.page-move-empty-paginate A paginate with no pages has no place in this order: move its declaration in Source.
+publishing.page-move-empty-paginate A text flow with no pages has no place in this order: move its \paginate in Source.
 publishing.page-no-neighbour This page has no neighbour there.
 publishing.page-not-added No page was added.
 publishing.page-not-deleted No page was deleted.
-publishing.page-delete-made A paginate makes this page from its text, or a spread or break leaves it blank: change the paginate's text or settings instead.
-publishing.page-made-by Made by {maker}: its pages are set in Properties.
-publishing.page-made-by-paginate Made by paginate {paginate}: its pages are set in Properties.
+publishing.page-delete-made A text flow makes this page from its text, or a spread or break leaves it blank: change the text or its flow's settings instead.
+publishing.page-made-by Laid out from the text of {maker}: its pages are set in Properties.
+publishing.page-made-by-paginate Laid out from text flow {paginate}: its pages are set in Properties.
+publishing.flow-head Text flow {flow}: its text makes these pages. Click to fold them away; right-click for its menu.
 publishing.page-blank-spread A blank page, so that the spread after it starts on a left page.
 publishing.page-blank-break A blank page, so that the page after it starts on the side its break asks for (break-before: left or right).
 

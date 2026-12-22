@@ -80,7 +80,7 @@ function emptyMenu(trigger: HTMLButtonElement, label: string) {
  * has more room above and the menu does not fit below, within the window and no higher than the
  * room on its side. Measured from where it stands at the window's corner, so an ancestor that
  * holds fixed boxes (a transform) does not move it. */
-function placeMenu(list: HTMLElement, trigger: HTMLElement) {
+export function placeMenu(list: HTMLElement, trigger: HTMLElement) {
     Object.assign(list.style, { position: 'fixed', top: '0px', left: '0px', maxHeight: '' });
     const origin = list.getBoundingClientRect();
     const at = trigger.getBoundingClientRect();

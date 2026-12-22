@@ -2,7 +2,7 @@
 // to where it was.
 import './dialog.css';
 import { button } from './button';
-import { type Hooked, hooked, make, uid } from './dom';
+import { type Hooked, RETURN_KEYBOARD, hooked, make, uid } from './dom';
 
 type KitDialog = {
     element: HTMLDialogElement;
@@ -89,10 +89,18 @@ export function dialog(options: DialogOptions): KitDialog {
     const { close, body, error, status } = dialogFrame(d, options);
     let returnTo: Element | null = null;
     const focusable = trapFocus(d);
-    d.addEventListener('close', () => {
-        options.onClose?.();
-        if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
+    const restoreKeyboard = () => {
+        // The page's frame takes the keyboard through the shell, which gives it to the page's
+        // input there (RETURN_KEYBOARD); any other control takes it back itself.
+        if (returnTo instanceof HTMLIFrameElement)
+            d.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+        else if (returnTo instanceof HTMLElement && returnTo.isConnected) returnTo.focus();
         returnTo = null;
+    };
+    d.addEventListener('close', () => {
+        if (d.open) return;
+        options.onClose?.();
+        restoreKeyboard();
     });
     return {
         element: d,
@@ -104,7 +112,12 @@ export function dialog(options: DialogOptions): KitDialog {
             d.showModal();
             (focusable().find((e) => e !== close) ?? close).focus();
         },
-        close: () => d.close(),
+        close() {
+            d.close();
+            // The browser queues the close event. A key after confirmation can arrive
+            // first, so return focus while the page still has its input.
+            restoreKeyboard();
+        },
         setError: line(error),
         setStatus: line(status),
     };

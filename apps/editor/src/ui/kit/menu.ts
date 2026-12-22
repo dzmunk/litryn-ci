@@ -2,7 +2,7 @@
 // Arrows, Home and End move; Enter chooses; Escape closes and returns focus; Tab closes.
 import './menu.css';
 import { type ButtonOptions, type KitButton, button } from './button';
-import { type Hooked, hooked, make, uid } from './dom';
+import { type Hooked, RETURN_KEYBOARD, hooked, make, uid } from './dom';
 
 export type MenuItem =
     | (Hooked & {
@@ -38,9 +38,6 @@ export function applyMenuItem(b: HTMLButtonElement, item: Entry) {
 }
 
 /** A menu item's button: choosing it closes the menu, then runs it. */
-/** The event a menu entry chosen with the mouse sends up, for the shell to give the keyboard
- * back to the pane the person was editing in. */
-export const RETURN_KEYBOARD = 'kit-return-keyboard';
 
 export function menuEntry(item: Entry, close: Close) {
     const b = hooked(make('button', 'kit-menu__item'), item.test);

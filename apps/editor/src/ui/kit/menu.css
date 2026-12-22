@@ -16,7 +16,9 @@
 .kit-menu--context {
     position: fixed;
 }
+/* A row of its own wherever the menu stands, a toolbar's unbroken line included. */
 .kit-menu__item {
+    display: flex;
     width: 100%;
     min-height: var(--h-row);
     justify-content: flex-start;

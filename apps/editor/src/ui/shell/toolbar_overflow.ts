@@ -6,7 +6,7 @@ import './toolbar_overflow.css';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
 
-/** Whether an item takes space in its row (a group shown only in a wide window may not). */
+/** Whether an item takes space in its row (a hidden one does not). */
 const shown = (item: Element) => item.getClientRects().length > 0;
 
 /** The last item still shown in the row. */
@@ -45,13 +45,18 @@ function popover(more: HTMLButtonElement, panel: HTMLElement) {
 
 /** `row` in a box as wide as it may be, with a » button after it for the items that do not fit;
  * the box's width alone fits them (the button showing changes the row's, not the box's). */
-export function toolbarOverflow(row: HTMLElement) {
+export function toolbarOverflow(row: HTMLElement, options: { test?: string } = {}) {
     const items = [...row.children] as HTMLElement[];
     const panel = make('div', 'toolbar-overflow__panel');
     panel.setAttribute('role', 'group');
     panel.setAttribute('aria-label', 'More controls');
     panel.hidden = true;
-    const more = button({ label: 'More controls', icon: 'chevRight', iconOnly: true });
+    const more = button({
+        label: 'More controls',
+        icon: 'chevRight',
+        iconOnly: true,
+        test: options.test,
+    });
     more.classList.add('toolbar-overflow__more');
     more.setAttribute('aria-haspopup', 'true');
     more.setAttribute('aria-expanded', 'false');

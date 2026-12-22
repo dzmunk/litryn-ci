@@ -7,9 +7,8 @@
 // session moves the object's call there, its anchor kept, one Undo step.
 import { say } from '../../messages/say';
 import { objectKeys } from './free_handles';
-import type { EditorState } from '../../state/slices';
 import type { Installation } from './installation';
-import { focusStroke, pagePoint, paintedBox, setAttributes, svgFactory } from './svg';
+import { focusStroke, pagePoint, paintedBox, setAttributes } from './svg';
 
 type Drag = { pointer: number; x: number; y: number; target: string[] | null; moved: boolean };
 
@@ -179,33 +178,4 @@ function start(inst: Installation, page: SVGSVGElement, layer: SVGGElement, even
     layer.setPointerCapture(event.pointerId);
     layer.focus({ preventScroll: true });
     return { pointer: event.pointerId, x: p.x, y: p.y, target: null, moved: false };
-}
-
-/** A selection can come from Layers or the text caret, with no focused handle. Keep the
- * visible choice independent of tool installations and leave all pointer input alone. */
-export function inTextOutline() {
-    let outline: SVGRectElement | null = null;
-    return (root: Document | null, { selection: { subject }, publication }: EditorState) => {
-        outline?.remove();
-        outline = null;
-        if (!root || subject.kind !== 'in-text' || subject.publication !== publication.id) return;
-        const shape = root.querySelector<SVGGElement>(
-            `g[data-object="${CSS.escape(subject.key)}"]`,
-        );
-        const page = shape?.closest<SVGSVGElement>('svg.page');
-        if (!shape || !page) return;
-        const box = paintedBox(page, shape);
-        if (!box) return;
-        outline = svgFactory(root)('rect');
-        setAttributes(outline, {
-            ...box,
-            'data-chosen-in-text': subject.key,
-            'pointer-events': 'none',
-            fill: 'none',
-            stroke: '#2254a2',
-            'stroke-width': '0.03125',
-            'aria-hidden': 'true',
-        });
-        page.append(outline);
-    };
 }

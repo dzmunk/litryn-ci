@@ -33,19 +33,25 @@
     margin: 0 0 var(--s-3);
     padding: 0;
 }
+/* A row: grip, name, Hide and Lock on one line, whatever the panel's width; a long name takes more
+   lines rather than be cut, and the badges a line of their own under it. */
 #layers-list li {
     align-items: center;
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: var(--s-1);
 }
 #layers-list .layer-name {
-    flex: 1 1 70px;
     min-width: 0;
-    overflow: hidden;
+    overflow-wrap: anywhere;
     text-align: start;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: normal;
+}
+#layers-list .layers__badges {
+    grid-column: 2 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1);
 }
 #layers-list .layer-name[aria-pressed='true'] {
     font-weight: var(--w-strong);

@@ -1,9 +1,9 @@
 // What Pages › Outline shows on the page, and writes at the caret, on the page or in Source: a
 // reference to an entry, one source edit and one Undo step, made once typed input has landed.
-import { targetReferenceChanges } from '../edits/references';
 import { say, shown } from '../messages/say';
 import type { Outcome } from '../state/slices';
 import { refused } from './property_commands';
+import { loadPart } from '../state/code_parts';
 import type { CommandContext, CommandSpec } from './registry';
 import { editAt, showOnPage, textPlace } from './text_place';
 
@@ -18,6 +18,7 @@ export interface ReferenceTarget {
 
 async function insertReference(context: CommandContext, arg: unknown): Promise<Outcome> {
     const target = arg as ReferenceTarget;
+    const { targetReferenceChanges } = await loadPart(() => import('../edits/references'));
     const place = await textPlace(context);
     if (typeof place === 'string') return refused(place);
     if (place.from !== place.to) return refused(say('outline.reference-caret'));

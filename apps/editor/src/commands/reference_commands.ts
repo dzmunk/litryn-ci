@@ -10,10 +10,10 @@ import {
     type Shown,
     targetReferenceChanges,
 } from '../edits/references';
-import { say, shown as shownError } from '../messages/say';
+import { say } from '../messages/say';
 import type { ReferenceRow } from '../state/events';
 import type { CommandContext } from './registry';
-import { editAt, textPlace } from './text_place';
+import { dialogEdit, textPlace } from './text_place';
 
 const KINDS: Record<string, string> = {
     heading: 'Heading',
@@ -78,27 +78,19 @@ export async function pickReference(context: CommandContext, page: boolean) {
     const place = await textPlace(context);
     if (typeof place === 'string') return context.notify(place);
     if (place.from !== place.to) return context.notify(say('outline.reference-caret'));
+    const edit = dialogEdit(context, place);
     const found = await targets(context);
     if (typeof found === 'string') return context.notify(found);
-    const source = context.services.source.text();
     context.events.emit('pick-reference', {
         rows: found.map(rowOf),
         shown: page ? 'page' : 'label',
         choose(index, shown) {
             const target = found[index];
             if (!target) return;
-            // The document stands still while the dialog is open; a change meanwhile refuses.
-            if (context.services.source.text() !== source)
-                return context.notify(say('editor.changed-meanwhile'));
-            try {
-                const made = target.shows.includes(shown as Shown)
-                    ? (shown as Shown)
-                    : target.shows[0]!;
-                const changes = changesFor(source, place.from, target, made, found);
-                void editAt(context, place, changes, undefined, 'input.vocabulary');
-            } catch (error) {
-                context.notify(shownError(error));
-            }
+            const made = target.shows.includes(shown as Shown)
+                ? (shown as Shown)
+                : target.shows[0]!;
+            edit((source, from) => ({ changes: changesFor(source, from, target, made, found) }));
         },
     });
 }

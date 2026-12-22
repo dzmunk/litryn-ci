@@ -310,6 +310,7 @@ try {
             b.evaluate(`document.querySelector(${jsHook('object.rename')}).disabled`),
         );
         await pick('t');
+        await rowMenu(await key('t'), hook('layers.menu-rename'));
         await b.evaluate(
             `(()=>{const n=document.querySelector(${jsHook('object.name')});n.value='top';n.dispatchEvent(new Event('input',{bubbles:true}))})()`,
         );
@@ -322,13 +323,15 @@ try {
 
         stage = 'move translates by one exact delta';
         await pick('a');
+        await rowMenu(await key('a'), hook('layers.menu-move'));
         await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='1/2'`);
         await click(hook('object.move'));
         await b.wait(async () => (await source()).includes('\\rectangle(-- [a]\nx:108pt'));
         await ready();
         // A graphic may leave the page; a frame stays nonnegative, so this moves nothing.
-        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='-2'`);
         await pick('t');
+        await rowMenu(await key('t'), hook('layers.menu-move'));
+        await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='-2'`);
         await click(hook('object.move'));
         await message('off its page');
         await undo(original);
@@ -524,7 +527,7 @@ try {
         ].join('\n');
         await open(shared);
         // The page written in the text paints the paginate's decoration under its own body.
-        await click(`${hook('pages.list')} li:nth-child(2) button`);
+        await click(`${hook('pages.list')} li:nth-child(2) ${hook('pages.select')}`);
         await hasRows('pin', '@decoration:wash');
         await pick('pin');
         await click(hook('arrange.backward'));
@@ -532,6 +535,7 @@ try {
         assert.equal(await source(), shared, 'pin is first in its page: no edit');
         // A decoration is its flow's list entry: no tree action takes its row.
         await pick('@decoration:wash');
+        await rowMenu('@decoration:wash', hook('layers.menu-move'));
         await b.evaluate(`document.querySelector(${jsHook('object.move-x')}).value='1/2'`);
         await click(hook('object.move'));
         await ready();

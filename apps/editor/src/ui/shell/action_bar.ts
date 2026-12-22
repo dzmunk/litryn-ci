@@ -113,7 +113,6 @@ export function createActionBar(ui: UiContext): ActionBarComponent {
         id: 'selection.show-in-source',
         icon: 'source',
         test: 'selection.show-in-source',
-        keepsFocus: true,
     });
     const float = verbButton(ui, {
         id: 'object.float-in-text',

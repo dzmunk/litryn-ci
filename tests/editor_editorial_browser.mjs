@@ -189,7 +189,7 @@ try {
         stage = 'Layers restacks the page written in the feature and nothing else';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
         await openLayers(b);
-        await click(`${hook('pages.list')} li:nth-child(3) button`);
+        await click(`${hook('pages.list')} li:nth-child(3) ${hook('pages.select')}`);
         const rows = () =>
             b.evaluate(
                 `[...document.querySelectorAll(${jsHook('layers.list', ' li')})].map(e=>e.dataset.layer)`,

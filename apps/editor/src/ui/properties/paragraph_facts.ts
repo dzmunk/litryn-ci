@@ -97,6 +97,16 @@ function computedOf(
     return computed;
 }
 
+/** The leading in force where nothing writes one: the default 1.2em of the paragraph's own size
+ * (LANGUAGE §4), in points, so the field shows it and its arrows step from it, never from 0. */
+function withDefaultLeading(effective: ParagraphReading['effective']) {
+    const size = effective?.['font-size'];
+    if (!effective || effective.leading || !size?.endsWith('pt')) return effective ?? {};
+    const points = Number(size.slice(0, -2));
+    if (!Number.isFinite(points) || points <= 0) return effective;
+    return { ...effective, leading: `${Math.round(points * 1.2 * 100) / 100}pt` };
+}
+
 function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
     const s = reading.state!;
     const style = styleName(state, reading);
@@ -149,7 +159,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         indentAfter: after,
         links: linksOf(state, texts),
         computed,
-        effective: reading.effective,
+        effective: withDefaultLeading(reading.effective),
         boxPainted: reading.scopes[0]?.cell || s.paragraphs !== 1 ? undefined : reading.boxPainted,
         // A field acts on every paragraph selected; the style bar's actions on one alone.
         blocked: '',

@@ -21,6 +21,7 @@ import type { previewPlacement } from './placement_preview';
 import type { ObjectPress } from './installation';
 import type { turnHandle } from './turn_handle';
 import type { Handles } from './object_handles';
+import { pageObjectMenu } from './object_menu_keys';
 import { pagePoint } from './svg';
 import { captured, carryPress, followPress, pressLife } from './waiting_press';
 
@@ -50,6 +51,7 @@ export function bindObject(h: Handles, o: ObjectHandle) {
         if (h.gestures.drag) inst.report(say('canvas.finish-gesture'));
         else taken(h, o, waited);
     });
+    pageObjectMenu(h, o.object, o.layer);
     o.layer.addEventListener('pointermove', (event) => move(h, o, event), { signal });
     o.layer.addEventListener('pointerup', (event) => finish(h, o, event), { signal });
     for (const type of ['pointercancel', 'lostpointercapture'])
@@ -77,6 +79,8 @@ function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if ((event.target as Element).closest?.('[data-publishing-outlet]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    const add = h.inst.ports.toggleChosen;
+    if (add && (event.shiftKey || event.ctrlKey || event.metaKey)) return add(o.object);
     const edge = event.target && h.sides?.grips.get(event.target);
     const grip = {
         resize: !!edge || event.target === o.handle,

@@ -1,8 +1,34 @@
 // The dialogs that load when first wanted (docs/EDITOR_APP.md "Browser app structure"): Edit Style
 // and New Style, Insert › Reference… and Date…, and File › Document Info….
-import type { DatePick, ReferencePick } from '../state/events';
+import type { AskValue, DatePick, ReferencePick } from '../state/events';
 import type { UiContext } from '../ui/shell/context';
 import { loadPart } from '../state/code_parts';
+
+/** The dialogs an insert asks with: Reference…, Date… and an insert's question. */
+function mountInsertDialogs(events: UiContext['events']) {
+    // Insert › Reference… and Page Reference… load their dialog when first wanted.
+    let references: Promise<{ open(pick: ReferencePick): void }> | null = null;
+    events.on('pick-reference', (pick) => {
+        references ??= loadPart(() => import('../ui/dialogs/reference_picker')).then((m) =>
+            m.createReferencePicker(),
+        );
+        void references.then((d) => d.open(pick));
+    });
+    // Insert › Date… loads its dialog when first wanted.
+    let dates: Promise<{ open(pick: DatePick): void }> | null = null;
+    events.on('pick-date', (pick) => {
+        dates ??= loadPart(() => import('../ui/dialogs/date_picker')).then((m) =>
+            m.createDatePicker(),
+        );
+        void dates.then((d) => d.open(pick));
+    });
+    // An insert's question (Link…'s address, Table…'s size) loads its dialog when first wanted.
+    let asks: Promise<{ open(ask: AskValue): void }> | null = null;
+    events.on('ask-value', (ask) => {
+        asks ??= loadPart(() => import('../ui/dialogs/ask_value')).then((m) => m.createAskValue());
+        void asks.then((d) => d.open(ask));
+    });
+}
 
 // The Edit Style and New Style dialogs load when first wanted; the style Edit Style shows is read
 // at each revision while it is open.
@@ -31,22 +57,7 @@ export function mountDialogs(ui: UiContext, readStyle: (style: string) => void) 
             if (style) readStyle(style);
         },
     );
-    // Insert › Reference… and Page Reference… load their dialog when first wanted.
-    let references: Promise<{ open(pick: ReferencePick): void }> | null = null;
-    events.on('pick-reference', (pick) => {
-        references ??= loadPart(() => import('../ui/dialogs/reference_picker')).then((m) =>
-            m.createReferencePicker(),
-        );
-        void references.then((d) => d.open(pick));
-    });
-    // Insert › Date… loads its dialog when first wanted.
-    let dates: Promise<{ open(pick: DatePick): void }> | null = null;
-    events.on('pick-date', (pick) => {
-        dates ??= loadPart(() => import('../ui/dialogs/date_picker')).then((m) =>
-            m.createDatePicker(),
-        );
-        void dates.then((d) => d.open(pick));
-    });
+    mountInsertDialogs(events);
     let info: Promise<{ open(): void }> | null = null;
     events.on('open-dialog', (name) => {
         if (name !== 'document-info') return;

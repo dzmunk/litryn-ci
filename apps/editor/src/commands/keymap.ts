@@ -6,9 +6,9 @@
 
 import type { Subject } from '../state/slices';
 
-/** Where a key was pressed: text (the page or the source pane, or no field), a form field, or
- * an object selection without a caret. */
-export type KeyContext = 'text' | 'field' | 'object';
+/** Where a key was pressed: the page's text input, text (the source pane, or no field), a form
+ * field, or an object selection without a caret. */
+export type KeyContext = 'page' | 'text' | 'field' | 'object';
 
 /** The Source pane and the page's text input keep their keys even while
  * the selection changes. Form fields never inherit object shortcuts. */
@@ -16,16 +16,20 @@ export function keyContext(
     event: KeyboardEvent,
     source: HTMLElement | undefined,
     subject: Subject,
+    pageHeld = subject.kind === 'text',
 ): KeyContext {
     const target = event.target as Element | null;
     if (target && source?.contains(target)) return 'text';
+    // The page's text input, once the page holds the keyboard (`pageHeld`), is the page's; before,
+    // its Tab moves the keyboard on, as any control's does, so the keyboard is never held there.
     if (target?.closest?.('input, textarea, select, [role="textbox"]'))
-        return target.ownerDocument === document ? 'field' : 'text';
+        return target.ownerDocument === document ? 'field' : pageHeld ? 'page' : 'text';
     return subject.kind === 'object' && (subject.key || subject.rows?.length) ? 'object' : 'text';
 }
 
-/** Where a binding applies: everywhere, in text, or on an object selection. */
-export type Scope = 'application' | 'text' | 'object';
+/** Where a binding applies: everywhere, in text (on the page or in Source), on the page's text
+ * alone (Tab, which Source keeps for its indent), or on an object selection. */
+export type Scope = 'application' | 'text' | 'page' | 'object';
 
 export interface KeyEventLike {
     key: string;
@@ -128,7 +132,12 @@ export interface Binding {
 }
 
 const admits = (scope: Scope, context: KeyContext) =>
-    scope === 'application' || (scope === 'text' ? context === 'text' : context === 'object');
+    scope === 'application' ||
+    (scope === 'text'
+        ? context === 'text' || context === 'page'
+        : scope === 'page'
+          ? context === 'page'
+          : context === 'object');
 
 /** The command a key event runs in a context, or null. */
 export function resolveKey(bindings: readonly Binding[], event: KeyEventLike, context: KeyContext) {

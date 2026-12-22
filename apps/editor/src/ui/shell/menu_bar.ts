@@ -21,7 +21,8 @@ interface MenuBarComponent {
     destroy(): void;
 }
 
-function menuItems(ui: UiContext, ids: readonly string[], state: EditorState): MenuItem[] {
+/** The items of a menu of commands, each as the registry presents it now. */
+export function menuItems(ui: UiContext, ids: readonly string[], state: EditorState): MenuItem[] {
     return ids.map((id) => {
         if (id === '-') return 'separator';
         const shown = ui.commands.present(id, state);
@@ -122,14 +123,57 @@ function historyButton(ui: UiContext, id: 'edit.undo' | 'edit.redo') {
     return b;
 }
 
-export function createMenuBar(ui: UiContext): MenuBarComponent {
-    const root = make('div', 'menu-bar');
-    root.setAttribute('role', 'banner');
+/** Gives the title its own row while, centred over the bar, it would touch the menus or the view
+ * switches: the extents compared are the same in either layout, so the choice never flips back. */
+function placeTitle(
+    root: HTMLElement,
+    menus: HTMLElement,
+    views: HTMLElement,
+    name: HTMLElement,
+    saved: HTMLElement,
+) {
+    const gap = 8;
+    const place = () => {
+        const bar = root.getBoundingClientRect();
+        const width = saved.getBoundingClientRect().right - name.getBoundingClientRect().left;
+        const left = bar.left + (bar.width - width) / 2;
+        const touches =
+            left < menus.getBoundingClientRect().right + gap ||
+            left + width > (views.firstElementChild ?? views).getBoundingClientRect().left - gap;
+        root.classList.toggle('menu-bar--title-row', touches);
+    };
+    const watch = new ResizeObserver(place);
+    for (const e of [root, menus, name, saved]) watch.observe(e);
+    return () => watch.disconnect();
+}
+
+/** The brand, a link home. */
+function brandLink() {
     const brand = make('a', 'menu-bar__brand', 'Litryn');
     prependIcon(brand, 'brand');
     brand.dataset.test = 'app.home';
     brand.href = './';
     brand.setAttribute('aria-label', 'Litryn Editor');
+    return brand;
+}
+
+/** Undo, Redo, the source pane and the workspace switch, at the bar's end. */
+function viewSwitches(ui: UiContext) {
+    const views = make('div', 'menu-bar__views');
+    const work = workspaceSwitch(ui);
+    work.classList.add('menu-bar__work');
+    const source = sourceToggle(ui);
+    const undo = historyButton(ui, 'edit.undo');
+    undo.dataset.test = 'menu-bar.undo';
+    const redo = historyButton(ui, 'edit.redo');
+    redo.dataset.test = 'menu-bar.redo';
+    views.append(undo, redo, make('span', 'menu-bar__rule'), source, work);
+    return { views, work, source, undo, redo };
+}
+
+export function createMenuBar(ui: UiContext): MenuBarComponent {
+    const root = make('div', 'menu-bar');
+    root.setAttribute('role', 'banner');
     const menus = menuBar({
         label: 'Application',
         menus: menuLayout.map((menu) => ({
@@ -139,19 +183,11 @@ export function createMenuBar(ui: UiContext): MenuBarComponent {
         })),
     });
     const { title, name, saved } = titleBlock();
-    const views = make('div', 'menu-bar__views');
-    const work = workspaceSwitch(ui);
-    work.classList.add('menu-bar__work');
-    const source = sourceToggle(ui);
-    const undo = historyButton(ui, 'edit.undo');
-    undo.dataset.test = 'menu-bar.undo';
-    const redo = historyButton(ui, 'edit.redo');
-    redo.dataset.test = 'menu-bar.redo';
-    const rule = make('span', 'menu-bar__rule');
-    views.append(undo, redo, rule, source, work);
-    root.append(brand, menus, title, views);
+    const { views, work, source, undo, redo } = viewSwitches(ui);
+    root.append(brandLink(), menus, title, views);
     const showHistory = () => historyShown(ui, undo, redo);
     const unwatch = [
+        placeTitle(root, menus, views, name, saved),
         // The facts the commands' states read: not the publication, which changes most often.
         ui.store.watch(
             (s) => [s.session, s.selection, s.workspace] as const,

@@ -47,8 +47,8 @@ function historyAvailable(state: EditorState, undo: boolean): Availability {
     const s = state.session;
     if (s.disconnected) return say('editor.connection-lost');
     if (s.composing) return say('editor.composing');
-    // Work in flight may add the step the press takes: the press waits for it.
-    if (s.busy || s.historyWaiting > 0 || s.pending > 0) return true;
+    // Work in flight may add the step the press takes, which waits; typing adds Undo steps only.
+    if (undo ? s.busy || s.historyWaiting > 0 || s.pending > 0 : s.historyWaiting > 0) return true;
     if (undo ? s.history.cursor === 0 : s.history.cursor === s.history.steps)
         return say(undo ? 'commands.nothing-to-undo' : 'commands.nothing-to-redo');
     return true;

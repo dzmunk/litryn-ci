@@ -2,25 +2,29 @@
 // in Source as one edit each, and formats made or removed at the selection by the native
 // planner.
 import { WRAPPERS } from '../../host/protocol_constants.mjs';
-import { codeChanges } from '../edits/code_source';
-import { headingStepChanges } from '../edits/heading_source';
-import * as v from '../edits/vocabulary_source';
+import type { ParagraphKind } from '../edits/vocabulary_source';
 import type { CommandContext } from './registry';
 import { loadPart } from '../state/code_parts';
 import { formatRefusal } from '../core/visual_formats';
 import { ChangeRefused } from '../core/session_publishing';
 import { say, shown } from '../messages/say';
 import { settle } from './settle';
-import { caretBack, editAt, type Maker, plain, textPlace } from './text_place';
+import type { Asked } from './structure_commands';
+import { caretBack, dialogEdit, editAt, type Maker, plain, textPlace } from './text_place';
+
+// The source edits these commands write load with the first command that writes one, as the
+// structures do: the first view holds the commands, not their edits.
+const vocabulary = () => loadPart(() => import('../edits/vocabulary_source'));
+const headings = () => loadPart(() => import('../edits/heading_source'));
 
 /** One edit at the caret the person works at, on the page or in Source, made by `make` from
  * the source text and the caret's range; it waits for typed input to land first. */
-async function editHere(context: CommandContext, make: Maker, userEvent: string) {
+export async function editHere(context: CommandContext, make: Maker, userEvent: string) {
     const place = await textPlace(context);
     if (typeof place === 'string') return context.notify(place);
     try {
         const made = make(context.services.source.text(), place.from, place.to);
-        if (made) await editAt(context, place, made.changes, made.caret, userEvent);
+        if (made) await editAt(context, place, made.changes, made.caret, userEvent, made.selectTo);
     } catch (error) {
         context.notify(shown(error));
     }
@@ -49,14 +53,40 @@ export async function insertStructure(context: CommandContext, name: string) {
         return paragraphKind(context, name);
     const { session } = context.services;
     const document = session.current?.document;
-    const { structures } = await loadPart(() => import('./structure_commands'));
+    const { asking, structures } = await loadPart(() => import('./structure_commands'));
     if (session.current?.document !== document)
         return context.notify(say('editor.changed-meanwhile'));
+    const asked = asking[name];
+    if (asked) return askThenEdit(context, asked);
     return editHere(context, structures[name]!, 'input.vocabulary');
 }
 
+/** An insert that needs a value: the place is checked, the Ask dialog asks, and the answer is
+ * written there in one edit, unless the document changed while the dialog was open. */
+async function askThenEdit(context: CommandContext, asked: Asked) {
+    const place = await textPlace(context);
+    if (typeof place === 'string') return context.notify(place);
+    const source = context.services.source.text();
+    try {
+        asked.check?.(source, place.from, place.to);
+    } catch (error) {
+        return context.notify(shown(error));
+    }
+    const edit = dialogEdit(context, place);
+    context.events.emit('ask-value', {
+        title: asked.title,
+        label: asked.label,
+        value: asked.value,
+        action: asked.action,
+        choose(answer) {
+            edit((text, from, to) => asked.make(text, from, to, answer));
+        },
+    });
+}
+
 /** Marks the selected text as code: inline \verb, or a \verbatim of whole lines. */
-export function markCode(context: CommandContext) {
+export async function markCode(context: CommandContext) {
+    const { codeChanges } = await loadPart(() => import('../edits/code_source'));
     return editHere(context, plain(codeChanges), 'input.code');
 }
 
@@ -64,11 +94,12 @@ export function markCode(context: CommandContext) {
  * each, or all of them one list or one quote (EDITING "Paragraph kinds"): one native command, the
  * paragraphs' bytes kept, one Undo step. A caret on an empty line or in an empty paragraph makes
  * it an empty one, the caret in it. */
-async function paragraphKind(context: CommandContext, kind: v.ParagraphKind, level = 1) {
+async function paragraphKind(context: CommandContext, kind: ParagraphKind, level = 1) {
+    const { emptyKind } = await vocabulary();
     const place = await textPlace(context);
     if (typeof place === 'string') return context.notify(place);
     const { services } = context;
-    const empty = v.emptyKind(services.source.text(), place.from, place.to, kind, level);
+    const empty = emptyKind(services.source.text(), place.from, place.to, kind, level);
     if (empty && !empty.changes.length) return;
     if (empty) return editAt(context, place, empty.changes, empty.caret, 'input.vocabulary');
     const selection = services.input.selectionCommand(),
@@ -94,7 +125,7 @@ async function paragraphKind(context: CommandContext, kind: v.ParagraphKind, lev
     }
 }
 
-const KIND_NAMES: Record<v.ParagraphKind, string> = {
+const KIND_NAMES: Record<ParagraphKind, string> = {
     heading: 'a heading',
     list: 'a list',
     'numbered-list': 'a numbered list',
@@ -107,11 +138,23 @@ export function heading(context: CommandContext, level: number) {
 }
 
 /** Promotes (`step` -1) or demotes (+1) the heading at the caret by one level. */
-export function headingStep(context: CommandContext, step: -1 | 1) {
+export async function headingStep(context: CommandContext, step: -1 | 1) {
+    const { headingStepChanges } = await headings();
     return editHere(
         context,
         plain((source, from, to) => headingStepChanges(source, from, to, step)),
         'input.heading',
+    );
+}
+
+/** Decrease or Increase level on the list item holding the caret (edits/list_level.ts). */
+export async function listLevel(context: CommandContext, deeper: boolean) {
+    const levels = await loadPart(() => import('../edits/list_level'));
+    return editHere(
+        context,
+        (source, from, to) =>
+            (deeper ? levels.increaseLevelChanges : levels.decreaseLevelChanges)(source, from, to),
+        'input.vocabulary',
     );
 }
 

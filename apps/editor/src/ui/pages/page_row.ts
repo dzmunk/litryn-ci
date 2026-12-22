@@ -1,7 +1,8 @@
-// A page's row in Pages (docs/EDITOR_APP.md "GUI controls"): its miniature with each object's
-// place, its number and label, side, what made it (a paginate, a break, a spread) and its
-// accessible name, under a head where a paginate's or a page's run starts; and its context menu,
-// the Page menu's verbs on that page.
+// A page's row in Pages (docs/EDITOR_APP.md "Pages: text flows and pages"): its miniature with
+// each object's place, its number and label, side, what made it (a paginate, a break, a spread)
+// and its accessible name, under a head where an owner's run starts: a text flow (a paginate,
+// whose pages its text makes) or a designed page; and its context menu, the verbs its owner
+// takes.
 import './page_row.css';
 import { say } from '../../messages/say';
 import { producerName } from '../../edits/pages';
@@ -56,7 +57,7 @@ function miniatureOf(miniature: HTMLElement, graph: PublishingState, index: numb
 }
 
 /** What made page `index`: its paginate's id (a page written in its text too), or its own. */
-function producerOf(graph: PublishingState, index: number) {
+export function producerOf(graph: PublishingState, index: number) {
     const page = graph.pages[index]!;
     const flow = page.flow ?? page.written;
     return flow === null ? page.id : graph.flows[flow].id;
@@ -69,16 +70,23 @@ function groupHead(graph: PublishingState, index: number) {
     let count = 1;
     while (index + count < graph.pages.length && producerOf(graph, index + count) === producer)
         ++count;
-    const head = document.createElement('span');
+    const page = producer === graph.pages[index]!.id;
+    // A text flow's head is a button: it folds its pages away and opens its menu.
+    const head = document.createElement(page ? 'span' : 'button');
     head.className = 'page-row__group';
     head.dataset.test = 'pages.group';
-    const page = producer === graph.pages[index]!.id;
-    head.append(
-        make('b', undefined, producerName(graph, producer)),
-        page ? ' · page' : ` · paginate · ${count} page${count === 1 ? '' : 's'}`,
-    );
+    if (page) head.append(make('b', undefined, producerName(graph, producer)), ' · page');
+    else {
+        head.append(
+            'Text flow · ',
+            make('b', undefined, producerName(graph, producer)),
+            ` · ${count} page${count === 1 ? '' : 's'}`,
+        );
+        head.setAttribute('aria-expanded', 'true');
+        head.title = say('publishing.flow-head', { flow: producerName(graph, producer) });
+    }
     prependIcon(head, page ? 'page' : 'pages');
-    head.title = head.textContent;
+    if (page) head.title = head.textContent;
     return head;
 }
 
@@ -165,35 +173,72 @@ export function pageRow(
     // The blank page before a root spread is no source: it has no actions.
     if (page.opening === 'blank' && page.flow === null) button.disabled = true;
     thumbnails.add(miniature, index, [decimal(page.width), decimal(page.height)]);
-    return { li, button, miniature };
+    return { li, button, miniature, head: head instanceof HTMLButtonElement ? head : null };
 }
 
-/** The row's context menu: Add, Delete and Move Page on that page (`act` chooses it first).
- * A page a paginate makes, or a blank one, offers no Delete Page. */
+/** The row's context menu: a designed page takes Add, Delete and Move Page; a page a text flow
+ * makes takes Go to Page and its flow's verbs, Move Text Flow and its settings, and never Delete
+ * (`act` chooses the page first). A blank page a break makes offers no Delete either. */
 export function pageRowMenu(
     button: HTMLButtonElement,
     index: number,
     page: Page,
-    act: (action: PageAction) => void,
+    act: (action: PageAction | 'go') => void,
 ) {
     if (button.disabled) return;
-    const generated = page.flow !== null || page.opening === 'blank';
-    const verb = (action: PageAction) => ({ onSelect: () => act(action) });
+    const verb = (action: PageAction | 'go') => ({ onSelect: () => act(action) });
     contextMenu(
         button,
         `Page ${index + 1}`,
-        () => [
-            { ...verb('add'), label: 'Add Page', test: 'pages.menu-add' },
-            {
-                ...verb('delete'),
-                label: 'Delete Page',
-                test: 'pages.menu-delete',
-                disabled: generated,
-                reason: say('publishing.page-delete-made'),
-            },
-            { ...verb('earlier'), label: 'Move Page Earlier', test: 'pages.menu-earlier' },
-            { ...verb('later'), label: 'Move Page Later', test: 'pages.menu-later' },
-        ],
+        () =>
+            page.flow !== null
+                ? [
+                      { ...verb('go'), label: 'Go to Page', test: 'pages.menu-go' },
+                      ...flowItems(verb),
+                  ]
+                : [
+                      { ...verb('add'), label: 'Add Page', test: 'pages.menu-add' },
+                      {
+                          ...verb('delete'),
+                          label: 'Delete Page',
+                          test: 'pages.menu-delete',
+                          disabled: page.opening === 'blank',
+                          reason: say('publishing.page-delete-made'),
+                      },
+                      {
+                          ...verb('earlier'),
+                          label: 'Move Page Earlier',
+                          test: 'pages.menu-earlier',
+                      },
+                      { ...verb('later'), label: 'Move Page Later', test: 'pages.menu-later' },
+                      {
+                          ...verb('decorations'),
+                          label: 'Decorations…',
+                          test: 'pages.menu-decorations',
+                      },
+                  ],
         { test: 'pages.menu' },
     );
+}
+
+/** A text flow's verbs: its settings (its pages' Properties), moving it whole, its decorations,
+ * and a designed page added. */
+function flowItems(verb: (action: PageAction | 'go') => { onSelect: () => void }) {
+    return [
+        { ...verb('go'), label: 'Text Flow Settings…', test: 'pages.menu-flow-settings' },
+        { ...verb('earlier'), label: 'Move Text Flow Earlier', test: 'pages.menu-earlier' },
+        { ...verb('later'), label: 'Move Text Flow Later', test: 'pages.menu-later' },
+        { ...verb('decorations'), label: 'Decorations…', test: 'pages.menu-decorations' },
+        { ...verb('add'), label: 'Add Page', test: 'pages.menu-add' },
+    ];
+}
+
+/** A text flow head's menu (its first page chosen by `act`). */
+export function flowHeadMenu(
+    head: HTMLButtonElement,
+    name: string,
+    act: (action: PageAction | 'go') => void,
+) {
+    const verb = (action: PageAction | 'go') => ({ onSelect: () => act(action) });
+    contextMenu(head, `Text flow ${name}`, () => flowItems(verb), { test: 'pages.flow-menu' });
 }

@@ -49,6 +49,9 @@ export interface CommandSpec {
     label: string;
     scope: Scope;
     keys?: readonly string[];
+    /** The keys a menu shows for a command whose keys the browser's own route runs (Cut, Copy,
+     * Paste): shown, never bound. */
+    shortcut?: string;
     /** The hook of its menu item, where a menu lists it. */
     menuTest?: string;
     /** True, or why the command cannot run now: a refused run records the reason. */
@@ -101,7 +104,10 @@ function presentation(spec: CommandSpec, state: EditorState, mac: boolean): Pres
     const checked = spec.checked?.(state);
     return {
         label: spec.title?.(state) ?? spec.label,
-        shortcut: spec.keys?.[0] ? keyLabel(spec.keys[0], mac) : '',
+        shortcut:
+            (spec.keys?.[0] ?? spec.shortcut)
+                ? keyLabel((spec.keys?.[0] ?? spec.shortcut)!, mac)
+                : '',
         disabled: available === true ? '' : available,
         ...(checked === undefined ? {} : { checked }),
         hidden: spec.hidden?.(state) ?? false,
@@ -149,10 +155,9 @@ export function createRegistry(
             const shows = typeof spec.shows === 'function' ? spec.shows(arg) : spec.shows;
             if (spec.turn || shows) context.services.input.asksCaret(shows);
             if (!spec.turn) return record(id, await attempt(spec, arg));
-            const outcome = await context.services.input.inTurn(
-                () => attempt(spec, arg),
-                spec.turn === 'joins',
-            );
+            const outcome = await context.services.input.inTurn(() => attempt(spec, arg), {
+                joins: spec.turn === 'joins',
+            });
             return record(id, outcome ?? { kind: 'refused', reason: say('input.command-again') });
         },
         spec: (id) => byId.get(id),

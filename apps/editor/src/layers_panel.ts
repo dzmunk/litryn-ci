@@ -17,6 +17,9 @@ import type { PublishingChange, PublishingState, SignedInches, TreeAction } from
 import { siblings, stepTarget } from './edits/layer_order';
 import { placeForm } from './layers_place';
 import { frontFirst, eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
+import { badgeLine } from './ui/pages/layer_badges';
+import { layerForms } from './ui/pages/layer_forms';
+import { type Grouping, grouping, madeGroup } from './ui/pages/group_follow';
 import type { ObjectAction } from './state/events';
 import { say, shown } from './messages/say';
 
@@ -58,6 +61,8 @@ export function createLayersPanel(ports: {
     const lockedLayers = new Set<string>();
     let isolated: { page: string; keys: Set<string> } | null = null;
     let renderKey = '';
+    let grouped: Grouping | null = null;
+    const forms = layerForms(document);
     let lifetime: AbortController | null = null;
     /* The one pointer gesture in progress: a row or a declared shape or artwork. */
     type Drop = {
@@ -114,9 +119,10 @@ export function createLayersPanel(ports: {
         const name = nodeName(graph, at);
         return 'the ' + name[0].toLowerCase() + name.slice(1);
     }
-    /* `#N` keys hold only while the tree keeps its shape: after a change N may be another node. */
-    let shape = '';
-    let ordinals = '';
+    /* `#N` keys hold only while the tree keeps its shape: after a change N may be another node. A
+     * key the page chose before the panel loaded names a node of the graph it loads on. */
+    let shape = treeShape(ports.graph());
+    let ordinals = ordinalShape(ports.graph());
     function dropUnnamed(unnamed: (key: string) => boolean) {
         // A hide or isolate that goes still has to be cleared from the page once.
         paintDirty ||=
@@ -462,47 +468,6 @@ export function createLayersPanel(ports: {
         const move = stepTarget(graph, node, action === 'forward');
         if (move) return act('move', ids, move);
     }
-    function badge(text: string, kind: string, title: string) {
-        const span = document.createElement('span');
-        span.className = `layer-badge layer-badge-${kind}`;
-        span.dataset.test = 'layers.badge';
-        span.dataset.badge = kind;
-        span.textContent = text;
-        span.title = title;
-        return span;
-    }
-    function badges(graph: PublishingState, layer: Layer) {
-        const out: HTMLElement[] = [];
-        const node = layer.node === null ? null : graph.nodes[layer.node];
-        const effects = node?.kind === 'group' || node?.kind === 'instance' ? node.effects : null;
-        if (effects?.position || effects?.rotation || effects?.scale)
-            out.push(badge('transform', 'effect', 'This group maps its children into its parent.'));
-        if (effects?.clip) out.push(badge('clip', 'effect', 'This group clips its children.'));
-        if (effects?.mask) out.push(badge('mask', 'effect', 'This group paints through artwork.'));
-        if (effects?.opacity)
-            out.push(badge('opacity', 'effect', 'This group composites at a constant alpha.'));
-        if (effects?.blend)
-            out.push(badge('blend', 'effect', 'This group blends into what lies beneath it.'));
-        if (effects?.shadow) out.push(badge('shadow', 'effect', 'This group casts a shadow.'));
-        if (effects?.glow) out.push(badge('glow', 'effect', 'This group glows around its edges.'));
-        if (effects?.feather)
-            out.push(badge('feather', 'effect', 'This group fades softly at its edges.'));
-        /* Its document layer is listed in non-printing: (LANGUAGE §12), its own or the row's
-         * whose child it is. */
-        if (node?.nonPrinting)
-            out.push(
-                badge(
-                    'non-printing',
-                    'output',
-                    'Its document layer does not print: it shows here and is in no export, unlike Hide.',
-                ),
-            );
-        if (isOff(graph, layer))
-            out.push(
-                badge('hidden here', 'hidden', 'Temporary, in this workspace. Still exported.'),
-            );
-        return out;
-    }
     function grip(graph: PublishingState, layer: Layer, key: string) {
         const handle = document.createElement('span');
         handle.className = 'layer-grip';
@@ -701,6 +666,29 @@ export function createLayersPanel(ports: {
         report('');
         void ports.change(finished.change);
     }
+    /** A row chosen, alone or (`adding`) added to the rows chosen, or taken from them. */
+    function chooseRow(graph: PublishingState, layer: Layer, adding: boolean) {
+        const key = layerKey(graph, layer);
+        forms.hide();
+        if (!adding) chosen.clear();
+        if (chosen.has(key)) chosen.delete(key);
+        else chosen.add(key);
+        name.value = layer.node === null ? '' : graph.nodes[layer.node].id;
+        const rows = selectionLayers(graph, layer.page);
+        const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
+        // A decoration can edit its own wrap, never the derived row.
+        if (rows.length === 1 && decoration(graph, rows[0]))
+            ports.selectObject('', [layerKey(graph, rows[0])]);
+        else ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
+        render(true);
+    }
+    /** Shift+click or Ctrl+click on the page: the object `key` added to the rows chosen, or taken
+     * from them, as the same click on its row. */
+    function toggle(key: string) {
+        const at = page();
+        const layer = at && rowsOf(at.graph, at.page).find((l) => layerKey(at.graph, l) === key);
+        if (at && layer) chooseRow(at.graph, layer, true);
+    }
     function row(graph: PublishingState, layer: Layer) {
         const li = document.createElement('li');
         const key = layerKey(graph, layer);
@@ -717,20 +705,9 @@ export function createLayersPanel(ports: {
         pick.setAttribute('aria-pressed', String(chosen.has(key)));
         if (shared) pick.title = say('layers.row-shared');
         else if (layer.node === null) pick.title = say('layers.row-derived');
-        pick.addEventListener('click', (event) => {
-            if (!(event.ctrlKey || event.metaKey || event.shiftKey)) chosen.clear();
-            if (chosen.has(key)) chosen.delete(key);
-            else chosen.add(key);
-            const id = layer.node === null ? '' : graph.nodes[layer.node].id;
-            name.value = id;
-            const rows = selectionLayers(graph, layer.page);
-            const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
-            // A decoration can edit its own wrap, never the derived row.
-            if (rows.length === 1 && decoration(graph, rows[0]))
-                ports.selectObject('', [layerKey(graph, rows[0])]);
-            else ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
-            render(true);
-        });
+        pick.addEventListener('click', (event) =>
+            chooseRow(graph, layer, event.ctrlKey || event.metaKey || event.shiftKey),
+        );
         pick.addEventListener('keydown', (event) => {
             if (event.key !== 'Delete' && event.key !== 'Backspace') return;
             event.preventDefault();
@@ -746,11 +723,14 @@ export function createLayersPanel(ports: {
             if (!locked.delete(key)) locked.add(key);
             render(true);
         });
-        li.classList.toggle('layer-off', isOff(graph, layer));
+        const off = isOff(graph, layer);
+        li.classList.toggle('layer-off', off);
         // Locked by its own Lock, an ancestor's or its document layer's: the canvas skips it.
         li.toggleAttribute('data-locked', isLocked(graph, layer));
-        li.append(grip(graph, layer, key), pick, ...badges(graph, layer), eye, lock);
-        layerRowMenu(pick, (verb) => {
+        const node = layer.node === null ? null : graph.nodes[layer.node];
+        li.append(grip(graph, layer, key), pick, eye, lock, ...badgeLine(node, off));
+        const unnamed = node && !node.id ? say('layers.rename-unnamed') : undefined;
+        layerRowMenu(pick, unnamed, (verb) => {
             if (!chosen.has(key) || chosen.size > 1) pick.click();
             rowVerbs[verb]();
         });
@@ -764,6 +744,9 @@ export function createLayersPanel(ports: {
             return;
         }
         prune(graph);
+        const made = grouped ? madeGroup(graph, grouped) : undefined;
+        if (made !== undefined) grouped = null;
+        if (typeof made === 'number') chooseGroup(nodeKey(graph, made));
         const page = pageIndex(graph);
         const signature = [
             page,
@@ -851,7 +834,14 @@ export function createLayersPanel(ports: {
         backward: () => arrange('backward'),
         front: () => arrange('front'),
         back: () => arrange('back'),
-        group: subjectsHere((at) => act('group', subjects(at.graph, at.page))),
+        group: subjectsHere(async (at) => {
+            const rows = selectionLayers(at.graph, at.page).filter(editable);
+            const wanted = grouping(
+                at.graph,
+                rows.map((layer) => layer.node!),
+            );
+            if (await act('group', subjects(at.graph, at.page))) ((grouped = wanted), render());
+        }),
         ungroup: () => arrange('ungroup'),
         isolate: subjectsHere((at) => {
             paintDirty = true;
@@ -865,8 +855,9 @@ export function createLayersPanel(ports: {
     const rowVerbs = {
         ...verbs,
         reveal: revealLayer,
-        rename: () => name.focus(),
-        into: () => target.focus(),
+        rename: () => forms.show('rename'),
+        move: () => forms.show('move'),
+        into: () => forms.show('into'),
     };
     for (const [id, verb] of [
         ['layers-forward', 'forward'],
@@ -883,6 +874,11 @@ export function createLayersPanel(ports: {
         said = '';
         await verbs[action]();
         return said;
+    }
+    function chooseGroup(key: string) {
+        chosen.clear();
+        chosen.add(key);
+        ports.selectObject(key, [key]);
     }
     function chooseCanvas(key: string) {
         chosen.clear();
@@ -1237,5 +1233,6 @@ export function createLayersPanel(ports: {
         remove,
         perform,
         chooseCanvas,
+        toggle,
     };
 }

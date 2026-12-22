@@ -45,6 +45,24 @@ try {
             );
         check(await fits(), 'Desktop layout fits');
         await snap('1440');
+        // At 1280 wide the Text toolbar's Size and Leading show their whole values and the
+        // Properties summary keeps its words.
+        await b.viewport(1280, 800);
+        const whole = (field) =>
+            `(()=>{const f=document.querySelector(${field});const i=f?.matches('input')?f:f?.querySelector('input');if(!i||!i.getClientRects().length)return null;const s=getComputedStyle(i),c=document.createElement('canvas').getContext('2d');c.font=s.font;const text=i.value||i.placeholder;return text?c.measureText(text).width<=i.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight)+0.5:null})()`;
+        for (const [name, field] of [
+            ['Size', jsHook('toolbar.size')],
+            ['Leading', jsHook('toolbar.leading')],
+        ]) {
+            await b.wait(async () => (await b.evaluate(whole(field))) !== null);
+            check(
+                await b.evaluate(whole(field)),
+                `The Text toolbar's ${name} value shows whole at 1280`,
+            );
+        }
+        const summary = `(()=>{const e=document.querySelector(${jsHook('properties.summary')});return !e||!e.getClientRects().length||e.scrollWidth<=e.clientWidth})()`;
+        check(await b.evaluate(summary), 'The Properties summary keeps its words at 1280');
+        await b.viewport(1440, 900);
         await click(hook('view.splitter'));
         await b.key('ArrowRight');
         check(

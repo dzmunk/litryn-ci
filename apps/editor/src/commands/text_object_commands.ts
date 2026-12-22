@@ -77,6 +77,13 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         run: async (context, arg) => (await choice()).selectInText(context, arg),
     },
     {
+        id: 'object.line-in-group',
+        label: 'Hold Line in a Group',
+        scope: 'application',
+        shows: false,
+        run: async (context, arg) => (await choice()).lineInText(context, arg),
+    },
+    {
         id: 'object.set-in-text',
         label: 'Set Object Option',
         scope: 'application',
@@ -86,6 +93,7 @@ export const textObjectSpecs: readonly CommandSpec[] = [
     {
         id: 'object.delete',
         label: 'Delete',
+        menuTest: 'object-menu.delete',
         scope: 'application',
         shows: false,
         hidden: (state) => {

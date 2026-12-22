@@ -44,6 +44,16 @@ export interface ReferencePick {
 }
 /** Insert › Date…: each format as it prints today, and what to do with the person's choice, a
  * row's index and whether it updates when the document opens. */
+/** A value an insert asks for before it is made (Link…'s address, Table…'s size), in the editor's
+ * own dialog. */
+export interface AskValue {
+    title: string;
+    label: string;
+    value: string;
+    /** The confirming button's label: Insert, Link. */
+    action: string;
+    choose(answer: string): void;
+}
 export interface DatePick {
     rows: readonly string[];
     choose(index: number, update: boolean): void;
@@ -109,6 +119,20 @@ type EditorEvents = {
     'pick-reference': ReferencePick;
     /** Opens the Date dialog on these formats. */
     'pick-date': DatePick;
+    /** Opens the Ask dialog for one value. */
+    'ask-value': AskValue;
+    /** A right click on an object on the page, already selected: its menu opens at this point of
+     * the window, and `back` gives the object the keyboard again when it closes. */
+    'object-menu': { x: number; y: number; back: () => void };
+    /** A right click on text: its menu opens at this point of the window; `link` is the target of
+     * the link the caret stands in, null when none. */
+    'text-menu': {
+        x: number;
+        y: number;
+        back: () => void;
+        link: string | null;
+        table: boolean;
+    };
 };
 
 export interface Events<E extends Record<string, unknown> = EditorEvents> {

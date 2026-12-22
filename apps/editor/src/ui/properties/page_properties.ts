@@ -14,6 +14,7 @@ import { LENGTH_UNITS } from '../../edits/pages';
 import {
     type Commit,
     committer,
+    pageCommitter,
     keepLastReading,
     type Marked,
     pairRow,
@@ -110,7 +111,7 @@ function numberingSection(commit: Commit, facts: () => PageFacts | null) {
 
 /** A paginate's page box: its named paper, lengths, columns and column balance. */
 function paginateSection(commit: Commit, facts: () => PageFacts | null) {
-    const section = panelSection({ title: 'Pages of paginate', test: 'properties.paginate' });
+    const section = panelSection({ title: 'Text flow', test: 'properties.paginate' });
     const line = make('p');
     line.dataset.test = 'paginate.error';
     const error = refusal(line);
@@ -202,12 +203,12 @@ interface PageProperties {
 
 export function createPageProperties(ui: UiContext): PageProperties {
     const root = make('div', 'properties');
-    const commit = committer(ui);
+    const commit = pageCommitter(ui);
     let facts: PageFacts | null = null;
     const now = () => facts;
     const numbering = numberingSection(commit, now);
     const paginate = paginateSection(commit, now);
-    const decorations = decorationsSection(commit);
+    const decorations = decorationsSection(commit, committer(ui));
     root.append(numbering.section, paginate.section, decorations.section);
     const watches = [
         ui.store.watch(

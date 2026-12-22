@@ -15,7 +15,7 @@ import {
 } from './visual_formats';
 import { type VisualInputDeps, createVisualInputState, interrupt } from './visual_input_state';
 import { watchInput } from './visual_pending';
-import { inTurn } from './visual_turns';
+import { inTurn, type TurnOptions } from './visual_turns';
 import type { TextPresses } from './visual_text_press';
 
 export type { VisualInputDeps };
@@ -36,8 +36,9 @@ export interface VisualInputService {
     continueVisual(): Promise<void>;
     /** Runs a command pressed on the page once what is typed before it has landed, what is typed
      * after it waiting for its result; one that `joins` runs with those pressed straight before
-     * it. Null when it was not run: what was typed before it did not land. */
-    inTurn<T>(run: () => Promise<T>, joins?: boolean): Promise<T | null>;
+     * it. A dialog answer names the pane it was opened for while focus returns.
+     * Null when what was typed before the command did not land.  */
+    inTurn<T>(run: () => Promise<T>, options?: TurnOptions): Promise<T | null>;
     /** The command pressed now asks for the page's caret in sight, however late it lands
      * (EDITOR_APP "The caret"): `always`, or only by a key pressed on the page. */
     asksCaret(always: boolean): void;
@@ -78,7 +79,7 @@ export function createVisualInputService(deps: VisualInputDeps): VisualInputServ
         interrupt: (reason, uncertain) => interrupt(v, reason, uncertain),
         watchInput: () => watchInput(v),
         continueVisual: () => continueVisual(v),
-        inTurn: (run, joins) => inTurn(v, run, joins),
+        inTurn: (run, options) => inTurn(v, run, options),
         asksCaret(always) {
             if (always || state.key) deps.publication.frame.contentWindow?.litrynView?.act();
         },

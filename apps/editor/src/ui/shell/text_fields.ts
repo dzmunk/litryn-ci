@@ -1,12 +1,13 @@
-// The Text toolbar's fields (text_toolbar.ts): the paragraph's style, font, weight and size,
-// its colour, alignment and leading, and the wide window's tracking, capitals, spaces and
-// hyphenation. Each writes on the caret's paragraph (`paragraph.set`, `paragraph.set-style`) and
-// shows the value in force from the paragraph reading, or stands disabled with the reason.
+// The Text toolbar's fields (text_toolbar.ts): the paragraph's kind (Body Text, Heading 1 to 3,
+// Quote) and style, font, weight and size, its colour, alignment and leading, and the character
+// style, tracking, capitals, spaces and hyphenation at the row's end. Each writes on the caret's
+// paragraph (`paragraph.set`, `paragraph.set-style`) and shows the value in force from the
+// paragraph reading, or stands disabled with the reason.
 import type { TextFacts } from '../properties/paragraph_facts';
 import { offeredFamilies } from '../../edits/fonts';
 import { DOCUMENT_STYLE, nameableStyle } from '../../edits/styles';
 import type { EditorState } from '../../state/slices';
-import { setAttribute } from '../kit/dom';
+import { RETURN_KEYBOARD, setAttribute } from '../kit/dom';
 import { writeDisabled } from '../kit/steady';
 import { button } from '../kit/button';
 import { colourWell } from '../kit/colour_well';
@@ -36,6 +37,17 @@ const WEIGHTS: readonly DropdownChoice[] = [
     ['900', 'Black'],
 ].map(([value, label]) => ({ value: value!, label: label! }));
 const NO_STYLE = 'No style';
+/** What the paragraph style list offers first, as a word processor's style list does: the kinds
+ * a paragraph turns into, each the command at the caret (Body Text unwraps a heading or quote). */
+const KINDS: readonly (readonly [string, string])[] = [
+    ['paragraph.body-text', 'Body Text'],
+    ['insert.heading-1', 'Heading 1'],
+    ['insert.heading-2', 'Heading 2'],
+    ['insert.heading-3', 'Heading 3'],
+    ['insert.quote', 'Quote'],
+];
+/** A kind's value in the list: a command id, which no style's name can be. */
+const KIND = 'kind:';
 /** The first family of a list as written: `Source Serif 4, Noto Serif Thai`. */
 const family = (spelled: string) => spelled.split(',')[0]!.replace(/["']/g, '').trim();
 /** The engine's family where nothing names one. */
@@ -47,11 +59,17 @@ function lists(ui: UiContext, document: () => string, set: (field: string, value
         label: 'Paragraph style',
         test: 'toolbar.style',
         choices: () => [
+            ...KINDS.map(([id, label]) => ({ value: KIND + id, label })),
             { value: '', label: NO_STYLE },
             ...known.styles.map((name) => ({ value: name, label: name })),
         ],
-        onChange: (name) =>
-            runCommand(ui, 'paragraph.set-style', { style: name, document: document() }),
+        onChange: (name) => {
+            if (!name.startsWith(KIND))
+                return runCommand(ui, 'paragraph.set-style', { style: name, document: document() });
+            // A kind is done, never shown: the list goes on naming the paragraph's style.
+            style.value = style.dataset.shown ?? '';
+            return runCommand(ui, name.slice(KIND.length));
+        },
     });
     const font = dropdown({
         label: 'Font',
@@ -71,6 +89,16 @@ function lists(ui: UiContext, document: () => string, set: (field: string, value
     return { style, font, weight, known };
 }
 
+/** Enter in a toolbar field, once it has written its value, gives the keyboard back to the text,
+ * as Word's font size box does; Tab still moves on through the controls. */
+function returnsOnEnter(f: KitNumberField) {
+    f.control.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        f.control.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+    });
+    return f;
+}
+
 /** A length in points the toolbar writes on the caret's paragraph. */
 function points(
     label: string,
@@ -87,7 +115,7 @@ function points(
         onCommit: (value) => set(field, value),
     });
     f.element.classList.add(icon ? 'text-toolbar__number--wide' : 'text-toolbar__number');
-    return f;
+    return returnsOnEnter(f);
 }
 
 /** The alignments the four buttons leave out, in a menu after them. */
@@ -107,14 +135,28 @@ function moreAligns(set: (field: string, value: string) => void) {
     return menu;
 }
 
-/** The controls a wide window adds: character style, tracking, capitals, the spaces round the
- * paragraph and hyphenation. */
-export function wideFields(set: (field: string, value: string) => void) {
+/** The controls at the row's end: character style, tracking, capitals, the spaces round the
+ * paragraph and hyphenation. Character style gives the selected text one of the document's named
+ * styles (`\format(name){…}`), as Styles › Apply to Selected Text does. */
+export function wideFields(
+    set: (field: string, value: string) => void,
+    styles: () => readonly string[],
+    styleText: (name: string) => void,
+) {
     const characterStyle = dropdown({
         label: 'Character style',
-        choices: () => [{ value: '', label: 'No character style' }],
+        test: 'toolbar.character-style',
+        choices: () => [
+            { value: '', label: 'Character style' },
+            ...styles().map((name) => ({ value: name, label: name })),
+        ],
+        onChange: (name) => {
+            if (!name) return;
+            // The list names what to apply, never a style the text is in.
+            characterStyle.value = '';
+            styleText(name);
+        },
     });
-    characterStyle.setDisabled(true, 'Character style: not yet available');
     characterStyle.classList.add('text-toolbar__style');
     const tracking = numberField({
         label: 'Tracking',
@@ -125,6 +167,7 @@ export function wideFields(set: (field: string, value: string) => void) {
         step: 0.01,
         onCommit: (value) => set('tracking', value),
     });
+    returnsOnEnter(tracking);
     tracking.element.classList.add('text-toolbar__number--wide');
     const caps = dropdown({
         label: 'Capitals',
@@ -168,7 +211,11 @@ export function paragraphFields(ui: UiContext, document: () => string) {
         return [value, b] as const;
     });
     const more = moreAligns(set);
-    const wide = wideFields(set);
+    const wide = wideFields(
+        set,
+        () => known.styles,
+        (style) => runCommand(ui, 'text.set-style', { style, document: document() }),
+    );
     const controls = { style, font, weight, size, leading, colour, aligns, more, wide };
     return { controls, lists: (next: typeof known) => Object.assign(known, next) };
 }
@@ -208,6 +255,17 @@ function showWide(w: ReturnType<typeof wideFields>, ready: Ready, value: (f: str
     if (w.hyphenate.checked !== hyphenate) w.hyphenate.checked = hyphenate;
 }
 
+/** Character style, enabled while there is text to style and the document names a style; with
+ * no text selected, choosing one says to select some (the command's refusal). It does not follow
+ * the formats' reading, which goes when the keyboard moves to the list itself. */
+export function showCharacterStyle(c: Fields, state: EditorState) {
+    const text = state.selection.subject.kind === 'text';
+    c.wide.characterStyle.setDisabled(
+        !text || c.wide.characterStyle.trigger.choices.length < 2,
+        text ? 'The document has no named style' : 'Select text on the page to give it a style',
+    );
+}
+
 /** Shows the reading's values; with none (no caret in text), the fields stand disabled. */
 export function showFields(c: Fields, text: TextFacts | null, state: EditorState) {
     const ready = text?.kind === 'ready' && !text.facts.blocked ? text.facts : null;
@@ -220,10 +278,19 @@ export function showFields(c: Fields, text: TextFacts | null, state: EditorState
     for (const f of [c.wide.tracking, c.wide.before, c.wide.after]) f.setDisabled(!ready);
     c.wide.caps.setDisabled(!ready, why);
     writeDisabled(c.wide.hyphenate, !ready);
+    showCharacterStyle(c, state);
     if (!ready) return;
     showWide(c.wide, ready, valueOf(ready, state));
     const value = valueOf(ready, state);
-    c.style.value = ready.style;
+    // A paragraph of no style shows its kind where the list offers it (a heading of level 1 to
+    // 3), as a word processor's list names Heading 2.
+    const level = ready.counted?.element === 'heading' ? ready.counted.level : 0;
+    const shown =
+        ready.style === '' && level >= 1 && level <= 3
+            ? `${KIND}insert.heading-${level}`
+            : ready.style;
+    c.style.value = shown;
+    c.style.dataset.shown = shown ?? '';
     const resolved = ready.effective;
     c.font.value = family(value('font-family') || resolved['font-family'] || DEFAULT_FAMILY);
     c.weight.value = weightOf(value('font-weight') || resolved['font-weight'] || '400');

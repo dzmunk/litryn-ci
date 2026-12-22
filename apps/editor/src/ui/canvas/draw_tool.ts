@@ -9,11 +9,19 @@ import type { Gestures, Installation, ObjectPress } from './installation';
 import { pagePoint, setAttributes } from './svg';
 import { captured, carryPress, waitPress } from './waiting_press';
 
-type Surface = { page: number; svg: SVGSVGElement; surface: SVGRectElement; ghost: SVGRectElement };
+type Surface = {
+    page: number;
+    svg: SVGSVGElement;
+    surface: SVGRectElement;
+    /** What the drag draws so far: its box, or for Line the line itself. */
+    ghost: SVGRectElement | SVGLineElement;
+};
 type Point = { x: number; y: number };
 type Drawing = {
     start: ({ pointer: number } & Point) | null;
     bounds: number[] | null;
+    /** Where the drag is now: a line runs from the start to it. */
+    end: Point | null;
     reset(): void;
 };
 
@@ -42,11 +50,12 @@ export function installDrawTool(inst: Installation, gestures: Gestures) {
             continue;
         }
         surface.style.cursor = 'crosshair';
-        const ghost = inst.svg('rect');
+        // Line previews the line it draws, from where the drag began; the others their box.
+        const ghost = inst.svg(tool === 'line' ? 'line' : 'rect');
         setAttributes(ghost, {
             fill: '#315cc722',
             stroke: '#315cc7',
-            'stroke-width': '.02',
+            'stroke-width': tool === 'line' ? '.03' : '.02',
             'pointer-events': 'none',
         });
         layer.append(ghost);
@@ -86,12 +95,14 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
     const drawing: Drawing = {
         start: null,
         bounds: null,
+        end: null,
         reset() {
             if (drawing.start) gestures.drawing = false;
             drawing.start = null;
             drawing.bounds = null;
-            s.ghost.setAttribute('width', '0');
-            s.ghost.setAttribute('height', '0');
+            drawing.end = null;
+            for (const field of ['width', 'height', 'x1', 'y1', 'x2', 'y2'])
+                s.ghost.removeAttribute(field);
         },
     };
     const signal = inst.signal;
@@ -179,7 +190,7 @@ function taken(
     try {
         const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });
         const end = gridPoint(s.svg, { clientX: press.to.x, clientY: press.to.y });
-        propose(inst, gestures, s, start, boxOf(start, end));
+        propose(inst, gestures, s, start, boxOf(start, end), end);
     } catch (error) {
         inst.report(shown(error));
     }
@@ -205,11 +216,21 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
         return;
     }
     try {
-        const bounds = boxOf(start, gridPoint(s.svg, event));
+        const end = gridPoint(s.svg, event);
+        const bounds = boxOf(start, end);
         drawing.bounds = bounds;
-        ['x', 'y', 'width', 'height'].forEach((field, i) =>
-            s.ghost.setAttribute(field, String(bounds[i]! / 64)),
-        );
+        drawing.end = end;
+        if (s.ghost.localName === 'line')
+            setAttributes(s.ghost, {
+                x1: String(start.x / 64),
+                y1: String(start.y / 64),
+                x2: String(end.x / 64),
+                y2: String(end.y / 64),
+            });
+        else
+            ['x', 'y', 'width', 'height'].forEach((field, i) =>
+                s.ghost.setAttribute(field, String(bounds[i]! / 64)),
+            );
     } catch (error) {
         drawing.reset();
         inst.report(shown(error));
@@ -225,14 +246,16 @@ function finish(
     drawing: Drawing,
     event: PointerEvent,
 ) {
-    const { start, bounds } = drawing;
+    const { start, bounds, end } = drawing;
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    // What the drag drew, kept to stand on the page while the session makes it (`afterimage`).
+    const drawn = s.ghost.cloneNode() as SVGElement;
     drawing.reset();
     if (s.surface.hasPointerCapture(event.pointerId))
         s.surface.releasePointerCapture(event.pointerId);
-    propose(inst, gestures, s, start, bounds);
+    propose(inst, gestures, s, start, bounds, end, drawn);
 }
 
 function propose(
@@ -241,27 +264,76 @@ function propose(
     s: Surface,
     start: Point,
     bounds: number[] | null,
+    end: Point | null = null,
+    drawn: SVGElement | null = null,
 ) {
-    const image = inst.context.tool === 'image';
+    const tool = inst.context.tool;
+    if (tool === 'line' && end)
+        return place(inst, gestures, s.page, lineProposal(inst, start, end), drawn);
+    const image = tool === 'image';
     const proposed = image && (!bounds || bounds[2]! < 4) ? [start.x, start.y, 0, 0] : bounds;
     if (!proposed || (!image && (proposed[2]! < 4 || proposed[3]! < 4))) {
         inst.report(say('canvas.draw-too-small'));
         return;
     }
-    place(inst, gestures, s.page, proposed);
+    place(inst, gestures, s.page, proposed, drawn);
+}
+
+/** A line runs from where the drag began to where it ended, in any direction, at least a
+ * sixteenth of an inch long. One running down and right is its box; any other is proposed as the
+ * box it takes (a straight side a sixteenth) with its run after it, `[x, y, width, height, dx,
+ * dy]`, which the editor writes as that line (publishing.ts). */
+function lineProposal(inst: Installation, start: Point, end: Point): number[] {
+    const dx = end.x - start.x,
+        dy = end.y - start.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) {
+        inst.report(say('canvas.draw-line-too-short'));
+        return [];
+    }
+    if (dx >= 4 && dy >= 4) return [start.x, start.y, dx, dy];
+    const box = boxOf(start, end);
+    return [box[0]!, box[1]!, Math.max(box[2]!, 4), Math.max(box[3]!, 4), dx, dy];
 }
 
 // A finished gesture is placed unless its publication or source changed; a read still in flight
 // (the press's own, when focus left the text) is waited out by the change it makes. Until the
 // session has the proposal (an image's bytes are read first), a completion's publication waits.
-function place(inst: Installation, gestures: Gestures, page: number, proposed: number[]) {
+function place(
+    inst: Installation,
+    gestures: Gestures,
+    page: number,
+    proposed: number[],
+    drawn: SVGElement | null = null,
+) {
     const create = inst.ports.create;
-    if (!create) return;
+    if (!create || !proposed.length) return;
     if (!inst.kept()) return inst.report(say('editor.changed-meanwhile'));
     let handed = false;
     gestures.proposing += 1;
-    create(page, proposed, inst.context, () => {
-        if (!handed) gestures.proposing -= 1;
-        handed = true;
-    });
+    const after = afterimage(inst, page, drawn);
+    create(
+        page,
+        proposed,
+        inst.context,
+        () => {
+            if (!handed) gestures.proposing -= 1;
+            handed = true;
+        },
+        (made) => {
+            // Made, it stands until the page that paints the shape replaces this one; refused,
+            // it goes at once.
+            if (!made) after?.remove();
+            else setTimeout(() => after?.remove(), 3000);
+        },
+    );
+}
+
+/** What was drawn, left on the page while the session makes it: the page's own drawing of the
+ * shape replaces this page, taking it along, so the shape never blinks out in between. */
+function afterimage(inst: Installation, page: number, drawn: SVGElement | null) {
+    const svg = inst.pages[page];
+    if (!svg || !drawn) return null;
+    drawn.dataset.publishingAfterimage = '';
+    svg.append(drawn);
+    return drawn;
 }

@@ -5,12 +5,12 @@ import { pageThumbnails } from './ui/pages/page_thumbnails';
 import { EditorView } from '@codemirror/view';
 import type { createLayersPanel } from './layers_panel';
 import { mountOutline } from './outline_mount';
-import { restoredTarget, type Restored } from './edits/history_object';
-import { showAdded, showRestored, watchChoice } from './ui/canvas/show_object';
+import { showAdded } from './ui/canvas/show_object';
+import { historyFollower } from './ui/canvas/history_follow';
 import { listenToPageObjects } from './commands/page_objects';
 import { drawnFrame, objectByKey, followObject, type CanvasObject } from './edits/object_change';
-import { objectPreviews } from './ui/canvas/placement_preview';
-import { inTextOutline } from './ui/canvas/in_text_handles';
+import { objectPreviews } from './ui/canvas/object_previews';
+import { inTextOutline } from './ui/canvas/in_text_outline';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
@@ -23,6 +23,11 @@ import { currentTextObjects } from './core/text_objects_reading';
 import type { PublishingState, PublishingChange } from './protocol';
 import { onChange } from './state/store';
 import { inTextCommands } from './edits/in_text_commands';
+import { drawnLineMove, pageLineBox, writtenSpan } from './edits/drawn_line';
+import type { DrawnRequest } from './ui/canvas/drawn_shape';
+import { lineTurner, objectMenuPort } from './ui/canvas/menu_ports';
+import { textMenuPress } from './ui/canvas/text_menu_press';
+import { flowStatus, lastFrame, showCapacity, storyCapacity } from './ui/pages/story_capacity';
 import type { PageAction } from './state/events';
 import {
     frameTextStates,
@@ -31,6 +36,7 @@ import {
     objectKey,
     ordinalKey,
     ordinalShape,
+    ownersKept,
     treeShape,
 } from './edits/geometry';
 import { storyName } from './protocol';
@@ -39,7 +45,6 @@ import { decorationsOf } from './edits/decorations';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { loadPart } from './state/code_parts';
-import { repeatedTextStatus } from './edits/header_footer_facts';
 
 /** Whether a field of the publishing controls is in use: work in flight disables their
  * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
@@ -113,6 +118,7 @@ export function createPublishing(
                     selectedObject = id && !layers?.blocked(id) ? id : '';
                     const subject = selectedRows ? layerSubject() : null;
                     ports.showObject(subject, true);
+                    syncCanvas();
                     if (subject?.key || subject?.decoration !== undefined) {
                         openProperties();
                         ports.events.emit('show-dock', 'properties');
@@ -157,12 +163,26 @@ export function createPublishing(
         attempt = 0,
         reading = false;
     // The graph read in flight, which a proof waits for.
+    // What selects a shape just drawn (ui/canvas/drawn_shape.ts), loaded with the first one.
+    const drawnShapes = () => loadPart(() => import('./ui/canvas/drawn_shape'));
     let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
     let tool: CanvasTool = 'select';
     let selectedObject = '';
     let selectedRows: readonly string[] | null = null;
+    const followRestored = historyFollower({
+        events: ports.events,
+        commands: ports.commands,
+        frame: () => ports.frame,
+        current: () => ports.current,
+        graph: () => graph,
+        read: (document, revision) => key === `${document}:${revision}`,
+        reading: () => reading,
+        textObjects: () => currentTextObjects(ports.store.get(), ports.current),
+        held: () => selectedObject,
+        select: (object) => selectOnCanvas(object, false),
+    });
     function layerSubject() {
         return selectedRows && layers
             ? layers.subject(selectedRows, selectedObject, readPublication)
@@ -172,6 +192,7 @@ export function createPublishing(
     let follow: ReturnType<typeof followObject> = null;
     let selectedShape = '';
     let selectedOrdinals = '';
+    const pagesKept = ownersKept();
     let revealNode: number | null = null;
     let selectedPage = '';
     // The unit the editor's own page move just placed, and the source it moved it from.
@@ -184,6 +205,8 @@ export function createPublishing(
     let threadAfter = '';
     let placing: File | null = null;
     let interaction = 0;
+    // The object a draw on a page adds, selected once the publication of its revision is read.
+    let drawnRequest: DrawnRequest | null = null;
     let focusRequest: {
         document: string;
         revision: string;
@@ -348,7 +371,7 @@ export function createPublishing(
         }
         writeDisabled(choice, !storyShown);
         composer.show(storyShown);
-        text('publishing-flow', flowText());
+        text('publishing-flow', flowStatus(ports.current?.flow, graph));
         writeDisabled(submit, !storyShown || !ports.current?.authorized);
         writeDisabled(
             $<HTMLButtonElement>('publishing-canvas'),
@@ -385,105 +408,43 @@ export function createPublishing(
         );
     }
     const outline = inTextOutline();
+    const textMenuOn = textMenuPress(
+        () => ports.frame,
+        (x, y, back) => void ports.commands.run('text.context-menu', { x, y, back }),
+    );
     function syncCanvas() {
+        textMenuOn(ports.frame.contentDocument);
         outline(ports.frame.contentDocument, ports.store.get());
         canvas.sync(canvasContext(), !!graph && key !== '' && !!ports.current?.authorized, {
             tool,
             guidesOnly: !frameMode,
         });
     }
+    const capacityLists = {
+        stories: $('publishing-story-status'),
+        pick: (story: string) => {
+            if (!idle() || pendingInput()) return text('publishing-action-error', busy().message);
+            choice.value = story;
+            if (graph?.outcome === 0) sync();
+            void composer.request();
+            choice.focus();
+        },
+        show: (story: string) => void (graph && pickObject(lastFrame(graph, story))),
+    };
     function capacity() {
         // While a key lands the reports stand until the graph is read again; a page not yet
         // composed at it says so, as stale results never claim capacity.
         if (graph && key !== sourceKey() && capacityKey) return;
         const currentGraph = graph?.outcome === 0 && key === sourceKey() ? graph : null;
-        const valid = !!currentGraph;
         const native =
-            valid && ports.upToDate()
+            currentGraph && ports.upToDate()
                 ? ports.frame.contentWindow?.litrynPreview?.publishing?.()
                 : null;
-        const reports = currentGraph
-            ? currentGraph.stories.map((story) => ({
-                  id: story.id,
-                  readonly: false,
-                  unplaced: story.firstFrame === null,
-                  overset: native?.find((item) => item.id === story.id)?.overset ?? null,
-              }))
-            : [];
-        // Repeated text from artworks (`@page/use/item`) is read-only; the native report names it.
-        if (currentGraph)
-            for (const report of native ?? [])
-                if (report.id.startsWith('@') && !reports.some((item) => item.id === report.id))
-                    reports.push({
-                        id: report.id,
-                        readonly: true,
-                        unplaced: false,
-                        overset: report.overset ?? null,
-                    });
+        const reports = storyCapacity(currentGraph, native);
         const signature = JSON.stringify(reports);
         if (signature === capacityKey) return;
         capacityKey = signature;
-        const list = $('publishing-story-status');
-        list.replaceChildren();
-        // Visible in every workspace view; the detail list stays in Advanced publication.
-        text(
-            'capacity-status',
-            reports
-                .filter((r) => r.overset === true || r.unplaced)
-                .map((r) => `${r.id}: ${r.unplaced ? 'unplaced' : 'overset'}`)
-                .join(' · '),
-        );
-        text(
-            'publishing-capacity',
-            !valid
-                ? ''
-                : say(
-                      reports.some((r) => r.overset === null)
-                          ? 'publishing.capacity-composing'
-                          : 'publishing.capacity',
-                      {
-                          overset: reports.filter((r) => r.overset === true).length,
-                          unplaced: reports.filter((r) => r.unplaced).length,
-                      },
-                  ),
-        );
-        for (const report of reports) {
-            const li = document.createElement('li');
-            const label = document.createElement('span');
-            const story = { story: report.id };
-            if (report.readonly) {
-                label.textContent = repeatedTextStatus(report);
-                li.append(label);
-                list.append(li);
-                continue;
-            }
-            label.textContent =
-                say(
-                    report.unplaced
-                        ? 'publishing.story-unplaced'
-                        : report.overset === true
-                          ? 'publishing.story-overset'
-                          : report.overset === false
-                            ? 'publishing.story-fits'
-                            : 'publishing.story-composing',
-                    story,
-                ) + ' ';
-            const select = document.createElement('button');
-            select.type = 'button';
-            select.textContent = `Select ${report.id} controls`;
-            select.addEventListener('click', () => {
-                if (!idle() || pendingInput()) {
-                    text('publishing-action-error', busy().message);
-                    return;
-                }
-                choice.value = report.id;
-                if (graph?.outcome === 0) sync();
-                void composer.request();
-                choice.focus();
-            });
-            li.append(label, select);
-            list.append(li);
-        }
+        showCapacity(capacityLists, reports, !!currentGraph, text);
     }
     // A form's Apply ends its drafts: the next render writes what the publication then holds.
     document.addEventListener(
@@ -502,28 +463,6 @@ export function createPublishing(
         (s) => s.selection.subject,
         () => outline(ports.frame.contentDocument, ports.store.get()),
     );
-    function flowText() {
-        const flow = ports.current?.flow;
-        if (!flow) return '';
-        if (flow.outcome === 'ready')
-            return !flow.unplaced
-                ? ''
-                : flow.unplaced === 1
-                  ? say('publishing.unplaced-one')
-                  : say('publishing.unplaced-many', { count: flow.unplaced });
-        if (flow.failed === null)
-            return say(
-                flow.outcome === 'unplaceable'
-                    ? 'publishing.flow-unplaceable'
-                    : 'publishing.flow-limit',
-            );
-        return say(
-            flow.outcome === 'unplaceable'
-                ? 'publishing.flow-unplaceable-in'
-                : 'publishing.flow-limit-in',
-            { paginate: graph?.flows[flow.failed]?.id ?? '' },
-        );
-    }
     // Properties' Composition section reads the document's settings while it shows. Both
     // readings take the session's one query slot: the graph's goes first, since the canvas and
     // Layers act on it, the composition's waits for the slot, and a reading of a new revision is
@@ -603,10 +542,11 @@ export function createPublishing(
             // `@@frameN`, `@@paginateN`) of one revision likewise: once an id-less one is written
             // before it, N names another, so a held choice of one is dropped, and a story view of
             // such a text returns to the publication.
-            const numbered = ordinalShape(graph);
+            const numbered = ordinalShape(graph),
+                pagesHeld = pagesKept(graph);
             if (numbered !== selectedOrdinals) {
                 if (ordinalKey(selectedObject)) selectedObject = '';
-                if (ordinalKey(selectedPage)) selectedPage = '';
+                if (ordinalKey(selectedPage) && !pagesHeld) selectedPage = '';
                 if (ordinalKey(choice.value)) choice.value = '';
                 leaveStory = ordinalKey(ports.current?.selectedStory ?? '');
             }
@@ -695,6 +635,7 @@ export function createPublishing(
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
             selected: selectedObject,
+            chosen: selectedRows ?? [],
             inText: commandsInText(ports.store.get().model.textObjects, state),
         };
     }
@@ -720,6 +661,17 @@ export function createPublishing(
     }
     // A click on an object selects it and opens Properties on it; Undo selects it (`open` false)
     // and leaves the panels as they are.
+    // The Select tool with `object` chosen, the caret dropped.
+    function pickObject(object: CanvasObject | undefined) {
+        if (pendingInput()) return (text('publishing-canvas-error', busy().message), false);
+        if (!object) return false;
+        frameMode = true;
+        tool = 'select';
+        ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
+        selectOnCanvas(object);
+        refreshPublishing();
+        return true;
+    }
     function selectOnCanvas(frame: CanvasObject, open = true) {
         if (!graph) return;
         selectedRows = null;
@@ -743,60 +695,44 @@ export function createPublishing(
         }
         workspace();
     }
-    // Undo or Redo of an object's step selects the object it changed and shows it, once the
-    // publication of that revision is read (edits/history_object): at once when it already is,
-    // else after that reading, and never over a choice the person made since.
-    type Following = Restored & { document: string; choice: ReturnType<typeof watchChoice> };
-    // The step waiting for its publication; the one last taken, which a later step supersedes.
-    let restored: Following | null = null,
-        latest: Following | null = null;
-    ports.events.on('history-object', (r) => {
-        latest?.choice.stop();
-        const view = typeof window === 'undefined' ? null : window;
-        const choice = watchChoice([view, ports.frame.contentWindow]);
-        restored = latest = { ...r, document: ports.current?.document ?? '', choice };
-        if (!reading) void followRestored();
-    });
-    async function followRestored() {
-        const r = restored;
-        const read = (at: Following) =>
-            ports.current?.document === at.document && key === `${at.document}:${at.revision}`;
-        if (
-            r &&
-            (ports.current?.document !== r.document || ports.current.revision !== r.revision)
-        ) {
-            r.choice.stop();
-            restored = null;
-        }
-        if (!r || !graph || graph.outcome !== 0 || !read(r)) return;
-        restored = null;
-        await ports.commands.run('object.read-in-text');
-        r.choice.stop();
-        if (latest !== r || graph?.outcome !== 0 || !read(r) || r.choice.made) return;
-        const objects = currentTextObjects(ports.store.get(), ports.current);
-        const target = restoredTarget(graph, objects, r, selectedObject);
-        const object = target?.kind === 'object' ? objectByKey(graph, target.key) : undefined;
-        if (object) selectOnCanvas(object, false);
-        else if (target) await ports.commands.run('object.select-in-text', target.key);
-        const page =
-            object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
-        if (target) requestAnimationFrame(() => showRestored(ports.frame, target, page ?? null));
-    }
+    const lineTurn = lineTurner(ports.commands, (reason) =>
+        text('publishing-canvas-error', reason),
+    );
     const canvas = createCanvasOverlay({
         context: canvasContext,
         held: canvasKey,
         layerBlocked: (id) => layers?.blocked(id) ?? false,
         select: (frame) => selectOnCanvas(frame),
+        toggleChosen: (object) => void loadLayers().then(() => layers?.toggle(objectKey(object))),
+        // The Text tool's press on a shape or picture, or Escape in a frame's text: the Select
+        // tool with it chosen, the caret dropped (EDITOR_APP "One tool for text and objects").
+        pick: pickObject,
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
-        create: (page, bounds, context, handed) =>
-            void createObject(page, bounds, context, handed).finally(handed),
+        create: (page, bounds, context, handed, settled) =>
+            void createObject(page, bounds, context, handed)
+                .then(
+                    (made) => settled?.(made === true),
+                    () => settled?.(false),
+                )
+                .finally(handed),
         readInText: (painted, wanted) =>
             void ports.commands.run('object.read-in-text', wanted ? undefined : painted),
         deleteInText: (key) => void ports.commands.run('object.delete', key),
+        menu: objectMenuPort(() => ports.frame, ports.events),
+        lineInGroup: lineTurn,
         ...objectPreviews(ports.events),
         selectInText: (key) => {
             openProperties();
-            void ports.commands.run('object.select-in-text', key);
+            return ports.commands.run('object.select-in-text', key);
+        },
+        leaveInText: () => {
+            // The press goes to the text, as a click beside a drawn shape does in a word processor:
+            // the Text tool, and the caret the press placed told again once the object is chosen
+            // no more (it was kept beside the object while it stood chosen).
+            if (ports.store.get().selection.subject.kind !== 'in-text') return;
+            frameMode = false;
+            tool = 'select';
+            void ports.commands.run('object.select-in-text', '').then(() => refreshPublishing());
         },
         action: (action, object) => {
             selectedObject = objectKey(object);
@@ -1080,6 +1016,16 @@ export function createPublishing(
                 }
             }
         }
+        if (drawnRequest && ports.upToDate() && key === sourceKey() && graph?.outcome === 0) {
+            const { document, revision, interaction: at, page, tool: drawn } = drawnRequest;
+            drawnRequest = null;
+            const read = graph;
+            void drawnShapes().then(({ drawnLast }) => {
+                const made = graph === read && frameMode && drawnLast(read, page, drawn);
+                const current = ports.current?.document === document && at === interaction;
+                if (made && current && ports.current?.revision === revision) selectOnCanvas(made);
+            });
+        }
         const available = graph?.outcome === 0 && key === sourceKey();
         // Retained context is presentation only. All actions still require current
         // source/graph/publication authority through their existing admission checks.
@@ -1232,6 +1178,26 @@ export function createPublishing(
             void read();
         }
     }
+    /** A line drawn in text across, up or left was written as the box it takes (the engine writes
+     * a line in text running down and right only): it is turned to the run drawn, held in a group
+     * sized to it (object.line-in-group), a second Undo step until the engine writes it at once.
+     * The new line is the one in the text the drawing inserted. */
+    async function turnDrawnLine(before: string, bounds: number[]) {
+        // Its objects are read on the publication the drawing made, once the page shows it.
+        for (let waited = 0; !ports.upToDate() || ports.pending.length; waited += 50) {
+            if (waited > 10000)
+                return text('publishing-canvas-error', say('editor.still-updating'));
+            await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        await ports.commands.run('object.read-in-text');
+        const { start, end } = writtenSpan(before, ports.view.state.doc.toString());
+        const made = currentTextObjects(ports.store.get(), ports.current)?.find(
+            (o) => o.command === 'line' && o.source[0] >= start && o.source[1] <= end,
+        );
+        const live = ports.current;
+        if (!made || !live) return;
+        await lineTurn(`${made.story} ${made.figure}`, drawnLineMove(bounds), live);
+    }
     function setTool(next: CanvasTool) {
         if (pendingInput()) {
             text('publishing-canvas-error', busy().message);
@@ -1259,7 +1225,12 @@ export function createPublishing(
             original = context.graph;
         const file = placing,
             after = threadAfter;
-        const q = bounds.map((n) => inches(`${n}/64`));
+        // A line drawn other than down and right comes with its run (draw_tool.ts lineProposal).
+        const run = activeTool === 'line' && bounds.length === 6 ? bounds.slice(4) : null;
+        const inText = original.pages[page]?.flow != null;
+        const box = run && !inText ? pageLineBox(bounds) : bounds.slice(0, 4);
+        const q = box.map((n) => inches(`${Math.abs(n)}/64`));
+        const signs = box.map((n) => n < 0);
         const pageId = original.pages[page]?.id;
         if (!pageId) return text('publishing-canvas-error', say('editor.changed-meanwhile'));
         try {
@@ -1298,15 +1269,25 @@ export function createPublishing(
                     pageId,
                     shape: activeTool,
                     lengths: [
-                        ...q.map((v) => ({ ...v, negative: false })),
+                        ...q.map((v, i) => ({ ...v, negative: signs[i]! })),
                         { ...inches(activeTool === 'line' ? '1/72' : '0'), negative: false },
                     ],
                     rgb: [0, 0, 0],
                 };
             } else return;
+            const drawnFrom = run && inText ? ports.view.state.doc.toString() : '';
             if (await workspaceChange(change, context, handed)) {
+                if (run && inText) await turnDrawnLine(drawnFrom, bounds);
                 threadAfter = '';
                 placing = null;
+                if (activeTool !== 'frame' && !inText)
+                    drawnRequest = {
+                        document: context.document,
+                        revision: ports.current?.revision ?? '',
+                        interaction: creationInteraction,
+                        page: pageId,
+                        tool: activeTool,
+                    };
                 if (
                     activeTool === 'frame' &&
                     !after &&
@@ -1324,11 +1305,30 @@ export function createPublishing(
                 frameMode = activeTool !== 'frame';
                 tool = 'select';
                 refreshPublishing();
+                // A shape drawn into text is selected, as a word processor selects what was just
+                // drawn, so Properties offers its wrap and paint at once.
+                if (inText && activeTool !== 'frame' && activeTool !== 'image')
+                    void drawnShapes().then(({ selectDrawn }) =>
+                        selectDrawn(
+                            () => ports.frame,
+                            [page, box],
+                            () =>
+                                ports.current?.document === context.document &&
+                                frameMode &&
+                                tool === 'select',
+                            (key) => {
+                                openProperties();
+                                return ports.commands.run('object.select-in-text', key);
+                            },
+                        ),
+                    );
+                return true;
             }
         } catch (error) {
             if (context.document === ports.current?.document)
                 text('publishing-canvas-error', shown(error));
         }
+        return false;
     }
     listenToPageObjects(ports.events, {
         subject: () => ports.store.get().selection.subject,

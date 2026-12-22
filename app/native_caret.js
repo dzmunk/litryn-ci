@@ -15,7 +15,11 @@
 // line moves it at once, and so does an edit that replaced a selection, whose caret stood at the
 // range's end. While an edit lands it stands where it was: it never steps back against the
 // typing, flickers or hides until the page shows its next place (or a second passes with none).
-// A step back it held is drawn once that second ends. The editor scaling the pages without a
+// A step back it held is drawn once that second ends. Text of more than one character inserted
+// at once (a paste, a keyboard's correction, a composition's words) puts the caret at its end, a
+// line or a page away: it is hidden from the edit's dispatch until the page places it there,
+// then drawn at once (or, if no place comes within that second, where the page has it). The
+// editor scaling the pages without a
 // scroll (a pinch, `litryn-view`) moves it with them at once, never gliding.
 const litrynCaret = (() => {
     const HOLD_MS = 1000; // The longest the caret stands at its last place while an edit lands.
@@ -33,6 +37,11 @@ const litrynCaret = (() => {
         queued = 0,
         hideTimer = 0,
         holdTimer = 0,
+        // The line it stood at when text of several characters was sent (`inserted`), until
+        // `insertedUntil`: hidden until the page places another.
+        inserting = null,
+        insertedUntil = -Infinity,
+        insertTimer = 0,
         viewing = false; // The view moved under it: it follows at once.
     const layer = () => {
         if (element?.isConnected) return element;
@@ -45,6 +54,7 @@ const litrynCaret = (() => {
         return element;
     };
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
     // View › Steady Caret and Animate Caret, on the editor that holds this page.
     const settings = () => {
         let root = document.documentElement;
@@ -134,6 +144,11 @@ const litrynCaret = (() => {
     const sync = () => {
         queued = 0;
         const now = performance.now();
+        if (inserting) {
+            if ((!line || line === inserting) && now < insertedUntil) return hide();
+            inserting = null;
+            clearTimeout(insertTimer);
+        }
         const to = measure();
         // Keys held while an edit lands go to the editor's own field: the caret stays.
         if (!focused() && !(now < holdUntil)) return hide();
@@ -242,6 +257,19 @@ const litrynCaret = (() => {
                 layer().classList.add('typing');
             }
             restart();
+        },
+        /** Text was sent at the caret: of more than one character, it is hidden until the page
+         * places the caret anew, or a second passes. */
+        inserted(text) {
+            if (typeof text !== 'string' || text.length < 2) return;
+            const clusters = graphemes.segment(text)[Symbol.iterator]();
+            clusters.next();
+            if (clusters.next().done) return;
+            inserting = line ?? true;
+            insertedUntil = performance.now() + HOLD_MS;
+            clearTimeout(insertTimer);
+            insertTimer = setTimeout(request, HOLD_MS);
+            hide();
         },
         /** Typing rested: the blink starts again, shown. */
         rested() {

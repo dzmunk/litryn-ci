@@ -1,12 +1,7 @@
 // The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, a page
 // producer's numbering, and the page's decorations. Each committed field is one checked source
 // edit and one Undo step, refused with a reason the field shows under itself.
-import {
-    type DecorationAction,
-    type DecorationField,
-    decorationChange,
-    decorationFieldChange,
-} from '../edits/decorations';
+import type { DecorationAction, DecorationField } from '../edits/decoration_changes';
 import { MOST_COLUMNS, parseLength, typedUnit } from '../edits/pages';
 import { Refusal, refusal, say } from '../messages/say';
 import type { FlowField, PublishingChange } from '../protocol';
@@ -99,6 +94,9 @@ function decorate(context: CommandContext, arg: unknown) {
     return change(context, async () => {
         // A list is rewritten whole: planned on what the source now says.
         const graph = await currentGraph(context, asked.document);
+        const { decorationChange, decorationFieldChange } = await loadPart(
+            () => import('../edits/decoration_changes'),
+        );
         const planned =
             asked.action === 'field'
                 ? decorationFieldChange(graph, asked.field)

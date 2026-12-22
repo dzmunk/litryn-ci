@@ -18,15 +18,24 @@ function awaiting(v: VisualInput) {
     return () => clearTimeout(timer);
 }
 
+/** The command's target can outlive focus, as when a dialog returns to the page. */
+export interface TurnOptions {
+    joins?: boolean;
+    onPage?: boolean;
+}
+
 /** Runs `run` in its turn; null when what is typed before it did not land, so it was not run. A
  * command follows what was typed only as far as the session, once nothing typed waits to be sent,
  * not waiting for the pages that brings: pressed elsewhere than on the page, or one that `joins`
  * (Undo, Redo), which acts on no selection. On the page the keys typed after it still wait for
  * the page it brings. While input is kept for recovery it runs at once. */
-export function inTurn<T>(v: VisualInput, run: () => Promise<T>, joins = false): Promise<T | null> {
+export function inTurn<T>(
+    v: VisualInput,
+    run: () => Promise<T>,
+    { joins = false, onPage = keyboardOnPage(v) }: TurnOptions = {},
+): Promise<T | null> {
     const { state } = v,
         { continuation } = state;
-    const onPage = keyboardOnPage(v);
     const waits = continuation.open && (continuation.pending > 0 || (onPage && !joins));
     // Pressed in Source after source typed there that still waits: it follows both.
     if (continuation.open && !onPage && v.deps.session.following.length)

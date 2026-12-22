@@ -6,9 +6,6 @@ import './tools.css';
 import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import { loadPart } from '../../state/code_parts';
-import { installDrawTool } from './draw_tool';
-import { installFreeHandles } from './free_handles';
-import { installInTextHandles } from './in_text_handles';
 import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import {
     holding,
@@ -17,6 +14,7 @@ import {
     type Gestures,
     type Installation,
 } from './installation';
+import { installInTextRelease, installSmartPress } from './smart_press';
 import { svgFactory } from './svg';
 import { textPresses } from './text_press';
 import { endPress, followPress, waitAgain } from './waiting_press';
@@ -24,7 +22,9 @@ import { endPress, followPress, waitAgain } from './waiting_press';
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
 // Load the tools only on first use. Later refreshes install their controls synchronously.
-let selectTool: typeof import('./object_handles') | undefined;
+// The frame mode's tools (frame_tools.ts), loaded when the page first shows its objects.
+type FrameTools = typeof import('./frame_tools');
+let frameTools: FrameTools | undefined;
 let cropTool: typeof import('./crop_tool') | undefined;
 
 const IDENTITY = [
@@ -55,6 +55,8 @@ class CanvasOverlay {
     private tool = 'select';
     private standingIn = false;
     private takeNudge?: () => void;
+    /** Draws the selection made elsewhere chosen, while the Select tool's handles stand. */
+    private follow?: (key: string, rows: readonly string[]) => void;
 
     constructor(private readonly ports: CanvasPorts) {
         this.gestures = {
@@ -90,6 +92,7 @@ class CanvasOverlay {
             same(installed, context) &&
             this.layers.every((layer) => layer.isConnected)
         ) {
+            this.follow?.(context.selected ?? '', context.chosen ?? []);
             this.take(installed!);
             return;
         }
@@ -171,8 +174,18 @@ class CanvasOverlay {
         this.lifetime = new AbortController();
         const inst = this.installation(context);
         this.standingIn = true;
-        if (tool === 'select') installFreeHandles(inst);
-        else installDrawTool({ ...inst, current: () => false, kept: () => false }, this.gestures);
+        // The rulers and the grid are drawn again at once, so they never blink off for the
+        // moment the new publication's graph is read.
+        if (context.gridLines)
+            this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
+        inchRulers(inst);
+        // Before the frame tools' part has loaded there is nothing to draw again.
+        if (tool === 'select') frameTools?.installFreeHandles(inst);
+        else
+            frameTools?.installDrawTool(
+                { ...inst, current: () => false, kept: () => false },
+                this.gestures,
+            );
     }
 
     private installation(context: CanvasContext): Installation {
@@ -237,17 +250,21 @@ class CanvasOverlay {
         );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
-        if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') return this.installCrop(context, inst);
-        if (context.tool && context.tool !== 'select') {
-            installDrawTool(inst, this.gestures);
-            return this.take(context);
+        if (context.guidesOnly || select)
+            installInTextRelease(inst, (at) => this.layers.some((layer) => layer.contains(at)));
+        if (context.guidesOnly) {
+            frameGuides(inst);
+            installSmartPress(inst, this.gestures);
+            return;
         }
-        if (selectTool) return this.select(inst, selectTool);
-        return loadPart(() => import('./object_handles')).then(
+        if (context.tool === 'crop') return this.installCrop(context, inst);
+        const drawing = !!context.tool && context.tool !== 'select';
+        if (frameTools) return this.frameTool(inst, frameTools, drawing);
+        return loadPart(() => import('./frame_tools')).then(
             (loaded) => {
-                selectTool = loaded;
-                if (this.installed === context && !inst.signal.aborted) this.select(inst, loaded);
+                frameTools = loaded;
+                if (this.installed === context && !inst.signal.aborted)
+                    this.frameTool(inst, loaded, drawing);
             },
             () => {
                 if (this.installed === context && !inst.signal.aborted) this.clear();
@@ -255,7 +272,14 @@ class CanvasOverlay {
         );
     }
 
-    private select(inst: Installation, tool: typeof import('./object_handles')) {
+    /** A drawing tool's surfaces, or the select tool's handles. */
+    private frameTool(inst: Installation, tools: FrameTools, drawing: boolean) {
+        if (!drawing) return this.select(inst, tools);
+        tools.installDrawTool(inst, this.gestures);
+        this.take(inst.context);
+    }
+
+    private select(inst: Installation, tool: FrameTools) {
         const { context } = inst;
         const handles = tool.installHandles(inst, this.gestures);
         if (!handles) {
@@ -263,10 +287,11 @@ class CanvasOverlay {
             inst.report(say('editor.still-updating'));
             return;
         }
-        const { groups, takeNudge } = handles;
+        const { groups, takeNudge, follow } = handles;
         this.takeNudge = takeNudge;
-        installFreeHandles(inst, this.gestures);
-        installInTextHandles(inst);
+        this.follow = follow;
+        tool.installFreeHandles(inst, this.gestures);
+        tool.installInTextHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;
@@ -317,6 +342,7 @@ class CanvasOverlay {
         gestures.starts = new Map();
         this.standingIn = false;
         delete this.takeNudge;
+        delete this.follow;
         this.installed = null;
     }
 

@@ -9,6 +9,7 @@ import {
     inTextSubject,
     textObjectKey,
 } from '../core/text_objects_reading';
+import { lineInGroup, type LineMove } from '../edits/line_group';
 import type { Outcome } from '../state/slices';
 import { change, refused } from './property_commands';
 import type { CommandContext } from './registry';
@@ -92,6 +93,33 @@ export function setInText(context: CommandContext, arg: unknown): Promise<Outcom
             live.document,
             live.revision,
         );
+    });
+}
+
+/** A free line dragged where written alone it would not stand (across, down, up or left of its
+ * start): its command, on the revision the drag was made on, held in a group sized to it
+ * (edits/line_group.ts), one Undo step. */
+export function lineInText(context: CommandContext, arg: unknown): Promise<Outcome> {
+    const { key, document, revision, move } = arg as {
+        key: string;
+        document: string;
+        revision: string;
+        move: LineMove;
+    };
+    const { session, queries, source } = context.services;
+    return change(context, async () => {
+        await queries.textObjects();
+        const o = objects(context)?.find((each) => textObjectKey(each) === key);
+        const live = session.current;
+        if (!o || o.command !== 'line' || live?.document !== document || live.revision !== revision)
+            throw refusal('editor.still-updating');
+        const written = lineInGroup(source.text().slice(o.source[0], o.source[1]), move);
+        source.edit(
+            [{ from: o.source[0], to: o.source[1], insert: written }],
+            undefined,
+            'input.vocabulary',
+        );
+        context.services.selectInText(null);
     });
 }
 

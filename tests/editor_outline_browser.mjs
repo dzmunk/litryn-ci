@@ -11,6 +11,7 @@ import {
     queriesQuiet,
     sourceTextPoint,
     chooseValue,
+    answerAsks,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -196,7 +197,7 @@ try {
         await click(hook('pages.add'));
         await b.wait(() => pageCount(app.snapshot().projection) > before);
         await current();
-        await click(`${hook('pages.list')} li:last-child button`);
+        await click(`${hook('pages.list')} li:last-child ${hook('pages.select')}`);
         await current();
         await b.files(hook('image.place-file'), [png]);
         await b.wait(() =>
@@ -247,7 +248,7 @@ try {
             );
         const art = '4294967296';
         const last = (at) => at[at.length - 1];
-        await b.evaluate(`window.prompt=()=>'fig-a'`);
+        await b.evaluate(answerAsks('fig-a'));
         await click('.cm-content');
         // The image's page body now follows the text, so find the paginate's own end.
         {
@@ -427,7 +428,7 @@ try {
         const drafts = app.snapshot().projection;
         await openSourcePane(b);
         await b.clickAt(sourceTextPoint('We marked', 2));
-        await b.evaluate("window.prompt=()=>'walk'");
+        await b.evaluate(answerAsks('walk'));
         await click(hook('insert.figure'));
         await b.wait(() =>
             app.snapshot().projection.includes('\\figure(walk){\\caption{Caption}}'),

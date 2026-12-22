@@ -154,8 +154,31 @@ function showChosen(
     fields.running.disabled = fields.count.disabled = !frames.length;
 }
 
-/** The Decorations section; `show` follows the selected page, `open` brings it into view. */
-export function decorationsSection(commit: Commit) {
+/** What the section offers while the document has no artwork: what one is, and the page's header
+ * and footer, each written at once with the caret in it (Insert › Header, Insert › Footer). */
+function noArtwork(commit: Commit, error: ReturnType<typeof refusal>) {
+    const box = make('div');
+    box.dataset.test = 'decoration.none';
+    const note = make(
+        'p',
+        'properties__note',
+        'No artwork in this document. An artwork is a design painted on pages, such as a border or a logo: draw one on a page, then make it an artwork in Source. For a running header or footer:',
+    );
+    const go = (b: HTMLButtonElement, command: string) =>
+        marked(b, (self) => commit(self, command, undefined, error));
+    box.append(
+        note,
+        row(
+            go(button({ label: 'Header', test: 'decoration.header' }), 'insert.header'),
+            go(button({ label: 'Footer', test: 'decoration.footer' }), 'insert.footer'),
+        ),
+    );
+    return box;
+}
+
+/** The Decorations section; `show` follows the selected page, `open` brings it into view. Header and
+ * Footer commit with `caretCommit`, which leaves the caret they place in the text. */
+export function decorationsSection(commit: Commit, caretCommit: Commit) {
     const section: KitSection = panelSection({
         title: 'Decorations',
         test: 'properties.decorations',
@@ -181,14 +204,14 @@ export function decorationsSection(commit: Commit) {
     };
     const list = listButtons(ask);
     const fields = fieldButtons(ask, head, () => artwork.control.value);
-    section.body.append(
-        said,
+    const controls = [
         artwork.element,
         row(list.add, list.remove, list.detach),
         ...[head.frame, head.level, head.which, head.show].map((f) => f.element),
         row(fields.running, fields.count),
-        line,
-    );
+    ];
+    const none = noArtwork(caretCommit, error);
+    section.body.append(said, none, ...controls, line);
     const show = (next: DecorationFacts) =>
         showChosen(next, artwork.control.value, list, fields, head);
     return {
@@ -198,6 +221,10 @@ export function decorationsSection(commit: Commit) {
             section.hidden = !next;
             if (!next) return;
             said.textContent = next.said;
+            // A document with no artwork has nothing to add here: it says what would, and offers
+            // the header and footer a writer looks for here.
+            none.hidden = next.artworks.length > 0;
+            for (const control of controls) control.hidden = !none.hidden;
             artwork.setChoices(next.artworks.map((a) => ({ value: a, label: a })));
             if (!next.artworks.includes(artwork.control.value))
                 artwork.control.value = next.artworks[0] ?? '';

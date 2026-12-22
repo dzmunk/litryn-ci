@@ -23,7 +23,7 @@ test("a Layers row's context menu acts on its row", () => {
     pick.textContent = 'note-frame';
     document.body.append(pick);
     const done: string[] = [];
-    layerRowMenu(pick, (verb) => done.push(verb));
+    layerRowMenu(pick, 'no id', (verb) => done.push(verb));
     try {
         pick.focus();
         pick.dispatchEvent(
@@ -34,9 +34,11 @@ test("a Layers row's context menu acts on its row", () => {
         const labels = [...menu.querySelectorAll('[role=menuitem]')].map((e) => e.textContent);
         assert.equal(
             labels.join('|'),
-            'Show in Source|Bring to Front|Send to Back|Rename…|Move Into Group…',
+            'Show in Source|Bring to Front|Send to Back|Rename…|Move By…|Move Into Group…',
             'its verbs',
         );
+        const rename = menu.querySelector<HTMLButtonElement>('[data-test="layers.menu-rename"]')!;
+        assert.ok(rename.disabled && rename.title === 'no id', 'no Rename without an id');
         menu.querySelector<HTMLElement>('[data-test="layers.menu-back"]')!.click();
         assert.equal(done.join(), 'back', 'the verb, on its row');
     } finally {

@@ -67,19 +67,21 @@ function innerBounds(source: string, start: number, end: number, at: number) {
     return { start, end };
 }
 
-/** Where a block goes: in place of the caret's empty line, else as a paragraph of its own after
- * the paragraph holding the caret (the page's caret always stands in text), `before` the break
- * that opens it. */
+/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
+const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
+
+/** Where a block goes: in place of the caret's empty line or empty paragraph (its `\\blankline`
+ * marker alone, as the page's Enter writes one), else as a paragraph of its own after the
+ * paragraph holding the caret (the page's caret always stands in text), `before` the break that
+ * opens it. */
 function blockPlace(source: string, from: number, to: number) {
     const line = lineBounds(source, from, to);
     if (source.slice(line.start, line.end).trim() === '') return { ...line, before: '' };
-    const { end } = paragraphBounds(source, to);
+    const { start, end } = paragraphBounds(source, to);
+    if (emptyParagraph(source.slice(start, end))) return { start, end, before: '' };
     const eol = source.includes('\r\n') ? '\r\n' : '\n';
     return { start: end, end, before: eol + eol };
 }
-
-/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
-const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
 
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
@@ -160,7 +162,8 @@ export function emptyKind(
 
 /** A table on the caret's empty line, else after its paragraph (LANGUAGE §8): `size` is "columns x rows" (1 to 20 columns, 1 to
  * 50 rows), its first row a header row. Each cell holds a word to type over: a bare cell is its
- * text between `|`s, and a `|` typed into one is written `\|`. */
+ * text between `|`s, and a `|` typed into one is written `\|`. A table that would end its text
+ * (a body's closing brace after it) is followed by an empty paragraph (`\blankline`). */
 export function tableChanges(source: string, from: number, to: number, size: string) {
     checkRange(source, from, to);
     const { start, end, before } = blockPlace(source, from, to);
@@ -175,7 +178,10 @@ export function tableChanges(source: string, from: number, to: number, size: str
         ...Array.from({ length: rows }, (_, i) => row(i === 0 && rows > 1 ? 'Heading' : 'Text')),
         '}',
     ];
-    return [{ from: start, to: end, insert: before + lines.join(eol) }];
+    // A table that would end its text is followed by an empty paragraph, as a word processor
+    // keeps one, so there is a place to click and type after it.
+    const after = /^\s*\}/.test(source.slice(end)) ? eol + eol + '\\blankline' : '';
+    return [{ from: start, to: end, insert: before + lines.join(eol) + after }];
 }
 
 /** Turn the table cell at the caret (LANGUAGE §8): `angle` is 0, 90, 180 or 270 degrees,
@@ -313,18 +319,28 @@ export function endnotesChanges(source: string, from: number, to: number) {
     return blockChanges(source, from, to, '\\endnotes');
 }
 
+/** Refuses a selection a link cannot hold: text across lines or holding commands. A caret holds
+ * one, whose link shows its address. */
+export function linkableRange(source: string, from: number, to: number) {
+    checkRange(source, from, to);
+    if (/[\\{}\r\n]/.test(source.slice(from, to))) throw refusal('edits.link-plain');
+}
+
 /**
  * Selected plain text on one line becomes the body of a link: to an address, or to an id (a
- * heading, figure, table, equation, page, frame, story or paginate) given as a bare name.
+ * heading, figure, table, equation, page, frame, story or paginate) given as a bare name. At a
+ * caret the link's text is its address, as Word inserts it, kept exactly as a literal body where
+ * it holds what text would read as commands.
  */
 export function linkChanges(source: string, from: number, to: number, url: string) {
-    checkRange(source, from, to);
-    const body = source.slice(from, to);
-    if (!body || /[\\{}\r\n]/.test(body)) throw refusal('edits.link-plain');
+    linkableRange(source, from, to);
     if (!url || /[\u0000-\u001f]/.test(url)) throw refusal('edits.link-target');
-    if (label.test(url)) return [{ from, to, insert: `\\link(${url}){${body}}` }];
+    const selected = source.slice(from, to);
+    if (!selected && /[\\{}]/.test(url) && url.includes(']]')) throw refusal('edits.link-plain');
+    const body = selected ? `{${selected}}` : /[\\{}]/.test(url) ? `[[${url}]]` : `{${url}}`;
+    if (label.test(url)) return [{ from, to, insert: `\\link(${url})${body}` }];
     const quoted = url.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return [{ from, to, insert: `\\link("${quoted}"){${body}}` }];
+    return [{ from, to, insert: `\\link("${quoted}")${body}` }];
 }
 
 /** The empty option list that ends a command name where the text after it would continue or

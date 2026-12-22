@@ -9,7 +9,7 @@
 //   node tests/editor_keyboard_browser.mjs <worker> <browser>
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane, answerAsks } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { storySource } from './story_fixture.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
@@ -197,7 +197,7 @@ try {
             }
             // Insertions in the source pane: a link over a word, a heading over its whole line, a note
             // at the caret.
-            await b.evaluate(`window.prompt=()=> 'https://example.org/'`);
+            await b.evaluate(answerAsks('https://example.org/'));
             const inserts = [
                 [['k', ['Control']], '\\link'],
                 [['1', ['Control', 'Alt']], '\\heading', 'Hello world'.length],

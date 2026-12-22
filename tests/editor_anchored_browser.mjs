@@ -32,6 +32,7 @@ import {
     pdfCheck,
     queriesQuiet,
     withEditorBrowser,
+    answerAsks,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -498,7 +499,7 @@ try {
             example.indexOf('the deeper water runs along the wall.') +
             'the deeper water runs along the wall.'.length;
         await caretAtOffset(b, end);
-        await b.evaluate(`window.prompt=()=>'fig-buoy'`);
+        await b.evaluate(answerAsks('fig-buoy'));
         const history = (await state()).cursor;
         await click(hook('menu.artwork-figure'));
         await until(

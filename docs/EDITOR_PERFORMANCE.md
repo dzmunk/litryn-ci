@@ -92,6 +92,50 @@ saving 15 glyph geometry records. Check these independently of improvements in
 whole publications. Follow the [dependency order](ROADMAP.md#one-incremental-design)
 and check the writer and installation timings at each handoff.
 
+**Instructions outside the record counts**
+
+Steady Callgrind instructions in millions on `b8a62f268`, GCC 13.3 Release, near
+the start with two pages in view. Subtract the one-edit run from the three-edit run
+and divide by two. Each cell gives the whole profile followed by the part in
+`litryn_vector_append`, including its callees. The sizes use 247, 1,545 and 3,955
+paragraphs. Check every size independently.
+
+| Edit | 17 pages | 103 pages | 264 pages |
+| --- | ---: | ---: | ---: |
+| Prose letter | 19.22 / 2.21 | 41.65 / 5.76 | 83.80 / 12.89 |
+| Notes letter | 24.68 / 2.92 | 75.95 / 9.49 | 171.98 / 22.86 |
+| Prose split | 37.73 / 2.33 | 147.22 / 7.94 | 352.10 / 18.55 |
+| Notes split | 379.45 / 14.66 | 222.15 / 12.37 | 531.11 / 30.62 |
+| Prose join | 37.19 / 2.51 | 62.78 / 5.85 | 109.81 / 12.07 |
+| Notes join | 43.28 / 3.56 | 99.39 / 9.44 | 203.80 / 21.58 |
+
+Direct caller edges assign the cost to the code requesting the append. Selected
+edges for a letter at 264 pages follow, in millions. The vector function itself
+uses 3.79 and 7.77 million excluding descendants. Count each call once, including
+the ones in shared helpers under the stage requesting them.
+
+| Step | Caller | Prose | Notes |
+| --- | --- | ---: | ---: |
+| 2 | Realization | 2.46 | 3.89 |
+| 2 | Page expansion | 2.23 | 2.26 |
+| 2 | Reading order | 0.005 | 1.02 |
+| 2 | Taking places | 0.38 | 0.63 |
+| 2 | Flow suffix | 0.34 | 0.53 |
+| 4 | Optimizer inputs | 0.89 | 1.55 |
+| 5 | Box collection | 0 | 1.62 |
+| 5 | Line moves | 0.68 | 0.83 |
+| 5 | Story capture key | 0.14 | 1.32 |
+| 5 | Page capture key | 0.71 | 0.81 |
+| 5 | Scene stream | 0 | 0.81 |
+| 6 | Visual targets | 0.001 | 0.65 |
+| 6 | Edit capture | 0.58 | 0.57 |
+| 7 | Snapshot source cuts | 0.44 | 0.44 |
+
+The notes split spends 59.25 million in optimizer replay and 48.62 million
+loading retained states at 17 pages, against 9.89 and 9.13 at 103. These calls
+are inside composition. Trace sizing passes and note positions before attributing
+the difference to moved notes. Verify output independently of instruction cost.
+
 **Largest individual costs at 264 pages**
 
 | Workload | Growing rows combined | Dominant records | Next comparison |
@@ -473,22 +517,22 @@ lowers the budgets to the measured numbers with headroom, never raising one). Th
 on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
 in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same in both browsers; the native
-route serves them plain, the browser-engine route in Brotli. Measured on 16 December 2026 on the second
-machine. The byte counts matched across all six first visits per route.
+route serves them plain, the browser-engine route in Brotli. Measured on 22 December 2026; the byte
+counts are the same in every first visit of a route, on any machine.
 
 | Bytes | Native | Budget | Browser engine | Budget |
 | --- | --- | --- | --- | --- |
-| Page | 43,661 | 64,512 | 6,095 | 8,192 |
-| Scripts | 860,546 | 886,784 | 239,369 | 242,192 |
-| Stylesheet | 44,240 | 47,104 | 7,948 | 8,192 |
+| Page | 43,738 | 64,512 | 6,111 | 8,192 |
+| Scripts | 863,129 | 886,784 | 239,070 | 242,192 |
+| Stylesheet | 44,996 | 47,104 | 8,062 | 8,192 |
 | Preloaded faces | 93,556 | 96,256 | 93,556 | 96,256 |
-| All | 1,042,003 | 1,094,656 | 346,968 | 351,232 |
+| All | 1,045,419 | 1,094,656 | 346,799 | 351,232 |
 
 The scripts are two requests, `app.js` and the first view's one chunk, which the budget holds on
 both routes. A part's styles are in `style.css` only where the first view shows the part: one that
 loads later brings its own ([EDITOR_APP](EDITOR_APP.md)).
 
-Median times in ms from navigation, three runs per lane on the same machine and date.
+Median times in ms from navigation, three runs per lane on the second machine on 16 December 2026.
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
@@ -585,20 +629,27 @@ story (A4, Tinos) in Firefox 162.0 and Chrome 159.0.8154.58. Four rounds per lan
 alternated which build ran first. Each session typed ten characters one at a time
 into the middle paragraph. All 32 sessions passed the source, history and caret checks.
 Each cell gives the median and nearest-rank p95 of 40 keys in ms. The candidate
-code matches `9734764b7` and the baseline matches `cae428d76`. Setup installs
+code matches `b8a62f268` and the baseline matches `cae428d76`. Setup installs
 the observer before dispatch. Inclusive includes that setup.
 
 | Lane | Target | Baseline caret | Candidate caret | Setup | Inclusive |
 | --- | --- | --- | --- | --- | --- |
-| Wasm, Firefox | 30 / 60 | 38 / 44 | 37 / 46 | 8 / 10 | 45 / 56 |
-| Wasm, Chrome | 25 / 50 | 31.6 / 50.1 | 27.5 / 53.2 | 7 / 8.5 | 35.95 / 60.5 |
-| Native, Firefox | 20 / 40 | 31 / 44 | 31 / 44 | 9 / 11 | 40 / 52 |
-| Native, Chrome | 16 / 33 | 19.6 / 34.6 | 19.9 / 30.2 | 7.85 / 9.2 | 27.8 / 39.6 |
+| Wasm, Firefox | 30 / 60 | 36 / 44 | 38 / 46 | 8 / 10 | 45 / 57 |
+| Wasm, Chrome | 25 / 50 | 30.1 / 54.6 | 27.5 / 51.2 | 6.9 / 7.5 | 34.15 / 58.4 |
+| Native, Firefox | 20 / 40 | 33 / 41 | 33 / 43 | 9 / 11 | 42.5 / 52 |
+| Native, Chrome | 16 / 33 | 20.1 / 33.2 | 20.1 / 32.9 | 7.8 / 8.8 | 27.75 / 41.1 |
 
 **All four medians miss. Wasm Chrome and native Firefox also miss p95.**
 The paired sessions
 do not establish a consistent latency improvement. These are typing measurements
 only. The [frozen schedule](#frozen-schedule) also covers other actions and fixtures.
+
+Step 7 tracks fixed cost on both routes. On this fixture the working median goals
+are at most 5 ms through scheduling and 8 ms for transfer plus staging in Firefox,
+3 ms and 4 ms respectively in Chrome. Take the sum per key before finding its
+median. Report each interval separately too. Check handoff, installation and the
+usable caret frame for displaced work. The end-to-end median and p95 targets above
+remain binding.
 
 All 160 candidate keys have a complete timing partition. Columns below are
 medians in ms. The first includes dispatch, commit and scheduling. Handoff includes
@@ -607,10 +658,10 @@ Medians of intervals need not add to the median total.
 
 | Lane | Through scheduling | Layout and capture | Handoff | Transfer | Staging | Install commit | To caret |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Wasm, Firefox | 8 | 13 | 1 | 5 | 5 | 1 | 2 |
-| Wasm, Chrome | 3.6 | 10.25 | 0.7 | 1.6 | 2.95 | 0.6 | 2.05 |
-| Native, Firefox | 9 | 8 | 0 | 4 | 5 | 1 | 2 |
-| Native, Chrome | 5.25 | 7.6 | 0.4 | 1.5 | 2.8 | 0.6 | 1.8 |
+| Wasm, Firefox | 8 | 13.5 | 1 | 6 | 5 | 1 | 2 |
+| Wasm, Chrome | 3.35 | 10.1 | 0.7 | 1.8 | 3 | 0.55 | 2.55 |
+| Native, Firefox | 9 | 10 | 1 | 5 | 5 | 1 | 2 |
+| Native, Chrome | 5.45 | 7.65 | 0.4 | 1.6 | 2.8 | 0.6 | 1.85 |
 
 A separate session per lane on `5704d39a2` measured ten Enter edits
 (`numbered-prose-1544`, visual split).

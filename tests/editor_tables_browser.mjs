@@ -36,6 +36,7 @@ import {
     withEditorBrowser,
     openSourcePane,
     closeSourcePane,
+    answerAsks,
 } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -187,7 +188,7 @@ try {
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.evaluate('window.prompt=()=>"2 x 3"');
+        await b.evaluate(answerAsks('2 x 3'));
         await b.wait(() =>
             b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
         );
@@ -413,7 +414,8 @@ try {
         }
         await until(tables);
 
-        stage = 'Insert → Table… writes a table on an empty Source line';
+        stage =
+            'Insert → Table… writes a table on an empty Source line, an empty paragraph after it';
         const end = 'The log closes at nightfall, when the watch takes over.';
         await sourceCaretAtLastLine(tables.indexOf(end) + end.length);
         await b.key('Enter');
@@ -424,18 +426,20 @@ try {
         await click(hook('menu.table'));
         const inserted = tables.replace(
             end,
-            `${end}\n\n\\table(header-rows: 1){\n  \\row{Heading | Heading}\n  \\row{Text | Text}\n  \\row{Text | Text}\n}`,
+            // The table ends its text: an empty paragraph follows it, a place to type after it.
+            `${end}\n\n\\table(header-rows: 1){\n  \\row{Heading | Heading}\n  \\row{Text | Text}\n  \\row{Text | Text}\n}\n\n\\blankline`,
         );
         await until(inserted);
 
         stage = 'the inserted table is typed into in the page';
         await openSourcePane(b);
         await ready();
-        // The inserted table ends the two-column page, the last: its first cell is scrolled to the
-        // middle of the view to be clicked, wherever its page puts it.
+        // The inserted table ends the two-column page, the last, its six cells and the empty
+        // paragraph after it the last edit targets: its first cell is scrolled to the middle of the
+        // view to be clicked, wherever its page puts it.
         let firsts = await paragraphs();
         for (let tries = 0; tries < 20; ++tries) {
-            const y = firsts[firsts.length - 6].at.y;
+            const y = firsts[firsts.length - 7].at.y;
             if (y > 100 && y < 800) break;
             await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(y - 450)});})()`,
@@ -443,7 +447,7 @@ try {
             await new Promise((resolve) => setTimeout(resolve, 100));
             firsts = await paragraphs();
         }
-        const heading = firsts[firsts.length - 6];
+        const heading = firsts[firsts.length - 7];
         await typeAt(heading.at, 'Y');
         await until(inserted.replace('\\row{Heading | Heading}', '\\row{YHeading | Heading}'));
         stage = 'the long table breaks onto the last page, its header row repeated there';
@@ -517,7 +521,8 @@ try {
             await until(before);
 
             stage = 'Outline → List of tables writes a list of the tables on an empty Source line';
-            const closing = before.lastIndexOf('}\n}') + 1;
+            // After the empty paragraph that follows the inserted table, the text's last.
+            const closing = before.lastIndexOf('\\blankline\n}') + '\\blankline'.length;
             await sourceCaretAtLastLine(closing);
             await b.key('Enter');
             await b.key('Enter');
@@ -801,7 +806,7 @@ try {
                         `(()=>{const s=document.querySelector('.cm-content').cmTile.root.view.state.selection.main;return s.empty&&s.head===${inside}})()`,
                     ),
                 );
-                await b.evaluate('window.prompt=()=>"0"');
+                await b.evaluate(answerAsks('0'));
                 await click(hook('menu.edit'));
                 await click(hook('menu.cell-rotation'));
                 await until(before.replace(turned, '\\cell{Inner basin}'));

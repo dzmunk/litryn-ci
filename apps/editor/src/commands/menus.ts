@@ -33,7 +33,18 @@ export const menuBar: readonly MenuLayout[] = [
     {
         label: 'Edit',
         test: 'menu.edit',
-        items: ['edit.undo', 'edit.redo', '-', 'edit.find', 'edit.replace'],
+        items: [
+            'edit.undo',
+            'edit.redo',
+            '-',
+            'edit.cut',
+            'edit.copy',
+            'edit.paste',
+            'edit.select-all',
+            '-',
+            'edit.find',
+            'edit.replace',
+        ],
     },
     {
         label: 'Insert',
@@ -48,6 +59,9 @@ export const menuBar: readonly MenuLayout[] = [
             'insert.code',
             '-',
             'insert.link',
+            'link.edit',
+            'link.remove',
+            'link.open',
             'insert.reference',
             'insert.page-reference',
             'insert.footnote',
@@ -98,9 +112,20 @@ export const menuBar: readonly MenuLayout[] = [
             'style.edit',
             'style.new-from-preset',
             '-',
+            'paragraph.body-text',
             'heading.promote',
             'heading.demote',
+            'list.decrease-level',
+            'list.increase-level',
             '-',
+            'table.insert-row-above',
+            'table.insert-row-below',
+            'table.insert-column-left',
+            'table.insert-column-right',
+            'table.delete-row',
+            'table.delete-column',
+            'table.delete',
+            'table.header-row',
             'table.cell-rotation',
             'table.merge-cells',
         ],
@@ -194,3 +219,59 @@ export const menuBar: readonly MenuLayout[] = [
 export const insertVerbItems: readonly string[] = menuBar
     .find((menu) => menu.label === 'Insert')!
     .items.filter((id) => id !== 'insert.link' && id !== 'insert.reference');
+
+/** The menu a right click on an object on the page opens: what the Object menu and Edit do to the
+ * object selected, from the same registry. */
+export const objectContextMenu: readonly string[] = [
+    'object.duplicate',
+    'object.delete',
+    '-',
+    'object-menu.front',
+    'object-menu.forward',
+    'object-menu.backward',
+    'object-menu.back',
+    '-',
+    'object-menu.rotate-left',
+    'object-menu.rotate-right',
+    'object-menu.flip-x',
+    'object-menu.flip-y',
+    '-',
+    'object-menu.group',
+    'object-menu.ungroup',
+    '-',
+    'object.float-in-text',
+    'selection.show-in-source',
+];
+
+/** The menu a right click on text opens, before its link items and paragraph styles
+ * (ui/shell/text_menu.ts): the clipboard, the formats, Link and Show in Source. */
+export const textContextMenu: readonly string[] = [
+    'edit.cut',
+    'edit.copy',
+    'edit.paste',
+    'edit.select-all',
+    '-',
+    'format.strong',
+    'format.emphasis',
+    'format.underline',
+    '-',
+    'insert.link',
+];
+
+/** What a right click in a table cell offers besides (commands/table_commands.ts). */
+export const tableContextMenu: readonly string[] = [
+    'table.insert-row-above',
+    'table.insert-row-below',
+    'table.insert-column-left',
+    'table.insert-column-right',
+    '-',
+    'table.delete-row',
+    'table.delete-column',
+    'table.delete',
+    '-',
+    'table.merge-cells',
+    'table.header-row',
+];
+
+/** What a right click on text in a link offers besides. */
+export const linkContextMenu: readonly string[] = ['link.edit', 'link.remove', 'link.open'];

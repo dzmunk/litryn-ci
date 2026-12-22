@@ -187,7 +187,7 @@ try {
             });
         await ready();
         drawPage = 1;
-        await click(`${hook('pages.list')} li:nth-child(2) button`);
+        await click(`${hook('pages.list')} li:nth-child(2) ${hook('pages.select')}`);
         await ready();
         await click(hook('tool.frame'));
         await b.wait(() =>

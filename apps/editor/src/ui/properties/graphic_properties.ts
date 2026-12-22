@@ -115,7 +115,7 @@ function printRows(b: Rows) {
     return [cmyk.element];
 }
 
-/** Its sections in order; returns the box's, which shows only for a shape with a box. */
+/** Its sections in order; returns the box's, which shows only for a rectangle. */
 function sections(b: Rows, root: HTMLElement) {
     const boxed = panelSection({ title: 'Corners and edges', test: 'properties.graphic-box' });
     boxed.body.append(
@@ -176,7 +176,8 @@ export function createGraphicProperties(ui: UiContext) {
         const swatches = swatchesOf(ui.store.get());
         for (const field of b.paints) field.setSwatches(swatches);
         for (const bound of b.bound) showBound(bound, next);
-        boxed.hidden = !next.box;
+        // Corners and edges are a rectangle's (LANGUAGE §5 `corner`, a stroke by edge).
+        boxed.hidden = !next.box || next.shape !== 'rectangle';
     };
     const destroy = ui.store.watch(
         graphicFacts,

@@ -15,6 +15,8 @@ type Spec = {
     choices?: { label: string; value: string }[];
     empty?: string;
     title?: string;
+    /** The value in force when the group writes none, shown muted (an identity transform). */
+    unset?: string;
 };
 
 const blend = [
@@ -47,20 +49,23 @@ const transform: Spec[] = [
         label: 'Rotation (°)',
         test: 'group.rotation',
         title: 'Positive angles turn counter-clockwise.',
+        unset: '0',
     },
-    { name: 'skew', label: 'Skew X (°)', test: 'group.skew' },
-    { name: 'skew-y', label: 'Skew Y (°)', test: 'group.skew-y' },
+    { name: 'skew', label: 'Skew X (°)', test: 'group.skew', unset: '0' },
+    { name: 'skew-y', label: 'Skew Y (°)', test: 'group.skew-y', unset: '0' },
     {
         name: 'scale-x',
         label: 'Scale X (%)',
         test: 'group.scale-x',
         title: 'A negative scale reflects.',
+        unset: '100',
     },
     {
         name: 'scale-y',
         label: 'Scale Y (%)',
         test: 'group.scale-y',
         title: 'A negative scale reflects.',
+        unset: '100',
     },
     { name: 'origin-x', label: 'Origin X (in)', test: 'group.origin-x' },
     { name: 'origin-y', label: 'Origin Y (in)', test: 'group.origin-y' },
@@ -75,7 +80,7 @@ const arrange: Spec[] = [
     },
     { name: 'columns', label: 'Columns', test: 'group.columns' },
     { name: 'rows', label: 'Rows', test: 'group.rows' },
-    { name: 'gap', label: 'Gap (mm)', test: 'group.gap' },
+    { name: 'gap', label: 'Gap (mm)', test: 'group.gap', unset: '0' },
     { name: 'content-align', label: 'Content align', test: 'group.content-align', choices: align },
 ];
 const fitting: Spec[] = [
@@ -90,9 +95,9 @@ const fitting: Spec[] = [
     { name: 'mask', label: 'Mask', test: 'group.mask', choices: [] },
 ];
 const effects: Spec[] = [
-    { name: 'opacity', label: 'Opacity (%)', test: 'group.opacity' },
+    { name: 'opacity', label: 'Opacity (%)', test: 'group.opacity', unset: '100' },
     { name: 'blend', label: 'Blend', test: 'group.blend', choices: titled(blend), empty: 'Normal' },
-    { name: 'feather', label: 'Feather (mm)', test: 'group.feather' },
+    { name: 'feather', label: 'Feather (mm)', test: 'group.feather', unset: '0' },
 ];
 const shadow: Spec[] = [
     { name: 'shadow-on', label: 'Shadow', test: 'group.shadow-on', type: 'checkbox' },
@@ -127,7 +132,7 @@ function control(spec: Spec) {
             input.maxLength = 5;
             input.inputMode = 'numeric';
         }
-        if (spec.name === 'gap') input.placeholder = '0';
+        if (spec.unset) input.placeholder = spec.unset;
     }
     return input;
 }

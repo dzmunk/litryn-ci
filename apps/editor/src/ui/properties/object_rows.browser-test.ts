@@ -2,7 +2,7 @@ import { createEvents } from '../../state/events';
 import { initialState } from '../../state/slices';
 import { createStore } from '../../state/store';
 import type { UiContext } from '../shell/context';
-import { objectPreviews } from '../canvas/placement_preview';
+import { objectPreviews } from '../canvas/object_previews';
 import { assert, test } from '../../testing/browser_harness';
 import { type Build, showBound } from './field_rows';
 import { columnFields, textInsetFields } from './frame_fields';

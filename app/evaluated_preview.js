@@ -885,6 +885,7 @@ const litrynBuildPreview = async (
                 : selection.collapsed && !bytes.length
         )
             return;
+        if (!action) window.litrynCaret?.inserted(value);
         let continuing = false;
         try {
             const parts = new URL(artifactUrl).pathname.split('/');

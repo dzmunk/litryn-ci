@@ -94,12 +94,10 @@
     --toolbar-style: 128px;
     --toolbar-font: 124px;
     --toolbar-weight: 96px;
-    --toolbar-number: 72px;
-    --toolbar-number-wide: 84px;
+    --toolbar-number: 80px;
+    --toolbar-number-wide: 100px;
     /* the most a toolbar's overflow panel spans before it wraps */
     --toolbar-overflow: 480px;
-    /* the context toolbar's controls shown only in a wide window */
-    --toolbar-wide: none;
     /* the workspace's columns: the tool rail, the left panel and the right column */
     --split: 45%;
     --source-min: 260px;
@@ -141,7 +139,7 @@
     /* a field's label column, right-aligned before its control */
     --kit-label: 92px;
     --properties-find: 110px;
-    --kit-hex-width: 72px;
+    --kit-hex-width: 84px;
     --kit-swatch: 18px;
     --kit-swatch-columns: 8;
     --kit-paint-bar: 3px;
@@ -225,12 +223,6 @@
     --x-bracket-edge: light-dark(#2a5fcc, #7aa5ff);
     --x-bracket-bad: light-dark(#c0392b1f, #ff7b7222);
     --x-bracket-bad-edge: light-dark(#c0392b, #ff8f87);
-}
-/* A wide window gives the context toolbar its wide controls. */
-@media (min-width: 1600px) {
-    :root {
-        --toolbar-wide: inline-flex;
-    }
 }
 /* A theme chosen in View overrides the system's; each colour token is light-dark(light, dark). */
 :root[data-theme='light'] {

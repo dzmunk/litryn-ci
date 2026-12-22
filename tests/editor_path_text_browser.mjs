@@ -26,6 +26,7 @@ import {
     withEditorBrowser,
     openSourcePane,
     closeSourcePane,
+    answerAsks,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
@@ -482,7 +483,7 @@ try {
         // A link on text bent onto a path is a quad a letter in PDF (native_scene_checks.h); the
         // page here paints exactly as without it.
         const unlinked = (await runs()).text;
-        await b.evaluate(`window.prompt=()=>'https://example.org/harbour'`);
+        await b.evaluate(answerAsks('https://example.org/harbour'));
         const mode = await b.evaluate(
             `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
         );

@@ -15,7 +15,10 @@ import { base64Encode } from './edits/base64';
 import { statusSchedule } from './status_schedule';
 import { loadPart } from './state/code_parts';
 import { zoomSpreads } from './ui/canvas/spread_zoom';
-import { RETURN_KEYBOARD } from './ui/kit/menu';
+import { keepKeyboardInText, pageHolding } from './ui/shell/keyboard_stays';
+
+// The line facts that are lengths in Q31.32 inches.
+const Q31_32 = ['body', 'target', 'logical', 'optical', 'residual', 'origin', 'left', 'right'];
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
@@ -331,8 +334,7 @@ export function createUi(
         // Focusing the frame creates no caret or editing permission.
         ports.frame.focus({ preventScroll: true });
     }
-    // A mouse choice in a shell menu gives the keyboard back to the pane being edited, as Word.
-    document.addEventListener(RETURN_KEYBOARD, () => focusEditor());
+    keepKeyboardInText(document, () => focusEditor());
     // In a narrow window an open source pane fills the centre: the page shows when it closes.
     const narrow = () => matchMedia('(max-width:900px)').matches;
     let sourceOpen = $('workspace').dataset.sourcePane === 'open';
@@ -393,16 +395,7 @@ export function createUi(
             ports.current?.preview === 'current' && row
                 ? Object.entries(row)
                       .map(([key, value]) =>
-                          [
-                              'body',
-                              'target',
-                              'logical',
-                              'optical',
-                              'residual',
-                              'origin',
-                              'left',
-                              'right',
-                          ].includes(key)
+                          Q31_32.includes(key)
                               ? `${key}: ${(Number(value) / 4294967296).toFixed(8)} in (${value} Q31.32)`
                               : `${key}: ${value}`,
                       )
@@ -573,14 +566,18 @@ export function createUi(
             activePane = 'source';
         }
     }
+    const pageHeld = pageHolding(
+        document,
+        () => ports.frame,
+        () =>
+            ports.store.get().selection.subject.kind === 'text' ||
+            !!ports.frame.contentWindow?.litrynPreview?.selectionState().nativeSelection,
+    );
     function shortcut(event: KeyboardEvent): boolean {
         if (event.isComposing || ports.sourceComposition || event.target === ports.hosts.name)
             return false;
-        const where = keyContext(
-            event,
-            ports.view?.contentDOM,
-            ports.store.get().selection.subject,
-        );
+        const subject = ports.store.get().selection.subject;
+        const where = keyContext(event, ports.view?.contentDOM, subject, pageHeld(event));
         if (where === 'object' && !event.isTrusted) return false;
         const command = ports.commands.match(event, where);
         if (!command) return false;

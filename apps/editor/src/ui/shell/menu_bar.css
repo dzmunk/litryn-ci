@@ -1,6 +1,6 @@
 /* The menu bar (30px): the brand and menus at the start, the name and save state centred over the
-   window, Undo, Redo, Source and the workspace switch at the end. A narrow window wraps the bar:
-   the name and the switches take a second row. */
+   window, Undo, Redo, Source and the workspace switch at the end. A window too narrow for all of
+   them in one row gives the name its own second row. */
 .menu-bar {
     position: relative;
     display: flex;
@@ -81,7 +81,16 @@
     margin: 0 var(--s-2);
     background: var(--c-line);
 }
-/* Below 900px the title gives way to the menus: it takes its own row. */
+/* The title gives way to the menus: it takes its own row below 900px, and in a wider window where
+   the centred title would touch the menus or the switches (a zoomed window or a long name;
+   menu_bar.ts, placeTitle). */
+.menu-bar--title-row .menu-bar__title {
+    position: static;
+    transform: none;
+    order: 3;
+    flex-basis: 100%;
+    justify-content: center;
+}
 @media (max-width: 900px) {
     .menu-bar__title {
         position: static;

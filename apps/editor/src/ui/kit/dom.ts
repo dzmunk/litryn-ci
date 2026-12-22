@@ -1,6 +1,9 @@
 // What every kit control shares: its optional test hook, unique ids and element creation.
 
 export type Hooked = { test?: string };
+/** The event a choice made with the mouse (a menu's entry, a colour well's swatch) sends up, for
+ * the shell to give the keyboard back to the pane the person was editing in. */
+export const RETURN_KEYBOARD = 'kit-return-keyboard';
 
 /** Sets the control's test hook (a literal the caller wrote) when it has one. */
 export const hooked = <T extends HTMLElement>(element: T, test?: string) => {

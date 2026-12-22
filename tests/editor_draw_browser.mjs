@@ -85,6 +85,10 @@ try {
             await b.wait(() => b.evaluate(`!!${frame}.querySelector('[data-publishing-draw]')`));
         };
         const count = (text, pattern) => (text.match(pattern) ?? []).length;
+        const shownKind = () =>
+            b.evaluate(
+                `document.querySelector(${jsHook('properties.title')})?.textContent.trim().toLowerCase()`,
+            );
         const openStarter = async (id, expected) => {
             const before = (await state()).document;
             await click(hook('menu.file'));
@@ -107,7 +111,29 @@ try {
                 await b.wait(async () => count(await source(), pattern) > count(before, pattern));
                 await ready();
                 assert.equal((await state()).cursor, (await state()).steps, 'one step each');
+                // What was just drawn is selected, as InDesign selects it: Properties shows its
+                // kind, and only a rectangle offers Corners and edges.
+                await b.wait(async () => (await shownKind()) === name);
+                assert.equal(
+                    await b.evaluate(
+                        `!!document.querySelector(${jsHook('properties.graphic-box')})?.closest('[hidden]')`,
+                    ),
+                    name !== 'rectangle',
+                    `${name}: Corners and edges only for a rectangle`,
+                );
             }
+            // A Layers row chosen is chosen on the page too: its handle is the one drawn chosen.
+            await click(hook('left.layers'));
+            const first = await b.evaluate(
+                `[...document.querySelectorAll(${jsHook('layers.row')})].at(-1).dataset.layer`,
+            );
+            await click(`${hook('layers.row')}[data-layer="${first}"] ${hook('layers.select')}`);
+            await b.wait(() =>
+                b.evaluate(
+                    `[...${frame}.querySelectorAll('[data-publishing-object][aria-pressed="true"]')].map(g=>g.dataset.publishingObject).join()===${JSON.stringify(first)}`,
+                ),
+            );
+            await click(hook('left.pages'));
             for (let k = 0; k < SHAPES.length; k++) await click(hook('edit.undo'));
             await b.wait(async () => (await source()) === start);
             await ready();
@@ -253,7 +279,6 @@ try {
             ]) {
                 stage = `the ${name}'s corner dragged by (${dx}in, ${dy}in)`;
                 const before = await source();
-                const stepsBefore = (await state()).steps;
                 await queriesQuiet(b);
                 const handle = (await freeHandles())[k];
                 const painted = await paintOf(handle.key);
@@ -282,15 +307,19 @@ try {
                 assert.equal(during.outline, 'none', 'the focused handle draws no outline');
                 await b.release(to);
                 if (turned && name === 'line') {
-                    // A line running back past its start has no size in text.
-                    await b.wait(() =>
-                        b.evaluate(
-                            `!!document.querySelector(${jsHook('canvas.error')}).textContent.trim()`,
-                        ),
-                    );
+                    // A line running back past its start has no size of its own in text: it is
+                    // written held in a group sized to it, its run turned back, one step.
+                    await b.wait(async () => (await source()) !== before);
                     await ready();
-                    assert.equal(await source(), before, 'a line turned back writes nothing');
-                    assert.equal((await state()).steps, stepsBefore, 'and takes no step');
+                    assert.match(
+                        await source(),
+                        /\\group\(anchor: free, x: [^,]+, y: [^,]+, width: [^,]+, height: [^,]+\)\{\\line\(x: [^,]+, y: [^,]+, to: \(x: -[^,]+, y: -[^)]+\)\)\}/,
+                        'a line turned back is held in a group',
+                    );
+                    assert.equal((await state()).steps, resizedSteps + 1, 'one Undo step');
+                    await click(hook('edit.undo'));
+                    await b.wait(async () => (await source()) === before);
+                    await ready();
                     continue;
                 }
                 await b.wait(async () => (await source()) !== before);

@@ -3,7 +3,9 @@
 // the services, so each is read when a command runs.
 import type { CommandServices } from '../commands/services';
 import type { Hosts } from '../editor_ports';
-import type { Formats, InTextSubject } from '../state/slices';
+import type { EditorState, Formats, InTextSubject } from '../state/slices';
+import { steadyFormats } from '../state/steady_formats';
+import type { Store } from '../state/store';
 import type { Ui } from '../ui';
 import type { Parts } from './services';
 import type { createPublishing } from '../publishing';
@@ -13,6 +15,25 @@ export interface Owners {
     ui: Ui;
     publishing: ReturnType<typeof createPublishing>;
     dependencies: { openDependencies(): void };
+}
+
+/** The format states the controls show, kept while an edit lands (state/steady_formats.ts): the
+ * work in flight is the session's queue, its turn and a publication not yet current. */
+export function steadyShow(
+    parts: Parts,
+    show: (formats: Formats, chosen?: boolean) => void,
+    store: Store<EditorState>,
+) {
+    return steadyFormats(
+        show,
+        store,
+        () =>
+            !!parts.session &&
+            (parts.session.pending.length > 0 ||
+                parts.session.busy ||
+                !parts.publication.upToDate()),
+        () => void parts.input?.refreshFormats(),
+    );
 }
 
 export function commandServices(

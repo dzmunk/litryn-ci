@@ -55,15 +55,26 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 
 - Menu bar: File, Edit, Insert, Type, Object, Page, View, Window and Help; the document's
   name; the source pane toggle (`</>`), the workspaces and the theme. Each item shows its keys,
-  and a disabled one says why in its tooltip.
+  and a disabled one says why in its tooltip. Where the name would touch the menus or the
+  workspaces (a narrow window, a long name), it takes its own row under them; a menu taller than
+  the window scrolls.
 - Action bar, below it: what is selected (**Text**, or an object such as **Image** · page 1)
   and its verbs: Strong, Emphasis, Underline, Strike, Superscript, Subscript, Link, Reference,
   Footnote, **Insert** (a menu), Find and **Show in Source**, which selects the selection's source.
-- **Left panel**, three tabs. **Pages**: the pages two a row, each paginate's run under its name
-  and page count and each designed page under its own (a paginate's pages are dashed). Each
-  thumbnail greeks the page's text, headings darker, over its frames' outlines and its pictures'
-  blocks; it is drawn again once typing rests, never at each keystroke. Then icons
-  for Add Page, Add Paginate, Page Settings, Decorations and Delete Page.
+  With text, the toolbar also has the paragraph's style, font, weight, size, colour, alignment and
+  leading, the lists with **Decrease List Level** and **Increase List Level**, then **Character
+  style**, tracking, capitals, the spaces round the paragraph and hyphenation; what does not fit
+  the window is under **More controls** (») at the row's end. A field
+  shows the value in force muted when nothing is written (Leading reads 14.4 for 12-point text).
+  Clicking a panel tab, a tool or the problems light leaves the keyboard on the page.
+- **Left panel**, three tabs. **Pages**: the pages two a row under their owners. A text flow (a
+  `\paginate`, whose text makes its pages) has one head, **Text flow · name · N pages**, over its
+  dashed pages: click the head to fold them away, right-click it for **Text Flow Settings…**,
+  **Move Text Flow Earlier**/**Later**, **Decorations…** and **Add Page**. A flow's page offers
+  **Go to Page** and those verbs, never Delete; a designed page stands under its own name and
+  offers **Delete Page**. Each thumbnail greeks the page's text, headings darker, over its frames'
+  outlines and its pictures' blocks; it is drawn again once typing rests, never at each keystroke.
+  Then icons for Add Page, Add Text Flow, Page Settings, Decorations and Delete Page.
   **Layers**: the chosen page's paint order and document layers, its icons, and each row's context
   menu. **Outline**: the headings by level, each tagged H1 to H6, the caret's heading
   highlighted, then **Tables** and **Figures** as closed groups; a row's context menu shows it in
@@ -79,14 +90,19 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
   count (click for Review), the page between **Previous Page** and **Next Page** (also in the
   **View** menu; the canvas scrolls to that page's top), the caret's line and column while Source is open, a warning
   when text is unplaced or stopped, the engine's state when it needs you, **Fit page**, the zoom
-  with **Fit width**, and whether the document is saved. Where the browser owns the document, the
-  recovery item says whether copies are kept and opens their list. **File → Document Info…** shows
+  with **Fit width**, and whether the document is saved. In a window narrower than 1280 pixels (or
+  zoomed to that) the bar is two lines high, and a long message takes its second line rather than
+  be cut short; the bar's height stays the same whatever it says. Where the browser owns the
+  document, the recovery item says whether copies are kept and opens their list. **File → Document Info…** shows
   the document's name, kind, encoding and line ending, problems and Undo steps.
 
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
-**Design** adds the drawing tools, **Review** the Problems list. **Object**
-arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
-an empty paginate of the chosen page's size, leaving out a width or height the document's own
+**Design** adds the drawing tools, **Review** the Problems list, where a story that runs past its
+last frame (or has none) is listed too, with **Select Frame** to choose that frame: Properties' Story
+section then offers **Fit frame to text** and **Add frames for its text**. **Object**
+arranges the selected object; **Page** adds, moves and deletes pages, naming the owner it acts on
+(**Move Text Flow Earlier** on a flow's page, **Move Page Earlier** on a designed one), and
+**Add Text Flow** writes an empty paginate of the chosen page's size, leaving out a width or height the document's own
 page size already gives it. The workspace, the theme and the declaration
 format are remembered in this browser.
 
@@ -102,7 +118,10 @@ format are remembered in this browser.
 | Ctrl+L, Ctrl+E, Ctrl+R, Ctrl+J | Align to Start, Centre, End or Justify |
 | Ctrl+1, Ctrl+5, Ctrl+2 | Single, 1½, double line spacing |
 | Ctrl+K | Link… |
+| Alt+Shift+Right; Alt+Shift+Left | Increase or Decrease the list item's level |
 | Ctrl+Alt+1, 2, 3 | Heading 1, 2, 3 |
+| Ctrl+Shift+N | Body Text: a heading or quote made ordinary paragraphs (Word's Normal) |
+| Tab; Shift+Tab on the page | In a table, the next or previous cell's text selected, a new row after the last cell; in a list, the item's level deeper or shallower; elsewhere Tab writes a tab |
 | Ctrl+Alt+F; Ctrl+Alt+D | Footnote; Endnote |
 | Shift+Enter | Line break (`\newline`) |
 | Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
@@ -165,7 +184,12 @@ Open: **File → New…**, **Create document**.
 6. Choose **View → Compact Declarations** and draw another frame: Source writes it on one line,
    where **Readable Declarations** (the default) indents its options. Source you did not change is
    never reformatted.
-7. Open `examples/editor-prose-100.litryn`: the pages in view show at once and the later ones
+7. Click in a paragraph, then with the mouse choose a font in the toolbar's font list, **Bold**
+   in its weight list and a colour from its colour well, and type: each choice applies to the
+   paragraph and the letters go on at the caret. Type `16` in the toolbar's size field and press
+   Enter: the size applies and typing goes on in the text. Clicking **Write**, **Design**,
+   **Review**, a panel's tab or a switch in Properties leaves the keyboard in the text too.
+8. Open `examples/editor-prose-100.litryn`: the pages in view show at once and the later ones
    blank until the session has been quiet a moment, when they fill in. Reopen it and at once type
    in Source near the file's end: the page holding the edit shows at once, and the blank pages
    between it and those in view fill in only when the session is quiet.
@@ -210,6 +234,43 @@ A first document:
    Size** and press Enter: Source gains `\document(font-size: 12pt)`, and all the text grows.
 4. Press Ctrl+Z: each press takes back one change, in turn, the source byte for byte.
 5. **File → Export…**, **Download PDF proof**: the PDF holds the page as the editor shows it.
+
+A document from a blank page, with the page and its menus alone (no Source, nothing typed but
+text), as `tests/editor_blank_document_browser.mjs` writes it:
+
+1. **File → New…**, **Create document**: a blank page. Click it and type `Harbour
+   report`; choose **Heading 1** in the toolbar's paragraph style list. Press Enter and type a
+   sentence. Back in the heading, the style list shows **Heading 1**.
+2. Type `Costs` on a new line and press Ctrl+Alt+2; **Body Text** (Ctrl+Shift+N) makes it a plain
+   paragraph again, **Heading 2** in the style list a heading again.
+3. **Insert → Table…**, `2 x 2`: the first cell's word is selected. Type `Item`, press Tab and type
+   `Cost`, Tab, `Stone`, Tab, `40`. Right-click the cell and choose **Insert Column Right**;
+   **Type → Header Row On or Off** turns the header row off and on, **Type → Delete Column** takes
+   the column away. Tab in the last cell adds a row.
+4. Click below the table: the caret stands in the empty paragraph after it. Type a line and choose
+   **Insert → List**; press Enter, type an item and press Tab: it goes a level deeper, and
+   Shift+Tab brings it back. In plain text Tab writes a tab.
+5. Choose the **Rectangle** tool and drag beside the last line: the rectangle is written into the
+   text and selected. In Properties set **Wrap** to **Around its box**: the words go round it.
+6. Click in the text: the caret is back. Press Ctrl+End and Enter, then **Insert → Contents**: the
+   contents takes the empty paragraph's place.
+7. Click Undo until the page is blank again, then Redo until it is all back.
+
+Design from a blank page, as `tests/editor_design_blank_browser.mjs` does it:
+
+1. **File → New…**, **Create document**, then **View → Design**. Click the page, then choose **Page →
+   Page Settings**: Properties shows the page. Type `1.25in` in the left margin and press Enter:
+   the text moves in and Properties stays on the page for the next field.
+2. The page's **Decorations** says there is no artwork yet and what one is; **Header** puts the caret
+   in the page's top margin: type `Report` and it is the running header. Undo.
+3. In **Pages** press **Add Page**. On the new page draw two rectangles with the **Rectangle** tool
+   and choose **Select**. Click one, then
+   Shift+click the other (Ctrl+click works too): both are chosen, on the page and in **Layers**.
+   Press Ctrl+G: one group holds them, and it is what is now selected.
+4. In Layers, right-click the group's row: **Rename…** is off, as a group has no id to change.
+   Choose **Move By…**: its ΔX and ΔY fields open under the list, ready to type; Escape closes
+   them. Press the row's eye: its **hidden** badge sits on a line
+   under the name, with Hide and Lock still beside it. Show it again and Undo.
 
 ### Writing
 
@@ -256,6 +317,10 @@ Open **Headings**.
    press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
    only its level, one Undo step. In Source the same works from a caret, a selection or a
    heading's header line, and on an empty line it writes an empty heading, the caret in it.
+   The caret stays after the same words, so typing goes on. The toolbar's paragraph style list
+   offers **Body Text**, **Heading 1** to **Heading 3** and **Quote** above the document's styles,
+   as a word processor's does; **Body Text** (Ctrl+Shift+N) makes the heading an ordinary
+   paragraph again. Undo.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -339,7 +404,11 @@ Open **Technical article**.
    generated, takes no caret. Under **Using**, a paragraph goes on after its list and its
    listing; click after `report as` and type: the letters stand before the list.
 2. In Source select two plain lines and choose **Insert → List** (or **Numbered List**): each
-   line is an item. Select a word and press Ctrl+K, then give a target: the word is a link.
+   line is an item. Select a word and press Ctrl+K, then type a target in the **Link** dialog and
+   press Enter: the word is a link. With only a caret, Link writes the address as the link's text.
+   In a list, click in the second item and press **Increase List Level** on the toolbar
+   (Alt+Shift+Right): it moves under the first item, one level in; **Decrease List Level**
+   (Alt+Shift+Left) brings it back. Undo.
 3. Put the caret in text and choose **Insert → Reference…**. Type `usage`, choose **Its title**
    under **Shows** and press Enter: `\ref(usage, show: title)` reads **Using**. In Source change
    the heading's id `usage` to `use`: the references show `?`, Problems locates them and Export
@@ -502,7 +571,10 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    Ctrl+Right goes on by words from cell to cell, standing at each cell's end and the next one's
    start; Ctrl+Left goes back the same way.
 4. Put the Source caret on an empty line and choose **Insert → Table…**, `2 x 3`: a header row
-   and two rows with words to type over.
+   and two rows with words to type over. On the page the first word is selected: type `Item`,
+   press Tab and type `Cost`, Tab again to the next row's first cell, and Tab in the last cell
+   adds a row. Right-click a cell: **Insert Column Right** adds an empty column, **Header Row On
+   or Off** turns the header row off, and **Delete Table** takes it away, each one Undo step.
 5. Table 7, the day's log, breaks between rows into the next column and page, its header row
    painted again at the top of each part. Change its `Time` to `Hour` in Source: every repetition
    follows. Undo.
@@ -1085,7 +1157,7 @@ Open **Balanced columns**: `column-balance: true` ends a page's columns level, a
 
 1. Page 2's two columns end level; the summary frame's three columns end level at the top of its
    tall frame.
-2. Click a `notes` page in **Pages** and turn off **Properties › Pages of paginate › Balance the
+2. Click a `notes` page in **Pages** and turn off **Properties › Text flow › Balance the
    last page**: page 2 fills its left column first. Undo.
 3. With **Select objects**, click the summary frame and choose `black` for **Column rule**: both
    gutters hold solid black rules. Undo.
@@ -1185,7 +1257,7 @@ and a back page.
 2. Click at the end of the guide's last paragraph and type, pressing Enter between short
    paragraphs: when the last guide page fills, a new one appears before the back page. Undo until
    the text is gone: the page goes with it.
-3. Click a `guide` page in Pages: Properties shows **Pages of paginate**. Type `4in` in **Top
+3. Click a `guide` page in Pages: Properties shows **Text flow**. Type `4in` in **Top
    margin** and press Enter: Source gains `margin:(top:4in)` on the paginate, and every guide page's
    text moves down, so the guide takes another page. A length takes any unit (`100mm`,
    `1in + 6pt`). Undo.
@@ -1207,7 +1279,7 @@ each page producer says only what differs.
 2. The back page names no paper, so it is A5, and `footer: none` leaves its number off. Its fill
    is `area: bleed`, its colophon `area: margins`, boxes of the page that follow the paper; the job
    line below it stands in the slug.
-3. Click a `notes` page in Pages: Properties shows **Pages of paginate**. Type `1.5in` in **Left
+3. Click a `notes` page in Pages: Properties shows **Text flow**. Type `1.5in` in **Left
    margin** and press Enter: Source changes only the `left:` entry of the notes' margin. Choose
    **A4** in **Paper**: the notes gain `size:a4` and only their pages turn A4; **None** takes it
    away. Undo both.
@@ -1474,23 +1546,34 @@ Choose Page 1 in **Pages**, then open the **Layers** tab. It lists the page's tr
 top: the Line, `note-frame`, `headline-frame`, a Group holding two Rectangles, and at the bottom,
 painted first, the decoration `folios`. Its row of icons is Group, Ungroup, Bring Forward, Send
 Backward and Isolate. A row's context menu (right-click, or Shift+F10) has Show in Source,
-Bring to Front, Send to Back, Rename… and Move Into Group….
-With **Select**, click a frame on the page. Use **Bring to Front** on the action bar,
+Bring to Front, Send to Back, Rename…, Move By… and Move Into Group…; the last three each open a
+small form under the list with its field ready to type, and Escape closes it. Rename… is off for
+an object written without an id, such as a group or a drawn shape.
+You need not change tools to reach a shape: in the text, click a shape or picture and it is
+selected; click text over a background box and the caret goes there; hold Alt and click to choose
+the box behind the text. Press Escape in a frame's text to select the frame, and Enter to type in
+it again.
+
+With **Select**, the page shows text frames' dashed edges but no outline round a shape or
+picture until you point at it; click it and a solid outline and its corner grip mark the choice.
+Click a frame on the page. Use **Bring to Front** on the action bar,
 check its position in Layers and press Undo. The four order buttons and the Object menu
 act on the same selection, even if a different row was selected first.
 
 1. Select the Line and press **Send Backward** twice: it passes under the text, and in Source its line
    moves above the frames. Undo.
-2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group** (Ctrl+G): `\group{…}` wraps them
-   and nothing repaints. Select that group. **Ungroup** (Ctrl+Shift+G) takes it away. Right-click the Line and choose **Bring to
+2. Select `headline-frame`, Ctrl-click `note-frame` and press **Group** (Ctrl+G): `\group{…}` wraps them,
+   nothing repaints, and the new group is selected. On the page Shift+click (or Ctrl+click) adds
+   a shape to the selection, or takes it out, as Ctrl-click does in Layers. **Ungroup** (Ctrl+Shift+G) takes it away. Right-click the Line and choose **Bring to
    Front**, then **Show in Source**: Source selects its declaration. Undo.
    Select the Line in Layers and press Ctrl+] to bring it one step forward. Ctrl+[ takes it
    back a step. Try Ctrl+Shift+] to bring it to the front, then Undo. If the browser keeps a
    key, use **Object**.
 3. Select the Group. **Properties** opens on **Group**. Under **Effects**, set **Opacity (%)**
-   to `50` and press Enter. Both rectangles fade together. Undo. In Layers, type `1/4` in
-   **Move ΔX (in)** and press **Move**. Both rectangles move a quarter inch right. Undo.
-4. Select `note-frame`, type a new name and press **Rename**: the frame and the story's `through:`
+   to `50` and press Enter. Both rectangles fade together. Undo. Right-click the Group's row,
+   choose **Move By…**, type `1/4` in **Move ΔX (in)** and press **Move**. Both rectangles move a
+   quarter inch right. Undo.
+4. Right-click `note-frame`, choose **Rename…**, type a new name and press **Rename**: the frame and the story's `through:`
    change together. **Delete** on the action bar removes the frame, and the `note` story keeps
    its text, unplaced. Undo both. Select the Line and Ctrl-click the Group, then press **Delete**
    on the action bar. Both rows go. One Undo restores both. Delete or Backspace also works on
@@ -1681,7 +1764,11 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    values in force. **Draw rectangle** and **Draw line** work the same way.
    Choose **Select objects** and drag the ellipse by its side grip. Its outline follows
    the grip and **W** changes as you drag. Press Escape before letting go to cancel.
-   Drag the middle instead, release and Undo once.
+   Drag the middle instead, release and Undo once. Drag with **Draw line** from lower left to upper
+   right: the line runs up as drawn, previewed as a line while you drag. Undo.
+   Right-click the ellipse: it is selected and its menu offers **Duplicate**, **Delete**, the
+   Object menu's order, turn and group commands it takes, and **Show in Source**. Choose
+   **Duplicate**, then Undo. Right-click it again and press Escape: the arrows still nudge it.
 2. With the new ellipse selected, choose **rust** from the list of **Colour** in Properties:
    Source writes `fill: rust`, and the ellipse is plain rust, its outline gone and
    **Stroke** reading `none`. Choose **None**, the list's first entry: `fill: rust` goes and the
@@ -1711,7 +1798,18 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    Check **Width** in Properties, then Undo. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
    Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
    onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
-   written from there, one Undo step, and Undo puts it back.
+   written from there, one Undo step, and Undo puts it back. Drag with **Draw line** down and right
+   beside the paragraph, then with **Select objects** drag its end up level with its start: the
+   line runs straight across, written `\group(anchor: free, …, width: …, height: …){\line(…)}`, the
+   group sized to it as a straight line in text needs, one Undo step. Undo. Drag with **Draw line**
+   from lower left to upper right beside the paragraph: the line runs up as drawn, written in such a
+   group (two Undo steps for now). Undo twice.
+   Click in the paragraph's text and right-click: the text menu offers **Cut**, **Copy**,
+   **Paste**, the formats, **Link…** and **Show in Source**; choose **Link…**, enter
+   `https://example.com` and press Enter. Right-click in the link: **Edit Link…**, **Remove Link**
+   and **Open Link** join the menu. Choose **Remove Link**: the text stays, the link goes. Undo.
+   Right-click the ellipse: it is selected and its menu offers **Delete** and **Show in Source**,
+   what an object in text takes. Press Escape: the menu closes, the ellipse still selected.
 8. In **Layers**, **In text** lists the rectangle and the ellipse, each `· free`. Choose the
    rectangle: Properties shows its Anchor, X, Y, Width, Height, Fill and Stroke as Source writes
    them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step.

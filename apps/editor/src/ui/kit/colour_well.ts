@@ -4,7 +4,8 @@
 // selection whose paints differ) shows a split well and says so in its name.
 import { writeDisabled } from './steady';
 import './colour_well.css';
-import { type Hooked, flag, hooked, make, setAttribute, uid } from './dom';
+import { type Hooked, RETURN_KEYBOARD, flag, hooked, make, setAttribute, uid } from './dom';
+import { placeMenu } from './dropdown';
 import { tooltip } from './tooltip';
 
 /** A paint the document names: `name` as written, `colour` a CSS colour to show it. */
@@ -88,7 +89,7 @@ function hexEntry(label: string, choose: (value: string) => void) {
 }
 
 /** The popover: swatches (None first where allowed) and the hex field. */
-function popover(options: WellOptions, choose: (value: string | null) => void) {
+function popover(options: WellOptions, choose: (value: string | null, pointed?: boolean) => void) {
     const pop = make('div', 'kit-colour-well__pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-label', options.label);
@@ -99,7 +100,9 @@ function popover(options: WellOptions, choose: (value: string | null) => void) {
     grid.setAttribute('aria-label', 'Swatches');
     grid.addEventListener('click', (event) => {
         const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
-        if (b) choose(b.hasAttribute('data-none') ? null : b.dataset.value!);
+        // A swatch clicked, as a menu's entry, gives the keyboard back (a dialog keeps it).
+        const pointed = event.detail > 0 && !grid.closest('dialog');
+        if (b) choose(b.hasAttribute('data-none') ? null : b.dataset.value!, pointed);
     });
     gridKeys(grid);
     const hex = hexEntry(options.label, choose);
@@ -122,20 +125,29 @@ function popover(options: WellOptions, choose: (value: string | null) => void) {
     return { pop, grid, hex: hex.input, fill };
 }
 
-/** Opens and closes the popover under the well: a click outside or Escape closes it. */
+/** Opens and closes the popover under the well: a click outside or Escape closes it. It opens over
+ * the page against the well, as a dropdown's menu does (placeMenu), so a toolbar row that clips
+ * its controls neither clips it nor scrolls to show it, and it follows the well while open. */
 function anchored(root: HTMLElement, well: HTMLButtonElement, pop: HTMLElement, first: () => void) {
+    const place = () => placeMenu(pop, well);
+    const scrolled = (event: Event) => !pop.contains(event.target as Node) && place();
     const close = (restore: boolean) => {
         if (pop.hidden) return;
         pop.hidden = true;
         well.setAttribute('aria-expanded', 'false');
         document.removeEventListener('pointerdown', outside, true);
+        document.removeEventListener('scroll', scrolled, true);
+        removeEventListener('resize', place);
         if (restore) well.focus();
     };
     const outside = (event: Event) => !root.contains(event.target as Node) && close(false);
     const open = () => {
         pop.hidden = false;
         well.setAttribute('aria-expanded', 'true');
+        place();
         document.addEventListener('pointerdown', outside, true);
+        document.addEventListener('scroll', scrolled, true);
+        addEventListener('resize', place);
         first();
     };
     well.addEventListener('click', () => (pop.hidden ? open() : close(true)));
@@ -199,16 +211,19 @@ export function colourWell(options: WellOptions): KitColourWell {
         value = next;
         show();
     };
-    const { pop, grid, hex, fill } = popover(options, (next) => {
-        close(true);
+    const { pop, grid, hex, fill } = popover(options, (next, pointed = false) => {
+        close(!pointed);
         const changed = mixed || next !== value || inForce !== null;
         set(next);
+        if (pointed) root.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
         if (changed) options.onChange?.(next);
     });
     well.setAttribute('aria-controls', pop.id);
     const close = anchored(root, well, pop, () => {
         fill(swatches, mixed ? null : inForce === null ? value : undefined);
-        (grid.querySelector<HTMLButtonElement>('[tabindex="0"]') ?? hex).focus();
+        (grid.querySelector<HTMLButtonElement>('[tabindex="0"]') ?? hex).focus({
+            preventScroll: true,
+        });
     });
     root.append(well, pop);
     show();

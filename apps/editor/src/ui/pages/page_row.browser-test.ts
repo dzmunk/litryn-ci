@@ -19,7 +19,7 @@ const page = (id: string, flow: number | null, written: number | null = null) =>
     spread: null,
 });
 
-test('a paginate’s run of pages and a designed page each stand under their head', () => {
+test('a text flow’s run of pages and a designed page each stand under their head', () => {
     const graph = {
         pages: [
             page('cover', null),
@@ -43,7 +43,7 @@ test('a paginate’s run of pages and a designed page each stand under their hea
         JSON.stringify(heads),
         JSON.stringify([
             'cover · page',
-            'report · paginate · 3 pages',
+            'Text flow · report · 3 pages',
             null,
             null,
             'Page 5 · page',

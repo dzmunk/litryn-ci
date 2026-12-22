@@ -381,7 +381,7 @@ try {
             now = await state();
 
             stage = 'reorder-pages';
-            await click(`${hook('pages.list')} li:nth-child(2) button`);
+            await click(`${hook('pages.list')} li:nth-child(2) ${hook('pages.select')}`);
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${jsHook('properties.title')}).textContent==="Page"`,

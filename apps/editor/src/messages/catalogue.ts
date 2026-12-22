@@ -3,6 +3,7 @@
 export const MESSAGES = Object.freeze({
     "canvas.crop-needs-image": "Select an image, then choose the Crop tool.",
     "canvas.drag-interrupted": "The drag was interrupted. Drag again.",
+    "canvas.draw-line-too-short": "Drag a line at least 1/16 inch long.",
     "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which takes shapes but no frames or placed images: choose Page › Add Page and place one on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
     "canvas.finish-gesture": "Finish moving or resizing the object first.",
@@ -94,6 +95,8 @@ export const MESSAGES = Object.freeze({
     "editor.unplaced-stories": "{count} unplaced stories: add a paginate or frame to export",
     "editor.unplaced-story": "1 unplaced story: add a paginate or frame to export",
     "edits.amounts-in-source": "Written in Source as {value}: edit it there.",
+    "edits.body-text-id": "This heading is named {id}, which references may use: make it body text in Source, where the name can be kept or removed.",
+    "edits.body-text-none": "The caret's paragraph is body text already: put it in a heading or a quote to make it body text.",
     "edits.break-caret": "Put the caret where the next paragraph is to start.",
     "edits.break-in-text": "A break stands between paragraphs: put the caret outside formatting, a link or a note.",
     "edits.cell-caret": "Put the caret in a table cell to turn it.",
@@ -127,8 +130,13 @@ export const MESSAGES = Object.freeze({
     "edits.leading-zero": "Leading is more than zero.",
     "edits.length-negative": "A length here is zero or more.",
     "edits.length-unit": "Give each length a unit: in, mm, cm, pt or pc.",
+    "edits.level-first-item": "The first item of a list has no item above it to go under.",
+    "edits.level-literal": "This item holds literal text: change its level in Source.",
+    "edits.level-needs-item": "Put the caret in a list item to change its level.",
+    "edits.level-outermost": "This item is in an outermost list: it has no level above it.",
     "edits.line-count": "Enter a whole line count.",
     "edits.line-ends": "A line's two ends cannot meet.",
+    "edits.link-none": "Put the caret in a link first.",
     "edits.link-plain": "Select plain text within one line to link it.",
     "edits.link-target": "Enter a link address or an id.",
     "edits.listed-value": "Choose one of the listed values.",
@@ -153,6 +161,10 @@ export const MESSAGES = Object.freeze({
     "edits.span": "Enter all, or a span of 2 or more columns.",
     "edits.start-number": "Start at a whole number from 1, or leave the field empty to continue the count.",
     "edits.style-name": "A mark style is a declared style's name: a letter, then letters, digits and hyphens.",
+    "edits.table-caret": "Put the caret in a table cell first.",
+    "edits.table-last-column": "This is the table's only column: choose Delete Table to take the table away.",
+    "edits.table-last-row": "This is the table's only row: choose Delete Table to take the table away.",
+    "edits.table-row-span": "This table has a cell spanning rows, whose rows and columns are changed in Source.",
     "edits.table-size": "Give the size as columns x rows, such as 3 x 4 (up to 20 x 50).",
     "edits.target-no-id": "This entry has no id, and its id is written in Source.",
     "edits.title-outside": "Put the caret in the text of a paginate, a story or a frame to give it a title.",
@@ -339,6 +351,7 @@ export const MESSAGES = Object.freeze({
     "publishing.first-baseline-refused": "A frame on a path has no first baseline to set, and a length is in points, up to four decimals. A value reading a shared value is changed under Shared values, and one holding a comment in Source.",
     "publishing.fit-done": "The thread's last frame now has the height that fits. Undo restores it.",
     "publishing.fit-unchanged": "The frame is already the height that just fits.",
+    "publishing.flow-head": "Text flow {flow}: its text makes these pages. Click to fold them away; right-click for its menu.",
     "publishing.flow-limit": "Pages stopped at the most pages a page number can count. The rest of the story is overset; no text is lost.",
     "publishing.flow-limit-in": "Paginate {paginate} stopped at the most pages a page number can count. The rest of the story is overset; no text is lost.",
     "publishing.flow-unplaceable": "Pages stopped: a line does not fit the text area of its pages. The rest of the story is overset; no text is lost.",
@@ -356,10 +369,10 @@ export const MESSAGES = Object.freeze({
     "publishing.overprint-refused": "A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.",
     "publishing.page-blank-break": "A blank page, so that the page after it starts on the side its break asks for (break-before: left or right).",
     "publishing.page-blank-spread": "A blank page, so that the spread after it starts on a left page.",
-    "publishing.page-delete-made": "A paginate makes this page from its text, or a spread or break leaves it blank: change the paginate's text or settings instead.",
-    "publishing.page-made-by": "Made by {maker}: its pages are set in Properties.",
-    "publishing.page-made-by-paginate": "Made by paginate {paginate}: its pages are set in Properties.",
-    "publishing.page-move-empty-paginate": "A paginate with no pages has no place in this order: move its declaration in Source.",
+    "publishing.page-delete-made": "A text flow makes this page from its text, or a spread or break leaves it blank: change the text or its flow's settings instead.",
+    "publishing.page-made-by": "Laid out from the text of {maker}: its pages are set in Properties.",
+    "publishing.page-made-by-paginate": "Laid out from text flow {paginate}: its pages are set in Properties.",
+    "publishing.page-move-empty-paginate": "A text flow with no pages has no place in this order: move its \\paginate in Source.",
     "publishing.page-no-neighbour": "This page has no neighbour there.",
     "publishing.page-not-added": "No page was added.",
     "publishing.page-not-deleted": "No page was deleted.",
@@ -495,27 +508,33 @@ export const MESSAGES = Object.freeze({
     "styles.not-an-option": "{field} is not a style option.",
     "styles.select-text": "Select text on the page first: the style goes around what is selected.",
     "styles.unread": "The settings of this style could not be read: fix the problems listed under Problems.",
+    "text.copy-by-keys": "This browser copies from the keys only: press Ctrl+C.",
+    "text.cut-by-keys": "This browser cuts from the keys only: press Ctrl+X.",
     "text.figure-image-path": "Choose a PNG, JPEG, TIFF, PDF or SVG in this project for the figure.",
     "text.format-needs-selection": "Select text in a document to format it",
     "text.inline-needs-image": "Place a PNG, JPEG, PDF or SVG with the image tool first, then show it in text.",
     "text.insert-needs-caret": "Put the caret in text to {made}",
     "text.insert-needs-document": "Open a document first",
+    "text.link-not-address": "This link goes to {target} in this document, not to an address.",
     "text.made-by-document": "The document makes this text itself, so nothing can go in it: put the caret in text you wrote.",
     "text.merge-needs-cells": "Select from one table cell into another to merge them.",
     "text.merge-refused": "These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.",
     "text.no-artwork": "This document has no artwork to show: an artwork is declared in Source, with \\artwork.",
     "text.no-caret": "Put the caret in text first.",
     "text.paragraph-kind-refused": "These paragraphs cannot be made {kind}: a list item, table cell or caption keeps its kind, and a selection across formatting that spans paragraphs is changed in Source.",
+    "text.paste-by-keys": "This browser pastes from the keys only: press Ctrl+V.",
     "text.reference-none": "Nothing here can be referred to yet: a heading, a figure, a table or an equation can.",
     "text.reference-unavailable": "What a reference can name shows once the problems listed under Problems are fixed.",
     "text.select-for-script": "Select text to make it a {script}.",
     "text.select-to-format": "Select text to format first.",
+    "text.table-needs-caret": "Put the caret in a table cell to change its table.",
 } as const);
 
 /** Each message's placeholders, by its key. */
 export interface MessageValues {
     "canvas.crop-needs-image": {};
     "canvas.drag-interrupted": {};
+    "canvas.draw-line-too-short": {};
     "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
     "canvas.finish-gesture": {};
@@ -607,6 +626,8 @@ export interface MessageValues {
     "editor.unplaced-stories": { "count": string | number };
     "editor.unplaced-story": {};
     "edits.amounts-in-source": { "value": string | number };
+    "edits.body-text-id": { "id": string | number };
+    "edits.body-text-none": {};
     "edits.break-caret": {};
     "edits.break-in-text": {};
     "edits.cell-caret": {};
@@ -640,8 +661,13 @@ export interface MessageValues {
     "edits.leading-zero": {};
     "edits.length-negative": {};
     "edits.length-unit": {};
+    "edits.level-first-item": {};
+    "edits.level-literal": {};
+    "edits.level-needs-item": {};
+    "edits.level-outermost": {};
     "edits.line-count": {};
     "edits.line-ends": {};
+    "edits.link-none": {};
     "edits.link-plain": {};
     "edits.link-target": {};
     "edits.listed-value": {};
@@ -666,6 +692,10 @@ export interface MessageValues {
     "edits.span": {};
     "edits.start-number": {};
     "edits.style-name": {};
+    "edits.table-caret": {};
+    "edits.table-last-column": {};
+    "edits.table-last-row": {};
+    "edits.table-row-span": {};
     "edits.table-size": {};
     "edits.target-no-id": {};
     "edits.title-outside": {};
@@ -852,6 +882,7 @@ export interface MessageValues {
     "publishing.first-baseline-refused": {};
     "publishing.fit-done": {};
     "publishing.fit-unchanged": {};
+    "publishing.flow-head": { "flow": string | number };
     "publishing.flow-limit": {};
     "publishing.flow-limit-in": { "paginate": string | number };
     "publishing.flow-unplaceable": {};
@@ -1008,19 +1039,24 @@ export interface MessageValues {
     "styles.not-an-option": { "field": string | number };
     "styles.select-text": {};
     "styles.unread": {};
+    "text.copy-by-keys": {};
+    "text.cut-by-keys": {};
     "text.figure-image-path": {};
     "text.format-needs-selection": {};
     "text.inline-needs-image": {};
     "text.insert-needs-caret": { "made": string | number };
     "text.insert-needs-document": {};
+    "text.link-not-address": { "target": string | number };
     "text.made-by-document": {};
     "text.merge-needs-cells": {};
     "text.merge-refused": {};
     "text.no-artwork": {};
     "text.no-caret": {};
     "text.paragraph-kind-refused": { "kind": string | number };
+    "text.paste-by-keys": {};
     "text.reference-none": {};
     "text.reference-unavailable": {};
     "text.select-for-script": { "script": string | number };
     "text.select-to-format": {};
+    "text.table-needs-caret": {};
 }

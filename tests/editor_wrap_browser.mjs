@@ -594,7 +594,7 @@ try {
             "the tide tab's own wrap, a decoration on the tide notes' later pages: Jump over it from Layers, one Undo step";
         // The paginate's second page, the document's third: Layers lists its decoration, whose
         // Text wrap form edits its `decorations:` entry.
-        await click(`${hook('pages.list')} li:nth-child(3) button`);
+        await click(`${hook('pages.list')} li:nth-child(3) ${hook('pages.select')}`);
         await b.wait(() =>
             b.evaluate(
                 `[...document.querySelectorAll((${jsHook('layers.list', ' li[data-kind=instance] ')}+${jsHook('layers.select')}))].some(e=>e.textContent.startsWith('tide'))`,
@@ -641,7 +641,7 @@ try {
         // The note's first line at 178mm to 183mm down page 2, from 19mm across (its number),
         // its text from 24mm: the whole measure, no wrap in its area.
         await tool(false);
-        await click(`${hook('pages.list')} li:nth-child(2) button`);
+        await click(`${hook('pages.list')} li:nth-child(2) ${hook('pages.select')}`);
         await ready();
         const notePoint = (x, y) =>
             b.evaluate(
@@ -674,7 +674,7 @@ try {
             "the quay's figure at its column's top beside the gauge house's wrap: Anchor Above from Structure, one Undo step";
         // Written after the quay's first paragraph, the figure stands at the column's top and
         // moves only that paragraph's lines, none of which the gauge house's wrap meets.
-        await click(`${hook('pages.list')} li:nth-child(4) button`);
+        await click(`${hook('pages.list')} li:nth-child(4) ${hook('pages.select')}`);
         await ready();
         const gauge = () =>
             b.evaluate(
@@ -736,7 +736,7 @@ try {
         stage =
             "the beacon's star, a PNG wrapping its alpha outline: Around what it shows and Around its outline again from Layers, one Undo step each";
         // Page 5: Layers lists the star's image, whose Text wrap form edits its own wrap.
-        await click(`${hook('pages.list')} li:nth-child(5) button`);
+        await click(`${hook('pages.list')} li:nth-child(5) ${hook('pages.select')}`);
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHook('layers.list', ' li[data-kind=image]')})`,

@@ -566,7 +566,7 @@ with `litryn compile`, and no editor state supplies meaning ([EDITOR_APP](EDITOR
   (`LITRYN_FRAME_FIT_PROBES`), or a copied value holds a comment; a plan is bound to the source,
   resources and trust it measured.
 - **Workspace.** Pages marks generated pages with paginate and occurrence (`guide · 2`, `@guide/2`),
-  changed for every occurrence through **Properties › Pages of paginate**. **Write**, **Design** and
+  changed for every occurrence through **Properties › Text flow**. **Write**, **Design** and
   **Review** are browser-local workspaces over one document, no mode or composition input; each shows
   overset and unplaced stories and whether an edit changes a shared style or paginate or one object.
 

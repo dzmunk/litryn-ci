@@ -13,6 +13,7 @@ import {
     check,
     openSourcePane,
     sourceTextPoint,
+    answerAsks,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
@@ -68,7 +69,7 @@ const INSERTS = [
     [
         'date',
         { item: hook('menu.date'), then: hook('date.insert') },
-        /words\.Q[A-Z][a-z]+ \d{1,2}, \d{4}\n/,
+        /words\.Q[A-Z][a-z]+ \d{1,2}, \d{4}!\n/,
     ],
 ];
 let stage = 'start';
@@ -122,7 +123,7 @@ try {
             await b.clickAt(sourceTextPoint('words.', 5, true));
             await click(hook('selection.reveal-document'));
             await b.wait(pageCaret);
-            if (how.prompt) await b.evaluate(`window.prompt=()=>${JSON.stringify(how.prompt)}`);
+            if (how.prompt) await b.evaluate(answerAsks(how.prompt));
             // A key typed on the page, and the command at once: it waits for the key to land.
             await b.type('Q');
             if (how.select) {
@@ -140,7 +141,10 @@ try {
             else {
                 await click(hook('menu.insert'));
                 await click(how.item);
-                if (how.then) await click(how.then);
+                if (how.then) {
+                    await click(how.then);
+                    await b.type('!');
+                }
             }
             await until((s) => expected.test(s.projection), 15000).catch(async () => {
                 throw Error(

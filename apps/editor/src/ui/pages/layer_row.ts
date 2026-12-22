@@ -4,7 +4,7 @@
 import { button } from '../kit/button';
 import { contextMenu } from '../kit/menu';
 
-type LayerVerb = 'reveal' | 'front' | 'back' | 'rename' | 'into';
+type LayerVerb = 'reveal' | 'front' | 'back' | 'rename' | 'move' | 'into';
 
 const pressed = (control: HTMLButtonElement, on: boolean) => {
     control.setAttribute('aria-pressed', String(on));
@@ -38,8 +38,13 @@ export function lockButton(locked: boolean, name: string, onToggle: () => void, 
     return pressed(control, locked);
 }
 
-/** Installs the menu on `pick`, the row's button; `act` chooses the row, then does the verb. */
-export function layerRowMenu(pick: HTMLButtonElement, act: (verb: LayerVerb) => void) {
+/** Installs the menu on `pick`, the row's button; `act` chooses the row, then does the verb.
+ * Rename… is off, `unnamed` its reason, for an object written without an id. */
+export function layerRowMenu(
+    pick: HTMLButtonElement,
+    unnamed: string | undefined,
+    act: (verb: LayerVerb) => void,
+) {
     const verb = (name: LayerVerb) => ({ onSelect: () => act(name) });
     contextMenu(
         pick,
@@ -48,7 +53,13 @@ export function layerRowMenu(pick: HTMLButtonElement, act: (verb: LayerVerb) => 
             { ...verb('reveal'), label: 'Show in Source', test: 'layers.menu-reveal' },
             { ...verb('front'), label: 'Bring to Front', test: 'layers.menu-front' },
             { ...verb('back'), label: 'Send to Back', test: 'layers.menu-back' },
-            { ...verb('rename'), label: 'Rename…', test: 'layers.menu-rename' },
+            {
+                ...verb('rename'),
+                label: 'Rename…',
+                test: 'layers.menu-rename',
+                ...(unnamed ? { disabled: true, reason: unnamed } : {}),
+            },
+            { ...verb('move'), label: 'Move By…', test: 'layers.menu-move' },
             { ...verb('into'), label: 'Move Into Group…', test: 'layers.menu-into' },
         ],
         { test: 'layers.menu' },

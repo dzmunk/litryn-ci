@@ -1,13 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PublishingState } from '../protocol';
-import {
-    artworkFrames,
-    decorationChange,
-    decorationFieldChange,
-    decorationsOf,
-    decorationsText,
-} from './decorations';
+import { artworkFrames, decorationsOf, decorationsText } from './decorations';
+import { decorationChange, decorationFieldChange } from './decoration_changes';
 
 // Page `cover` paints band; paginate `body` makes page `@page2` and paints nothing; page `notes`
 // decorates by page (`first:`); artwork `band` has one text frame with no id.

@@ -15,6 +15,8 @@ import { type Bound, type FieldActions, binder } from './paragraph_fields';
 /** The numbered element round the paragraph as Properties shows it. */
 export interface CountedFacts {
     element: CountedReading['element'];
+    /** A heading's level; zero for the others. */
+    level: number;
     /** What the kind's fields number: "level 2 headings", "plates", "footnotes". */
     of: string;
     number: string;
@@ -83,6 +85,7 @@ export function countedFacts(counted: CountedReading | null): CountedFacts | nul
         options?.find(([name]) => name === field)?.[2];
     const facts: CountedFacts = {
         element: counted.element,
+        level: counted.level,
         of,
         number: counted.number,
         values: {},

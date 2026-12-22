@@ -9,6 +9,42 @@ import { say } from '../messages/say';
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+test('a dialog answer owns page keys through the return of its caret', async () => {
+    const c = await completing(undefined, true);
+    c.keyboard(false);
+    c.shown.caretless = true;
+    const reveal = Promise.withResolvers<void>();
+    const edit = c.input.inTurn(
+        async () => {
+            await reveal.promise;
+            c.shown.caretless = false;
+        },
+        { onPage: true },
+    );
+    c.keyboard(true);
+    c.type('a');
+    c.type('', 2);
+    c.type('b');
+    await c.input.continueVisual();
+    assert.deepEqual([c.landed, c.messages], [[], []]);
+    reveal.resolve();
+    await edit;
+    await c.rest();
+    assert.deepEqual([c.landed, c.messages], [['a', 'action 2', 'b'], []]);
+});
+
+test('a dialog edit that leaves no caret keeps the waiting text for recovery', async () => {
+    const c = await completing(undefined, true);
+    c.shown.caretless = true;
+    const edit = c.input.inTurn(async () => {}, { onPage: true });
+    c.type('unsent');
+    await edit;
+    await c.rest();
+    assert.deepEqual(c.landed, []);
+    assert.equal(c.input.reason, 'no-caret');
+    assert.equal(c.input.continuation.recovery, 'unsent');
+});
+
 test('Strong over a selection is made before the text typed after it', async () => {
     const c = await completing(commandsOver);
     c.shown.range = true;
@@ -97,7 +133,10 @@ test('Undo pressed again while the first runs joins it', async () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         running--;
     };
-    await Promise.all([c.input.inTurn(step, true), c.input.inTurn(step, true)]);
+    await Promise.all([
+        c.input.inTurn(step, { joins: true }),
+        c.input.inTurn(step, { joins: true }),
+    ]);
     assert.equal(most, 2);
 });
 

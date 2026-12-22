@@ -74,7 +74,11 @@ export function installHandles(inst: Installation, gestures: Gestures) {
         publish: (object, dx, dy, resize, box) => publish(handles, object, dx, dy, resize, box),
     };
     for (const object of objects) objectHandle(handles, object);
-    return { groups: handles.groups, takeNudge: () => takeNudge(handles, objects) };
+    return {
+        groups: handles.groups,
+        takeNudge: () => takeNudge(handles, objects),
+        follow: (key: string, rows: readonly string[]) => mark(handles, key, rows),
+    };
 }
 
 // Never send a change from the retired handle. Only a fresh, still focused handle
@@ -116,7 +120,13 @@ function takeNudge(h: Handles, objects: CanvasObject[]) {
 }
 
 function choose(h: Handles, object: CanvasObject) {
-    const key = objectKey(object);
+    mark(h, objectKey(object), []);
+    h.inst.ports.select(object);
+}
+
+/** The object `key` names drawn chosen, its grips mounted, those chosen with it (`rows`) too. */
+function mark(h: Handles, at: string, rows: readonly string[] = h.inst.context.chosen ?? []) {
+    const key = h.groups.has(at) ? at : '';
     if (key !== h.gestures.selected) {
         h.turn?.grip.remove();
         h.sides?.remove();
@@ -125,10 +135,11 @@ function choose(h: Handles, object: CanvasObject) {
         h.gestures.selected = key;
     }
     for (const [id, group] of h.groups) {
-        group.setAttribute('aria-pressed', String(id === h.gestures.selected));
-        group.setAttribute('stroke', id === h.gestures.selected ? SELECTED : UNSELECTED);
+        const chosen = id === h.gestures.selected || rows.includes(id);
+        group.setAttribute('aria-pressed', String(chosen));
+        group.setAttribute('stroke', chosen ? SELECTED : UNSELECTED);
+        outlineShown(group);
     }
-    h.inst.ports.select(object);
 }
 
 function publish(
@@ -162,6 +173,46 @@ function publish(
     }
 }
 
+/** Whether `layer`'s outline shows: always for a text frame; for another object while it is
+ * chosen, focused or `pointed` at. */
+function outlineShown(layer: SVGGElement, pointed = false) {
+    const rect = layer.querySelector('rect');
+    if (!rect || layer.dataset.publishingQuiet === undefined) return;
+    const shown =
+        pointed ||
+        layer.getAttribute('aria-pressed') === 'true' ||
+        layer.ownerDocument.activeElement === layer;
+    rect.setAttribute('stroke-opacity', shown ? '1' : '0');
+    layer
+        .querySelector('[data-publishing-resize]')
+        ?.setAttribute('visibility', shown ? 'visible' : 'hidden');
+    rect.toggleAttribute('stroke-dasharray', false);
+    if (!shown) rect.setAttribute('stroke-dasharray', '.06 .03');
+}
+
+/** A shape or picture shows its outline only when chosen, pointed at or focused, as in Figma and
+ * Canva; a text frame's edge always shows, the one sign of an empty frame. */
+function quietOutline(layer: SVGGElement, signal: AbortSignal) {
+    layer.dataset.publishingQuiet = '';
+    for (const type of ['pointerenter', 'pointerleave', 'focus', 'blur'])
+        layer.addEventListener(type, () => outlineShown(layer, type === 'pointerenter'), {
+            signal,
+        });
+}
+
+/** The object's dashed outline, which moves it, and its corner, which resizes it. */
+function outlineRects(rect: SVGRectElement, handle: SVGRectElement, key: string) {
+    setAttributes(rect, {
+        fill: 'transparent',
+        'stroke-width': '0.015625',
+        'stroke-dasharray': '.06 .03',
+    });
+    rect.style.cursor = 'move';
+    setAttributes(handle, { width: '.1', height: '.1', fill: '#fff', 'stroke-width': '.015625' });
+    handle.dataset.publishingResize = key;
+    handle.style.cursor = 'nwse-resize';
+}
+
 function objectHandle(h: Handles, object: CanvasObject) {
     const { inst } = h;
     const page = inst.pages[object.page]!;
@@ -181,19 +232,13 @@ function objectHandle(h: Handles, object: CanvasObject) {
     });
     layer.style.touchAction = 'none';
     focusStroke(layer, rect);
+    if (!('story' in object)) quietOutline(layer, inst.signal);
     const world = worldOf(inst.context.graph, object.node);
     if (world) layer.setAttribute('transform', matrixAttribute(world));
     const box = objectBox(inst.context.graph, page, object);
-    setAttributes(rect, {
-        fill: 'transparent',
-        'stroke-width': '0.015625',
-        'stroke-dasharray': '.06 .03',
-    });
-    rect.style.cursor = 'move';
-    setAttributes(handle, { width: '.1', height: '.1', fill: '#fff', 'stroke-width': '.015625' });
-    handle.dataset.publishingResize = key;
-    handle.style.cursor = 'nwse-resize';
+    outlineRects(rect, handle, key);
     layer.append(rect, handle);
+    outlineShown(layer);
     if ('story' in object && inst.ports.action) layer.append(outlet(h, object, box));
     page.append(layer);
     inst.add(layer);

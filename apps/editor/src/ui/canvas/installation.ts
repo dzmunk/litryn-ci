@@ -23,6 +23,8 @@ export type CanvasContext = {
     cropTarget?: string;
     /** The workspace's selected object, by its key. */
     selected?: string;
+    /** The objects chosen together (Shift+click on the page, Ctrl+click in Layers), by key. */
+    chosen?: readonly string[];
     /** Each object in text read on this publication, its command by its `story figure` (EDITOR_APP
      * "Objects in text"); none while unread. */
     inText?: ReadonlyMap<string, string>;
@@ -34,7 +36,12 @@ export interface CanvasPorts {
      * session (no context then), else ''. A gesture under way on that key goes on. */
     held?: () => string;
     select: (object: CanvasObject) => void;
+    /** Shift+click or Ctrl+click on an object: added to the objects chosen, or taken from them. */
+    toggleChosen?: (object: CanvasObject) => void;
     layerBlocked?: (id: string) => boolean;
+    /** The Text tool's press on an object, or Escape in a frame's text: chooses it in the
+     * Select tool; false where the session refuses (typed input still landing). */
+    pick?: (object: CanvasObject) => boolean;
     /** Enters a frame's text from its handle, standing on `context` (perhaps no longer current). */
     edit?: (object: CanvasObject, context: CanvasContext) => void;
     change: (intention: PublishingChange, context: CanvasContext) => Promise<void>;
@@ -49,7 +56,13 @@ export interface CanvasPorts {
     refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
     /** Proposes a new object drawn on `context`'s page; `handed` is called once the session has
      * the change, or once it is refused. */
-    create?: (page: number, bounds: number[], context: CanvasContext, handed: () => void) => void;
+    create?: (
+        page: number,
+        bounds: number[],
+        context: CanvasContext,
+        handed: () => void,
+        settled?: (made: boolean) => void,
+    ) => void;
     /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
      * text"): only then are their options read; `wanted` reads them whether or not they were wanted
      * before, as the handles of free ones are drawn by their commands. */
@@ -57,10 +70,23 @@ export interface CanvasPorts {
     /** The transient displacement shown in Properties, never a command. */
     previewPlacement?: (preview: PlacementPreview) => void;
     previewFree?: (preview: FreePreview) => void;
-    /** Selects the object in text `story figure`, '' none. */
-    selectInText?: (key: string) => void;
+    /** Selects the object in text `story figure`, '' none; settled once it is the selection. */
+    selectInText?: (key: string) => unknown;
+    /** A press on the page's text, not on an object in it: the object in text chosen is chosen no
+     * more, and the caret the press places takes the text back. */
+    leaveInText?: () => void;
     deleteInText?: (key: string) => void;
+    /** A free line `story figure` dragged where written alone it would not stand, by how far its
+     * start and end moved (inches), on `context`: written held in a group sized to it. */
+    lineInGroup?: (
+        key: string,
+        move: { sx: number; sy: number; ex: number; ey: number },
+        context: CanvasContext,
+    ) => Promise<unknown>;
     action?: (action: 'delete' | 'thread', object: CanvasObject, context: CanvasContext) => void;
+    /** A right click on the object just selected, at `at` in the page's window: its menu, which
+     * gives `layer` the keyboard when it closes. */
+    menu?: (at: { clientX: number; clientY: number }, layer: SVGElement) => void;
 }
 
 /** One installation on the current publication's pages; its listeners end with `signal`. */

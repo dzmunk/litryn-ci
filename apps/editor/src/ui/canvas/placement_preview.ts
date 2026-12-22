@@ -4,7 +4,7 @@ import { resizedPlacement, type BoxDrag } from '../../edits/box_resize';
 import { lengthText } from '../../edits/pages';
 import { objectKey } from '../../edits/geometry';
 import type { FrameInches, PublishingChange } from '../../protocol';
-import type { Events, FreePreview, PlacementPreview } from '../../state/events';
+import type { PlacementPreview } from '../../state/events';
 import type { CanvasObject } from '../../edits/object_change';
 import type { Installation } from './installation';
 
@@ -64,27 +64,4 @@ export function previewPlacement(inst: Installation, object: CanvasObject) {
         send(active);
     };
     return { show, end };
-}
-
-// A first press may precede the lazy toolbar or Properties. Replay the current
-// preview when either mounts, even if the pointer has since stopped moving.
-export function objectPreviews(events: Events) {
-    let free: FreePreview | null = null;
-    let page: PlacementPreview | null = null;
-    events.on('free-preview-ready', () => {
-        if (free) events.emit('free-preview', free);
-    });
-    events.on('placement-preview-ready', () => {
-        if (page) events.emit('placement-preview', page);
-    });
-    return {
-        previewFree(p: FreePreview) {
-            free = p.delta ? p : null;
-            events.emit('free-preview', p);
-        },
-        previewPlacement(p: PlacementPreview) {
-            page = p.lengths ? p : null;
-            events.emit('placement-preview', p);
-        },
-    };
 }
