@@ -277,23 +277,6 @@ litryn_result litryn_snapshot_range_match(const litryn_evaluated_view *last,
                                           const litryn_evaluated_view *now, size_t p, size_t m,
                                           size_t n, bool *equal);
 
-/* For each chunk of now (each paragraph, then the remainder): a chunk of last that writes the same
- * bytes, or SIZE_MAX. The same index is tried, then the one as far from the end. Two views
- * holding the same itemization chunk compare its suppliers only; under verify every pair is also
- * compared by value, and a disagreement refuses. */
-litryn_result litryn_snapshot_chunks_match(const litryn_evaluated_view *last,
-                                           const litryn_evaluated_view *now, size_t *match,
-                                           size_t count, bool verify);
-
-/* Compare chunks at corresponding positions. Only a supplied driver
- * range can shift positions. Its replacement slots are dirty. A held
- * chunk with unchanged numbering is also compared by value under verify.
- * match gives the prior index or SIZE_MAX, counted in changed. */
-litryn_result litryn_snapshot_chunks_update(const litryn_evaluated_view *last,
-                                            const litryn_evaluated_view *now,
-                                            const litryn_evaluated_run *resize, size_t *match,
-                                            size_t count, bool verify, size_t *changed);
-
 /* Trusted native-presentation owner supplies an already checked matching SVG
  * fragment and query packet. Uses the same semantic serializer/inspector. */
 litryn_result litryn_evaluated_native_html(litryn_allocator, const litryn_evaluated_view *,

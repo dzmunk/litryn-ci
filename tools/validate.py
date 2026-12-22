@@ -797,6 +797,7 @@ def format_check() -> None:
 DISPLAY_CONSUMERS = {
     "composition_policy.c",
     "composition_policy.h",
+    "native_edit_bounds.c",
     "native_edit_capture.c",
     "native_edit_capture.h",
     "native_edit_sources.c",
@@ -2877,6 +2878,7 @@ def module_check() -> None:
         "native_edit_sources.h": {"native_edit_capture.h", "stage_work.h"},
         "page_semantic_items.c": {"page_semantic_items.h"},
         "page_semantic_items.h": {"forward_targets.h"},
+        "native_edit_bounds.c": {"native_edit_capture.h", "stage_work.h"},
         "native_edit_capture.c": {
             "native_edit_capture.h",
             "page_semantic_items.h",
@@ -3045,6 +3047,7 @@ def module_check() -> None:
         # A geometry's records are held in glyph runs (glyph_run.h), its ids the session's.
         "glyph_geometry.h": {
             "chunk_driver.h",
+            "edit_map.h",
             "glyph_run.h",
             "pagination.h",
             "paragraph_record.h",
@@ -3676,13 +3679,9 @@ def reuse_module_check(dependencies, reachable) -> None:
 
 # A display view's page, page record and rule arrays are the display's own storage: every other
 # file reads them through litryn_text_display_page_at, _records_at and _rule_at. The merged view
-# (text_svg_publication.c) is built from those arrays. RAW_DISPLAY_READERS still read them and
-# leave this list when they read through the accessors.
+# (text_svg_publication.c) is built from those arrays.
 DISPLAY_STORAGE = re.compile(r"\b(?:page_store|record_store|rule_store)\b")
 DISPLAY_STORAGE_OWNERS = {"src/text_svg_publication.c"}
-RAW_DISPLAY_READERS = {
-    "src/native_edit_capture.c",
-}
 
 
 def display_storage_check() -> None:
@@ -3695,20 +3694,12 @@ def display_storage_check() -> None:
             continue
         if DISPLAY_STORAGE.search(re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)):
             readers.add(name)
-    if readers - RAW_DISPLAY_READERS:
+    if readers:
         raise SystemExit(
             "read a display's pages, records and rules through its accessors: "
-            + ", ".join(sorted(readers - RAW_DISPLAY_READERS))
+            + ", ".join(sorted(readers))
         )
-    if RAW_DISPLAY_READERS - readers:
-        raise SystemExit(
-            "no longer reads a display's storage; remove from RAW_DISPLAY_READERS: "
-            + ", ".join(sorted(RAW_DISPLAY_READERS - readers))
-        )
-    print(
-        f"PASS: display storage read only through its accessors"
-        f" ({len(RAW_DISPLAY_READERS)} files still listed)"
-    )
+    print("PASS: display storage read only through its accessors")
 
 
 def header_check(compiler: str, build_root: Path, private: bool = False) -> None:

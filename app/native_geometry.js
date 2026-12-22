@@ -275,12 +275,12 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         // A pending page (PUBLISHING "Update transport") keeps the shown publication's
         // paint, retained as it stands with the tag and viewport it was last given; it holds no hit
         // region, caret, selection, mark or match, and a point on it is answered `pending`.
-        const retained = lifetime?.retained ?? null,
-            pendingPages = lifetime?.pendingPages ?? null,
+        const pendingPages = lifetime?.pendingPages ?? null,
             fresh = [...pane.querySelectorAll('section[data-page]')];
         let freshUsed = 0;
-        const pages = Array.from({ length: retained ? retained.length : fresh.length }, (_, i) => {
-            const keep = retained?.[i] ?? null,
+        const length = lifetime?.retained?.length ?? fresh.length;
+        const pages = Array.from({ length }, (_, i) => {
+            const keep = lifetime?.retained?.[i] ?? null,
                 section = keep ? keep.record.section : fresh[freshUsed++];
             const attribute = keep
                 ? (name) => keep.attributes.get(name)
@@ -373,11 +373,15 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         // writes the section's attributes and the svg's viewport where they differ from what they
         // were last given: a page whose tag is the one it was bound with (the same attributes) and
         // whose viewport is the same reads and writes neither.
-        let bound = !retained,
+        let bound = !lifetime?.retained,
             released = null;
         const bindRetained = () => {
             if (!active || bound) throw Error('Retired page adoption');
             bound = true;
+            // Each unbound page now owns its handoff. The records contain
+            // release callbacks into the old reader. Keeping their array
+            // would link every reader to all its predecessors.
+            lifetime.retained = null;
             for (const page of pages) {
                 if (!page.unbound) continue;
                 const { section, svg } = page,
@@ -1210,6 +1214,11 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             },
             release() {
                 this.retire();
+                if (!bound) {
+                    // A cancelled candidate must never release the shown pages.
+                    lifetime.retained = null;
+                    for (const page of pages) if (page.unbound) page.unbound.release = null;
+                }
                 engine?._litryn_inspection_retire();
                 engine = null;
             },

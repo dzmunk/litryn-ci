@@ -462,6 +462,7 @@ typedef struct litryn_text_display_run_line
     litryn_u32 first_cluster, cluster_count, first_draw, draw_count;
     litryn_u32 source_cluster, source_glyph, mapping, first_style, last_style;
     size_t text, logical;
+    size_t last_logical; /* Greatest logical start of a cluster, relative to the run. */
     litryn_layout_unit x, y;
 } litryn_text_display_run_line;
 
@@ -664,7 +665,7 @@ bool litryn_text_display_page_proved(const litryn_text_display_view *, size_t pa
 
 /* Readers outside the display read its pages, page records and rules through these, never through
  * the view's page_store, record_store and rule_store: what the display holds for a page is its own
- * to arrange (tools/validate.py modules lists the files that still read them). */
+ * to arrange (tools/validate.py modules checks these readers). */
 
 /* Page p of a display (p below its page count): its first line, cluster and glyph as the display
  * numbers them, their counts, its block extent and flags. */

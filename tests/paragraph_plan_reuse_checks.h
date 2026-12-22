@@ -932,6 +932,28 @@ static bool plan_reuse_continuation_store(void)
     return true;
 }
 
+/* Give shaping, setup and placement the same change relative to the
+ * last fixture. A cold input has no preceding stamp. */
+static void plan_inputs(litryn_text_layout_request *q, litryn_text_layout_frames *frames,
+                        litryn_u64 stamp, const litryn_edit_range *change)
+{
+    q->text = (litryn_edit_source){.stamp = stamp};
+    if (change)
+    {
+        q->text.from = stamp - 1;
+        q->text.ranges = change;
+        q->text.count = 1;
+        q->text.change = fixture_change;
+    }
+    if (frames)
+    {
+        frames->inputs = stamp;
+        frames->inputs_from = q->text.from;
+        frames->remade = change;
+        frames->remade_count = q->text.count;
+    }
+}
+
 /* The paragraph-local fast path (PUBLISHING "The paragraph-local edit"): told that only
  * one paragraph changed, the composition restores every other one from the store's last
  * generation and composes that one alone when its lines keep their count and places; a changed
@@ -1039,25 +1061,11 @@ static bool plan_reuse_splice(void)
         q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
         q.reuse = stale ? other : store;
         q.verify_reuse = t % 2;
-        q.local_edit = stale || edits[t].local;
-        q.local_paragraph = stale ? 1 : edits[t].paragraph;
-        q.local_count = stale ? 1 : edits[t].count;
-        q.local_was = stale ? 1 : edits[t].was;
-        /* The split and join are explicit source changes. The stale
-         * store has no such certificate and must refuse the splice. */
-        const litryn_edit_range changed = {q.local_paragraph, q.local_paragraph + q.local_was,
-                                           q.local_count};
-        if (!stale && t >= 2)
-        {
-            q.text.stamp = t;
-            if (q.local_count != q.local_was)
-            {
-                q.text.from = t - 1;
-                q.text.ranges = &changed;
-                q.text.count = 1;
-                q.text.change = fixture_change;
-            }
-        }
+        const size_t first = stale ? 1 : edits[t].paragraph;
+        const litryn_edit_range changed = {first, first + (stale ? 1 : edits[t].was),
+                                           stale ? 1 : edits[t].count};
+        /* The stale store did not read the previous input of this edit. */
+        plan_inputs(&q, NULL, t + 1, stale || edits[t].local ? &changed : NULL);
         /* The last generation's plans, each held by it alone, and their lines. */
         const void *plans[8] = {0};
         const void *bodies[8] = {0};
@@ -1085,7 +1093,7 @@ static bool plan_reuse_splice(void)
             litryn_text_layout_request was = q;
             was.items =
                 litryn_content_realization_items(litryn_document_realization(before.result));
-            was.local_edit = false;
+            plan_inputs(&was, NULL, 1, NULL);
             litryn_result made = LITRYN_ERROR_OUT_OF_MEMORY;
             size_t sites = 0;
             for (size_t site = 1; made != LITRYN_OK; ++site)
@@ -1163,7 +1171,7 @@ static bool plan_reuse_splice(void)
         CHECK(!t || stale || warm.geometry_carried_lines);
         CHECK(t < 1 || t > 7 || warm.geometry_carried_lines == 6);
         q.reuse = NULL;
-        q.local_edit = false;
+        plan_inputs(&q, NULL, 0, NULL);
         litryn_text_layout_report cold = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
         CHECK(cold.splice == LITRYN_PARAGRAPH_SPLICE_NONE);
@@ -1330,9 +1338,8 @@ static bool plan_reuse_flow(void)
         q.composition = &policy;
         q.reuse = store;
         q.verify_reuse = true;
-        q.local_edit = edits[t].local;
-        q.local_paragraph = edits[t].paragraph;
-        q.local_count = q.local_was = 1;
+        const litryn_edit_range changed = {edits[t].paragraph, edits[t].paragraph + 1, 1};
+        plan_inputs(&q, &frames, t + 1, edits[t].local ? &changed : NULL);
         /* From the third layout on each stops after its first page and is completed from its
          * continuation, which reads the flow and lines the store keeps for the next layout. */
         const bool stopped = t >= 2;
@@ -1360,7 +1367,7 @@ static bool plan_reuse_flow(void)
             was.frames = &before_frames;
             was.items =
                 litryn_content_realization_items(litryn_document_realization(before.result));
-            was.local_edit = false;
+            plan_inputs(&was, &before_frames, 1, NULL);
             litryn_result made = LITRYN_ERROR_OUT_OF_MEMORY;
             for (size_t site = 1; made != LITRYN_OK; ++site)
             {
@@ -1403,7 +1410,7 @@ static bool plan_reuse_flow(void)
             warm.display = completed.display;
         }
         q.reuse = NULL;
-        q.local_edit = false;
+        plan_inputs(&q, &frames, 0, NULL);
         litryn_text_layout_report cold = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
         CHECK(!cold.flow_taken_paragraphs);
@@ -1492,10 +1499,9 @@ static bool plan_reuse_moved_lines(unsigned flags)
         q.page_extent = 0;
         q.composition = &policy;
         q.reuse = store;
-        q.local_edit = t > 0;
         q.verify_reuse = t == 1;
-        q.local_paragraph = 0;
-        q.local_count = q.local_was = 1;
+        const litryn_edit_range changed = {0, 1, 1};
+        plan_inputs(&q, &frames, t + 1, t ? &changed : NULL);
         litryn_text_layout_report warm = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
         if (t < 2)
@@ -1533,7 +1539,7 @@ static bool plan_reuse_moved_lines(unsigned flags)
             }
         }
         q.reuse = NULL;
-        q.local_edit = false;
+        plan_inputs(&q, &frames, 0, NULL);
         litryn_text_layout_report cold = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);
         bool equal = false;

@@ -2,6 +2,7 @@
 #define LITRYN_NATIVE_PARAGRAPH_EDIT_H
 
 #include "native_presentation.h"
+#include "snapshot_chunks.h"
 
 /* An edit this capture takes as one paragraph's (PUBLISHING "The paragraph-local edit"):
  * the proof's two parts, and what the stages after layout take from the story's last capture by
@@ -12,7 +13,7 @@ typedef struct litryn_native_paragraph_edit
     /* Asked whatever the story holds: whether only the records of paragraphs each replaced by one
      * changed, every other the last one's moved (outcome stays CONTENT in a story that is not
      * plain, RECORDS for more than one), so that the hold may ask their lines alone to stand:
-     * `held`, ascending, allocated as `chunks` is. */
+     * `held`, ascending, allocated with the request allocator. */
     bool ask_alone, alone;
     size_t *held;
     size_t held_count;
@@ -30,11 +31,6 @@ typedef struct litryn_native_paragraph_edit
      * (`uniform`): one before it (an earlier mark's footnote body) stands where it stood. */
     litryn_u64 source_from;
     bool uniform;
-    /* Per chunk of the new view (paragraph_count + 1): the last view's chunk writing the same
-     * bytes, which is its own index before the paragraphs and moved by their difference after
-     * them, SIZE_MAX for theirs. */
-    size_t *chunks;
-    size_t chunk_count;
 } litryn_native_paragraph_edit;
 
 /* The proof's first part, from the evaluated views alone: every paragraph's records the last ones
@@ -44,7 +40,8 @@ typedef struct litryn_native_paragraph_edit
  * `semantics`, never walked. */
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
                                          const litryn_evaluated_view *now,
-                                         const litryn_evaluated_run *range, bool verify,
+                                         const litryn_evaluated_run *range,
+                                         const litryn_snapshot_chunks *chunks,
                                          litryn_native_paragraph_edit *edit,
                                          litryn_stage_count *semantics);
 

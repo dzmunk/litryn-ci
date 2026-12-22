@@ -319,11 +319,6 @@ typedef struct litryn_text_layout_request
     /* Oracle control: what reuse kept is computed again cold and compared (the shaping a plan
      * store retains: a difference refuses the layout). */
     bool verify_reuse;
-    /* With reuse, optional: only input paragraphs [local_paragraph, local_paragraph +
-     * local_count) changed since the layout the plan store's last generation holds, which had
-     * local_was there (litryn_paragraph_optimizer_request.local_edit). */
-    bool local_edit;
-    size_t local_paragraph, local_count, local_was;
     /* With reuse and frames, optional: the layout goes on only while the lines of the input
      * paragraphs `hold_paragraphs` (ascending) stand as the last ones wherever they are placed
      * (litryn_paragraph_optimizer_request.hold); otherwise it stops once the lines are chosen,
@@ -479,6 +474,9 @@ typedef struct litryn_text_layout_report
     size_t matched_pages; /* Pages whose signature equals one of the previous display's. */
     size_t matched_lines; /* Lines elsewhere taken, translated, from the previous display. */
     litryn_text_layout_refusal refusal;
+    /* Continuing the same layout retains the stamp of its paragraph inputs.
+     * Zero on a fresh layout or without stamped inputs. */
+    litryn_u64 continued_inputs;
     /* With keep_continuation, the caller's: see litryn_text_layout_continue. NULL otherwise. */
     litryn_text_layout_continuation *continuation;
     /* What each layout stage did with its records over every pass of this layout (stage_work.h):

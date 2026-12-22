@@ -1,3 +1,4 @@
+import { readWithDeadline, type Schedule } from './deadline';
 import type { StageTiming } from './core/stage_timing';
 import { type CarriedUpdate, openExchange } from './exchange';
 import type { Snapshot } from './protocol';
@@ -11,7 +12,7 @@ interface TransportRuntime {
     identity: { page: string; writer: string };
     fetch: typeof fetch;
     now: () => number;
-    timeout: (milliseconds: number) => AbortSignal;
+    schedule?: Schedule;
 }
 
 /** A command's exchange: its reply, then the render it carries (null when it carries none), and
@@ -122,7 +123,7 @@ function observe(
 
 interface Wire {
     readonly sendFetch: typeof fetch;
-    readonly timeout: (milliseconds: number) => AbortSignal;
+    readonly schedule?: Schedule;
     /** The error a request that got no answer throws: a lost connection. */
     readonly lost: (cause: unknown) => Error;
     /** The error a request for a document or revision the host no longer holds throws (409):
@@ -155,13 +156,19 @@ const request = (encoded: string, base: HeldSource | null, signal: AbortSignal) 
     signal,
 });
 
-async function send(wire: Wire, route: string, encoded: string, base: HeldSource | null) {
-    const response = await reach(wire, route, request(encoded, base, wire.timeout(30000)));
-    if (!response.ok) throw await refused(wire, response);
-    return {
-        ...withSource(await response.json(), base),
-        serverTiming: response.headers.get('Server-Timing') ?? '',
-    };
+function send(wire: Wire, route: string, encoded: string, base: HeldSource | null) {
+    return readWithDeadline(
+        30000,
+        async (signal) => {
+            const response = await reach(wire, route, request(encoded, base, signal));
+            if (!response.ok) throw await refused(wire, response);
+            return {
+                ...withSource(await response.json(), base),
+                serverTiming: response.headers.get('Server-Timing') ?? '',
+            };
+        },
+        wire.schedule,
+    );
 }
 
 /** After a lost response, whether the identical request may be replayed: the session's state
@@ -170,15 +177,21 @@ async function replayable(wire: Wire, route: string, body: Record<string, unknow
     if (!['command', 'open', 'new', 'rename'].includes(route)) return false;
     // A lost response is not a failed commit. Read the high-water mark first, then request the
     // identical native replay receipt, never a new command ID.
-    const response = await reach(wire, 'state', { signal: wire.timeout(5000) });
-    if (!response.ok) return false;
-    const state = parseSnapshot(await response.json());
-    if (route === 'command')
-        return (
-            state.document === body.document &&
-            BigInt(state.highWater) >= BigInt(String(body.sequence))
-        );
-    return BigInt(state.document) >= BigInt(String(body.document));
+    return readWithDeadline(
+        5000,
+        async (signal) => {
+            const response = await reach(wire, 'state', { signal });
+            if (!response.ok) return false;
+            const state = parseSnapshot(await response.json());
+            if (route === 'command')
+                return (
+                    state.document === body.document &&
+                    BigInt(state.highWater) >= BigInt(String(body.sequence))
+                );
+            return BigInt(state.document) >= BigInt(String(body.document));
+        },
+        wire.schedule,
+    );
 }
 
 /** One tab's line to the host: its wire, clock and timing, and the source it holds. */
@@ -219,44 +232,25 @@ function received(
 async function attempt(line: Line, encoded: string, base: HeldSource | null) {
     const { wire } = line,
         controller = new AbortController();
-    let part = 0;
-    const deadline = (stage: number) => {
-        const signal = wire.timeout(30000);
-        const expire = () => {
-            if (part === stage) controller.abort(signal.reason);
-        };
-        signal.addEventListener('abort', expire, { once: true });
-    };
-    deadline(0);
-    const response = await reach(wire, 'command', request(encoded, base, controller.signal));
-    if (!response.ok) throw await refused(wire, response);
-    const opened = await openExchange(response);
-    part = 1;
-    deadline(1);
+    const part = <T>(read: () => Promise<T>) =>
+        readWithDeadline(30000, read, wire.schedule, controller);
+    const opened = await part(async () => {
+        const response = await reach(wire, 'command', request(encoded, base, controller.signal));
+        if (!response.ok) throw await refused(wire, response);
+        return openExchange(response);
+    });
     const command = withSource(opened.reply.reply, base);
     // The render's source replaces the reply's, which the page now holds. Its update has the
     // render's deadline again; one that does not arrive is null, and asked of `update.bin`.
     let update: Promise<CarriedUpdate | null> = Promise.resolve(null);
     const rest = async (): Promise<Read | null> => {
-        try {
-            const carried = await opened.rest();
-            if (carried) {
-                deadline(2);
-                update = carried.update.then(
-                    (u) => u,
-                    () => null,
-                );
-                void update.then(() => (part = 3));
-            }
-            return (
-                carried && {
-                    ...withSource(carried.reply, command.held ?? base),
-                    serverTiming: carried.serverTiming,
-                }
-            );
-        } finally {
-            part = 2;
-        }
+        const carried = await part(opened.rest);
+        if (!carried) return null;
+        update = part(() => carried.update).catch(() => null);
+        return {
+            ...withSource(carried.reply, command.held ?? base),
+            serverTiming: carried.serverTiming,
+        };
     };
     return {
         reply: { ...command, serverTiming: opened.reply.serverTiming },
@@ -371,7 +365,7 @@ export function createTransport(
     if (!runtime) sessionStorage.setItem('litryn-writer', writer);
     const wire: Wire = {
         sendFetch: runtime?.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
-        timeout: runtime?.timeout ?? ((ms: number) => AbortSignal.timeout(ms)),
+        schedule: runtime?.schedule,
         lost: deps.lost,
         stale: deps.stale,
     };

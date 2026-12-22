@@ -83,15 +83,17 @@ static bool plain_story(const litryn_native_presentation *was, bool read,
  * their lines alone to stand (`alone`, `held`). The outcome stays RECORDS: the edit is not one
  * paragraph's, and layout and the stages after it take nothing from the last capture. */
 static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_snapshot *x,
-                                   const litryn_evaluated_snapshot *y, size_t changed,
+                                   const litryn_evaluated_snapshot *y,
+                                   const litryn_snapshot_chunks *chunks,
                                    litryn_native_paragraph_edit *edit)
 {
     edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
-    const size_t count = edit->chunk_count;
+    const size_t count = chunks->count;
+    const size_t changed = chunks->changed;
     const litryn_text_chunk_place *xc = x->records.chunks;
     const litryn_text_chunk_place *yc = y->records.chunks;
     /* The text past the paragraphs is the last one's at its place. */
-    if (edit->chunks[count - 1] == SIZE_MAX || y->identity.source_length > (size_t)INT64_MAX ||
+    if (chunks->match[count - 1] == SIZE_MAX || y->identity.source_length > (size_t)INT64_MAX ||
         x->identity.source_length > (size_t)INT64_MAX)
     {
         return LITRYN_OK;
@@ -104,7 +106,7 @@ static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_sn
     bool known = true; /* Whether `source` is the shift past the last changed paragraph. */
     for (size_t i = 0; i < count; ++i)
     {
-        if (edit->chunks[i] == SIZE_MAX)
+        if (chunks->match[i] == SIZE_MAX)
         {
             if (x->paragraphs[i].context != y->paragraphs[i].context)
             {
@@ -117,7 +119,7 @@ static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_sn
             continue;
         }
         const bool based = x->bases[i].source != UINT64_MAX;
-        if (edit->chunks[i] != i || yc[i].logical - xc[i].logical != logical ||
+        if (chunks->match[i] != i || yc[i].logical - xc[i].logical != logical ||
             yc[i].item - xc[i].item != items || yc[i].mapping - xc[i].mapping != mappings ||
             based != (y->bases[i].source != UINT64_MAX))
         {
@@ -142,7 +144,7 @@ static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_sn
     edit->held_count = 0;
     for (size_t i = 0; i < count; ++i)
     {
-        if (edit->chunks[i] == SIZE_MAX)
+        if (chunks->match[i] == SIZE_MAX)
         {
             edit->held[edit->held_count++] = i;
         }
@@ -155,7 +157,8 @@ static litryn_result held_in_place(litryn_allocator a, const litryn_evaluated_sn
 
 litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native_presentation *was,
                                          const litryn_evaluated_view *now,
-                                         const litryn_evaluated_run *range, bool verify,
+                                         const litryn_evaluated_run *range,
+                                         const litryn_snapshot_chunks *chunks,
                                          litryn_native_paragraph_edit *edit,
                                          litryn_stage_count *semantics)
 {
@@ -178,8 +181,12 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
         return LITRYN_OK;
     }
     const size_t count = y.paragraph_count + 1;
-    TRY(litryn_allocate(a, count * sizeof(size_t), _Alignof(size_t), (void **)&edit->chunks));
-    edit->chunk_count = count;
+    if (chunks->count != count)
+    {
+        edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
+        return LITRYN_OK;
+    }
+    const size_t changed = chunks->changed;
     size_t p = 0;
     size_t m = 1;
     size_t n = 1;
@@ -192,13 +199,11 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
             edit->outcome = LITRYN_PARAGRAPH_EDIT_CONTEXTS;
             return LITRYN_OK;
         }
-        size_t changed = 0;
-        TRY(litryn_snapshot_chunks_update(last, now, NULL, edit->chunks, count, verify, &changed));
         if (changed > 1 && edit->ask_alone)
         {
-            return held_in_place(a, &x, &y, changed, edit);
+            return held_in_place(a, &x, &y, chunks, edit);
         }
-        while (p < count && edit->chunks[p] != SIZE_MAX)
+        while (p < count && chunks->match[p] != SIZE_MAX)
         {
             ++p;
         }
@@ -217,8 +222,6 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
         p = range->first;
         m = range->was_count;
         n = range->count;
-        size_t changed = 0;
-        TRY(litryn_snapshot_chunks_update(last, now, range, edit->chunks, count, verify, &changed));
         if (changed != n)
         {
             edit->outcome = LITRYN_PARAGRAPH_EDIT_RECORDS;
@@ -333,7 +336,7 @@ litryn_result litryn_native_edit_records(litryn_allocator a, const litryn_native
                 (based || marked) && !shifted && at >= still_greatest ? at : still_greatest;
             edit->uniform &= !(based || marked) || shifted;
         }
-        if (edit->chunks[i] != j || yc[i].logical - xc[j].logical != (size_t)logical ||
+        if (chunks->match[i] != j || yc[i].logical - xc[j].logical != (size_t)logical ||
             yc[i].item - xc[j].item != (after ? items : 0) ||
             yc[i].mapping - xc[j].mapping != (after ? mappings : 0) ||
             (x.bases[j].source == UINT64_MAX) != (y.bases[i].source == UINT64_MAX) ||

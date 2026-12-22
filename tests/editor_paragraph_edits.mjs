@@ -126,9 +126,8 @@ await compare(
 // after the last and before the first, then each taken away again, the one beside them standing on
 // both sides of the range. A change in the middle moves the lines that follow. The composer
 // takes a range ending the story, with no lines following it, and the display takes the pages
-// before it. The first paragraph's range begins with the story's own contexts, which no range
-// replaces, so the composition is the full build's; the realization walks it from the text's start,
-// and the view, editing targets and semantic lists take the rest.
+// before it. The first paragraph shares contexts with the story itself. The realization
+// starts at the beginning of the text while placement still takes the driver's range.
 const whole = 'A paragraph of its own.';
 const last = prose.indexOf(paragraph(39)) + paragraph(39).length;
 const first = prose.indexOf(paragraph(0));
@@ -145,7 +144,7 @@ await compare(
         { from: last, to: last + whole.length + 2, text: '' },
     ],
     ['lines', 'lines', 'contexts', 'contexts', 'lines', 'lines'],
-    ['taken', 'taken', 'none', 'none', 'taken', 'taken'],
+    Array(6).fill('taken'),
     [
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,display,realization,view,semantics,faces,graph',
@@ -171,7 +170,7 @@ await compare(
         { from: early, to: early, text: `\n\n${pasted}\n\n` },
     ],
     ['taken', 'lines'],
-    ['taken', 'store'],
+    ['taken', 'none'],
     [
         'targets,pages,display,realization,view,semantics,faces,graph',
         'targets,pages,realization,view,semantics,faces',
@@ -279,7 +278,7 @@ console.log(
     // earlier marks lie in a separate range. The unchanged placement of both ranges lets
     // the display retain pages after the edit, on insertion and deletion. One holding a mark
     // takes the realization, view, editing targets and semantic lists too, each made again for
-    // its chunk alone; its lines are composed again with its story.
+    // its chunk alone. Placement takes the change even in the paragraph with the mark.
     const noted = source.indexOf('Paragraph 4 runs') + 3;
     await compare(
         'a story with footnotes',
@@ -290,7 +289,7 @@ console.log(
             { from: noted, to: noted, text: 'x' },
         ],
         ['taken', 'taken', 'content'],
-        ['taken', 'taken', 'none'],
+        ['taken', 'taken', 'taken'],
         [
             'targets,display,realization,view,semantics,faces,graph',
             'targets,display,realization,view,semantics,faces,graph',

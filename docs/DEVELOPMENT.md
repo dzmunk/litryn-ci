@@ -141,7 +141,7 @@ host elements), then the core services with their typed dependencies on one anot
 
 | Controller | Owned transition |
 | --- | --- |
-| `transport.ts` | Request/replay and connection outcomes |
+| `transport.ts`, `deadline.ts` | Requests, replay and connection outcomes. The transport and publication readers share deadline handling. |
 | `core/session.ts` (with `session_state.ts`, `session_adopt.ts`, `session_queue.ts`, `session_command.ts`, `session_queries.ts`, `session_publishing.ts`), `core/source_queue.ts`, `core/session_phase.ts` | The session service: current document, adoption, mutation queue, commands, queries and source barriers |
 | `core/source.ts` (with `source_projection.ts`, `source_state.ts`, `source_composition.ts`, `source_problems.ts`, `source_syntax.ts`) | The source projection service: the CodeMirror view, selection and source composition |
 | `core/publication.ts` (with `publication_state.ts`, `publication_frame.ts`, `publication_install.ts`), `publication.ts` (with `section_units.ts`, `section_ranges.ts`, `section_head.ts` and `sha256.ts`), `core/render_schedule.ts` | The publication service: preparation, identity checks, adoption, cancellation; explicit layout scheduling |

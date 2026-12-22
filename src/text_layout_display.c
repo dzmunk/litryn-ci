@@ -47,9 +47,9 @@ litryn_result litryn_layout_display_signer(
     litryn_allocator a, const litryn_text_layout_request *q,
     const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
     const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
-    litryn_u64 plan_was, litryn_paragraph_reuse_splice across, litryn_text_display_local *local,
-    litryn_paragraph_line_reader *reader, litryn_text_display_request *dq,
-    litryn_text_display_signer **signer)
+    litryn_u64 plan_was, litryn_edit_range change, litryn_paragraph_reuse_splice across,
+    litryn_text_display_local *local, litryn_paragraph_line_reader *reader,
+    litryn_text_display_request *dq, litryn_text_display_signer **signer)
 {
     litryn_paragraph_optimizer_view selected;
     TRY(litryn_paragraph_optimizer_get(optimized->result, &selected));
@@ -67,13 +67,13 @@ litryn_result litryn_layout_display_signer(
     dq->paragraph_identity_count = selected.paragraph_count;
     dq->previous = q->previous;
     dq->plan_generation = litryn_paragraph_reuse_generation(q->reuse);
-    if (q->local_edit && optimized->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was)
+    if (change.length && optimized->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was)
     {
-        *local = (litryn_text_display_local){.paragraph = q->local_paragraph,
+        *local = (litryn_text_display_local){.paragraph = change.start,
                                              .count = optimized->splice_count,
                                              .lines = optimized->splice_lines,
                                              .lines_was = optimized->splice_lines_was,
-                                             .edited = q->local_count,
+                                             .edited = change.length,
                                              .plan_generation = plan_was};
         /* Across a generation no display read: its lines in the one before. */
         if (across.from)

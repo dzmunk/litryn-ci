@@ -612,6 +612,12 @@ static inline litryn_paragraph_keep litryn_paragraph_flow_keep(const litryn_para
                                       : f->keeps[paragraph];
 }
 
+/* Include the whole keep group and, when resizing, paragraphs near
+ * the last common region. Placement checks both before taking a splice. */
+size_t litryn_paragraph_reuse_start(const litryn_paragraph_reuse *was,
+                                    const litryn_paragraph_flow *flow, size_t at, bool linked,
+                                    litryn_stage_count *work);
+
 static inline litryn_paragraph_flow_cap litryn_paragraph_flow_cap_at(const litryn_paragraph_flow *f,
                                                                      size_t paragraph)
 {

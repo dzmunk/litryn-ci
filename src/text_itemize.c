@@ -435,6 +435,7 @@ static litryn_result chunk_make(litryn_text_itemization *r, const chunk_source *
     if (text)
     {
         memcpy(br, (const unsigned char *)r->bytes.data + bytes_from, text);
+        c->line_feed = memchr(br, '\n', text) != NULL;
     }
     if (c->generated_length)
     {

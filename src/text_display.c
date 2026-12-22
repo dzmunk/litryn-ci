@@ -3161,6 +3161,10 @@ static litryn_result make_chunk(litryn_text_display *r, run_scratch *s, litryn_u
             mp = smallest(mp, x->first_mapping);
             tx = smallest(tx, x->text_start);
             lg = smallest(lg, x->logical_start);
+            if (x->logical_start > e->last_logical)
+            {
+                e->last_logical = x->logical_start;
+            }
         }
         for (size_t i = e->first_draw; i < e->first_draw + e->draw_count; ++i)
         {

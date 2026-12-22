@@ -529,16 +529,17 @@ console.log(
         DOMMatrixReadOnly: DOMMatrix,
         DOMPoint,
     });
+    const publication = () => ({
+        publication: '1',
+        evaluation: '1',
+        sourceId: '1',
+        revision: '1',
+        sourceLength: '1',
+        components: [],
+        native: { ...valid, resources: '1', edits: [[]] },
+    });
     const owner = await ownerWindow.litrynNativeGeometry(
-        {
-            publication: '1',
-            evaluation: '1',
-            sourceId: '1',
-            revision: '1',
-            sourceLength: '1',
-            components: [],
-            native: { ...valid, resources: '1', edits: [[]] },
-        },
+        publication(),
         { querySelectorAll: () => sections },
         () => {},
         { retired: false, pendingPages: [false, true] },
@@ -569,6 +570,42 @@ console.log(
     // Stop 2 would be target 3's first; on a pending page it is not offered.
     assert.equal(owner.firstEditable(3, 1), 1);
     assert.equal(owner.firstInPageOrder(), 1);
+    // Each retained page has one handoff. A candidate cancelled before
+    // binding must relinquish the reference without taking the overlays.
+    for (const cancel of [true, false]) {
+        let releases = 0;
+        const lifetime = {
+            retired: false,
+            pendingPages: [false, true],
+            retained: sections.map((section, i) => {
+                const record = owner.pageRecord(i);
+                const release = record.release;
+                record.attributes = section.attributes;
+                record.release = () => {
+                    ++releases;
+                    release();
+                };
+                return { record, attributes: record.attributes };
+            }),
+        };
+        const next = await ownerWindow.litrynNativeGeometry(
+            publication(),
+            { querySelectorAll: () => [] },
+            () => {},
+            lifetime,
+        );
+        assert.equal(next.pageRecord(0), null);
+        assert.equal(releases, 0);
+        if (!cancel) {
+            next.bindRetained();
+            assert.equal(next.pageRecord(0).section, sections[0]);
+            assert.throws(() => next.bindRetained(), /Retired page adoption/);
+        }
+        next.release();
+        assert.equal(lifetime.retained, null);
+        assert.equal(releases, cancel ? 0 : sections.length);
+        if (cancel) assert.equal(next.pageRecord(0), null);
+    }
     owner.retire();
 }
 console.log(

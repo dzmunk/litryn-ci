@@ -1,6 +1,7 @@
 #ifndef LITRYN_GLYPH_GEOMETRY_H
 #define LITRYN_GLYPH_GEOMETRY_H
 #include "chunk_driver.h"
+#include "edit_map.h"
 #include "glyph_run.h"
 #include "pagination.h"
 #include "paragraph_record.h"
@@ -132,12 +133,11 @@ typedef struct litryn_glyph_geometry_request
      * and taken from no earlier page, and none else. `runs` (optional, borrowed) is the sequence
      * of an earlier result of this story whose composition the request's composition was made
      * from: each chunk of it the composition still holds whole and nothing names again is taken
-     * with its run, by reference, wherever its lines stand now. The composition lines
-     * [changed_lines[0], changed_lines[1]) are those composed again since (its patch); what
-     * changed is found near them, and over every line only when that does not stand. NULL: every
-     * chunk is made. */
+     * with its run, by reference, wherever its lines stand now. The composition's patch
+     * replaces [start,end) with length lines, possibly none. With no patch the whole
+     * composition is visited. NULL runs: every chunk is made. */
     const litryn_driver_sequence *runs;
-    size_t changed_lines[2];
+    litryn_edit_range changed_lines;
     /* Where runs and their sequence are made: allocators that outlive every result holding them.
      * Invalid: the build's. */
     litryn_allocator run_allocator;

@@ -548,9 +548,11 @@ waiting or not: the pages are completed and it is taken at its point once its pa
 
 ### One keyboard owner
 
-The page has one input field for its window's life, owning the keyboard while the person types: it
+The page has one input field for its window's life (`app/native_keyboard.js`). It
 keeps focus across every edit and in-place adoption and is never disabled (a phone's keyboard
-closes, and an Android composition ends, when its field loses focus or is disabled). What is typed
+closes, and an Android composition ends, when its field loses focus or is disabled). Callbacks
+that read a publication on this field or its window belong to the publication. Its abort signal
+removes them on retirement or cancellation so neither target holds a past snapshot. What is typed
 while an edit lands it hands in order to the continuation through the frame bridge, or between
 publications to the window's adapter, as it does a key pressed while a page being replaced shows
 no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
@@ -1126,7 +1128,11 @@ part when ready. The page adopts the reply, then the render while still busy, so
 host between them; the installation checks the carried update's headers and base, else asks
 `update.bin`. A carried render grants nothing a render does not; a failed or empty command carries
 none; a response lost before the reply is replayed, one broken after it leaves the render owed; each
-part has a 30-second deadline. `LITRYN_RENDER_AHEAD=off` on the native host is the same-build
+part has a 30-second deadline. The three reads share one abort controller. Each arms its
+own timer and clears it on success or failure, including when a replay is needed. The state
+check (5 seconds) and a separate publication fetch (15 seconds) use the same deadline owner
+(`apps/editor/src/deadline.ts`). A missed update leaves the render valid and allows a separate
+fetch. `LITRYN_RENDER_AHEAD=off` on the native host is the same-build
 control (`tests/editor_update_host.mjs`).
 
 ### Adoption and presentation
@@ -1134,7 +1140,9 @@ control (`tests/editor_update_host.mjs`).
 Candidates are staged and adopted as [OUTPUT](OUTPUT.md#browser-and-live-lifecycle) and [owned
 presentation reuse](TEXT_COMPOSITION.md#owned-presentation-reuse) say: native geometry loads before
 retired paint is replaced, at most one candidate and one displayed publication exist, cancellation
-revives nothing, and a failed load is reported. During a continuation the retired frame keeps its
+revives nothing, and a failed load is reported. The candidate holds callbacks into the displayed
+reader only until it takes over the reused pages or is cancelled. Only adoption calls them.
+During a continuation the retired frame keeps its
 caret or range as inert paint until the fresh frame is ready, its authority retired at once; clicks
 in it interrupt queued input. Source-focused adoption never focuses the document sink. The CSP
 allows `wasm-unsafe-eval`, not eval; assets stay local and manifest-bound; packets have no cap

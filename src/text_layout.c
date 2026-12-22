@@ -2172,7 +2172,6 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
             effective = *q;
             effective.reuse = NULL;
             effective.previous = NULL;
-            effective.local_edit = false;
             effective.keep_continuation = false;
             q = &effective;
         }
@@ -2221,24 +2220,8 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     const litryn_u64 plan_was = litryn_paragraph_reuse_generation(q->reuse);
     litryn_text_display_local display_local = {0};
     litryn_paragraph_line_reader plan_reader = {0};
-    /* A local edit proved against the last display while the store's last generation was made
-     * after that display's, by the splice of the same edit (a layout whose placement was not kept,
-     * as one composed at page counts its lines showed were not exact): that generation is this
-     * text's but for the paragraphs its splice placed, which are placed again, and the display's
-     * proof is the two splices' together. */
+    litryn_edit_range change = {0};
     litryn_paragraph_reuse_splice across = {0};
-    if (q->local_edit && q->reuse && q->previous)
-    {
-        const litryn_paragraph_reuse_splice last = litryn_paragraph_reuse_last_splice(q->reuse);
-        litryn_text_display_view shown;
-        if (last.from && last.from != plan_was && last.paragraph == q->local_paragraph &&
-            last.count == q->local_count && last.was == q->local_was && last.placed >= last.count &&
-            litryn_text_display_get(q->previous, &shown) == LITRYN_OK &&
-            shown.plan_generation == last.from)
-        {
-            across = last;
-        }
-    }
     frame_composition frames = {.allocator = a, .request = q};
     standing_request standing = {0};
 #endif
@@ -2553,12 +2536,13 @@ shaping:
     litryn_linebreak_destroy(was_breaks);
     was_breaks = NULL;
 #ifdef LITRYN_TEXT_OPTIMIZER
+    const paragraph_set *prior_setup =
+        setup && q->frames && q->frames->inputs_from ? &setup->set : NULL;
     if (q->frames)
     {
         frames.context = &context;
         litryn_stage_count *work = &r.work.stage[LITRYN_STAGE_LAYOUT_INPUTS];
-        const paragraph_set *last = setup && q->frames->inputs_from ? &setup->set : NULL;
-        RUN(litryn_frame_setup(&frames, breaks.result, &shape, last, work));
+        RUN(litryn_frame_setup(&frames, breaks.result, &shape, prior_setup, work));
         /* Where the caller records stand-ins, each paragraph that cannot take its lanes or span
          * is set without them, and text a wrap cannot be set beside without its wraps, and the
          * frames are set up again: each clears one more, so this ends. Otherwise the first is
@@ -2590,6 +2574,7 @@ shaping:
         }
         RUN(litryn_frame_records(&frames));
     }
+    RUN(litryn_frame_plan_change(&frames, prior_setup, plan_was, &change, &across, &r.work));
 #endif
     /* A footnote is set at the foot of a column of a story's frames: text set in no thread of
      * frames, a frame's own or a page's repeated text, has no column for it (LANGUAGE §8). */
@@ -2693,10 +2678,10 @@ shaping:
          * candidates and paragraph inputs are compared independently by the store. */
         litryn_paragraph_optimizer_request oq = {
             .reuse = q->reuse,
-            .local_edit = q->local_edit,
-            .local_paragraph = q->local_paragraph,
-            .local_count = across.from ? across.placed : q->local_count,
-            .local_was = across.from ? across.placed : q->local_was,
+            .local_edit = change.length != 0,
+            .local_paragraph = change.start,
+            .local_count = across.from ? across.placed : change.length,
+            .local_was = across.from ? across.placed : change.end - change.start,
             .hold = q->hold,
             .hold_paragraphs = q->hold_paragraphs,
             .hold_count = q->hold_count,
@@ -2905,14 +2890,13 @@ shaping:
         selected_tracking = view.tracking;
         if (optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was && was_carried &&
             was_carried->protrusion_generation == plan_was && !view.totals->out_of_order &&
-            q->local_paragraph < view.paragraph_count)
+            change.start < view.paragraph_count)
         {
             const litryn_paragraph_reuse_splice last = litryn_paragraph_reuse_last_splice(q->reuse);
             if (last.from == plan_was)
             {
                 const size_t first =
-                    litryn_paragraph_optimizer_paragraph_at(view.result, q->local_paragraph)
-                        .first_line;
+                    litryn_paragraph_optimizer_paragraph_at(view.result, change.start).first_line;
                 if (first <= view.line_count && optimized.splice_lines <= view.line_count - first)
                 {
                     kept_front = first;
@@ -3238,11 +3222,11 @@ shaping:
                                                        .wraps_ignored = q->frames->wraps_ignored};
         /* Every paragraph but the edited ones restored as the plan store's last generation
          * placed them, whose flow is kept: placing them again takes that flow's placement. */
-        if (q->local_edit && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was &&
+        if (change.length != 0 && optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was &&
             was_carried && was_carried->flow && was_carried->flow_generation == plan_was)
         {
             flow_request.previous = was_carried->flow;
-            flow_request.changed = q->local_paragraph;
+            flow_request.changed = change.start;
             flow_request.changed_count = optimized.splice_count;
             flow_request.changed_was = optimized.splice_was;
         }
@@ -3468,8 +3452,8 @@ shaping:
     if (q->reuse && optimized.result)
     {
         RUN(litryn_layout_display_signer(a, q, &optimized, &composed_view, frame_flow, pages.result,
-                                         plan_was, across, &display_local, &plan_reader, &dq,
-                                         &signer));
+                                         plan_was, change, across, &display_local, &plan_reader,
+                                         &dq, &signer));
     }
 #endif
     size_t cap_count = 0;
@@ -3530,8 +3514,10 @@ shaping:
         if (patched || was_carried->runs_generation == plan_was)
         {
             geometry_request.runs = was_carried->runs;
-            geometry_request.changed_lines[0] = patched ? patch.front_lines : 0;
-            geometry_request.changed_lines[1] = patched ? patch.tail_to : composed_view.line_count;
+            geometry_request.changed_lines =
+                patched ? (litryn_edit_range){patch.front_lines, patch.tail_from,
+                                              patch.tail_to - patch.front_lines}
+                        : (litryn_edit_range){.length = composed_view.line_count};
         }
     }
     geometry_request.run_allocator = q->reuse ? litryn_paragraph_reuse_allocator(q->reuse) : a;
@@ -3823,6 +3809,7 @@ cleanup:
         continued->stamp = litryn_paragraph_reuse_stamp(q->reuse);
         continued->report = r;
         continued->report.display = NULL;
+        continued->report.continued_inputs = q->frames ? q->frames->inputs : 0;
         r.continuation = continued;
         continued = NULL;
     }

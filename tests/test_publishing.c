@@ -9050,7 +9050,8 @@ static bool graph_readers(void)
                                     "\\quote{\\block(b){Words.}}\n\n");
         for (size_t i = 0; i < count; ++i)
         {
-            n += (size_t)snprintf(text + n, sizeof(text) - n, "Text\\footnote{Note.}\n\n");
+            n += (size_t)snprintf(text + n, sizeof(text) - n,
+                                  "Text\\footnote{Note.}\n\n\\blankline\n\n\\page-number\n\n");
         }
         CHECK(n + 2 < sizeof(text));
         memcpy(text + n, "}", 2);
@@ -9069,7 +9070,25 @@ static bool graph_readers(void)
             names = totals[LITRYN_PUBLISH_TEXT_NODES];
         }
         CHECK(names && totals[LITRYN_PUBLISH_TEXT_NODES] == names);
-        CHECK(totals[LITRYN_PUBLISH_TEXT_READ] >= count + 2);
+        CHECK(totals[LITRYN_PUBLISH_TEXT_READ] == count + 2);
+        const litryn_semantic_index *index = litryn_publishing_semantics(report.result);
+        litryn_semantic_index full;
+        CHECK(litryn_semantic_index_init(&full, litryn_allocator_system()) == LITRYN_OK);
+        CHECK(litryn_semantic_index_build(&full, f.source, (litryn_source_id){91}, f.authored,
+                                          index->stories.data, index->stories.length, NULL,
+                                          (litryn_semantic_artworks){0},
+                                          (litryn_semantic_elements){0}) == LITRYN_OK);
+        CHECK(index->entries.length == count && full.entries.length == count &&
+              index->calls == full.calls && index->issues.length == full.issues.length);
+        const litryn_semantic_entry *actual = index->entries.data;
+        const litryn_semantic_entry *expected = full.entries.data;
+        for (size_t i = 0; i < count; ++i)
+        {
+            CHECK(actual[i].kind == expected[i].kind &&
+                  litryn_authored_handle_equal(actual[i].node, expected[i].node) &&
+                  !strcmp(actual[i].number, expected[i].number));
+        }
+        litryn_semantic_index_destroy(&full);
         litryn_publishing_report_destroy(&report);
         destroy(&f);
     }

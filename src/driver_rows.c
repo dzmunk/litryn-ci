@@ -173,6 +173,38 @@ static litryn_result check_whole(const litryn_row_stage *stage, const litryn_row
     return s;
 }
 
+static bool retained(const litryn_rows *last, size_t i, const litryn_rows *rows, size_t j)
+{
+    litryn_driver_chunk a;
+    litryn_driver_chunk b;
+    return litryn_driver_sequence_chunk(last->sequence, i, &a) == LITRYN_OK &&
+           litryn_driver_sequence_chunk(rows->sequence, j, &b) == LITRYN_OK && a.record &&
+           a.record == b.record && a.flags == b.flags;
+}
+
+litryn_result litryn_rows_tighten(const litryn_rows *last, const litryn_rows *rows,
+                                  litryn_edit_range input, litryn_edit_range *remade)
+{
+    if (remade->start > input.start || input.start >= input.end || input.end > remade->end ||
+        remade->length < input.length ||
+        remade->length - input.length != (remade->end - input.end) + (input.start - remade->start))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    while (remade->start < input.start && retained(last, remade->start, rows, remade->start))
+    {
+        ++remade->start;
+        --remade->length;
+    }
+    while (remade->end > input.end &&
+           retained(last, remade->end - 1, rows, remade->start + remade->length - 1))
+    {
+        --remade->end;
+        --remade->length;
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_rows_build(const litryn_row_stage *stage, const litryn_rows *last,
                                 const litryn_edit_range *changes, size_t count,
                                 litryn_vector *remade, litryn_stage_count *work, litryn_rows *out)

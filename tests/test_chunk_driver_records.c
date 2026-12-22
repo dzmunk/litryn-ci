@@ -67,7 +67,8 @@ typedef struct runs_model
     size_t at, was, now; /* The last replacement: items [at, at + was) became [at, at + now). */
     litryn_allocator store;
     size_t made, verified;
-    size_t alone_below; /* A taken chunk from here on cannot be made alone. */
+    const litryn_driver_chunk *retain; /* The last item of the replacement keeps this record. */
+    size_t alone_below;                /* A taken chunk from here on cannot be made alone. */
 } runs_model;
 
 static void runs_init(runs_model *m, litryn_allocator store)
@@ -157,7 +158,16 @@ static litryn_result runs_make(void *user, litryn_driver_build *build, size_t at
         for (size_t i = m->at; s == LITRYN_OK && i < m->at + m->now; ++i)
         {
             ++m->made;
-            s = add_item(m, build, i);
+            if (m->retain && i + 1 == m->at + m->now)
+            {
+                const size_t count[LITRYN_DRIVER_SPACES] = {1};
+                s = litryn_driver_build_chunk(build, m->items[i].identity, count, NULL);
+                s = s == LITRYN_OK ? litryn_driver_build_retain(build, m->retain) : s;
+            }
+            else
+            {
+                s = add_item(m, build, i);
+            }
         }
         return s;
     }
@@ -364,6 +374,7 @@ static void a_cursor_keeps_bases_across_views(void)
     litryn_driver_sequence *now = NULL;
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
     litryn_driver_cursor c;
+    litryn_driver_cursor prior = {0};
     CHECK(litryn_driver_cursor_begin(now, 2, &c) == LITRYN_OK);
     for (size_t i = 2; i < ITEMS; ++i)
     {
@@ -374,9 +385,22 @@ static void a_cursor_keeps_bases_across_views(void)
               litryn_driver_sequence_chunk(now, i, &want) == LITRYN_OK &&
               !memcmp(at.base, want.base, sizeof(at.base)));
         CHECK(want.record && litryn_driver_cursor_record(&c) == want.record);
+        litryn_driver_chunk old;
+        const bool found = litryn_driver_cursor_read_unique(last, &prior, at.identity, &old);
+        CHECK(found == (i != 7));
+        if (found)
+        {
+            CHECK(old.index == i && old.record == at.record && prior.index == i + 1);
+            CHECK(litryn_driver_sequence_chunk(last, i, &want) == LITRYN_OK &&
+                  !memcmp(old.base, want.base, sizeof(old.base)));
+        }
         litryn_driver_cursor_next(&c);
     }
     CHECK(!litryn_driver_cursor_record(&c) && c.index == ITEMS);
+    litryn_driver_chunk old;
+    CHECK(!litryn_driver_cursor_read_unique(last, &prior, 0, &old));
+    CHECK(litryn_driver_cursor_read_unique(last, &prior, 3, &old) && old.index == 2);
+    CHECK(litryn_driver_cursor_read_unique(now, &prior, letter.identity, &old) && old.index == 7);
     litryn_driver_sequence_drop(now);
     litryn_driver_sequence_drop(last);
     CHECK(state.live_count == 0 && store_state.live_count == 0);
@@ -459,7 +483,7 @@ static void repeated_records_skip_claimed_candidates(void)
     litryn_driver_sequence *now = NULL;
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
     CHECK(report.backdated == ITEMS && !report.gone.count && ids.next == ITEMS);
-    CHECK(report.equal_calls == 2 * ITEMS - 1 && report.candidate_visits <= 3 * ITEMS);
+    CHECK(report.equal_calls == 2 * ITEMS - 1 && report.candidate_visits <= (size_t)3 * ITEMS);
     for (size_t i = 0; i < ITEMS; ++i)
     {
         litryn_u64 was = 0;
@@ -468,6 +492,41 @@ static void repeated_records_skip_claimed_candidates(void)
         CHECK(record_at(now, i, &id) == before && id == was);
     }
     litryn_driver_sequence_drop(now);
+    litryn_driver_sequence_drop(last);
+    CHECK(!state.live_count && !state.metadata_error);
+}
+
+/* An inserted twin precedes the retained item. Only the twin needs an id. */
+static void a_retained_occurrence_claims_its_record_first(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, a);
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *last = NULL;
+    CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+    litryn_driver_chunk old;
+    CHECK(litryn_driver_sequence_chunk(last, 7, &old) == LITRYN_OK);
+    m.retain = &old;
+    const item made[] = {{.identity = 1007, .content = m.items[7].content}, m.items[7]};
+    runs_replace(&m, 7, 1, made, 2);
+    const litryn_driver_change change = {.identities = &old.identity, .count = 1};
+    const litryn_driver_stage stage = runs_stage(&m, &ids, true);
+    litryn_driver_report report;
+    litryn_driver_sequence *now = NULL;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+    CHECK(report.backdated == 1 && !report.gone.count && ids.next == ITEMS + 1);
+    litryn_u64 id = 0;
+    CHECK(record_at(now, 7, &id) != old.record && id == ITEMS + 1);
+    CHECK(record_at(now, 8, &id) == old.record && id == old.id);
+    runs_check(&m, now);
+    litryn_driver_sequence_drop(now);
+    now = NULL;
+    m.items[8].identity = 3000;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !now);
     litryn_driver_sequence_drop(last);
     CHECK(!state.live_count && !state.metadata_error);
 }
@@ -511,8 +570,20 @@ static void a_made_chunk_equal_to_one_it_replaced_stands_for_it(void)
     change = (litryn_driver_change){.identities = three, .count = 3};
     CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
     CHECK(report.made == 5 && report.backdated == 3 && !report.held && report.gone.count == 0);
+    /* A reader also revisited two neighbours before and three after.
+     * Retain the edit at its own position even with equal records inside. */
+    litryn_edit_range widened = {8, 16, 10};
+    const litryn_rows old_rows = {.sequence = last};
+    const litryn_rows new_rows = {.sequence = now};
+    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 5}, &widened) ==
+          LITRYN_OK);
+    CHECK(widened.start == 10 && widened.end == 13 && widened.length == 5);
+    CHECK(litryn_rows_tighten(&new_rows, &old_rows, (litryn_edit_range){10, 15, 3},
+                              &(litryn_edit_range){8, 18, 8}) == LITRYN_OK);
+    CHECK(litryn_rows_tighten(&old_rows, &new_rows, (litryn_edit_range){10, 13, 4}, &widened) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
     /* Candidates are the three replaced alone, found by shape. */
-    CHECK(report.equal_calls >= 3 && report.equal_calls <= 5 * 3);
+    CHECK(report.equal_calls >= 3 && report.equal_calls <= 15);
     CHECK(ids.next == ITEMS + 2);
     runs_check(&m, now);
     for (size_t i = 0; i < 3; ++i)
@@ -728,7 +799,8 @@ static void a_chunk_given_its_id_keeps_it(void)
     CHECK(add_item(&m, &b, 1) == LITRYN_OK);
     litryn_driver_sequence *s = NULL;
     CHECK(litryn_driver_build_commit(&b, &s) == LITRYN_OK);
-    litryn_driver_chunk c0, c1;
+    litryn_driver_chunk c0;
+    litryn_driver_chunk c1;
     CHECK(litryn_driver_sequence_chunk(s, 0, &c0) == LITRYN_OK &&
           litryn_driver_sequence_chunk(s, 1, &c1) == LITRYN_OK);
     CHECK(c0.id == 500 && c1.id == 11 && ids.next == 11);
@@ -1254,6 +1326,7 @@ int main(void)
     a_cursor_keeps_bases_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
     repeated_records_skip_claimed_candidates();
+    a_retained_occurrence_claims_its_record_first();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();
     records_live_in_their_store_and_go_with_their_last_holder();

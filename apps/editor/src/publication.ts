@@ -1,4 +1,5 @@
 // Checked complete-publication transfer. This grants no source or edit authority.
+import { readWithDeadline } from './deadline.ts';
 import type { CarriedUpdate } from './exchange.ts';
 import {
     applySectionsDelta,
@@ -124,47 +125,49 @@ function carriedPayload(update: CarriedUpdate, identity: PublicationIdentity, ha
 // service-worker fetch produces browser-level interception errors for ordinary superseded
 // publications. The installation owner bounds draining transfers (core/publication_install.ts).
 // An independent deadline still refuses an unresponsive transport.
-async function fetched(
+function fetched(
     url: string,
     identity: PublicationIdentity,
     fetcher: typeof fetch,
     sections: boolean,
     base?: { publication: string },
 ) {
-    const response = await fetcher(url, {
-        signal: AbortSignal.timeout(15000),
-        redirect: 'error',
-        ...(sections && base ? { headers: { 'X-Litryn-Base': base.publication } } : {}),
-    });
-    const headers = response.headers;
-    let checked;
-    try {
-        if (!response.ok || response.url !== url || !response.body)
-            throw Error('Invalid native publication envelope');
-        checked = envelope({ headers }, identity, sections && !!base);
-    } catch (error) {
-        await response.body?.cancel();
-        throw error;
-    }
-    const { wire } = checked,
-        payload = new Uint8Array(wire),
-        reader = response.body.getReader();
-    let offset = 0;
-    try {
-        for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!value.length || value.length > wire - offset)
-                throw Error('Native publication length exceeded');
-            payload.set(value, offset);
-            offset += value.length;
+    return readWithDeadline(15000, async (signal) => {
+        const response = await fetcher(url, {
+            signal,
+            redirect: 'error',
+            ...(sections && base ? { headers: { 'X-Litryn-Base': base.publication } } : {}),
+        });
+        const headers = response.headers;
+        let checked;
+        try {
+            if (!response.ok || response.url !== url || !response.body)
+                throw Error('Invalid native publication envelope');
+            checked = envelope({ headers }, identity, sections && !!base);
+        } catch (error) {
+            await response.body?.cancel();
+            throw error;
         }
-    } finally {
-        await reader.cancel();
-        reader.releaseLock();
-    }
-    if (offset !== wire) throw Error('Truncated native publication');
-    return { headers, payload, ...checked };
+        const { wire } = checked,
+            payload = new Uint8Array(wire),
+            reader = response.body.getReader();
+        let offset = 0;
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                if (!value.length || value.length > wire - offset)
+                    throw Error('Native publication length exceeded');
+                payload.set(value, offset);
+                offset += value.length;
+            }
+        } finally {
+            await reader.cancel();
+            reader.releaseLock();
+        }
+        if (offset !== wire) throw Error('Truncated native publication');
+        return { headers, payload, ...checked };
+    });
 }
 
 const DELTA_TYPE = 'application/vnd.litryn.sections-delta-v1';

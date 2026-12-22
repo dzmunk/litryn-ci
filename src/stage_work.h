@@ -54,6 +54,8 @@ typedef struct litryn_stage_work
     size_t runs_made, runs_rederived, runs_redone;
     /* Searches for paragraph labels in page order, excluding sequential reads. */
     size_t label_seeks;
+    size_t reserved_cells; /* Cells reserved for lines this capture builds. */
+    size_t break_clusters; /* Clusters inspected for hard-break cell storage. */
     /* Shared target chunks containing objects with source-relative origins. */
     size_t shared_object_chunks;
     /* Post-edit relocation reads of stop-source segments and individual stop positions.
@@ -92,6 +94,8 @@ static inline void litryn_stage_work_add(litryn_stage_work *to, const litryn_sta
     to->relocation_stops = litryn_stage_sum(to->relocation_stops, from->relocation_stops);
     to->shared_object_chunks =
         litryn_stage_sum(to->shared_object_chunks, from->shared_object_chunks);
+    to->reserved_cells = litryn_stage_sum(to->reserved_cells, from->reserved_cells);
+    to->break_clusters = litryn_stage_sum(to->break_clusters, from->break_clusters);
     to->label_seeks = litryn_stage_sum(to->label_seeks, from->label_seeks);
     to->runs_made = litryn_stage_sum(to->runs_made, from->runs_made);
     to->runs_rederived = litryn_stage_sum(to->runs_rederived, from->runs_rederived);

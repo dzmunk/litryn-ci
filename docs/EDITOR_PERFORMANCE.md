@@ -24,9 +24,13 @@ third paragraph, at 17, 103 and 264 pages, with two pages in view and with every
 stage's counts must be equal at every length but pagination's, which may grow by four records a page
 added. `tests/counted_work.txt` lists the stages that still grow, at counts a run may not exceed;
 the test names the stages that count nothing yet. Every stage counts. A separate publication test
-appends, removes and edits among 40 and 400 consecutive blank paragraphs. At both lengths
+appends, removes and edits among 40, 400 and 800 consecutive blank paragraphs. At each length
 it allows three realization records and two targets made per edit, checks fresh output and
-counts the growing copies and parent checks separately. The layout-inputs
+counts the growing copies and parent checks separately. At the end with the same region count,
+the composer compares at most two plans. Adding or removing 40 paragraphs at the end of
+the two longer documents changes the region count and compares at most 110 plans. An
+edit in either paragraph of a keep pair compares at most two. A middle edit that moves
+later lines can still place later paragraphs again. The layout-inputs
 stage includes both paragraph inputs and setup records. It counts new records after exact
 comparisons, the comparisons themselves, neighbours visited and runs taken by reference.
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes

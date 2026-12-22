@@ -36,6 +36,39 @@ const full = markers(presses);
 const cycle = 1050;
 const frame = jsHook('preview.frame');
 
+// Watch registrations on the two targets that survive in-place publication.
+// Keep only counts, never callbacks, abort signals or past publications.
+async function watchListeners(b) {
+    await b.evaluate(`(()=>{
+        const w = document.querySelector(${frame}).contentWindow;
+        const field = w.document.getElementById('litryn-input');
+        const proto = w.EventTarget.prototype;
+        const add = proto.addEventListener;
+        const seen = new WeakSet();
+        const counts = { bound: 0, released: 0, unowned: 0 };
+        proto.addEventListener = function(type, callback, options) {
+            if ((this === w && type === 'focus') || (this === field && type === 'keydown')) {
+                const signal = options?.signal;
+                if (!signal) ++counts.unowned;
+                else if (!signal.aborted && !seen.has(signal)) {
+                    seen.add(signal);
+                    ++counts.bound;
+                    add.call(signal, 'abort', () => ++counts.released, { once: true });
+                }
+            }
+            return add.call(this, type, callback, options);
+        };
+        window.previewListeners = counts;
+    })()`);
+}
+
+async function checkListeners(b) {
+    const { bound, released, unowned } = await b.evaluate('window.previewListeners');
+    assert.equal(unowned, 0, 'unscoped preview listener');
+    assert(released > 0, 'no preview callbacks retired');
+    assert.equal(bound - released, 1, 'only the current publication owns handlers');
+}
+
 try {
     await withEditorBrowser(browser, async (b) => {
         await b.viewport(1440, 1000);
@@ -75,6 +108,7 @@ try {
             else assert.equal(pages, 1);
         };
         await shown(blank);
+        await watchListeners(b);
         for (const immediate of [false, true]) {
             // The first pass checks the last page before reversing. The faster
             // pass reverses while Enter can still be queued and holds Backspace
@@ -88,6 +122,7 @@ try {
             await shown(full);
             await b.key('y', ['Control']);
             await shown(blank);
+            await checkListeners(b);
         }
         // Delay one exchange so that a full run of real key events arrives
         // while the first key still owns the caret. Switch direction twice
@@ -121,6 +156,7 @@ try {
         await shown(inStory('Z'));
         await b.key('z', ['Control']);
         await shown(blank);
+        await checkListeners(b);
     });
     console.log(
         'PASS held Enter and Backspace through fifty pages, consecutive reversals, Undo, Redo and resumed typing',

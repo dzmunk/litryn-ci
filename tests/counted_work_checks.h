@@ -375,6 +375,18 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
                  * paragraph keeps the record that holds its target. */
                 CHECK(work.shared_object_chunks >= (work_paragraphs[document][length] + 2) / 3);
             }
+            /* The list contains repeated items. A split, join or marker
+             * edit must keep the placement of unaffected pages. Count
+             * held page references as well as fresh glyph geometry. */
+            if (document == 6 && k == 1 && (e == 1 || e == 2 || e == 5))
+            {
+                const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
+                const litryn_stage_count glyphs = work.stage[LITRYN_STAGE_GLYPH_GEOMETRY];
+                CHECK(plans.compared <= 25 && plans.made <= 261);
+                CHECK(work.stage[LITRYN_STAGE_PAGINATION].made <= 23);
+                CHECK(glyphs.made <= 155 && glyphs.made + glyphs.copied <= 425);
+                CHECK(work.stage[LITRYN_STAGE_DISPLAY].made <= 284);
+            }
             /* The second letter leaves one prefix and one suffix.
              * Neither restoring plans nor measuring the notes should
              * visit a paragraph in those ranges. */

@@ -25,6 +25,7 @@ typedef struct pending
     size_t first_identity, identity_count, first_read, read_count;
     const void *record;
     litryn_u64 id, label, flags;
+    size_t retained; /* One plus the old index explicitly claimed within this replacement. */
     bool backdated;
 } pending;
 
@@ -265,6 +266,19 @@ litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *rec
     return LITRYN_OK;
 }
 
+litryn_result litryn_driver_build_retain(litryn_driver_build *b, const litryn_driver_chunk *prior)
+{
+    if (!prior || !prior->identity || !prior->record || !prior->id || prior->index == SIZE_MAX)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_driver_build_record(b, prior->record));
+    TRY(litryn_driver_build_id(b, prior->id));
+    pending *p = (pending *)b->chunks.data + b->chunks.length - 1;
+    p->retained = prior->index + 1;
+    return LITRYN_OK;
+}
+
 /* The bytes a waiting chunk's extra takes, zero when it needs none; SIZE_MAX past the address
  * space. */
 static size_t extra_size(const litryn_driver_build *b, const pending *p)
@@ -315,6 +329,10 @@ static litryn_result flush(litryn_driver_build *b)
     size_t extras = 0;
     for (size_t i = 0; i < n; ++i)
     {
+        if (p[i].retained && !p[i].backdated)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* No replacement claimed this record. */
+        }
         const size_t size = extra_size(b, &p[i]);
         if (size > SIZE_MAX / 2 - total)
         {
@@ -675,6 +693,30 @@ void litryn_driver_cursor_next(litryn_driver_cursor *c)
     (void)litryn_blocks_cursor_next(&c->at);
 }
 
+bool litryn_driver_cursor_read_unique(const litryn_driver_sequence *s, litryn_driver_cursor *c,
+                                      litryn_u64 identity, litryn_driver_chunk *out)
+{
+    if (!identity || !s || !c || !out)
+    {
+        return false;
+    }
+    const entry *e = c->sequence == s ? litryn_blocks_cursor_get(&c->at) : NULL;
+    if (!e || e->identity != identity)
+    {
+        const size_t i = litryn_driver_sequence_named(s, identity);
+        if (i == SIZE_MAX || litryn_driver_cursor_begin(s, i, c) != LITRYN_OK)
+        {
+            return false;
+        }
+    }
+    if (!litryn_driver_cursor_chunk(c, out) || out->identity != identity)
+    {
+        return false;
+    }
+    litryn_driver_cursor_next(c);
+    return true;
+}
+
 const void *litryn_driver_cursor_record(const litryn_driver_cursor *c)
 {
     const entry *e = c ? litryn_blocks_cursor_get(&c->at) : NULL;
@@ -690,7 +732,8 @@ static bool same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *
         (x->identity_count > 1 &&
          memcmp(x->identities, y->identities, (x->identity_count - 1) * sizeof(litryn_u64))) ||
         x->read_count != y->read_count || memcmp(x->count, y->count, sizeof(x->count)) ||
-        x->flags != y->flags || (prefix_size && memcmp(x->prefix, y->prefix, prefix_size)))
+        x->flags != y->flags ||
+        (prefix_size && (!x->prefix || !y->prefix || memcmp(x->prefix, y->prefix, prefix_size))))
     {
         return false;
     }
@@ -873,12 +916,42 @@ static litryn_result backdate(walk *w)
         }
         candidate *c = w->candidates.data;
         const size_t m = w->candidates.length;
+        /* Claim old occurrences before sorting. An equal record made
+         * earlier must never take an id already retained further on. */
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (!p[i].retained)
+            {
+                continue;
+            }
+            const size_t j = p[i].retained - 1;
+            if (j < at || j >= end || c[j - at].next)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            litryn_driver_chunk now;
+            litryn_driver_chunk was;
+            made_chunk(&w->build, i, &now);
+            chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
+            if (now.id != was.id || now.record != was.record ||
+                !same_chunk(&now, &was, w->last->prefix_size))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            c[j - at].next = SIZE_MAX;
+            p[i].backdated = true;
+            ++w->report->backdated;
+        }
         if (m > 1)
         {
             qsort(c, m, sizeof(*c), by_shape);
         }
         for (size_t i = 0; i < n; ++i)
         {
+            if (p[i].backdated)
+            {
+                continue;
+            }
             litryn_driver_chunk now;
             made_chunk(&w->build, i, &now);
             litryn_u64 shape = 0;
@@ -906,7 +979,7 @@ static litryn_result backdate(walk *w)
                 ++w->report->candidate_visits;
                 if (c[lo].next)
                 {
-                    lo = c[lo].next;
+                    lo = c[lo].next == SIZE_MAX ? lo + 1 : c[lo].next;
                     c[run].next = lo;
                     continue;
                 }

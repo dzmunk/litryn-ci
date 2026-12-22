@@ -291,8 +291,35 @@ typedef struct litryn_semantic_elements
     const void *context;
 } litryn_semantic_elements;
 
-/* The children of a story's text a reading of it reads, ascending: those holding a call, an empty
- * inline format or nesting a reading stops in (the graph's text chunks list them). Every other
+/* An invocation whose own node can affect a semantic reading (visit in semantic_index.c).
+ * Its descendants are counted independently. A row inside a table and an item inside a
+ * list are visited with their enclosing element. Keep unfamiliar forms in the reading. */
+static inline bool litryn_semantic_reads_invocation(litryn_authored_core_form form)
+{
+    switch (form)
+    {
+        case LITRYN_AUTHORED_CORE_DOCUMENT:
+        case LITRYN_AUTHORED_CORE_BLANKLINE:
+        case LITRYN_AUTHORED_CORE_CODE:
+        case LITRYN_AUTHORED_CORE_LISTING:
+        case LITRYN_AUTHORED_CORE_PAGE_NUMBER:
+        case LITRYN_AUTHORED_CORE_ITEM:
+        case LITRYN_AUTHORED_CORE_CONTENTS:
+        case LITRYN_AUTHORED_CORE_PAGE_COUNT:
+        case LITRYN_AUTHORED_CORE_FIGURE_VISUAL:
+        case LITRYN_AUTHORED_CORE_ROW:
+        case LITRYN_AUTHORED_CORE_CELL:
+        case LITRYN_AUTHORED_CORE_ANCHORED:
+        case LITRYN_AUTHORED_CORE_BREAK:
+        case LITRYN_AUTHORED_CORE_TODAY:
+            return false;
+        default:
+            return true;
+    }
+}
+
+/* The children of a story's text a reading reads, ascending: those holding an invocation it
+ * reads, an empty inline format or nesting it stops in (the graph's text chunks). Every other
  * child adds nothing to an index and leaves the reading as it was. Every child with `all`. */
 typedef struct litryn_semantic_visit
 {

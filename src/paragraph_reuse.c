@@ -2091,16 +2091,17 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
     }
     litryn_paragraph_reuse *r = b->reuse_staging;
     reuse_plan *e = plan_at(r, pi);
+    const size_t count = p->line_count;
     /* A restored plan holds the body it was restored from. */
-    if (!e || e->body->ready || !e->body->length || p->line_count > r->entry_cap - r->line_total ||
-        p->line_count > SIZE_MAX / sizeof(litryn_optimizer_plan_line))
+    if (!e || e->body->ready || !e->body->length || count > r->entry_cap - r->line_total ||
+        count > SIZE_MAX / sizeof(litryn_optimizer_plan_line))
     {
         return LITRYN_OK;
     }
     litryn_optimizer_plan_line *ls = NULL;
-    if (p->line_count)
+    if (count)
     {
-        TRY(litryn_allocate(r->allocator, p->line_count * sizeof(litryn_optimizer_plan_line),
+        TRY(litryn_allocate(r->allocator, count * sizeof(litryn_optimizer_plan_line),
                             _Alignof(litryn_optimizer_plan_line), (void **)&ls));
     }
     /* This paragraph was just searched. Only the fresh lines have score
@@ -2108,7 +2109,7 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
     const size_t slot = litryn_optimizer_active_index(b->result, p->first_line);
     const litryn_paragraph_optimizer_line *lines = b->result->lines.data;
     const size_t start = litryn_typesetting_paragraph_at(&b->text, pi).logical_start;
-    for (size_t i = 0; i < p->line_count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
         const size_t at = p->first_line + i;
         litryn_optimizer_plan_line l = {.value =
@@ -2126,7 +2127,7 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
         if (!own_source(b, pi, l.value.selected.source, l.value.selected.source_index,
                         &l.value.selected.source_index))
         {
-            litryn_deallocate(r->allocator, ls, p->line_count * sizeof(litryn_optimizer_plan_line),
+            litryn_deallocate(r->allocator, ls, count * sizeof(litryn_optimizer_plan_line),
                               _Alignof(litryn_optimizer_plan_line));
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -2145,7 +2146,7 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
     }
     reuse_body *x = e->body;
     x->lines = ls;
-    x->line_count = p->line_count;
+    x->line_count = count;
     litryn_optimizer_resume_let_go(x->resume);
     x->resume = b->paragraph_resume;
     b->paragraph_resume = NULL;
@@ -2703,6 +2704,39 @@ void litryn_paragraph_reuse_restore(litryn_paragraph_reuse *r)
 
 #undef SWAP
 
+size_t litryn_paragraph_reuse_start(const litryn_paragraph_reuse *was,
+                                    const litryn_paragraph_flow *flow, size_t at, bool linked,
+                                    litryn_stage_count *work)
+{
+    if (!was || !was->complete)
+    {
+        return at;
+    }
+    const size_t regions = flow->region_count;
+    const size_t both = regions < was->regions.length ? regions : was->regions.length;
+    size_t i = at;
+    while (i && both > 1 && regions != was->regions.length)
+    {
+        const reuse_plan *old = last_at(was, i);
+        ++work->walked;
+        if (!old || old->start.region < both - 1)
+        {
+            break;
+        }
+        --i;
+    }
+    while (linked && i && i <= flow->keep_count)
+    {
+        ++work->walked;
+        if (!litryn_paragraph_flow_keep(flow, i - 1).with_next)
+        {
+            break;
+        }
+        --i;
+    }
+    return i;
+}
+
 /* The paragraph-local fast path's composition (PUBLISHING "The paragraph-local edit"):
  * the caller proved one range of paragraphs changed since the store's last generation
  * (request.local_edit) and the shaping kept every other one from that generation. Every other
@@ -2743,11 +2777,10 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
         return LITRYN_PARAGRAPH_SPLICE_STORE;
     }
     const litryn_paragraph_flow *f = q->flow;
-    bool keeps = false;
-    for (size_t i = p ? p - 1 : 0; f && i < f->keep_count && i < p + n; ++i)
-    {
-        keeps |= litryn_paragraph_flow_keep(f, i).with_next;
-    }
+    /* Start at a group boundary. Placement already runs to the end of
+     * the last group it touches, including a keep across the right edge. */
+    const bool keeps =
+        f && p && p <= f->keep_count && litryn_paragraph_flow_keep(f, p - 1).with_next;
     /* A flow with regions added or taken away past those both have equal (a page more or fewer):
      * the paragraphs before the range stand as they stood where they and the region after the
      * one the range starts in are equal, and every later paragraph is placed. */

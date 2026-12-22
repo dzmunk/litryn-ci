@@ -1675,7 +1675,11 @@ paragraph takes the paragraph-local edit again.
 - **Serialization.** A page whose records are the retained page's takes its packed unit and paint
   unread, and so does a page holding no records (a pending page) whose retained page held none,
   with the same page box and line boxes (their reading orders counted from the page's first): its
-  units are those boxes alone. Equal snapshot chunks, and context, bindings and edit targets units of equal values, keep
+  units are those boxes alone. Snapshot chunks use the evaluated view's change from
+  the prior publication. A resize takes its correspondences from the driver's runs.
+  Two cursors traverse the runs and test the values the corresponding chunks write.
+  Without a trusted view transition a story writes its chunks in full. Equal chunks
+  and context, bindings and edit targets units of equal values keep
   their written units (`litryn_section_unit`), so a letter writes only the snapshot units of its own
   paragraph and those beside it ([Update transport](#update-transport)). The reply's directory is
   then a list of segments (`litryn_section_segment`): consecutive entries, each standing for bytes of
@@ -1703,12 +1707,13 @@ paragraph takes the paragraph-local edit again.
 
 #### The paragraph-local edit
 
-The common keystroke, a character typed or deleted inside one paragraph, or a paragraph split or
-two joined, is taken without visiting other paragraphs' records when the paragraphs it replaced,
+Some capture readers still check the other paragraphs before taking records for a character
+typed or deleted, a paragraph split or two joined. They require that the paragraphs replaced,
 [p, p + m) of the last build, became [p, p + n) of this one (one character: m = n = 1; Enter
 inside a paragraph: m = 1, n = 2; Backspace at a paragraph's start: m = 2, n = 1; paragraphs added
 or taken away whole: an unchanged one beside them is in the range on both sides) and their lines
-keep their count and places. Two exact proofs; when either fails the full build runs unchanged:
+keep their count and places. Those readers require two proofs. When either fails they build
+their records without this reuse.
 
 1. *Structural*: every paragraph outside the range has the last build's records, at its index
    before the range and moved by n − m after it, and the range before and after holds nothing
@@ -1721,7 +1726,7 @@ keep their count and places. Two exact proofs; when either fails the full build 
    one paragraph's. When the paragraph count changes only the driver's range
    can identify corresponding chunks. Two cursors step over that replacement,
    checking the data each earlier and later chunk writes at its corresponding
-   position (`litryn_snapshot_chunks_update`). Without the range the structural
+   position (`litryn_snapshot_chunks_build`). Without the range the structural
    shortcut is unavailable. When m ≠ n every context and occurrence outside the range is
    the last one, moved past it by its growth, with each index it holds mapped alike
    (`litryn_snapshot_range_match`). A later chunk's source moved by the edit's difference in
@@ -1745,8 +1750,15 @@ keep their count and places. Two exact proofs; when either fails the full build 
    paragraphs must carry the expected shift. A page crossing a change of shift still checks
    individual lines, as verification does for every pending page (`app/native_line_edit.c`).
 
-The composer takes the statement before the placement proof, whatever the range's lines, as the
-one driver's walk (`src/chunk_driver.h`) over its plan store's last generation, a sequence of one
+Composition takes its range directly from the evaluated view's driver. A single replacement
+with a known input stamp must agree with the setup and shaping generations. Continuing
+a stopped layout preserves its input stamp. For one splice, the row driver
+narrows the input window where it kept a neighbour's record at its corresponding
+position. It keeps the entire text change even when the settings match. A neighbour
+revisited while resolving setup must keep its plan inputs. The optimizer checks the candidates,
+defaults, regions, groups and note measurements. No classification of the paragraph as plain
+text is required, so a change to an empty paragraph uses the same range as a text edit.
+The composer uses the driver's walk (`src/chunk_driver.h`) over its plan store's last generation, a sequence of one
 chunk per paragraph whose record is the paragraph's plan and whose value handed on is the cursor
 the next paragraph is placed from (its region, the extent used, the footnote area and the carry
 owed, an open row; before a footnote body, the notes' area's top). The change names the range's
@@ -1757,7 +1769,8 @@ supply several keys. Plans use one for inputs with placement and one for the inp
 so a placement miss can still find breaks to replay. All keys use the
 same splice and label maintenance as the node and read indexes, and is verified against a flat
 reconstruction. The stage must compare all inputs before taking a candidate. The
-walk stops making at the first of a keep group that is handed the cursor the last generation's
+walk starts at a group boundary, places every keep group the edit touches in full and
+stops making at the first of a keep group that is handed the cursor the last generation's
 paragraph there was, and takes every later chunk as it stood, by reference (under verify each taken
 plan is compared with the plan the same request built whole sets there: the lines, numbers and
 places it set, independently of the regions its placement was made from). Staging holds the
@@ -1768,8 +1781,10 @@ the range bases and plan counts. Where no later region absorbs the change, every
 paragraph to the text's end is placed (`litryn_paragraph_optimizer_report.splice_count` and `splice_was` name
 the paragraphs placed from the edit on). A flow with regions added or taken away past those both
 have equal (a page more or fewer, as the page counts a paragraph's lines move are tried) is spliced
-too, where the paragraphs before the range end before the last region both have: every paragraph
-after the range is then placed. A layout whose placement is not kept (one composed at page counts
+too. The start moves back until its old cursor has a following region in the shared
+prefix, then back to the beginning of its keep group. Placement checks that the regions
+really match and places from there to the end. At an unchanged region count it also
+starts at the beginning of the affected keep group. A layout whose placement is not kept (one composed at page counts
 its lines showed were not exact, or the first pass's held lines) leaves the plan store at the
 generation its splice made, which no display read; the store keeps how that splice made it
 (`litryn_paragraph_reuse_last_splice`), and the next layout of the same edit against the last
@@ -1789,13 +1804,10 @@ beyond the plan change or an intervening generation requires matching by records
 The signer checks every range on the page, including a separate note area. They
 must all precede the change or all follow it with the same shift. The previous
 page at the same index must match the expected first line, counts and box.
-Source bindings still require their own checks. Every record past the range then equals
-the last build's moved by one difference per kind once the placement proof holds, and geometry and
-display,
-inspection targets, page semantics, the face selection's fallback marks and the sections take that
-statement. Realization and the evaluated view do not read the statement: the driver makes them
-([Realization by chunk](#realization-by-chunk)); the semantic lists follow the view's chunks alone,
-and the editing targets follow them and read the statement only for an edit the view did not take
+Source bindings still require their own checks. Page semantics use the placement
+proof to move records after the edit by one difference per kind. The driver supplies
+realization and the evaluated view ([Realization by chunk](#realization-by-chunk)).
+Semantic lists and editing targets use the view's changes
 ([Semantic lists and editing targets by chunk](#semantic-lists-and-editing-targets-by-chunk)). The
 realization states the edit once in every numbering, as an edit map (`src/edit_map.h`: in each
 space the range the edit replaced and its new length), and the view and the targets move their
@@ -1979,7 +1991,11 @@ later sequence may share, so at most a block's entries wait. With the session's 
 keeps its record and id by reference. A stage with an exact equality and a shape
 (`litryn_driver_stage.equal`, `shape`) has each chunk it made compared with the chunks the made
 ones replaced, those the change named and those made again past them, found among them alone by
-shape and never in the whole last sequence. A made chunk equal to one stands for it, backdated:
+shape and never in the whole last sequence. A stage may retain a named record within
+a replacement when it knows the inputs are identical. The driver checks the occurrence,
+counts, flags, reads and prefix, then reserves that occurrence before matching by value.
+An inserted twin cannot take the retained record's id. Each old occurrence can be claimed
+once. A made chunk equal to an available one stands for it, backdated:
 it keeps that chunk's record and id, its own record is dropped and no id is drawn. Within a
 shape, candidates stay in old sequence order. Once a match claims one, later searches jump
 over the claimed run and extend the jump as they find more matches. A collision still needs
@@ -2159,11 +2175,10 @@ any other edit, a book, another file's edit, a library change or the full contro
 from the whole document again, and verification answers them again at every revision and refuses
 a kept answer that differs.
 
-The inspection targets read records and logical positions, never lines, so the structural proof
-alone moves them, when the placement proof fails too (a paragraph split in
-spaced text moves every later line). So does a page's items part, on a page before the range that
-the display matched to the same page of the last capture: typing that wraps a line copies every page
-before it. A page after the range is the last one moved only under the placement proof, since a line
+Inspection targets read records and logical positions. They follow the evaluated view's
+changes even when lines move. Without that transition the targets are rebuilt. A page's
+items before the range still use the structural proof when the display matched that page
+to the same page of the last capture. A page after the range is the last one moved only under the placement proof, since a line
 the range took in or gave up starts later pages elsewhere in the text. The snapshot's
 `paragraphEdits` counts each story's outcome (`litryn_paragraph_edit_outcome`: none, taken, or the
 first failed part), the composer's (`litryn_paragraph_splice`), each stage that took it
@@ -2197,10 +2212,13 @@ the sites of breaks, pictures, anchored objects and calls whose names require re
 Giving a native element only a Content body adds no argument to those readers. Its body
 is visited independently, so a style used inside it still counts. Semantic reading and
 page placement have separate inputs. A chunk counts, each a space of the driver,
-those nodes, the nodes a reading reads (a call, an empty inline format, or one for an item nested
+those nodes, the nodes a reading reads (an invocation that can affect the semantic index,
+an empty inline format, or one for an item nested
 as deep as a reading goes) and its `\page` and `\spread` calls. Each walk finds just the items
 counting something for it, in time logarithmic in the items, and an item counting nothing adds
-nothing to it and leaves it as it was: plain prose is not read at all. The walks of every node
+nothing to it and leaves it as it was. Plain prose and calls that only affect layout,
+such as paragraph markers and page numbers, contribute no semantic reads. Nested content
+still contributes its own effects. The full semantic walk visits every item. The walks of every node
 read, in handle order, the nodes outside the texts' items (a walk of the rest of the tree) and the
 nodes the chunks list; with a node left out, which the walks read as not written, they read every
 node.
@@ -2314,9 +2332,12 @@ next walk makes again the chunks of zero, the runs of the lines just before and 
 composition's patch where the patch's lines continue them (a run whole outside the patch is taken),
 and inside the patch the run before each run the last sequence does not hold (for the first, the
 last sequence's named run that stood at its first line, if one did), then every run after each until it meets one
-the last sequence holds: the walk ends there, so a letter in a paragraph of one run makes that run
-alone, and an
-Enter near the start of a long document makes no run past its paragraph. A run inside the patch that
+the last sequence holds. The composition supplies both ends of the old interval and the number
+of new lines. When the patch shortens the composition and two kept origins become neighbours
+or the last kept origin now ends
+the story, the first old run in the gap starts the driver's walk. It drops the removed runs
+up to the kept suffix or the end, even when the change made no lines at all. A letter in a paragraph of one
+run makes that run alone, and an Enter near the start of a long document makes no run past its paragraph. A run inside the patch that
 the last sequence holds is taken, its lines' origins proving them the lines it was made of, so a
 letter near the start of a paragraph of 900 lines makes one run, as in one of 300 lines
 (`long_paragraph_takes_its_runs`); the patch is read a run, not a line, at a time. Every other run
@@ -2325,10 +2346,18 @@ line made again but known as a line it had (its kept origin) is given that line'
 result, from which the display takes its records when they are equal. When the walk does not stand
 for the lines (a line placed differently far from the edit: text overset past the last frame, a
 table moved to another frame, a note area an Enter moved), the change is found over every line
-instead, counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
+instead. Inside a replacement a whole upright run can still keep its record and id.
+Its origin must occur in that replacement and every selected line must occur once, without
+a continuation or a placement read on either side. Under verify, glyph geometry emits
+the run independently and requires exact equality. This walk also starts before a new anonymous run between two previously
+adjacent named runs. It is counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
 stands for neither would be made whole (`runs_redone`), a defect verify refuses. Checking runs,
 finding missing records and assigning runs to lines each seek once per contiguous range of lines
-needing records. A run crossing a page break is visited once in that range. Lines of pending and
+needing records. A run crossing a page break is visited once in that range.
+When consulting the last sequence, the driver reads consecutive named runs in order
+and seeks by identity at a discontinuity. This requires unique names. An anonymous run
+has no such match. A match locates the old chunk, and only the identical record proves
+a whole run was taken. An individual kept line still needs its own origin. Lines of pending and
 reused pages separate ranges, and blank pages need no seek. A layout that sets
 no glyphs keeps the last runs, and the next one finds the composition's patch from them through the
 composition the display read. The counted-work table holds glyph geometry's counts equal at 17, 103
@@ -2356,6 +2385,16 @@ numbers here come from the run's bases and from the composition's record of the 
 cluster. Other runs are made again; a turned run's chunk and one with gradient text are not keyed
 and never taken. A page taken from the last display without sharing its records is copied once into
 a chunk of its own, keyed by nothing.
+
+Each line also carries the greatest logical start of its clusters. The editing index
+uses both ends of this interval and the current text chunk's LF flag when bounding
+cell storage. If the interval lies wholly in a chunk without LF and its first
+start does not immediately follow LF, no cluster can need an extra cell for a
+hard break. Otherwise the index reads the clusters. The cold capture reads
+them all. Only lines built here reserve paragraph caret cells. Passed pages
+contribute their existing cells once to index quotas. Pending pages contribute
+none. Counts include the clusters inspected for this bound (`break_clusters`)
+and the cells reserved for construction (`reserved_cells`).
 
 A page's records are pieces: each a range of one chunk's consecutive lines, its numbers moved by one
 difference per kind to be the page's and its positions by where its first line stands on the paper,

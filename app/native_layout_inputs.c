@@ -1576,6 +1576,15 @@ litryn_result litryn_layout_inputs_collect(const inputs_context *c, const layout
         s = litryn_rows_build(&stage, was ? &was->rows : NULL, windows.data, windows.length, remade,
                               counted, &in->rows);
     }
+    /* Placement of one splice needs to know which neighbours have
+     * independent changes. Keep the entire text interval even when two
+     * paragraphs share identical settings. */
+    if (s == LITRYN_OK && was && remade && remade->length == 1 && run_count == 1)
+    {
+        const litryn_edit_range text = {runs->was_first, runs->was_first + runs->was_count,
+                                        runs->count};
+        s = litryn_rows_tighten(&was->rows, &in->rows, text, remade->data);
+    }
     litryn_vector_destroy(&windows);
     return s;
 }

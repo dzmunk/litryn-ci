@@ -16,6 +16,7 @@
 #include "native_table_grid.h"
 #include "optical_kerning.h"
 #include "page_geometry.h"
+#include "snapshot_chunks.h"
 #include "text_svg.h"
 #include "typesetting_harfbuzz.h"
 #include <stddef.h>
@@ -1783,9 +1784,9 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
      * (litryn_document_driven_from), so the story's settings are the last ones. */
     litryn_evaluated_taken view_kept = {0};
     bool ranged = false;
-    if (s == LITRYN_OK && last_view && recent &&
-        litryn_evaluated_taken_from(semantics.view, last_view, &view_kept) &&
-        litryn_document_driven_from(document, last_view))
+    const bool inherited = s == LITRYN_OK && last_view &&
+                           litryn_evaluated_taken_from(semantics.view, last_view, &view_kept);
+    if (inherited && litryn_document_driven_from(document, last_view))
     {
         s = litryn_vector_init(&edit_runs, a, sizeof(litryn_evaluated_run),
                                _Alignof(litryn_evaluated_run));
@@ -1795,6 +1796,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     }
     const litryn_evaluated_run *runs = edit_runs.data;
     const size_t run_count = ranged ? edit_runs.length : 0;
+    litryn_snapshot_chunks snapshot_units = {0};
+    if (s == LITRYN_OK && capture && inherited)
+    {
+        s = litryn_snapshot_chunks_build(a, last_view, semantics.view, &view_kept, runs, run_count,
+                                         policy->verify_pages, &snapshot_units);
+    }
     /* The paragraph proof: against the last capture, whose display the new one is matched to. */
     paragraph_edit edit = {
         .ask_alone = policy->hold_lines,
@@ -1803,7 +1810,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         recent->frame && !policy->paragraph_edits_full)
     {
         s = litryn_native_edit_records(a, recent, semantics.view, run_count == 1 ? runs : NULL,
-                                       policy->verify_pages, &edit,
+                                       &snapshot_units, &edit,
                                        &stages.stage[LITRYN_STAGE_SEMANTICS]);
     }
     if (s == LITRYN_OK && policy->hold_lines)
@@ -2148,17 +2155,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
 #ifdef LITRYN_TEXT_OPTIMIZER
         request.reference_search = policy->reference_search;
         request.verify_reuse = policy->verify_pages;
-        /* The capture checks whether placement can be local (including
-         * dependencies outside the range). Only the driver identifies
-         * the occurrence replaced among equivalent paragraphs. */
-        if (edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN && text_source.from && run_count == 1 &&
-            runs[0].count && runs[0].was_count)
-        {
-            request.local_edit = true;
-            request.local_paragraph = runs[0].first;
-            request.local_count = runs[0].count;
-            request.local_was = runs[0].was_count;
-        }
         request.hold = policy->hold_lines;
         request.hold_paragraphs = edit.held;
         request.hold_count = edit.held_count;
@@ -2189,6 +2185,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             litryn_text_layout_continuable(policy->continuation, &request))
         {
             s = litryn_text_layout_continue(a, policy->continuation, &request, layout);
+            if (s == LITRYN_OK && p.inputs && layout->continued_inputs)
+            {
+                p.inputs->stamp = layout->continued_inputs;
+            }
             report->layout_continued = s == LITRYN_OK;
             p.layout_continued = s == LITRYN_OK;
         }
@@ -2218,7 +2218,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             cold.reuse = NULL;
             cold.keep_continuation = false;
             cold.ids = NULL;
-            cold.local_edit = false;
             cold.hold = false;
             cold.records = (litryn_allocator){0};
             /* Stopped where the warm one stopped: past the stop it took pages from the last
@@ -2438,8 +2437,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                         (1u << INPUT_MARKS));
         s = policy->on_layout(policy->on_layout_user, layout->display, marks ? &frames : NULL);
     }
-    /* Proved by records alone: only the range's records changed, every later one moved. The
-     * editing targets are logical and read nothing laid out, so they follow this proof. */
+    /* Page semantics may take preceding pages from the structural
+     * check alone. Later pages also need unchanged placement. */
     const bool records_local = s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN;
     /* Its second part, once the paragraph is laid out. */
     if (s == LITRYN_OK && edit.outcome == LITRYN_PARAGRAPH_EDIT_TAKEN && layout->display)
@@ -2571,36 +2570,20 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             const bool book = litryn_authored_result_source_count(authored) > 1 &&
                               (!policy->publishing || !policy->direct_story ||
                                model.stories[policy->story].whole.source_entry != 0);
-            /* The story's last targets for every chunk this capture's view took from the last
-             * one's (litryn_evaluated_taken_from), else, with the records' proof, for every other
-             * paragraph. */
+            /* A target can follow only a chunk the evaluated view took. */
             litryn_evaluated_snapshot was_view;
             litryn_visual_local moved = {0};
-            litryn_evaluated_run edit_run; /* The records' proof's one range. */
             const litryn_edit_map *edit_map = NULL;
-            const litryn_evaluated_view *was_semantics =
-                recent && recent->frame ? litryn_render_frame_semantics(recent->frame) : NULL;
-            litryn_evaluated_taken view_made = {0};
-            const bool viewed = was_semantics && recent->edits.view == was_semantics &&
-                                litryn_evaluated_get(was_semantics, &was_view) == LITRYN_OK;
-            const bool view_taken =
-                viewed && litryn_evaluated_taken_from(litryn_render_frame_semantics(p.frame),
-                                                      was_semantics, &view_made);
-            const bool taking = view_taken || (viewed && records_local);
+            const bool taking = inherited && recent->edits.view == last_view &&
+                                litryn_evaluated_get(last_view, &was_view) == LITRYN_OK;
             if (taking)
             {
-                edit_run = (litryn_evaluated_run){.first = edit.paragraph,
-                                                  .count = edit.count,
-                                                  .was_first = edit.paragraph,
-                                                  .was_count = edit.was_count,
-                                                  .occurrences = view.occurrence_count -
-                                                                 was_view.occurrence_count};
                 moved = (litryn_visual_local){.previous = &recent->edits,
                                               .view = &was_view,
-                                              .runs = view_taken ? view_made.runs : &edit_run,
-                                              .run_count = view_taken ? view_made.run_count : 1,
-                                              .made = view_made.made,
-                                              .made_count = view_made.made_count};
+                                              .runs = view_kept.runs,
+                                              .run_count = view_kept.run_count,
+                                              .made = view_kept.made,
+                                              .made_count = view_kept.made_count};
                 /* The edit in the source: the realization's map, when the driver made it from the
                  * last one. */
                 const size_t *made = NULL;
@@ -2892,6 +2875,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         litryn_stage_count *c = &stages.stage[LITRYN_STAGE_INSPECTION];
         c->made += reuse.pages ? made_lines : shown.exact_lines;
         c->walked += report->inspection_capture_visits;
+        stages.reserved_cells = p.interaction.reserved_cells;
+        stages.break_clusters = p.interaction.break_clusters;
         litryn_inspection_view made;
         litryn_inspection_work made_work;
         if (s == LITRYN_OK && p.inspection &&
@@ -2963,42 +2948,20 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     }
     if (s == LITRYN_OK && capture && recent && recent->frame && recent->chunk_units.length)
     {
-        litryn_evaluated_snapshot now;
-        litryn_evaluated_snapshot last;
-        s = litryn_evaluated_get(litryn_render_frame_semantics(p.frame), &now);
-        if (s == LITRYN_OK)
-        {
-            s = litryn_evaluated_get(litryn_render_frame_semantics(recent->frame), &last);
-        }
-        const size_t count = now.paragraph_count + 1;
-        size_t *match = NULL;
-        /* Shared only through the records allocator, which outlives both presentations. */
-        if (s == LITRYN_OK && recent->chunk_units.length == last.paragraph_count + 1 &&
-            policy->records_allocator.allocate && p.records.allocate == recent->records.allocate &&
+        if (snapshot_units.count && policy->records_allocator.allocate &&
+            p.records.allocate == recent->records.allocate &&
             p.records.user == recent->records.user)
         {
-            s = litryn_allocate(a, count * sizeof(size_t), _Alignof(size_t), (void **)&match);
-            if (s == LITRYN_OK && records_local && edit.chunk_count == count)
-            {
-                /* The records' proof compared each chunk with the one at its index. */
-                memcpy(match, edit.chunks, count * sizeof(size_t));
-            }
-            else if (s == LITRYN_OK)
-            {
-                s = litryn_snapshot_chunks_match(litryn_render_frame_semantics(recent->frame),
-                                                 litryn_render_frame_semantics(p.frame), match,
-                                                 count, policy->verify_pages);
-            }
-            if (s == LITRYN_OK)
-            {
-                s = litryn_vector_reserve_exact(&p.chunk_units, count);
-            }
+            const size_t count = snapshot_units.count;
+            const size_t *match = snapshot_units.match;
+            s = litryn_vector_reserve_exact(&p.chunk_units, count);
             /* An equal chunk's unit is taken by reference, unread. */
             litryn_section_unit *const *old = recent->chunk_units.data;
             litryn_section_unit **equal = p.chunk_units.data;
             for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
             {
-                litryn_section_unit *u = match[i] != SIZE_MAX ? old[match[i]] : NULL;
+                litryn_section_unit *u =
+                    match[i] < recent->chunk_units.length ? old[match[i]] : NULL;
                 if (u)
                 {
                     litryn_section_unit_hold(u);
@@ -3010,7 +2973,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 p.chunk_units.length = count;
             }
         }
-        litryn_deallocate(a, match, count * sizeof(size_t), _Alignof(size_t));
     }
     /* What the last presentation's write left, which the next write compares its units with. */
     if (s == LITRYN_OK && capture && recent && recent->written &&
@@ -3208,7 +3170,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_placements);
     litryn_vector_destroy(&edit_runs);
     litryn_vector_destroy(&stood);
-    litryn_deallocate(a, edit.chunks, edit.chunk_count * sizeof(size_t), _Alignof(size_t));
+    litryn_deallocate(a, snapshot_units.match, snapshot_units.count * sizeof(size_t),
+                      _Alignof(size_t));
     litryn_deallocate(a, edit.held, edit.held_count * sizeof(size_t), _Alignof(size_t));
     litryn_evaluated_destroy(semantics.view);
     litryn_text_display_destroy(layout->display);

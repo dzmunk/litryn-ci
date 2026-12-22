@@ -36,8 +36,10 @@ typedef struct litryn_native_edit_capture
      * (read through litryn_native_edit_source_read). */
     litryn_vector source_segments;
     size_t stop_count;
-    size_t sources_kept; /* Segments placed from the last capture's chunks (diagnostic). */
-    size_t lines_passed; /* Moved lines whose cells were the last capture's (diagnostic). */
+    size_t sources_kept;   /* Segments placed from the last capture's chunks (diagnostic). */
+    size_t reserved_cells; /* Cells reserved for lines this capture builds. */
+    size_t break_clusters; /* Clusters read to reserve cells for hard breaks. */
+    size_t lines_passed;   /* Moved lines whose cells were the last capture's (diagnostic). */
     size_t word_bytes, word_boundaries, word_visits;
     /* Targets whose word and sentence edges were read: with reuse, those the cells hold and the
      * other targets of their paragraphs; from nothing, every target, for each of the two. */
@@ -58,6 +60,22 @@ litryn_result litryn_native_edit_capture_create(
     const litryn_native_gap_placements *, const litryn_authored_result *,
     const litryn_inspection_reuse *, litryn_native_edit_limits, litryn_native_edit_capture *);
 void litryn_native_edit_capture_destroy(litryn_native_edit_capture *);
+
+/* The range of an earlier capture's segments for a page and the end
+ * of a page passed whole. Both use the display's page order. */
+litryn_result litryn_native_edit_page_range(const litryn_native_edit *index, size_t page,
+                                            size_t *visits, size_t limit, size_t *first,
+                                            size_t *end);
+size_t litryn_native_edit_skipped_end(const litryn_text_display_view *,
+                                      const litryn_inspection_reuse *, size_t line, size_t *page);
+/* Check index quotas including passed pages and return the storage
+ * needed for cells that this capture builds. */
+litryn_result litryn_native_edit_cell_bound(const litryn_text_display_view *d,
+                                            const litryn_evaluated_snapshot *s,
+                                            const litryn_native_gap_placements *gaps,
+                                            const litryn_inspection_reuse *reuse, bool fast,
+                                            litryn_native_edit_limits limits, size_t *out,
+                                            size_t *visited);
 
 /* Reads stop sources in any order, in constant time while the order is the capture's: it keeps
  * the segment of the last read. Zero-initialize, then set capture. */

@@ -641,15 +641,15 @@ static litryn_result prepare(const setup_walk *w, size_t i, setup_row *row,
                       ((has & LITRYN_PARAGRAPH_HAS_SPLITS) && in->split_lanes) || span ||
                       (f->flow.grid_count && in->grid_align) ||
                       p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE || r->cap.lines;
-    *flags |= (litryn_paragraph_setup_check(r) ? 0u : SETUP_INVALID) |
-              (r->cap.lines || r->first_line_end != SIZE_MAX ? SETUP_INDEXED : 0u) |
-              (r->line_oriented ? SETUP_LINE : 0u) |
-              (r->cell && record->cell_turn ? SETUP_TURNED : 0u) | (cap ? SETUP_CAP : 0u) |
-              (r->first_line_end != SIZE_MAX ? SETUP_FIRST : 0u) | (r->anchor ? SETUP_ANCHOR : 0u) |
-              (wrap ? SETUP_WRAP : 0u) | (span ? SETUP_SPAN : 0u) |
-              (r->span_columns > 1 && f->flow.note_count && f->flow.note_bodies[i] ? SETUP_NOTE_SPAN
-                                                                                   : 0u) |
-              (record->cell_turn & 1u ? SETUP_QUARTER : 0u);
+    *flags |=
+        (litryn_paragraph_setup_check(r) ? 0u : SETUP_INVALID) |
+        (r->cap.lines || r->first_line_end != SIZE_MAX ? SETUP_INDEXED : 0u) |
+        (r->line_oriented ? SETUP_LINE : 0u) | (r->cell && record->cell_turn ? SETUP_TURNED : 0u) |
+        (cap ? SETUP_CAP : 0u) | (r->first_line_end != SIZE_MAX ? SETUP_FIRST : 0u) |
+        (r->anchor ? SETUP_ANCHOR : 0u) | (wrap ? SETUP_WRAP : 0u) | (span ? SETUP_SPAN : 0u) |
+        (r->span_columns > 1 && f->flow.note_count && f->flow.note_bodies[i] ? SETUP_NOTE_SPAN
+                                                                             : 0u) |
+        (record->cell_turn & 1u ? SETUP_QUARTER : 0u) | (r->keep.with_next ? SETUP_WITH_NEXT : 0u);
     return LITRYN_OK;
 }
 
@@ -710,6 +710,103 @@ static bool covered(const litryn_edit_range *edits, size_t count,
         }
     }
     return r == shape->change_count;
+}
+
+/* A capture's text change and the paragraph setup are both driver products. Setup may
+ * have had to revisit neighbours, for instance to resolve a keep. A row outside the
+ * text edit must still be the same in every input the plan reads. The optimizer checks
+ * the shaping, candidates, flow and plan generation before taking any plans. */
+litryn_result litryn_frame_plan_change(const frame_composition *f, const paragraph_set *last,
+                                       litryn_u64 plan_was, litryn_edit_range *change,
+                                       litryn_paragraph_reuse_splice *across,
+                                       litryn_stage_work *work)
+{
+    const litryn_text_layout_request *q = f->request;
+    if (!plan_was || !q->text.from || q->text.count != 1 || !q->text.change)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_edit_range edit = q->text.change(q->text.ranges, 0);
+    if (!q->frames)
+    {
+        /* No frame inputs to reconcile. The optimizer still checks the
+         * store generation, range bounds and every changed plan input. */
+        *change = edit;
+        return LITRYN_OK;
+    }
+    if (!f->patched || !last || q->text.from != q->frames->inputs_from || !edit.length ||
+        edit.start >= edit.end || edit.start > f->paragraphs ||
+        edit.length > f->paragraphs - edit.start)
+    {
+        return LITRYN_OK;
+    }
+    litryn_edit_range here = edit;
+    litryn_paragraph_reuse_splice prior = {0};
+    if (last->inputs != q->text.from)
+    {
+        /* A sizing pass placed this very transition after the display was made.
+         * Place that entire interval again, preserving the display's original range. */
+        prior = litryn_paragraph_reuse_last_splice(q->reuse);
+        litryn_text_display_view shown;
+        if (!prior.from || prior.from == plan_was || prior.paragraph != edit.start ||
+            prior.count != edit.length || prior.was != edit.end - edit.start ||
+            prior.placed < prior.count || prior.placed > f->paragraphs - edit.start ||
+            !q->previous || litryn_text_display_get(q->previous, &shown) != LITRYN_OK ||
+            shown.plan_generation != prior.from)
+        {
+            return LITRYN_OK;
+        }
+        here = (litryn_edit_range){edit.start, edit.start + prior.placed, prior.placed};
+    }
+    const size_t old_count = litryn_driver_sequence_count(last->rows.sequence);
+    if (here.end > old_count || old_count - (here.end - here.start) != f->paragraphs - here.length)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_edit_range *ranges = f->changes.data;
+    size_t shift = 0;
+    for (size_t r = 0; r < f->changes.length; ++r)
+    {
+        const litryn_edit_range x = ranges[r];
+        const size_t first = x.start + shift;
+        shift += x.length - (x.end - x.start);
+        for (size_t i = first; i < first + x.length; ++i)
+        {
+            if (i >= here.start && i - here.start < here.length)
+            {
+                i = here.start + here.length - 1;
+                continue;
+            }
+            const size_t j = i < here.start ? i : i - here.length + (here.end - here.start);
+            litryn_driver_chunk a;
+            litryn_driver_chunk b;
+            FRAME_TRY(litryn_driver_sequence_chunk(last->rows.sequence, j, &a));
+            FRAME_TRY(litryn_driver_sequence_chunk(f->set.rows.sequence, i, &b));
+            if (a.record == b.record && a.flags == b.flags)
+            {
+                continue;
+            }
+            ++work->stage[LITRYN_STAGE_LAYOUT_INPUTS].compared;
+            bool same = false;
+            FRAME_TRY(setup_equal(NULL, &a, &b, &same));
+            if (!same)
+            {
+                return LITRYN_OK;
+            }
+        }
+    }
+    const size_t from = litryn_paragraph_reuse_start(
+        q->reuse, &f->composed, edit.start,
+        (litryn_driver_sequence_flags(f->set.rows.sequence) & SETUP_WITH_NEXT) != 0,
+        &work->stage[LITRYN_STAGE_COMPOSER]);
+    const size_t before = edit.start - from;
+    if (prior.from)
+    {
+        prior.placed += before;
+    }
+    *change = (litryn_edit_range){from, edit.end, edit.length + before};
+    *across = prior;
+    return LITRYN_OK;
 }
 
 static bool same_facts(const paragraph_set *a, const paragraph_set *b)

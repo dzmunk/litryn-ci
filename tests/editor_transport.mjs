@@ -60,7 +60,6 @@ const snapshot = {
         {
             identity: { writer: 'writer', page: 'page' },
             now: () => 1,
-            timeout: () => new AbortController().signal,
             fetch: async () => new Response(JSON.stringify(snapshot)),
         },
     );
@@ -89,9 +88,9 @@ for (const state of [snapshot, { ...snapshot, document: '2' }, { ...snapshot, hi
     const runtime = {
         identity: { writer: 'writer', page: 'page' },
         now: () => (clock += 5),
-        timeout: (ms) => {
+        schedule: (ms) => {
             timeouts.push(ms);
-            return new AbortController().signal;
+            return () => {};
         },
         fetch: async (route, options) => {
             calls.push({ route, body: options.body });
@@ -130,7 +129,6 @@ const render = createTransport(
     {
         identity: { writer: 'w', page: 'p' },
         now: () => 0,
-        timeout: () => new AbortController().signal,
         fetch: async () => {
             calls++;
             throw Error('offline');
@@ -164,7 +162,6 @@ console.log(
     const runtime = {
         identity: { writer: 'w', page: 'p' },
         now: () => (clock += 1),
-        timeout: () => new AbortController().signal,
         fetch: async (route, options) => {
             if (JSON.parse(options.body).kind === 'fails') throw Error('offline');
             if (route === 'state') return new Response(JSON.stringify(snapshot));
@@ -287,7 +284,6 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         const runtime = {
             identity: { writer: 'w', page: 'p' },
             now: () => 0,
-            timeout: () => new AbortController().signal,
             fetch: async (route, options) => {
                 requests++;
                 const body = deltas.reply(state, options.headers?.['X-Litryn-Source']);
@@ -358,7 +354,6 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         {
             identity: { writer: 'w', page: 'p' },
             now: () => 0,
-            timeout: () => new AbortController().signal,
             fetch: async () =>
                 new Response(
                     JSON.stringify({
@@ -479,18 +474,49 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         });
         return Buffer.concat(pieces);
     };
-    const exchanging = (bytes, { chunk = bytes.length, lose = 0, cut = bytes.length } = {}) => {
+    const exchanging = (
+        bytes,
+        { chunk = bytes.length, lose = 0, cut = bytes.length, stall = null } = {},
+    ) => {
         const calls = [];
+        const deadlines = [];
         const transport = createTransport(
             { stageTiming: {}, lost: lostConnection },
             {
                 identity: { writer: 'w', page: 'p' },
                 now: () => 0,
-                timeout: () => new AbortController().signal,
+                schedule: (ms, expire) => {
+                    assert(
+                        deadlines.every((d) => !d.active),
+                        'only one live deadline',
+                    );
+                    const timer = { ms, expire, active: true };
+                    deadlines.push(timer);
+                    return () => {
+                        timer.active = false;
+                    };
+                },
                 fetch: async (route, options) => {
                     calls.push({ route, body: options?.body });
                     if (route === 'state') return new Response(JSON.stringify(snapshot));
                     if (calls.length <= lose) throw Error('lost response');
+                    if (stall !== null && calls.length === 1) {
+                        const { signal } = options;
+                        const body = new ReadableStream({
+                            start(controller) {
+                                if (stall)
+                                    controller.enqueue(new Uint8Array(bytes.subarray(0, stall)));
+                                signal.addEventListener(
+                                    'abort',
+                                    () => controller.error(signal.reason),
+                                    { once: true },
+                                );
+                            },
+                        });
+                        return new Response(body, {
+                            headers: { 'Content-Type': 'application/vnd.litryn.exchange-v1' },
+                        });
+                    }
                     // Read a chunk at a time, so a break comes after what was read.
                     let at = 0;
                     const body = new ReadableStream({
@@ -512,25 +538,43 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         );
         return {
             calls,
+            async expire(part) {
+                await new Promise(setImmediate);
+                assert.equal(deadlines.length, part);
+                const timer = deadlines.at(-1);
+                assert(timer.active);
+                assert.equal(timer.ms, 30000);
+                timer.expire();
+            },
+            released(count) {
+                assert.equal(deadlines.filter((d) => d.ms === 30000).length, count);
+                assert(
+                    deadlines.every((d) => !d.active),
+                    'all deadlines cleared',
+                );
+            },
             exchange: transport.exchange({ document: '1', sequence: '1', kind: 'visual' }),
         };
     };
     const whole = await answer();
     assert.deepEqual(prepared, [[true, '2']], 'the update prepared for the named base');
     for (const chunk of [whole.length, 1, 3, 7]) {
-        const { reply, rendered, update } = await exchanging(whole, { chunk }).exchange;
+        const pending = exchanging(whole, { chunk });
+        const { reply, rendered, update } = await pending.exchange;
         assert.equal(reply.revision, snapshot.revision);
         assert.equal((await rendered).artifact.publication, '4');
         const carried = await update;
         assert.equal(carried.headers.get('Content-Type'), 'application/vnd.litryn.sections-v1');
         assert.equal(new TextDecoder().decode(carried.bytes), 'sections');
+        pending.released(3);
     }
     // Lost before the reply: the state route, then the identical request again.
     {
-        const { calls, exchange } = exchanging(whole, { lose: 1 });
-        await (
-            await exchange
-        ).rendered;
+        const { calls, exchange, released } = exchanging(whole, { lose: 1 });
+        const { rendered, update } = await exchange;
+        await rendered;
+        assert(await update);
+        released(4);
         assert.deepEqual(
             calls.map((c) => c.route),
             ['command', 'state', 'command'],
@@ -539,20 +583,49 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
     }
     // Broken after the reply: the reply stands, the render fails and nothing is sent again.
     const replyEnd = 5 + whole.readUInt32BE(1);
+    const renderEnd = replyEnd + 5 + whole.readUInt32BE(replyEnd + 1);
     {
-        const { calls, exchange } = exchanging(whole, { cut: replyEnd + 3 });
+        const { calls, exchange, released } = exchanging(whole, { cut: replyEnd + 3 });
         const { reply, rendered, update } = await exchange;
         assert.equal(reply.revision, snapshot.revision);
         await assert.rejects(rendered, /stream broken/);
         assert.equal(await update, null);
+        released(2);
         assert.equal(calls.length, 1);
     }
     // Broken after the render: the render stands; its update is null, and asked for instead.
     {
-        const renderEnd = replyEnd + 5 + whole.readUInt32BE(replyEnd + 1);
         const { rendered, update } = await exchanging(whole, { cut: renderEnd + 7 }).exchange;
         assert.equal((await rendered).artifact.publication, '4');
         assert.equal(await update, null);
+    }
+    // A real abort while a part is outstanding. Only a missing receipt
+    // calls for state and exact replay. A missing update leaves the render.
+    for (const [part, stall] of [
+        [1, 0],
+        [2, replyEnd],
+        [3, renderEnd],
+    ]) {
+        const { calls, exchange, expire, released } = exchanging(whole, { stall });
+        await expire(part);
+        const { reply, rendered, update } = await exchange;
+        assert.equal(reply.revision, snapshot.revision);
+        if (part === 1) {
+            assert.deepEqual(
+                calls.map((c) => c.route),
+                ['command', 'state', 'command'],
+            );
+            assert.equal(calls[0].body, calls[2].body);
+            assert.equal((await rendered).artifact.publication, '4');
+            assert(await update);
+            released(4);
+        } else {
+            if (part === 2) await assert.rejects(rendered, { name: 'TimeoutError' });
+            else assert.equal((await rendered).artifact.publication, '4');
+            assert.equal(await update, null);
+            assert.equal(calls.length, 1);
+            released(part);
+        }
     }
     // A refused render prepares nothing; an exchange may hold the reply alone.
     prepared.length = 0;
@@ -586,7 +659,6 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
             {
                 identity: { writer: 'writer', page: 'page' },
                 now: () => 0,
-                timeout: () => new AbortController().signal,
                 fetch: async () => new Response(text, { status }),
             },
         );

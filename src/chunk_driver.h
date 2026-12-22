@@ -121,6 +121,11 @@ litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, 
 /* The record of the chunk added last, held by the build (the caller keeps its own hold); a build
  * initialized with records only. */
 litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *record);
+/* While making a replacement, take the unchanged record of a named chunk
+ * within it. Its identity, counts and dependencies must stand. That chunk
+ * is reserved before matching other records, even when some are equal.
+ * The stage checks the record against a fresh make under verify. */
+litryn_result litryn_driver_build_retain(litryn_driver_build *b, const litryn_driver_chunk *prior);
 /* The flags of the chunk added last: bits the stage chooses, which a sequence folds by OR, so
  * whether some chunk has one, and the first that has, are found in time logarithmic in its
  * chunks (litryn_driver_sequence_flags, litryn_driver_sequence_find_flagged). */
@@ -215,6 +220,11 @@ litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t
 /* The chunk at the cursor; false past the last. */
 bool litryn_driver_cursor_chunk(const litryn_driver_cursor *c, litryn_driver_chunk *out);
 void litryn_driver_cursor_next(litryn_driver_cursor *c);
+/* For stages with a unique primary identity per named chunk. Read and
+ * advance in order, seeking through the index only on a discontinuity.
+ * Start with a zeroed cursor. Zero and absent names return false. */
+bool litryn_driver_cursor_read_unique(const litryn_driver_sequence *s, litryn_driver_cursor *c,
+                                      litryn_u64 identity, litryn_driver_chunk *out);
 /* For a reader of records alone: the record of the chunk at the cursor (NULL past the last, or for
  * a chunk without one), without the chunk's other fields. */
 const void *litryn_driver_cursor_record(const litryn_driver_cursor *c);
@@ -300,7 +310,7 @@ typedef struct litryn_driver_report
      * the change named and those a changed read made dirty; the reads checked; and the runs of
      * taken chunks, each taken by reference. */
     size_t made, taken, replaced, read_dirty, reads, runs;
-    /* Made chunks that stand for a chunk they replaced (litryn_driver_stage.equal), counted in
+    /* Made chunks that stand for a chunk they replaced (retained or equal), counted in
      * `made`; the equal calls that found them or not; the taken chunks verify made again; the
      * chunks it compared with the sequence the stage made cold (litryn_driver_stage.cold). */
     size_t backdated, equal_calls, verified, verified_cold;

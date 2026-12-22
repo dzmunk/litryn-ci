@@ -1247,6 +1247,47 @@ static bool resources_invalidate(void)
     return true;
 }
 
+/* A change on either side of a keep places the pair together. */
+static bool edits_inside_keep_groups(void)
+{
+    size_t n = (size_t)snprintf(source, CAP, "\\style(k,keep-with-next:1)\n\\paginate(text){");
+    size_t leader = 0;
+    size_t follower = 0;
+    for (size_t i = 0; i < 160; ++i)
+    {
+        if (i == 80)
+        {
+            leader = n + strlen("\\block(k){One");
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "\\block(k){One %zu}\n\n", i);
+        if (i == 80)
+        {
+            follower = n + strlen("Two");
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "Two %zu%s", i, i == 159 ? "}\n" : "\n\n");
+        CHECK(n < CAP);
+    }
+    litryn_stage_work work = {0};
+    const litryn_live_native_policy saved = session_native;
+    session_native.retention_allocator = litryn_allocator_system();
+    session_native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    session_native.work = &work;
+    session t;
+    CHECK(session_open(&t, source, n, true, 0));
+    session_native = saved;
+    const size_t positions[] = {leader, leader, follower, follower};
+    for (size_t i = 0; i < sizeof(positions) / sizeof(*positions); ++i)
+    {
+        work = (litryn_stage_work){0};
+        const size_t at = positions[i];
+        CHECK(session_edit(&t, at, at + i % 2, i % 2 ? "" : "x"));
+        const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
+        CHECK(plans.compared && plans.compared <= 2 && plans.copied <= 5);
+    }
+    session_close(&t);
+    return true;
+}
+
 /* Consecutive empty paragraphs share a logical offset. Their authored
  * owners and the driver's boundary counts still distinguish every cut. */
 static bool marker_edits(size_t count)
@@ -1281,10 +1322,35 @@ static bool marker_edits(size_t count)
         const litryn_stage_count realized = work.stage[LITRYN_STAGE_REALIZATION];
         const litryn_stage_count targets = work.stage[LITRYN_STAGE_TARGETS];
         CHECK(realized.made && realized.made <= 3 && targets.made && targets.made <= 2);
+        /* The first four edits are at the end and leave the page count unchanged.
+         * Even with empty paragraphs the composer starts at the stated change. */
+        if (i < 4)
+        {
+            const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
+            CHECK(plans.compared && plans.compared <= 2 && plans.copied <= 4 && plans.walked <= 2);
+        }
         /* The two flat directories still move, and capture checks the
          * parent of each retained marker. Count both costs. */
         CHECK(realized.copied <= count * 2 + 8 && targets.copied <= count * 2 + 4 &&
               targets.walked <= count + 64);
+    }
+    /* Growing and shrinking past a page boundary must leave earlier
+     * regions alone even when the changed paragraph is in the last one. */
+    if (count >= 400)
+    {
+        char batch[40 * (sizeof(more) - 1) + 1];
+        for (size_t i = 0; i < 40; ++i)
+        {
+            memcpy(batch + i * width, more, width);
+        }
+        batch[sizeof(batch) - 1] = 0;
+        for (size_t i = 0; i < 2; ++i)
+        {
+            work = (litryn_stage_work){0};
+            CHECK(session_edit(&t, n, n + (i ? sizeof(batch) - 1 : 0), i ? "" : batch));
+            const litryn_stage_count plans = work.stage[LITRYN_STAGE_COMPOSER];
+            CHECK(plans.compared && plans.compared <= 110 && plans.copied <= 128);
+        }
     }
     size_t length = 0;
     const unsigned char *restored = litryn_editor_session_bytes(t.s, &length);
@@ -9851,12 +9917,12 @@ int main(int argc, char **argv)
                     margin_text_readers() && side_marks_follow_breaks() &&
                     repeated_text_and_transforms() && retained_problems() &&
                     retained_blank_keeps_marker() && marker_edits(40) && marker_edits(400) &&
-                    shared_values_invalidate() && value_functions_invalidate() &&
-                    lua_arguments_read_values() && resources_invalidate() && cache_off() &&
-                    retained_story_edits() && sections_refer_to_retained_units() &&
-                    unit_read_encodes_its_page() && an_edit_collects_its_paragraphs() &&
-                    moved_lines_keep_their_paint_units() && notes_keep_their_lines() &&
-                    letters_by_notes_take_the_realization() &&
+                    marker_edits(800) && edits_inside_keep_groups() && shared_values_invalidate() &&
+                    value_functions_invalidate() && lua_arguments_read_values() &&
+                    resources_invalidate() && cache_off() && retained_story_edits() &&
+                    sections_refer_to_retained_units() && unit_read_encodes_its_page() &&
+                    an_edit_collects_its_paragraphs() && moved_lines_keep_their_paint_units() &&
+                    notes_keep_their_lines() && letters_by_notes_take_the_realization() &&
                     letters_by_maths_take_the_realization() &&
                     letters_by_contents_take_the_realization() &&
                     letters_by_pictures_take_the_realization() &&
@@ -9895,8 +9961,10 @@ int main(int argc, char **argv)
                     plans_found_elsewhere_are_placed_without_their_search(true) &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && graph_text_chunks_follow_edits() &&
-                    twins_keep_their_runs() && long_paragraph_takes_its_runs() &&
-                    elsewhere_pages() && first_and_last_paragraphs_take_their_edits() &&
+                    cells_follow_the_exact_lines() && hard_breaks_bound_their_cells() &&
+                    twins_keep_their_runs() && deleted_lines_leave_their_runs() &&
+                    long_paragraph_takes_its_runs() && elsewhere_pages() &&
+                    first_and_last_paragraphs_take_their_edits() &&
                     layout_inputs_follow_neighbouring_edits() && text_typed_at_paragraph_starts() &&
                     pending_pages_keep_the_placement_proof() && several_stories_pages() &&
                     paragraph_boxes_invalidate() && box_width_follows_direction() &&

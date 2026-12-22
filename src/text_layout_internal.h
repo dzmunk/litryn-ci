@@ -56,9 +56,9 @@ litryn_result litryn_layout_display_signer(
     litryn_allocator a, const litryn_text_layout_request *q,
     const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
     const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
-    litryn_u64 plan_was, litryn_paragraph_reuse_splice across, litryn_text_display_local *local,
-    litryn_paragraph_line_reader *reader, litryn_text_display_request *dq,
-    litryn_text_display_signer **signer);
+    litryn_u64 plan_was, litryn_edit_range change, litryn_paragraph_reuse_splice across,
+    litryn_text_display_local *local, litryn_paragraph_line_reader *reader,
+    litryn_text_display_request *dq, litryn_text_display_signer **signer);
 litryn_result litryn_layout_paragraph_diagnostics(const litryn_text_layout_request *q,
                                                   const litryn_text_itemization_view *items,
                                                   const litryn_paragraph_optimizer_view *view,
@@ -197,7 +197,8 @@ enum setup_flags
     SETUP_WRAP = 512u,
     SETUP_SPAN = 1024u,
     SETUP_NOTE_SPAN = 2048u,
-    SETUP_QUARTER = 4096u
+    SETUP_QUARTER = 4096u,
+    SETUP_WITH_NEXT = 8192u
 };
 
 typedef struct frame_composition
@@ -332,6 +333,12 @@ litryn_result litryn_paragraph_set_build(frame_composition *f,
                                          const litryn_text_itemization_view *items,
                                          litryn_layout_unit narrowest, const paragraph_set *last,
                                          litryn_stage_count *work);
+/* The driver's change, in the coordinates of the last display, if the
+ * setup and the plan store agree on the inputs outside it. */
+litryn_result litryn_frame_plan_change(const frame_composition *f, const paragraph_set *last,
+                                       litryn_u64 plan_was, litryn_edit_range *change,
+                                       litryn_paragraph_reuse_splice *across,
+                                       litryn_stage_work *work);
 const litryn_line_geometry_strut *litryn_frame_strut_at(frame_composition *f, size_t i);
 litryn_result litryn_frame_spacing(void *user, const litryn_block_layout_spacing_request *q,
                                    litryn_block_layout_spacing *out);

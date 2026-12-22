@@ -181,6 +181,7 @@ static bool oracle(fixture *f, const litryn_text_itemization_view *v)
  * Check order independently, including suppliers that contribute only suppressed text. */
 static bool supplier_starts(const litryn_text_chunk *chunk)
 {
+    CHECK(chunk->line_feed == (chunk->byte_count && memchr(chunk->bytes, '\n', chunk->byte_count)));
     if (!chunk->reaches)
     {
         return true;

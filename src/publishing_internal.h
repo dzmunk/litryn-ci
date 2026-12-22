@@ -1601,8 +1601,9 @@ static inline litryn_result node(collector *c, litryn_authored_handle h,
 
 /* A text chunk's counts (PUBLISHING "The graph's text chunks"): the nodes of its item the walks
  * of every node read (graph_node in publishing_chunks.c; its own node among them when this counts
- * one more than its further identities), the nodes a reading of its text reads (invocations, empty
- * inline formats, or one for an item so deep a reading stops in it), and its `\page` and
+ * one more than its further identities), the nodes a reading of its text reads (semantic
+ * invocations, empty inline formats, or one for an item so deep a reading stops in it), and its
+ * `\page` and
  * `\spread` calls. */
 #define LITRYN_PUBLISH_TEXT_NODES 0u
 #define LITRYN_PUBLISH_TEXT_READ 1u

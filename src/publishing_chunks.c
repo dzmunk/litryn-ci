@@ -29,7 +29,7 @@ typedef struct pending_node
  * Outside the items skip the children already covered by a text sequence.
  * The full verification walk visits each node by handle without a stack. */
 static litryn_result graph_node(collector *c, pending_node at, const litryn_authored_node_info *n,
-                                litryn_vector *stack, bool covered, bool *read)
+                                litryn_vector *stack, bool covered, bool *read, bool *semantic)
 {
     const bool invocation = n->kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION;
     *read = n->kind == LITRYN_AUTHORED_SYMBOL || n->kind == LITRYN_AUTHORED_RECORD ||
@@ -60,11 +60,15 @@ static litryn_result graph_node(collector *c, pending_node at, const litryn_auth
             TRY(litryn_vector_append(stack, &child, 1));
         }
     }
-    if (invocation && !*read)
+    if (invocation && (!*read || semantic))
     {
         litryn_authored_construct_info call;
         TRY(litryn_authored_result_construct(c->authored, at.node, &call));
-        *read = call.core_form == LITRYN_AUTHORED_CORE_NONE ||
+        if (semantic)
+        {
+            *semantic = litryn_semantic_reads_invocation(call.core_form);
+        }
+        *read = *read || call.core_form == LITRYN_AUTHORED_CORE_NONE ||
                 call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
                 call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
                 call.core_form == LITRYN_AUTHORED_CORE_BREAK;
@@ -88,7 +92,8 @@ static litryn_result item_chunk(collector *c, litryn_authored_handle item, litry
         litryn_authored_node_info n;
         TRY(node(c, at.node, &n));
         bool read = false;
-        TRY(graph_node(c, at, &n, stack, false, &read));
+        bool semantic = false;
+        TRY(graph_node(c, at, &n, stack, false, &read, &semantic));
         if (read)
         {
             ++count[LITRYN_PUBLISH_TEXT_NODES];
@@ -102,8 +107,7 @@ static litryn_result item_chunk(collector *c, litryn_authored_handle item, litry
         const bool format = n.kind == LITRYN_AUTHORED_EMPHASIS ||
                             n.kind == LITRYN_AUTHORED_STRONG || n.kind == LITRYN_AUTHORED_STRIKE ||
                             n.kind == LITRYN_AUTHORED_UNDERLINE;
-        if (n.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
-            (format && !n.child_count && !n.issue_count) || at.depth >= READ_DEPTH)
+        if (semantic || (format && !n.child_count && !n.issue_count) || at.depth >= READ_DEPTH)
         {
             ++count[LITRYN_PUBLISH_TEXT_READ];
         }
@@ -390,7 +394,7 @@ static litryn_result outside_nodes(collector *c, scratch *s)
         TRY(node(c, at.node, &n));
         const bool text = litryn_publish_text_chunks_of(c, at.node) != NULL;
         bool read = false;
-        TRY(graph_node(c, at, &n, &s->stack, text, &read));
+        TRY(graph_node(c, at, &n, &s->stack, text, &read, NULL));
         if (read)
         {
             TRY(litryn_vector_append(&c->graph_nodes, &at.node, 1));
@@ -466,7 +470,7 @@ static litryn_result verify(collector *c, scratch *s)
         litryn_authored_node_info n;
         TRY(litryn_authored_result_node(c->authored, h, &n));
         bool read = false;
-        TRY(graph_node(c, (pending_node){.node = h}, &n, NULL, false, &read));
+        TRY(graph_node(c, (pending_node){.node = h}, &n, NULL, false, &read, NULL));
         if (!read)
         {
             continue;

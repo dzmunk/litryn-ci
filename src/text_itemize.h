@@ -420,6 +420,7 @@ struct litryn_text_chunk
     const litryn_text_mapping_record *wide_mappings;
     const unsigned char *bytes;
     bool keepable, replayable;
+    bool line_feed; /* A logical byte of this chunk is LF. */
     /* Its fragments when replayable: a generated text's (domain LITRYN_FLOW_GENERATED) are its
      * bytes, [origin_start, origin_start + origin_length) of `generated`. */
     const litryn_text_fragment_record *fragments;
