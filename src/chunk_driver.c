@@ -609,33 +609,59 @@ size_t litryn_driver_sequence_bytes(const litryn_driver_sequence *s)
     return bytes;
 }
 
-const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+/* Cache the entire contiguous view, including the part before i. */
+static const entry *read_span(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                              size_t i)
+{
+    litryn_blocks_cursor c;
+    if (litryn_blocks_cursor_begin(&s->chunks, i, &c) != LITRYN_OK)
+    {
+        return NULL;
+    }
+    size_t count;
+    const unsigned char *at = litryn_blocks_cursor_span(&c, &count);
+    if (!at)
+    {
+        return NULL;
+    }
+    *reader =
+        (litryn_driver_reader){s, at - c.offset * s->chunks.entry_size, i - c.offset, i + count};
+    return (const entry *)(const void *)at;
+}
+
+static inline const entry *entry_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
                                     size_t i)
 {
     if (!reader || !s)
     {
         return NULL;
     }
-    const size_t stride = s->chunks.entry_size;
     if (reader->sequence != s || i < reader->first || i >= reader->end)
     {
-        litryn_blocks_cursor c;
-        if (litryn_blocks_cursor_begin(&s->chunks, i, &c) != LITRYN_OK)
-        {
-            return NULL;
-        }
-        size_t count;
-        const unsigned char *at = litryn_blocks_cursor_span(&c, &count);
-        if (!at)
-        {
-            return NULL;
-        }
-        /* The span starts at the cursor. Its offset is the number of
-         * earlier entries in the same contiguous view. */
-        *reader = (litryn_driver_reader){s, at - c.offset * stride, i - c.offset, i + count};
+        return read_span(s, reader, i);
     }
-    const entry *e = (const entry *)(const void *)(reader->entries + (i - reader->first) * stride);
-    return e->extra ? e->extra->record : NULL;
+    return (const entry *)(const void *)(reader->entries +
+                                         (i - reader->first) * s->chunks.entry_size);
+}
+
+litryn_result litryn_driver_identity_at(const litryn_driver_sequence *s,
+                                        litryn_driver_reader *reader, size_t i,
+                                        litryn_u64 *identity)
+{
+    const entry *e = entry_at(s, reader, i);
+    if (!e || !identity)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *identity = e->identity;
+    return LITRYN_OK;
+}
+
+const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                                    size_t i)
+{
+    const entry *e = entry_at(s, reader, i);
+    return e && e->extra ? e->extra->record : NULL;
 }
 
 litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t index,

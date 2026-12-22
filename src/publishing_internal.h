@@ -1617,10 +1617,11 @@ void litryn_publish_text_chunks_destroy(litryn_vector *chunks);
 /* The text chunks of the text `body`, or NULL where it is no root child's. */
 const litryn_publishing_text_chunks *litryn_publish_text_chunks_of(const collector *c,
                                                                    litryn_authored_handle body);
-/* Item `index` of a text's chunks counting something in `space`, from the chunk after `*at` on
- * (start with *at SIZE_MAX); false past the last. Logarithmic in the items. */
-litryn_result litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space,
-                                       size_t *at, bool *found);
+/* The first item at or after from with a nonzero count in space, or SIZE_MAX. */
+size_t litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space, size_t from);
+/* Append the authored handles the semantic reading visits, in story order. */
+litryn_result litryn_publish_read_children(const litryn_publishing_text_chunks *t,
+                                           litryn_vector *children);
 
 /* Walks every node a walk of every node reads, in handle order: c->graph_nodes when listed, else
  * every node (litryn_authored_result_next_node). */

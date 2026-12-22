@@ -238,10 +238,8 @@ typedef struct litryn_optimizer_builder
     bool interactive;
     bool reuse_keep;
     bool candidates_ready;
-    /* Where the build last read the store's and its partner's last generation (paragraph_reuse.c
-     * read_plan), so that reads in paragraph order step on rather than search. */
-    litryn_driver_cursor reuse_reader[2];
-    const litryn_driver_sequence *reuse_read[2];
+    /* A reader per store for the last generation's plans. */
+    litryn_driver_reader reuse_reader[2];
     /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits. */
     litryn_vector reuse_numbers, reuse_digits;
     /* The head of every key this build makes, its first reuse_request_common bytes the request's

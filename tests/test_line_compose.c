@@ -355,8 +355,10 @@ static bool coverage(const litryn_line_compose_view *v)
 {
     size_t bytes = 0;
     size_t clusters = 0;
+    litryn_line_compose_line_reader lines = litryn_line_compose_lines_read(v);
     for (size_t i = 0; i < v->line_count; ++i)
     {
+        CHECK(litryn_line_compose_visual_before(&lines, i) == clusters);
         const litryn_line_compose_line l_at = litryn_line_compose_line_at(v, i);
         const litryn_line_compose_line *l = &l_at;
         CHECK(l->display_start == bytes);
@@ -384,6 +386,7 @@ static bool coverage(const litryn_line_compose_view *v)
         CHECK(count == l->visual_cluster_count);
         clusters += count;
     }
+    CHECK(litryn_line_compose_visual_before(&lines, v->line_count) == clusters);
     CHECK(bytes == v->display_length && clusters == v->cluster_count);
     for (size_t i = 0; i < v->visual_cluster_count; ++i)
     {

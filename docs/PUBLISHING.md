@@ -1552,9 +1552,13 @@ paragraph takes the paragraph-local edit again.
   advances through those columns. The rest is placed again, even if a later cursor matches.
   Keep chains are checked only where they hold a placed paragraph. Under verify the
   flow is also placed whole and must equal (`litryn_publishing_flow_equal`). Its checks of its
-  input, note checks and frame alignment still walk every line. Glyph geometry checks only partitions story-wide and each line's records when it emits the
-  line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
-  as it reads the line. Of the thread it checks every column's place, and the boxes and lines only
+  input, note checks and frame alignment still walk every line. Glyph geometry checks each
+  line's records when it emits the line. With page reuse it checks the partitions by their
+  ends. The line reader checks each range against the preceding line's end, carrying that
+  end across consecutive reads and finding it again on a jump. Placement uses those same
+  composition, fitting and protrusion records. A column's cluster count is the difference
+  of its composition's visual offsets. Verify still checks every range from the start.
+  Of the thread it checks every column's place, and the boxes and lines only
   of the columns holding a line the flow placed rather than took (every column's under verify).
   The flow's two paragraph boundaries give the line interval to check across all columns. Verify
   also checks the decision against the paragraphs at each column's ends. In page order the text
@@ -2080,14 +2084,22 @@ counts as the chunks retained by the driver. The view checks an empty paragraph 
 as it does in a whole build. The driver compares each chunk it made with the one it
 replaced and, past it, what it hands on (the absolute numberings' sums) with what the last sequence
 handed on there; every other chunk is the last one's, its records held, its numbers at the derived
-bases and its source origins moved through the edit map. A chunk whose sources lie on both sides of
-the edit (the paragraph around a note's body that changed) keeps its records, each supplier's
-origin moved alone; the view makes its records again. The view takes the last view's records but
-for the chunks the realization made and those: with the same store and as many chunks, occurrences
-and boundaries, one for one, the occurrences held; otherwise as the edit map's runs of chunks
-replaced, every chunk between them the last one's at its index moved, its occurrence and context
-bases past the runs the map states, the contexts the realization made checked and charged as a full
-view checks them, and the occurrences made from the realization's. The edit map states each run of
+bases and its source origins moved through the edit map. Replaying a paragraph and
+resuming an item walk both append the places and suppliers of each retained run
+through the same operation. It copies the suppliers together and checks their
+source positions against the edit before retaining each chunk. Both full and incremental views
+retain the realization's sealed source index. It owns the chunk places, suppliers and
+chunk references together and stays alive after the realization is destroyed.
+The view compares the old and current
+source offsets of each kept chunk's mapped suppliers (`src/evaluated_ranges.c`).
+If they all moved by the same amount, it shifts the chunk's source bases once.
+Generated origins do not participate. If their displacements differ, as in the
+paragraph around an edited note, the view checks the chunk again along with
+those the realization made. With the same store and equal counts of chunks, occurrences
+and boundaries, the view holds the previous occurrences. Otherwise the edit map
+gives each retained chunk's previous index and how its occurrence and context
+bases moved. The view rebuilds occurrences from the realization and checks and
+charges new contexts as it would in a full build. The edit map states each run of
 walks apart, a paragraph's and a footnote body's (`litryn_edit_map_runs`, as many as the edit
 made). It states what it took (`litryn_evaluated_taken_from`: the chunks made, each run of
 paragraphs made in place of others with how far the occurrences past it moved, and whether anything
@@ -2183,8 +2195,10 @@ scope is read again), and its objects moved with its source; otherwise its targe
 moved, a note's scoped to its body as it stands now. A chunk made again is captured as the full
 capture captures it, a Text it makes being no kept chunk's. Every Text made must be answered as
 capable, and the answers past it are the last ones under the tokens the Texts have now, held by
-chunk as the targets are. Otherwise the targets are captured whole. Within a capture,
-mappings and paragraph markers check an authority's Content against the current snapshot
+chunk as the targets are. Otherwise the targets are captured whole. Editing targets and
+page labels read the same retained intervals from the evaluated view. A replacement or
+an individually rebuilt chunk ends the interval. Its other chunks share the same movement
+of paragraph and occurrence numbers. Within a capture, mappings and paragraph markers check an authority's Content against the current snapshot
 once per run of that authority. No lookup survives the capture. For a kept direct story marker, the previous
 capability is valid only for the same immutable node and lineage, at its current child slot
 in the story, with its entire source interval mapped intact. The current body and delimiters
@@ -2248,8 +2262,10 @@ is visited independently, so a style used inside it still counts. Semantic readi
 page placement have separate inputs. A chunk counts, each a space of the driver,
 those nodes, the nodes a reading reads (an invocation that can affect the semantic index,
 an empty inline format, or one for an item nested
-as deep as a reading goes) and its `\page` and `\spread` calls. Each walk finds just the items
-counting something for it, in time logarithmic in the items, and an item counting nothing adds
+as deep as a reading goes) and its `\page` and `\spread` calls. The driver folds a flag for each nonzero count.
+Each walk seeks the next flagged item in logarithmic time. The semantic walk
+takes each item's authored handle from its primary identity in the current sequence.
+An item counting nothing adds
 nothing to it and leaves it as it was. Plain prose and calls that only affect layout,
 such as paragraph markers and page numbers, contribute no semantic reads. Nested content
 still contributes its own effects. The full semantic walk visits every item. The walks of every node

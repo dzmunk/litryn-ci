@@ -1282,6 +1282,7 @@ litryn_result litryn_native_hold_paragraphs(const litryn_native_presentation *wa
     }
     litryn_text_display_view display;
     TRY(litryn_text_display_get(litryn_render_frame_display(was->frame), &display));
+    litryn_evaluated_cursor retained = {.taken = taken};
     const litryn_native_label *at = was->labels.data;
     for (size_t i = 0; i < was->labels.length; ++i)
     {
@@ -1290,21 +1291,7 @@ litryn_result litryn_native_hold_paragraphs(const litryn_native_presentation *wa
             return LITRYN_OK;
         }
         const size_t p = litryn_text_display_line_paragraph(&display, at[i].line);
-        size_t lo = 0;
-        size_t hi = n;
-        while (lo < hi)
-        {
-            const size_t mid = lo + (hi - lo) / 2;
-            if (taken->made[mid] < p)
-            {
-                lo = mid + 1;
-            }
-            else
-            {
-                hi = mid;
-            }
-        }
-        if (lo < n && taken->made[lo] == p)
+        if (p >= paragraphs || litryn_evaluated_kept(&retained, p) != p)
         {
             return LITRYN_OK;
         }

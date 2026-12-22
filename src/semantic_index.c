@@ -1526,8 +1526,14 @@ static litryn_result build_stories(walker *w, litryn_semantic_index *x,
         for (size_t i = 0; i < children; ++i)
         {
             litryn_authored_handle child;
-            TRY(litryn_authored_result_child(authored, story.body,
-                                             read->all ? i : read->children[i], &child));
+            if (read->all)
+            {
+                TRY(litryn_authored_result_child(authored, story.body, i, &child));
+            }
+            else
+            {
+                child = read->children[i];
+            }
             TRY(visit(w, child, 1));
         }
         /* Footnote bodies are entered after their text (the assembly's order): what they hold

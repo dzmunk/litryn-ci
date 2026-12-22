@@ -231,38 +231,18 @@ static size_t last_count(const litryn_paragraph_reuse *r)
 /* The generation's plan of paragraph i, if it has one. */
 static reuse_plan *last_at(const litryn_paragraph_reuse *r, size_t i)
 {
-    litryn_driver_chunk chunk;
-    if (i >= last_count(r) || litryn_driver_sequence_chunk(r->plans, i, &chunk) != LITRYN_OK)
-    {
-        return NULL;
-    }
-    return (reuse_plan *)(void *)chunk.record;
+    litryn_driver_reader reader = {0};
+    return (reuse_plan *)(void *)litryn_driver_record_at(r->plans, &reader, i);
 }
 
-/* The generation's plan of paragraph i read for build b, which steps on from where it read r's
- * generation last when i is at or a few past it (reads in paragraph order), else seeks. */
 static reuse_plan *read_plan(litryn_optimizer_builder *b, const litryn_paragraph_reuse *r, size_t i)
 {
     if (!r || i >= last_count(r))
     {
         return NULL;
     }
-    const size_t w = b->reuse_read[0] == r->plans ? 0 : 1;
-    litryn_driver_cursor *c = &b->reuse_reader[w];
-    if (b->reuse_read[w] != r->plans || i < c->index || i - c->index > 8)
-    {
-        if (litryn_driver_cursor_begin(r->plans, i, c) != LITRYN_OK)
-        {
-            b->reuse_read[w] = NULL;
-            return NULL;
-        }
-        b->reuse_read[w] = r->plans;
-    }
-    while (c->index < i)
-    {
-        litryn_driver_cursor_next(c);
-    }
-    return (reuse_plan *)(void *)litryn_driver_cursor_record(c);
+    const size_t w = r == b->request->reuse ? 0 : 1;
+    return (reuse_plan *)(void *)litryn_driver_record_at(r->plans, &b->reuse_reader[w], i);
 }
 
 typedef struct reuse_region
@@ -2985,6 +2965,7 @@ typedef struct walker
     size_t placed, placed_automatic;
     /* The store's name counter before the edited range was made (walk_name). */
     litryn_u64 names_from;
+    litryn_driver_reader names;
     /* Under verify: the whole build `cold` makes, and whether its sequence is being compared. */
     litryn_optimizer_cold_fn cold;
     bool comparing;
@@ -3020,7 +3001,7 @@ static size_t walk_was(const litryn_optimizer_builder *b, size_t pi)
 /* The name of paragraph pi's chunk in the walk's sequence: the last generation's chunk's it stands
  * for, else the one the walk gave it (the edited range's paragraphs past those it had, named in
  * order). */
-static litryn_result walk_name(const walker *w, size_t pi, litryn_u64 *name)
+static litryn_result walk_name(walker *w, size_t pi, litryn_u64 *name)
 {
     const litryn_paragraph_optimizer_request *q = w->b->request;
     const size_t j = walk_was(w->b, pi);
@@ -3029,10 +3010,7 @@ static litryn_result walk_name(const walker *w, size_t pi, litryn_u64 *name)
         *name = w->names_from + 1 + (pi - q->local_paragraph - q->local_was);
         return LITRYN_OK;
     }
-    litryn_driver_chunk chunk;
-    TRY(litryn_driver_sequence_chunk(q->reuse->plans, j, &chunk));
-    *name = chunk.identity;
-    return LITRYN_OK;
+    return litryn_driver_identity_at(q->reuse->plans, &w->names, j, name);
 }
 
 /* Its plan's key hash, which equal plans share (walk_equal). */
@@ -3173,13 +3151,16 @@ static litryn_result walk_make(void *user, litryn_driver_build *build, size_t at
             return LITRYN_OK;
         }
         const size_t j = walk_was(b, pi);
-        litryn_driver_chunk chunk = {0};
+        litryn_u64 name;
         if (j != SIZE_MAX)
         {
-            TRY(litryn_driver_sequence_chunk(was->plans, j, &chunk));
+            TRY(litryn_driver_identity_at(was->plans, &w->names, j, &name));
         }
-        TRY(walk_chunk(b, build, pi, e,
-                       j != SIZE_MAX ? chunk.identity : ++b->reuse_staging->names));
+        else
+        {
+            name = ++b->reuse_staging->names;
+        }
+        TRY(walk_chunk(b, build, pi, e, name));
     }
     *end = reached - q->local_count + q->local_was;
     w->next = reached;
@@ -3225,12 +3206,13 @@ litryn_result litryn_optimizer_walk(litryn_optimizer_builder *b, litryn_optimize
     b->splice_to_end = q->flow && was->regions.length != q->flow->region_count;
     litryn_vector names;
     TRY(litryn_vector_init(&names, b->result->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
+    litryn_driver_reader reader = {0};
     litryn_result s = litryn_vector_reserve_exact(&names, q->local_was);
     for (size_t k = 0; s == LITRYN_OK && k < q->local_was; ++k)
     {
-        litryn_driver_chunk chunk;
-        s = litryn_driver_sequence_chunk(was->plans, p + k, &chunk);
-        s = s == LITRYN_OK ? litryn_vector_append(&names, &chunk.identity, 1) : s;
+        litryn_u64 name;
+        s = litryn_driver_identity_at(was->plans, &reader, p + k, &name);
+        s = s == LITRYN_OK ? litryn_vector_append(&names, &name, 1) : s;
     }
     walker w = {.b = b, .place = place, .user = user, .cold = cold};
     b->walking = true;

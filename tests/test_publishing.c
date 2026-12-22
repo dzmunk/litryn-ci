@@ -9071,6 +9071,22 @@ static bool graph_readers(void)
         }
         CHECK(names && totals[LITRYN_PUBLISH_TEXT_NODES] == names);
         CHECK(totals[LITRYN_PUBLISH_TEXT_READ] == count + 2);
+        const size_t items = litryn_driver_sequence_count(text_chunks->items);
+        for (size_t space = 0; space <= LITRYN_PUBLISH_TEXT_PAGES; ++space)
+        {
+            size_t next = litryn_publish_text_next(text_chunks, space, 0);
+            for (size_t i = 0; i < items; ++i)
+            {
+                litryn_driver_chunk item;
+                CHECK(litryn_driver_sequence_chunk(text_chunks->items, i, &item) == LITRYN_OK);
+                if (item.count[space])
+                {
+                    CHECK(next == i);
+                    next = litryn_publish_text_next(text_chunks, space, i + 1);
+                }
+            }
+            CHECK(next == SIZE_MAX);
+        }
         const litryn_semantic_index *index = litryn_publishing_semantics(report.result);
         litryn_semantic_index full;
         test_allocator_state memory = {0};

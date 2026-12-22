@@ -2,6 +2,7 @@
  * driver sequence of its items, each chunk listing the nodes of its item the graph's walks read,
  * so that a walk reads just the items holding something for it and an edit makes again just the
  * items it replaced. */
+#include "authored_children.h"
 #include "chunk_driver.h"
 #include "litryn/vector.h"
 #include "publishing_internal.h"
@@ -121,6 +122,15 @@ static litryn_result item_chunk(collector *c, litryn_authored_handle item, litry
         }
     }
     TRY(litryn_driver_build_chunk(b, (litryn_u64)item.index + 1, count, NULL));
+    litryn_u64 flags = 0;
+    for (size_t space = 0; space <= LITRYN_PUBLISH_TEXT_PAGES; ++space)
+    {
+        if (count[space])
+        {
+            flags |= UINT64_C(1) << space;
+        }
+    }
+    TRY(litryn_driver_build_flags(b, flags));
     const litryn_u64 *ids = found->data;
     for (size_t i = 0; i < found->length; ++i)
     {
@@ -156,11 +166,12 @@ static litryn_result whole(collector *c, litryn_authored_handle body, scratch *s
     TRY(node(c, body, &n));
     litryn_driver_build b;
     TRY(litryn_driver_build_init(&b, c->model->allocator, 0, NULL));
+    litryn_authored_child_reader children = {0};
     litryn_result r = LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < n.child_count; ++i)
     {
         litryn_authored_handle item;
-        r = litryn_authored_result_child(c->authored, body, i, &item);
+        r = litryn_authored_read_child(c->authored, body, i, &children, &item);
         r = r == LITRYN_OK ? item_chunk(c, item, &b, &s->stack, &s->found) : r;
     }
     r = r == LITRYN_OK ? litryn_driver_build_commit(&b, out) : r;
@@ -223,10 +234,11 @@ static litryn_result text_make(void *user, litryn_driver_build *build, size_t at
     {
         return LITRYN_OK;
     }
+    litryn_authored_child_reader children = {0};
     for (size_t i = first; i < last; ++i)
     {
         litryn_authored_handle item;
-        TRY(litryn_authored_result_child(t->c->authored, t->body, i, &item));
+        TRY(litryn_authored_read_child(t->c->authored, t->body, i, &children, &item));
         TRY(item_chunk(t->c, item, build, &t->s->stack, &t->s->found));
     }
     *made = true;
@@ -378,28 +390,33 @@ const litryn_publishing_text_chunks *litryn_publish_text_chunks_of(const collect
     return NULL;
 }
 
-litryn_result litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space,
-                                       size_t *at, bool *found)
+size_t litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space, size_t from)
 {
-    *found = false;
-    const size_t count = litryn_driver_sequence_count(t->items);
-    const size_t from = *at == SIZE_MAX ? 0 : *at + 1;
-    if (from >= count)
+    if (space > LITRYN_PUBLISH_TEXT_PAGES)
     {
-        return LITRYN_OK;
+        return SIZE_MAX;
     }
-    size_t unit = 0;
-    if (from)
+    const size_t at = litryn_driver_sequence_find_flagged(t->items, from, UINT64_C(1) << space);
+    return at < litryn_driver_sequence_count(t->items) ? at : SIZE_MAX;
+}
+
+/* The item's primary identity is the current handle plus one. The graph's
+ * driver has already preserved these in story order through the splices. */
+litryn_result litryn_publish_read_children(const litryn_publishing_text_chunks *t,
+                                           litryn_vector *children)
+{
+    litryn_driver_reader reader = {0};
+    for (size_t at = litryn_publish_text_next(t, LITRYN_PUBLISH_TEXT_READ, 0); at != SIZE_MAX;
+         at = litryn_publish_text_next(t, LITRYN_PUBLISH_TEXT_READ, at + 1))
     {
-        litryn_driver_chunk before;
-        TRY(litryn_driver_sequence_chunk(t->items, from - 1, &before));
-        unit = before.base[space] + before.count[space];
-    }
-    const size_t next = litryn_driver_sequence_find(t->items, space, unit);
-    if (next < count)
-    {
-        *at = next;
-        *found = true;
+        litryn_u64 name;
+        TRY(litryn_driver_identity_at(t->items, &reader, at, &name));
+        if (!name || name - 1 >= LITRYN_AUTHORED_INDEX_NONE)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_authored_handle child = {(litryn_u32)(name - 1)};
+        TRY(litryn_vector_append(children, &child, 1));
     }
     return LITRYN_OK;
 }
@@ -442,14 +459,10 @@ static litryn_result list_nodes(collector *c, scratch *s)
     const litryn_publishing_text_chunks *t = c->model->text_chunks.data;
     for (size_t k = 0; k < c->model->text_chunks.length; ++k)
     {
-        bool found = false;
-        for (size_t at = SIZE_MAX;;)
+        for (size_t at = litryn_publish_text_next(t + k, LITRYN_PUBLISH_TEXT_NODES, 0);
+             at != SIZE_MAX;
+             at = litryn_publish_text_next(t + k, LITRYN_PUBLISH_TEXT_NODES, at + 1))
         {
-            TRY(litryn_publish_text_next(t + k, LITRYN_PUBLISH_TEXT_NODES, &at, &found));
-            if (!found)
-            {
-                break;
-            }
             litryn_driver_chunk chunk;
             TRY(litryn_driver_sequence_chunk(t[k].items, at, &chunk));
             const size_t further = chunk.identity_count - 1;

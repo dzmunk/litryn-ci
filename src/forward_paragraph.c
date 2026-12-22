@@ -61,7 +61,7 @@ litryn_result litryn_forward_note_scope(const litryn_evaluated_snapshot *v,
  * paragraph. A locator identifies the immutable authored node. Independently
  * check its current parent and the whole spelling through the edit. The
  * command planner still queries the current publication at dispatch. */
-static litryn_result marker_identity(const litryn_forward_answering *c, litryn_forward_targets *t,
+static litryn_result marker_identity(litryn_forward_answering *c, litryn_forward_targets *t,
                                      const litryn_text_paragraph *p, size_t authority,
                                      litryn_authored_handle content, litryn_u64 *token)
 {
@@ -82,7 +82,7 @@ static litryn_result marker_identity(const litryn_forward_answering *c, litryn_f
     TRY(litryn_forward_charge(&t->visits, 1, c->limits.visits));
     ++t->work.walked;
     litryn_authored_handle child;
-    TRY(litryn_authored_result_child(c->authored, content, item->edge, &child));
+    TRY(litryn_authored_read_child(c->authored, content, item->edge, &c->children, &child));
     if (!litryn_authored_handle_equal(child, p->owner))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;

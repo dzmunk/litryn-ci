@@ -1169,9 +1169,17 @@ litryn_result litryn_authored_result_child(const litryn_authored_result *result,
                                            litryn_authored_handle owner, size_t index,
                                            litryn_authored_handle *out_child)
 {
+    return litryn_authored_read_child(result, owner, index, NULL, out_child);
+}
+
+litryn_result litryn_authored_read_child(const litryn_authored_result *result,
+                                         litryn_authored_handle owner, size_t index,
+                                         litryn_authored_child_reader *reader,
+                                         litryn_authored_handle *out_child)
+{
     if (result != NULL && result->backend == LITRYN_AUTHORED_BACKEND_REUSE_PROOF)
     {
-        return litryn_authored_reuse_child(result, owner, index, out_child);
+        return litryn_authored_reuse_child(result, owner, index, reader, out_child);
     }
     const litryn_authored_node_record *node = result_node(result, owner);
     const litryn_authored_handle *child;

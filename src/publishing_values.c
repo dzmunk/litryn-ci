@@ -418,7 +418,8 @@ litryn_result litryn_publish_lua_lookup(collector *c, litryn_authored_handle inv
 {
     litryn_result status = LITRYN_OK;
     litryn_publishing_lua_values *t = c->lua;
-    litryn_spelling library, command;
+    litryn_spelling library;
+    litryn_spelling command;
     litryn_spelling_init(&library, c->model->allocator);
     litryn_spelling_init(&command, c->model->allocator);
     litryn_authored_construct_info construct;
@@ -595,7 +596,8 @@ static litryn_result lua_call(collector *c, litryn_authored_handle invocation,
     }
     /* A stand-in of the declared kind: one, an inch, all of the basis, no turn. */
     *value = (litryn_quantity){.kind = kind};
-    const litryn_quantity_rational one = {1, 1, false}, zero = {0, 1, false};
+    const litryn_quantity_rational one = {1, 1, false};
+    const litryn_quantity_rational zero = {0, 1, false};
     if (kind == LITRYN_QUANTITY_LENGTH)
     {
         value->as.length = (litryn_quantity_length){one, zero};
@@ -698,7 +700,8 @@ litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h,
                                          litryn_publish_argument_call};
     const bool held = c->lua_argument_set;
     const litryn_authored_origin held_at = c->lua_argument;
-    const size_t names_read = c->names_read, first_name = c->first_name;
+    const size_t names_read = c->names_read;
+    const size_t first_name = c->first_name;
     c->lua_argument_set = false;
     ++c->calls_open;
     const litryn_result evaluated =
@@ -753,14 +756,23 @@ litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h,
     TRY(litryn_publish_lua_lookup(c, h, here, bound, (litryn_publishing_lua_miss){.spelled = true},
                                   &entry));
     litryn_publishing_lua_values *t = c->lua;
-    const lua_entry *e = entry == SIZE_MAX ? NULL : (const lua_entry *)t->entries.data + entry;
-    if (e && e->answer != LUA_PENDING && e->answer != LITRYN_PUBLISHING_LUA_VALUE)
+    if (entry == SIZE_MAX && t->entries.length)
+    {
+        /* Lookup appended a new pending entry for the miss. */
+        entry = t->entries.length - 1;
+    }
+    if (entry >= t->entries.length || !t->entries.data)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const lua_entry *e = (const lua_entry *)t->entries.data + entry;
+    if (e->answer != LUA_PENDING && e->answer != LITRYN_PUBLISHING_LUA_VALUE)
     {
         return hinted(c, here,
                       e->answer == LITRYN_PUBLISHING_LUA_KIND ? LITRYN_PUBLISHING_HINT_COMMAND_KIND
                                                               : LITRYN_PUBLISHING_HINT_LUA_FAILED);
     }
-    if (!e || e->answer == LUA_PENDING)
+    if (e->answer == LUA_PENDING)
     {
         if (!c->lua_missed)
         {
@@ -771,8 +783,6 @@ litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h,
         {
             TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_NEEDS_TRUST, here));
         }
-        /* A new miss is the table's last entry. */
-        entry = entry == SIZE_MAX ? t->entries.length - 1 : entry;
     }
     const spelled_read *reads = c->spelled_reads.data;
     for (size_t i = 0; i < c->spelled_reads.length; ++i)
@@ -785,20 +795,20 @@ litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h,
             return LITRYN_OK;
         }
     }
-    e = (const lua_entry *)t->entries.data + entry;
     const char *standing =
         report.result == LITRYN_COMMAND_COLOR || report.result == LITRYN_COMMAND_PAINT ? "black"
         : report.result == LITRYN_COMMAND_STRING                                       ? "\"\""
         : report.result == LITRYN_COMMAND_BOOLEAN                                      ? "false"
         : report.result == LITRYN_COMMAND_LIST                                         ? "[]"
                                                                                        : "none";
-    const unsigned char *spelling = e->answer == LITRYN_PUBLISHING_LUA_VALUE
+    const unsigned char *spelling = e->answer == LITRYN_PUBLISHING_LUA_VALUE && e->text_length
                                         ? (const unsigned char *)t->texts.data + e->text
                                         : (const unsigned char *)standing;
     const size_t length =
         e->answer == LITRYN_PUBLISHING_LUA_VALUE ? e->text_length : strlen(standing);
     /* Written as one option's value, `\\spelled(value: …)`, so it reads as source writes it. */
-    static const char open[] = "\\spelled(value: ", close[] = ")";
+    static const char open[] = "\\spelled(value: ";
+    static const char close[] = ")";
     litryn_vector bytes;
     TRY(litryn_vector_init(&bytes, c->model->allocator, 1, 1));
     status = litryn_vector_append(&bytes, open, sizeof(open) - 1);
@@ -811,12 +821,14 @@ litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h,
                                                SPELLED_SOURCE, &parsed);
     }
     litryn_vector_destroy(&bytes);
-    litryn_authored_handle call = litryn_authored_handle_null(), found = call;
+    litryn_authored_handle call = litryn_authored_handle_null();
+    litryn_authored_handle found = call;
     if (status == LITRYN_OK && parsed.valid &&
         litryn_publish_picture_construct(parsed.authored, &call) == LITRYN_OK)
     {
         litryn_authored_node_info info;
-        litryn_authored_entry option, written;
+        litryn_authored_entry option;
+        litryn_authored_entry written;
         litryn_authored_node_info binding;
         if (litryn_authored_result_node(parsed.authored, call, &info) == LITRYN_OK &&
             info.entry_count == 1 &&
@@ -1839,7 +1851,8 @@ litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
     {
         return hinted(c, at, LITRYN_PUBLISHING_HINT_TAB_STOPS);
     }
-    litryn_vector stops, text;
+    litryn_vector stops;
+    litryn_vector text;
     TRY(litryn_vector_init(&stops, c->model->allocator, sizeof(litryn_tab_stop),
                            _Alignof(litryn_tab_stop)));
     litryn_result status = litryn_vector_init(&text, c->model->allocator, 1, 1);
@@ -1934,10 +1947,13 @@ litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
             {
                 status = hinted(c, at, LITRYN_PUBLISHING_HINT_TAB_STOPS);
             }
-            last = length_at;
-            before = true;
-            stop.at_numerator = length_at.absolute.numerator;
-            stop.at_denominator = length_at.absolute.denominator;
+            if (status == LITRYN_OK)
+            {
+                last = length_at;
+                before = true;
+                stop.at_numerator = length_at.absolute.numerator;
+                stop.at_denominator = length_at.absolute.denominator;
+            }
         }
         if (status == LITRYN_OK)
         {
@@ -2140,7 +2156,8 @@ static litryn_result area_kind(collector *c, litryn_authored_handle h, unsigned 
 static bool two_thirds(litryn_quantity_length margin, litryn_quantity_length *out)
 {
     const litryn_quantity whole = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = margin};
-    litryn_quantity share, part;
+    litryn_quantity share;
+    litryn_quantity part;
     litryn_quantity_outcome outcome;
     if (litryn_quantity_scalar(2, 3, false, &outcome, &share) != LITRYN_OK ||
         litryn_quantity_binary(whole, share, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &outcome, &part) !=
@@ -2457,7 +2474,8 @@ litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_hand
     const litryn_authored_origin spelled = c->report.origin;
     TRY(litryn_publish_fields(c, h, names, 21, 0, v));
     litryn_u64 styled = 0;
-    size_t library[3], objects[21];
+    size_t library[3];
+    size_t objects[21];
     litryn_publish_object_stack stack;
     TRY(litryn_publish_object_style(c, h, "frame", names, 21, 6, v, &styled, library, objects,
                                     &stack));
@@ -2898,7 +2916,8 @@ static litryn_result hidden_value(collector *c, litryn_authored_handle h, const 
     TRY(litryn_vector_append(&c->model->values, &v, 1));
     ++c->model->field_count;
     const size_t at = c->model->values.length - 1;
-    const size_t names_read = c->names_read, first_name = c->first_name;
+    const size_t names_read = c->names_read;
+    const size_t first_name = c->first_name;
     c->names_read = 0;
     const litryn_result read = litryn_publish_value_resolve(c, at);
     c->names_read = names_read;
@@ -3070,6 +3089,8 @@ litryn_result litryn_publish_bind_value(collector *c, litryn_authored_handle h, 
         litryn_publish_spelled_enter(c, fragment, &held);
         litryn_authored_node_info spelled;
         litryn_result read = node(c, answer, &spelled);
+        const bool empty_list =
+            read == LITRYN_OK && stand_in && spelled.kind == LITRYN_AUTHORED_SEQUENCE;
         const bool named = read == LITRYN_OK && !spelled.issue_count &&
                            (spelled.kind == LITRYN_AUTHORED_SYMBOL ||
                             spelled.kind == LITRYN_AUTHORED_BOOLEAN_LITERAL ||
@@ -3083,7 +3104,7 @@ litryn_result litryn_publish_bind_value(collector *c, litryn_authored_handle h, 
         {
             return LITRYN_OK;
         }
-        if (stand_in && spelled.kind == LITRYN_AUTHORED_SEQUENCE)
+        if (empty_list)
         {
             /* Before Lua gives the list, the empty one a required list input reads. */
             return neutral_value(c, LITRYN_PUBLISHING_INPUT_LIST, call, as);
@@ -3103,7 +3124,8 @@ litryn_result litryn_publish_bound_equal(collector *c, const char *a, const char
         return LITRYN_OK;
     }
     /* A word names no value (no declared name is one), so it equals only itself. */
-    size_t x, y;
+    size_t x;
+    size_t y;
     TRY(litryn_publish_value_named(c, a, &x));
     TRY(litryn_publish_value_named(c, b, &y));
     if (x == SIZE_MAX || y == SIZE_MAX)
@@ -3113,7 +3135,8 @@ litryn_result litryn_publish_bound_equal(collector *c, const char *a, const char
     TRY(litryn_publish_value_resolve(c, x));
     TRY(litryn_publish_value_resolve(c, y));
     const litryn_publishing_value *values = c->model->values.data;
-    const litryn_publishing_value *v = values + x, *w = values + y;
+    const litryn_publishing_value *v = values + x;
+    const litryn_publishing_value *w = values + y;
     if (v->kind != w->kind)
     {
         return LITRYN_OK;
@@ -3153,7 +3176,8 @@ litryn_result litryn_publish_bound_equal(collector *c, const char *a, const char
                 *out = litryn_authored_handle_equal(v->expression, w->expression);
                 return LITRYN_OK;
             }
-            char left[256], right[256];
+            char left[256];
+            char right[256];
             TRY(litryn_authored_result_copy_origin(c->authored, &v->spelled, c->model->id,
                                                    c->model->source, left));
             TRY(litryn_authored_result_copy_origin(c->authored, &w->spelled, c->model->id,
@@ -3595,7 +3619,9 @@ litryn_result litryn_publish_numbering_value(collector *c, litryn_authored_handl
     size_t copied = 0;
     litryn_result r = litryn_authored_decode_string(c->model->source, c->model->id, c->authored, h,
                                                     &c->budget, &text, &copied, &valid);
-    size_t prefix = 0, fault = 0, fault_length = 0;
+    size_t prefix = 0;
+    size_t fault = 0;
+    size_t fault_length = 0;
     /* Its text, each brace written once, held whole however long. */
     const unsigned char style = r == LITRYN_OK && valid
                                     ? litryn_counter_page_format(text.data, text.length, text.data,
@@ -3914,16 +3940,13 @@ static litryn_result inserted_pages(collector *c, litryn_authored_handle text, s
     const litryn_publishing_text_chunks *chunks = litryn_publish_text_chunks_of(c, text);
     if (chunks)
     {
-        bool found = true;
-        for (size_t at = SIZE_MAX; found;)
+        for (size_t at = litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_PAGES, 0);
+             at != SIZE_MAX;
+             at = litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_PAGES, at + 1))
         {
-            TRY(litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_PAGES, &at, &found));
-            if (found)
-            {
-                litryn_authored_handle child;
-                TRY(litryn_authored_result_child(c->authored, text, at, &child));
-                TRY(inserted_in(c, child, index));
-            }
+            litryn_authored_handle child;
+            TRY(litryn_authored_result_child(c->authored, text, at, &child));
+            TRY(inserted_in(c, child, index));
         }
         return LITRYN_OK;
     }
@@ -3943,7 +3966,8 @@ static litryn_result sequence_geometry(collector *c, const litryn_publishing_seq
     /* A left page's margins must leave a text area too. */
     litryn_publishing_sequence left = *t;
     memcpy(left.lengths + LITRYN_PUBLISHING_MARGIN_TOP, t->margins_left, sizeof(t->margins_left));
-    litryn_quantity_length w, h;
+    litryn_quantity_length w;
+    litryn_quantity_length h;
     if (c->model->binding && !litryn_publish_sequence_body(&left, &w, &h))
     {
         return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
@@ -4093,7 +4117,8 @@ static litryn_quantity_length default_margin(litryn_quantity_length width,
                                              litryn_quantity_length height)
 {
     const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
-    int64_t w, h;
+    int64_t w;
+    int64_t h;
     if (litryn_publish_signed_units(width, &w) != LITRYN_OK ||
         litryn_publish_signed_units(height, &h) != LITRYN_OK)
     {
@@ -4102,7 +4127,8 @@ static litryn_quantity_length default_margin(litryn_quantity_length width,
     const litryn_quantity shorter = {.kind = LITRYN_QUANTITY_LENGTH,
                                      .as.length = w < h ? width : height};
     const litryn_quantity_rational side = shorter.as.length.absolute;
-    litryn_quantity eight, eighth;
+    litryn_quantity eight;
+    litryn_quantity eighth;
     litryn_quantity_outcome outcome;
     if (side.negative || side.numerator / 8 >= side.denominator ||
         litryn_quantity_scalar(8, 1, false, &outcome, &eight) != LITRYN_OK ||
@@ -4359,7 +4385,8 @@ litryn_result litryn_publish_sequence_declaration(collector *c, litryn_authored_
 {
     litryn_publishing_sequence t = c->producer_defaults;
     t.position = c->declared_pages;
-    litryn_authored_handle text, text_style;
+    litryn_authored_handle text;
+    litryn_authored_handle text_style;
     litryn_publishing_note_area notes;
     TRY(sequence_fields(c, h, &t, &text, &text_style, &notes));
     TRY(litryn_publish_declaration_origins(c, h, &t.whole, &t.declaration));

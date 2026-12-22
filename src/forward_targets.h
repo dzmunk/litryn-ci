@@ -280,24 +280,14 @@ void litryn_visual_answers_destroy(litryn_visual_answers *);
 typedef bool (*litryn_visual_locate_fn)(const void *user, litryn_authored_handle text,
                                         const void **domain, litryn_u64 *token);
 
-/* An edit the story's last capture's chunks state, of the same admission, made from `view`: the
- * runs of chunks of `view` this capture's view made in place of others (litryn_evaluated_run,
- * ascending and apart), every chunk between them moved by the growth of the runs before it and
- * its occurrences as its bases moved them; and the chunks made[0, made_count) of this view
- * (ascending, optional) made again too, each one outside the runs in place of the one it moved
- * from. The last targets of every other chunk are taken, each moved, its Text the node the same
- * occurrence now realizes, when every last target is one of its chunk's mappings' (no blank line's
- * or gap's) and the story has no forwarded inputs; each chunk made again is made as a full capture
- * makes it. Under the admission's verify_answers the targets are also made in full and compared
- * field by field. */
+/* The story's previous capture, its evaluated snapshot and the change
+ * to this one. Targets follow only chunks retained by the evaluated view.
+ * Capture rechecks owners and scope. Verify compares a fresh capture. */
 typedef struct litryn_visual_local
 {
     const litryn_forward_targets *previous;
     const litryn_evaluated_snapshot *view;
-    const litryn_evaluated_run *runs;
-    size_t run_count;
-    const size_t *made;
-    size_t made_count;
+    const litryn_evaluated_taken *taken;
     /* The edit in the source (litryn_edit_map), or NULL: an object's construct origin moves
      * through it. Unknown, a story with objects is captured in full. */
     const litryn_edit_map *map;

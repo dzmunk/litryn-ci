@@ -260,43 +260,73 @@ litryn_result litryn_authored_reuse_node(const litryn_authored_result *result,
     return LITRYN_OK;
 }
 
-litryn_result litryn_authored_reuse_child(const litryn_authored_result *result,
-                                          litryn_authored_handle owner, size_t index,
-                                          litryn_authored_handle *out_child)
+/* Reading a leaf skips only the descent. Resolve each child's reference in
+ * the current result even when a whole leaf is shared with another result. */
+static litryn_result sequence_child(const litryn_authored_result *result,
+                                    litryn_authored_handle owner, const reuse_rope *sequence,
+                                    size_t index, litryn_authored_child_reader *reader,
+                                    litryn_authored_handle *out_child)
 {
-    reuse_view *view;
-    reuse_node *node;
-    reuse_ref owner_ref;
-    reuse_ref target;
-    if (result == NULL || result->reuse == NULL || out_child == NULL ||
-        litryn_reuse_query_public_to_node_ref(result->reuse, owner, &owner_ref, &view, &node) !=
-            LITRYN_OK)
+    const reuse_rope *leaf;
+    size_t slot;
+    if (litryn_reuse_sequence_leaf(sequence, index, &leaf, &slot, NULL) != LITRYN_OK)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const reuse_rope *body = NULL;
+    if (reader)
+    {
+        *reader = (litryn_authored_child_reader){.result = result,
+                                                 .owner = owner,
+                                                 .sequence = sequence,
+                                                 .leaf = leaf,
+                                                 .first = index - slot};
+    }
+    return litryn_reuse_query_ref_to_public(result->reuse, leaf->as.leaf.items[slot].child,
+                                            out_child);
+}
+
+litryn_result litryn_authored_reuse_child(const litryn_authored_result *result,
+                                          litryn_authored_handle owner, size_t index,
+                                          litryn_authored_child_reader *reader,
+                                          litryn_authored_handle *out_child)
+{
+    if (!result || !result->reuse || !out_child)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (reader && reader->result == result && litryn_authored_handle_equal(reader->owner, owner))
+    {
+        const reuse_rope *leaf = reader->leaf;
+        if (index >= reader->first && index - reader->first < leaf->as.leaf.count)
+        {
+            const reuse_ref ref = leaf->as.leaf.items[index - reader->first].child;
+            return litryn_reuse_query_ref_to_public(result->reuse, ref, out_child);
+        }
+        return sequence_child(result, owner, reader->sequence, index, reader, out_child);
+    }
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref owner_ref;
+    if (litryn_reuse_query_public_to_node_ref(result->reuse, owner, &owner_ref, &view, &node) !=
+        LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     if (owner_ref == result->reuse->content_ref || node->children.start == REUSE_BODY_CHILDREN)
     {
-        reuse_rope_item item;
-        if ((owner_ref != result->reuse->content_ref &&
-             body_children(result->reuse, view, node, &body) != LITRYN_OK) ||
-            litryn_reuse_sequence_get(
-                owner_ref == result->reuse->content_ref ? result->reuse->root_children : body,
-                index, &item, NULL) != LITRYN_OK)
+        const reuse_rope *body = result->reuse->root_children;
+        if (owner_ref != result->reuse->content_ref &&
+            body_children(result->reuse, view, node, &body) != LITRYN_OK)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        target = item.child;
+        return sequence_child(result, owner, body, index, reader, out_child);
     }
-    else
+    if (index >= node->children.count || node->children.start + index >= view->page->child_count)
     {
-        if (index >= node->children.count ||
-            node->children.start + index >= view->page->child_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        target = page_children(view->page)[node->children.start + index];
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const reuse_ref target = page_children(view->page)[node->children.start + index];
     return litryn_reuse_query_ref_to_public(result->reuse, target, out_child);
 }
 

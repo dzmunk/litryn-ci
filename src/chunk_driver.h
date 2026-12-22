@@ -197,7 +197,7 @@ bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_
  * litryn_driver_stage.verify is checked so. */
 litryn_result litryn_driver_sequence_check(const litryn_driver_sequence *s);
 
-/* A reader for a stage needing just the records, in either direction.
+/* A reader for records and primary identities, in either direction.
  * Start it at zero. It borrows one span of its sequence until reset.
  * No prefix sums or record numbers are needed to read a record. */
 typedef struct litryn_driver_reader
@@ -209,6 +209,12 @@ typedef struct litryn_driver_reader
 
 const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
                                     size_t i);
+
+/* The primary identity alone, including zero for an anonymous chunk.
+ * An invalid index leaves the output unchanged. */
+litryn_result litryn_driver_identity_at(const litryn_driver_sequence *s,
+                                        litryn_driver_reader *reader, size_t i,
+                                        litryn_u64 *identity);
 
 /* Reads a sequence's chunks in order from one, carrying their bases. */
 typedef struct litryn_driver_cursor

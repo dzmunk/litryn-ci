@@ -3,6 +3,7 @@
 #include "native_inspection_packet.h"
 #include "native_publication_internal.h"
 #include "native_timing.h"
+#include "paint_cuts.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2659,140 +2660,65 @@ static void paint_lines_next(const litryn_publication_retention *retention,
     out->length = inspection->lines;
 }
 
-/* This publication's pages' paint cut at its lines (litryn_native_html_parts.paint_cuts): a page
- * this paint wrote, at the line_texts of its lines, relative to where the page's paint stood
- * (spans, as painted), in paint order; a page whose retained paint stands for it (referred), as
- * that paint was cut (`painted`: the records' retention before the first pending page, else the
- * last one). Per line, its place among its page's cuts (line_cuts, SIZE_MAX: none, or a retained
- * page's line) and per cut its line (cut_lines, SIZE_MAX: a retained page's). A page whose lines
- * overlap is one unit. False, with nothing made, when they cannot be made. */
-typedef struct paint_cut_list
-{
-    litryn_vector cuts, ends, cut_lines, line_cuts;
-} paint_cut_list;
-
-static void paint_cut_list_destroy(paint_cut_list *c)
-{
-    litryn_vector_destroy(&c->cuts);
-    litryn_vector_destroy(&c->ends);
-    litryn_vector_destroy(&c->cut_lines);
-    litryn_vector_destroy(&c->line_cuts);
-}
-
 /* Whether the retention's paint cuts are known: one end per page. */
 static bool cuts_known(const litryn_publication_retention *r)
 {
     return r && r->paint_cut_ends.length == r->pages && (!r->pages || r->paint_cut_ends.data);
 }
 
-/* Page i's cuts in r ([*first, *end) of its pairs), r's cuts being known. */
-static void page_cuts(const litryn_publication_retention *r, size_t i, size_t *first, size_t *end)
-{
-    const size_t *ends = r->paint_cut_ends.data;
-    *first = i ? ends[i - 1] : 0;
-    *end = ends[i];
-}
-
+/* A pending page keeps the last paint. An exact page uses the
+ * retention for its current records. Each supplies its own cuts. */
 static bool paint_cuts_make(litryn_allocator a, const litryn_inspection_view *inspection,
                             const size_t *line_texts, const size_t *spans, const bool *referred,
                             const litryn_publication_retention *records,
                             const litryn_publication_retention *retention, pending_set pending,
-                            paint_cut_list *out)
+                            litryn_paint_cuts *out)
 {
-    *out = (paint_cut_list){0};
-    const size_t pages = inspection->pages;
     const size_t lines = inspection->lines;
-    bool ok =
-        litryn_vector_init(&out->cuts, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK &&
-        litryn_vector_init(&out->ends, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK &&
-        litryn_vector_init(&out->cut_lines, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK &&
-        litryn_vector_init(&out->line_cuts, a, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK &&
-        litryn_vector_reserve_exact(&out->ends, pages ? pages : 1) == LITRYN_OK &&
-        litryn_vector_reserve_exact(&out->line_cuts, lines ? lines : 1) == LITRYN_OK;
-    for (size_t l = 0; ok && l < lines; ++l)
+    bool ok = litryn_paint_cuts_init(out, a, inspection->pages, lines);
+    size_t line = 0;
+    for (size_t i = 0; ok && i < inspection->pages; ++i)
     {
-        const size_t none = SIZE_MAX;
-        (void)litryn_vector_append(&out->line_cuts, &none, 1); /* Reserved. */
-    }
-    size_t *line_cuts = out->line_cuts.data;
-    size_t l = 0; /* The first line of page i: lines stand in page order. */
-    for (size_t i = 0; ok && i < pages; ++i)
-    {
-        const size_t first_line = l;
-        l += page_line_count(inspection, i);
-        const size_t first = out->cuts.length / 2;
-        const litryn_publication_retention *painted =
-            !pending_page(pending, i) ? records : retention;
+        const size_t count = page_line_count(inspection, i);
+        if (count > lines - line)
+        {
+            ok = false;
+            break;
+        }
         if (referred && referred[i])
         {
-            /* The retained paint's own cuts, when they are known. */
-            size_t from = 0;
-            size_t end = 0;
+            const litryn_publication_retention *painted =
+                !pending_page(pending, i) ? records : retention;
+            const size_t *pairs = NULL;
+            size_t length = 0;
             if (cuts_known(painted) && i < painted->pages)
             {
-                page_cuts(painted, i, &from, &end);
-            }
-            const size_t *pairs = painted ? painted->paint_cuts.data : NULL;
-            for (size_t k = from; ok && k < end; ++k)
-            {
-                const size_t none = SIZE_MAX;
-                ok = litryn_vector_append(&out->cuts, pairs + 2 * k, 2) == LITRYN_OK &&
-                     litryn_vector_append(&out->cut_lines, &none, 1) == LITRYN_OK;
-            }
-        }
-        else if (line_texts)
-        {
-            const size_t origin = spans[2 * i];
-            const size_t length = spans[2 * i + 1] - origin;
-            for (size_t k = first_line; ok && k < l; ++k)
-            {
-                const size_t start = line_texts[2 * k];
-                const size_t end = line_texts[2 * k + 1];
-                if (start == SIZE_MAX || start < origin || end <= start || end - origin > length)
+                const size_t *ends = painted->paint_cut_ends.data;
+                const size_t from = i ? ends[i - 1] : 0;
+                if (ends[i] < from || ends[i] > painted->paint_cuts.length / 2)
                 {
-                    continue;
-                }
-                /* In paint order: placed among the page's cuts so far. */
-                const size_t pair[2] = {start - origin, end - origin};
-                ok = litryn_vector_append(&out->cuts, pair, 2) == LITRYN_OK &&
-                     litryn_vector_append(&out->cut_lines, &k, 1) == LITRYN_OK;
-                size_t *c = out->cuts.data;
-                size_t *who = out->cut_lines.data;
-                for (size_t j = out->cuts.length / 2 - 1;
-                     ok && j > first && c[2 * j - 2] > c[2 * j]; --j)
-                {
-                    const size_t t[3] = {c[2 * j - 2], c[2 * j - 1], who[j - 1]};
-                    c[2 * j - 2] = c[2 * j];
-                    c[2 * j - 1] = c[2 * j + 1];
-                    who[j - 1] = who[j];
-                    c[2 * j] = t[0];
-                    c[2 * j + 1] = t[1];
-                    who[j] = t[2];
-                }
-            }
-            /* Lines that overlap leave the page one unit. */
-            const size_t *c = out->cuts.data;
-            for (size_t j = first + 1; ok && j < out->cuts.length / 2; ++j)
-            {
-                if (c[2 * j] < c[2 * j - 1])
-                {
-                    out->cuts.length = 2 * first;
-                    out->cut_lines.length = first;
+                    ok = false;
                     break;
                 }
+                length = ends[i] - from;
+                if (length)
+                {
+                    pairs = (const size_t *)painted->paint_cuts.data + 2 * from;
+                }
             }
-            const size_t *who = out->cut_lines.data;
-            for (size_t j = first; ok && j < out->cut_lines.length; ++j)
-            {
-                line_cuts[who[j]] = j - first;
-            }
+            ok = litryn_paint_cuts_take(out, pairs, length);
         }
-        const size_t end = out->cuts.length / 2;
-        ok = ok && litryn_vector_append(&out->ends, &end, 1) == LITRYN_OK;
+        else
+        {
+            ok = litryn_paint_cuts_page(out, line, count, line_texts, spans[2 * i],
+                                        spans[2 * i + 1]);
+        }
+        line += count;
     }
-    if (!ok || l != lines)
+    litryn_vector_destroy(&out->order);
+    if (!ok || line != lines)
     {
-        paint_cut_list_destroy(out);
+        litryn_paint_cuts_destroy(out);
         return false;
     }
     return true;
@@ -3495,7 +3421,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     }
     /* The pages' paint cut at their lines, so a line moved keeps its unit; the retention keeps
      * the cuts. */
-    paint_cut_list cuts = {0};
+    litryn_paint_cuts cuts = {0};
     bool cut = false;
     if (r == LITRYN_OK && sections && spans.length == 2 * inspection.pages)
     {
@@ -4316,7 +4242,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_vector_destroy(&next_paint_lines);
     litryn_vector_destroy(&next_heads);
     litryn_vector_destroy(&next_head_ends);
-    paint_cut_list_destroy(&cuts);
+    litryn_paint_cuts_destroy(&cuts);
     if (paint_from)
     {
         litryn_deallocate(p->allocator, paint_from, inspection.lines * sizeof(size_t),

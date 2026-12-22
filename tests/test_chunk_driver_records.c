@@ -320,7 +320,7 @@ static void storage_charges_preserve_the_stage_counts(void)
     CHECK(!state.live_count);
 }
 
-static void a_cursor_reads_records_alone_in_order(void)
+static void readers_follow_records_and_identities(void)
 {
     test_allocator_state store_state = {0};
     test_allocator_state state = {0};
@@ -347,7 +347,15 @@ static void a_cursor_reads_records_alone_in_order(void)
     {
         litryn_u64 id = 0;
         CHECK(litryn_driver_record_at(s, &reader, i) == record_at(s, i, &id));
+        litryn_u64 name = 0;
+        CHECK(litryn_driver_identity_at(s, &reader, i, &name) == LITRYN_OK &&
+              name == m.items[i].identity);
     }
+    litryn_u64 untouched = 17;
+    CHECK(litryn_driver_identity_at(s, &reader, ITEMS, &untouched) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          untouched == 17);
+    CHECK(litryn_driver_identity_at(s, &reader, 0, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!litryn_driver_record_at(s, &reader, ITEMS));
     CHECK(!litryn_driver_record_at(s, NULL, 0));
     CHECK(!litryn_driver_record_at(NULL, &reader, 0));
@@ -1432,7 +1440,7 @@ int main(void)
     common_rows_are_the_intersection_of_both_passes();
     a_chunk_given_its_id_keeps_it();
     storage_charges_preserve_the_stage_counts();
-    a_cursor_reads_records_alone_in_order();
+    readers_follow_records_and_identities();
     a_cursor_keeps_bases_across_views();
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
     repeated_records_skip_claimed_candidates();

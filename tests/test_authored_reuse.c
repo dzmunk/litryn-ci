@@ -1,3 +1,4 @@
+#include "authored_children.h"
 #include "authored_internal.h"
 #include "authored_reuse_hooks.h"
 #include "test.h"
@@ -2279,6 +2280,28 @@ static bool body_span_matches_walk(void)
     }
     CHECK(litryn_authored_result_node(result, body, &info) == LITRYN_OK &&
           info.child_count == PARAGRAPHS);
+    litryn_authored_child_reader reader = {0};
+    for (size_t pass = 0; pass < 2; ++pass)
+    {
+        for (size_t i = 0; i < PARAGRAPHS; ++i)
+        {
+            const size_t j = pass ? PARAGRAPHS - 1 - i : i;
+            litryn_authored_handle current;
+            litryn_authored_handle expected;
+            CHECK(litryn_authored_result_child(result, body, j, &expected) == LITRYN_OK);
+            CHECK(litryn_authored_read_child(result, body, j, &reader, &current) == LITRYN_OK);
+            CHECK(litryn_authored_handle_equal(current, expected));
+        }
+        litryn_authored_handle checked;
+        CHECK(litryn_authored_read_child(result, body, SIZE_MAX, &reader, &checked) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_authored_read_child(result, body, PARAGRAPHS, &reader, &checked) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        litryn_authored_handle root;
+        CHECK(result_body(result, &root));
+        CHECK(litryn_authored_read_child(result, root, 0, &reader, &checked) == LITRYN_OK);
+        CHECK(litryn_authored_handle_equal(checked, story));
+    }
     size_t starts[PARAGRAPHS], ends[PARAGRAPHS];
     for (size_t k = 0; k < PARAGRAPHS; ++k)
     {

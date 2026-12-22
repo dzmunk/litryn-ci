@@ -1,6 +1,7 @@
 #ifndef LITRYN_AUTHORED_REUSE_H
 #define LITRYN_AUTHORED_REUSE_H
 
+#include "authored_children.h"
 #include "authored_measure.h"
 #include "litryn/change.h"
 
@@ -174,6 +175,7 @@ litryn_result litryn_authored_reuse_node(const litryn_authored_result *result,
                                          litryn_authored_node_info *out_info);
 litryn_result litryn_authored_reuse_child(const litryn_authored_result *result,
                                           litryn_authored_handle owner, size_t index,
+                                          litryn_authored_child_reader *reader,
                                           litryn_authored_handle *out_child);
 litryn_result litryn_authored_reuse_entry(const litryn_authored_result *result,
                                           litryn_authored_handle owner, size_t index,

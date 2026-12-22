@@ -3,6 +3,7 @@
 #include "editor_response.h"
 #include "editor_session.h"
 #include "native_publication.h"
+#include "paint_cuts.h"
 #include "paragraph_optimizer.h"
 #include "test.h"
 #include "test_live_native.h"
@@ -6644,6 +6645,40 @@ static bool margin_moves_body(void)
     return true;
 }
 
+static bool paint_ranges(void)
+{
+    /* A retained page, a page in reverse line order, then an overlap.
+     * An absent line and overlapping lines get no cut. */
+    const size_t pairs[] = {2, 4, 7, 9};
+    const size_t spans[] = {0, 0, 0, 0, 110, 115, 101, 109, SIZE_MAX, 0, 201, 211, 210, 220};
+    const size_t expected[] = {2, 4, 7, 9, 1, 9, 10, 15};
+    const size_t lines[] = {SIZE_MAX, SIZE_MAX, 1, 0, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+    const size_t ends[] = {2, 4, 4};
+    for (size_t fail = 1;; ++fail)
+    {
+        test_allocator_state memory = {.fail_on_attempt = fail};
+        litryn_paint_cuts list;
+        const bool ok = litryn_paint_cuts_init(&list, test_allocator_make(&memory), 3, 7) &&
+                        litryn_paint_cuts_take(&list, pairs, 2) &&
+                        litryn_paint_cuts_page(&list, 2, 3, spans, 100, 120) &&
+                        litryn_paint_cuts_page(&list, 5, 2, spans, 200, 220);
+        if (ok)
+        {
+            CHECK(list.cuts.length == 8 && list.ends.length == 3 && list.line_cuts.length == 7);
+            CHECK(!memcmp(list.cuts.data, expected, sizeof(expected)) &&
+                  !memcmp(list.ends.data, ends, sizeof(ends)) &&
+                  !memcmp(list.line_cuts.data, lines, sizeof(lines)));
+        }
+        litryn_paint_cuts_destroy(&list);
+        CHECK(!memory.metadata_error && !test_allocator_live_bytes(&memory));
+        CHECK(ok == (memory.attempts < fail));
+        if (ok)
+        {
+            return true;
+        }
+    }
+}
+
 /* Every allocation of the worker's sections transport may fail, the wire's or the list of
  * segments it holds: the response then carries the sections whole, or the host is sent them whole
  * next, and what the host resolves always equals the whole sections. A letter typed and taken
@@ -6907,6 +6942,12 @@ static bool letters_by_notes_take_the_realization(void)
             CHECK(taken[13 + LITRYN_PARAGRAPH_STAGE_SEMANTICS] == 1);
         }
     }
+    /* The mark's paragraph straddles the second edit. Both of its sides
+     * follow the first edit but their source positions move by different amounts. */
+    const char *from[] = {"Paragraph 0z", "A notez on"};
+    const char *to[] = {"Paragraph 0zz", "A notezzz on"};
+    CHECK(edits_all(t, 3, from, to, 2, "a change before and inside the same note"));
+    CHECK(edits_all(t, 3, to, from, 2, "remove both changes at the note"));
     CHECK(close_three(t));
     puts("PASS a letter beside, in or under a footnote takes the last realization, view, targets "
          "and semantic lists but for the chunks made again, a note's body keeping its source");
@@ -9859,7 +9900,7 @@ int main(int argc, char **argv)
                     splits_shape_alone() && margin_on_mixed_paper() &&
                     a_letter_takes_its_other_pages() &&
                     retained_page_chunks_end_with_their_session() && margin_story_order() &&
-                    margin_moves_body() && snapshot_chunks_keep_their_bytes() &&
+                    margin_moves_body() && snapshot_chunks_keep_their_bytes() && paint_ranges() &&
                     section_transport_allocation_failures() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     paths_moved_apart_converge_by_cost_to_go() &&

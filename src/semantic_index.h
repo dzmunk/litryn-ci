@@ -324,7 +324,7 @@ static inline bool litryn_semantic_reads_invocation(litryn_authored_core_form fo
  * child adds nothing to an index and leaves the reading as it was. Every child with `all`. */
 typedef struct litryn_semantic_visit
 {
-    const size_t *children;
+    const litryn_authored_handle *children;
     size_t count;
     bool all;
 } litryn_semantic_visit;

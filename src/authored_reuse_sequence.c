@@ -194,11 +194,11 @@ litryn_result litryn_reuse_sequence_build(reuse_domain *domain, const reuse_rope
     return status;
 }
 
-litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, reuse_rope_item *out,
-                                        size_t *prefix)
+litryn_result litryn_reuse_sequence_leaf(const reuse_rope *rope, size_t index,
+                                         const reuse_rope **leaf, size_t *slot, size_t *prefix)
 {
     size_t accumulated = 0;
-    if (rope == NULL || out == NULL || index >= rope->item_count)
+    if (rope == NULL || !leaf || !slot || index >= rope->item_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -222,12 +222,30 @@ litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, re
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    *out = rope->as.leaf.items[index];
+    *leaf = rope;
+    *slot = index;
     if (prefix != NULL)
     {
         *prefix = accumulated;
     }
     return LITRYN_OK;
+}
+
+litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, reuse_rope_item *out,
+                                        size_t *prefix)
+{
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const reuse_rope *leaf;
+    size_t slot;
+    const litryn_result r = litryn_reuse_sequence_leaf(rope, index, &leaf, &slot, prefix);
+    if (r == LITRYN_OK)
+    {
+        *out = leaf->as.leaf.items[slot];
+    }
+    return r;
 }
 
 size_t litryn_reuse_sequence_count_starting(const reuse_rope *rope, size_t position, bool strict)

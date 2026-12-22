@@ -2581,12 +2581,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                 litryn_evaluated_get(last_view, &was_view) == LITRYN_OK;
             if (taking)
             {
-                moved = (litryn_visual_local){.previous = &recent->edits,
-                                              .view = &was_view,
-                                              .runs = view_kept.runs,
-                                              .run_count = view_kept.run_count,
-                                              .made = view_kept.made,
-                                              .made_count = view_kept.made_count};
+                moved = (litryn_visual_local){
+                    .previous = &recent->edits, .view = &was_view, .taken = &view_kept};
                 /* The edit in the source: the realization's map, when the driver made it from the
                  * last one. */
                 const size_t *made = NULL;

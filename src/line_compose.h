@@ -785,6 +785,15 @@ litryn_line_compose_read_line(litryn_line_compose_line_reader *r, size_t i)
     return litryn_line_compose_piece_line(litryn_line_compose_reader_piece(r, i), i);
 }
 
+/* Number of visual clusters before line i, including i == line_count.
+ * Empty lines share a boundary. Consecutive lines partition visual order
+ * even when a piece was taken from another composition. */
+static inline size_t litryn_line_compose_visual_before(litryn_line_compose_line_reader *r, size_t i)
+{
+    return i == r->view->line_count ? r->view->visual_cluster_count
+                                    : litryn_line_compose_read_line(r, i).first_visual_cluster;
+}
+
 /* Line i's paragraph alone, as litryn_line_compose_read_line gives it. */
 static inline size_t litryn_line_compose_read_paragraph(litryn_line_compose_line_reader *r,
                                                         size_t i)

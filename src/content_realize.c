@@ -2845,7 +2845,7 @@ static bool touches(const drive *d, const litryn_text_chunk *c,
     {
         const litryn_text_chunk_reach *r = &c->reaches[k];
         const litryn_text_supplier *t = &suppliers[k];
-        if (!r->mapped || !litryn_content_positioned(t))
+        if (!r->mapped || !litryn_text_supplier_positioned(t))
         {
             continue;
         }
@@ -3409,52 +3409,46 @@ static litryn_result assemble(drive *d, const litryn_driver_sequence *chunks,
     /* Chunks, each held, and suppliers, a taken one's origins through the map. */
     DRIVE_TRY(litryn_vector_reserve_exact(&r->suppliers, TOTAL(SUPPLIERS)));
     DRIVE_TRY(litryn_vector_reserve_exact(&r->chunks, n));
-    size_t j = 0;
     past = (shift){0};
-    for (size_t i = 0; i < n; move_past(d, &past, i++))
+    from = 0;
+    for (size_t j = 0; j <= m; ++j)
     {
-        const litryn_text_chunk_place *was = &v->chunks[i];
-        const bool again = j < m && made[j].at == i;
-        const litryn_text_chunk *k =
-            again ? ((const litryn_text_chunk_place *)made[j].one->chunks.data)[0].chunk
-                  : was->chunk;
+        const size_t at = j < m ? made[j].at : n;
+        const litryn_content_shift delta = {
+            .logical = past.logical, .items = past.item, .mappings = past.mapping};
+        bool refused = false;
+        DRIVE_TRY(litryn_content_take_places(r, v, from, at, &delta, &d->source_index, &refused));
+        if (refused)
+        {
+            return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
+        }
+        if (j == m)
+        {
+            break;
+        }
+        const litryn_text_chunk_place *was = &v->chunks[at];
+        const litryn_text_itemization *one = made[j].one;
+        const litryn_text_chunk *k = ((const litryn_text_chunk_place *)one->chunks.data)[0].chunk;
         const size_t first = r->suppliers.length;
-        if (again)
+        if (first != was->supplier + past.supplier || one->suppliers.length != k->supplier_count)
         {
-            DRIVE_TRY(litryn_vector_append(&r->suppliers, made[j].one->suppliers.data,
-                                           made[j].one->suppliers.length));
-            ++j;
+            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        else if (k->supplier_count)
-        {
-            if (!k->reaches)
-            {
-                return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK); /* Its origins unknown. */
-            }
-            DRIVE_TRY(litryn_vector_append(&r->suppliers, v->suppliers + was->supplier,
-                                           k->supplier_count));
-            litryn_text_supplier *moved = (litryn_text_supplier *)r->suppliers.data + first;
-            for (size_t s = 0; s < k->supplier_count; ++s)
-            {
-                if (!litryn_content_move_supplier(&d->source_index, &moved[s],
-                                                  k->reaches[s].mapped))
-                {
-                    return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
-                }
-            }
-        }
+        DRIVE_TRY(litryn_vector_append(&r->suppliers, one->suppliers.data, one->suppliers.length));
         const litryn_text_chunk_place place = {.chunk = k,
                                                .logical = was->logical + past.logical,
                                                .item = was->item + past.item,
                                                .mapping = was->mapping + past.mapping,
                                                .supplier = first};
-        if (first != was->supplier + past.supplier)
+        if (k->bytes_held > SIZE_MAX - r->chunk_bytes)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            return LITRYN_ERROR_OVERFLOW;
         }
+        DRIVE_TRY(litryn_vector_append(&r->chunks, &place, 1));
         litryn_text_chunk_hold(k);
         r->chunk_bytes += k->bytes_held;
-        DRIVE_TRY(litryn_vector_append(&r->chunks, &place, 1));
+        move_past(d, &past, at);
+        from = at + 1;
     }
     /* The last bases, the driver's sums. */
     if (b != v->boundary_count || r->bytes.length != TOTAL(BYTES) ||

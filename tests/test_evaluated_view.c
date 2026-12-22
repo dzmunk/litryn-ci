@@ -231,11 +231,14 @@ static bool projection(unsigned mode)
                   (offset == 0 ? LITRYN_EVALUATED_LIMIT : LITRYN_EVALUATED_PROJECTED));
             litryn_evaluated_destroy(trial.view);
         }
-    /* The view holds the typography's contexts rather than a copy of them (DEVELOPMENT "No
-     * artificial limits"): the same records, read after the realization that made them is gone. */
+    /* The view holds the typography store and the sealed source index. Read
+     * their records again after the realization and its inputs are gone. */
     litryn_text_itemization_view made;
     CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized.result), &made) ==
           LITRYN_OK);
+    CHECK(made.chunk_count && made.supplier_count && v.records.chunks == made.chunks &&
+          v.records.suppliers == made.suppliers);
+    const size_t origin = made.suppliers[0].origin_base;
     size_t made_count = 0;
     const litryn_typography_context *made_contexts =
         litryn_typography_store_contexts(litryn_typography_store_of(made.typography), &made_count);
@@ -251,6 +254,10 @@ static bool projection(unsigned mode)
     destroy(&f);
     CHECK(litryn_evaluated_get(result.view, &v) == LITRYN_OK && v.component_count == 2 &&
           memcmp(v.text, "Before Note: A.B. after.", v.text_length) == 0);
+    CHECK(v.records.chunks == made.chunks && v.records.chunk_count == made.chunk_count &&
+          v.records.suppliers == made.suppliers && v.records.supplier_count == made.supplier_count);
+    CHECK(v.records.chunks[0].chunk && v.records.chunks[0].mapping == 0 &&
+          v.records.suppliers[0].origin_base == origin);
     CHECK(v.contexts == made_contexts && v.context_count == made_count);
     for (size_t i = 0; i < v.context_count; ++i)
     {
@@ -314,9 +321,50 @@ static bool generated(void)
     return true;
 }
 
+static bool retained_intervals(void)
+{
+    /* Insert two paragraphs, remove three, replace one and rebuild
+     * independent chunks inside and outside those ranges. */
+    const litryn_evaluated_run runs[] = {
+        {2, 2, 2, 0, 3}, {8, 0, 6, 3, SIZE_MAX}, {10, 1, 11, 1, 4}};
+    const size_t made[] = {1, 2, 3, 5, 10, 14};
+    litryn_evaluated_taken taken = {
+        .runs = runs, .run_count = 3, .made = made, .made_count = 6, .moved = true};
+    CHECK(litryn_evaluated_ranges_fit(&taken, 15, 14));
+    CHECK(!litryn_evaluated_ranges_fit(&taken, 14, 14));
+    CHECK(!litryn_evaluated_ranges_fit(&taken, 11, 10));
+    const size_t prior[] = {0, SIZE_MAX, SIZE_MAX, SIZE_MAX, 2,  SIZE_MAX, 4,       5,
+                            9, 10,       SIZE_MAX, 12,       13, 14,       SIZE_MAX};
+    litryn_evaluated_cursor cursor = {.taken = &taken};
+    for (size_t step = 1; step <= 14; step += 13)
+    {
+        for (size_t k = 0; k < 15; ++k)
+        {
+            const size_t i = k * step % 15;
+            CHECK(litryn_evaluated_kept(&cursor, i) == prior[i]);
+            if (prior[i] != SIZE_MAX)
+            {
+                const size_t shift = i < 2 ? 0 : i < 8 ? 3 : i < 10 ? SIZE_MAX : 4;
+                CHECK(cursor.occurrences == shift);
+            }
+        }
+    }
+    const litryn_evaluated_run invalid[] = {{1, 3, 1, 3, 0}, {3, 2, 3, 2, 0}};
+    taken = (litryn_evaluated_taken){.runs = invalid, .run_count = 2};
+    CHECK(!litryn_evaluated_ranges_fit(&taken, 5, 5));
+    const litryn_evaluated_run overflow = {1, SIZE_MAX, 1, SIZE_MAX, 0};
+    taken = (litryn_evaluated_taken){.runs = &overflow, .run_count = 1};
+    CHECK(!litryn_evaluated_ranges_fit(&taken, 5, 5));
+    taken = (litryn_evaluated_taken){0};
+    cursor = (litryn_evaluated_cursor){.taken = &taken};
+    CHECK(litryn_evaluated_ranges_fit(&taken, 0, 0) && litryn_evaluated_kept(&cursor, 0) == 0 &&
+          !cursor.occurrences);
+    return true;
+}
+
 int main(void)
 {
-    if (!generated() || !projection(0) || !projection(1) || !projection(2))
+    if (!retained_intervals() || !generated() || !projection(0) || !projection(1) || !projection(2))
         return 1;
     puts("PASS evaluated view: detached assembly, coverage, fields, freshness, budgets and "
          "allocation retry");

@@ -1,6 +1,7 @@
 #ifndef LITRYN_FORWARD_TARGET_INTERNAL_H
 #define LITRYN_FORWARD_TARGET_INTERNAL_H
 
+#include "authored_children.h"
 #include "forward_targets.h"
 
 /* Evidence shared by capture and planning. */
@@ -28,6 +29,7 @@ typedef struct litryn_forward_answering
     litryn_forward_limits limits;
     const litryn_visual_admission *admission;
     size_t planner_bytes;
+    litryn_authored_child_reader children;
     size_t content_of; /* Last authority resolved in this capture, initially SIZE_MAX. */
     litryn_authored_handle content;
     const void **answers_domain;

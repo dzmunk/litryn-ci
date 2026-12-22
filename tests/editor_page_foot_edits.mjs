@@ -21,14 +21,15 @@ import { compare } from './paragraph_edit_journeys.mjs';
     const edits = [...'and the '].map((text) => ({ from: at, to: at++, text }));
     const all = 'targets,pages,display,realization,view,semantics,faces,graph';
     // The word that wraps changes the paragraph's lines and brings a page more: the composer still
-    // takes it as its paragraph's, placing every later paragraph.
+    // takes it as its paragraph's, placing every later paragraph. The display keeps the prefix
+    // before the changed page even as the page count grows.
     await compare(
         'a paragraph its widow rule moved whole',
         source,
         edits,
         ['taken', 'taken', 'taken', 'lines', 'taken', 'taken', 'taken', 'taken'],
         ['taken', 'taken', 'taken', 'taken', 'taken', 'taken', 'taken', 'taken'],
-        [all, all, all, 'targets,pages,realization,view,semantics,faces,graph', all, all, all, all],
+        Array(edits.length).fill(all),
     );
 }
 console.log('PASS a paragraph its widow rule moved whole is taken as its paragraph again');

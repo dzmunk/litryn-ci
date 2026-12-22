@@ -3728,7 +3728,8 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
     /* Of a text with chunks only the items holding what a reading reads are read. */
     litryn_vector children;
     litryn_vector visits;
-    TRY(litryn_vector_init(&children, m->allocator, sizeof(size_t), _Alignof(size_t)));
+    TRY(litryn_vector_init(&children, m->allocator, sizeof(litryn_authored_handle),
+                           _Alignof(litryn_authored_handle)));
     litryn_result r = litryn_vector_init(&visits, m->allocator, sizeof(litryn_semantic_visit),
                                          _Alignof(litryn_semantic_visit));
     for (size_t s = 0; r == LITRYN_OK && s < used; ++s)
@@ -3737,11 +3738,9 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
             litryn_publish_text_chunks_of(c, order[s].body);
         /* `children` is the offset of its first until every list is made. */
         litryn_semantic_visit v = {.all = !chunks, .count = children.length};
-        bool found = chunks != NULL;
-        for (size_t at = SIZE_MAX; r == LITRYN_OK && found;)
+        if (chunks)
         {
-            r = litryn_publish_text_next(chunks, LITRYN_PUBLISH_TEXT_READ, &at, &found);
-            r = r == LITRYN_OK && found ? litryn_vector_append(&children, &at, 1) : r;
+            r = litryn_publish_read_children(chunks, &children);
         }
         r = r == LITRYN_OK ? litryn_vector_append(&visits, &v, 1) : r;
     }
@@ -3750,7 +3749,7 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
     {
         const size_t first = v[s].count;
         const size_t end = s + 1 < used ? v[s + 1].count : children.length;
-        v[s].children = first < end ? (const size_t *)children.data + first : NULL;
+        v[s].children = first < end ? (const litryn_authored_handle *)children.data + first : NULL;
         v[s].count = end - first;
     }
     if (r == LITRYN_OK)

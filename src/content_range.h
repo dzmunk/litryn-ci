@@ -25,6 +25,21 @@ typedef struct litryn_content_range
     litryn_vector *occurrences, *identities;
 } litryn_content_range;
 
+/* Bases displaced by preceding changes. Context and occurrence numbers
+ * before the range still refer to the enclosing scope. Deltas are modular. */
+typedef struct litryn_content_shift
+{
+    size_t occurrence, occurrences, context, contexts, edges;
+    size_t logical, items, mappings;
+} litryn_content_shift;
+
+/* Append one retained run of places and its suppliers, preserving ownership
+ * of exactly the chunks appended, even on refusal. */
+litryn_result litryn_content_take_places(litryn_text_itemization *r,
+                                         const litryn_text_itemization_view *v, size_t first,
+                                         size_t end, const litryn_content_shift *m,
+                                         const litryn_edit_index *source, bool *refused);
+
 /* Materialize the driver's taken range [first, end). No matching here.
  * Refuse if a held record would refer into a replacement. */
 litryn_result litryn_content_range_take(const litryn_content_range *range, bool *refused);
@@ -33,11 +48,6 @@ static inline const litryn_content_occurrence *
 litryn_content_previous_occurrence(const litryn_content_realized *last, size_t i)
 {
     return (const litryn_content_occurrence *)(const void *)(last->occurrences + i * last->stride);
-}
-
-static inline bool litryn_content_positioned(const litryn_text_supplier *t)
-{
-    return t->owner.domain == LITRYN_FLOW_AUTHORED || t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA;
 }
 
 /* Both replayed and resumed walks move the same source-bearing records.
@@ -58,10 +68,4 @@ static inline bool litryn_content_move_boundary(const litryn_edit_index *source,
            litryn_edit_index_side(source, b->origin.start, &b->origin.start) != LITRYN_EDIT_INSIDE;
 }
 
-static inline bool litryn_content_move_supplier(const litryn_edit_index *source,
-                                                litryn_text_supplier *s, bool mapped)
-{
-    return !mapped || !litryn_content_positioned(s) ||
-           litryn_edit_index_side(source, s->origin_base, &s->origin_base) != LITRYN_EDIT_INSIDE;
-}
 #endif

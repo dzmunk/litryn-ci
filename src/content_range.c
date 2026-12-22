@@ -10,23 +10,18 @@
             return s_; \
     } while (0)
 
-typedef struct moving
-{
-    size_t occurrence, occurrences, context, contexts, edges;
-} moving;
-
-static size_t moved_occurrence(const moving *m, size_t o)
+static size_t moved_occurrence(const litryn_content_shift *m, size_t o)
 {
     return o != SIZE_MAX && o >= m->occurrence ? o + m->occurrences : o; /* Modular. */
 }
 
-static size_t moved_context(const moving *m, size_t c)
+static size_t moved_context(const litryn_content_shift *m, size_t c)
 {
     return c != LITRYN_TYPOGRAPHY_NONE && c >= m->context ? c + m->contexts : c; /* Modular. */
 }
 
 /* A paragraph block naming a context a taken run's contexts move: not moved with it. */
-static bool names_context(const moving *m, const litryn_publishing_paragraph *p)
+static bool names_context(const litryn_content_shift *m, const litryn_publishing_paragraph *p)
 {
     return m->contexts && p &&
            ((p->drop_cap_context && p->drop_cap_context >= m->context) ||
@@ -63,6 +58,81 @@ static litryn_result reserve_more(litryn_vector *v, size_t count)
                                         : litryn_vector_reserve(v, v->length + count);
 }
 
+static bool move_supplier(const litryn_edit_index *source, litryn_text_supplier *s, bool mapped)
+{
+    return !mapped || !litryn_text_supplier_positioned(s) ||
+           litryn_edit_index_side(source, s->origin_base, &s->origin_base) != LITRYN_EDIT_INSIDE;
+}
+
+litryn_result litryn_content_take_places(litryn_text_itemization *r,
+                                         const litryn_text_itemization_view *v, size_t first,
+                                         size_t end, const litryn_content_shift *m,
+                                         const litryn_edit_index *source, bool *refused)
+{
+    if (first > end || end > v->chunk_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (first == end)
+    {
+        return LITRYN_OK;
+    }
+    const size_t start = v->chunks[first].supplier;
+    const size_t limit = end < v->chunk_count ? v->chunks[end].supplier : v->supplier_count;
+    if (start > limit || limit > v->supplier_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(reserve_more(&r->chunks, end - first));
+    const size_t base = r->suppliers.length;
+    if (limit > start)
+    {
+        TRY(litryn_vector_append(&r->suppliers, v->suppliers + start, limit - start));
+    }
+    litryn_text_chunk_place *out = r->chunks.data;
+    litryn_text_supplier *suppliers = r->suppliers.data;
+    size_t cursor = start;
+    for (size_t i = first; i < end; ++i)
+    {
+        const litryn_text_chunk_place *was = &v->chunks[i];
+        const litryn_text_chunk *k = was->chunk;
+        if (was->supplier != cursor || k->supplier_count > limit - cursor)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (k->supplier_count && !k->reaches)
+        {
+            *refused = true;
+            return LITRYN_OK;
+        }
+        const size_t at = base + (cursor - start);
+        for (size_t s = 0; s < k->supplier_count; ++s)
+        {
+            litryn_text_supplier *x = &suppliers[at + s];
+            if (!move_supplier(source, x, k->reaches[s].mapped))
+            {
+                *refused = true;
+                return LITRYN_OK;
+            }
+            x->owner.occurrence = moved_occurrence(m, x->owner.occurrence);
+            x->context = moved_context(m, x->context);
+        }
+        cursor += k->supplier_count;
+        if (k->bytes_held > SIZE_MAX - r->chunk_bytes)
+        {
+            return LITRYN_ERROR_OVERFLOW;
+        }
+        out[r->chunks.length++] = (litryn_text_chunk_place){.chunk = k,
+                                                            .logical = was->logical + m->logical,
+                                                            .item = was->item + m->items,
+                                                            .mapping = was->mapping + m->mappings,
+                                                            .supplier = at};
+        litryn_text_chunk_hold(k);
+        r->chunk_bytes += k->bytes_held;
+    }
+    return cursor == limit ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
 litryn_result litryn_content_range_take(const litryn_content_range *range, bool *refused)
 {
     const litryn_text_itemization_view *v = &range->last->records;
@@ -72,15 +142,14 @@ litryn_result litryn_content_range_take(const litryn_content_range *range, bool 
     litryn_text_itemization *r = range->items;
     litryn_typography_store *store = range->store;
     litryn_vector *occurrences = range->occurrences;
-    const moving m = {.occurrence = from.occurrence,
-                      .occurrences = occurrences->length - from.occurrence,
-                      .context = from.context,
-                      .contexts = store->contexts.length - from.context,
-                      .edges = range->first ? range->child - from.edge : 0};
-    /* Modular: exact either way. */
-    const size_t logical = r->bytes.length - from.logical;
-    const size_t items = r->item_count - from.item;
-    const size_t mappings = r->mapping_count - from.mapping;
+    const litryn_content_shift m = {.occurrence = from.occurrence,
+                                    .occurrences = occurrences->length - from.occurrence,
+                                    .context = from.context,
+                                    .contexts = store->contexts.length - from.context,
+                                    .edges = range->first ? range->child - from.edge : 0,
+                                    .logical = r->bytes.length - from.logical,
+                                    .items = r->item_count - from.item,
+                                    .mappings = r->mapping_count - from.mapping};
     /* Contexts. */
     size_t count = 0;
     const litryn_typography_context *cs =
@@ -125,7 +194,7 @@ litryn_result litryn_content_range_take(const litryn_content_range *range, bool 
     {
         TRY(litryn_vector_append(&r->bytes, v->utf8 + from.logical, to.logical - from.logical));
     }
-    TRY(take_objects(r, v, from.logical, to.logical, logical));
+    TRY(take_objects(r, v, from.logical, to.logical, m.logical));
     const size_t paragraphs = at < v->paragraph_count ? at : v->paragraph_count;
     if (paragraphs > range->first)
     {
@@ -143,9 +212,9 @@ litryn_result litryn_content_range_take(const litryn_content_range *range, bool 
         x.identity.occurrence = moved_occurrence(&m, x.identity.occurrence);
         x.context = moved_context(&m, x.context);
         x.object_resource = x.object ? "" : x.object_resource; /* As assemble's. */
-        x.logical_start += logical;
-        x.first_item += items;
-        x.first_mapping += mappings;
+        x.logical_start += m.logical;
+        x.first_item += m.items;
+        x.first_mapping += m.mappings;
         TRY(litryn_vector_push(&r->paragraphs, &x, sizeof(x)));
         /* Held as a paragraph the flow makes holds its block, released as that one is. */
         litryn_typography_paragraph_hold(x.paragraph_defaults);
@@ -160,41 +229,13 @@ litryn_result litryn_content_range_take(const litryn_content_range *range, bool 
             return LITRYN_OK;
         }
         x.owner.occurrence = moved_occurrence(&m, x.owner.occurrence);
-        x.logical_offset += logical;
+        x.logical_offset += m.logical;
         TRY(litryn_vector_push(&r->boundaries, &x, sizeof(x)));
     }
-    TRY(reserve_more(&r->chunks, at - range->first));
-    TRY(reserve_more(&r->suppliers, to.supplier - from.supplier));
-    for (size_t i = range->first; i < at && i < v->chunk_count; ++i)
+    TRY(litryn_content_take_places(r, v, range->first, at, &m, &range->source, refused));
+    if (*refused)
     {
-        const litryn_text_chunk_place *was = &v->chunks[i];
-        const litryn_text_chunk *k = was->chunk;
-        if (k->supplier_count && !k->reaches)
-        {
-            *refused = true; /* Its origins unknown. */
-            return LITRYN_OK;
-        }
-        const size_t first = r->suppliers.length;
-        for (size_t s = 0; s < k->supplier_count; ++s)
-        {
-            litryn_text_supplier x = v->suppliers[was->supplier + s];
-            if (!litryn_content_move_supplier(&range->source, &x, k->reaches[s].mapped))
-            {
-                *refused = true;
-                return LITRYN_OK;
-            }
-            x.owner.occurrence = moved_occurrence(&m, x.owner.occurrence);
-            x.context = moved_context(&m, x.context);
-            TRY(litryn_vector_push(&r->suppliers, &x, sizeof(x)));
-        }
-        const litryn_text_chunk_place place = {.chunk = k,
-                                               .logical = was->logical + logical,
-                                               .item = was->item + items,
-                                               .mapping = was->mapping + mappings,
-                                               .supplier = first};
-        TRY(litryn_vector_push(&r->chunks, &place, sizeof(place)));
-        litryn_text_chunk_hold(k);
-        r->chunk_bytes += k->bytes_held;
+        return LITRYN_OK;
     }
     r->item_count += to.item - from.item;
     r->mapping_count += to.mapping - from.mapping;

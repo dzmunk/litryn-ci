@@ -264,6 +264,13 @@ typedef struct litryn_text_supplier
     size_t origin_base; /* Its first record's origin start; records hold theirs from it. */
 } litryn_text_supplier;
 
+/* Only these suppliers have source positions. A generated origin cannot
+ * supply a base for moving the written records of its chunk. */
+static inline bool litryn_text_supplier_positioned(const litryn_text_supplier *s)
+{
+    return s->owner.domain == LITRYN_FLOW_AUTHORED || s->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA;
+}
+
 /* An item relative to its chunk: offsets from the chunk's logical start, mappings from its first.
  * Its context is its first mapping's (an item and its first contributor are made together). */
 typedef struct litryn_text_item_record

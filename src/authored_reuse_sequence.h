@@ -18,6 +18,10 @@ void litryn_reuse_sequence_release(reuse_rope *rope);
 litryn_result litryn_reuse_sequence_build(reuse_domain *domain, const reuse_rope_item *items,
                                           size_t count, reuse_rope **out,
                                           litryn_authored_reuse_measurement *measurement);
+/* Resolve an index to a borrowed leaf and its local slot, with the same
+ * optional source prefix as sequence_get. */
+litryn_result litryn_reuse_sequence_leaf(const reuse_rope *rope, size_t index,
+                                         const reuse_rope **leaf, size_t *slot, size_t *prefix);
 litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, reuse_rope_item *out,
                                         size_t *prefix);
 /* How many items start (their gap's first byte, the width before them) at or before `position`,

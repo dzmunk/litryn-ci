@@ -186,7 +186,7 @@ typedef struct litryn_evaluated_report
 } litryn_evaluated_report;
 
 /* Borrow everything only during creation. Own all exported records/bytes afterward, items and
- * mappings by holding the itemization's chunks (whose allocator must outlive the view).
+ * mappings by holding the sealed source index (its chunk allocator must outlive the view).
  * Publication must be a nonreused host token, not an address/revision. Source
  * handles/origins are metadata only. Caller allocator remains alive. Invalid
  * descriptors and operational failures preserve *out; limits publish no view. */
@@ -232,6 +232,30 @@ typedef struct litryn_evaluated_taken
     const litryn_driver_sequence *before;
     const litryn_driver_sequence *after;
 } litryn_evaluated_taken;
+
+/* Unaltered chunks between the runs and the individually rebuilt chunks.
+ * A cursor borrows one change and can read in any order, including the
+ * chunk after the final paragraph. Movement never grants edit authority. */
+typedef struct litryn_evaluated_cursor
+{
+    const litryn_evaluated_taken *taken;
+    size_t first, end, was_first, occurrences;
+    bool kept;
+} litryn_evaluated_cursor;
+
+bool litryn_evaluated_ranges_fit(const litryn_evaluated_taken *taken, size_t was, size_t now);
+void litryn_evaluated_seek(litryn_evaluated_cursor *cursor, size_t i);
+
+/* SIZE_MAX for a rebuilt chunk. On a hit cursor->occurrences gives the
+ * modular movement of that chunk's occurrences. */
+static inline size_t litryn_evaluated_kept(litryn_evaluated_cursor *cursor, size_t i)
+{
+    if (i < cursor->first || i >= cursor->end)
+    {
+        litryn_evaluated_seek(cursor, i);
+    }
+    return cursor->kept ? cursor->was_first + (i - cursor->first) : SIZE_MAX;
+}
 
 /* A previous paragraph nominated by the authored owner of this chunk,
  * including its offset when the owner spans several paragraphs. */

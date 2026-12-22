@@ -1021,60 +1021,6 @@ static litryn_result mapping_target(mapping_walk *w, litryn_forward_targets *t, 
     return LITRYN_OK;
 }
 
-/* The chunk the targets of the story's last capture were made from that this capture's chunk i
- * replaces (litryn_visual_local): *j that chunk and *moved how far its occurrences moved, or false
- * when chunk i is made again. */
-static bool chunk_kept(const litryn_visual_local *local, size_t i, size_t *j, size_t *moved)
-{
-    *moved = 0;
-    /* Made again alone: a search of the ascending list. */
-    size_t lo = 0;
-    size_t hi = local->made_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (local->made[mid] < i)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    if (lo < local->made_count && local->made[lo] == i)
-    {
-        return false;
-    }
-    /* The runs beginning at or before it: [0, lo). */
-    const litryn_evaluated_run *r = local->runs;
-    lo = 0;
-    hi = local->run_count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (r[mid].first <= i)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    if (lo && i < r[lo - 1].first + r[lo - 1].count)
-    {
-        return false;
-    }
-    *j = i;
-    if (lo)
-    {
-        *j = r[lo - 1].was_first + r[lo - 1].was_count + (i - r[lo - 1].first - r[lo - 1].count);
-        *moved = r[lo - 1].occurrences;
-    }
-    return true;
-}
-
 /* Kept chunk `k` of the last view `x`, held at `h` of this view `v`: as it is when every Text it
  * holds is the node its occurrence realizes now and each object's origin moved as its chunk's
  * (*out k itself, held once more), else made again from the last targets moved (translated), or
@@ -1157,29 +1103,6 @@ static litryn_result chunk_kept_held(const litryn_forward_answering *c, litryn_f
     return s;
 }
 
-/* Whether the local edit's runs lie in both views, ascending and apart, and make the last view's
- * paragraphs this one's. */
-static bool runs_fit(const litryn_visual_local *local, const litryn_evaluated_snapshot *v,
-                     const litryn_evaluated_snapshot *x)
-{
-    size_t grown = x->paragraph_count; /* Modular: exact. */
-    size_t moved = 0;                  /* Modular. */
-    for (size_t k = 0; k < local->run_count; ++k)
-    {
-        const litryn_evaluated_run *r = &local->runs[k];
-        if (r->first > v->paragraph_count || r->count > v->paragraph_count - r->first ||
-            r->was_first > x->paragraph_count || r->was_count > x->paragraph_count - r->was_first ||
-            r->first != r->was_first + moved ||
-            (k && r->first < local->runs[k - 1].first + local->runs[k - 1].count))
-        {
-            return false;
-        }
-        moved += r->count - r->was_count;
-        grown += r->count - r->was_count;
-    }
-    return grown == v->paragraph_count;
-}
-
 /* A figure's object paragraph shares the record but is never a caret target. */
 static bool caret_paragraph(const litryn_text_paragraph *p)
 {
@@ -1206,7 +1129,8 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
     if (!prev || !x || !prev->spine || !prev->chunked || prev->spine->count != was_chunks ||
         v->records.chunk_count != chunks || x->records.chunk_count != was_chunks ||
         v->forward_count || x->forward_count || prev->mapping_count != x->mapping_count ||
-        prev->authorities.length != 1 || t->authorities.length != 1 || !runs_fit(local, v, x))
+        prev->authorities.length != 1 || t->authorities.length != 1 || !local->taken ||
+        !litryn_evaluated_ranges_fit(local->taken, x->paragraph_count, v->paragraph_count))
     {
         return LITRYN_OK;
     }
@@ -1248,6 +1172,7 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
     size_t moved_targets = 0;
     size_t shared_objects = 0;
     size_t first_caret = v->paragraph_count;
+    litryn_evaluated_cursor retained = {.taken = local->taken};
     size_t kept_from = SIZE_MAX;       /* The last chunk chunk i - 1 was kept from. */
     size_t last_occurrence = SIZE_MAX; /* The last target's so far. */
     for (size_t i = 0; fits && s == LITRYN_OK && i < chunks; ++i)
@@ -1258,13 +1183,12 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
         }
         litryn_forward_held h = held_at(v, true, i, total);
         const size_t m1 = i + 1 < chunks ? v->records.chunks[i + 1].mapping : v->mapping_count;
-        size_t j = 0;
-        size_t moved = 0;
-        if (chunk_kept(local, i, &j, &moved))
+        const size_t j = litryn_evaluated_kept(&retained, i);
+        if (j != SIZE_MAX)
         {
             const litryn_forward_held *was = &prev->spine->held[j];
             /* Its occurrences moved as the edit moved them, its text as its chunk's. */
-            h.occurrence = was->occurrence + moved;
+            h.occurrence = was->occurrence + retained.occurrences;
             const litryn_forward_chunk *k = was->chunk;
             fits = (k ? k->mapping_count : 0) == m1 - h.mapping &&
                    (!k || !k->target_count || i < v->paragraph_count) &&
@@ -1313,15 +1237,16 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
         }
         fits = s == LITRYN_OK;
         const litryn_forward_target *made = out.data;
-        size_t next_kept = 0;
-        size_t next_moved = 0;
         size_t next_occurrence = SIZE_MAX;
-        if (fits && i + 1 < chunks && chunk_kept(local, i + 1, &next_kept, &next_moved))
+        const size_t next_kept =
+            fits && i + 1 < chunks ? litryn_evaluated_kept(&retained, i + 1) : SIZE_MAX;
+        if (next_kept != SIZE_MAX)
         {
             const litryn_forward_held *n = &prev->spine->held[next_kept];
             if (n->chunk && n->chunk->target_count)
             {
-                next_occurrence = n->chunk->targets[0].occurrence + n->occurrence + next_moved;
+                next_occurrence =
+                    n->chunk->targets[0].occurrence + n->occurrence + retained.occurrences;
             }
         }
         for (size_t k = 0; fits && k < out.length; ++k)
@@ -1373,9 +1298,8 @@ static litryn_result chunks_taken(litryn_forward_answering *c, litryn_forward_ta
         if (caret_paragraph(&v->paragraphs[i]))
         {
             const litryn_forward_target *old = NULL;
-            size_t j = 0;
-            size_t shift = 0;
-            if (chunk_kept(local, i, &j, &shift))
+            const size_t j = litryn_evaluated_kept(&retained, i);
+            if (j != SIZE_MAX)
             {
                 while (cursor < prev->extras.length && prior[cursor].paragraph < j)
                 {

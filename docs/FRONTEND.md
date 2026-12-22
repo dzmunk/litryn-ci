@@ -711,7 +711,10 @@ The changed interval is lowered by the same classification and building rules as
 never by parsing a slice; temporary staging wrappers establish Source, Document and Content
 context and are not imported. Reusable results keep nodes, fragments, origins, issues,
 definitions and indexes in persistent page sequences: untouched pages and subtrees are shared,
-and boundary pages and directory paths copied. Every published origin is an exact current
+and boundary pages and directory paths copied. In a single read of an immutable result,
+a child query may borrow the last leaf for that result and parent. Each reference still
+resolves to a handle in the current result. The cursor cannot cross an update.
+Every published origin is an exact current
 coordinate; reused meaning never authorises a stale origin, and retired locators never become new
 authority. Definitions and issues affected by the region are rebuilt and reindexed. The private
 sidecar belongs to one result and revision; a full rebuild creates a fresh one. Known text,

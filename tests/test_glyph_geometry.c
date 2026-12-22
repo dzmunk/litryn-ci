@@ -1,5 +1,6 @@
 #include "block_geometry_fixture.h"
 #include "glyph_geometry.h"
+#include "glyph_inputs.h"
 
 #include "glyph_geometry_checks.h"
 #ifdef LITRYN_TEST_TEXT_DISPLAY
@@ -1496,6 +1497,39 @@ static bool harfbuzz_geometry(void)
 #endif
 #include "persistent_empty_layout.h"
 
+/* Frame paint order can reverse column order. A checked end only
+ * belongs to its immediate successor, including across empty lines. */
+static bool input_ranges(const litryn_line_compose_view *v, const chain *c)
+{
+    litryn_glyph_inputs inputs = {.composition = litryn_line_compose_lines_read(v),
+                                  .spacing = {.view = &c->jv},
+                                  .expansion = {.view = &c->ev},
+                                  .tracking = &c->tv,
+                                  .protrusion = &c->pv};
+    CHECK(litryn_glyph_inputs_check(&inputs, false) == LITRYN_OK);
+    static const size_t order[] = {4, 5, 2, 3, 0, 1, 1, 6};
+    for (size_t i = 0; i < sizeof(order) / sizeof(*order); ++i)
+    {
+        const size_t at = order[i];
+        litryn_glyph_line_input read;
+        CHECK(litryn_glyph_inputs_read(&inputs, at, &read) == LITRYN_OK);
+        CHECK(read.line.first_run == v->line_array[at].first_run && read.fit.input_line == at &&
+              read.margin.input_line == at);
+    }
+    CHECK(litryn_glyph_inputs_read(&inputs, v->line_count, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_line_compose_line *lines = (litryn_line_compose_line *)v->line_array;
+    const size_t saved = lines[2].first_visual_cluster;
+    lines[2].first_visual_cluster++;
+    CHECK(litryn_glyph_inputs_read(&inputs, 3, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_glyph_inputs_read(&inputs, 1, NULL) == LITRYN_OK);
+    CHECK(litryn_glyph_inputs_read(&inputs, 2, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_glyph_inputs_check(&inputs, true) == LITRYN_ERROR_INVALID_ARGUMENT);
+    lines[2].first_visual_cluster = saved;
+    CHECK(litryn_glyph_inputs_read(&inputs, 2, NULL) == LITRYN_OK);
+    CHECK(litryn_glyph_inputs_check(&inputs, true) == LITRYN_OK);
+    return true;
+}
+
 static bool frame_paint(void)
 {
     static const char document[] =
@@ -1534,6 +1568,7 @@ static bool frame_paint(void)
     CHECK(compose(&s, &backend_value, 100, &cr, &cv) && cv.line_count == 7);
     chain c = {0};
     CHECK(derive(cr.result, false, &c));
+    CHECK(input_ranges(&cv, &c));
     litryn_block_layout_request bq = {.geometry = c.g.result};
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);

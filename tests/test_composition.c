@@ -4954,6 +4954,8 @@ static bool tab_stop_values(void)
         litryn_publishing_hint hint;
         size_t kept;
     } stopless[] = {
+        {"\\style(s,tab-stops:[10mm,17,20mm])\n" PAGE "{}\n", "17",
+         LITRYN_PUBLISHING_HINT_LENGTH_UNIT, 2},
         {"\\style(s,tab-stops:[()])\n" PAGE "{}\n", "()", LITRYN_PUBLISHING_HINT_FIELD_REQUIRED, 0},
         {"\\style(s,tab-stops:[(align:end),20mm])\n" PAGE "{}\n", "(align:end)",
          LITRYN_PUBLISHING_HINT_FIELD_REQUIRED, 1},
