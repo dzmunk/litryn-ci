@@ -283,8 +283,9 @@ struct litryn_glyph_geometry_view
     /* With a reuse callback, per page: the earlier page it named, or SIZE_MAX. Such a page's
      * clusters and glyphs are unwritten. NULL without one. */
     const size_t *reused;
-    /* With the request's runs, per line: the line of the result those runs were made with that
-     * held the same records, where its run was taken, else SIZE_MAX; NULL without. */
+    /* With the request's runs, per line: the previous result's line at the
+     * corresponding origin, or SIZE_MAX. Unless runs_taken, this is only a
+     * candidate for the display to compare. NULL without a previous result. */
     const size_t *taken_lines;
     /* Beside taken_lines, per line: whether the run it took was the last result's run itself,
      * taken whole by reference (its origin, and so its line's records, unchanged). */

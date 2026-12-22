@@ -4266,6 +4266,9 @@ static bool footnote_areas(void)
         q.reuse = reuse;
         q.reuse_identity = identity;
         q.reuse_identity_length = sizeof(identity);
+        litryn_record_ids ids = {0};
+        litryn_line_origin origins[32] = {0};
+        q.ids = &ids;
         for (unsigned warm = 0; warm < 2; ++warm)
         {
             litryn_paragraph_optimizer_report r;
@@ -4278,8 +4281,19 @@ static bool footnote_areas(void)
             for (size_t a = 0; a < z.area_count; ++a)
                 CHECK(z.areas[a].region == w.areas[a].region &&
                       z.areas[a].height == w.areas[a].height);
-            /* Warm, every paragraph's plan is found, the bodies' alone and again in order. */
+            /* The trial measures the bodies alone. Discarding it must return their
+             * origins to the final placement, even across a region boundary. */
             CHECK(warm == 0 || r.reuse_misses == 0);
+            CHECK(z.line_count == w.line_count);
+            for (size_t i = 0; i < z.line_count; ++i)
+            {
+                const litryn_line_origin origin =
+                    litryn_paragraph_optimizer_line_at(z.result, i).origin;
+                CHECK(origin.making);
+                CHECK(!warm ||
+                      (origin.making == origins[i].making && origin.index == origins[i].index));
+                origins[i] = origin;
+            }
             litryn_paragraph_optimizer_destroy(r.result);
         }
         /* Even a warm plan must reject duplicate or descending mark offsets before

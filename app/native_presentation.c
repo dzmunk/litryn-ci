@@ -2709,7 +2709,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     size_t page_count = 0;
     litryn_inspection_reuse reuse = {0};
     unsigned char *passed = NULL; /* Per moved line: litryn_inspection_reuse.passed. */
-    size_t made_lines = 0;        /* litryn_inspection_reuse.made_lines */
+    size_t copied_regions = 0;
+    size_t made_lines = 0; /* litryn_inspection_reuse.made_lines */
     const litryn_native_presentation *was = policy->previous;
     if (s == LITRYN_OK && capture && syntax && authored && was && was->frame && was->inspection &&
         was->interaction.geometry && litryn_page_semantics_page_count(&was->page_semantics))
@@ -2777,6 +2778,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 .interaction = &was->interaction,
                 .lines = moves.length ? moves.data : NULL,
                 .passed = passed,
+                .copied_regions = &copied_regions,
                 .made_lines = &made_lines};
         }
     }
@@ -2866,7 +2868,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     {
         taken += passed[i] == 3u;
     }
-    /* The inspection's work: each exact line whose regions it built, each visit it made and each
+    /* The inspection's work: each exact line whose regions it built, each region copied
+     * from a previous capture, each visit it made and each
      * page entry its and its editing index's line box lookups read past. */
     if (s == LITRYN_OK && capture && policy->work)
     {
@@ -2874,6 +2877,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         s = litryn_text_display_get(litryn_render_frame_display(p.frame), &shown);
         litryn_stage_count *c = &stages.stage[LITRYN_STAGE_INSPECTION];
         c->made += reuse.pages ? made_lines : shown.exact_lines;
+        c->copied += copied_regions;
         c->walked += report->inspection_capture_visits;
         stages.reserved_cells = p.interaction.reserved_cells;
         stages.break_clusters = p.interaction.break_clusters;

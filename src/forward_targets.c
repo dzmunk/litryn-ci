@@ -73,7 +73,7 @@ static bool paragraph_kind(const litryn_forward_target *x)
            x->kind == LITRYN_FORWARD_TARGET_EMPTY_STORY;
 }
 
-size_t litryn_forward_paragraph_target(const litryn_forward_targets *t, size_t paragraph)
+size_t litryn_forward_paragraph_first(const litryn_forward_targets *t, size_t paragraph)
 {
     /* The paragraphs' targets lead the extras, in paragraph order. */
     const litryn_forward_target *x = t->extras.data;
@@ -91,6 +91,13 @@ size_t litryn_forward_paragraph_target(const litryn_forward_targets *t, size_t p
             high = middle;
         }
     }
+    return t->held_targets + low;
+}
+
+size_t litryn_forward_paragraph_target(const litryn_forward_targets *t, size_t paragraph)
+{
+    const litryn_forward_target *x = t->extras.data;
+    const size_t low = litryn_forward_paragraph_first(t, paragraph) - t->held_targets;
     return low < t->extras.length && paragraph_kind(&x[low]) && x[low].paragraph == paragraph
                ? t->held_targets + low
                : SIZE_MAX;

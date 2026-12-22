@@ -203,8 +203,10 @@ and a line's when it proved the line taken whole from the last capture
 (`litryn_inspection_reuse.passed`, `record_lines`); host and browser neither receive nor hash those
 bytes. The worker keeps every page's bindings beside its units (48 bytes and 48 a run), so a head
 whose bytes it let go is still compared and still gives its runs. Such a page whose retained head
-or bindings give its lines and runs reads none of its lines: its line count is proved by the line
-boxes at its ends, and a one-run page's bindings come from its segments. Its head is made again only
+or bindings give its lines and runs checks the line count against the boxes at its ends.
+The encoder reads each run's bases from inspection and editing segment extents. When a
+reading-order boundary cuts a segment, it uses the extent of the slice on each side.
+Finding those boundaries still reads line boxes. Its head is made again only
 when its bindings differ from the retained ones: the retained head with the new bindings, or one
 made from its records when its bytes were let go (`tests/test_publication_locality.c`: a letter on the first page changes that page's units
 and the second page's bindings alone).
@@ -467,7 +469,9 @@ another header, written as it was when the display proves it moved (verify forma
 parsed once. Its header and extent, relative to its first glyph, are kept with its text, so the
 writer reads a moved line's first glyph alone: its header is that glyph's place less the kept
 offsets, and its extent bounds every glyph's place for the writer's refusal (verify reads every
-glyph and requires the same). Run bases, page keys and the shade list are read per line. The editor paints a run on one canvas
+glyph and requires the same). Run bases, page keys, the shade list and frame glyph counts share the
+same line heads. A line with no glyphs has no head but still contributes its painted rules to the
+frame. The editor paints a run on one canvas
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse)); `tests/native_paint_reuse.mjs`
 and `tests/native_svg_oracle.mjs` decode exactly this grammar.
 

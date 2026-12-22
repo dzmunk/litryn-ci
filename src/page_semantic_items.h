@@ -9,6 +9,18 @@ typedef struct litryn_page_item_deltas
     size_t by[4];
 } litryn_page_item_deltas;
 
+/* Where a walk forward through a snapshot's items stands (litryn_page_items_range): its chunk and
+ * the last range's end. */
+typedef struct litryn_page_item_walk
+{
+    size_t at, last;
+} litryn_page_item_walk;
+
+/* A page's items: the item ending just before `low` (a hard line's break coverage reads it)
+ * through the last starting before `high`. */
+void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_item_walk *w,
+                             size_t low, size_t high, size_t *first, size_t *end);
+
 /* Compare the two item ranges and extend their common displacements.
  * Matching output never authorizes an edit. */
 bool litryn_page_items_equal(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,

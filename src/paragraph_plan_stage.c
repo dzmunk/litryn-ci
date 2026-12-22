@@ -126,3 +126,24 @@ void litryn_plan_ranges_rewind(litryn_plan_ranges *r, size_t first)
     r->source = NULL;
     r->held = 0;
 }
+
+bool litryn_plan_claim_take(litryn_plan_claim **last, litryn_plan_claim *claim, size_t paragraph)
+{
+    if (claim->owner || paragraph == SIZE_MAX || (*last && (*last)->owner > paragraph + 1))
+    {
+        return false;
+    }
+    *claim = (litryn_plan_claim){.previous = *last, .owner = paragraph + 1};
+    *last = claim;
+    return true;
+}
+
+void litryn_plan_claims_rewind(litryn_plan_claim **last, size_t first)
+{
+    while (*last && (*last)->owner > first)
+    {
+        litryn_plan_claim *claim = *last;
+        *last = claim->previous;
+        *claim = (litryn_plan_claim){0};
+    }
+}

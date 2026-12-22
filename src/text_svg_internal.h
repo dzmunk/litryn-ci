@@ -75,20 +75,17 @@ typedef struct writer
     size_t taken; /* Bytes of pages' paint taken out of `bytes` (litryn_text_svg_paging.take). */
     litryn_text_svg_limits limits;
     litryn_text_svg_work work;
-    litryn_result status;
     int64_t draw_budget;
     size_t temporary_bytes;
     litryn_text_svg_observe_fn observe;
     void *observer;
     const litryn_text_svg_graphic *graphics;
     size_t graphic_count;
-    bool pdf;
     /* While a text-stroke's outline is drawn (glyph_stroke_path): its glyph's transform, by which
      * each outline point is written in page coordinates; NULL otherwise. */
     const double *outline_matrix;
     /* While a form's outline is written (its /BBox, pdf_bbox): whether the points it writes are
-     * gathered, and their box, x0 y0 x1 y1. */
-    bool bounding;
+     * gathered (bounding), and their box, x0 y0 x1 y1. */
     double bounds[4];
     size_t proof_page; /* SIZE_MAX unless exporting one standalone SVG page. */
     litryn_text_svg_paging *paging;
@@ -122,7 +119,6 @@ typedef struct writer
     struct pdf_block *order_blocks;
     size_t *line_rank;
     size_t order_capacity, units_capacity, line_rank_count;
-    bool overprint_fill, overprint_stroke; /* ExtGStates /ovf and /ovs: one ink overprints. */
     /* PDF: what the pass before the pages works out. Sizes are in plan_sizes, in field order. */
     const litryn_text_svg_structure *structure;
     size_t *line_scope;   /* Per line: its innermost OPEN record, or SIZE_MAX. */
@@ -145,7 +141,6 @@ typedef struct writer
     /* Print colour (LANGUAGE §5): the document's inks, and what the PDF's paint uses of them,
      * worked out before the pages; the profile's object, zero for device CMYK. */
     const litryn_text_svg_inks *inks;
-    bool overprints, lab, registration;
     size_t profile_object;
     /* PDF/X-4 (inks->pdfx, NULL otherwise): the sRGB profile's object, and the XMP metadata's
      * (its length after it), after every other object. */
@@ -158,8 +153,6 @@ typedef struct writer
      * smoothing, and a PDF's page and box), which alone writes its objects; every use names
      * them. Its own index for the first and for what is not an image. */
     size_t *image_first;
-    /* Sections paint: a file's picture is placed by <use> of its one definition (image_units). */
-    bool image_refer;
     /* PDF bookmarks (LANGUAGE §7): one per titled heading, in reading order, the outline
      * dictionary at outline_object (zero: none) and each item after it, after every other object.
      */
@@ -190,9 +183,16 @@ typedef struct writer
     litryn_deflate *deflate;
     size_t deflate_bytes;
     litryn_vector body, deflated;
-    bool body_open, staging;
     /* PDF: the object streams objects that are not streams are gathered into (text_svg_pdf.c). */
     struct pdf_pack *pack;
+    litryn_result status;
+    bool pdf;
+    bool bounding;
+    bool overprint_fill, overprint_stroke; /* ExtGStates /ovf and /ovs: one ink overprints. */
+    bool overprints, lab, registration;
+    /* Sections paint: a file's picture is placed by <use> of its one definition (image_units). */
+    bool image_refer;
+    bool body_open, staging;
 } writer;
 
 /* One gradient spanning one box, as a filled shape's would (a graphic record for the shading and
@@ -278,6 +278,10 @@ typedef struct pdf_show
 /* Room a form's /BBox or a mask's region leaves past what it bounds in page space, an inch
  * (pdf_bbox, scope_regions). */
 #define FORM_ROOM 1.0
+
+/* One head per nonempty line in draw order, shared by the page's paint
+ * key, frame metadata and glyph runs. Valid until the next page. */
+litryn_result litryn_text_svg_page_heads(writer *w, const litryn_text_display_view *v, size_t p);
 
 litryn_result litryn_text_svg_append(writer *w, const char *s, size_t n);
 
@@ -573,7 +577,8 @@ static inline void stroke_room(const litryn_text_svg_graphic *g, litryn_path_seg
 static inline bool draw_face_glyph(hb_font_t *const *fonts, litryn_u64 face, litryn_u32 glyph,
                                    hb_draw_funcs_t *draw, void *data, litryn_result *status)
 {
-    hb_font_t *base = fonts[litryn_font_face_id(face) - 1], *font = NULL;
+    hb_font_t *base = fonts[litryn_font_face_id(face) - 1];
+    hb_font_t *font = NULL;
     *status = litryn_font_opentype_instance(base, face, &font);
     if (*status != LITRYN_OK)
     {

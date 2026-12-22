@@ -1,6 +1,7 @@
 #include "document_fixture.h"
 #include "document_preview.h"
 #include "evaluated_html.h"
+#include "snapshot_chunks.h"
 #include <stdio.h>
 
 /* The immutable comparison key outlives a release and restore of the
@@ -247,7 +248,47 @@ static bool html_publication(void)
     return true;
 }
 
+/* The mapping targets, paragraph targets and forwarded gaps each
+ * retain their order. A unit containing no targets is skipped. */
+static bool target_ranges(void)
+{
+    test_allocator_state a = {0};
+    const litryn_allocator allocator = test_allocator_make(&a);
+    const size_t bytes = sizeof(litryn_forward_spine) + 7 * sizeof(litryn_forward_held);
+    litryn_forward_spine *spine = NULL;
+    CHECK(litryn_allocate(allocator, bytes, _Alignof(litryn_forward_spine), (void **)&spine) ==
+          LITRYN_OK);
+    spine->count = 7;
+    const size_t firsts[] = {0, 0, 2, 2, 2, 3, 4};
+    for (size_t i = 0; i < 7; ++i)
+    {
+        spine->held[i].target = firsts[i];
+    }
+    const outline_chunk o[8] = {[0] = {.limit = 2}, [2] = {.limit = 4}, [4] = {.limit = 7}};
+    litryn_forward_target extras[] = {{.kind = LITRYN_FORWARD_TARGET_BLANKLINE, .paragraph = 2},
+                                      {.kind = LITRYN_FORWARD_TARGET_BLANKLINE, .paragraph = 3},
+                                      {.kind = LITRYN_FORWARD_TARGET_BLANKLINE, .paragraph = 4},
+                                      {.kind = LITRYN_FORWARD_TARGET_GAP}};
+    const litryn_forward_targets t = {.spine = spine,
+                                      .held_targets = 4,
+                                      .chunked = true,
+                                      .blank_targets = 3,
+                                      .extras = {.data = extras, .length = 4}};
+    const size_t ends[] = {2, 4, 6, 7, 8};
+    size_t i = 0;
+    size_t paragraph = 0;
+    for (size_t k = 0; k < sizeof(ends) / sizeof(*ends); ++k)
+    {
+        i = litryn_snapshot_target_end(&t, o, 6, i, &paragraph);
+        CHECK(i == ends[k]);
+    }
+    CHECK(i == litryn_forward_target_count(&t));
+    litryn_deallocate(allocator, spine, bytes, _Alignof(litryn_forward_spine));
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
 int main(void)
 {
-    return unit_key() && html_publication() ? 0 : 1;
+    return unit_key() && target_ranges() && html_publication() ? 0 : 1;
 }

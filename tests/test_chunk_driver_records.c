@@ -496,6 +496,81 @@ static void repeated_records_skip_claimed_candidates(void)
     CHECK(!state.live_count && !state.metadata_error);
 }
 
+/* Change two ranges with an untouched gap. A third range may attempt a
+ * duplicate claim. The first range contains equal shape keys in a different
+ * order from its source indices. */
+static litryn_result moving_make(void *user, litryn_driver_build *build, size_t at, size_t *to,
+                                 unsigned why, const void *prefix, const size_t *bases, bool *made)
+{
+    runs_model *m = user;
+    if (why != LITRYN_DRIVER_NAMED)
+    {
+        return runs_make(user, build, at, to, why, prefix, bases, made);
+    }
+    *made = true;
+    if (at == 6)
+    {
+        for (size_t i = at; i < *to; ++i)
+        {
+            const litryn_result s = add_item(m, build, i);
+            if (s != LITRYN_OK)
+            {
+                return s;
+            }
+        }
+        return LITRYN_OK;
+    }
+    CHECK(at == 22 || at == 31);
+    CHECK(litryn_driver_build_displaced(build, m->retain) ==
+          (at == 22 && m->items[7].content != 107));
+    const size_t count[LITRYN_DRIVER_SPACES] = {1};
+    const litryn_result s = litryn_driver_build_chunk(build, m->items[at].identity, count, NULL);
+    return s == LITRYN_OK ? litryn_driver_build_retain(build, m->retain) : s;
+}
+
+static void a_moved_record_leaves_the_change_once(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    runs_model m;
+    runs_init(&m, a);
+    litryn_record_ids ids = {0};
+    litryn_driver_sequence *last = NULL;
+    CHECK(runs_full(&m, a, &ids, &last) == LITRYN_OK);
+    litryn_driver_chunk old;
+    CHECK(litryn_driver_sequence_chunk(last, 7, &old) == LITRYN_OK);
+    m.retain = &old;
+    const litryn_u64 names[] = {7, 8, 9, 10, 11, 23, 32};
+    litryn_driver_change change = {.identities = names, .count = 6};
+    litryn_driver_stage stage = runs_stage(&m, &ids, true);
+    stage.make = moving_make;
+    litryn_driver_report report;
+    litryn_driver_sequence *now = NULL;
+    m.items[22] = m.items[7];
+    m.items[7] = (item){.identity = 71, .content = 777};
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) == LITRYN_OK && now);
+    CHECK(report.backdated == 5 && report.gone.count == 1 && report.gone.identities[0] == 23);
+    litryn_u64 id = 0;
+    CHECK(record_at(now, 22, &id) == old.record && id == old.id && ids.next == ITEMS + 1);
+    runs_check(&m, now);
+    litryn_driver_sequence_drop(now);
+    now = NULL;
+    /* The later replacement cannot take the same occurrence twice. */
+    m.items[31] = m.items[22];
+    change.count = 7;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !now);
+    /* Nor can it take one the earlier replacement matched by value. */
+    change.count = 6;
+    m.items[7].content = 107;
+    CHECK(litryn_driver_walk(a, last, &change, &stage, &report, &now) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !now);
+    litryn_driver_sequence_drop(last);
+    CHECK(!state.live_count && !state.metadata_error);
+}
+
 /* An inserted twin precedes the retained item. Only the twin needs an id. */
 static void a_retained_occurrence_claims_its_record_first(void)
 {
@@ -1327,6 +1402,7 @@ int main(void)
     new_chunks_take_new_ids_and_taken_ones_keep_theirs();
     repeated_records_skip_claimed_candidates();
     a_retained_occurrence_claims_its_record_first();
+    a_moved_record_leaves_the_change_once();
     a_made_chunk_equal_to_one_it_replaced_stands_for_it();
     verify_makes_every_taken_chunk_and_refuses_a_difference();
     records_live_in_their_store_and_go_with_their_last_holder();

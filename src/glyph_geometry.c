@@ -2592,7 +2592,8 @@ static bool changing(const builder *b, litryn_u64 identity)
            bsearch(&identity, b->changing, b->changing_count, sizeof(litryn_u64), by_id);
 }
 
-/* A replacement may move whole runs within it. Keep the record when
+/* A replacement can move a whole run within it or from an earlier
+ * replacement in this walk. Keep the record when
  * every origin stands once in order and the run reads no placement.
  * An extra line continuing an origin over a break still needs a make. */
 static litryn_result retain_run(builder *b, litryn_driver_build *build,
@@ -2704,7 +2705,8 @@ static litryn_result run_make(void *user, litryn_driver_build *build, size_t at,
         if (records)
         {
             bool retained = false;
-            if (found && prior.index >= at && prior.index < *end)
+            if (found && prior.index < *end &&
+                (prior.index >= at || litryn_driver_build_displaced(build, &prior)))
             {
                 TRY(retain_run(b, build, &prior, li, count, &retained));
             }
@@ -3141,22 +3143,27 @@ static litryn_result recordless(builder *b, const litryn_driver_sequence *s, siz
     return LITRYN_OK;
 }
 
-/* Run `run` used by lines [first, first + count): appended to the view's runs (*use its index),
- * held, its records counting from those lines' least cluster and glyph (run_bases). */
-/* The line of the last result a line of a run made again was kept as (kept_making): the line at
- * its index in that line's run, which the last sequence holds; SIZE_MAX for none. A run continued
- * over a break there holds more lines than its origins: its line is not named, counted. */
-static size_t kept_line(builder *b, size_t li, litryn_driver_cursor *cursor,
-                        const litryn_driver_chunk *prior)
+/* The previous sequence may still hold this origin even when the run's
+ * records had to be rebuilt. A stored plan can also carry a hint from a
+ * much earlier build. Try that only if its own origin is absent.
+ * Neither lookup proves the display records are equal. */
+static size_t candidate_line(builder *b, size_t li, litryn_driver_cursor *cursor,
+                             const litryn_driver_chunk *prior, bool named)
 {
-    const litryn_line_origin o = line_origin(b, li);
-    const litryn_line_origin was = {
-        .making = o.kept_making, .index = o.kept_index, .lines = o.kept_lines};
-    const litryn_u64 id = litryn_line_origin_run_id(was);
+    litryn_line_origin was = line_origin(b, li);
     litryn_driver_chunk other;
-    if (!prior || prior->identity != id)
+    /* The caller already looked up a named chunk for the whole run. */
+    if (!named && litryn_driver_cursor_read_unique(b->last_runs, cursor,
+                                                   litryn_line_origin_run_id(was), &other))
     {
-        if (!litryn_driver_cursor_read_unique(b->last_runs, cursor, id, &other))
+        prior = &other;
+    }
+    if (!prior)
+    {
+        was = (litryn_line_origin){
+            .making = was.kept_making, .index = was.kept_index, .lines = was.kept_lines};
+        if (!litryn_driver_cursor_read_unique(b->last_runs, cursor, litryn_line_origin_run_id(was),
+                                              &other))
         {
             return SIZE_MAX;
         }
@@ -3173,6 +3180,8 @@ static size_t kept_line(builder *b, size_t li, litryn_driver_cursor *cursor,
     return prior->base[0] + (was.index - first);
 }
 
+/* Run `run` used by lines [first, first + count): appended to the view's runs (*use its index),
+ * held, its records counting from those lines' least cluster and glyph (run_bases). */
 static litryn_result add_use(builder *b, size_t first, size_t count, const litryn_glyph_run *run,
                              litryn_u32 *use)
 {
@@ -3208,7 +3217,7 @@ static litryn_result add_use(builder *b, size_t first, size_t count, const litry
 /* The runs of `*s` holding the lines of the pages from `from_page` whose runs hold records made
  * where they hold none (a second walk naming them), then each such line given its run
  * (line_runs, the view's runs) and glyph count, and its line in the last result where its run was
- * taken from it (taken_lines). */
+ * taken from it or its origin names a candidate (taken_lines). */
 static litryn_result use_runs(builder *b, litryn_driver_sequence **s, size_t from_page)
 {
     litryn_glyph_geometry_result *r = b->result;
@@ -3271,8 +3280,10 @@ static litryn_result use_runs(builder *b, litryn_driver_sequence **s, size_t fro
                 lines[li].glyph_count = run->lines[k].glyph_count;
                 if (r->taken_lines)
                 {
-                    r->taken_lines[li] =
-                        was != SIZE_MAX ? was + k : kept_line(b, li, &prior, found ? &last : NULL);
+                    r->taken_lines[li] = was != SIZE_MAX
+                                             ? was + k
+                                             : candidate_line(b, li, &prior, found ? &last : NULL,
+                                                              chunk.identity != 0);
                     r->runs_taken[li] = was != SIZE_MAX;
                 }
             }

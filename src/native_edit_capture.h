@@ -3,6 +3,14 @@
 #include "inspection_capture.h"
 #include "native_edit.h"
 
+static inline int64_t litryn_native_edit_line_top(const litryn_text_display_view *d, size_t line,
+                                                  int64_t top)
+{
+    return d->framed && top < litryn_text_display_line_box(d, line).top
+               ? litryn_text_display_line_box(d, line).top
+               : top;
+}
+
 /* Private, native-only stop evidence. Dense order is identical to query stop IDs;
  * source/revision belong to the query identity. Never serialized to Wasm. */
 typedef struct litryn_native_edit_source

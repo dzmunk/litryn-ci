@@ -375,6 +375,21 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
                  * paragraph keeps the record that holds its target. */
                 CHECK(work.shared_object_chunks >= (work_paragraphs[document][length] + 2) / 3);
             }
+            /* Splitting prose can push a short slice of a page onto
+             * the next one. Joining can bring it back before the longer
+             * slice. Both still have the same backing chunk. */
+            if (document == 0 && (e == 1 || e == 2))
+            {
+                CHECK(!work.stage[LITRYN_STAGE_INSPECTION].copied);
+            }
+            /* The split and join change pagination around the notes. Even
+             * at the least favorable page boundary, new inspection lines
+             * should fit on one page. A stored plan can have an older
+             * origin hint as well as a match in the previous layout. */
+            if (document == 1 && (e == 1 || e == 2) && k == 1)
+            {
+                CHECK(work.stage[LITRYN_STAGE_INSPECTION].made <= 27);
+            }
             /* The list contains repeated items. A split, join or marker
              * edit must keep the placement of unaffected pages. Count
              * held page references as well as fresh glyph geometry. */

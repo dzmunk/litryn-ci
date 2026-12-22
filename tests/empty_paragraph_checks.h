@@ -21,6 +21,7 @@ static bool marker_edits(size_t count)
     session_native.retention_allocator = litryn_allocator_system();
     session_native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
     session_native.work = &work;
+    session_native.update_sections = true;
     session t;
     CHECK(session_open(&t, source, n + 2, true, 0));
     session_native = saved;
@@ -35,6 +36,13 @@ static bool marker_edits(size_t count)
         CHECK(session_edit(&t, at, at + (remove ? width : 0), remove ? "" : more));
         const litryn_stage_count realized = work.stage[LITRYN_STAGE_REALIZATION];
         const litryn_stage_count targets = work.stage[LITRYN_STAGE_TARGETS];
+        /* All targets share byte zero. Verify writes every tuple once
+         * for the independent cold comparison. The warm writer compares
+         * the same number and makes only the incomplete unit. */
+        const size_t added[] = {1, 2, 1, 0, 1, 0};
+        const size_t total = count + added[i];
+        const litryn_stage_count html = work.stage[LITRYN_STAGE_HTML];
+        CHECK(html.compared == total && html.made == total + total % 128);
         CHECK(targets.compared == 1);
         CHECK(realized.made && realized.made <= 3 && targets.made && targets.made <= 2);
         /* The first four edits are at the end and leave the page count unchanged.

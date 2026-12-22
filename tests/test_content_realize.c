@@ -1127,6 +1127,11 @@ static bool item_search_matches_scan(const litryn_text_itemization_view *v)
         empty += v->chunks[c].item == v->chunks[c + 1].item;
     }
     CHECK(empty);
+    /* A search must also work on the chunks alone. Resolve the oracle
+     * against complete, independently expanded items. */
+    litryn_text_itemization_view positions = *v;
+    positions.suppliers = NULL;
+    positions.supplier_count = 0;
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};
@@ -1138,7 +1143,8 @@ static bool item_search_matches_scan(const litryn_text_itemization_view *v)
             for (size_t i = 0; i < v->item_count; ++i)
             {
                 const litryn_text_item t = litryn_text_item_get(v, i);
-                if (litryn_text_item_reaches(&t, bounds[b], x))
+                const size_t end = t.logical_start + t.logical_length;
+                if (b == 0 ? end > x : b == 1 ? end >= x : t.logical_start >= x)
                 {
                     expected = i;
                     break;
@@ -1150,7 +1156,7 @@ static bool item_search_matches_scan(const litryn_text_itemization_view *v)
                 {
                     size_t at = start;
                     size_t probes = 0;
-                    CHECK(litryn_text_item_search(v, &at, bounds[b], x,
+                    CHECK(litryn_text_item_search(&positions, &at, bounds[b], x,
                                                   h > v->item_count ? SIZE_MAX : h,
                                                   &probes) == expected);
                 }

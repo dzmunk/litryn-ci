@@ -707,13 +707,18 @@ typedef enum litryn_text_item_bound
     LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST
 } litryn_text_item_bound;
 
-static inline bool litryn_text_item_reaches(const litryn_text_item *t, litryn_text_item_bound b,
-                                            size_t x)
+/* Bounds read only a record's logical extent. Its context, mappings and
+ * suppliers are needed when the caller consumes the item, never to find it. */
+static inline bool litryn_text_item_reaches(const litryn_text_itemization_view *v, size_t *at,
+                                            size_t i, litryn_text_item_bound b, size_t x)
 {
-    const size_t end = t->logical_start + t->logical_length;
+    const litryn_text_chunk_place *c = &v->chunks[litryn_text_chunk_of_item(v, at, i)];
+    const litryn_text_item_record r = litryn_text_chunk_item(c->chunk, i - c->item);
+    const size_t start = c->logical + r.logical_start;
+    const size_t end = start + r.logical_length;
     return b == LITRYN_TEXT_ITEM_ENDS_PAST         ? end > x
            : b == LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST ? end >= x
-                                                   : t->logical_start >= x;
+                                                   : start >= x;
 }
 
 /* The first item meeting the bound (item_count for none). A caller walking forward passes the
@@ -733,16 +738,14 @@ static inline size_t litryn_text_item_search(const litryn_text_itemization_view 
     if (hint < v->item_count)
     {
         ++*probes;
-        const litryn_text_item h = litryn_text_item_at(v, at, hint);
-        if (litryn_text_item_reaches(&h, b, x))
+        if (litryn_text_item_reaches(v, at, hint, b, x))
         {
             if (!hint)
             {
                 return hint;
             }
             ++*probes;
-            const litryn_text_item before = litryn_text_item_at(v, at, hint - 1);
-            if (!litryn_text_item_reaches(&before, b, x))
+            if (!litryn_text_item_reaches(v, at, hint - 1, b, x))
             {
                 return hint;
             }
@@ -754,8 +757,7 @@ static inline size_t litryn_text_item_search(const litryn_text_itemization_view 
                 return v->item_count;
             }
             ++*probes;
-            const litryn_text_item next = litryn_text_item_at(v, at, hint + 1);
-            if (litryn_text_item_reaches(&next, b, x))
+            if (litryn_text_item_reaches(v, at, hint + 1, b, x))
             {
                 return hint + 1;
             }
@@ -774,8 +776,7 @@ static inline size_t litryn_text_item_search(const litryn_text_itemization_view 
         if (first < v->item_count)
         {
             ++*probes;
-            const litryn_text_item t = litryn_text_item_at(v, &c, first);
-            reaches = litryn_text_item_reaches(&t, b, x);
+            reaches = litryn_text_item_reaches(v, &c, first, b, x);
         }
         if (reaches)
         {
@@ -799,8 +800,7 @@ static inline size_t litryn_text_item_search(const litryn_text_itemization_view 
     {
         const size_t mid = low + (high - low) / 2;
         ++*probes;
-        const litryn_text_item t = litryn_text_item_at(v, at, mid);
-        if (litryn_text_item_reaches(&t, b, x))
+        if (litryn_text_item_reaches(v, at, mid, b, x))
         {
             high = mid;
         }

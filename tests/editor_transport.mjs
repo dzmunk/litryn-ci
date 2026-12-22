@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
+import { engineFetch } from '../apps/editor/browser/engine_fetch.mjs';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
 import { sessionPhase } from '../apps/editor/src/core/session_phase.ts';
 const bundle = buildSync({
@@ -13,6 +15,64 @@ const bundle = buildSync({
 const { createTransport } = await import(
     'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
+// A deadline can expire before there is a worker to receive the command.
+// Check detachment before resolving startup, even when another caller waits.
+{
+    const location = new URL('https://example.test/'),
+        token = 'a'.repeat(36),
+        url = '/' + token + '/command',
+        sent = [];
+    const engine = {
+        postMessage({ request }, [port]) {
+            sent.push(request.body);
+            port.postMessage({ status: 200, body: 'ok' });
+            port.close();
+        },
+    };
+    const startup = Promise.withResolvers();
+    const send = engineFetch(assert.fail, location, token, engine, startup.promise);
+    const command = (body, signal) =>
+        send(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            signal,
+        });
+    const first = new AbortController();
+    const second = new AbortController();
+    const expired = command('expired', first.signal);
+    const active = command('active', second.signal);
+    assert.equal(getEventListeners(first.signal, 'abort').length, 1);
+    first.abort(new DOMException('deadline', 'TimeoutError'));
+    await assert.rejects(expired, (error) => error === first.signal.reason);
+    assert.equal(getEventListeners(first.signal, 'abort').length, 0);
+    assert.deepEqual(sent, []);
+    const late = new AbortController();
+    const crossed = command('crossed', late.signal);
+    startup.resolve();
+    await Promise.resolve();
+    late.abort();
+    await assert.rejects(crossed, (error) => error === late.signal.reason);
+    assert.equal(await (await active).text(), 'ok');
+    assert.equal(getEventListeners(second.signal, 'abort').length, 0);
+    assert.equal(await (await command('ready')).text(), 'ok');
+    await assert.rejects(
+        command('cancelled', first.signal),
+        (error) => error === first.signal.reason,
+    );
+    assert.deepEqual(sent, ['active', 'ready']);
+
+    const failed = Promise.withResolvers();
+    const broken = engineFetch(assert.fail, location, token, engine, failed.promise);
+    const pending = broken(url, { signal: second.signal });
+    const cause = Error('damaged engine');
+    failed.reject(cause);
+    const refused = (error) => error.name === 'EngineRefused' && error.cause === cause;
+    await assert.rejects(pending, refused);
+    await assert.rejects(broken(url), refused);
+    assert.equal(getEventListeners(second.signal, 'abort').length, 0);
+}
+
 // The editor's lost connection (messages/say.ts), as the composition root gives it.
 class ConnectionLost extends Error {
     name = 'ConnectionLost';

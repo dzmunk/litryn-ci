@@ -15,20 +15,6 @@ _Static_assert(LITRYN_DRIVER_SPACES == LITRYN_BLOCK_METRICS,
             return status_; \
     } while (0)
 
-/* A made chunk waiting to be placed: its further identities, reads and prefix value in the
- * build's vectors; its record, held by the build, and the id of the chunk it stands for when
- * backdated. */
-typedef struct pending
-{
-    size_t count[LITRYN_DRIVER_SPACES];
-    litryn_u64 identity;
-    size_t first_identity, identity_count, first_read, read_count;
-    const void *record;
-    litryn_u64 id, label, flags;
-    size_t retained; /* One plus the old index explicitly claimed within this replacement. */
-    bool backdated;
-} pending;
-
 static const unsigned char *extra_values(const extra *x)
 {
     return (const unsigned char *)(const void *)(extra_reads(x) + x->read_count);
@@ -462,7 +448,10 @@ static litryn_result commit(litryn_driver_build *b, index_from *from, litryn_dri
                                rounded(rounded(sizeof(litryn_driver_sequence)) + b->prefix_size));
     if (gone)
     {
-        memcpy(ids, from->gone, gone * sizeof(*ids));
+        for (size_t i = 0; i < gone; ++i)
+        {
+            ids[i] = from->gone[i].id;
+        }
     }
     *q = (litryn_driver_sequence){.allocator = b->allocator,
                                   .references = 1,
@@ -559,8 +548,8 @@ void litryn_driver_sequence_totals(const litryn_driver_sequence *s,
 }
 
 /* An entry as a chunk, its bases given. */
-static void chunk_of(const litryn_driver_sequence *s, const entry *e, size_t index,
-                     litryn_driver_chunk *out)
+void litryn_driver_chunk_of(const litryn_driver_sequence *s, const entry *e, size_t index,
+                            litryn_driver_chunk *out)
 {
     const extra *x = e->extra;
     *out =
@@ -589,7 +578,7 @@ litryn_result litryn_driver_sequence_chunk(const litryn_driver_sequence *s, size
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    chunk_of(s, litryn_blocks_get(&s->chunks, index), index, out);
+    litryn_driver_chunk_of(s, litryn_blocks_get(&s->chunks, index), index, out);
     (void)litryn_driver_sequence_bases(s, index, out->base);
     return LITRYN_OK;
 }
@@ -669,7 +658,7 @@ bool litryn_driver_cursor_chunk(const litryn_driver_cursor *c, litryn_driver_chu
     {
         return false;
     }
-    chunk_of(c->sequence, e, c->index, out);
+    litryn_driver_chunk_of(c->sequence, e, c->index, out);
     memcpy(out->base, c->base, sizeof(out->base));
     return true;
 }
@@ -725,8 +714,8 @@ const void *litryn_driver_cursor_record(const litryn_driver_cursor *c)
 
 /* Whether two chunks are of the same identities, counts and reads, and hand on the same prefix
  * value (`prefix_size` bytes). */
-static bool same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *y,
-                       size_t prefix_size)
+bool litryn_driver_same_chunk(const litryn_driver_chunk *x, const litryn_driver_chunk *y,
+                              size_t prefix_size)
 {
     if (x->identity != y->identity || x->identity_count != y->identity_count ||
         (x->identity_count > 1 &&
@@ -772,7 +761,8 @@ bool litryn_driver_sequence_equal(const litryn_driver_sequence *a, const litryn_
     litryn_driver_chunk q;
     while (litryn_driver_cursor_chunk(&x, &p))
     {
-        if (!litryn_driver_cursor_chunk(&y, &q) || !same_chunk(&p, &q, a->prefix_size))
+        if (!litryn_driver_cursor_chunk(&y, &q) ||
+            !litryn_driver_same_chunk(&p, &q, a->prefix_size))
         {
             return false;
         }
@@ -810,40 +800,6 @@ typedef struct dirty
     unsigned why;
 } dirty;
 
-/* A candidate a made chunk may stand for: a replaced chunk's shape and index. */
-typedef struct candidate
-{
-    litryn_u64 shape;
-    size_t chunk;
-    /* Zero until claimed. Then the first index past a run of claimed
-     * candidates, possibly itself claimed by a later match. */
-    size_t next;
-} candidate;
-
-/* The walk's state: the build, the sums handed on so far and the prefix value, whether every chunk
- * made equals the one it replaced and is made from and reads what it did, the runs made from or
- * reading other keys (splice, ascending), and the bytes of the replaced chunks' extras. The last
- * chunks [region, region_end) are those the build's waiting chunks replace (`region` SIZE_MAX with
- * none waiting); `gone` the replaced ids no made chunk stands for. */
-typedef struct walk
-{
-    litryn_allocator scratch;
-    const litryn_driver_sequence *last;
-    const litryn_driver_stage *stage;
-    litryn_driver_build build;
-    size_t sums[LITRYN_DRIVER_SPACES];
-    unsigned char *handed; /* prefix_size bytes; NULL for zero. */
-    bool same, index_same;
-    litryn_vector splices;
-    size_t replaced_bytes;
-    size_t region, region_end;
-    litryn_vector gone, candidates;
-    litryn_u64 label;      /* The label of the build's last chunk, placed or waiting; 0 for none. */
-    litryn_vector crowded; /* The first chunks of made runs given no free label (relabel). */
-    litryn_driver_report *report;
-    bool cold; /* Verify met a taken chunk the stage could not make alone (cold_compare). */
-} walk;
-
 /* The prefix value the last sequence handed into its chunk j. */
 static const void *handed_into(const litryn_driver_sequence *s, size_t j)
 {
@@ -875,164 +831,6 @@ static bool converged(const walk *w, size_t j)
            !memcmp(w->handed, handed_into(w->last, j), w->last->prefix_size);
 }
 
-static int by_shape(const void *a, const void *b)
-{
-    const candidate *x = a;
-    const candidate *y = b;
-    return x->shape != y->shape ? (x->shape > y->shape) - (x->shape < y->shape)
-                                : (x->chunk > y->chunk) - (x->chunk < y->chunk);
-}
-
-/* Waiting chunk `i` of the build, as a chunk. */
-static void made_chunk(const litryn_driver_build *b, size_t i, litryn_driver_chunk *out);
-
-/* The waiting chunks, which replace the last chunks [region, region_end), each standing for one
- * of those its record equals (found by shape among them alone, so the work follows the run made),
- * backdated; the replaced ids none stands for are gone. Whether every waiting chunk holds the
- * record of the one at its place. */
-static litryn_result backdate(walk *w)
-{
-    const size_t at = w->region;
-    const size_t end = w->region_end;
-    w->region = SIZE_MAX;
-    if (at == SIZE_MAX)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_driver_stage *stage = w->stage;
-    pending *p = w->build.chunks.data;
-    const size_t n = w->build.chunks.length;
-    litryn_vector_clear(&w->candidates);
-    if (stage->equal && n)
-    {
-        TRY(litryn_vector_reserve(&w->candidates, end - at));
-        for (size_t j = at; j < end; ++j)
-        {
-            litryn_driver_chunk was;
-            chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
-            candidate c = {.chunk = j};
-            stage->shape(stage->user, &was, &c.shape);
-            TRY(litryn_vector_append(&w->candidates, &c, 1));
-        }
-        candidate *c = w->candidates.data;
-        const size_t m = w->candidates.length;
-        /* Claim old occurrences before sorting. An equal record made
-         * earlier must never take an id already retained further on. */
-        for (size_t i = 0; i < n; ++i)
-        {
-            if (!p[i].retained)
-            {
-                continue;
-            }
-            const size_t j = p[i].retained - 1;
-            if (j < at || j >= end || c[j - at].next)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            litryn_driver_chunk now;
-            litryn_driver_chunk was;
-            made_chunk(&w->build, i, &now);
-            chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
-            if (now.id != was.id || now.record != was.record ||
-                !same_chunk(&now, &was, w->last->prefix_size))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            c[j - at].next = SIZE_MAX;
-            p[i].backdated = true;
-            ++w->report->backdated;
-        }
-        if (m > 1)
-        {
-            qsort(c, m, sizeof(*c), by_shape);
-        }
-        for (size_t i = 0; i < n; ++i)
-        {
-            if (p[i].backdated)
-            {
-                continue;
-            }
-            litryn_driver_chunk now;
-            made_chunk(&w->build, i, &now);
-            litryn_u64 shape = 0;
-            stage->shape(stage->user, &now, &shape);
-            size_t lo = 0;
-            size_t hi = m;
-            while (lo < hi)
-            {
-                const size_t mid = lo + (hi - lo) / 2;
-                if (c[mid].shape < shape)
-                {
-                    lo = mid + 1;
-                }
-                else
-                {
-                    hi = mid;
-                }
-            }
-            /* Keep the first unmatched candidate of each run reachable.
-             * Collapse only claimed neighbours. A rejected candidate can
-             * still match another record of this shape. */
-            size_t run = lo;
-            while (lo < m && c[lo].shape == shape)
-            {
-                ++w->report->candidate_visits;
-                if (c[lo].next)
-                {
-                    lo = c[lo].next == SIZE_MAX ? lo + 1 : c[lo].next;
-                    c[run].next = lo;
-                    continue;
-                }
-                litryn_driver_chunk was;
-                chunk_of(w->last, litryn_blocks_get(&w->last->chunks, c[lo].chunk), c[lo].chunk,
-                         &was);
-                bool equal = false;
-                ++w->report->equal_calls;
-                TRY(stage->equal(stage->user, &now, &was, &equal));
-                if (!equal)
-                {
-                    ++lo;
-                    run = lo;
-                    continue;
-                }
-                if (was.record)
-                {
-                    w->build.records->hold(w->build.records->user, was.record);
-                }
-                if (p[i].record)
-                {
-                    w->build.records->drop(w->build.records->user, p[i].record);
-                }
-                p[i].record = was.record;
-                p[i].id = was.id;
-                p[i].backdated = true;
-                c[lo].next = lo + 1;
-                c[run].next = lo + 1;
-                ++w->report->backdated;
-                break;
-            }
-        }
-    }
-    /* The candidates, when found, in any order; else the replaced chunks. */
-    const candidate *c = w->candidates.data;
-    const size_t m = w->candidates.length;
-    for (size_t i = 0; i < (m ? m : end - at); ++i)
-    {
-        const size_t j = m ? c[i].chunk : at + i;
-        const entry *e = litryn_blocks_get(&w->last->chunks, j);
-        const litryn_u64 id = e->extra ? e->extra->id : 0;
-        if (id && !(m && c[i].next))
-        {
-            TRY(litryn_vector_append(&w->gone, &id, 1));
-        }
-        if (n == end - at && (e->extra ? e->extra->record : NULL) != p[j - at].record)
-        {
-            w->same = false;
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* Every chunk of [first, end) made again as the stage would make it now and compared with the
  * one taken: the oracle of litryn_driver_stage.verify. */
 static litryn_result verify(walk *w, size_t first, size_t end)
@@ -1052,7 +850,7 @@ static litryn_result verify(walk *w, size_t first, size_t end)
         litryn_result s =
             stage->make(stage->user, &scratch, j, &to, LITRYN_DRIVER_VERIFY, handed, sums, &made);
         litryn_driver_chunk was;
-        chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
+        litryn_driver_chunk_of(w->last, litryn_blocks_get(&w->last->chunks, j), j, &was);
         if (s == LITRYN_OK && made && (to != j + 1 || scratch.chunks.length != 1))
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1060,8 +858,8 @@ static litryn_result verify(walk *w, size_t first, size_t end)
         if (s == LITRYN_OK && made)
         {
             litryn_driver_chunk now;
-            made_chunk(&scratch, 0, &now);
-            bool equal = same_chunk(&now, &was, prefix_size);
+            litryn_driver_made_chunk(&scratch, 0, &now);
+            bool equal = litryn_driver_same_chunk(&now, &was, prefix_size);
             if (equal && (now.record || was.record))
             {
                 ++w->report->equal_calls;
@@ -1097,7 +895,7 @@ static litryn_result take(walk *w, size_t first, size_t end)
 {
     size_t from[LITRYN_DRIVER_SPACES];
     size_t to[LITRYN_DRIVER_SPACES];
-    TRY(backdate(w));
+    TRY(litryn_driver_backdate(w));
     if (w->stage->verify)
     {
         TRY(verify(w, first, end));
@@ -1121,7 +919,7 @@ static litryn_result take(walk *w, size_t first, size_t end)
 }
 
 /* Waiting chunk `i` of the build, as a chunk. */
-static void made_chunk(const litryn_driver_build *b, size_t i, litryn_driver_chunk *out)
+void litryn_driver_made_chunk(const litryn_driver_build *b, size_t i, litryn_driver_chunk *out)
 {
     const pending *p = (const pending *)b->chunks.data + i;
     /* A vector nothing was appended to holds no array: no offset is taken into it. */
@@ -1208,12 +1006,13 @@ static litryn_result make(walk *w, size_t at, size_t *to, unsigned why, bool *ma
     for (size_t i = 0; i < count; ++i)
     {
         litryn_driver_chunk now;
-        made_chunk(&w->build, waiting + i, &now);
+        litryn_driver_made_chunk(&w->build, waiting + i, &now);
         if (keyed)
         {
             litryn_driver_chunk was;
-            chunk_of(w->last, litryn_blocks_get(&w->last->chunks, at + i), at + i, &was);
-            same = same && same_chunk(&now, &was, w->last->prefix_size);
+            litryn_driver_chunk_of(w->last, litryn_blocks_get(&w->last->chunks, at + i), at + i,
+                                   &was);
+            same = same && litryn_driver_same_chunk(&now, &was, w->last->prefix_size);
             keyed = same_keys(w->last->records, &now, &was);
         }
         for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
@@ -1433,7 +1232,7 @@ static litryn_result cold_compare(litryn_allocator allocator, const litryn_drive
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        bool equal = same_chunk(&b, &a, made->prefix_size);
+        bool equal = litryn_driver_same_chunk(&b, &a, made->prefix_size);
         if (equal && (a.record || b.record))
         {
             ++report->equal_calls;
@@ -1475,7 +1274,7 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
     s = s == LITRYN_OK ? litryn_vector_init(&w.splices, allocator, sizeof(splice), _Alignof(splice))
                        : s;
     s = s == LITRYN_OK
-            ? litryn_vector_init(&w.gone, allocator, sizeof(litryn_u64), _Alignof(litryn_u64))
+            ? litryn_vector_init(&w.gone, allocator, sizeof(displaced), _Alignof(displaced))
             : s;
     s = s == LITRYN_OK
             ? litryn_vector_init(&w.candidates, allocator, sizeof(candidate), _Alignof(candidate))
@@ -1503,10 +1302,11 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
                                              last->prefix, last->records, stage->ids);
         if (s == LITRYN_OK)
         {
+            w.build.displaced = &w.gone;
             s = run(&w, found.data, found.length);
             if (s == LITRYN_OK && report->outcome != LITRYN_DRIVER_WHOLE)
             {
-                s = backdate(&w); /* The chunks made last, to the end. */
+                s = litryn_driver_backdate(&w); /* The chunks made last, to the end. */
             }
             if (s != LITRYN_OK || report->outcome == LITRYN_DRIVER_WHOLE || w.same)
             {
@@ -1540,7 +1340,7 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
                            .crowded_count = w.crowded.length,
                            .scratch = allocator,
                            .gone = w.gone.data,
-                           .gone_count = w.gone.length};
+                           .gone_count = litryn_driver_unclaimed(&w.gone)};
         s = commit(&w.build, &from, out);
         if (s == LITRYN_OK)
         {

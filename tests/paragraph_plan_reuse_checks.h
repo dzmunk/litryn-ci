@@ -4,6 +4,28 @@
 #include "edit_fixture.h"
 #include "paragraph_plan_stage.h"
 
+/* Multiple prior paragraphs can feed a single plan. A retry releases all
+ * of that plan's claims while preserving the claims of its prefix. */
+static bool staged_origin_claims(void)
+{
+    litryn_plan_claim a = {0}, b = {0}, c = {0}, *last = NULL;
+    CHECK(litryn_plan_claim_take(&last, &a, 0));
+    CHECK(!litryn_plan_claim_take(&last, &a, 0));
+    CHECK(litryn_plan_claim_take(&last, &b, 3));
+    CHECK(!litryn_plan_claim_take(&last, &c, 2));
+    CHECK(!litryn_plan_claim_take(&last, &c, SIZE_MAX));
+    CHECK(litryn_plan_claim_take(&last, &c, 3));
+    litryn_plan_claims_rewind(&last, 4);
+    CHECK(!litryn_plan_claim_take(&last, &b, 4));
+    litryn_plan_claims_rewind(&last, 3);
+    CHECK(!litryn_plan_claim_take(&last, &a, 3));
+    CHECK(litryn_plan_claim_take(&last, &c, 3));
+    CHECK(litryn_plan_claim_take(&last, &b, 4));
+    litryn_plan_claims_rewind(&last, 0);
+    CHECK(!last && !a.owner && !b.owner && !c.owner);
+    return true;
+}
+
 /* Rewinding from a fresh paragraph, the middle of a borrowed run, and its
  * first paragraph must leave exactly the same fresh indices as a flat build. */
 static bool staged_plan_ranges(void)
@@ -1181,6 +1203,11 @@ static bool plan_reuse_splice(void)
         if (t == 1)
         {
             CHECK(warm.certified_spacing_lines == 6 && warm.kept_spacing_lines == 6);
+        }
+        /* Growing and splitting the middle paragraph place the tail again.
+         * Its selected plan still certifies the final advances on both sides. */
+        if (t == 1 || t == 3 || t == 7)
+        {
             CHECK(warm.protrusion_certified_lines == 6 && !warm.protrusion_advance_checks);
         }
         bool equal = false;
@@ -1211,9 +1238,15 @@ static bool plan_reuse_splice(void)
         q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
         q.strut = taller_strut;
         q.reuse = store;
+        q.verify_reuse = true;
         litryn_text_layout_report warm = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display);
         CHECK(!warm.geometry_carried_lines);
+        /* No splice was requested. The composition still identifies the
+         * exact same plans even though the strut changed their geometry. */
+        CHECK(warm.splice == LITRYN_PARAGRAPH_SPLICE_NONE && warm.selected_lines);
+        CHECK(warm.protrusion_certified_lines == warm.selected_lines &&
+              !warm.protrusion_advance_checks);
         q.reuse = NULL;
         litryn_text_layout_report cold = {0};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &cold) == LITRYN_OK && cold.display);

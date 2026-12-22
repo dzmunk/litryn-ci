@@ -1496,9 +1496,10 @@ paragraph takes the paragraph-local edit again.
   patch's offsets. Otherwise it reads the first run. Verification checks these bases even in
   paragraphs without adjustments.
   Protrusion takes each run of kept lines that one of the last result's
-  pieces holds at once. Where the composition patch and the plan splice both kept the same
-  lines from the same generation, their final advances and alignment are known. Elsewhere
-  each advance and count of aligned edges is compared. Each piece counts opportunities,
+  pieces holds at once. For the same plan store's direct predecessor the composition patch
+  proves final advances and alignment where it took the same selected plans, including
+  paragraphs placed again. An older result with the same composition origin can lend
+  records only after each advance and count of aligned edges is compared. Each piece counts opportunities,
   adjustments and aligned nonzero hangs by differences of line prefixes. Verification also
   counts the hangs directly from the adjustments, paragraph directions and justification.
   Justification and expansion use the same directory of paragraph ranges
@@ -1594,19 +1595,27 @@ paragraph takes the paragraph-local edit again.
   extents reads where every other line starts.
 - **Lines.** Each line has a position-free signature. On a page that matches nothing, the display
   reads each line from its glyph run's display chunk ([display runs](#display-runs)). A line that is
-  the same chunk's line as the last line geometry took its glyph run from
-  (`litryn_glyph_geometry_view.taken_lines`), or whose records are exactly those taking that line
-  would give, that line its one candidate, is matched to it (`line_matches`, `pageReuse`'s fourth
-  count). A matched line's
+  the same chunk's line as its candidate in the last display, or whose records are exactly
+  those taking that line would give, is matched to it (`line_matches`, `pageReuse`'s fourth count).
+  The display tries the line geometry identified by origin first, then the same position,
+  the shift in total line count and the last match's shift. A matched line's
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
-  block start, baseline and end moved by one amount. So are the lines of a page that matched the last
-  display's while its semantic signature did not, each against the line at its place there
+  block start, baseline and end moved by one amount. Lines and pages find their item ranges
+  with the same cursor. Its probes read only logical extents from the chunk. The comparison
+  still checks suppliers, mappings and target displacements before accepting a move.
+  When the display matches a page and its semantic signature differs, the same checks
+  apply to each line against the line at its place on the matched page
   (`litryn_line_moves_add_pages`): the page after a paragraph being typed in reads that paragraph's
   end, and only its first line is new. Taken regions and cells stand as ranges of the
   last capture's chunks, one range for consecutive lines moved alike, admitted by each range's
   extent and line boxes (moved with it, or a column holding its cells' height) rather than record
-  by record; the indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
+  by record. After placing every segment, inspection checks which chunks it will hold
+  for a page, four or more lines or at least one quarter of their regions. Shorter
+  ranges share those same chunks wherever they occur in the new order. Otherwise
+  they are repacked to release the unneeded storage. The membership check uses
+  live chunk addresses only during staging. Every range still needs its own proof.
+  The indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
   other cell kinds are built. Glyph outlines are bounded only for what the inspection capture builds: none for
   a page whose regions are taken, none for a moved line whose regions pass on
   (`litryn_inspection_passing_lines`, the same proof the capture makes). Each chunk of regions or
@@ -1996,8 +2005,11 @@ later sequence may share, so at most a block's entries wait. With the session's 
 keeps its record and id by reference. A stage with an exact equality and a shape
 (`litryn_driver_stage.equal`, `shape`) has each chunk it made compared with the chunks the made
 ones replaced, those the change named and those made again past them, found among them alone by
-shape and never in the whole last sequence. A stage may retain a named record within
-a replacement when it knows the inputs are identical. The driver checks the occurrence,
+shape and never in the whole last sequence. A stage may retain a named record from
+the current replacement or an earlier one when it knows the inputs are identical.
+The driver keeps unmatched occurrences in old index order for the walk. It can find
+one by index across an untouched gap. Claiming it removes its id from the changes
+sent downstream. A shared, matched or already claimed occurrence is unavailable. The driver checks the occurrence,
 counts, flags, reads and prefix, then reserves that occurrence before matching by value.
 An inserted twin cannot take the retained record's id. Each old occurrence can be claimed
 once. A made chunk equal to an available one stands for it, backdated:
@@ -2319,8 +2331,10 @@ A paragraph's plan holds its lines' origins as segments, one per stretch of cons
 run, each a first line's origin and a count: a line's origin is its segment's plus its place in
 it. A plan holds its segments by reference, and so does every later plan that keeps the paragraph,
 restored, moved, replayed or spliced: no keystroke copies them. Origins belong to a plan, not to the
-key its body is found by, so identical paragraphs keep their own. A build gives one plan's segments
-to one paragraph at most. In a local walk the old chunk belongs to the paragraph the walk
+key its body is found by, so identical paragraphs keep their own. At most one live paragraph in a build can claim a previous plan's segments.
+The staging order records those claims. A rewind returns just the discarded
+paragraphs' claims, including those from a trial of the note bodies. The
+remaining claims end before commit or failure cleanup. In a local walk the old chunk belongs to the paragraph the walk
 matches to it. A match elsewhere by content alone supplies a plan, with fresh line numbers
 and no kept line reference to the other occurrence. In a whole build the paragraph that shaping
 kept takes its segments, or the first to find them if none was kept. Other equal paragraphs
@@ -2352,12 +2366,17 @@ the last sequence holds is taken, its lines' origins proving them the lines it w
 letter near the start of a paragraph of 900 lines makes one run, as in one of 300 lines
 (`long_paragraph_takes_its_runs`); the patch is read a run, not a line, at a time. Every other run
 is taken by reference, unmade; a run made again equal to the one it replaces keeps it (backdated). A
-line made again but known as a line it had (its kept origin) is given that line's place in the last
-result, from which the display takes its records when they are equal. When the walk does not stand
+rebuilt line can still identify a line in the last sequence. Geometry first uses the
+line's own origin, even across a placement split. Only when that origin is absent does
+it try the previous origin stored with a remade line. That hint may predate the last
+sequence. The old run must identify one line per origin. This index
+(`litryn_glyph_geometry_view.taken_lines`) gives the display a candidate. Only
+`runs_taken` records that the run itself was held. When the walk does not stand
 for the lines (a line placed differently far from the edit: text overset past the last frame, a
 table moved to another frame, a note area an Enter moved), the change is found over every line
 instead. Inside a replacement a whole upright run can still keep its record and id.
-Its origin must occur in that replacement and every selected line must occur once, without
+Its origin must occur in that replacement or remain unclaimed from an earlier one.
+Every selected line must occur once, without
 a continuation or a placement read on either side. Under verify, glyph geometry emits
 the run independently and requires exact equality. This walk also starts before a new anonymous run between two previously
 adjacent named runs. It is counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
@@ -2530,8 +2549,12 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   and edit targets unit it wrote, with the values it wrote them from, relative as written
   (`litryn_snapshot_written`, which the story's next capture holds). Each unit owns its comparison
   values alongside its header. They stay private when the bytes are transmitted. Holding a unit
-  also holds its values. The writer reads the target intervals and authorities as it groups
-  them. The next write compares each unit's values with the unit at the same place and the one as far from the end, refers to
+  also holds its values. The snapshot outline records the end of each bindings unit.
+  Mapping targets use the capture's chunk boundaries at these cuts. Paragraph targets
+  follow, using their paragraph numbers at the same cuts. Shared logical offsets
+  therefore do not collapse empty paragraphs into one unit. Forwarded gaps come last.
+  This partitions the existing target order without changing target numbers.
+  The next write compares each unit's values with the unit at the same place and the one as far from the end, refers to
   an equal one unread and writes only the others, so a letter writes the units of its own
   paragraph and the bindings unit after it. One walk over a story's chunks finds every unit's cuts
   and bases, a chunk's records ending where the next chunk's begin, so no chunk is read for them. A

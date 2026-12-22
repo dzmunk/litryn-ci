@@ -73,6 +73,7 @@ typedef struct litryn_inspection_reuse
     /* Optional: gains the exact lines whose regions the capture built, neither taken with their
      * page nor passed on (stage_work.h's made). */
     size_t *made_lines;
+    size_t *copied_regions; /* Regions rebuilt from held records instead of referenced. */
 } litryn_inspection_reuse;
 
 /* Optional capture_visits excludes the detached index constructor; unchanged on failure.

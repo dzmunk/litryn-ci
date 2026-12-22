@@ -263,3 +263,109 @@ litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_eval
     }
     return j == x.paragraph_count + 1 && r == run_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
+
+/* A cut after the paragraph depends on its first 16 bytes or the unit
+ * reaching its paragraph limit. The final chunk always closes the unit. */
+static bool unit_cut(const litryn_evaluated_snapshot *v, size_t text_start, size_t text_end,
+                     size_t held)
+{
+    if (held >= UNIT_PARAGRAPHS)
+    {
+        return true;
+    }
+    litryn_u64 h = 0xcbf29ce484222325u;
+    const size_t end = text_end - text_start > 16 ? text_start + 16 : text_end;
+    for (size_t i = text_start; i < end; ++i)
+    {
+        h = (h ^ v->text[i]) * 0x100000001b3u;
+    }
+    return (h >> 59 & 31) == 31;
+}
+
+/* v's chunks, paragraph_count + 1 of them, then their end (*out, paragraph_count + 2 entries, the
+ * caller's to free with litryn_snapshot_outline_free). Bases are shifted by shift (a retained
+ * story's). */
+litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                           litryn_i64 shift, outline_chunk **out)
+{
+    const size_t count = v->paragraph_count + 1;
+    if (count > SIZE_MAX / sizeof(outline_chunk) - 1)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    outline_chunk *o = NULL;
+    const litryn_result r =
+        litryn_allocate(a, (count + 1) * sizeof(*o), _Alignof(outline_chunk), (void **)&o);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    chunk_range at = {0};
+    size_t held = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
+        const chunk_range end = chunk_end(v, p, at);
+        ++held;
+        const bool cut = !p || unit_cut(v, at.text, end.text, held);
+        o[i] = (outline_chunk){
+            at, litryn_snapshot_bases(v, i, at.item, end.item, at.mapping, end.mapping, shift), 0};
+        if (cut)
+        {
+            o[i + 1 - held].limit = i + 1;
+            held = 0;
+        }
+        at = end;
+    }
+    o[count] = (outline_chunk){.at = at};
+    *out = o;
+    return LITRYN_OK;
+}
+
+void litryn_snapshot_outline_free(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                  outline_chunk *o)
+{
+    if (o)
+    {
+        litryn_deallocate(a, o, (v->paragraph_count + 2) * sizeof(*o), _Alignof(outline_chunk));
+    }
+}
+
+/* Mapping targets follow the capture's chunk order. Paragraph targets
+ * follow them in paragraph order, then any forwarded gaps. Both ordered
+ * ranges use the binding cuts. Empty paragraphs can share a text offset
+ * without sharing a chunk. No target is renumbered by a cut. */
+size_t litryn_snapshot_target_end(const litryn_forward_targets *t, const outline_chunk *o,
+                                  size_t paragraphs, size_t first, size_t *paragraph)
+{
+    if (first < t->held_targets)
+    {
+        while (t->chunked && *paragraph <= paragraphs)
+        {
+            *paragraph = o[*paragraph].limit;
+            const size_t end = litryn_forward_chunk_first(t, *paragraph);
+            if (end > first)
+            {
+                return end;
+            }
+        }
+        return t->held_targets;
+    }
+    if (first == t->held_targets)
+    {
+        *paragraph = 0;
+    }
+    if (first - t->held_targets < t->blank_targets)
+    {
+        while (*paragraph < paragraphs)
+        {
+            *paragraph = o[*paragraph].limit;
+            const size_t end = litryn_forward_paragraph_first(t, *paragraph);
+            if (end > first)
+            {
+                return end;
+            }
+        }
+    }
+    return litryn_forward_target_count(t);
+}

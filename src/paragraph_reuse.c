@@ -58,13 +58,13 @@ typedef struct reuse_segment
 /* A plan's line origins as segments in line order, immutable once made and held by reference by
  * every plan of the paragraph that keeps them, through its generations: restoring, replaying or
  * keeping a paragraph never copies them. A build holds each one for one paragraph at most, so
- * that no two of its lines have one origin: `held` is the last build of its store
- * (litryn_paragraph_reuse.builds) that gave it to one. */
+ * that no two of its lines have one origin. Only the claim changes while
+ * staging a new generation. It ends with its paragraph or its build. */
 typedef struct reuse_origins
 {
     litryn_allocator allocator;
     size_t references;
-    litryn_u64 held;
+    litryn_plan_claim claim;
     size_t count;
     reuse_segment segments[];
 } reuse_origins;
@@ -215,8 +215,6 @@ struct litryn_paragraph_reuse
     /* Raised each time its or its partner's shaping or kept lines are taken or kept, and when it
      * gains or loses its partner. */
     litryn_u64 stamp;
-    /* Its builds, counted (reuse_origins.held). */
-    litryn_u64 builds;
     /* In a transaction (litryn_paragraph_reuse_begin): the generation before its first build,
      * and whether the partner's composition is to be released when it settles. */
     bool open, partner_pending;
@@ -1355,7 +1353,6 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
     TRY(litryn_paragraph_reuse_create_bounded(b->request->reuse->allocator,
                                               b->request->reuse->key_cap,
                                               b->request->reuse->entry_cap, &b->reuse_staging));
-    ++b->request->reuse->builds;
     b->reuse_staging->identities = b->request->reuse->identities;
     b->reuse_staging->names = b->request->reuse->names;
     b->reuse_staging->identity_end = b->request->reuse->identity_end;
@@ -2484,6 +2481,7 @@ void litryn_optimizer_reuse_rewind(litryn_optimizer_builder *b, size_t paragraph
 {
     if (b->reuse_staging)
     {
+        litryn_plan_claims_rewind(&b->origin_claims, paragraph);
         plans_release(b->reuse_staging, paragraph); /* Saturation and probe work never rewind. */
     }
 }
@@ -2608,6 +2606,8 @@ static void partner_release(litryn_paragraph_reuse *r)
 
 void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
 {
+    /* Return old origins before either committing or discarding the trial. */
+    litryn_plan_claims_rewind(&b->origin_claims, 0);
     litryn_vector_destroy(&b->reuse_offsets);
     litryn_vector_destroy(&b->reuse_numbers);
     litryn_vector_destroy(&b->reuse_digits);
@@ -3614,12 +3614,8 @@ static bool may_hold(litryn_optimizer_builder *b, const litryn_paragraph_reuse *
                      size_t pi, reuse_origins *o)
 {
     const litryn_paragraph_reuse *r = b->request->reuse;
-    if (!o || in != r || owned_apart(b, i, pi) || o->held == r->builds)
-    {
-        return false;
-    }
-    o->held = r->builds;
-    return true;
+    return o && in == r && !owned_apart(b, i, pi) &&
+           litryn_plan_claim_take(&b->origin_claims, &o->claim, pi);
 }
 
 /* Plan `made` of paragraph pi, just restored from plan x (at i in `in`): x's origins where it
@@ -3699,8 +3695,6 @@ static litryn_result origins_save(litryn_optimizer_builder *b, reuse_plan *e,
         }
         ++o->segments[g - 1].count;
     }
-    /* Held by this build's paragraph. */
-    o->held = b->request->reuse->builds;
     origins_release(e->origins);
     e->origins = o;
     return LITRYN_OK;

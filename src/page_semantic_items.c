@@ -1,6 +1,46 @@
 #include "page_semantic_items.h"
 #include <string.h>
 
+void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_item_walk *w,
+                             size_t low, size_t high, size_t *first, size_t *end)
+{
+    size_t probes = 0;
+    /* A range following the last starts at or just before the last's end item. */
+    const size_t lo =
+        litryn_text_item_search(&s->records, &w->at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
+                                w->last != SIZE_MAX && w->last ? w->last - 1 : w->last, &probes);
+    *first = lo ? lo - 1 : 0;
+    /* The first starting at or past `high`, never before *first. Reaching holds for a suffix of
+     * the items, so when *first falls short the answer is past it: a line holds a few items, so
+     * they are galloped over from *first, then the last step searched. */
+    const litryn_text_itemization_view *v = &s->records;
+    size_t below = *first; /* Every item before it falls short, or *end is *first anyway. */
+    size_t hi = *first;
+    for (size_t step = 1; hi < v->item_count; step *= 2)
+    {
+        if (litryn_text_item_reaches(v, &w->at, hi, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            break;
+        }
+        below = hi + 1;
+        hi = step < v->item_count - hi ? hi + step : v->item_count;
+    }
+    while (below < hi)
+    {
+        const size_t mid = below + (hi - below) / 2;
+        if (litryn_text_item_reaches(v, &w->at, mid, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            hi = mid;
+        }
+        else
+        {
+            below = mid + 1;
+        }
+    }
+    *end = hi;
+    w->last = hi;
+}
+
 static bool moved(size_t now, size_t was, litryn_page_item_deltas *d, size_t kind)
 {
     if (now == SIZE_MAX || was == SIZE_MAX)

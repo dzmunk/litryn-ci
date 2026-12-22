@@ -78,10 +78,10 @@ typedef struct litryn_margin_protrusion_request
      * by the patch's differences; only its records are read, so its borrowed chain may be gone. Any
      * other previous is ignored. */
     litryn_margin_protrusion_result *previous;
-    /* Lines at the two ends of this result and previous with the exact same
-     * selected plans (including final advances, base direction and alignment).
-     * Applies only inside a matching composition patch. Zero without proof. */
-    size_t kept_front, kept_back;
+    /* Both layouts use the selected plans of one store. For its direct
+     * predecessor the composition patch then proves the same final
+     * advances, base direction and alignment on every retained line. */
+    bool selected_plans;
 } litryn_margin_protrusion_request;
 
 typedef struct litryn_margin_protrusion_opportunity

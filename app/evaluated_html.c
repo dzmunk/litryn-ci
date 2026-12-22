@@ -1569,28 +1569,6 @@ static bool chunk_translates(const litryn_evaluated_snapshot *v, size_t i, chunk
     return true;
 }
 
-/* Snapshot 5 cuts a story's bindings and edit targets into units at paragraph boundaries chosen
- * by the paragraph's own text: after paragraph i when its first 16 text bytes hash to 31 of 32,
- * or when the unit holds UNIT_PARAGRAPHS paragraphs. A cut depends on its paragraph alone, so an
- * edit changes the units holding it and the next one, and a paragraph inserted moves no cut. */
-#define UNIT_PARAGRAPHS 128u
-
-static bool unit_cut(const litryn_evaluated_snapshot *v, size_t text_start, size_t text_end,
-                     size_t held)
-{
-    if (held >= UNIT_PARAGRAPHS)
-    {
-        return true;
-    }
-    litryn_u64 h = 0xcbf29ce484222325u;
-    const size_t end = text_end - text_start > 16 ? text_start + 16 : text_end;
-    for (size_t i = text_start; i < end; ++i)
-    {
-        h = (h ^ v->text[i]) * 0x100000001b3u;
-    }
-    return (h >> 59 & 31) == 31;
-}
-
 /* value - base, signed: a decimal string, so the reader adds it exactly to a u64 base. */
 static void difference(writer *w, litryn_u64 value, litryn_u64 base)
 {
@@ -1599,60 +1577,6 @@ static void difference(writer *w, litryn_u64 value, litryn_u64 base)
     raw(w, value >= base ? "\"" : "\"-");
     append(w, p, (size_t)(s + 22 - p));
     raw(w, "\"");
-}
-
-/* A story's chunks as its snapshot writes them (each paragraph, then the remainder): where each
- * one's records start, its bases, and whether a bindings and targets unit ends with it (unit_cut).
- * One walk serves the bindings, the edit targets and the context units. */
-typedef struct outline_chunk
-{
-    chunk_range at;
-    chunk_bases bases;
-    bool cut;
-} outline_chunk;
-
-/* v's chunks, paragraph_count + 1 of them, then their end (*out, paragraph_count + 2 entries, the
- * caller's to free with outline_free). Bases are shifted by shift (a retained story's). */
-static litryn_result outline_make(litryn_allocator a, const litryn_evaluated_snapshot *v,
-                                  litryn_i64 shift, outline_chunk **out)
-{
-    const size_t count = v->paragraph_count + 1;
-    if (count > SIZE_MAX / sizeof(outline_chunk) - 1)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    outline_chunk *o = NULL;
-    const litryn_result r =
-        litryn_allocate(a, (count + 1) * sizeof(*o), _Alignof(outline_chunk), (void **)&o);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    chunk_range at = {0};
-    size_t held = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
-        const chunk_range end = chunk_end(v, p, at);
-        ++held;
-        const bool cut = !p || unit_cut(v, at.text, end.text, held);
-        o[i] = (outline_chunk){
-            at, litryn_snapshot_bases(v, i, at.item, end.item, at.mapping, end.mapping, shift),
-            cut};
-        held = cut ? 0 : held;
-        at = end;
-    }
-    o[count] = (outline_chunk){.at = at, .cut = true};
-    *out = o;
-    return LITRYN_OK;
-}
-
-static void outline_free(litryn_allocator a, const litryn_evaluated_snapshot *v, outline_chunk *o)
-{
-    if (o)
-    {
-        litryn_deallocate(a, o, (v->paragraph_count + 2) * sizeof(*o), _Alignof(outline_chunk));
-    }
 }
 
 /* The first context of each of v's context units: the first context, then each one a bindings
@@ -1669,10 +1593,10 @@ static litryn_result context_firsts(const litryn_evaluated_snapshot *v, const ou
     const size_t zero = 0;
     litryn_result r = litryn_vector_append(firsts, &zero, 1);
     size_t cut = 0; /* The last base taken; zero none. */
-    for (size_t i = 0; r == LITRYN_OK && i <= v->paragraph_count; ++i)
+    for (size_t i = 0; r == LITRYN_OK && i <= v->paragraph_count; i = o[i].limit)
     {
         const size_t context = o[i].bases.context;
-        if ((!i || o[i - 1].cut) && context && cut < context)
+        if (context && cut < context)
         {
             cut = context;
             r = context < v->context_count ? litryn_vector_append(firsts, &context, 1) : r;
@@ -1786,9 +1710,9 @@ litryn_result litryn_snapshot_context_firsts(const litryn_evaluated_view *view,
     }
     const litryn_allocator a = firsts->allocator;
     outline_chunk *o = NULL;
-    litryn_result r = outline_make(a, &v, 0, &o);
+    litryn_result r = litryn_snapshot_outline_make(a, &v, 0, &o);
     r = r == LITRYN_OK ? context_firsts(&v, o, firsts) : r;
-    outline_free(a, &v, o);
+    litryn_snapshot_outline_free(a, &v, o);
     return r;
 }
 
@@ -1872,19 +1796,16 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
     }
     const size_t count = v->paragraph_count + 1;
     size_t units = 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < count; i = o[i].limit)
     {
-        units += o[i].cut;
+        ++units;
     }
     const bool keep = w->units && w->pieces;
     binding_value values[UNIT_PARAGRAPHS];
     for (size_t i = 0, k = 0; i < count; ++k)
     {
         /* A unit's chunks [i, end): at most UNIT_PARAGRAPHS (unit_cut). */
-        size_t end = i;
-        while (!o[end++].cut)
-        {
-        }
+        const size_t end = o[i].limit;
         for (size_t c = i; c < end; ++c)
         {
             values[c - i] = binding_of(o, c);
@@ -2112,65 +2033,32 @@ static void target_data(writer *w, const litryn_evaluated_snapshot *v,
     }
 }
 
-/* Passes the paragraphs ending at or before `start` from *paragraph on: whether a unit ends with
- * one of them (story_chunks' cuts). */
-static bool targets_pass(const litryn_evaluated_snapshot *v, const outline_chunk *o,
-                         size_t *paragraph, size_t start)
-{
-    bool cut = false;
-    while (*paragraph < v->paragraph_count && o[*paragraph + 1].at.text <= start)
-    {
-        cut = cut || o[*paragraph].cut;
-        ++*paragraph;
-    }
-    return cut;
-}
-
-/* Snapshot 5: a story's edit targets in units cut where its bindings are (unit_cut), a target
- * belonging to the paragraph its start lies in, each start relative to the previous target's end
- * (*end, carried across stories), so a typed character changes its own target's unit alone. A
- * unit is referred to where the last write's as many units from either end had the same values. */
+/* Within each target unit starts are relative to the preceding target's end.
+ * The first target carries that same base across units and stories. */
 static void target_units(writer *w, const litryn_evaluated_snapshot *v, const outline_chunk *o,
                          const litryn_forward_targets *edits, size_t component_base, size_t *end,
-                         story_write *s)
+                         story_write *s, litryn_stage_count *work)
 {
     size_t hint = 0;
     const litryn_visual_authority *authorities = edits->authorities.data;
     const size_t count = litryn_forward_target_count(edits);
+    const bool keep = w->units && w->pieces;
     size_t units = 0;
     size_t paragraph = 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; keep && s->last && i < count; ++units)
     {
-        units += targets_pass(v, o, &paragraph,
-                              litryn_forward_interval_at(edits, &hint, i).logical_start) ||
-                 !i;
+        i = litryn_snapshot_target_end(edits, o, v->paragraph_count, i, &paragraph);
     }
-    const bool keep = w->units && w->pieces;
     paragraph = 0;
-    if (count)
-    {
-        (void)targets_pass(v, o, &paragraph,
-                           litryn_forward_interval_at(edits, &hint, 0).logical_start);
-    }
     for (size_t i = 0, k = 0; i < count && w->status == LITRYN_OK; ++k)
     {
-        /* Read the unit's values while finding its end. Rewinding from
-         * the following paragraph for every unit would lose the reader's hint. */
+        const size_t next = litryn_snapshot_target_end(edits, o, v->paragraph_count, i, &paragraph);
         s->values.length = 0;
         bool keepable = keep;
         size_t was = *end;
-        size_t next = i;
-        for (; next < count; ++next)
+        for (size_t j = i; keepable && j < next; ++j)
         {
-            const litryn_forward_interval target = litryn_forward_interval_at(edits, &hint, next);
-            if (next != i && targets_pass(v, o, &paragraph, target.logical_start))
-            {
-                break;
-            }
-            if (!keepable)
-            {
-                continue;
-            }
+            const litryn_forward_interval target = litryn_forward_interval_at(edits, &hint, j);
             const litryn_visual_authority a = authorities[target.authority];
             const size_t start = target.logical_start;
             const target_value value = {
@@ -2186,6 +2074,11 @@ static void target_units(writer *w, const litryn_evaluated_snapshot *v, const ou
                                         ? written_find(&s->last->targets, k, units, s->values.data,
                                                        s->values.length * sizeof(target_value))
                                         : NULL;
+        if (work)
+        {
+            work->made = litryn_stage_sum(work->made, same ? 0 : next - i);
+            work->compared = litryn_stage_sum(work->compared, keepable && s->last ? next - i : 0);
+        }
         const size_t start = at(w);
         unit_begin(w);
         if (same)
@@ -2306,7 +2199,7 @@ data(writer *w, const litryn_evaluated_snapshot *v, litryn_evaluated_identity id
             if (chunked)
             {
                 target_units(w, &child, chunked_writes->outlines[i], stories[i].edits,
-                             component_base, &end, &chunked_writes->writes[i]);
+                             component_base, &end, &chunked_writes->writes[i], native->counted);
             }
             else
             {
@@ -2455,9 +2348,9 @@ static litryn_result writes_begin(litryn_allocator a, const litryn_native_html_s
         const litryn_native_html_story *story = &stories[i];
         litryn_evaluated_snapshot v;
         r = litryn_evaluated_get(story->view, &v);
-        r = r == LITRYN_OK
-                ? outline_make(a, &v, story->retained ? story->shift : 0, &out->outlines[i])
-                : r;
+        r = r == LITRYN_OK ? litryn_snapshot_outline_make(a, &v, story->retained ? story->shift : 0,
+                                                          &out->outlines[i])
+                           : r;
         r = r == LITRYN_OK ? litryn_vector_init(&out->writes[i].values, a, sizeof(target_value),
                                                 _Alignof(target_value))
                            : r;
@@ -2486,7 +2379,7 @@ static void writes_end(litryn_allocator a, const litryn_native_html_story *stori
         litryn_evaluated_snapshot v;
         if (ws->outlines[i] && litryn_evaluated_get(stories[i].view, &v) == LITRYN_OK)
         {
-            outline_free(a, &v, ws->outlines[i]);
+            litryn_snapshot_outline_free(a, &v, ws->outlines[i]);
         }
         litryn_vector_destroy(&s->values);
         if (s->next && (!written || s->next->failed))

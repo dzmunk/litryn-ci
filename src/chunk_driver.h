@@ -92,6 +92,7 @@ typedef struct litryn_driver_build
     size_t prefix_size;
     litryn_vector chunks, identities, reads, values, prefixes, first;
     litryn_blocks placed;
+    const litryn_vector *displaced; /* Unmatched occurrences of earlier replacements in a walk. */
     size_t extra_bytes; /* What the placed chunks' further identities, reads and prefixes hold. */
     const litryn_driver_records *records; /* NULL: its chunks hold none. */
     litryn_record_ids *ids;               /* NULL: its chunks take none. */
@@ -121,8 +122,11 @@ litryn_result litryn_driver_build_read(litryn_driver_build *b, litryn_u64 name, 
 /* The record of the chunk added last, held by the build (the caller keeps its own hold); a build
  * initialized with records only. */
 litryn_result litryn_driver_build_record(litryn_driver_build *b, const void *record);
-/* While making a replacement, take the unchanged record of a named chunk
- * within it. Its identity, counts and dependencies must stand. That chunk
+/* Was this occurrence left unmatched by an earlier replacement in this walk?
+ * An occurrence already shared or matched is unavailable. */
+bool litryn_driver_build_displaced(const litryn_driver_build *b, const litryn_driver_chunk *prior);
+/* Take the unchanged record of a named chunk within this replacement or
+ * displaced by an earlier one. Identity, counts and dependencies must stand. That chunk
  * is reserved before matching other records, even when some are equal.
  * The stage checks the record against a fresh make under verify. */
 litryn_result litryn_driver_build_retain(litryn_driver_build *b, const litryn_driver_chunk *prior);

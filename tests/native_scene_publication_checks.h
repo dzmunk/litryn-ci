@@ -107,6 +107,32 @@ static bool scene_paint_checks(const litryn_native_scene *scene,
               !memcmp((unsigned char *)svg.data + expected_draws[a].at, tuple, (size_t)m));
     }
     CHECK(scene_occurrences(&svg, marker) == glyphs && work.glyphs == glyphs);
+    /* Independently group the child draws by page and frame. The blank
+     * frame on page two supplies neither a draw nor a rule. */
+    CHECK(scene_occurrences(&svg, " data-frames=") == 2);
+    for (size_t first = 0; first < glyphs;)
+    {
+        char runs[128] = " data-frames=\"";
+        size_t used = strlen(runs);
+        const size_t page_number = expected_draws[first].page;
+        do
+        {
+            const unsigned id = expected_draws[first].paint;
+            size_t end = first + 1;
+            while (end < glyphs && expected_draws[end].page == page_number &&
+                   expected_draws[end].paint == id)
+            {
+                ++end;
+            }
+            const bool more = end < glyphs && expected_draws[end].page == page_number;
+            const int wrote = snprintf(runs + used, sizeof(runs) - used, "%u:%zu:0%c", id,
+                                       end - first, more ? ' ' : '"');
+            CHECK(wrote > 0 && (size_t)wrote < sizeof(runs) - used);
+            used += (size_t)wrote;
+            first = end;
+        } while (first < glyphs && expected_draws[first].page == page_number);
+        CHECK(scene_occurrences(&svg, runs) == 1);
+    }
     CHECK(work.graphics == 4 && scene_occurrences(&svg, "data-graphic=") == 4);
     const char *paint = svg.data;
     /* Materialized positions/colors are literal independent expectations, not

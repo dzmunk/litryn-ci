@@ -14,7 +14,8 @@ struct litryn_margin_protrusion_result
     size_t held, held_aligned;
     size_t count[LITRYN_MARGIN_PROTRUSION_KINDS]; /* The view's records of each kind. */
     size_t references;
-    litryn_u64 origin; /* Its composition's (litryn_line_compose_patch), zero for none. */
+    /* Its direct composition and the origin of its records. */
+    litryn_u64 stamp, origin;
 };
 
 litryn_result litryn_protrusion_open_piece(litryn_margin_protrusion_result *r,

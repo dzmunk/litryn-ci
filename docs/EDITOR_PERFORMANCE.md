@@ -46,10 +46,11 @@ The separate `shared_object_chunks` count records target chunks with source-rela
 origins held by reference. In the notes fixture a letter in the second paragraph keeps at
 least one such chunk per note. The display counts a reference per held signature block and individual line signatures copied
 when packing a page or changing allocators. The inspection counts each line whose regions
-it builds and each visit of its capture. Serialization counts
+it builds, each moved region it copies into fresh storage and each visit of its capture. Serialization counts
 each packet unit it encodes (the fixed head, a component, a page head, a line), each kept page's
-bindings it compares and each page or line it reads past; HTML each sections directory entry it
-writes and each page whose entries are the last sections'.
+bindings it compares and each page or line it reads past. HTML counts each sections directory
+entry it writes, each page whose entries are the last sections', and each edit target tuple
+written (made) or supplied to the unit comparison (compared).
 
 The composer counts unchanged runs it reads in the walk column. For a letter, split and join in
 plain prose this is 2, 3 and 3 at each size, in both views. The copy column charges one

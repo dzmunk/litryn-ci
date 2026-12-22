@@ -1,6 +1,7 @@
 #ifndef LITRYN_SNAPSHOT_CHUNKS_H
 #define LITRYN_SNAPSHOT_CHUNKS_H
 #include "evaluated_view.h"
+#include "forward_targets.h"
 
 /* Whether an owner's origins are source positions: authored text's and source trivia's. A
  * generated origin is none (semantic_flow.h): a unit writes it as it is, never relative to its
@@ -59,4 +60,24 @@ litryn_result litryn_snapshot_chunks_build(litryn_allocator a, const litryn_eval
                                            const litryn_evaluated_taken *taken,
                                            const litryn_evaluated_run *runs, size_t run_count,
                                            bool verify, litryn_snapshot_chunks *out);
+/* One outline supplies the bindings, context and target units. Only the
+ * first chunk of a unit names the first chunk past it in limit. */
+#define UNIT_PARAGRAPHS 128u
+
+typedef struct outline_chunk
+{
+    chunk_range at;
+    chunk_bases bases;
+    size_t limit;
+} outline_chunk;
+
+litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                           litryn_i64 shift, outline_chunk **out);
+void litryn_snapshot_outline_free(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                  outline_chunk *o);
+
+/* With *paragraph initially zero, return consecutive nonempty ranges in
+ * target order. first is a target index below litryn_forward_target_count. */
+size_t litryn_snapshot_target_end(const litryn_forward_targets *t, const outline_chunk *o,
+                                  size_t paragraphs, size_t first, size_t *paragraph);
 #endif

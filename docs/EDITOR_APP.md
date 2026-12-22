@@ -1560,7 +1560,9 @@ on the browser-engine route not at all until `browser/start.mjs` keeps the page)
 one frame (`apps/editor/src/core/shell_reveal.ts`, the `litryn-revealed` mark) with the first
 publication shown, or with the session or its pages saying why they could not be. A start that fails
 before then says why in the mark's place, with **Reload**. On the browser-engine route the app loads
-while the engine starts; an engine that cannot start (a damaged release) is the app's to say once
+while the engine starts. Each request's deadline includes waiting for the engine and service
+worker. Expiry detaches only that request. It cannot reach the engine on a late start.
+An engine that cannot start (a damaged release) is the app's to say once
 its code has loaded, as its session's refusal in the shown shell, and the mark says only what keeps
 the app's code from loading. A part a first view does not show loads when first opened (the Examples
 and New lists, the gallery, Edit Style, Dependencies, Export, Properties' sections for an unseen scope,

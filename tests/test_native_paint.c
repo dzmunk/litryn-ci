@@ -17,6 +17,7 @@
 #include "edit_region_checks.h"
 #include "live_session.h"
 #include "native_presentation.h"
+#include "packet_binding_checks.h"
 #include "story_fixture.h"
 #endif
 #include <fenv.h>
@@ -2338,7 +2339,7 @@ static bool deep_edit(void)
     return true;
 }
 
-static bool forwarded_pages(void)
+static bool forwarded_pages(bool several_lines)
 {
     const char *source =
         "\xef\xbb\xbf\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style:basic)"
@@ -2363,7 +2364,8 @@ static bool forwarded_pages(void)
     litryn_live_native_policy policy = {.fonts = fonts,
                                         .hyphenation = TEST_HYPHENATION,
                                         .measure = LITRYN_LAYOUT_ONE_INCH,
-                                        .page_extent = LITRYN_LAYOUT_ONE_INCH / 4,
+                                        .page_extent =
+                                            LITRYN_LAYOUT_ONE_INCH / (several_lines ? 2 : 4),
                                         .reuse_plans = false,
                                         .reuse = NULL};
     fixture f;
@@ -2420,6 +2422,8 @@ static bool forwarded_pages(void)
           last[1] > first[1] && first[1] > first[0]);
     litryn_native_edit_view edit;
     CHECK(litryn_native_edit_get(frame.interaction.geometry, &edit) == LITRYN_OK);
+    CHECK(packet_binding_checks(frame.inspection, &d, frame.interaction.geometry, &edit,
+                                several_lines));
     for (size_t i = 0; i < edit.count * 2; ++i)
     {
         if (test_cell(frame.interaction.geometry, i / 2).suppressed)
@@ -3123,7 +3127,8 @@ static bool native_edit_retries(void)
            native_edit_retry(LITRYN_LIVE_EDIT_DELETE_BACKWARD, LITRYN_AUTHORED_EDIT_LINE_LF, 7) &&
            native_edit_retry(LITRYN_LIVE_EDIT_DELETE_FORWARD, LITRYN_AUTHORED_EDIT_LINE_LF, 7) &&
            blank_authority() && blank_paint_translation() && blank_history() &&
-           relocation_permission() && forward_geometry() && forwarded_pages();
+           relocation_permission() && forward_geometry() && forwarded_pages(false) &&
+           forwarded_pages(true);
 }
 #endif
 
@@ -3172,9 +3177,9 @@ int main(int argc, char **argv)
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
                        plan_reuse_generations() && plan_reuse_transaction() &&
                        plan_reuse_composition() && plan_reuse_amounts() && staged_plan_ranges() &&
-                       plan_reuse_splice() && plan_reuse_flow() && plan_reuse_moved_lines(0) &&
-                       plan_reuse_moved_lines(1) && plan_reuse_moved_lines(3) &&
-                       plan_reuse_continuation_store()
+                       staged_origin_claims() && plan_reuse_splice() && plan_reuse_flow() &&
+                       plan_reuse_moved_lines(0) && plan_reuse_moved_lines(1) &&
+                       plan_reuse_moved_lines(3) && plan_reuse_continuation_store()
                    ? 0
                    : 1;
 #endif

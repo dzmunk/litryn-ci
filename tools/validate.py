@@ -801,6 +801,7 @@ DISPLAY_CONSUMERS = {
     "native_edit_regions.c",
     "native_edit_regions.h",
     "native_edit_capture.c",
+    "native_line_moves.c",
     "native_edit_capture.h",
     "native_edit_sources.c",
     "native_edit_sources.h",
@@ -838,6 +839,7 @@ DISPLAY_CONSUMERS = {
     "text_svg_pdf.c",
     "text_svg_pdf_fonts.c",
     "text_svg_pdf_order.c",
+    "text_svg_lines.c",
     "text_svg_publication.c",
     "compile_command.c",
     "plan_stores.c",
@@ -848,6 +850,8 @@ DISPLAY_CONSUMERS = {
     "font_outline.h",
     "inspection_capture.c",
     "inspection_capture.h",
+    "inspection_capture_internal.h",
+    "inspection_segments.c",
     "native_presentation.c",
     "native_figures.c",
     "native_relocation.c",
@@ -2891,6 +2895,7 @@ def module_check() -> None:
         "native_edit_bounds.c": {"native_edit_capture.h", "stage_work.h"},
         "native_edit_regions.h": {"native_inspection.h"},
         "native_edit_regions.c": {"native_edit_regions.h"},
+        "native_line_moves.c": {"native_edit_capture.h", "page_semantic_items.h"},
         "native_edit_capture.c": {
             "native_edit_capture.h",
             "native_edit_regions.h",
@@ -2909,7 +2914,13 @@ def module_check() -> None:
         "native_inspection.c": {"native_inspection.h", "hash_slot.h"},
         "hash_slot.h": {"litryn/types.h"},
         "native_inspection_packet.h": {"native_edit.h", "litryn/vector.h", "stage_work.h"},
-        "native_inspection_packet.c": {"native_inspection_packet.h", "turn_map.h"},
+        "native_packet_bindings.h": {"native_edit.h"},
+        "native_packet_bindings.c": {"native_packet_bindings.h"},
+        "native_inspection_packet.c": {
+            "native_inspection_packet.h",
+            "native_packet_bindings.h",
+            "turn_map.h",
+        },
         "inspection_capture.h": {"native_inspection.h", "render_frame.h", "native_gap.h"},
         "native_gap.h": {"forward_targets.h", "render_frame.h"},
         "native_gap.c": {"native_gap.h"},
@@ -2937,7 +2948,9 @@ def module_check() -> None:
         "editor_range.c": {"editor_range.h"},
         "forward_range.h": {"forward_targets.h", "editor_range.h"},
         "forward_range.c": {"forward_range.h"},
-        "inspection_capture.c": {"inspection_capture.h", "litryn/vector.h", "turn_map.h"},
+        "inspection_capture.c": {"inspection_capture_internal.h", "turn_map.h"},
+        "inspection_capture_internal.h": {"inspection_capture.h", "litryn/vector.h"},
+        "inspection_segments.c": {"inspection_capture_internal.h"},
         "font_outline.h": {"inspection_capture.h", "litryn/vector.h"},
         "font_outline.c": {
             "font_outline.h",
@@ -3048,6 +3061,7 @@ def module_check() -> None:
         # The order a PDF page's content is written in.
         "text_svg_pdf_order.c": {"text_svg_internal.h"},
         # A publication's fonts, and the PDF objects its pages hold.
+        "text_svg_lines.c": {"text_svg_internal.h"},
         "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
         # The writer the text files share: its PDF objects, Flate streams and font tables.
         "text_svg_internal.h": {

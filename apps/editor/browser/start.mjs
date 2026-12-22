@@ -1,6 +1,5 @@
 import { contentNamed, hashedName } from './hashed_name.mjs';
-import { engineRoute } from './routes.mjs';
-import { engineResponse } from './engine_response.mjs';
+import { engineFetch } from './engine_fetch.mjs';
 
 // What the start says: in the page's start mark (index.html) until the app shows its shell, calm
 // while it waits, an alert when the start cannot complete; then in the app's message line. Returns
@@ -305,43 +304,7 @@ async function start() {
     // two thread hops to every command, render and transfer. It still serves the frame's
     // navigations, which a page cannot answer. Same routes, bounds and envelope as service.mjs.
     // `fetch` stays the one entry point, so anything observing this page's requests sees these.
-    const network = window.fetch.bind(window);
-    window.fetch = async (input, init = {}) => {
-        const url = new URL(input, location.href);
-        const match = /^\/([a-f0-9-]{36})\/(.+)$/.exec(url.pathname);
-        const route = match?.[2];
-        if (url.origin !== location.origin || !match || match[1] !== token || !engineRoute(route))
-            return network(input, init);
-        const method = init.method ?? 'GET';
-        if (!['GET', 'POST'].includes(method))
-            return new Response('Method refused', { status: 405 });
-        let body = '';
-        if (method === 'POST') {
-            if (new Headers(init.headers).get('content-type') !== 'application/json')
-                return new Response('Invalid command envelope', { status: 403 });
-            body = typeof init.body === 'string' ? init.body : '';
-        }
-        init.signal?.throwIfAborted();
-        // A request to an engine that could not start is refused as such (EngineRefused), not
-        // as a connection that may come back: the page's own files are what is wrong.
-        await started.catch((cause) => {
-            throw Object.assign(Error('Local engine could not start', { cause }), {
-                name: 'EngineRefused',
-            });
-        });
-        init.signal?.throwIfAborted();
-        const channel = new MessageChannel();
-        const response = engineResponse(channel.port1, url.href, init.signal);
-        // The installed base an update may be a delta against (see publication.ts), and the
-        // source the page holds, which a reply may replace (source_delta.mjs).
-        const headers = new Headers(init.headers),
-            base = headers.get('X-Litryn-Base') ?? undefined,
-            source = headers.get('X-Litryn-Source') ?? undefined;
-        engine.postMessage({ kind: 'request', request: { route, method, body, base, source } }, [
-            channel.port2,
-        ]);
-        return response;
-    };
+    window.fetch = engineFetch(window.fetch.bind(window), location, token, engine, started);
     window.addEventListener('pagehide', () => engine.terminate(), { once: true });
     // Back online, the engine asks again for what it could not fetch (engine.mjs).
     window.addEventListener('online', () => engine.postMessage({ kind: 'online' }));

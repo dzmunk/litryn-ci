@@ -41,4 +41,16 @@ const litryn_plan_bases *litryn_plan_ranges_read(const litryn_plan_ranges *, siz
 /* True for the prior generation. In either case index is in that plan's own storage. */
 bool litryn_plan_ranges_index(const litryn_plan_ranges *r, size_t paragraph, size_t *index);
 void litryn_plan_ranges_rewind(litryn_plan_ranges *r, size_t first);
+
+/* An origin set in the previous generation can supply lines to one
+ * paragraph of this build. Link the claims in staging order. The
+ * previous generation lives until all claims have been returned. */
+typedef struct litryn_plan_claim
+{
+    struct litryn_plan_claim *previous;
+    size_t owner; /* Paragraph plus one, zero while available. */
+} litryn_plan_claim;
+
+bool litryn_plan_claim_take(litryn_plan_claim **last, litryn_plan_claim *claim, size_t paragraph);
+void litryn_plan_claims_rewind(litryn_plan_claim **last, size_t first);
 #endif

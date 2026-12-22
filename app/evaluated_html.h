@@ -198,7 +198,8 @@ typedef struct litryn_native_html_parts
     bool relocation_reveal; /* A restored caret: the view scrolls to it. */
     litryn_u64 resource_namespace;
     /* When not NULL, it gains the sections' work (stage_work.h): each directory entry written is a
-     * record encoded, each page whose entries are the last sections' one walked. */
+     * record encoded, each page whose entries are the last sections' one walked.
+     * Each target tuple written counts as made, each supplied for comparison as compared. */
     litryn_stage_count *counted;
 } litryn_native_html_parts;
 

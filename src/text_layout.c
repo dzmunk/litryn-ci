@@ -2213,8 +2213,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     const litryn_tracking_result *selected_tracking = NULL;
 #ifdef LITRYN_TEXT_OPTIMIZER
     litryn_paragraph_optimizer_report optimized = {0};
-    size_t kept_front = 0;
-    size_t kept_back = 0;
+    bool selected_plans = false;
     /* The plan store's last generation plus one before this layout, and its display's local proof
      * when the composition took the edit as one paragraph's (litryn_text_display_local). */
     const litryn_u64 plan_was = litryn_paragraph_reuse_generation(q->reuse);
@@ -2888,22 +2887,12 @@ shaping:
         selected_justification = view.justification;
         selected_expansion = view.expansion;
         selected_tracking = view.tracking;
-        if (optimized.splice == LITRYN_PARAGRAPH_SPLICE_TAKEN && plan_was && was_carried &&
-            was_carried->protrusion_generation == plan_was && !view.totals->out_of_order &&
-            change.start < view.paragraph_count)
-        {
-            const litryn_paragraph_reuse_splice last = litryn_paragraph_reuse_last_splice(q->reuse);
-            if (last.from == plan_was)
-            {
-                const size_t first =
-                    litryn_paragraph_optimizer_paragraph_at(view.result, change.start).first_line;
-                if (first <= view.line_count && optimized.splice_lines <= view.line_count - first)
-                {
-                    kept_front = first;
-                    kept_back = view.line_count - first - optimized.splice_lines;
-                }
-            }
-        }
+        /* Only the store's own plan takes can share a composition patch.
+         * Carry the spacing proof with that patch, even for a paragraph
+         * which was placed again without changing its selected plan. */
+        selected_plans = plan_was && was_carried &&
+                         was_carried->protrusion_generation == plan_was &&
+                         !view.totals->out_of_order;
         r.optimized = true;
         r.reuse_hits = optimized.reuse_hits;
         r.reuse_misses = optimized.reuse_misses;
@@ -3032,8 +3021,7 @@ shaping:
                                            .policy_user = &context,
                                            .previous = was_protrusion};
 #ifdef LITRYN_TEXT_OPTIMIZER
-    pq.kept_front = kept_front;
-    pq.kept_back = kept_back;
+    pq.selected_plans = selected_plans;
 #endif
     RUN(litryn_margin_protrusion_build(line_allocator, &pq, &protrude));
     if (!protrude.result)

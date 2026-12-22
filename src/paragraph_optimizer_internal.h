@@ -234,6 +234,7 @@ typedef struct litryn_optimizer_builder
     /* One offset for each changed run. A single splice needs no allocation. */
     size_t reuse_offset;
     litryn_vector reuse_offsets;
+    litryn_plan_claim *origin_claims; /* Active paragraphs, newest first. */
     bool interactive;
     bool reuse_keep;
     bool candidates_ready;

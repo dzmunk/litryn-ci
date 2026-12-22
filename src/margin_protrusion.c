@@ -320,19 +320,6 @@ static unsigned char aligned_edges(builder *b, size_t li, const litryn_margin_pr
                            ((both || rtl) && line->right_protrusion));
 }
 
-/* A composition patch certifies the clusters. The plan splice certifies the
- * final spacing. Take only the intersection, at the same displacement. */
-static size_t certified(const builder *b, size_t li, size_t from, size_t most)
-{
-    if (li == from && li < b->request->kept_front)
-    {
-        const size_t left = b->request->kept_front - li;
-        return left < most ? left : most;
-    }
-    const size_t left = b->composed.line_count - li;
-    return left == b->was.line_count - from && left <= b->request->kept_back ? most : 0;
-}
-
 /* Lines from li's records from the previous result, as many as the patch kept with it from one of
  * that result's pieces at the same final advances (none when li's is not): by reference, every
  * number moved by the patch's differences (modular). Their opportunities are read from this
@@ -372,16 +359,13 @@ static litryn_result carry(builder *b, size_t li, size_t *carried)
     const size_t most = end - li < piece_end - from ? end - li : piece_end - from;
     const litryn_margin_protrusion_line *old = q->lines + q->at[LITRYN_MARGIN_PROTRUSION_LINES] +
                                                (from - q->start[LITRYN_MARGIN_PROTRUSION_LINES]);
-    size_t n = 0;
+    /* The composition patch already intersects the selected plans with
+     * the ranges it retained. A more distant result with the same origin
+     * can lend records but cannot certify their spacing. */
+    size_t n = b->request->selected_plans && b->previous->stamp == x->from ? most : 0;
+    b->report.work.certified_lines += n;
     while (n < most)
     {
-        const size_t span = certified(b, li + n, from + n, most - n);
-        if (span)
-        {
-            b->report.work.certified_lines += span;
-            n += span;
-            continue;
-        }
         ++b->report.work.advance_checks;
         b->report.work.adjustments_checked += old[n].adjustment_count;
         if (old[n].logical_final_advance !=
@@ -565,6 +549,7 @@ litryn_result litryn_margin_protrusion_build(litryn_allocator allocator,
     *b.result = (litryn_margin_protrusion_result){.allocator = allocator,
                                                   .tracking = request->tracking,
                                                   .references = 1,
+                                                  .stamp = b.patch.stamp,
                                                   .origin = b.patch.origin};
     litryn_result status =
         litryn_vector_init(&b.result->pieces, allocator, sizeof(litryn_margin_protrusion_piece),

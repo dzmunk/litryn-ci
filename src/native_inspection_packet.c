@@ -1,4 +1,5 @@
 #include "native_inspection_packet.h"
+#include "native_packet_bindings.h"
 #include "turn_map.h"
 #include <stddef.h>
 #include <string.h>
@@ -985,16 +986,6 @@ litryn_result litryn_native_inspection_decode(litryn_allocator a, const void *by
 #define RUNS_AT (PAGE_HEAD + PAGE_BINDINGS)
 #define NONE32 UINT32_MAX
 
-enum
-{
-    BASE_CLUSTER,
-    BASE_TARGET,
-    BASE_GROUP,
-    BASE_COMPONENT,
-    BASE_LOGICAL,
-    BASES
-};
-
 static void put32(unsigned char *p, litryn_u32 v)
 {
     p[0] = (unsigned char)(v & 255u);
@@ -1242,11 +1233,6 @@ static void extent_add(litryn_i64 e[4], bool *any, litryn_i64 left, litryn_i64 t
     e[1] = top < e[1] ? top : e[1];
     e[2] = right > e[2] ? right : e[2];
     e[3] = bottom > e[3] ? bottom : e[3];
-}
-
-static void lowest(litryn_u64 *base, litryn_u64 value)
-{
-    *base = value < *base ? value : *base;
 }
 
 /* line_measure from the chunks' line tables, unread: false when a table does not hold the line's
@@ -1659,52 +1645,6 @@ static litryn_result page_size(const litryn_inspection_descriptors *d, page_curs
     return LITRYN_OK;
 }
 
-/* A kept page of one run, by segment: its run's smallest values are its segments' (each its bases
- * plus its extent's least), so no record is read. */
-static litryn_result kept_bindings(const litryn_inspection_descriptors *d, readers *rd, size_t page,
-                                   page_cursor at, run_bindings *out)
-{
-    *out = (run_bindings){.order = d->framed ? line_box(d, rd, at.line, page).order : 0};
-    litryn_u64 *b = out->bases;
-    for (size_t k = 0; k < BASES; ++k)
-    {
-        b[k] = UINT64_MAX;
-    }
-    for (size_t k = 0; at.inspection_segment != SIZE_MAX && k < at.inspection_segments; ++k)
-    {
-        litryn_inspection_segment g;
-        TRY(litryn_native_inspection_segment(rd->inspection.inspection, at.inspection_segment + k,
-                                             &g));
-        const litryn_inspection_chunk_extent x = g.extent;
-        if (x.has_clusters)
-        {
-            lowest(&b[BASE_CLUSTER], g.cluster + x.first_cluster);
-        }
-        if (x.has_targets)
-        {
-            lowest(&b[BASE_TARGET], g.target + x.min_target);
-        }
-        if (x.has_components)
-        {
-            lowest(&b[BASE_COMPONENT], g.component + x.min_component);
-        }
-    }
-    for (size_t k = 0; at.edit_segment != SIZE_MAX && k < at.edit_segments; ++k)
-    {
-        litryn_native_edit_segment e;
-        TRY(litryn_native_edit_segment_get(rd->edit.index, at.edit_segment + k, &e));
-        const litryn_native_edit_extent x = e.extent;
-        if (x.has_clusters)
-        {
-            lowest(&b[BASE_CLUSTER], e.cluster + x.first_cluster);
-        }
-        lowest(&b[BASE_TARGET], e.target + x.min_target);
-        lowest(&b[BASE_GROUP], e.navigation_group + x.min_group);
-        lowest(&b[BASE_LOGICAL], e.start + x.min_start);
-    }
-    return LITRYN_OK;
-}
-
 /* A page's bindings: its first run's reading order and, per base, the smallest of its runs' that
  * have one; without either, the previous page's. */
 static run_bindings page_bindings(const run_bindings *runs, size_t count,
@@ -1834,8 +1774,8 @@ typedef struct page_encoder
 
 /* One page: its head unit and each line's unit appended to `out` (unless kept) and their ends to
  * `ends`. A kept page's units are the caller's: its lengths give their ends, its bindings come from
- * its segments when it has one run, or from its line boxes when it holds no records, and it reads
- * no line. Its head unit is still made when its bindings differ from those of the head it gives
+ * its segments and the reading order of its line boxes. Its head unit is still made when its
+ * bindings differ from those of the head it gives
  * (`kept->head`, else `kept->bindings`), or it gives neither: the given head with these bindings,
  * or one from its records (*written). Restoring, a kept page is only bound. */
 static litryn_result encode_page(const litryn_inspection_descriptors *d, readers *rd, size_t page,
@@ -1884,26 +1824,35 @@ static litryn_result encode_page(const litryn_inspection_descriptors *d, readers
     line_scan *s = NULL;
     const bool bare =
         at.region == end.region && at.contributor == end.contributor && at.cell == end.cell;
-    if (kept && bare)
+    if (kept && (bare || (at.inspection_segment != SIZE_MAX &&
+                          (at.edit_segment != SIZE_MAX || end.cell == at.cell))))
     {
-        /* A page holding no records (a pending page): each run's bindings are its first line's
-         * reading order and no bases, from its line boxes alone. */
-        size_t run = 0;
-        pe->counted.walked += lines;
-        for (size_t line = at.line; line < end.line; ++run)
+        /* Follow reading order through the same segments that put the records
+         * on this page. Only a segment spanning runs needs to be sliced. */
+        litryn_packet_binding_cursor cursor = {.inspection = rd->inspection.inspection,
+                                               .edit = rd->edit.index,
+                                               .region_segment = at.inspection_segment,
+                                               .regions_left = bare ? 0 : at.inspection_segments,
+                                               .cell_segment = at.edit_segment,
+                                               .cells_left = bare ? 0 : at.edit_segments};
+        size_t line = at.line;
+        const bool whole = runs == 1 && !bare;
+        pe->counted.walked += whole ? 0 : lines;
+        for (size_t run = 0; run < runs; ++run)
         {
-            rb[run] = (run_bindings){.order = d->framed ? line_box(d, rd, line, page).order : 0};
-            for (size_t k = 0; k < BASES; ++k)
+            if (line == end.line)
             {
-                rb[run].bases[k] = UINT64_MAX;
+                return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            line = run_end(d, rd, page, line, end.line);
+            const size_t stop = whole ? end.line : run_end(d, rd, page, line, end.line);
+            rb[run].order = d->framed ? line_box(d, rd, line, page).order : 0;
+            TRY(litryn_packet_binding_read(&cursor, stop, rb[run].bases));
+            line = stop;
         }
-    }
-    else if (kept && runs == 1 && at.inspection_segment != SIZE_MAX &&
-             (at.edit_segment != SIZE_MAX || end.cell == at.cell))
-    {
-        TRY(kept_bindings(d, rd, page, at, &rb[0]));
+        if (line != end.line || cursor.regions_left || cursor.cells_left)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
     else
     {
@@ -2118,7 +2067,7 @@ static litryn_result segments(litryn_allocator a, const litryn_native_inspection
             placed->first[page] = unit;
         }
         unit += 1 + (end.line - at.line);
-        /* The page's start, with the segments its extent found (kept_bindings reads them). */
+        /* The page's start, with the segments its extent found (the binding cursor reads them). */
         cursors[page] = at;
         cursors[page].runs = runs;
         cursors[page].inspection_segment = end.inspection_segment;

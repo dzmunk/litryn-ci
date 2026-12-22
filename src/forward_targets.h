@@ -183,6 +183,8 @@ static inline litryn_forward_target litryn_forward_target_at(const litryn_forwar
 
 /* The target mapping `mapping` of the view holds, SIZE_MAX for none; `hint` as above. */
 size_t litryn_forward_mapping_target(const litryn_forward_targets *, size_t *hint, size_t mapping);
+/* First paragraph target at or after paragraph, or the end of paragraph targets. */
+size_t litryn_forward_paragraph_first(const litryn_forward_targets *, size_t paragraph);
 /* The blank line's or empty story's target of paragraph `paragraph`, SIZE_MAX for none. */
 size_t litryn_forward_paragraph_target(const litryn_forward_targets *, size_t paragraph);
 size_t litryn_forward_chunk_count(const litryn_forward_targets *);
