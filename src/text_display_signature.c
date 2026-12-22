@@ -544,8 +544,10 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
                     o->inline_measure == q->inline_measure &&
                     o->resource_namespace == q->resource_namespace;
     g->indexed = g->comparable && q->local && q->local->plan_generation &&
-                 o->plan_generation == q->local->plan_generation && o->page_count == pages;
-    if (g->comparable && !g->indexed)
+                 o->plan_generation == q->local->plan_generation;
+    /* Unchanged pages may still be taken at their index as the document grows
+     * or shrinks. Keep record lookup for pages displaced to another index. */
+    if (g->comparable && (!g->indexed || o->page_count != pages))
     {
         g->slots = 2;
         while (s == LITRYN_OK && g->slots < 2 * o->page_count)
@@ -887,7 +889,7 @@ static litryn_result match_signed_page(litryn_text_display_signer *g, size_t pag
     }
     const litryn_text_display_view *o = litryn_text_display_view_of(g->q->previous);
     size_t i = page;
-    if (g->indexed)
+    if (!g->slots)
     {
         if (page >= o->page_count || !litryn_text_display_page_exact(o, page) ||
             !page_equal(o->signatures[page], block))
@@ -969,7 +971,7 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         }
         TRY(sign_lines(g, record, lines, local ? source->signatures[page] : NULL));
     }
-    if (local && g->indexed)
+    if (local)
     {
         if (!litryn_text_display_page_exact(source, page))
         {
@@ -983,14 +985,6 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
         return LITRYN_OK;
     }
     return match_signed_page(g, page, check_empty, previous_page, previous_lines);
-}
-
-/* The display take_page compares a page with: with the request's `local`, the plan generation's
- * (signature_source); none without it, whose inputs beyond the lines' composition (spans, rules,
- * colours) nothing proves unchanged. */
-static const litryn_text_display_view *take_source(const litryn_text_display_signer *g)
-{
-    return g->q->local ? signature_source(g) : NULL;
 }
 
 bool litryn_text_display_signer_defers(const litryn_text_display_signer *g)
@@ -1048,7 +1042,7 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     *previous = NULL;
     const litryn_text_display_request *q = g->q;
     const litryn_text_display_local *local = q->local;
-    const litryn_text_display_view *source = take_source(g);
+    const litryn_text_display_view *source = signature_source(g);
     if (!source)
     {
         return LITRYN_OK;
@@ -1075,36 +1069,14 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     /* Under verify, placed and signed as any page, then compared with what is taken here: only the
      * page it would take is named, for the stop. Otherwise its signatures are taken in page order
      * (litryn_text_display_took_page). */
-    const bool exact = litryn_text_display_page_exact(source, page);
-    if (g->indexed)
+    if (litryn_text_display_page_exact(source, page))
     {
-        if (exact)
-        {
-            *previous_page = page;
-            g->matches[page] = q->verify ? g->matches[page] : page;
-            g->matched += !q->verify;
-            g->taken += !q->verify;
-        }
-        return LITRYN_OK;
-    }
-    const litryn_display_signatures *block = source->signatures[page];
-    const size_t n = block->page_bytes;
-    if (!n || !g->slots)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_text_display_view *o = litryn_text_display_view_of(q->previous);
-    const size_t k = page_slot(g, o, block);
-    if (g->table[k])
-    {
-        const size_t i = g->table[k] - 1;
-        *previous_page = i;
+        *previous_page = page;
         if (!q->verify)
         {
-            g->matches[page] = i;
+            g->matches[page] = page;
             ++g->matched;
             ++g->taken;
-            *previous = named_lines(g, o, page, i);
         }
     }
     return LITRYN_OK;
@@ -1117,7 +1089,7 @@ litryn_result litryn_text_display_took_page(void *user, size_t page,
     (void)lines;
     litryn_text_display_signer *g = user;
     REQUIRE(g && record && page == g->signed_pages && page < g->pages);
-    const litryn_text_display_view *source = take_source(g);
+    const litryn_text_display_view *source = signature_source(g);
     REQUIRE(source);
     return take_signatures(g, page, source, record);
 }

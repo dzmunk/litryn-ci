@@ -24,7 +24,7 @@ refused or broken. Git history keeps how it got here; the contracts keep the det
 
 ## Next task
 
-1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before resuming the workspace rebuild. Page reuse checks actual items. Reduce shaping, composition and page walks on splits and joins. Measure layout, capture and installation against the [100-page typing targets](EDITOR_PERFORMANCE.md#typing-latency), especially in Wasm Firefox.
+1. Finish [the incremental design](ROADMAP.md#one-incremental-design) before the workspace rebuild. Graph and realization share one edit list. Reduce shaping, composition and page walks on splits and joins. Measure layout, capture and installation against the [100-page typing targets](EDITOR_PERFORMANCE.md#typing-latency), especially in Wasm Firefox.
 2. Continue the workspace rebuild with remaining object verbs and fields, left panels, tools, Review, dialogs and a second review in the editor ([EDITOR_APP](EDITOR_APP.md#workspace-rebuild)).
 3. Finish unifying the composition forms by owner ([ROADMAP](ROADMAP.md#simplifications)).
 4. Composition capacity: reduce unequal-measure placement states before the last measure change, quotas unchanged ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)).

@@ -197,13 +197,11 @@ typedef struct litryn_text_display_line
 
 typedef struct litryn_text_display_local
 {
-    size_t paragraph, count; /* The paragraphs [paragraph, paragraph + count) changed. */
-    /* Their lines, which were lines_was in the plan generation's display: a page after them stands
-     * where its lines stood moved by the difference. */
+    /* The interval without proof of equal placement. It extends to the end if
+     * only the prefix is known. When a suffix is known, its first line has
+     * moved by the change from lines_was to lines. */
+    size_t paragraph, count;
     size_t lines, lines_was;
-    /* The first `edited` of them the edit made; a line of a later one placed from its plan is
-     * compared with the line it was if its paragraph kept its lines, at its index moved alike. */
-    size_t edited;
     /* Zero permits deferred signing but supplies no placement proof. */
     litryn_u64 plan_generation;
 } litryn_text_display_local;
@@ -270,11 +268,10 @@ typedef struct litryn_text_display_request
     /* The plan store's generation plus one (litryn_paragraph_reuse_generation) whose lines this
      * display's are, zero for none: the view keeps it for the next display's `local`. */
     litryn_u64 plan_generation;
-    /* Optional, with `previous`: every paragraph but `paragraph` composed and placed as the plan
-     * store's generation `plan_generation` (plus one) placed it (litryn_paragraph_splice taken).
-     * A page of no line of that paragraph, whose page and frame boxes are the previous display's
-     * page at its index, is then that page: the signer takes its signature unsigned (with
-     * `verify`, signs it and refuses a difference). */
+    /* Optional, with `previous`. Outside the local interval, the store proves
+     * identical composition and placement. A page entirely on one side with
+     * matching bounds and box can take the previous signatures at its index.
+     * With verify the signer signs it independently and refuses a difference. */
     const struct litryn_text_display_local *local;
     /* Optional: only pages [0, exact_pages) are captured; every later page is pending
      * (PUBLISHING "Pending pages"): its lines are placed but hold no records, and no later display

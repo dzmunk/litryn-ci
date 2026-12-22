@@ -60,17 +60,6 @@ typedef struct questions_held
     litryn_vector literals;
 } questions_held;
 
-/* The authored updates since the held text chunks' revision, as their graph derives from them:
- * while `valid` each was a splice inside one story's text, together replacing items
- * [first, first + was) of root child `story` by `count` (when `edited`), of revision `revision`
- * now; every node the chunks name kept its handle. */
-typedef struct litryn_live_text_splice
-{
-    bool valid, edited;
-    litryn_u64 revision;
-    size_t story, first, was, count;
-} litryn_live_text_splice;
-
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
@@ -177,7 +166,6 @@ struct litryn_live_session
      * the preparing publication's until it is made or fails (stores_end), when staged is set. */
     litryn_vector text_chunks, text_staged;
     litryn_u64 text_chunks_revision, text_staged_revision;
-    litryn_live_text_splice text_splice;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
      * revision it was composed from; 0 when not recorded. */
@@ -408,26 +396,13 @@ litryn_result litryn_live_planned_source_parses(litryn_live_session *s,
  * source endpoints before this complete current-frame check. */
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out);
-/* The paragraph of a selection's target's text, SIZE_MAX for none. */
-/* The nodes the splice `work` of `was` states (litryn_document_change): the identities, in the
- * authored result of the change's `since`, of the nodes of the items it replaced that no splice of
- * the change made, added to change_nodes. */
-litryn_result litryn_live_change_nodes(litryn_live_session *, const litryn_authored_result *was,
-                                       const litryn_authored_update_measurement *work);
-
-/* Where a change's splices are passed: the first that may meet the next splice composed, and the
- * growth in items and bytes of those before it. Zero: the start. */
-typedef struct litryn_live_compose_cursor
-{
-    size_t index, items, bytes;
-} litryn_live_compose_cursor;
-
-/* Splice `e`, numbered as things stand now, composed into the change's splices (`since`'s
- * numbering, in order and apart): one it meets or touches is joined with it. The search starts at
- * `cursor`, which is left at the splice composed, so splices of one edit composed in order pass
- * each splice of the change once. */
-litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_splice e,
-                                         litryn_live_compose_cursor *cursor);
+/* Accumulate the authored update once for all readers of the next publication. */
+void litryn_live_change_follow(litryn_live_session *, const litryn_authored_result *was,
+                               const litryn_text_transition *,
+                               const litryn_authored_update_measurement *);
+/* Change since the held publication. Its lists belong to the session. */
+litryn_document_change litryn_live_change_at(const litryn_live_session *, litryn_u64 revision,
+                                             litryn_u64 files);
 /* Where the change's last splice ends now. */
 size_t litryn_live_change_end(const litryn_live_session *);
 /* The graph's text chunks the session holds and stages (app/live_session_chunks.c), let go. */
@@ -439,14 +414,9 @@ litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn
                                             litryn_u64 revision, size_t *made);
 /* The staged text chunks replace the held ones when the publication was `made`, else go. */
 void litryn_live_text_chunks_settle(litryn_live_session *s, bool made);
-/* The authored update of transition `t`, measured by `work`, follows the
- * held chunks' splice (litryn_live_text_splice); `alone`: it changed no other file. */
-void litryn_live_text_splice_follow(litryn_live_session *s, const litryn_text_transition *t,
-                                    const litryn_authored_update_measurement *work, bool alone);
-/* What the graph of revision `revision` derives its text chunks from: the held ones under the
- * authored updates since them, else none (made whole); verified under the verify control. */
-litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_session *s,
-                                                         litryn_u64 revision);
+/* The held graph chunks when the same change also covers them. */
+litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_session *,
+                                                         const litryn_document_change *);
 /* The marks text typed at the caret `p` takes, a set of `1u << litryn_authored_wrapper_kind`: its
  * place's, or with `keep` those of the formatting a deletion just took away there too. */
 litryn_result litryn_live_typing_marks(litryn_live_session *, const native_selection *p, bool keep,

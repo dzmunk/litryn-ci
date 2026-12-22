@@ -226,7 +226,11 @@ stops as soon as a story's placed lines show they are not exact (overset, or end
 occurrence than its flow's last): placement alone decides that, so its geometry, display and capture,
 always discarded, are never made (`litryn_native_publication_request.counts_exact`,
 `speculation_stops`); the implied counts come from the stopped story's placement, every other flow
-keeping its counts. Output equals cold composition either way; cache-off stays cold.
+keeping its counts. When the count changes, the graph for the new occurrences takes its authored text items
+from the current graph. The source, revision, source ID and authored result must still match.
+Only those items are shared. Occurrences, page dependencies and layout are computed at the new
+counts. Verification also builds the items independently. Output equals cold composition either
+way and cache-off stays cold.
 
 **Notes.** An endnote's body is set where `\endnotes` collects it and sizes that text. A footnote makes a
 column's capacity depend on what it holds, which composition carries (the area's height and the note
@@ -1541,8 +1545,12 @@ paragraph takes the paragraph-local edit again.
   the last placement is taken, its lines moved by the lines before them, and no later paragraph is
   placed. A cursor with a hanging marker pending or a table row open is never compared; a last flow
   whose lines a pass moved after placement (anchors, a frame aligned other than at its top) is never
-  taken from; the regions with their wraps and paths, the grid, balance and note regions must equal
-  the last flow's; keep chains are checked only where they hold a placed paragraph. Under verify the
+  taken from. The grid, balance, narrowest measure and note regions must match. With unchanged
+  column count the regions with their wraps and paths must match throughout. When the count
+  changes and the thread has no notes or note areas, the prefix can still stand if its entry
+  cursor is in a real column of both flows and every column through it matches. Placement only
+  advances through those columns. The rest is placed again, even if a later cursor matches.
+  Keep chains are checked only where they hold a placed paragraph. Under verify the
   flow is also placed whole and must equal (`litryn_publishing_flow_equal`). Its checks of its
   input, note checks and frame alignment still walk every line. Glyph geometry checks only partitions story-wide and each line's records when it emits the
   line; when it takes pages (below) it checks the partitions by their ends and each line's ranges
@@ -1781,12 +1789,16 @@ same splice checks. The final placement in note areas is always recomputed.
 Only the lines the build composed rather than restored are checked against their composition,
 spacing, scaling and advances (all under verify). The frame flow takes the last placement of the
 paragraphs before and after the placed ones (`litryn_publishing_flow_request.changed_count`).
-For a frame flow, taking an unsigned page also needs its retained placement
-outside the edit from the same generation. Realignment, a placement extending
-beyond the plan change or an intervening generation requires matching by records.
+For a frame flow, taking an unsigned page also requires proof of retained placement.
+If an intermediate sizing pass placed the edit, both placements must have taken the
+prefix from the displayed generation through that pass. Only that prefix is eligible.
+When placement extends beyond the plan change the suffix also requires comparison
+by records. Realignment rules out the placement proof entirely.
 The signer checks every range on the page, including a separate note area. They
 must all precede the change or all follow it with the same shift. The previous
 page at the same index must match the expected first line, counts and box.
+A change in page count still allows this match. The signer also looks up displaced
+pages by their full signatures.
 Source bindings still require their own checks. The driver supplies
 realization and the evaluated view ([Realization by chunk](#realization-by-chunk)).
 Semantic lists and editing targets use the view's changes
@@ -2245,16 +2257,14 @@ read, in handle order, the nodes outside the texts' items (a walk of the rest of
 nodes the chunks list; with a node left out, which the walks read as not written, they read every
 node.
 
-The session keeps the text chunks of the graph it selected faces on, with their revision, once the
-publication built with it is made (a failed one leaves those held as they were), and follows the
-authored updates since: while each is splices inside one story's text
-(`litryn_authored_update_measurement`), their replaced and made items compose into one range of the
-text's items. The next graph derives its chunks from them
-(`litryn_publishing_build_values`): the change names the replaced items' chunks by their identities,
-and the driver makes those chunks again from the items now in
-their places (an item added between two makes its neighbour again with it) and takes the rest. A
-book, the full paragraph control, publication reuse off and any other update make every chunk
-again. Under verify every chunk is made again too and compared, and the nodes listed must be every
+The session keeps the text chunks of the graph used to select faces once publication succeeds.
+A failed publication leaves the previous chunks in place. The next graph and realization use
+the same ordered list of item splices (`litryn_document_change`) since that publication.
+Edits inside one story's text that touch or overlap are joined. Separate edits leave the
+chunks between them available for reuse. In `litryn_publishing_build_values` the driver
+receives the identities of the replaced items. For a pure insertion it also rebuilds an
+adjacent item. A book, a mismatch in revision or files, an update outside that text, the
+full paragraph control and publication reuse off all require a full build. Under verify every chunk is made again too and compared, and the nodes listed must be every
 node a walk of every node reads.
 
 Open: the pages the graph expands from the occurrence counts, each page's record and label made

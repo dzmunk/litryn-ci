@@ -6,7 +6,7 @@
 # Regenerate with --counted-work-table. The test names the stages that count nothing yet.
 prose letter view realization 1,742,0,0,0 1,4636,0,0,0 1,11866,0,0,0
 prose letter view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-prose letter view graph 0,0,0,0,534 0,0,0,0,3130 0,0,0,0,7950
+prose letter view graph 1,0,0,0,534 1,0,0,0,3130 1,0,0,0,7950
 prose letter view pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 prose letter view glyph-geometry 49,16,6,0,2 49,102,6,0,2 49,263,6,0,2
 prose letter view display 93,78,0,0,41 93,250,0,0,248 93,572,0,0,635
@@ -16,7 +16,7 @@ prose letter view serialization 0,0,16,4,215 0,0,102,4,387 0,0,263,4,709
 prose letter view html 20,0,247,741,31 20,0,1545,928,203 20,0,3955,1418,525
 prose letter whole realization 1,742,0,0,0 1,4636,0,0,0 1,11866,0,0,0
 prose letter whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-prose letter whole graph 0,0,0,0,534 0,0,0,0,3130 0,0,0,0,7950
+prose letter whole graph 1,0,0,0,534 1,0,0,0,3130 1,0,0,0,7950
 prose letter whole pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 prose letter whole glyph-geometry 49,16,6,0,2 49,102,6,0,2 49,263,6,0,2
 prose letter whole display 93,78,0,0,41 93,250,0,0,248 93,572,0,0,635
@@ -27,7 +27,7 @@ prose letter whole serialization 0,0,16,4,896 0,0,102,4,5134 0,0,263,4,13008
 prose letter whole html 20,0,247,741,31 20,0,1545,928,203 20,0,3955,1418,525
 prose enter view realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 prose enter view view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
-prose enter view graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
+prose enter view graph 2,0,0,0,542 2,0,0,0,3138 2,0,0,0,7958
 prose enter view pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter view glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
 prose enter view display 137,121,0,0,41 137,295,0,0,249 137,615,0,0,635
@@ -37,7 +37,7 @@ prose enter view serialization 0,0,16,7,213 0,0,103,7,387 0,0,263,7,707
 prose enter view html 22,0,249,742,31 22,0,1547,929,205 22,0,3957,1418,525
 prose enter whole realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 prose enter whole view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
-prose enter whole graph 0,0,0,0,542 0,0,0,0,3138 0,0,0,0,7958
+prose enter whole graph 2,0,0,0,542 2,0,0,0,3138 2,0,0,0,7958
 prose enter whole pagination 8,241,0,0,0 8,1539,0,0,0 8,3949,0,0,0
 prose enter whole glyph-geometry 95,16,7,0,2 95,103,7,0,2 95,263,7,0,2
 prose enter whole display 137,121,0,0,41 137,295,0,0,249 137,615,0,0,635
@@ -48,7 +48,7 @@ prose enter whole serialization 0,0,16,7,897 0,0,103,7,5139 0,0,263,7,13009
 prose enter whole html 22,0,249,742,31 22,0,1547,929,205 22,0,3957,1418,525
 prose backspace view realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 prose backspace view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-prose backspace view graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
+prose backspace view graph 1,0,0,0,546 1,0,0,0,3142 1,0,0,0,7962
 prose backspace view pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace view glyph-geometry 96,16,6,0,2 96,103,6,0,2 96,263,6,0,2
 prose backspace view display 139,121,0,0,41 139,295,0,0,249 139,615,0,0,635
@@ -58,7 +58,7 @@ prose backspace view serialization 0,0,16,7,213 0,0,103,7,387 0,0,263,7,707
 prose backspace view html 20,0,247,738,31 20,0,1545,925,205 20,0,3955,1414,525
 prose backspace whole realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 prose backspace whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-prose backspace whole graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
+prose backspace whole graph 1,0,0,0,546 1,0,0,0,3142 1,0,0,0,7962
 prose backspace whole pagination 3,244,0,0,0 3,1542,0,0,0 3,3952,0,0,0
 prose backspace whole glyph-geometry 96,16,6,0,2 96,103,6,0,2 96,263,6,0,2
 prose backspace whole display 139,121,0,0,41 139,295,0,0,249 139,615,0,0,635
@@ -69,7 +69,7 @@ prose backspace whole serialization 0,0,16,7,897 0,0,103,7,5139 0,0,263,7,13009
 prose backspace whole html 20,0,247,738,31 20,0,1545,925,205 20,0,3955,1414,525
 prose replace-all view realization 199,245,0,0,0 200,4437,0,0,0 200,11667,0,0,0
 prose replace-all view view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
-prose replace-all view graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
+prose replace-all view graph 199,0,0,0,546 200,0,0,0,3142 200,0,0,0,7962
 prose replace-all view projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 prose replace-all view layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
 prose replace-all view shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
@@ -87,7 +87,7 @@ prose replace-all view serialization 0,0,0,682,1535 0,0,1,4610,9577 0,0,1,11967,
 prose replace-all view html 247,0,247,1547,14 1540,0,1545,8369,102 3801,0,3955,20898,262
 prose replace-all whole realization 199,245,0,0,0 200,4437,0,0,0 200,11667,0,0,0
 prose replace-all whole view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
-prose replace-all whole graph 0,0,0,0,546 0,0,0,0,3142 0,0,0,0,7962
+prose replace-all whole graph 199,0,0,0,546 200,0,0,0,3142 200,0,0,0,7962
 prose replace-all whole projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 prose replace-all whole layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
 prose replace-all whole shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
@@ -105,7 +105,7 @@ prose replace-all whole serialization 0,0,0,222,1535 0,0,1,305,9585 0,0,64,465,2
 prose replace-all whole html 247,0,247,2821,0 1540,0,1545,17473,1 3801,0,3955,38859,64
 notes letter view realization 1,1256,0,0,0 1,7580,0,0,0 1,19398,0,0,0
 notes letter view view 1,369,369,0,0 1,2229,2229,0,0 1,5705,5705,0,0
-notes letter view graph 0,0,0,0,852 0,0,0,0,4944 0,0,0,0,12591
+notes letter view graph 1,0,0,0,852 1,0,0,0,4944 1,0,0,0,12591
 notes letter view pagination 1,368,0,0,0 1,2228,0,0,0 1,5704,0,0,0
 notes letter view glyph-geometry 53,16,6,0,2 53,102,6,0,2 53,263,6,0,2
 notes letter view display 101,82,0,0,43 101,254,0,0,257 101,576,0,0,657
@@ -115,7 +115,7 @@ notes letter view serialization 0,0,16,4,274 0,0,102,4,446 0,0,263,4,768
 notes letter view html 8,0,443,735,31 8,0,2675,1032,203 8,0,6846,1387,525
 notes letter whole realization 1,1256,0,0,0 1,7580,0,0,0 1,19398,0,0,0
 notes letter whole view 1,369,369,0,0 1,2229,2229,0,0 1,5705,5705,0,0
-notes letter whole graph 0,0,0,0,852 0,0,0,0,4944 0,0,0,0,12591
+notes letter whole graph 1,0,0,0,852 1,0,0,0,4944 1,0,0,0,12591
 notes letter whole pagination 1,368,0,0,0 1,2228,0,0,0 1,5704,0,0,0
 notes letter whole glyph-geometry 53,16,6,0,2 53,102,6,0,2 53,263,6,0,2
 notes letter whole display 101,82,0,0,43 101,254,0,0,257 101,576,0,0,657
@@ -126,7 +126,7 @@ notes letter whole serialization 0,0,16,4,1734 0,0,102,4,10262 0,0,263,4,26202
 notes letter whole html 8,0,443,735,31 8,0,2675,1032,203 8,0,6846,1387,525
 notes enter view realization 10,10730,0,0,0 2,12934,0,0,0 2,33094,0,0,0
 notes enter view view 10,1850,1850,0,0 2,2230,2230,0,0 2,5706,5706,0,0
-notes enter view graph 0,0,0,0,3440 0,0,0,0,4952 0,0,0,0,12599
+notes enter view graph 2,0,0,0,5160 2,0,0,0,4952 2,0,0,0,12599
 notes enter view layout-inputs 6,0,30,0,30 2,0,6,0,6 2,0,6,0,6
 notes enter view shaping 2,0,8,0,6 2,0,0,0,6 2,0,0,0,6
 notes enter view line-breaks 4,12,0,0,0 4,4,0,0,0 4,4,0,0,0
@@ -143,7 +143,7 @@ notes enter view serialization 0,0,15,8,225 0,0,101,7,396 0,0,262,7,718
 notes enter view html 28,0,445,833,30 28,0,2677,1127,202 28,0,6848,1482,524
 notes enter whole realization 10,10730,0,0,0 2,12934,0,0,0 2,33094,0,0,0
 notes enter whole view 10,1850,1850,0,0 2,2230,2230,0,0 2,5706,5706,0,0
-notes enter whole graph 0,0,0,0,3440 0,0,0,0,4952 0,0,0,0,12599
+notes enter whole graph 2,0,0,0,5160 2,0,0,0,4952 2,0,0,0,12599
 notes enter whole layout-inputs 6,0,30,0,30 2,0,6,0,6 2,0,6,0,6
 notes enter whole shaping 2,0,8,0,6 2,0,0,0,6 2,0,0,0,6
 notes enter whole line-breaks 4,12,0,0,0 4,4,0,0,0 4,4,0,0,0
@@ -160,7 +160,7 @@ notes enter whole serialization 0,0,0,43,1678 0,0,0,108,10117 0,0,0,269,25896
 notes enter whole html 28,0,445,3017,0 28,0,2677,15759,0 28,0,6848,39380,0
 notes backspace view realization 6,4254,4,0,0 3,12915,2,0,0 3,33075,2,0,0
 notes backspace view view 6,734,734,0,0 3,2227,2227,0,0 3,5703,5703,0,0
-notes backspace view graph 0,0,0,0,1748 0,0,0,0,4966 0,0,0,0,12613
+notes backspace view graph 1,0,0,0,1748 1,0,0,0,4966 1,0,0,0,12613
 notes backspace view layout-inputs 0,0,32,0,22 0,0,16,0,11 0,0,16,0,11
 notes backspace view shaping 1,0,5,0,8 1,0,2,0,8 1,0,2,0,8
 notes backspace view line-breaks 2,6,0,0,0 2,4,0,0,0 2,4,0,0,0
@@ -177,7 +177,7 @@ notes backspace view serialization 0,0,15,13,230 0,0,101,10,402 0,0,262,10,724
 notes backspace view html 26,0,443,835,30 26,0,2675,1132,202 26,0,6846,1487,524
 notes backspace whole realization 6,4254,4,0,0 3,12915,2,0,0 3,33075,2,0,0
 notes backspace whole view 6,734,734,0,0 3,2227,2227,0,0 3,5703,5703,0,0
-notes backspace whole graph 0,0,0,0,1748 0,0,0,0,4966 0,0,0,0,12613
+notes backspace whole graph 1,0,0,0,1748 1,0,0,0,4966 1,0,0,0,12613
 notes backspace whole layout-inputs 0,0,32,0,22 0,0,16,0,11 0,0,16,0,11
 notes backspace whole shaping 1,0,5,0,8 1,0,2,0,8 1,0,2,0,8
 notes backspace whole line-breaks 2,6,0,0,0 2,4,0,0,0 2,4,0,0,0
@@ -194,7 +194,7 @@ notes backspace whole serialization 0,0,0,45,1675 0,0,0,108,10117 0,0,0,269,2589
 notes backspace whole html 26,0,443,3010,0 26,0,2675,15755,0 26,0,6846,39376,0
 notes replace-all view realization 328,254,0,0,0 200,7381,0,0,0 200,19199,0,0,0
 notes replace-all view view 328,42,42,0,0 200,2030,2030,0,0 200,5506,5506,0,0
-notes replace-all view graph 0,0,0,0,874 0,0,0,0,4966 0,0,0,0,12613
+notes replace-all view graph 199,0,0,0,874 200,0,0,0,4966 200,0,0,0,12613
 notes replace-all view projection 108556,0,10,0,0 657508,0,10,0,0 1686732,0,10,0,0
 notes replace-all view layout-inputs 0,0,738,0,42 0,0,1198,0,799 0,0,1198,0,799
 notes replace-all view shaping 199,0,327,0,22 200,0,200,0,207 200,0,200,0,208
@@ -212,7 +212,7 @@ notes replace-all view serialization 0,0,0,725,1675 0,0,0,4875,10117 0,0,2,12611
 notes replace-all view html 395,0,443,1633,14 2254,0,2675,8119,100 5609,0,6846,20125,263
 notes replace-all whole realization 328,254,0,0,0 200,7381,0,0,0 200,19199,0,0,0
 notes replace-all whole view 328,42,42,0,0 200,2030,2030,0,0 200,5506,5506,0,0
-notes replace-all whole graph 0,0,0,0,874 0,0,0,0,4966 0,0,0,0,12613
+notes replace-all whole graph 199,0,0,0,874 200,0,0,0,4966 200,0,0,0,12613
 notes replace-all whole projection 108556,0,10,0,0 657508,0,10,0,0 1686732,0,10,0,0
 notes replace-all whole layout-inputs 0,0,738,0,42 0,0,1198,0,799 0,0,1198,0,799
 notes replace-all whole shaping 199,0,327,0,22 200,0,200,0,207 200,0,200,0,208
@@ -230,7 +230,7 @@ notes replace-all whole serialization 0,0,0,222,1675 0,0,0,382,10117 0,0,1,494,2
 notes replace-all whole html 395,0,443,2983,0 2254,0,2675,17751,0 5609,0,6846,45122,3
 contents letter view realization 1,821,0,0,0 1,5105,0,0,0 1,13055,0,0,0
 contents letter view view 1,273,273,0,0 1,1701,1701,0,0 1,4351,4351,0,0
-contents letter view graph 0,0,0,0,615 0,0,0,0,3601 0,0,0,0,9141
+contents letter view graph 1,0,0,0,615 1,0,0,0,3601 1,0,0,0,9141
 contents letter view shaping 1,0,1,0,4 1,0,1,0,3 1,0,1,0,3
 contents letter view composer 67,8,1,0,3 71,6,2,0,3 67,6,1,0,3
 contents letter view pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
@@ -244,7 +244,7 @@ contents letter view serialization 0,0,17,4,205 0,0,109,3,398 0,0,281,3,917
 contents letter view html 21,0,260,745,33 21,0,1623,1006,218 21,0,4153,1316,562
 contents letter whole realization 1,821,0,0,0 1,5105,0,0,0 1,13055,0,0,0
 contents letter whole view 1,273,273,0,0 1,1701,1701,0,0 1,4351,4351,0,0
-contents letter whole graph 0,0,0,0,615 0,0,0,0,3601 0,0,0,0,9141
+contents letter whole graph 1,0,0,0,615 1,0,0,0,3601 1,0,0,0,9141
 contents letter whole shaping 1,0,1,0,4 1,0,1,0,3 1,0,1,0,3
 contents letter whole composer 67,8,1,0,3 71,6,2,0,3 67,6,1,0,3
 contents letter whole pagination 1,272,0,0,0 1,1700,0,0,0 1,4350,0,0,0
@@ -258,7 +258,7 @@ contents letter whole serialization 0,0,17,4,920 0,0,109,4,5316 0,0,281,4,13469
 contents letter whole html 21,0,260,745,33 21,0,1623,1050,217 21,0,4153,1359,561
 contents enter view realization 21,4089,13,0,0 86,25444,78,0,0 206,65074,198,0,0
 contents enter view view 21,807,807,0,0 86,5026,5026,0,0 206,12856,12856,0,0
-contents enter view graph 0,0,0,0,3115 0,0,0,0,18045 0,0,0,0,45745
+contents enter view graph 528,0,0,0,3115 3254,0,0,0,18045 8314,0,0,0,45745
 contents enter view layout-inputs 3,0,61,0,13 3,0,256,0,13 3,0,616,0,13
 contents enter view shaping 26,0,32,0,15 158,0,162,0,13 398,0,402,0,13
 contents enter view line-breaks 52,10,0,0,0 316,6,0,0,0 796,6,0,0,0
@@ -275,7 +275,7 @@ contents enter view serialization 0,0,17,7,209 0,0,109,7,441 0,0,278,137,1048
 contents enter view html 23,0,262,754,33 23,0,1625,1052,219 23,0,4155,1503,558
 contents enter whole realization 21,4089,13,0,0 86,25444,78,0,0 206,65074,198,0,0
 contents enter whole view 21,807,807,0,0 86,5026,5026,0,0 206,12856,12856,0,0
-contents enter whole graph 0,0,0,0,3115 0,0,0,0,18045 0,0,0,0,45745
+contents enter whole graph 528,0,0,0,3115 3254,0,0,0,18045 8314,0,0,0,45745
 contents enter whole layout-inputs 3,0,61,0,13 3,0,256,0,13 3,0,616,0,13
 contents enter whole shaping 26,0,32,0,15 158,0,162,0,13 398,0,402,0,13
 contents enter whole line-breaks 52,10,0,0,0 316,6,0,0,0 796,6,0,0,0
@@ -292,7 +292,7 @@ contents enter whole serialization 0,0,17,7,924 0,0,109,8,5364 0,0,280,8,13517
 contents enter whole html 23,0,262,754,33 23,0,1625,1096,218 23,0,4155,1414,560
 contents backspace view realization 18,4074,13,0,0 83,25429,78,0,0 203,65059,198,0,0
 contents backspace view view 18,804,804,0,0 83,5023,5023,0,0 203,12853,12853,0,0
-contents backspace view graph 0,0,0,0,3135 0,0,0,0,18065 0,0,0,0,45765
+contents backspace view graph 523,0,0,0,3135 3249,0,0,0,18065 8309,0,0,0,45765
 contents backspace view layout-inputs 0,0,60,0,13 0,0,255,0,13 0,0,615,0,13
 contents backspace view shaping 25,0,31,0,19 157,0,161,0,17 397,0,401,0,17
 contents backspace view line-breaks 50,10,0,0,0 314,6,0,0,0 794,6,0,0,0
@@ -309,7 +309,7 @@ contents backspace view serialization 0,0,16,7,208 0,0,109,7,441 0,0,278,97,1006
 contents backspace view html 21,0,260,750,33 21,0,1623,1048,219 21,0,4153,1456,559
 contents backspace whole realization 18,4074,13,0,0 83,25429,78,0,0 203,65059,198,0,0
 contents backspace whole view 18,804,804,0,0 83,5023,5023,0,0 203,12853,12853,0,0
-contents backspace whole graph 0,0,0,0,3135 0,0,0,0,18065 0,0,0,0,45765
+contents backspace whole graph 523,0,0,0,3135 3249,0,0,0,18065 8309,0,0,0,45765
 contents backspace whole layout-inputs 0,0,60,0,13 0,0,255,0,13 0,0,615,0,13
 contents backspace whole shaping 25,0,31,0,19 157,0,161,0,17 397,0,401,0,17
 contents backspace whole line-breaks 50,10,0,0,0 314,6,0,0,0 794,6,0,0,0
@@ -326,7 +326,7 @@ contents backspace whole serialization 0,0,16,8,968 0,0,109,8,5364 0,0,280,8,135
 contents backspace whole html 21,0,260,796,32 21,0,1623,1092,218 21,0,4153,1410,560
 contents heading view realization 2,820,2,0,0 2,5104,2,0,0 2,13054,2,0,0
 contents heading view view 2,272,272,0,0 2,1700,1700,0,0 2,4350,4350,0,0
-contents heading view graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
+contents heading view graph 1,0,0,0,627 1,0,0,0,3613 1,0,0,0,9153
 contents heading view composer 13,1140,278,0,3 13,6657,1703,0,3 15,16897,4394,0,3
 contents heading view line-geometry 232,0,38,0,3 427,0,103,0,3 787,0,223,0,3
 contents heading view pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
@@ -340,7 +340,7 @@ contents heading view serialization 0,0,16,5,208 0,0,109,6,526 0,0,277,98,1179
 contents heading view html 34,0,260,840,32 34,0,1623,1179,217 34,0,4153,1680,555
 contents heading whole realization 2,820,2,0,0 2,5104,2,0,0 2,13054,2,0,0
 contents heading whole view 2,272,272,0,0 2,1700,1700,0,0 2,4350,4350,0,0
-contents heading whole graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
+contents heading whole graph 1,0,0,0,627 1,0,0,0,3613 1,0,0,0,9153
 contents heading whole composer 13,1140,278,0,3 13,6657,1703,0,3 15,16897,4394,0,3
 contents heading whole line-geometry 232,0,38,0,3 427,0,103,0,3 787,0,223,0,3
 contents heading whole pagination 273,0,0,0,0 1701,0,0,0,0 4351,0,0,0,0
@@ -354,7 +354,7 @@ contents heading whole serialization 0,0,16,6,968 0,0,109,7,5404 0,0,279,9,13645
 contents heading whole html 34,0,260,886,31 34,0,1623,1223,216 34,0,4153,1634,556
 contents replace-all view realization 223,263,0,0,0 200,4906,0,0,0 200,12856,0,0,0
 contents replace-all view view 223,51,51,0,0 200,1502,1502,0,0 200,4152,4152,0,0
-contents replace-all view graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
+contents replace-all view graph 199,0,0,0,627 200,0,0,0,3613 200,0,0,0,9153
 contents replace-all view projection 116420,0,10,0,0 728448,0,10,0,0 1867458,0,10,0,0
 contents replace-all view layout-inputs 0,0,546,0,50 0,0,1200,0,802 0,0,1200,0,802
 contents replace-all view shaping 199,0,223,0,60 200,0,200,0,213 200,0,200,0,213
@@ -372,7 +372,7 @@ contents replace-all view serialization 0,0,0,702,1590 0,0,2,4774,9867 0,0,4,123
 contents replace-all view html 259,0,260,1625,15 1616,0,1623,8637,111 3989,0,4153,21677,284
 contents replace-all whole realization 223,263,0,0,0 200,4906,0,0,0 200,12856,0,0,0
 contents replace-all whole view 223,51,51,0,0 200,1502,1502,0,0 200,4152,4152,0,0
-contents replace-all whole graph 0,0,0,0,627 0,0,0,0,3613 0,0,0,0,9153
+contents replace-all whole graph 199,0,0,0,627 200,0,0,0,3613 200,0,0,0,9153
 contents replace-all whole projection 116420,0,10,0,0 728448,0,10,0,0 1867458,0,10,0,0
 contents replace-all whole layout-inputs 0,0,546,0,50 0,0,1200,0,802 0,0,1200,0,802
 contents replace-all whole shaping 199,0,223,0,60 200,0,200,0,213 200,0,200,0,213
@@ -390,7 +390,7 @@ contents replace-all whole serialization 0,0,0,223,1590 0,0,2,311,9875 0,0,82,47
 contents replace-all whole html 259,0,260,2944,0 1616,0,1623,18072,3 3989,0,4153,39156,86
 overset letter view realization 1,742,0,0,0 1,4636,0,0,0 1,11866,0,0,0
 overset letter view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-overset letter view graph 0,0,0,0,862 0,0,0,0,5222 0,0,0,0,13318
+overset letter view graph 1,0,0,0,862 1,0,0,0,5222 1,0,0,0,13318
 overset letter view pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 overset letter view glyph-geometry 46,15,6,0,2 46,99,6,0,2 46,255,6,0,2
 overset letter view display 87,73,0,0,37 87,241,0,0,232 87,553,0,0,592
@@ -400,7 +400,7 @@ overset letter view serialization 0,0,15,6,201 0,0,99,6,369 0,0,255,6,681
 overset letter view html 20,0,247,728,29 20,0,1545,905,197 20,0,3955,1284,509
 overset letter whole realization 1,742,0,0,0 1,4636,0,0,0 1,11866,0,0,0
 overset letter whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-overset letter whole graph 0,0,0,0,862 0,0,0,0,5222 0,0,0,0,13318
+overset letter whole graph 1,0,0,0,862 1,0,0,0,5222 1,0,0,0,13318
 overset letter whole pagination 1,246,0,0,0 1,1544,0,0,0 1,3954,0,0,0
 overset letter whole glyph-geometry 46,15,6,0,2 46,99,6,0,2 46,255,6,0,2
 overset letter whole display 87,73,0,0,37 87,241,0,0,232 87,553,0,0,592
@@ -411,7 +411,7 @@ overset letter whole serialization 0,0,15,6,817 0,0,99,6,4681 0,0,255,6,11857
 overset letter whole html 20,0,247,728,29 20,0,1545,905,197 20,0,3955,1284,509
 overset enter view realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 overset enter view view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
-overset enter view graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
+overset enter view graph 2,0,0,0,870 2,0,0,0,5230 2,0,0,0,13326
 overset enter view pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter view glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
 overset enter view display 128,113,0,0,37 128,281,0,0,232 128,593,0,0,592
@@ -421,7 +421,7 @@ overset enter view serialization 0,0,15,7,199 0,0,99,7,367 0,0,255,7,679
 overset enter view html 22,0,249,729,29 22,0,1547,907,197 22,0,3957,1286,509
 overset enter whole realization 2,1240,0,0,0 2,7730,0,0,0 2,19780,0,0,0
 overset enter whole view 2,248,248,0,0 2,1546,1546,0,0 2,3956,3956,0,0
-overset enter whole graph 0,0,0,0,870 0,0,0,0,5230 0,0,0,0,13326
+overset enter whole graph 2,0,0,0,870 2,0,0,0,5230 2,0,0,0,13326
 overset enter whole pagination 7,242,0,0,0 7,1540,0,0,0 7,3950,0,0,0
 overset enter whole glyph-geometry 89,15,7,0,2 89,99,7,0,2 89,255,7,0,2
 overset enter whole display 128,113,0,0,37 128,281,0,0,232 128,593,0,0,592
@@ -432,7 +432,7 @@ overset enter whole serialization 0,0,15,7,815 0,0,99,7,4679 0,0,255,7,11855
 overset enter whole html 22,0,249,729,29 22,0,1547,907,197 22,0,3957,1286,509
 overset backspace view realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 overset backspace view view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-overset backspace view graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
+overset backspace view graph 1,0,0,0,874 1,0,0,0,5234 1,0,0,0,13330
 overset backspace view composer 135,692,235,0,2 135,4388,1533,0,2 135,11252,3943,0,2
 overset backspace view pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
 overset backspace view glyph-geometry 685,0,455,0,4 4213,0,2807,0,4 10765,0,7175,0,4
@@ -444,7 +444,7 @@ overset backspace view serialization 0,0,14,7,200 0,0,98,7,368 0,0,254,7,680
 overset backspace view html 20,0,247,813,28 20,0,1545,997,196 20,0,3955,1376,508
 overset backspace whole realization 1,1235,0,0,0 1,7725,0,0,0 1,19775,0,0,0
 overset backspace whole view 1,247,247,0,0 1,1545,1545,0,0 1,3955,3955,0,0
-overset backspace whole graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
+overset backspace whole graph 1,0,0,0,874 1,0,0,0,5234 1,0,0,0,13330
 overset backspace whole composer 135,692,235,0,2 135,4388,1533,0,2 135,11252,3943,0,2
 overset backspace whole pagination 235,12,0,0,0 1533,12,0,0,0 3943,12,0,0,0
 overset backspace whole glyph-geometry 688,0,454,0,4 4216,0,2806,0,4 10768,0,7174,0,4
@@ -457,7 +457,7 @@ overset backspace whole serialization 0,0,0,21,1390 0,0,0,105,8698 0,0,0,261,222
 overset backspace whole html 20,0,247,2605,0 20,0,1545,13541,0 20,0,3955,33888,0
 overset replace-all view realization 199,245,0,0,0 200,4437,0,0,0 200,11667,0,0,0
 overset replace-all view view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
-overset replace-all view graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
+overset replace-all view graph 199,0,0,0,874 200,0,0,0,5234 200,0,0,0,13330
 overset replace-all view projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 overset replace-all view layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
 overset replace-all view shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
@@ -475,7 +475,7 @@ overset replace-all view serialization 0,0,14,41,200 0,0,98,11,368 0,0,254,7,680
 overset replace-all view html 247,0,247,813,28 1540,0,1545,3614,196 3801,0,3955,8779,508
 overset replace-all whole realization 199,245,0,0,0 200,4437,0,0,0 200,11667,0,0,0
 overset replace-all whole view 199,49,49,0,0 200,1346,1346,0,0 200,3756,3756,0,0
-overset replace-all whole graph 0,0,0,0,874 0,0,0,0,5234 0,0,0,0,13330
+overset replace-all whole graph 199,0,0,0,874 200,0,0,0,5234 200,0,0,0,13330
 overset replace-all whole projection 115738,0,10,0,0 724054,0,10,0,0 1855910,0,10,0,0
 overset replace-all whole layout-inputs 0,0,494,0,48 0,0,1198,0,799 0,0,1198,0,799
 overset replace-all whole shaping 199,0,199,0,48 200,0,200,0,207 200,0,200,0,208
@@ -493,7 +493,7 @@ overset replace-all whole serialization 0,0,0,315,1390 0,0,0,404,8698 0,0,74,486
 overset replace-all whole html 247,0,247,2605,0 1540,0,1545,16158,0 3801,0,3955,35001,74
 table letter view realization 1,1525,0,0,0 1,5419,0,0,0 1,12649,0,0,0
 table letter view view 1,427,427,0,0 1,1725,1725,0,0 1,4135,4135,0,0
-table letter view graph 0,0,0,0,1137 0,0,0,0,3733 0,0,0,0,8553
+table letter view graph 1,0,0,0,1137 1,0,0,0,3733 1,0,0,0,8553
 table letter view composer 73,1348,434,0,3 73,6540,1732,0,3 73,16180,4142,0,3
 table letter view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table letter view glyph-geometry 925,1,6,0,2 4819,1,6,0,2 12049,1,6,0,2
@@ -505,7 +505,7 @@ table letter view serialization 0,0,18,4,399 0,0,104,4,571 0,0,265,4,893
 table letter view html 128,0,427,876,35 128,0,1725,1060,207 128,0,4135,1550,529
 table letter whole realization 1,1525,0,0,0 1,5419,0,0,0 1,12649,0,0,0
 table letter whole view 1,427,427,0,0 1,1725,1725,0,0 1,4135,4135,0,0
-table letter whole graph 0,0,0,0,1137 0,0,0,0,3733 0,0,0,0,8553
+table letter whole graph 1,0,0,0,1137 1,0,0,0,3733 1,0,0,0,8553
 table letter whole composer 73,1348,434,0,3 73,6540,1732,0,3 73,16180,4142,0,3
 table letter whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table letter whole glyph-geometry 925,18,6,0,2 4819,104,6,0,2 12049,265,6,0,2
@@ -517,7 +517,7 @@ table letter whole serialization 0,0,18,4,1174 0,0,104,4,5412 0,0,265,4,13286
 table letter whole html 128,0,427,876,35 128,0,1725,1060,207 128,0,4135,1550,529
 table enter view realization 2,2626,0,0,0 2,9116,0,0,0 2,21166,0,0,0
 table enter view view 2,428,428,0,0 2,1726,1726,0,0 2,4136,4136,0,0
-table enter view graph 0,0,0,0,1145 0,0,0,0,3741 0,0,0,0,8561
+table enter view graph 2,0,0,0,1145 2,0,0,0,3741 2,0,0,0,8561
 table enter view composer 115,1505,435,0,7 115,6697,1733,0,7 115,16337,4143,0,7
 table enter view pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
 table enter view glyph-geometry 937,0,166,0,4 4831,0,166,0,4 12061,0,166,0,4
@@ -529,7 +529,7 @@ table enter view serialization 0,0,17,4,390 0,0,103,4,562 0,0,264,4,884
 table enter view html 202,0,429,1102,34 202,0,1727,1286,206 202,0,4137,1776,528
 table enter whole realization 2,2626,0,0,0 2,9116,0,0,0 2,21166,0,0,0
 table enter whole view 2,428,428,0,0 2,1726,1726,0,0 2,4136,4136,0,0
-table enter whole graph 0,0,0,0,1145 0,0,0,0,3741 0,0,0,0,8561
+table enter whole graph 2,0,0,0,1145 2,0,0,0,3741 2,0,0,0,8561
 table enter whole composer 115,1505,435,0,7 115,6697,1733,0,7 115,16337,4143,0,7
 table enter whole pagination 429,0,0,0,0 1727,0,0,0,0 4137,0,0,0,0
 table enter whole glyph-geometry 939,16,168,0,4 4833,102,168,0,4 12063,263,168,0,4
@@ -541,7 +541,7 @@ table enter whole serialization 0,0,16,6,1284 0,0,102,6,5522 0,0,263,6,13396
 table enter whole html 202,0,429,1357,31 202,0,1727,1541,203 202,0,4137,2031,525
 table backspace view realization 181,1235,0,0,0 181,7725,0,0,0 181,19775,0,0,0
 table backspace view view 181,247,247,0,0 181,1545,1545,0,0 181,3955,3955,0,0
-table backspace view graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
+table backspace view graph 1,0,0,0,1149 1,0,0,0,3745 1,0,0,0,8565
 table backspace view composer 253,1395,433,0,3 253,6587,1731,0,3 253,16227,4141,0,3
 table backspace view pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table backspace view glyph-geometry 1040,2,6,0,5 4934,2,6,0,5 12164,2,6,0,5
@@ -553,7 +553,7 @@ table backspace view serialization 0,0,18,71,355 0,0,104,71,527 0,0,265,71,849
 table backspace view html 72,0,427,775,36 72,0,1725,959,208 72,0,4135,1449,530
 table backspace whole realization 181,1235,0,0,0 181,7725,0,0,0 181,19775,0,0,0
 table backspace whole view 181,247,247,0,0 181,1545,1545,0,0 181,3955,3955,0,0
-table backspace whole graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
+table backspace whole graph 1,0,0,0,1149 1,0,0,0,3745 1,0,0,0,8565
 table backspace whole composer 253,1395,433,0,3 253,6587,1731,0,3 253,16227,4141,0,3
 table backspace whole pagination 427,0,0,0,0 1725,0,0,0,0 4135,0,0,0,0
 table backspace whole glyph-geometry 930,18,6,0,2 4824,104,6,0,2 12054,265,6,0,2
@@ -565,7 +565,7 @@ table backspace whole serialization 0,0,18,7,1110 0,0,104,7,5348 0,0,265,7,13222
 table backspace whole html 72,0,427,821,35 72,0,1725,1005,207 72,0,4135,1495,529
 table replace-all view realization 379,245,0,0,0 200,5220,0,0,0 200,12450,0,0,0
 table replace-all view view 379,49,49,0,0 200,1526,1526,0,0 200,3936,3936,0,0
-table replace-all view graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
+table replace-all view graph 199,0,0,0,1149 200,0,0,0,3745 200,0,0,0,8565
 table replace-all view projection 121498,0,10,0,0 729814,0,10,0,0 1861670,0,10,0,0
 table replace-all view layout-inputs 0,0,854,0,48 0,0,1198,0,799 0,0,1198,0,799
 table replace-all view shaping 199,0,379,0,49 200,0,200,0,207 200,0,200,0,208
@@ -583,7 +583,7 @@ table replace-all view serialization 0,0,2,743,1895 0,0,1,4723,9948 0,0,3,12036,
 table replace-all view html 427,0,427,1892,18 1720,0,1725,8642,103 3981,0,4135,21180,266
 table replace-all whole realization 379,245,0,0,0 200,5220,0,0,0 200,12450,0,0,0
 table replace-all whole view 379,49,49,0,0 200,1526,1526,0,0 200,3936,3936,0,0
-table replace-all whole graph 0,0,0,0,1149 0,0,0,0,3745 0,0,0,0,8565
+table replace-all whole graph 199,0,0,0,1149 200,0,0,0,3745 200,0,0,0,8565
 table replace-all whole projection 121498,0,10,0,0 729814,0,10,0,0 1861670,0,10,0,0
 table replace-all whole layout-inputs 0,0,854,0,48 0,0,1198,0,799 0,0,1198,0,799
 table replace-all whole shaping 199,0,379,0,49 200,0,200,0,207 200,0,200,0,208
@@ -638,6 +638,7 @@ paragraph enter whole serialization 0,0,0,5,126 0,0,0,11,794 0,0,0,23,2036
 paragraph enter whole html 3,0,3,195,1 3,0,3,540,7 3,0,3,1180,19
 paragraph backspace view realization 6,12,0,0,0 6,12,0,0,0 8,16,0,0,0
 paragraph backspace view view 6,0,0,0,0 6,0,0,0,0 8,0,0,0,0
+paragraph backspace view graph 1,0,0,0,216 1,0,0,0,216 1,0,0,0,270
 paragraph backspace view layout-inputs 5,0,0,0,0 5,0,0,0,0 7,0,0,0,0
 paragraph backspace view shaping 0,0,2,0,0 0,0,2,0,0 0,0,3,0,0
 paragraph backspace view line-breaks 0,4,0,0,0 0,4,0,0,0 0,6,0,0,0
@@ -652,6 +653,7 @@ paragraph backspace view serialization 0,0,0,23,124 0,0,6,24,216 0,0,18,103,240
 paragraph backspace view html 1,0,1,212,0 1,0,1,345,12 1,0,1,371,36
 paragraph backspace whole realization 6,12,0,0,0 6,12,0,0,0 8,16,0,0,0
 paragraph backspace whole view 6,0,0,0,0 6,0,0,0,0 8,0,0,0,0
+paragraph backspace whole graph 1,0,0,0,216 1,0,0,0,216 1,0,0,0,270
 paragraph backspace whole layout-inputs 5,0,0,0,0 5,0,0,0,0 7,0,0,0,0
 paragraph backspace whole shaping 0,0,2,0,0 0,0,2,0,0 0,0,3,0,0
 paragraph backspace whole line-breaks 0,4,0,0,0 0,4,0,0,0 0,6,0,0,0
@@ -668,7 +670,7 @@ paragraph reveal view reveal 0,0,2,0,4260 0,0,0,0,24670 0,0,0,0,63238
 paragraph reveal whole reveal 0,0,2,0,4260 0,0,2,0,25068 0,0,2,0,63636
 list letter view realization 1,1006,0,0,0 1,6221,0,0,0 1,15911,0,0,0
 list letter view view 1,327,327,0,0 1,2025,2025,0,0 1,5180,5180,0,0
-list letter view graph 0,0,0,0,776 0,0,0,0,4535 0,0,0,0,11520
+list letter view graph 1,0,0,0,776 1,0,0,0,4535 1,0,0,0,11520
 list letter view pagination 1,326,0,0,0 1,2024,0,0,0 1,5179,0,0,0
 list letter view glyph-geometry 51,16,6,0,2 51,105,6,0,2 51,271,6,0,2
 list letter view display 97,80,0,0,42 97,258,0,0,260 97,590,0,0,666
@@ -678,7 +680,7 @@ list letter view serialization 0,0,16,6,221 0,0,105,6,399 0,0,271,6,731
 list letter view html 24,0,279,846,31 24,0,1735,1036,209 24,0,4440,1687,541
 list letter whole realization 1,1006,0,0,0 1,6221,0,0,0 1,15911,0,0,0
 list letter whole view 1,327,327,0,0 1,2025,2025,0,0 1,5180,5180,0,0
-list letter whole graph 0,0,0,0,776 0,0,0,0,4535 0,0,0,0,11520
+list letter whole graph 1,0,0,0,776 1,0,0,0,4535 1,0,0,0,11520
 list letter whole pagination 1,326,0,0,0 1,2024,0,0,0 1,5179,0,0,0
 list letter whole glyph-geometry 51,16,6,0,2 51,105,6,0,2 51,271,6,0,2
 list letter whole display 97,80,0,0,42 97,258,0,0,260 97,590,0,0,666
@@ -689,7 +691,7 @@ list letter whole serialization 0,0,16,6,947 0,0,105,6,5429 0,0,271,6,13758
 list letter whole html 24,0,279,846,31 24,0,1735,1036,209 24,0,4440,1687,541
 list enter view realization 2,1688,0,0,0 2,10420,0,0,0 2,26645,0,0,0
 list enter view view 2,328,328,0,0 2,2026,2026,0,0 2,5181,5181,0,0
-list enter view graph 0,0,0,0,784 0,0,0,0,4543 0,0,0,0,11528
+list enter view graph 2,0,0,0,784 2,0,0,0,4543 2,0,0,0,11528
 list enter view composer 103,223,11,0,6 103,1191,11,0,6 103,2991,11,0,6
 list enter view pagination 10,319,0,0,0 10,2017,0,0,0 10,5172,0,0,0
 list enter view glyph-geometry 101,17,17,0,3 101,106,17,0,3 101,271,17,0,3
@@ -700,7 +702,7 @@ list enter view serialization 0,0,17,9,221 0,0,106,9,399 0,0,271,9,729
 list enter view html 26,0,281,848,33 26,0,1737,2847,211 26,0,4442,6617,541
 list enter whole realization 2,1688,0,0,0 2,10420,0,0,0 2,26645,0,0,0
 list enter whole view 2,328,328,0,0 2,2026,2026,0,0 2,5181,5181,0,0
-list enter whole graph 0,0,0,0,784 0,0,0,0,4543 0,0,0,0,11528
+list enter whole graph 2,0,0,0,784 2,0,0,0,4543 2,0,0,0,11528
 list enter whole composer 103,223,11,0,6 103,1191,11,0,6 103,2991,11,0,6
 list enter whole pagination 10,319,0,0,0 10,2017,0,0,0 10,5172,0,0,0
 list enter whole glyph-geometry 101,17,17,0,3 101,106,17,0,3 101,271,17,0,3
@@ -712,7 +714,7 @@ list enter whole serialization 0,0,17,9,952 0,0,106,9,5434 0,0,271,9,13759
 list enter whole html 26,0,281,848,33 26,0,1737,2847,211 26,0,4442,6617,541
 list backspace view realization 5,1661,0,0,0 5,10393,0,0,0 5,26618,0,0,0
 list backspace view view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
-list backspace view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list backspace view graph 1,0,0,0,788 1,0,0,0,4547 1,0,0,0,11532
 list backspace view composer 260,303,25,0,7 260,1271,25,0,7 260,3071,25,0,7
 list backspace view pagination 23,304,0,0,0 23,2002,0,0,0 23,5157,0,0,0
 list backspace view glyph-geometry 148,15,28,0,3 148,104,28,0,3 148,269,28,0,3
@@ -723,7 +725,7 @@ list backspace view serialization 0,0,16,10,220 0,0,105,10,398 0,0,270,10,728
 list backspace view html 22,0,279,935,32 22,0,1735,2934,210 22,0,4440,6704,540
 list backspace whole realization 5,1661,0,0,0 5,10393,0,0,0 5,26618,0,0,0
 list backspace whole view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
-list backspace whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list backspace whole graph 1,0,0,0,788 1,0,0,0,4547 1,0,0,0,11532
 list backspace whole composer 260,303,25,0,7 260,1271,25,0,7 260,3071,25,0,7
 list backspace whole pagination 23,304,0,0,0 23,2002,0,0,0 23,5157,0,0,0
 list backspace whole glyph-geometry 148,16,28,0,3 148,105,28,0,3 148,270,28,0,3
@@ -735,7 +737,7 @@ list backspace whole serialization 0,0,16,11,997 0,0,105,11,5479 0,0,270,11,1380
 list backspace whole html 22,0,279,982,31 22,0,1735,2981,209 22,0,4440,6751,539
 list replace-all view realization 270,302,0,0,0 200,6022,0,0,0 200,15712,0,0,0
 list replace-all view view 270,58,58,0,0 200,1826,1826,0,0 200,4981,4981,0,0
-list replace-all view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list replace-all view graph 198,0,0,0,788 200,0,0,0,4547 200,0,0,0,11532
 list replace-all view projection 111002,0,10,0,0 694488,0,10,0,0 1781556,0,10,0,0
 list replace-all view layout-inputs 0,0,626,0,55 0,0,1240,0,820 0,0,1238,0,819
 list replace-all view shaping 198,0,270,0,51 200,0,200,0,207 200,0,200,0,208
@@ -753,7 +755,7 @@ list replace-all view serialization 0,0,1,710,1625 0,0,1,4892,10146 0,0,1,12705,
 list replace-all view html 279,0,279,1740,16 1716,0,1735,9231,105 4221,0,4440,23120,270
 list replace-all whole realization 270,302,0,0,0 200,6022,0,0,0 200,15712,0,0,0
 list replace-all whole view 270,58,58,0,0 200,1826,1826,0,0 200,4981,4981,0,0
-list replace-all whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list replace-all whole graph 198,0,0,0,788 200,0,0,0,4547 200,0,0,0,11532
 list replace-all whole projection 111002,0,10,0,0 694488,0,10,0,0 1781556,0,10,0,0
 list replace-all whole layout-inputs 0,0,626,0,55 0,0,1240,0,820 0,0,1238,0,819
 list replace-all whole shaping 198,0,270,0,51 200,0,200,0,207 200,0,200,0,208
@@ -771,7 +773,7 @@ list replace-all whole serialization 0,0,1,246,1635 0,0,1,453,10154 0,0,72,744,2
 list replace-all whole html 279,0,279,3019,1 1716,0,1735,18608,1 4221,0,4440,41066,72
 list marker view realization 5,1661,0,0,2 5,10393,0,0,2 5,26618,0,0,2
 list marker view view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
-list marker view graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list marker view graph 1,0,0,0,788 1,0,0,0,4547 1,0,0,0,11532
 list marker view shaping 1,0,5,0,101 1,0,5,0,407 1,0,5,0,408
 list marker view composer 3,511,6,0,4 3,2855,6,0,4 3,4653,6,0,4
 list marker view pagination 5,322,0,0,0 5,2020,0,0,0 5,5175,0,0,0
@@ -784,7 +786,7 @@ list marker view serialization 0,0,17,6,1550 0,0,106,6,10159 0,0,271,6,26119
 list marker view html 0,0,279,564,34 0,0,1735,1029,212 0,0,4440,1432,542
 list marker whole realization 5,1661,0,0,2 5,10393,0,0,2 5,26618,0,0,2
 list marker whole view 5,323,323,0,0 5,2021,2021,0,0 5,5176,5176,0,0
-list marker whole graph 0,0,0,0,788 0,0,0,0,4547 0,0,0,0,11532
+list marker whole graph 1,0,0,0,788 1,0,0,0,4547 1,0,0,0,11532
 list marker whole shaping 1,0,5,0,101 1,0,5,0,407 1,0,5,0,408
 list marker whole composer 3,511,6,0,4 3,2855,6,0,4 3,4653,6,0,4
 list marker whole pagination 5,322,0,0,0 5,2020,0,0,0 5,5175,0,0,0

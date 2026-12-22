@@ -76,8 +76,8 @@ static litryn_result original_nodes(litryn_live_session *s, const litryn_authore
     return r;
 }
 
-litryn_result litryn_live_change_nodes(litryn_live_session *s, const litryn_authored_result *was,
-                                       const litryn_authored_update_measurement *work)
+static litryn_result change_nodes(litryn_live_session *s, const litryn_authored_result *was,
+                                  const litryn_authored_update_measurement *work)
 {
     litryn_result r = LITRYN_OK;
     for (size_t k = 0; r == LITRYN_OK && k < work->body_span_count; ++k)
@@ -88,13 +88,20 @@ litryn_result litryn_live_change_nodes(litryn_live_session *s, const litryn_auth
     return r;
 }
 
+/* Where a change's splices are passed: the first that may meet the next splice composed, and the
+ * growth in items and bytes of those before it. Zero: the start. */
+typedef struct compose_cursor
+{
+    size_t index, items, bytes;
+} compose_cursor;
+
 /* Splice `e`, its items and bytes numbered as they stand now (e.first, e.start) and as many as it
  * replaced (e.was, e.end - e.start), composed into a change's splices, which are in the numbering
  * of its `since`, in order and apart: every splice it meets or touches is joined with it into one,
  * replacing every item and byte from the first's to the last's end, searched from `cursor`
- * (litryn_live_compose_cursor). */
-litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_splice e,
-                                         litryn_live_compose_cursor *cursor)
+ * (compose_cursor). */
+static litryn_result compose(litryn_vector *splices, litryn_content_splice e,
+                             compose_cursor *cursor)
 {
     litryn_content_splice *x = splices->data;
     const size_t n = splices->length;
@@ -147,7 +154,7 @@ litryn_result litryn_live_change_compose(litryn_vector *splices, litryn_content_
                                           .length =
                                               byte_high - byte_low - (e.end - e.start) + e.length,
                                           .paired = paired};
-    *cursor = (litryn_live_compose_cursor){a, items, bytes};
+    *cursor = (compose_cursor){a, items, bytes};
     if (b == a)
     {
         /* Room for one more, then the later ones moved up by one. */
@@ -178,4 +185,79 @@ size_t litryn_live_change_end(const litryn_live_session *s)
     }
     const litryn_content_splice *l = &x[s->change_splices.length - 1];
     return l->start + bytes + l->length;
+}
+
+/* An edit the authored update made as splices inside a story's text adds each to the change it
+ * continues, in the same root child (compose). Any other edit ends it until the
+ * next publication states anew. */
+void litryn_live_change_follow(litryn_live_session *s, const litryn_authored_result *was,
+                               const litryn_text_transition *t,
+                               const litryn_authored_update_measurement *work)
+{
+    litryn_document_change *change = &s->change;
+    const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_span_count;
+    if (!change->stated || change->revision != t->old_revision || !splice || !t->count ||
+        (s->change_splices.length && change->root_child != work->body_story))
+    {
+        change->stated = false;
+        return;
+    }
+    if (!s->change_splices.length)
+    {
+        litryn_vector_clear(&s->change_nodes);
+    }
+    if (change_nodes(s, was, work) != LITRYN_OK)
+    {
+        change->stated = false;
+        return;
+    }
+    /* Each span's items and the bytes its changes changed, numbered as things stand after the
+     * spans before it (modular: exact). */
+    size_t items = 0;
+    size_t bytes = 0;
+    compose_cursor cursor = {0};
+    for (size_t k = 0; k < work->body_span_count; ++k)
+    {
+        const litryn_authored_body_span *span = &work->body_spans[k];
+        const litryn_text_change *first = &t->changes[span->change_first];
+        const litryn_text_change *last = &t->changes[span->change_first + span->change_count - 1];
+        const size_t old_end = last->old_start + last->old_length;
+        size_t length = old_end - first->old_start;
+        for (size_t i = 0; i < span->change_count; ++i)
+        {
+            length += first[i].new_length - first[i].old_length;
+        }
+        const litryn_content_splice e = {.first = span->first + items,
+                                         .was = span->count,
+                                         .made = span->made,
+                                         .start = first->old_start + bytes,
+                                         .end = old_end + bytes,
+                                         .length = length,
+                                         .paired = work->body_paired};
+        if (compose(&s->change_splices, e, &cursor) != LITRYN_OK)
+        {
+            change->stated = false;
+            return;
+        }
+        items += span->made - span->count;
+        bytes += length - (old_end - first->old_start);
+    }
+    change->root_child = work->body_story;
+    change->revision = t->new_revision;
+}
+
+litryn_document_change litryn_live_change_at(const litryn_live_session *s, litryn_u64 revision,
+                                             litryn_u64 files)
+{
+    if (!s->change.stated || s->change.revision != revision || s->change_files != files)
+    {
+        return (litryn_document_change){0};
+    }
+    litryn_document_change change = s->change;
+    const size_t splices = s->change_splices.length;
+    change.splices = s->change_splices.data;
+    change.splice_count = splices;
+    change.replaced = s->change_nodes.data;
+    change.replaced_count = splices ? s->change_nodes.length : 0;
+    return change;
 }

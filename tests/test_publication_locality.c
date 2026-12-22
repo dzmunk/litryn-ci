@@ -2579,6 +2579,24 @@ static bool graph_text_chunks_follow_edits(void)
     {
         session t;
         CHECK(text_chunks_open(&t, lengths[l]));
+        /* Splitting two distant paragraphs in one transaction changes
+         * four items. None of the intervening graph chunks changed. */
+        const size_t first = offset_of(t.s, "Paragraph 001") + 9;
+        const size_t last = offset_of(t.s, "Paragraph 038") + 9;
+        const litryn_editor_source_change edits[] = {{first, first, "\n\n", 2},
+                                                     {last, last, "\n\n", 2}};
+        const litryn_editor_command split = {.sequence = ++t.sequence,
+                                             .revision = t.report.revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = edits,
+                                             .count = 2};
+        litryn_editor_receipt accepted;
+        CHECK(litryn_editor_session_execute(t.s, &split, &accepted) == LITRYN_OK &&
+              accepted.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+              t.report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(t.s, &t.report));
+        MADE(4);
         size_t at = offset_of(t.s, "Paragraph 020") + 9;
         CHECK(session_edit(&t, at, at, "x"));
         MADE(1);

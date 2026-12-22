@@ -834,7 +834,6 @@ static void drop_frontend(litryn_live_session *s)
     s->tokens = NULL;
     s->state.derived = false;
     s->change.stated = false;
-    s->text_splice.valid = false;
 }
 
 static litryn_result canonical(litryn_live_session *s)
@@ -2080,65 +2079,6 @@ static size_t transition_end(const litryn_text_transition *t)
                     (litryn_i64)t->old_length);
 }
 
-/* An edit the authored update made as splices inside a story's text adds each to the change it
- * continues, in the same root child (litryn_live_change_compose). Any other edit ends it until the
- * next publication states anew. */
-static void state_change(litryn_live_session *s, const litryn_authored_result *was,
-                         const litryn_text_transition *t,
-                         const litryn_authored_update_measurement *work)
-{
-    litryn_document_change *change = &s->change;
-    const bool splice = work->body_spliced && work->full_lower_calls == 0 && work->body_span_count;
-    if (!change->stated || change->revision != t->old_revision || !splice || !t->count ||
-        (s->change_splices.length && change->root_child != work->body_story))
-    {
-        change->stated = false;
-        return;
-    }
-    if (!s->change_splices.length)
-    {
-        litryn_vector_clear(&s->change_nodes);
-    }
-    if (litryn_live_change_nodes(s, was, work) != LITRYN_OK)
-    {
-        change->stated = false;
-        return;
-    }
-    /* Each span's items and the bytes its changes changed, numbered as things stand after the
-     * spans before it (modular: exact). */
-    size_t items = 0;
-    size_t bytes = 0;
-    litryn_live_compose_cursor cursor = {0};
-    for (size_t k = 0; k < work->body_span_count; ++k)
-    {
-        const litryn_authored_body_span *span = &work->body_spans[k];
-        const litryn_text_change *first = &t->changes[span->change_first];
-        const litryn_text_change *last = &t->changes[span->change_first + span->change_count - 1];
-        const size_t old_end = last->old_start + last->old_length;
-        size_t length = old_end - first->old_start;
-        for (size_t i = 0; i < span->change_count; ++i)
-        {
-            length += first[i].new_length - first[i].old_length;
-        }
-        const litryn_content_splice e = {.first = span->first + items,
-                                         .was = span->count,
-                                         .made = span->made,
-                                         .start = first->old_start + bytes,
-                                         .end = old_end + bytes,
-                                         .length = length,
-                                         .paired = work->body_paired};
-        if (litryn_live_change_compose(&s->change_splices, e, &cursor) != LITRYN_OK)
-        {
-            change->stated = false;
-            return;
-        }
-        items += span->made - span->count;
-        bytes += length - (old_end - first->old_start);
-    }
-    change->root_child = work->body_story;
-    change->revision = t->new_revision;
-}
-
 static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                            const litryn_source_edit *edits, size_t count,
                            const litryn_live_file_edit *files, size_t file_count, bool replay,
@@ -2328,9 +2268,8 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             }
             if (r == LITRYN_OK)
             {
-                state_change(s, s->authored, &t, &work);
+                litryn_live_change_follow(s, s->authored, &t, &work);
                 s->change.stated &= !file_count; /* Another file's text is no story's item. */
-                litryn_live_text_splice_follow(s, &t, &work, !file_count);
                 /* A splice inside one story's text that replaced and made no Lua body leaves every
                  * Lua body's bytes as they were: the digest of the Lua reached holds. */
                 if (s->lua_known && s->lua_revision == t.old_revision && work.body_spliced &&
@@ -3312,7 +3251,9 @@ static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_
     s->font_graph = (litryn_publishing_report){0};
     litryn_publishing_report graph = {0};
     bool trusted = false;
-    const litryn_publishing_derivation from = litryn_live_text_derivation(s, revision);
+    const litryn_u64 files = s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
+    const litryn_document_change change = litryn_live_change_at(s, revision, files);
+    const litryn_publishing_derivation from = litryn_live_text_derivation(s, &change);
     litryn_result r = lua_reached_trusted(s, &trusted);
     r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &from, &graph) : r;
     if (r == LITRYN_OK && s->policy.native->work)
@@ -3723,15 +3664,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         sources[source_count++] = s->post.start + s->post.length;
     }
     const litryn_u64 files = s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
-    litryn_document_change change =
-        s->change.stated && s->change.revision == request.revision && s->change_files == files
-            ? s->change
-            : (litryn_document_change){0};
-    const size_t splices = change.stated ? s->change_splices.length : 0;
-    change.splices = s->change_splices.data;
-    change.splice_count = splices;
-    change.replaced = s->change_nodes.data;
-    change.replaced_count = splices ? s->change_nodes.length : 0;
+    const litryn_document_change change = litryn_live_change_at(s, request.revision, files);
     if (s->semantic_revision && change.stated && change.since == s->semantic_revision)
     {
         request.document.semantic_reading = s->semantic_reading.data;

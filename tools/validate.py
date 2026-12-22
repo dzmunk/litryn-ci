@@ -794,6 +794,8 @@ def format_check() -> None:
         print(f"UNRUN format check: {reason}", flush=True)
 
 
+PAGINATION_SOURCES = {"pagination.c", "pagination_reuse.c", "pagination_internal.h"}
+
 DISPLAY_CONSUMERS = {
     "composition_policy.c",
     "composition_policy.h",
@@ -1311,7 +1313,7 @@ def module_check() -> None:
             "glyph_geometry.h",
             "glyph_run.c",
             "glyph_run.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -1461,7 +1463,7 @@ def module_check() -> None:
             "glyph_geometry.h",
             "glyph_run.c",
             "glyph_run.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -1638,7 +1640,7 @@ def module_check() -> None:
             "paragraph_key.h",
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -1748,7 +1750,7 @@ def module_check() -> None:
             "glyph_geometry.h",
             "glyph_run.c",
             "glyph_run.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -1858,7 +1860,7 @@ def module_check() -> None:
         if reconstruct in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -1939,7 +1941,7 @@ def module_check() -> None:
         if discretionary in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2032,7 +2034,7 @@ def module_check() -> None:
         if compose in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2125,7 +2127,7 @@ def module_check() -> None:
         if justification in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2174,7 +2176,7 @@ def module_check() -> None:
         if ratio in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2235,7 +2237,7 @@ def module_check() -> None:
         if tracking in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2283,7 +2285,7 @@ def module_check() -> None:
     pagination = ROOT / "src/pagination.h"
     for path, transitive in reachable.items():
         if pagination in transitive and path.name not in DISPLAY_CONSUMERS | {
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "glyph_geometry.c",
             "glyph_geometry.h",
         }:
@@ -2298,7 +2300,7 @@ def module_check() -> None:
             "glyph_geometry.c",
             "glyph_geometry.h",
             "block_layout.c",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
         }:
             raise SystemExit(f"lower layer depends on block layout: {path}")
@@ -2312,7 +2314,7 @@ def module_check() -> None:
             "glyph_geometry.c",
             "glyph_geometry.h",
             "line_geometry.c",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2330,7 +2332,7 @@ def module_check() -> None:
             "margin_protrusion.c",
             "margin_protrusion_internal.h",
             "margin_protrusion_records.c",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -2347,7 +2349,7 @@ def module_check() -> None:
         if expansion in transitive and path.name not in DISPLAY_CONSUMERS | {
             "glyph_geometry.c",
             "glyph_geometry.h",
-            "pagination.c",
+            *PAGINATION_SOURCES,
             "pagination.h",
             "block_layout.c",
             "block_layout.h",
@@ -3096,7 +3098,9 @@ def module_check() -> None:
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
         "pagination.h": {"block_layout.h", "page_geometry.h", "paragraph_record.h"},
-        "pagination.c": {"pagination.h", "litryn/vector.h"},
+        "pagination_internal.h": {"pagination.h", "litryn/vector.h"},
+        "pagination.c": {"pagination_internal.h"},
+        "pagination_reuse.c": {"pagination_internal.h"},
         # A block layout's paragraphs are a driver sequence keyed by line geometry's paragraphs.
         "block_layout.h": {"chunk_driver.h", "line_geometry.h", "record_ids.h", "stage_work.h"},
         "block_layout.c": {"block_layout.h", "litryn/vector.h"},

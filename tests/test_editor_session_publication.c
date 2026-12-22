@@ -2227,10 +2227,14 @@ static bool typed_space_relocation(void)
  * composition implies, kept only when that is exact (1 exact, 2 rejected and sized, 3 exact at
  * the implied counts), and every result equals composing the same bytes cold. A composition at
  * counts that are not exact stops once its lines are placed. */
-static bool flow_counts_tried_first(void)
+static bool flow_counts_with(litryn_publication_reuse reuse)
 {
     litryn_live_native_policy native = session_native;
     native.reuse_plans = true;
+    litryn_stage_work work = {0};
+    native.work = &work;
+    native.retention_allocator = litryn_allocator_system();
+    native.publication_reuse = (int)reuse;
     litryn_live_policy policy = session_policy();
     policy.native = &native;
 
@@ -2256,8 +2260,10 @@ static bool flow_counts_tried_first(void)
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY && report.flow_speculation == 0);
-    litryn_u64 revision = report.revision, sequence = 0;
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
+          report.flow_speculation == 0 && report.text_items_made == 70);
+    litryn_u64 revision = report.revision;
+    litryn_u64 sequence = 0;
     const size_t half = length / 2;
     static char headings[4096];
     /* Each heading on a physical line of its own, the first after the story's opening brace. */
@@ -2284,6 +2290,7 @@ static bool flow_counts_tried_first(void)
 
     for (size_t e = 0; e < sizeof(edits) / sizeof(edits[0]); ++e)
     {
+        work = (litryn_stage_work){0};
         const size_t text = strlen(edits[e].text);
         const litryn_editor_source_change change = {edits[e].from, edits[e].to, edits[e].text,
                                                     text};
@@ -2303,11 +2310,17 @@ static bool flow_counts_tried_first(void)
             fprintf(stderr, "flow counts edit=%zu speculation=%u\n", e, report.flow_speculation);
         }
         CHECK(report.flow_speculation == edits[e].speculation);
+        /* Changing the occurrence counts never changes an authored item. */
+        const size_t builds =
+            reuse == LITRYN_PUBLICATION_REUSE_OFF && edits[e].speculation == 3 ? 2 : 1;
+        CHECK(report.text_items_made > 0);
+        CHECK(work.stage[LITRYN_STAGE_GRAPH].made == builds * report.text_items_made);
         CHECK(report.flow_speculation_stops == (edits[e].speculation == 3));
         CHECK(equals_cold(s, &report));
     }
     /* Undo restores the removed half: the overset first composition's lines at its rate of
      * lines per page imply the counts, exact and equal to cold. */
+    work = (litryn_stage_work){0};
     for (int undo = 0; undo < 2; ++undo)
     {
         litryn_editor_command command = {
@@ -2320,7 +2333,49 @@ static bool flow_counts_tried_first(void)
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.flow_speculation == 3 &&
           report.flow_speculation_stops == 1);
+    CHECK(report.status == LITRYN_OK && report.text_items_made > 0);
+    CHECK(work.stage[LITRYN_STAGE_GRAPH].made ==
+          (reuse == LITRYN_PUBLICATION_REUSE_OFF ? 2 : 1) * report.text_items_made);
     CHECK(equals_cold(s, &report));
+    /* Add pages at the last paragraph and undo. Both trials must keep the original
+     * prefix. The displayed bytes must agree with a new session in either direction. */
+    char extra[512];
+    size_t written = 0;
+    for (size_t i = 0; i < 30; ++i)
+    {
+        written += (size_t)snprintf(extra + written, sizeof(extra) - written, "\n\nLine %zu", i);
+    }
+    const size_t near_end = length - 4;
+    const litryn_editor_source_change append = {near_end, near_end, extra, written};
+    for (size_t undo = 0; undo < 2; ++undo)
+    {
+        work = (litryn_stage_work){0};
+        litryn_editor_command edit = {.sequence = ++sequence,
+                                      .revision = revision,
+                                      .kind = undo ? LITRYN_EDITOR_UNDO : LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = undo ? NULL : &append,
+                                      .count = undo ? 0 : 1};
+        litryn_editor_receipt response;
+        CHECK(litryn_editor_session_execute(s, &edit, &response) == LITRYN_OK &&
+              response.status == LITRYN_OK);
+        revision = response.update.revision;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(report.flow_speculation == 3 && report.flow_speculation_stops == 1);
+        CHECK(work.stage[LITRYN_STAGE_GRAPH].made ==
+              (reuse == LITRYN_PUBLICATION_REUSE_OFF ? 2 : 1) * report.text_items_made);
+        if (reuse != LITRYN_PUBLICATION_REUSE_OFF)
+        {
+            /* The 70 original paragraphs include an unchanged prefix in both passes. */
+            CHECK(work.stage[LITRYN_STAGE_PAGINATION].copied >= 70);
+        }
+        if (reuse == LITRYN_PUBLICATION_REUSE_ON)
+        {
+            CHECK(work.stage[LITRYN_STAGE_GLYPH_GEOMETRY].copied > 0);
+            CHECK(work.stage[LITRYN_STAGE_GLYPH_GEOMETRY].made < 140);
+        }
+        CHECK(equals_cold(s, &report));
+    }
     /* Sixteen headings ahead of the body: the composition at the last counts places no line, so
      * it implies no counts; it is discarded and the flow sized, equal to cold. */
     const litryn_editor_source_change change = {body, body, headings, strlen(headings)};
@@ -2338,6 +2393,13 @@ static bool flow_counts_tried_first(void)
     CHECK(equals_cold(s, &report));
     litryn_editor_session_destroy(s);
     return true;
+}
+
+static bool flow_counts_tried_first(void)
+{
+    return flow_counts_with(LITRYN_PUBLICATION_REUSE_OFF) &&
+           flow_counts_with(LITRYN_PUBLICATION_REUSE_ON) &&
+           flow_counts_with(LITRYN_PUBLICATION_REUSE_VERIFY);
 }
 
 /* Which decorations each page takes (LANGUAGE §7), as the published graph paints them: a list

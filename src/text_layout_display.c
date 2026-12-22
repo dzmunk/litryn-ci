@@ -47,7 +47,8 @@ litryn_result litryn_layout_display_signer(
     litryn_allocator a, const litryn_text_layout_request *q,
     const litryn_paragraph_optimizer_report *optimized, const litryn_line_compose_view *composed,
     const litryn_publishing_flow_result *flow, const litryn_pagination_result *pages,
-    litryn_u64 plan_was, litryn_edit_range change, litryn_paragraph_reuse_splice across,
+    const litryn_publishing_flow_result *previous_flow, litryn_u64 plan_was,
+    litryn_edit_range change, litryn_paragraph_reuse_splice across,
     litryn_text_display_local *local, litryn_paragraph_line_reader *reader,
     litryn_text_display_request *dq, litryn_text_display_signer **signer)
 {
@@ -73,7 +74,6 @@ litryn_result litryn_layout_display_signer(
                                              .count = optimized->splice_count,
                                              .lines = optimized->splice_lines,
                                              .lines_was = optimized->splice_lines_was,
-                                             .edited = change.length,
                                              .plan_generation = plan_was};
         /* Across a generation no display read: its lines in the one before. */
         if (across.from)
@@ -94,17 +94,33 @@ litryn_result litryn_layout_display_signer(
         TRY(litryn_publishing_flow_get(flow, &placed_flow));
         TRY(litryn_publishing_get(placed_flow.publishing, &placed_model));
         page_total = placed_model.page_count;
-        /* The plan proves the unchanged paragraphs. A frame can also
-         * contain a separate range (such as a footnote area). Require
-         * placement from the same generation outside the change before
-         * the signer considers taking a page at its earlier index. */
-        if (dq->local && (across.from || placed_flow.realigned || !placed_flow.taken_paragraphs ||
-                          placed_flow.placed_from < local->paragraph ||
-                          placed_flow.placed_end > local->paragraph + local->count))
+        /* The display can only take placements the flow itself took. When a sizing
+         * pass intervened, both flows must have taken the same prefix. The prior
+         * splice is from the displayed generation (litryn_frame_plan_change).
+         * Make no claim for a suffix through that intervening generation. */
+        if (dq->local)
         {
-            /* The change still allows pages beyond the view to be
-             * left undecided. It cannot certify a placement. */
-            local->plan_generation = 0;
+            size_t prefix = placed_flow.placed_from;
+            if (across.from)
+            {
+                litryn_publishing_flow_view prior = {0};
+                if (previous_flow)
+                {
+                    TRY(litryn_publishing_flow_get(previous_flow, &prior));
+                }
+                if (prior.placed_from < prefix)
+                {
+                    prefix = prior.placed_from;
+                }
+            }
+            if (placed_flow.realigned || !placed_flow.taken_paragraphs || prefix < local->paragraph)
+            {
+                local->plan_generation = 0;
+            }
+            else if (across.from || placed_flow.placed_end > local->paragraph + local->count)
+            {
+                local->count = selected.paragraph_count - local->paragraph;
+            }
         }
     }
     else

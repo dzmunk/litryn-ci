@@ -3439,9 +3439,10 @@ shaping:
 #ifdef LITRYN_TEXT_OPTIMIZER
     if (q->reuse && optimized.result)
     {
-        RUN(litryn_layout_display_signer(a, q, &optimized, &composed_view, frame_flow, pages.result,
-                                         plan_was, change, across, &display_local, &plan_reader,
-                                         &dq, &signer));
+        RUN(litryn_layout_display_signer(
+            a, q, &optimized, &composed_view, frame_flow, pages.result,
+            was_carried && was_carried->flow_generation == plan_was ? was_carried->flow : NULL,
+            plan_was, change, across, &display_local, &plan_reader, &dq, &signer));
     }
 #endif
     size_t cap_count = 0;

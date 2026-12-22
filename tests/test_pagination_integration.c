@@ -673,32 +673,42 @@ static litryn_result transition_spacing(void *user, const litryn_block_layout_sp
     return LITRYN_OK;
 }
 
-static bool frame_transitions(void)
+static bool transition_model(bool longer, litryn_publishing_report *model)
 {
-    static const char document[] = "\\page(p1,width:1in,height:1in,bleed:0in){\n"
-                                   "  "
-                                   "\\frame(c,x:0in,y:0in,width:200in/4294967296,height:40in/"
-                                   "4294967296,inset:0in,gutter:0in,columns:2)\n"
-                                   "}\n"
-                                   "\\page(p2,width:1in,height:1in,bleed:0in){\n"
-                                   "  "
-                                   "\\frame(a,x:0in,y:0in,width:200in/4294967296,height:40in/"
-                                   "4294967296,inset:0in,gutter:0in,columns:2)\n"
-                                   "  "
-                                   "\\frame(b,x:0in,y:0in,width:100in/4294967296,height:40in/"
-                                   "4294967296,inset:0in,gutter:0in,columns:1)\n"
-                                   "}\n"
-                                   "\\story(s,through:[a,b,c]){}\n"
-                                   "\n"
-                                   "\n"
-                                   "\n";
+    static const char pattern[] = "\\page(p1,width:1in,height:1in,bleed:0in){\n"
+                                  "  "
+                                  "\\frame(c,x:0in,y:0in,width:200in/4294967296,height:40in/"
+                                  "4294967296,inset:0in,gutter:0in,columns:2)\n"
+                                  "}\n"
+                                  "\\page(p2,width:1in,height:1in,bleed:0in){\n"
+                                  "  "
+                                  "\\frame(a,x:0in,y:0in,width:200in/4294967296,height:40in/"
+                                  "4294967296,inset:0in,gutter:0in,columns:2)\n"
+                                  "  "
+                                  "\\frame(b,x:0in,y:0in,width:100in/4294967296,height:40in/"
+                                  "4294967296,inset:0in,gutter:0in,columns:1)\n"
+                                  "}\n"
+                                  "%s\\story(s,through:[a,b,c%s]){}\n";
+    static const char extra[] = "\\page(p3,width:1in,height:1in,bleed:0in){"
+                                "\\frame(d,x:0in,y:0in,width:100in/4294967296,height:40in/"
+                                "4294967296,inset:0in,gutter:0in,columns:1)}\n";
+    char document[sizeof(pattern) + sizeof(extra)];
+    const int written =
+        snprintf(document, sizeof(document), pattern, longer ? extra : "", longer ? ",d" : "");
+    CHECK(written > 0 && (size_t)written < sizeof(document));
     fixture f;
     CHECK(create(&f, document, 0));
-    litryn_publishing_report model;
     CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
-          model.result);
+                                            f.authored, NULL, NULL, model) == LITRYN_OK &&
+          model->result);
     destroy(&f);
+    return true;
+}
+
+static bool frame_transitions(void)
+{
+    litryn_publishing_report model;
+    CHECK(transition_model(false, &model));
     setup s = {0};
     backend b = {0};
     CHECK(prepare(&s, "a\n\nb\n\nc\n\nd", 0, &b, LITRYN_TYPESETTING_LTR));
@@ -773,6 +783,28 @@ static bool frame_transitions(void)
             CHECK(litryn_publishing_flow_equal(result, placed));
             CHECK(reads[0] == 0 && reads[1] == 1 && reads[2] == 0 && reads[3] == 0);
             litryn_publishing_flow_destroy(placed);
+            /* A new trailing column cannot affect placement before the edit.
+             * The old suffix, even at an equal cursor, has no such proof. */
+            litryn_publishing_report longer;
+            CHECK(transition_model(true, &longer));
+            litryn_publishing_flow_request cold = q;
+            cold.publishing = longer.result;
+            litryn_publishing_flow_result *expanded = NULL;
+            CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &cold, &expanded) ==
+                  LITRYN_OK);
+            for (size_t shrink = 0; shrink < 2; ++shrink)
+            {
+                patch.previous = shrink ? expanded : result;
+                patch.publishing = shrink ? model.result : longer.result;
+                memset(reads, 0, sizeof(reads));
+                CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &patch, &placed) ==
+                      LITRYN_OK);
+                CHECK(litryn_publishing_flow_equal(shrink ? result : expanded, placed));
+                CHECK(reads[0] == 0 && reads[1] == 1 && reads[2] == 1 && reads[3] == 1);
+                litryn_publishing_flow_destroy(placed);
+            }
+            litryn_publishing_flow_destroy(expanded);
+            litryn_publishing_report_destroy(&longer);
             CHECK(memory.live_count == live && !memory.metadata_error);
         }
         for (size_t fail = 1; fail <= attempts; ++fail)

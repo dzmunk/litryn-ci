@@ -36,7 +36,7 @@ comparisons, the comparisons themselves, neighbours visited and runs taken by re
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
 can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
-graph each authored node it walks, the source projection the bytes it scans (made), copies
+graph each authored node it walks and text item it makes, the source projection the bytes it scans (made), copies
 from the previous projection (zero for shared text) and compares in the patch, line breaks the
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
 visited for language warnings (walked), line geometry the adjustments checked for

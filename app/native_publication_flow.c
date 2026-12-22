@@ -4,6 +4,26 @@
 #include <stdint.h>
 #include <string.h>
 
+litryn_result litryn_native_flow_graph(litryn_allocator a, const litryn_document_request *document,
+                                       const litryn_publishing_occurrences *counts,
+                                       const litryn_library_bank *libraries,
+                                       litryn_publication_reuse reuse, litryn_stage_work *work,
+                                       litryn_publishing_report *out)
+{
+    const litryn_content_document_context *c = &document->document;
+    const litryn_publishing_derivation from = litryn_publishing_recount(
+        reuse == LITRYN_PUBLICATION_REUSE_OFF ? NULL : c->publishing, c->source, c->source_id,
+        c->authored, reuse == LITRYN_PUBLICATION_REUSE_VERIFY);
+    const litryn_result r =
+        litryn_preview_graph_deriving(a, c->source, c->source_id, c->authored, counts, libraries,
+                                      !document->untrusted, c->pictures, &from, out);
+    if (work)
+    {
+        litryn_stage_count_add(&work->stage[LITRYN_STAGE_GRAPH], &out->work);
+    }
+    return r;
+}
+
 /* Whether the story's placed lines leave its flows' counts exact: litryn_native_publication_flow_
  * exact's test of each flow the story owns, which fails whenever this does. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout)
@@ -142,7 +162,6 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                                 const litryn_publishing_view *base,
                                 litryn_native_flow_report *report, unsigned *counts, size_t written)
 {
-    const litryn_content_document_context *context = &q->document.document;
     unsigned *placed_after = counts ? counts + base->sequence_count : NULL;
     litryn_result r = LITRYN_OK;
     for (size_t t = 0; r == LITRYN_OK && report->counts && counts && t < base->sequence_count; ++t)
@@ -177,9 +196,10 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
         unsigned capacity = litryn_publishing_flow_capacity(floor, bound);
         if (capacity != litryn_publishing_flow_capacity(floor, 0))
         {
-            r = litryn_preview_graph_composing(a, context->source, context->source_id,
-                                               context->authored, &resolved, base->libraries,
-                                               !q->document.untrusted, context->pictures, &sizing);
+            r = litryn_native_flow_graph(a, &q->document, &resolved, base->libraries,
+                                         q->paragraph_edits_full ? LITRYN_PUBLICATION_REUSE_OFF
+                                                                 : q->pages,
+                                         q->work, &sizing);
             ++report->graphs;
             if (r == LITRYN_OK && sizing.outcome == LITRYN_PUBLISHING_READY)
             {
@@ -218,9 +238,10 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
             {
                 memcpy(placed_after, report->after, written * sizeof(unsigned));
             }
-            r = litryn_preview_graph_composing(a, context->source, context->source_id,
-                                               context->authored, &resolved, base->libraries,
-                                               !q->document.untrusted, context->pictures, &sizing);
+            r = litryn_native_flow_graph(a, &q->document, &resolved, base->libraries,
+                                         q->paragraph_edits_full ? LITRYN_PUBLICATION_REUSE_OFF
+                                                                 : q->pages,
+                                         q->work, &sizing);
             ++report->graphs;
             if (r == LITRYN_OK && sizing.outcome != LITRYN_PUBLISHING_READY)
             {

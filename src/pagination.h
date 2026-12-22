@@ -295,7 +295,9 @@ typedef struct litryn_publishing_flow_request
      * their index moved by its growth from changed_was: its block layout and composed lines, its
      * positions and its values in the plan. The flow then takes the last one's placement of the
      * paragraphs before the range, when the publishing model's columns, frames and the plan's
-     * other values are the last flow's, places the range, and at each paragraph after it compares
+     * other values are the last flow's. A change of column count still permits the prefix
+     * when all columns through the entry cursor agree and the thread has no note areas.
+     * With the same columns the flow places the range and at each paragraph after it compares
      * the state placing carries into it with the state the last placement carried into the
      * paragraph it was; once they are equal it takes the rest of that placement, its lines moved
      * (PUBLISHING "Proportionate updates"). A last flow whose lines a later pass moved (vertical

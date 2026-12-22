@@ -176,8 +176,8 @@ typedef struct text_stage
     collector *c;
     litryn_authored_handle body;
     size_t items; /* The text's items now. */
-    bool edited;  /* The edit is in this text. */
-    size_t item, was, count;
+    const litryn_content_splice *splices;
+    size_t count, next, had, shift;
     scratch *s;
 } text_stage;
 
@@ -198,21 +198,27 @@ static litryn_result text_make(void *user, litryn_driver_build *build, size_t at
     (void)why;
     (void)prefix;
     (void)bases;
-    const text_stage *t = user;
+    text_stage *t = user;
     *made = false;
-    size_t first = at;
-    size_t last = *end;
-    if (t->edited)
+    /* The driver delivers the named runs in order. An insertion
+     * names the following item, or the preceding one at the end.
+     * Each range includes every splice it touches in full. */
+    const size_t first = at + t->shift;
+    while (t->next < t->count)
     {
-        const size_t edit_end = t->item + t->was;
-        /* A run reaching into the edited items holds them all, as the change names each. */
-        if (at < edit_end && last > t->item && (at > t->item || last < edit_end))
+        const litryn_content_splice *e = &t->splices[t->next];
+        if (e->first >= *end && *end < t->had)
+        {
+            break;
+        }
+        if (e->first < at || e->first + e->was > *end)
         {
             return LITRYN_OK;
         }
-        first = at >= edit_end ? at - t->was + t->count : at;
-        last = last > t->item ? last - t->was + t->count : last;
+        t->shift += e->made - e->was;
+        ++t->next;
     }
+    const size_t last = *end + t->shift;
     if (last > t->items || first > last)
     {
         return LITRYN_OK;
@@ -238,58 +244,69 @@ static litryn_result derived(collector *c, size_t root_child, litryn_authored_ha
     const litryn_publishing_derivation *d = c->derive;
     litryn_authored_node_info n;
     TRY(node(c, body, &n));
-    const bool edited = d->edited && d->root_child == root_child;
     const size_t had = litryn_driver_sequence_count(last);
-    size_t item = d->item;
-    size_t was = d->was;
-    size_t count = d->count;
-    if (edited ? item > had || was > had - item || had - was > SIZE_MAX - count ||
-                     had - was + count != n.child_count
-               : had != n.child_count)
+    const size_t count = d->root_child == root_child ? d->splice_count : 0;
+    if (count && (!had || !d->splices))
     {
         return LITRYN_OK;
     }
-    /* Items added between two: the one after them, or before them at the end, made again too. */
-    if (edited && !was && !had)
+    size_t old = 0;
+    size_t now = 0;
+    for (size_t k = 0; k < count; ++k)
+    {
+        const litryn_content_splice *e = &d->splices[k];
+        if (e->first < old || e->first > had || e->was > had - e->first ||
+            e->first - old > n.child_count - now ||
+            e->made > n.child_count - now - (e->first - old))
+        {
+            return LITRYN_OK;
+        }
+        now += e->first - old + e->made;
+        old = e->first + e->was;
+    }
+    if (had - old != n.child_count - now)
     {
         return LITRYN_OK;
-    }
-    if (edited && !was)
-    {
-        item -= item == had;
-        was = 1;
-        ++count;
     }
     litryn_vector named;
     TRY(litryn_vector_init(&named, c->model->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
     litryn_result r = LITRYN_OK;
-    for (size_t i = item; edited && r == LITRYN_OK && i < item + was; ++i)
+    for (size_t k = 0; k < count && r == LITRYN_OK; ++k)
     {
-        litryn_driver_chunk chunk;
-        r = litryn_driver_sequence_chunk(last, i, &chunk);
-        r = r == LITRYN_OK ? litryn_vector_append(&named, &chunk.identity, 1) : r;
+        const litryn_content_splice *e = &d->splices[k];
+        const size_t first = e->first == had ? had - 1 : e->first;
+        const size_t end = first + (e->was ? e->was : 1);
+        for (size_t i = first; r == LITRYN_OK && i < end; ++i)
+        {
+            litryn_driver_chunk chunk;
+            r = litryn_driver_sequence_chunk(last, i, &chunk);
+            if (r == LITRYN_OK)
+            {
+                r = litryn_vector_append(&named, &chunk.identity, 1);
+            }
+        }
     }
     text_stage stage = {.c = c,
                         .body = body,
                         .items = n.child_count,
-                        .edited = edited,
-                        .item = item,
-                        .was = was,
+                        .splices = d->splices,
                         .count = count,
+                        .had = had,
                         .s = s};
     const litryn_driver_stage driver = {.user = &stage, .read = text_read, .make = text_make};
     const litryn_driver_change change = {.identities = named.data, .count = named.length};
     litryn_driver_report report = {0};
     litryn_driver_sequence *walked = NULL;
-    r = r == LITRYN_OK
-            ? litryn_driver_walk(c->model->allocator, last, &change, &driver, &report, &walked)
-            : r;
+    if (r == LITRYN_OK)
+    {
+        r = litryn_driver_walk(c->model->allocator, last, &change, &driver, &report, &walked);
+    }
     litryn_vector_destroy(&named);
     if (r != LITRYN_OK)
     {
         return r;
     }
-    if (walked && litryn_driver_sequence_count(walked) != n.child_count)
+    if (walked && (stage.next != count || litryn_driver_sequence_count(walked) != n.child_count))
     {
         litryn_driver_sequence_drop(walked);
         walked = NULL;
@@ -320,6 +337,20 @@ static litryn_result text_of(collector *c, litryn_authored_handle child,
         }
     }
     return LITRYN_OK;
+}
+
+litryn_publishing_derivation
+litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *source,
+                          litryn_source_id id, const litryn_authored_result *authored, bool verify)
+{
+    litryn_publishing_derivation from = {.verify = verify};
+    if (graph && source && graph->source == source &&
+        graph->revision == litryn_source_revision(source) && graph->id.value == id.value &&
+        graph->authored == authored)
+    {
+        from.last = litryn_publishing_text_chunks_of(graph, &from.last_count);
+    }
+    return from;
 }
 
 void litryn_publish_text_chunks_destroy(litryn_vector *chunks)
@@ -519,6 +550,7 @@ litryn_result litryn_publish_text_chunks(collector *c)
         }
         if (r == LITRYN_OK)
         {
+            c->report.work.made = litryn_stage_sum(c->report.work.made, t.made);
             r = litryn_vector_append(&m->text_chunks, &t, 1);
             if (r != LITRYN_OK)
             {

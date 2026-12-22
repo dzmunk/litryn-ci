@@ -302,6 +302,14 @@ litryn_result litryn_native_flow_report_counts(litryn_native_flow_report *, litr
                                                const unsigned *counts, size_t count,
                                                size_t after_count);
 
+/* Rebuild a graph in this composition at new occurrences or with its evaluated pictures.
+ * The authored text items of document's graph are unchanged. */
+litryn_result litryn_native_flow_graph(litryn_allocator a, const litryn_document_request *document,
+                                       const litryn_publishing_occurrences *counts,
+                                       const litryn_library_bank *libraries,
+                                       litryn_publication_reuse reuse, litryn_stage_work *work,
+                                       litryn_publishing_report *out);
+
 /* Resolve every flow's occurrence count from the minimum graph in
  * q->document.document.publishing. In page order, each continuing story is
  * composed once on a graph granting its flow the remaining page/frame

@@ -203,21 +203,6 @@ typedef enum litryn_content_drive_outcome
     LITRYN_CONTENT_DRIVE_OUTCOMES
 } litryn_content_drive_outcome;
 
-/* One splice inside a story's text that the authored update stated
- * (litryn_authored_update_measurement.body_spans and body_paired), in the
- * numbering before the edits: body items [first, first + was) of the text, holding every source
- * byte it changed in [start, end), became `made` items of `length` bytes, each at its place moved
- * by the growth of the splices before it. With `paired` the made items stand node for node for the
- * replaced ones, each with its handle (litryn_authored_update_measurement.body_paired). A list of
- * splices is in order and apart: each begins at or past the one before it ends, in items and in
- * bytes. */
-typedef struct litryn_content_splice
-{
-    size_t first, was, made;
-    size_t start, end, length;
-    bool paired;
-} litryn_content_splice;
-
 typedef struct litryn_content_drive_request
 {
     const litryn_content_realized *last;

@@ -191,13 +191,15 @@ litryn_result litryn_publication_declared_fonts(litryn_allocator allocator, litr
 }
 
 /* A graph built for the compile: its work, to the request's counts. */
-static void graph_counted(const litryn_publication_compile_request *q,
-                          const litryn_publishing_report *graph)
+static litryn_result flow_graph(litryn_allocator allocator,
+                                const litryn_publication_compile_request *q,
+                                const litryn_document_request *document,
+                                const litryn_publishing_occurrences *counts,
+                                litryn_publishing_report *out)
 {
-    if (q->work)
-    {
-        litryn_stage_count_add(&q->work->stage[LITRYN_STAGE_GRAPH], &graph->work);
-    }
+    return litryn_native_flow_graph(
+        allocator, document, counts, q->libraries,
+        q->paragraph_edits_full ? LITRYN_PUBLICATION_REUSE_OFF : q->pages, q->work, out);
 }
 
 static litryn_result stores_get(const litryn_publication_stores *stores,
@@ -264,11 +266,7 @@ resolve_flow_with(litryn_allocator allocator, const litryn_publication_compile_r
                                                       .anchor_wraps = graph->anchor_wraps,
                                                       .anchor_wrap_count =
                                                           graph->anchor_wrap_count};
-        r = litryn_preview_graph_composing(
-            allocator, document->document.source, document->document.source_id,
-            document->document.authored, &counts, q->libraries, !document->untrusted,
-            document->document.pictures, &resolved);
-        graph_counted(q, &resolved);
+        r = flow_graph(allocator, q, document, &counts, &resolved);
         if (r == LITRYN_OK && resolved.outcome != LITRYN_PUBLISHING_READY)
         {
             r = LITRYN_ERROR_LIMIT; /* The resolved counts did not build a graph. */
@@ -479,15 +477,7 @@ static litryn_result speculate_at(litryn_allocator allocator,
         memcpy(anchors, q->expected_after, places * sizeof(unsigned));
     }
     litryn_publishing_report resolved = {.outcome = LITRYN_PUBLISHING_READY, .result = built};
-    litryn_result r = built ? LITRYN_OK
-                            : litryn_preview_graph_composing(
-                                  allocator, minimum->document.source, minimum->document.source_id,
-                                  minimum->document.authored, &counts, q->libraries,
-                                  !minimum->untrusted, minimum->document.pictures, &resolved);
-    if (!built)
-    {
-        graph_counted(q, &resolved);
-    }
+    litryn_result r = built ? LITRYN_OK : flow_graph(allocator, q, minimum, &counts, &resolved);
     litryn_native_publication *publication = NULL;
     litryn_native_flow_report flow = {.failed = SIZE_MAX};
     if (r == LITRYN_OK)
@@ -711,11 +701,7 @@ settle_places(litryn_allocator allocator, const litryn_publication_compile_reque
                                               .anchor_wraps = graph->anchor_wraps,
                                               .anchor_wrap_count = graph->anchor_wrap_count};
     litryn_publishing_report placed = {0};
-    r = litryn_preview_graph_composing(allocator, document->document.source,
-                                       document->document.source_id, document->document.authored,
-                                       &at, q->libraries, !document->untrusted,
-                                       document->document.pictures, &placed);
-    graph_counted(q, &placed);
+    r = flow_graph(allocator, q, document, &at, &placed);
     if (r == LITRYN_OK && placed.outcome != LITRYN_PUBLISHING_READY)
     {
         /* Refused where the graph with those places refuses, as the minimum graph is. */
@@ -790,11 +776,11 @@ static bool counted_reads_equal(const litryn_publishing *a, const litryn_publish
            written_pages(&x) == written_pages(&y);
 }
 
-/* The speculation with the caller's graph at the last ready counts (`built`, owned), standing for
- * the minimum graph: true when its composition is kept, as *out. A story with calls reads
+/* The speculation with the caller's graph at the last ready counts (`built`, borrowed), standing
+ * for the minimum graph: true when its composition is kept, as *out. A story with calls reads
  * document semantics collected on the minimum graph, so only a source with none takes it. The
- * graph is destroyed unless kept. Under verify the minimum graph is built as well, and a
- * difference in what the route reads of it is the oracle's refusal in *failed. */
+ * caller transfers ownership if *out keeps the graph. Under verify the minimum graph is built as
+ * well, and a difference in what the route reads of it is the oracle's refusal in *failed. */
 static bool speculate_counted(litryn_allocator allocator,
                               const litryn_publication_compile_request *q,
                               const litryn_document_request *document, litryn_publishing *built,
@@ -830,10 +816,6 @@ static bool speculate_counted(litryn_allocator allocator,
         kept = (report->continuing || graph.text_uses) &&
                speculate(allocator, &taking, &with, &graph, NULL, built, out, report, failed);
     }
-    if (!kept || out->graph != built)
-    {
-        litryn_publishing_destroy(built);
-    }
     if (!kept)
     {
         *report =
@@ -858,16 +840,21 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     document.document.pages = pages;
     litryn_result failed = LITRYN_OK;
     const bool counted = q->counted && q->counted->result && !wraps;
+    litryn_publishing *built = counted ? q->counted->result : NULL;
     if (counted)
     {
-        litryn_publishing *built = q->counted->result;
         *q->counted = (litryn_publishing_report){0};
         if (speculate_counted(allocator, q, &document, built, out, report, &failed))
         {
+            if (out->graph != built)
+            {
+                litryn_publishing_destroy(built);
+            }
             return LITRYN_OK;
         }
         if (q->first_pages)
         {
+            litryn_publishing_destroy(built);
             return LITRYN_ERROR_LIMIT;
         }
     }
@@ -880,11 +867,14 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     }
     else
     {
-        r = litryn_preview_graph_composing(
-            allocator, document.document.source, document.document.source_id,
-            document.document.authored, wraps, q->libraries, !document.untrusted, NULL, &minimum);
-        graph_counted(q, &minimum);
+        /* Even a rejected count was built from this authored result. Borrow
+         * its items until the minimum graph has taken its own references. */
+        litryn_document_request seed = document;
+        seed.document.publishing = built;
+        seed.document.pictures = NULL;
+        r = flow_graph(allocator, q, &seed, wraps, &minimum);
     }
+    litryn_publishing_destroy(built);
     if (r != LITRYN_OK)
     {
         return r;
@@ -919,11 +909,7 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     if (r == LITRYN_OK && document.document.pictures)
     {
         litryn_publishing_report drawn = {0};
-        r = litryn_preview_graph_composing(allocator, document.document.source,
-                                           document.document.source_id, document.document.authored,
-                                           wraps, q->libraries, !document.untrusted,
-                                           document.document.pictures, &drawn);
-        graph_counted(q, &drawn);
+        r = flow_graph(allocator, q, &document, wraps, &drawn);
         if (r == LITRYN_OK && drawn.outcome != LITRYN_PUBLISHING_READY)
         {
             /* Refused at the call that made the picture. */

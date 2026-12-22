@@ -3037,7 +3037,7 @@ typedef struct litryn_publishing_report
     litryn_publishing_hint hint;             /* The problem a refusal names, or none. */
     litryn_publishing_dependency dependency; /* Set with DEPENDENCY; its texts held in `text`. */
     litryn_held_text text;
-    /* Per authored node: every node, which the build walks at least once (walked). */
+    /* Each authored node in the graph (walked) and each text item built (made). */
     litryn_stage_count work;
 } litryn_publishing_report;
 
@@ -3251,17 +3251,33 @@ typedef struct litryn_publishing_text_chunks
     size_t made;
 } litryn_publishing_text_chunks;
 
+/* One splice inside a story's text that the authored update stated
+ * (litryn_authored_update_measurement.body_spans and body_paired), in the
+ * numbering before the edits: body items [first, first + was) of the text, holding every source
+ * byte it changed in [start, end), became `made` items of `length` bytes, each at its place moved
+ * by the growth of the splices before it. With `paired` the made items stand node for node for the
+ * replaced ones, each with its handle (litryn_authored_update_measurement.body_paired). A list of
+ * splices is in order and apart: each begins at or past the one before it ends, in items and in
+ * bytes. */
+typedef struct litryn_content_splice
+{
+    size_t first, was, made;
+    size_t start, end, length;
+    bool paired;
+} litryn_content_splice;
+
 /* What a graph may derive its text chunks from: the last graph's (`last`, made from the authored
  * result the edits since started from), and what those authored updates replaced: root child
- * `root_child`'s text items [item, item + was) with the items [item, item + count) when `edited`,
+ * `root_child`'s text splices, ordered and apart in the last graph's coordinates,
  * every other node keeping its handle. Under `verify` the graph makes every chunk again too
  * and refuses as INVALID_ARGUMENT when they differ. */
 typedef struct litryn_publishing_derivation
 {
     const litryn_publishing_text_chunks *last;
     size_t last_count;
-    bool edited;
-    size_t root_child, item, was, count;
+    size_t root_child;
+    const litryn_content_splice *splices;
+    size_t splice_count;
     bool verify;
 } litryn_publishing_derivation;
 
@@ -3273,6 +3289,12 @@ litryn_result litryn_publishing_build_values(
     const litryn_publishing_occurrences *, const litryn_library_bank *,
     litryn_publishing_lua_values *, const litryn_publishing_pictures *,
     const litryn_publishing_derivation *from, litryn_publishing_report *);
+/* A second build over the same live source and authored tree in one composition.
+ * Borrows only the graph's authored items until that build returns. No matching
+ * association means a whole build. */
+litryn_publishing_derivation
+litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *source,
+                          litryn_source_id id, const litryn_authored_result *authored, bool verify);
 /* The text chunks of a ready graph, held by it: *count of them. */
 const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *,
                                                                       size_t *count);

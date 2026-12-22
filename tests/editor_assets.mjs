@@ -82,7 +82,10 @@ console.log(
 // Every session route must reach the browser-owned engine: the Service Worker and the page's
 // own fetch send only the routes browser/routes.mjs names to it, so an unnamed one is a 404 on
 // that route alone. Both must use that one list.
-for (const script of ['service.mjs', 'start.mjs'])
+const startup = await fs.readFile('apps/editor/browser/start.mjs', 'utf8');
+assert(startup.includes("import { engineFetch } from './engine_fetch.mjs';"));
+assert.match(startup, /window\.fetch\s*=\s*engineFetch\(/);
+for (const script of ['service.mjs', 'engine_fetch.mjs'])
     assert(
         (await fs.readFile(`apps/editor/browser/${script}`, 'utf8')).includes(
             "import { engineRoute } from './routes.mjs';",
