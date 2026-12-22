@@ -51,41 +51,6 @@ export function committer(ui: UiContext) {
 }
 export type Commit = ReturnType<typeof committer>;
 
-/** A committer for the page's own fields (Page › Page Settings): the page stays chosen. The edit's
- * publication puts back the caret the text had before Page Settings dropped it (the page's
- * relocation), which would turn Properties to Text after each field; the page is chosen again
- * instead, unless the person has placed a caret since. */
-export function pageCommitter(ui: UiContext): Commit {
-    const commit = committer(ui);
-    return (field, command, arg, error) => {
-        const { store } = ui;
-        const before = store.get();
-        commit(field, command, arg, error);
-        if (before.selection.subject.kind !== 'nothing') return;
-        const from = before.publication.id;
-        // A refused field makes no publication: the watch ends after a while all the same.
-        let timer = setTimeout(() => stop(), 5000),
-            published = false;
-        const stop = store.watch(
-            (s) => `${s.publication.id}|${s.selection.subject.kind}`,
-            () => {
-                const now = store.get();
-                if (now.publication.id === from) return;
-                // A publication after the edit's: the caret it restored is put down again.
-                if (now.selection.subject.kind === 'text') {
-                    clearTimeout(timer);
-                    stop();
-                    ui.events.emit('show-document');
-                } else if (!published) {
-                    published = true;
-                    clearTimeout(timer);
-                    timer = setTimeout(() => stop(), 1000);
-                }
-            },
-        );
-    };
-}
-
 /** A text field's value from the model, unless it is being edited. */
 export function showValue(
     field: { control: HTMLElement & { value: string }; value: string },

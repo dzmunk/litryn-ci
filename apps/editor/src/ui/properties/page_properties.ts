@@ -14,7 +14,6 @@ import { LENGTH_UNITS } from '../../edits/pages';
 import {
     type Commit,
     committer,
-    pageCommitter,
     keepLastReading,
     type Marked,
     pairRow,
@@ -203,12 +202,12 @@ interface PageProperties {
 
 export function createPageProperties(ui: UiContext): PageProperties {
     const root = make('div', 'properties');
-    const commit = pageCommitter(ui);
+    const commit = committer(ui);
     let facts: PageFacts | null = null;
     const now = () => facts;
     const numbering = numberingSection(commit, now);
     const paginate = paginateSection(commit, now);
-    const decorations = decorationsSection(commit, committer(ui));
+    const decorations = decorationsSection(commit);
     root.append(numbering.section, paginate.section, decorations.section);
     const watches = [
         ui.store.watch(

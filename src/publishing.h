@@ -1066,12 +1066,16 @@ typedef struct litryn_publishing_page
     litryn_publishing_numbering numbering; /* Its own `numbering:` and `start:`. */
     /* Its place in the count and its label: the numbering of its own, else its paginate's,
      * else the document's; the count goes on across producers until a `start:`. `label` is
-     * NUL-terminated, held whole in the graph's names however long, and begins with the format's
+     * NUL-terminated, held whole in the page range however long, and begins with the format's
      * `label_prefix` bytes of prefix. */
     unsigned number;
     unsigned char label_style;
     size_t label_prefix;
     const char *label;
+    /* Page-local paint order and its instance base. Consecutive occurrences
+     * may have the same layer rows even across inserted pages. */
+    size_t first_layer, layer_count;
+    size_t first_instance, instance_count;
 } litryn_publishing_page;
 
 typedef enum litryn_publishing_sequence_field
@@ -1128,9 +1132,12 @@ typedef struct litryn_publishing_sequence
     unsigned occurrences;           /* Resolved count in this graph. */
     size_t first_page, first_frame; /* SIZE_MAX without occurrences. */
     size_t owner;                   /* The tree owner of the flow's ordered body. */
-    /* Generated occurrences advance from first_page, interrupted only by
-     * pages placed in the flow's text. One boundary per interruption. */
-    size_t first_gap, gap_count;
+    /* Each range advances by one page per occurrence with the same break kind.
+     * The first starts at first_page. Each following one has a boundary. */
+    size_t first_boundary, boundary_count;
+    unsigned char first_opening;
+    /* Its part of the graph's insertions in source order, independent of placement. */
+    size_t first_insertion, insertion_count;
 } litryn_publishing_sequence;
 
 typedef enum litryn_publishing_paragraph_field
@@ -1382,6 +1389,21 @@ typedef enum litryn_publishing_margin_text
     LITRYN_PUBLISHING_FOOTER_TEXT
 } litryn_publishing_margin_text;
 
+/* A thread's column measures. Counts include repeated occurrences. Comparison
+ * uses exact widths and gutters, narrowest the placed measure in layout units.
+ * An unplaced story has no regions and no minimum. */
+typedef struct litryn_publishing_thread_columns
+{
+    size_t regions;
+    size_t first_baseline; /* First frame with a written baseline, else SIZE_MAX. */
+    unsigned minimum;
+    int64_t narrowest;
+    bool balanced;
+    bool unequal;         /* A split needs equal widths. */
+    bool uneven_span;     /* A span also needs equal column counts and gutters. */
+    litryn_result status; /* A refused geometry remains local to queries. */
+} litryn_publishing_thread_columns;
+
 typedef struct litryn_publishing_story
 {
     const char *id;
@@ -1397,6 +1419,7 @@ typedef struct litryn_publishing_story
     litryn_authored_origin whole, declaration;
     size_t instance;    /* Zero for source stories; otherwise parent instance index + 1. */
     size_t first_frame; /* SIZE_MAX for an unplaced story, never discarded. */
+    litryn_publishing_thread_columns columns;
     litryn_authored_handle composition;    /* Its own composition record, or null. */
     litryn_publishing_paragraph paragraph; /* The document style's, resolved nearest first. */
     /* The style its text starts in, its owner's `text-style:` (LANGUAGE §4, §6): `text_style`,
@@ -1593,6 +1616,7 @@ typedef struct litryn_publishing_frame
     const char *next_id; /* Empty means none. */
     size_t page, story, next;
     size_t instance;     /* Zero for source frames; otherwise parent instance index + 1. */
+    size_t column_set;   /* Index of the graph's exact width and rounded edges. */
     size_t sequence;     /* Flow of a generated body frame or of a retained page. */
     unsigned occurrence; /* One-based retained/generated occurrence, zero otherwise. */
     unsigned columns;
@@ -2708,7 +2732,7 @@ typedef enum litryn_publishing_layer_kind
 
 typedef struct litryn_publishing_layer
 {
-    size_t page, owner;
+    size_t owner;
     size_t node;   /* SIZE_MAX for an implicit position or a parent item. */
     size_t object; /* Row in the kind's table on this page, SIZE_MAX if none. */
     litryn_publishing_layer_kind kind;
@@ -2865,6 +2889,9 @@ typedef struct litryn_publishing_view
     const litryn_publishing_placement_override *placement_overrides;
     size_t placement_override_count;
     const litryn_publishing_page *pages;
+    /* Page indices for occurrences.after, in source order across all paginates. */
+    const size_t *insertions;
+    size_t insertion_count;
     const litryn_publishing_story *stories;
     const litryn_publishing_frame *frames;
     const litryn_publishing_style *styles;
@@ -2904,7 +2931,8 @@ typedef struct litryn_publishing_view
     size_t sequence_count;
     const litryn_publishing_resource *resources;
     size_t resource_count;
-    size_t source_story_count, source_frame_count; /* Prefix before resolved parent instances. */
+    size_t source_story_count, source_frame_count; /* Authored prefixes. */
+    size_t generated_frame_count;                  /* After source frames, before instances. */
     size_t grown_count; /* Auto-size frames (litryn_publishing_frame.grown). */
     /* Uses of an artwork holding text written in text (`used` owners'), whose places composition
      * finds (litryn_publishing_text_place), and the places this graph was built with and kept. */
@@ -2929,8 +2957,8 @@ typedef struct litryn_publishing_view
     size_t effect_count;
     const litryn_publishing_wrap *wraps;
     size_t wrap_count;
-    const litryn_publishing_layer *layers; /* Page by page; empty in a sizing graph. */
-    size_t layer_count;
+    const litryn_publishing_layer *layer_rows; /* Local to the page. Read with layer_at. */
+    size_t layer_row_count, layer_count; /* Stored and resolved. Both zero in a sizing graph. */
     /* The document's layers, bottom first, and the default's index (none without them). */
     const char *const *document_layers;
     size_t document_layer_count, default_layer;
@@ -3033,6 +3061,31 @@ typedef struct litryn_publishing_view
     litryn_u64 revision;
 } litryn_publishing_view;
 
+/* A body row denotes this occurrence's frame. Repeated text denotes the
+ * instance by its position on this page. */
+static inline litryn_publishing_layer
+litryn_publishing_layer_bind(const litryn_publishing_sequence *flows,
+                             const litryn_publishing_page *p, litryn_publishing_layer row)
+{
+    if (row.kind == LITRYN_PUBLISHING_LAYER_REGION)
+    {
+        row.object = flows[p->sequence].first_frame + (p->occurrence - 1);
+    }
+    else if (row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
+    {
+        row.object += p->first_instance;
+    }
+    return row;
+}
+
+/* Layer k of a page, k < page->layer_count. */
+static inline litryn_publishing_layer litryn_publishing_layer_at(const litryn_publishing_view *view,
+                                                                 size_t page, size_t k)
+{
+    const litryn_publishing_page *p = view->pages + page;
+    return litryn_publishing_layer_bind(view->sequences, p, view->layer_rows[p->first_layer + k]);
+}
+
 /* The physical side for inside and outside alignment when known before composition.
  * Unbound pages all align like right pages. NONE means the line's page must decide. */
 litryn_publishing_side litryn_publishing_alignment_side(const litryn_publishing_view *,
@@ -3057,8 +3110,8 @@ typedef struct litryn_publishing_report
     litryn_publishing_dependency dependency; /* Set with DEPENDENCY; its texts held in `text`. */
     litryn_held_text text;
     /* Collector visits and missing-node scans (walked), text items built,
-     * charged graph records and semantic entries (made),
-     * accumulated across attempts when standing in for a problem. */
+     * charged graph records, semantic entries, insertion positions and page range boundaries
+     * (made), accumulated across attempts when standing in for a problem. */
     litryn_stage_count work;
     size_t text_items_made; /* Text subset of work.made, including discarded attempts. */
 } litryn_publishing_report;
@@ -3302,6 +3355,8 @@ typedef struct litryn_content_splice
  * and refuses as INVALID_ARGUMENT when they differ. */
 typedef struct litryn_publishing_derivation
 {
+    /* The numbering ranges from that graph, held for this build. */
+    const struct litryn_driver_sequence *pages;
     const litryn_publishing_text_chunks *last;
     size_t last_count;
     size_t root_child;
@@ -3324,6 +3379,8 @@ litryn_result litryn_publishing_build_values(
 litryn_publishing_derivation
 litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *source,
                           litryn_source_id id, const litryn_authored_result *authored, bool verify);
+/* Numbering chunks of a ready graph, held by it. */
+const struct litryn_driver_sequence *litryn_publishing_page_chunks_of(const litryn_publishing *);
 /* The text chunks of a ready graph, held by it: *count of them. */
 const litryn_publishing_text_chunks *litryn_publishing_text_chunks_of(const litryn_publishing *,
                                                                       size_t *count);
@@ -3359,6 +3416,15 @@ typedef struct litryn_publishing_column_edges
     unsigned char side;
     litryn_result status;
 } litryn_publishing_column_edges;
+
+/* From a story's first_frame, visit one frame per column set for measures
+ * only. Placement and page identity always use the physical frame chain. */
+size_t litryn_publishing_next_column_frame(const litryn_publishing *, size_t frame);
+
+/* A frame's column width, exact before any rounding: its width less its insets and gutters, over
+ * its columns. Frames whose columns are as wide have equal ones. */
+litryn_result litryn_publishing_column_width(const litryn_publishing *, size_t frame,
+                                             litryn_quantity *out);
 
 /* Column `column` of frame `frame`; INVALID_ARGUMENT past the frames or the frame's columns. */
 litryn_result litryn_publishing_column_edges_at(const litryn_publishing *, size_t frame,

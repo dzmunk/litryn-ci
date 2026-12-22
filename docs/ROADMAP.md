@@ -466,11 +466,15 @@ reader still scans an unaffected range.
   [realization](PUBLISHING.md#realization-by-chunk) read one ordered edit list.
   The view shares sealed text and takes positions from the same source index.
 - Done. Style warnings and nested setup use listed graph nodes when available.
-- Done. Inserted pages split occurrence ranges. Frame generation and random
-  access use the same boundaries, with no index entry per generated page.
+- Done. Insertions and break changes split occurrence ranges. Page generation,
+  body layout and random access share their boundaries.
   Generated page and frame locations come from the current flow.
+- Done. The driver retains generated ids and labels by range. Page numbering
+  follows its prefix until it agrees again. Each flow supplies exact column
+  widths and rounded edges once per used side within a graph. Stories
+  supply column measures for tables, splits, spans and text setup.
 - Open first. Pass stable page, frame and layer ranges from the graph to its readers.
-  Derive page order and numbering from the prefix and current occurrence input.
+  Carry changes from page order to numbering without reading every range.
   A moved source span still needs its current owner and revision. Check the first
   changed page, a shifted insertion and the first equal suffix against a full graph.
 - Open. Bound semantic reading, realization and projection. Track readers of generated

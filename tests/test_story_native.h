@@ -760,6 +760,7 @@ static bool story_native_deletion(void)
         CHECK(litryn_live_snapshot_get(session, true, &snapshot) == LITRYN_OK);
         const size_t relocated = snapshot_count(&snapshot, "\"relocation\":[0,");
         CHECK(relocated && relocated != SIZE_MAX);
+        CHECK(snapshot_count(&snapshot, "\"relocationInitial\":true") == 0);
         litryn_live_destroy(session);
         CHECK(!memory.live_count && !memory.metadata_error);
     }

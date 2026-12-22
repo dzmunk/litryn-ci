@@ -14,9 +14,7 @@
 
 litryn_result litryn_native_enclosing(const litryn_typography_result *typography,
                                       const litryn_authored_result *authored, size_t context,
-                                      litryn_authored_core_form first,
-                                      litryn_authored_core_form second,
-                                      litryn_typography_semantic generated_first,
+                                      litryn_u64 forms, litryn_typography_semantic generated_first,
                                       litryn_typography_semantic generated_second,
                                       litryn_authored_handle *out, size_t *out_generated)
 {
@@ -42,7 +40,7 @@ litryn_result litryn_native_enclosing(const litryn_typography_result *typography
             {
                 litryn_authored_construct_info construct;
                 TRY(litryn_authored_result_construct(authored, c->owner, &construct));
-                if (construct.core_form == first || construct.core_form == second)
+                if (forms & litryn_native_form(construct.core_form))
                 {
                     *out = c->owner;
                     return LITRYN_OK;
@@ -167,7 +165,7 @@ static litryn_result margin_labels(litryn_native_presentation *p,
             litryn_authored_handle owner;
             size_t generated;
             TRY(litryn_native_enclosing(items->typography, authored, m.context,
-                                        LITRYN_AUTHORED_CORE_FIGURE, LITRYN_AUTHORED_CORE_FIGURE,
+                                        litryn_native_form(LITRYN_AUTHORED_CORE_FIGURE),
                                         LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE,
                                         LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE, &owner, &generated));
             const litryn_semantic_entry *entry = litryn_authored_handle_is_valid(owner)
@@ -228,8 +226,9 @@ static litryn_result placed_entries(litryn_vector *out, litryn_authored_core_for
         }
         litryn_authored_handle owner;
         size_t generated;
-        TRY(litryn_native_enclosing(items->typography, authored, q->context, form, form, made_by,
-                                    made_by, &owner, &generated));
+        TRY(litryn_native_enclosing(items->typography, authored, q->context,
+                                    litryn_native_form(form), made_by, made_by, &owner,
+                                    &generated));
         const bool authored_owner = litryn_authored_handle_is_valid(owner);
         if (!authored_owner && generated == SIZE_MAX)
         {
@@ -468,9 +467,10 @@ static litryn_result place(places *pl, unsigned kind, unsigned flow, size_t line
 static litryn_result form_owner(const places *pl, unsigned f, size_t paragraph,
                                 litryn_authored_handle *owner, size_t *generated)
 {
-    return litryn_native_enclosing(
-        pl->items->typography, pl->authored, pl->items->paragraphs[paragraph].context,
-        placed_forms[f], placed_forms[f], placed_made_by[f], placed_made_by[f], owner, generated);
+    return litryn_native_enclosing(pl->items->typography, pl->authored,
+                                   pl->items->paragraphs[paragraph].context,
+                                   litryn_native_form(placed_forms[f]), placed_made_by[f],
+                                   placed_made_by[f], owner, generated);
 }
 
 /* The figure a margin object at logical offset `at` of paragraph `paragraph` stands in, from the
@@ -491,7 +491,7 @@ static litryn_result margin_owner(const places *pl, size_t paragraph, size_t at,
         }
         *found = true;
         return litryn_native_enclosing(items->typography, pl->authored, m.context,
-                                       LITRYN_AUTHORED_CORE_FIGURE, LITRYN_AUTHORED_CORE_FIGURE,
+                                       litryn_native_form(LITRYN_AUTHORED_CORE_FIGURE),
                                        LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE,
                                        LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE, owner, generated);
     }

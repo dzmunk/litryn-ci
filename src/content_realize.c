@@ -364,7 +364,7 @@ static litryn_result holds_line(builder *b, const frame *f, bool *out)
     TRY(occurrence_core(b, f->parent, &core));
     *out = core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_CAPTION ||
            core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_BLOCK ||
-           core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_CELL;
+           litryn_authored_core_note(core) || core == LITRYN_AUTHORED_CORE_CELL;
     return LITRYN_OK;
 }
 

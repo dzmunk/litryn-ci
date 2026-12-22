@@ -160,11 +160,12 @@ struct litryn_live_session
      * built again: at the occurrences its speculation tries first when font_counted (its
      * request's `counted`), else with no occurrence counts (its `minimum`). */
     litryn_publishing_report font_graph;
-    /* The text chunks of the graph fonts_select built for the last publication made
+    /* The text and numbering chunks of the graph fonts_select built for the last publication made
      * (litryn_publishing_text_chunks, each held), of revision text_chunks_revision (zero: none),
      * from which the next graph derives its own under the edit stated since; text_staged holds
      * the preparing publication's until it is made or fails (stores_end), when staged is set. */
     litryn_vector text_chunks, text_staged;
+    const struct litryn_driver_sequence *page_chunks, *page_staged;
     litryn_u64 text_chunks_revision, text_staged_revision;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the

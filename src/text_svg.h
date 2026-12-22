@@ -310,6 +310,7 @@ typedef struct litryn_text_svg_graphic
     size_t dash_count;
     const litryn_layout_unit *dash;
     size_t in_text_logical;
+    size_t page_picture; /* One-based among the structure's final page_pictures tags, or zero. */
     litryn_text_svg_op op;
     unsigned rgb[3];
     /* What rgb previews (LANGUAGE §5), and whether this record's paint overprints: it prints
@@ -317,7 +318,6 @@ typedef struct litryn_text_svg_graphic
     litryn_ink ink;
     bool overprint;
     bool line;
-    size_t page_picture; /* One-based among the structure's final page_pictures tags, or zero. */
     bool figure; /* Paints a story's figure, the one on before_line; otherwise decoration. */
     /* A figure that is an object in its line's text (LANGUAGE §5): its object's first logical
      * byte in before_line's display, where a Figure span of the structure may hold it; otherwise

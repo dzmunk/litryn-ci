@@ -1615,6 +1615,10 @@ data(writer *w, const litryn_evaluated_snapshot *v, litryn_evaluated_identity id
     {
         raw(w, "null");
     }
+    if (native->relocated && native->relocation_initial)
+    {
+        raw(w, ",\"relocationInitial\":true");
+    }
     raw(w, native->relocated && native->relocation_reveal ? ",\"relocationReveal\":true"
                                                           : ",\"relocationReveal\":false");
     raw(w, ",\"edits\":");

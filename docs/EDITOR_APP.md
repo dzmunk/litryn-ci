@@ -977,7 +977,9 @@ Delete or Backspace on a focused box or its Layers row removes that command in o
 The action bar's Delete uses the same `object.delete` command for objects in text and on a page.
 A selection made in Layers holds the exact rows on that page; Shift+click or Ctrl+click (Cmd on a
 Mac) on a page object adds its row to it, or takes it out, and the page outlines every row chosen.
-Group selects the group it made once its publication shows it. Delete checks the whole selection,
+An object shortcut reaches the page keymap while a background read holds the same source
+and publication. A stale handle or a drag blocks it. Group selects the group it made once
+its publication shows it. Delete checks the whole selection,
 including locks on descendants, before asking for one page-tree edit. A selection of several rows
 has no editable single-object fields.
 In a line it also removes the space that would double. Standing apart it leaves a blank paragraph,
@@ -1882,9 +1884,12 @@ Layers for its matrix, origin or skew.
 
 Every key binding is pressed in both browsers by `tests/editor_keyboard_browser.mjs`; a Properties
 field commits on Enter or on leaving it, its refusal under it. A field of the page, the document or
-its composition, committed with nothing selected, keeps Properties there: the preview puts the
-caret the edit relocated back on adoption, and `pageCommitter` (`ui/properties/field_commit.ts`)
-shows the page again when that edit's publication makes the subject text. A page's decorations are in its
+its composition, committed with nothing selected, keeps Properties there. The engine marks a
+blank story's default starting point with `relocationInitial`. When the person has put the
+caret away in this document, the preview ignores that default across revisions. An actual
+edit or history relocation still takes effect. Fields share the ordered committer in
+`ui/properties/field_commit.ts`. A later press can immediately choose text or an object.
+A page's decorations are in its
 Properties and its order in the Page menu; pictures, shapes and groups have their own sections. Choosing a group in Layers opens
 Properties on that group. Each edit checks the group selection, the graph, its revision and the
 publication again after waiting for input. A group has no box corners, so its node record uses

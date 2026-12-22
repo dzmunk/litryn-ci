@@ -452,6 +452,7 @@ console.log(
 class Element extends EventTarget {
     constructor() {
         super();
+        this.ownerDocument = globalThis.document;
         this.textContent = '';
         this.hidden = false;
         this.disabled = false;
@@ -531,6 +532,7 @@ class Element extends EventTarget {
         this.open = false;
     }
 }
+globalThis.HTMLButtonElement = class extends Element {};
 globalThis.Option = class extends Element {
     constructor(label, value) {
         super();
@@ -547,7 +549,7 @@ globalThis.document = {
     // The outline panel's editor import reads this at module load.
     documentElement: { style: {} },
     getElementById: element,
-    createElement: () => new Element(),
+    createElement: (tag) => (tag === 'button' ? new HTMLButtonElement() : new Element()),
     createTextNode: (text) => ({ textContent: text }),
     addEventListener() {},
 };
@@ -993,6 +995,14 @@ class SvgElement {
     removeAttribute(name) {
         delete this.attrs[name];
     }
+    getAttribute(name) {
+        return this.attrs[name] ?? null;
+    }
+    toggleAttribute(name, force = !(name in this.attrs)) {
+        if (force) this.attrs[name] ??= '';
+        else this.removeAttribute(name);
+        return force;
+    }
     append(...children) {
         for (const c of children) c.parent = this;
         this.children.push(...children);
@@ -1003,6 +1013,10 @@ class SvgElement {
     // As the DOM's: in its root's tree (a page with no parent stands in the document).
     get isConnected() {
         return !this.parent || (this.parent.children.includes(this) && this.parent.isConnected);
+    }
+    contains(node) {
+        for (let at = node; at; at = at.parent) if (at === this) return true;
+        return false;
     }
     addEventListener(name, fn, options) {
         this.listeners.set(name, { fn, signal: options?.signal });
@@ -1019,6 +1033,27 @@ class SvgElement {
     }
     releasePointerCapture() {
         this.captured = null;
+    }
+    querySelector(name) {
+        for (const child of this.children) {
+            if (
+                child.name === name ||
+                (name === '[data-publishing-resize]' &&
+                    child.dataset.publishingResize !== undefined)
+            )
+                return child;
+            const match = child.querySelector(name);
+            if (match) return match;
+        }
+        return null;
+    }
+    cloneNode() {
+        return Object.assign(new SvgElement(this.name), {
+            ownerDocument: this.ownerDocument,
+            attrs: { ...this.attrs },
+            dataset: { ...this.dataset },
+            style: { ...this.style },
+        });
     }
     getScreenCTM() {
         return { inverse: () => ({}) };
@@ -1054,8 +1089,16 @@ class SvgElement {
         if (!stopped && l && !l.signal?.aborted) l.fn(event);
     }
 }
+function canvasDocument(page) {
+    const doc = capturing({
+        querySelectorAll: () => [page],
+        createElementNS: (_, name) => Object.assign(new SvgElement(name), { ownerDocument: doc }),
+    });
+    page.ownerDocument = doc;
+    return doc;
+}
 const svg = new SvgElement('svg');
-const root = { querySelectorAll: () => [svg], createElementNS: (_, name) => new SvgElement(name) };
+const root = canvasDocument(svg);
 let context = {
         key: 'doc:1:pub',
         document: '1',
@@ -1145,10 +1188,7 @@ const control = async (name, fn) => {
 };
 await control('one pointer owns temporary frame geometry', () => {
     const page = new SvgElement('svg'),
-        doc = {
-            querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
-        };
+        doc = canvasDocument(page);
     const c = {
         key: 'pointer-owner',
         document: 'p',
@@ -1189,10 +1229,7 @@ await control('one pointer owns temporary frame geometry', () => {
 });
 await control('a read keeps a gesture on its publication; a change of it ends the gesture', () => {
     const page = new SvgElement('svg'),
-        doc = {
-            querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
-        };
+        doc = canvasDocument(page);
     const c = {
         key: 'press-query',
         document: 'p',
@@ -1267,7 +1304,18 @@ await control('a read keeps a gesture on its publication; a change of it ends th
     assert.equal(changes.length, 3, 'a nudge made during a read is sent');
     assert.deepEqual(changes[2].intention.values, { x: exact(67, 192), y: exact(1) });
     assert.equal(changes[2].captured, c);
+    const shortcutBlocked = () => {
+        let blocked = false;
+        layer.event('keydown', {
+            key: 'g',
+            ctrlKey: true,
+            stopPropagation: () => (blocked = true),
+        });
+        return blocked;
+    };
+    assert(!shortcutBlocked(), 'a read lets the shortcut through to the page keymap');
     held = 'another publication';
+    assert(shortcutBlocked(), 'a stale handle cannot issue an object shortcut');
     layer.event('keydown', { key: 'ArrowRight' });
     assert.equal(changes.length, 3, 'a changed publication cannot take the key');
     held = c.key;
@@ -1291,16 +1339,15 @@ await control(
             const page = new SvgElement('svg');
             const host = { ownerDocument: {} };
             host.ownerDocument.activeElement = host;
-            const doc = {
-                defaultView: { frameElement: host },
-                querySelectorAll: () => [page],
-                createElementNS: (_, name) => {
-                    const element = new SvgElement(name);
-                    element.focus = () => {
-                        doc.activeElement = element;
-                    };
-                    return element;
-                },
+            const doc = canvasDocument(page);
+            doc.defaultView = { frameElement: host };
+            const make = doc.createElementNS;
+            doc.createElementNS = (ns, name) => {
+                const element = make(ns, name);
+                element.focus = () => {
+                    doc.activeElement = element;
+                };
+                return element;
             };
             const before = {
                 key: 'p:1:before',
@@ -1748,15 +1795,21 @@ await control('a press on a handle standing without a current graph waits for it
     assert.deepEqual(changes[7].i, changes[0].i);
     fire(hostHeard, 'pointerup', { pointerId: 18, clientX: 1.625 });
     assert.equal(changes.length, 8, 'never twice');
-    assert(
-        [...heard, ...hostHeard].every((l) => !l.type.startsWith('pointer') || l.signal.aborted),
-        'nothing listens once the drag has landed',
+    const activePointers = () =>
+        [...heard, ...hostHeard].filter((l) => l.type.startsWith('pointer') && !l.signal.aborted);
+    // Select continues to hear a press outside its layers until the page retires.
+    const active = activePointers();
+    assert.deepEqual(
+        active.map((l) => l.type),
+        ['pointerdown'],
     );
+    assert(heard.includes(active[0]), 'the page alone listens after the drag lands');
     assert.deepEqual(reports.filter(Boolean), []);
     // An object of no id is found again only in a tree of the same shape.
     const unnamed = { ...canvasFrame, id: '', node: 0 };
     live = { ...at('4'), graph: { ...graph(), frames: [unnamed] } };
     owner.sync(live);
+    assert.deepEqual(activePointers(), [], 'the old page retains no pointer listener');
     live = null;
     owner.sync(null, true);
     selected.length = 0;
@@ -1843,10 +1896,7 @@ await control('a press taken late leaves the keyboard where the person moved it'
 });
 await control('same-publication graph refresh replaces gesture evidence', () => {
     const page = new SvgElement('svg'),
-        doc = {
-            querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
-        };
+        doc = canvasDocument(page);
     let c = {
         key: 'same-publication',
         document: 'p',
@@ -1935,11 +1985,19 @@ panelPorts.frame.contentWindow.litrynPreview = {
 };
 await refresh();
 assert.match(element('publishing-capacity').textContent, /^1 overset · 0 unplaced$/);
+assert.deepEqual(
+    element('capacity-problems').children.map((row) => row.dataset.testKey),
+    ['a'],
+);
 assert.match(element('publishing-story-status').children[0].children[0].textContent, /overset/);
 panelPorts.upToDate = () => false;
 panel.refreshPublishing();
 await drain();
 assert.match(element('publishing-capacity').textContent, /still composing/);
+assert.deepEqual(
+    element('capacity-problems').children.map((row) => row.dataset.testKey),
+    [],
+);
 assert(
     element('publishing-story-status').children.every(
         (li) => !li.children[0].textContent.includes('fits'),
@@ -2384,10 +2442,7 @@ for (const delta of [NaN, Infinity, 0.25, 64000001])
     assert.throws(() => objectChange(imageObject, objectGraph, delta, 0, false), /too large/);
 {
     const page = new SvgElement('svg'),
-        doc = {
-            querySelectorAll: () => [page],
-            createElementNS: (_, name) => new SvgElement(name),
-        };
+        doc = canvasDocument(page);
     let c = {
         key: 'objects',
         document: 'objects',
@@ -2714,7 +2769,10 @@ console.log(
             throw Error('draw cannot mutate geometry');
         },
         report: (m) => (feedback = m),
-        create: (...args) => creations.push(args),
+        create: (index, bounds, at, handed, finish) => {
+            creations.push([index, bounds, at, finish]);
+            handed();
+        },
     });
     owner.sync(current);
     let surface = page.children[0].children[0];
@@ -2724,6 +2782,11 @@ console.log(
     surface.event('pointerup');
     assert.equal(creations.length, 1);
     assert.deepEqual(creations[0].slice(0, 2), [0, [64, 64, 192, 128]]);
+    const afterimage = () =>
+        page.children.find((c) => c.dataset.publishingAfterimage !== undefined);
+    assert(afterimage(), 'the proposal stays visible until the session answers');
+    creations[0][3](false);
+    assert(!afterimage(), 'a refusal clears the proposal');
     surface.event('pointerup');
     assert.equal(creations.length, 1);
     surface.event('pointerdown');
@@ -2761,6 +2824,7 @@ console.log(
     assert.equal(feedback, '', 'a read refuses no press');
     assert.equal(creations.length, 2);
     assert.equal(creations[1][2], drawn, 'placed on the publication it was drawn on');
+    creations[1][3](false);
     // A press while a publication of the source is on its way to the page (no context, none
     // held) waits for it: the drag made meanwhile is placed on the page that arrives.
     held = '';
@@ -2775,6 +2839,7 @@ console.log(
     assert.equal(creations.length, 3, 'the drag made meanwhile is placed');
     assert.deepEqual(creations[2].slice(0, 2), [0, [64, 64, 192, 128]]);
     assert.equal(creations[2][2], current, 'on the publication that took it');
+    creations[2][3](false);
     owner.sync(null);
     assert.equal(page.children.length, 0);
 }

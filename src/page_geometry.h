@@ -40,10 +40,6 @@ litryn_result litryn_publishing_region_materialize(const litryn_publishing *, si
                                                    litryn_layout_unit top,
                                                    litryn_layout_unit extent,
                                                    litryn_publishing_column_box *);
-/* A frame's column width, exact before any rounding: its width less its insets and gutters, over
- * its columns. Frames whose columns are as wide have equal ones. */
-litryn_result litryn_publishing_column_width(const litryn_publishing *, size_t frame,
-                                             litryn_quantity *out);
 
 /* Text wrap (LANGUAGE §5, §12 "Wrap"): one block a wrap makes in a column,
  * in the column's coordinates (from its box's top left, y down): across [top, bottom) it blocks

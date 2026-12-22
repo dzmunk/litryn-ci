@@ -61,7 +61,8 @@ static litryn_result join_sibling(const litryn_authored_text_edit_request *r,
 {
     *found = false;
     const size_t at = start != SIZE_MAX ? start : end - 1;
-    litryn_authored_handle owner = flow, child;
+    litryn_authored_handle owner = flow;
+    litryn_authored_handle child;
     litryn_result status = LITRYN_OK;
     for (int level = 0; status == LITRYN_OK && level < 2; ++level)
     {
@@ -157,7 +158,8 @@ static litryn_result join_inline(const litryn_authored_result *result, litryn_au
         case LITRYN_AUTHORED_CORE_PAGE_NUMBER:
         case LITRYN_AUTHORED_CORE_PAGE_COUNT:
         case LITRYN_AUTHORED_CORE_TODAY:
-        case LITRYN_AUTHORED_CORE_NOTE:
+        case LITRYN_AUTHORED_CORE_FOOTNOTE:
+        case LITRYN_AUTHORED_CORE_ENDNOTE:
         case LITRYN_AUTHORED_CORE_ANCHORED:
             *ok = !info.issue_count;
             break;
@@ -178,18 +180,21 @@ static litryn_result join_run(const litryn_authored_text_edit_request *r,
     litryn_authored_handle child;
     size_t index = 0;
     litryn_result status = litryn_edit_range_flow_child(r->result, flow, at, &child, &index, work);
-    litryn_authored_node_info info;
-    if (status == LITRYN_OK && litryn_authored_handle_is_valid(child))
-    {
-        status = litryn_authored_result_node(r->result, child, &info);
-        ++work->authored_records_inspected;
-    }
     if (status != LITRYN_OK || !litryn_authored_handle_is_valid(child))
     {
         return status;
     }
+    litryn_authored_node_info info;
+    status = litryn_authored_result_node(r->result, child, &info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     litryn_authored_handle owner = flow;
-    size_t first = index, last = index, count = 0;
+    size_t first = index;
+    size_t last = index;
+    size_t count = 0;
     if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
     {
         owner = child;
@@ -401,7 +406,8 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
                               NULL, &found, &work);
     }
     /* Else an ordinary paragraph before: the heading's text joins it. */
-    size_t run_start = 0, run_end = 0;
+    size_t run_start = 0;
+    size_t run_end = 0;
     if (status == LITRYN_OK && !found && !shared)
     {
         status = join_run(r, flow, end - 1, &run_start, &run_end, &paragraph, &work);
@@ -412,8 +418,10 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
     }
     const size_t heading_end = heading.whole.start + heading.whole.length;
     litryn_authored_plan_edit edits[2];
-    size_t edit_count = 0, post = 0;
-    unsigned char kept = 0, tail[2 * 2];
+    size_t edit_count = 0;
+    size_t post = 0;
+    unsigned char kept = 0;
+    unsigned char tail[2 * 2];
     if (found)
     {
         edits[edit_count++] = (litryn_authored_plan_edit){
@@ -424,7 +432,8 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
     {
         /* One space or tab written at the seam stays; the heading's closing gives way to the
          * line endings that keep text written after it a paragraph of its own. */
-        size_t lead = 0, trail = 0;
+        size_t lead = 0;
+        size_t trail = 0;
         status = block_seam_space(r, end, heading.whole.start, &kept, &work);
         if (status == LITRYN_OK)
         {
@@ -552,7 +561,8 @@ static litryn_result block_lines(const litryn_authored_text_edit_request *r, siz
     *out = 0;
     for (size_t at = from; at < to; ++at)
     {
-        unsigned char byte, next = 0;
+        unsigned char byte;
+        unsigned char next = 0;
         litryn_result status = flow_byte(r, at, &byte, work);
         if (status == LITRYN_OK && byte == '\r' && at + 1 < to)
         {
@@ -618,7 +628,8 @@ list_paragraph_join(litryn_allocator allocator, const litryn_authored_text_edit_
         return status;
     }
     /* Only the item's text before Delete's caret, only spaces before Backspace's. */
-    size_t body = run_start, end = run_end;
+    size_t body = run_start;
+    size_t end = run_end;
     for (; status == LITRYN_OK && body < run_end; ++body)
     {
         unsigned char byte;
@@ -669,7 +680,8 @@ list_paragraph_join(litryn_allocator allocator, const litryn_authored_text_edit_
                               &following_call, &merge, &work);
     }
     const size_t header = list->interior_start - list->whole.start;
-    unsigned char mine[BREAK_HEADER], theirs[BREAK_HEADER];
+    unsigned char mine[BREAK_HEADER];
+    unsigned char theirs[BREAK_HEADER];
     if (status == LITRYN_OK && merge)
     {
         merge =
@@ -742,7 +754,7 @@ list_paragraph_join(litryn_allocator allocator, const litryn_authored_text_edit_
     }
     else
     {
-        if (closing > 2 * BREAK_HEADER)
+        if (closing > (size_t)2 * BREAK_HEADER)
         {
             return LITRYN_OK;
         }
@@ -800,7 +812,8 @@ static litryn_result item_paragraph(litryn_allocator allocator,
                                     litryn_authored_edit_capability *out_capability,
                                     litryn_authored_edit_measurement *out_measurement)
 {
-    const break_step *box = &w->path[w->container], *outer = &w->path[w->list];
+    const break_step *box = &w->path[w->container];
+    const break_step *outer = &w->path[w->list];
     const size_t box_end = box->whole.start + box->whole.length;
     const size_t list_end = outer->whole.start + outer->whole.length;
     *out_applies = true;
@@ -831,7 +844,8 @@ static litryn_result item_paragraph(litryn_allocator allocator,
         ok = status == LITRYN_OK && held.kind != LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
     }
     /* The spaces before and after the item, back to its siblings or the list's braces. */
-    size_t gap_start = box->whole.start, next_start = box_end;
+    size_t gap_start = box->whole.start;
+    size_t next_start = box_end;
     for (; status == LITRYN_OK && gap_start > outer->interior_start; --gap_start)
     {
         unsigned char byte;
@@ -850,7 +864,8 @@ static litryn_result item_paragraph(litryn_allocator allocator,
             break;
         }
     }
-    const bool first = gap_start == outer->interior_start, last = next_start == outer->interior_end;
+    const bool first = gap_start == outer->interior_start;
+    const bool last = next_start == outer->interior_end;
     bool header = true, closing = true;
     if (status == LITRYN_OK && !last)
     {
@@ -879,8 +894,10 @@ static litryn_result item_paragraph(litryn_allocator allocator,
     size_t width;
     litryn_edit_single_line_ending_bytes(ending, &separator, &width);
     const size_t indent = outer->whole.start - indent_start;
-    unsigned char before[2 * BREAK_HEADER + 8], after[2 * BREAK_HEADER + 8];
-    size_t before_length = 0, after_length = 0;
+    unsigned char before[2 * BREAK_HEADER + 8];
+    unsigned char after[2 * BREAK_HEADER + 8];
+    size_t before_length = 0;
+    size_t after_length = 0;
     if (!first)
     {
         /* The list closes before the text, which starts a line of its own after a blank one; the
@@ -986,7 +1003,8 @@ static litryn_result marker_list_merge(litryn_allocator allocator,
     {
         return status;
     }
-    size_t before = marker.start, after = end;
+    size_t before = marker.start;
+    size_t after = end;
     for (; status == LITRYN_OK && before > 0; --before)
     {
         unsigned char byte;
@@ -1026,7 +1044,8 @@ static litryn_result marker_list_merge(litryn_allocator allocator,
     /* Both lists of the same header: they become one. */
     bool merge = found[0] && found[1];
     const size_t header = lists[0].interior_start - lists[0].whole.start;
-    unsigned char mine[BREAK_HEADER], theirs[BREAK_HEADER];
+    unsigned char mine[BREAK_HEADER];
+    unsigned char theirs[BREAK_HEADER];
     merge =
         merge && header <= BREAK_HEADER && lists[1].interior_start - lists[1].whole.start == header;
     if (merge)
@@ -1042,7 +1061,8 @@ static litryn_result marker_list_merge(litryn_allocator allocator,
         merge = status == LITRYN_OK && !memcmp(mine, theirs, header);
     }
     /* The earlier list's last item's end and the later one's first item's start. */
-    size_t last = lists[0].interior_end, first = lists[1].interior_start;
+    size_t last = lists[0].interior_end;
+    size_t first = lists[1].interior_start;
     for (; status == LITRYN_OK && found[0] && last > lists[0].interior_start; --last)
     {
         unsigned char byte;
@@ -1117,7 +1137,8 @@ static litryn_result marker_list_merge(litryn_allocator allocator,
     {
         /* Between the items: the later list's whitespace before its first item when it holds a
          * line ending, else one. */
-        size_t lead_length = first - lists[1].interior_start, lines = 0;
+        size_t lead_length = first - lists[1].interior_start;
+        size_t lines = 0;
         status = block_lines(r, lists[1].interior_start, first, &lines, &work);
         if (status == LITRYN_OK && lines && lead_length <= BREAK_HEADER)
         {
@@ -1197,7 +1218,8 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
     const bool held = q && w->path[q - 1].kind == LITRYN_AUTHORED_PARAGRAPH;
     litryn_authored_handle flow = litryn_authored_handle_null();
     litryn_result status = join_flow(r->result, w, held ? q - 1 : q, scope, &flow, &work);
-    size_t run_start = 0, run_end = 0;
+    size_t run_start = 0;
+    size_t run_end = 0;
     bool ok = false;
     if (status == LITRYN_OK)
     {
@@ -1280,7 +1302,8 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
     /* The item's or heading's text must be one paragraph of text. */
     bool blank = false;
     status = flow_blank(r, item.interior_start, item.interior_end, &blank, &work);
-    size_t lead = 0, trail = 0;
+    size_t lead = 0;
+    size_t trail = 0;
     if (status == LITRYN_OK)
     {
         status = litryn_edit_range_heading_separation(r, block.whole.start, block_end, &lead,
@@ -1410,7 +1433,10 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
      * item, or the ordinary paragraph after a heading to the heading. Backspace at an item's start
      * makes it a paragraph, and on an empty item ends the list there. */
     litryn_authored_plan_edit edits[2];
-    size_t edit_count = 0, post = 0, closer_start = 0, closer_length = 0;
+    size_t edit_count = 0;
+    size_t post = 0;
+    size_t closer_start = 0;
+    size_t closer_length = 0;
     litryn_authored_edit_affinity affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     bool ok = false;
     const bool item = w.container != SIZE_MAX &&
@@ -1418,7 +1444,8 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
                       w.list < w.container;
     if (item)
     {
-        const break_step *box = &w.path[w.container], *outer = &w.path[w.list];
+        const break_step *box = &w.path[w.container];
+        const break_step *outer = &w.path[w.list];
         const size_t box_end = box->whole.start + box->whole.length;
         if (gap && !forward)
         {
@@ -1557,7 +1584,8 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
                 affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
                 goto planned;
             }
-            size_t run_start = 0, run_end = 0;
+            size_t run_start = 0;
+            size_t run_end = 0;
             status = join_run(r, flow, next, &run_start, &run_end, &ok, &work);
             if (status != LITRYN_OK || !ok || run_end <= next)
             {
@@ -1595,7 +1623,8 @@ litryn_result litryn_authored_container_join_plan(litryn_allocator allocator,
          * or the paragraph's text's start (Backspace). */
         break_step heading = {0};
         litryn_authored_handle flow = litryn_authored_handle_null();
-        size_t run_start = 0, run_end = 0;
+        size_t run_start = 0;
+        size_t run_end = 0;
         bool found = false;
         if (forward)
         {
@@ -1964,13 +1993,14 @@ static litryn_result block_edge_paragraph(const litryn_authored_text_edit_reques
     *other = SIZE_MAX;
     litryn_authored_handle body;
     litryn_result status = litryn_edit_range_join_body(r->result, call, &body, work);
-    litryn_authored_node_info info;
-    if (status == LITRYN_OK && litryn_authored_handle_is_valid(body))
+    if (status != LITRYN_OK || !litryn_authored_handle_is_valid(body))
     {
-        status = litryn_authored_result_node(r->result, body, &info);
-        ++work->authored_records_inspected;
+        return status;
     }
-    if (status != LITRYN_OK || !litryn_authored_handle_is_valid(body) || !info.child_count)
+    litryn_authored_node_info info;
+    status = litryn_authored_result_node(r->result, body, &info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || !info.child_count)
     {
         return status;
     }
@@ -2131,6 +2161,10 @@ static litryn_result block_run_end(const litryn_authored_text_edit_request *r,
         status = litryn_edit_node_whole(r->result, paragraph, &whole);
         ++work->authored_records_inspected;
     }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     *out = whole.start + whole.length;
     for (size_t c = index; status == LITRYN_OK && c < info.child_count; ++c)
     {
@@ -2217,9 +2251,10 @@ litryn_result litryn_authored_block_join_plan(litryn_allocator allocator,
         alone ? (block_place){scope.content, w.index[0], w.index[0]}
               : (block_place){w.handles[0], w.index[1 < w.depth ? 1 : 0], w.index[0]};
     break_step block = {0};
-    litryn_authored_handle call = litryn_authored_handle_null(),
-                           text = litryn_authored_handle_null();
-    block_place text_at = {0}, block_at = top;
+    litryn_authored_handle call = litryn_authored_handle_null();
+    litryn_authored_handle text = litryn_authored_handle_null();
+    block_place text_at = {0};
+    block_place block_at = top;
     bool ok = false;
     /* `before`: the block stands before the text (the text joins its last paragraph). */
     bool before = false;
@@ -2383,7 +2418,9 @@ litryn_result litryn_authored_block_join_plan(litryn_allocator allocator,
     {
         return status;
     }
-    size_t p_start = 0, p_end = 0, other = SIZE_MAX;
+    size_t p_start = 0;
+    size_t p_end = 0;
+    size_t other = SIZE_MAX;
     bool marker = false;
     status = block_edge_paragraph(r, &block, call, before, &p_start, &p_end, &marker, &other, &ok,
                                   &work);
@@ -2393,8 +2430,12 @@ litryn_result litryn_authored_block_join_plan(litryn_allocator allocator,
     }
     const size_t block_end = block.whole.start + block.whole.length;
     litryn_authored_plan_edit edits[2];
-    size_t edit_count = 0, post = 0;
-    unsigned char kept = 0, closer[BREAK_HEADER], header[BREAK_HEADER], lines[4];
+    size_t edit_count = 0;
+    size_t post = 0;
+    unsigned char kept = 0;
+    unsigned char closer[BREAK_HEADER];
+    unsigned char header[BREAK_HEADER];
+    unsigned char lines[4];
     litryn_authored_edit_affinity affinity =
         forward ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     if (marker)

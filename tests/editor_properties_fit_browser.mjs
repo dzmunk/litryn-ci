@@ -97,27 +97,23 @@ try {
                 `[...${frameDoc}.querySelectorAll('[${attribute}]')].map((e)=>[e.getAttribute(${JSON.stringify(attribute)}),e.getAttribute('aria-label')??''])`,
             );
         };
-        // Selects an object written in text as a person does: the Select tool, then a click on its
-        // handle (scrolled into view), until its Properties show it.
-        const selectInText = async (key, once = false) => {
-            const box = `${frameDoc}.querySelector(${JSON.stringify(`[data-publishing-in-text=${JSON.stringify(key)}] rect`)})`;
-            const at = `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=${box};if(!g)return null;let r=g.getBoundingClientRect();if(r.top<40||r.bottom>f.clientHeight-40){g.scrollIntoView({block:'center'});r=g.getBoundingClientRect();}const o=f.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+Math.min(r.height/2,12)}})()`;
+        // The narrow panel may still be a drawer after the viewport is restored. Check
+        // both sides of the iframe boundary before sending one press to the real handle.
+        const selectInText = async (key) => {
+            stage = `selecting ${key}`;
+            const handle = JSON.stringify(`[data-publishing-in-text=${JSON.stringify(key)}] rect`);
+            await b.clickAt(`(first)=>{
+                const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument;
+                const g=d.querySelector(${handle});
+                if(!g)return null;
+                if(first)g.scrollIntoView({block:'center',inline:'nearest'});
+                const r=g.getBoundingClientRect(),o=f.getBoundingClientRect();
+                const x=r.left+r.width/2,y=r.top+r.height/2;
+                if(!g.parentElement.contains(d.elementFromPoint(x,y)))return null;
+                return {x:o.left+x,y:o.top+y,within:f};
+            }`);
             const own = JSON.stringify(hookKey('properties.in-text', key));
-            if (once) {
-                await b.wait(() => b.evaluate(at));
-                const point = await b.evaluate(at);
-                await b.click(point.x, point.y);
-                await b.wait(() => b.evaluate(`document.querySelector(${own})?.hidden===false`));
-                return;
-            }
-            await b.wait(async () => {
-                const point = await b.evaluate(at);
-                if (point) await b.click(point.x, point.y);
-                return (
-                    point !== null &&
-                    (await b.evaluate(`document.querySelector(${own})?.hidden===false`))
-                );
-            });
+            await b.wait(() => b.evaluate(`document.querySelector(${own})?.hidden===false`));
         };
         // A click in Source on the text, as a person places the caret there.
         const clickSource = async (text) => {
@@ -198,7 +194,7 @@ try {
             stage = 'first object before completion';
             await click(hook('tool.select'));
             await ready();
-            await selectInText('story 0', true);
+            await selectInText('story 0');
             await shown('Group');
             assert(
                 await b.evaluate(

@@ -3674,37 +3674,6 @@ static litryn_result numbering_bindings(collector *c, litryn_authored_handle h,
     return litryn_publish_field_binding(c, h, "start", &unused, &out->bindings[1]);
 }
 
-/* A page's label: the prefix, then the number in its style, held whole in the graph's names,
- * however long. Letters and symbols repeat past their alphabet as a PDF page label does (27 is
- * `aa`, 7 is `**`). */
-litryn_result litryn_publish_page_label(litryn_publishing *m, const litryn_publishing_numbering *n,
-                                        unsigned number, const char **out)
-{
-    /* The page styles are the counter styles, in the same order. */
-    const size_t capacity = litryn_counter_capacity(n->style, number);
-    if (n->prefix_length > SIZE_MAX - capacity)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    litryn_spelling label;
-    litryn_spelling_init(&label, m->allocator);
-    char *at = NULL;
-    litryn_result r = litryn_spelling_extend(&label, n->prefix_length + capacity, &at);
-    if (r == LITRYN_OK)
-    {
-        if (n->prefix_length)
-        {
-            memcpy(at, n->prefix, n->prefix_length);
-        }
-        /* A number every style spells: page numbers count from 1. */
-        r = litryn_counter_text(n->style, number, at + n->prefix_length, capacity)
-                ? held_name(m, at, n->prefix_length + strlen(at + n->prefix_length), out)
-                : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_spelling_destroy(&label);
-    return r;
-}
-
 /* Whether a page written in a paginate's text has its paginate's paper, bleed and margins, so the
  * boxes its paginate's decorations were placed by are its own. */
 static bool same_paper(const litryn_publishing_page *p, const litryn_publishing_sequence *flow)
@@ -4428,6 +4397,14 @@ litryn_result litryn_publish_sequence_declaration(collector *c, litryn_authored_
         c->report.origin = t.whole;
         return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
     }
+    /* Declarations so far are root pages (position) and insertions from earlier
+     * flows. This text contributes a contiguous range in source order. */
+    const size_t first = c->model->pages.length;
+    const size_t index = c->model->sequences.length;
+    t.first_insertion = first - t.position;
     TRY(litryn_vector_append(&c->model->sequences, &t, 1));
-    return inserted_pages(c, text, c->model->sequences.length - 1);
+    TRY(inserted_pages(c, text, index));
+    litryn_publishing_sequence *flows = c->model->sequences.data;
+    flows[index].insertion_count = c->model->pages.length - first;
+    return LITRYN_OK;
 }

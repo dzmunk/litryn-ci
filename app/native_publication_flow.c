@@ -24,26 +24,19 @@ litryn_result litryn_native_flow_graph(litryn_allocator a, const litryn_document
     return r;
 }
 
-/* Whether the story's placed lines leave its flows' counts exact: litryn_native_publication_flow_
- * exact's test of each flow the story owns, which fails whenever this does. */
+/* The story owns at most one flow. Check its count as soon as the lines are placed. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout)
 {
     const counts_check *c = user;
-    for (size_t t = 0; t < c->graph->sequence_count; ++t)
+    const size_t t = c->graph->stories[c->story].sequence;
+    if (t == SIZE_MAX)
     {
-        const litryn_publishing_sequence *sequence = &c->graph->sequences[t];
-        if (sequence->story != c->story)
-        {
-            continue;
-        }
-        const unsigned used = litryn_native_frame_occurrence(c->graph, layout->last_frame, t);
-        const unsigned floor = sequence->minimum;
-        if (layout->overset || (used > floor ? used : floor) != sequence->occurrences)
-        {
-            return false;
-        }
+        return true;
     }
-    return true;
+    const litryn_publishing_sequence *sequence = &c->graph->sequences[t];
+    const unsigned used = litryn_native_frame_occurrence(c->graph, layout->last_frame, t);
+    const unsigned floor = sequence->minimum;
+    return !layout->overset && (used > floor ? used : floor) == sequence->occurrences;
 }
 
 static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publication_request *q,
@@ -413,11 +406,7 @@ litryn_result litryn_native_publication_flow(litryn_allocator a,
     /* Per-flow counts sized to the flows (DEVELOPMENT "No artificial limits"): the report's, and a
      * working copy. */
     litryn_native_flow_report report = {.failed = SIZE_MAX};
-    size_t written = 0;
-    for (size_t at = 0; at < base.page_count; ++at)
-    {
-        written += base.pages[at].inserted != 0;
-    }
+    const size_t written = base.insertion_count;
     TRY(litryn_native_flow_report_counts(&report, a, NULL, base.sequence_count, written));
     /* No counts, no flows: each loop over the flows runs only while its counts exist. */
     for (size_t t = 0; report.counts && t < base.sequence_count; ++t)

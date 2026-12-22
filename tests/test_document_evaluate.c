@@ -4810,6 +4810,18 @@ static bool needs_trust(void)
                   LITRYN_ERROR_OUT_OF_MEMORY &&
               state.live_count == 0 && !state.metadata_error);
     }
+    /* Refuse at each intermediate node, including the final sequence. No
+     * unfinished handle can be used or handed to assembly. */
+    for (size_t nodes = 1; nodes < 6; ++nodes)
+    {
+        state = (test_allocator_state){0};
+        q.operation.content.nodes = nodes;
+        CHECK(litryn_document_evaluate(test_allocator_make(&state), &q, &r) == LITRYN_OK);
+        CHECK(r.outcome == LITRYN_DOCUMENT_LIMIT && r.limit == LITRYN_DOCUMENT_LIMIT_GRAPH &&
+              !r.result && !r.work.preparations);
+        litryn_document_report_release(&r);
+        CHECK(!state.live_count && !state.metadata_error);
+    }
     destroy(&f);
     puts("PASS untrusted: each Lua call shows as Needs trust and its source; nothing runs");
     return true;

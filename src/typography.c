@@ -178,7 +178,8 @@ static litryn_result pool_intern(litryn_typography_pool *p, const void *record, 
         }
     }
     const litryn_u64 hash = record_hash(record, p->size);
-    size_t at = (size_t)hash & (p->table_size - 1), removed = SIZE_MAX;
+    size_t at = (size_t)hash & (p->table_size - 1);
+    size_t removed = SIZE_MAX;
     for (; p->table[at]; at = (at + 1) & (p->table_size - 1))
     {
         if (p->table[at] == &removed_mark)
@@ -521,7 +522,8 @@ litryn_result litryn_typography_library_qualified(builder *b, litryn_authored_or
     {
         return LITRYN_OK;
     }
-    const size_t a = strlen(library), n = strlen(*out);
+    const size_t a = strlen(library);
+    const size_t n = strlen(*out);
     if (n > SIZE_MAX - 1 - a)
     {
         return LITRYN_ERROR_OVERFLOW;
@@ -1495,7 +1497,7 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
         {
             return litryn_typography_anchored_object(b, node, placed_use, out);
         }
-        if (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
+        if (litryn_authored_core_note(construct.core_form) ||
             construct.core_form == LITRYN_AUTHORED_CORE_ENDNOTES)
         {
             if (!construct.complete || info.child_count != 0 || info.reference_count != 0 ||
@@ -1503,7 +1505,7 @@ static litryn_result collect(builder *b, litryn_authored_handle node, shape *out
             {
                 return structure_error(b, node);
             }
-            return construct.core_form == LITRYN_AUTHORED_CORE_NOTE
+            return litryn_authored_core_note(construct.core_form)
                        ? litryn_typography_collect_note(b, node, out)
                        : litryn_typography_collect_endnotes(b, node, out);
         }
@@ -1916,7 +1918,8 @@ static void set_features(litryn_typography_values *values, litryn_typography_pro
  * replaced by what its value asks. A value it does not take is refused at the value. */
 static litryn_result resolve_opentype(builder *b, candidate item, litryn_typography_values *values)
 {
-    litryn_u64 on = 0, off = 0;
+    litryn_u64 on = 0;
+    litryn_u64 off = 0;
     litryn_authored_node_info v;
     TRY(litryn_authored_result_node(b->request->authored, item.value, &v));
     bool valid = false;
@@ -2390,7 +2393,8 @@ static litryn_result resolve_tracking(builder *b, candidate item, litryn_typogra
 /* A typed OpenType property (a library's style, Lua): its word, Boolean or sets, as source's. */
 static litryn_result apply_typed_opentype(candidate item, litryn_typography_values *values)
 {
-    litryn_u64 on = 0, off = 0;
+    litryn_u64 on = 0;
+    litryn_u64 off = 0;
     if (item.property == LITRYN_TYPOGRAPHY_STYLISTIC_SETS)
     {
         on = (litryn_u64)(item.typed.as.choice & ((1u << 20) - 1u))

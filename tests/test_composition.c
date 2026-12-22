@@ -3880,21 +3880,25 @@ static bool non_printing_graph(void)
     CHECK(d.view.document_layer_count == 2 && !d.view.non_printing_layers[0] &&
           d.view.non_printing_layers[1]);
     size_t flagged = 0, rows = 0;
-    for (size_t i = 0; i < d.view.layer_count; ++i)
+    for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        const litryn_publishing_layer *row = &d.view.layers[i];
-        const bool under_note =
-            row->node != SIZE_MAX &&
-            (&d.view.nodes[row->node] == group_at(&d, 0) ||
-             d.view.nodes[row->node].parent == (size_t)(group_at(&d, 0) - d.view.nodes));
-        flagged += row->non_printing;
-        ++rows;
-        if (row->kind == LITRYN_PUBLISHING_LAYER_FRAME)
+        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
         {
-            CHECK(row->non_printing == !strcmp(d.view.frames[row->object].id, "g"));
-            CHECK(d.view.frames[row->object].non_printing == row->non_printing);
+            const litryn_publishing_layer local = litryn_publishing_layer_at(&d.view, page, i);
+            const litryn_publishing_layer *row = &local;
+            const bool under_note =
+                row->node != SIZE_MAX &&
+                (&d.view.nodes[row->node] == group_at(&d, 0) ||
+                 d.view.nodes[row->node].parent == (size_t)(group_at(&d, 0) - d.view.nodes));
+            flagged += row->non_printing;
+            ++rows;
+            if (row->kind == LITRYN_PUBLISHING_LAYER_FRAME)
+            {
+                CHECK(row->non_printing == !strcmp(d.view.frames[row->object].id, "g"));
+                CHECK(d.view.frames[row->object].non_printing == row->non_printing);
+            }
+            CHECK(!under_note || row->non_printing);
         }
-        CHECK(!under_note || row->non_printing);
     }
     CHECK(rows == 4 && flagged == 3); /* f; the notes group, its frame g and its rectangle r. */
     const litryn_semantic_index *semantics = litryn_publishing_semantics(d.report.result);
@@ -3914,9 +3918,12 @@ static bool non_printing_graph(void)
                                     "\\group(layer:notes){\\frame(g,x:1in,y:4in,width:2in,"
                                     "height:2in)}}\n"));
     CHECK(!litryn_publishing_semantics(d.report.result)->issues.length);
-    for (size_t i = 0; i < d.view.layer_count; ++i)
+    for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        CHECK(!d.view.layers[i].non_printing);
+        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
+        {
+            CHECK(!litryn_publishing_layer_at(&d.view, page, i).non_printing);
+        }
     }
     doc_close(&d);
 #undef LAYERED

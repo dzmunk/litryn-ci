@@ -925,60 +925,63 @@ static litryn_result off_page_warnings(collector *c)
         read.length = m->nodes.length;
     }
     const litryn_affine identity = litryn_affine_identity();
-    for (size_t i = 0; s == LITRYN_OK && i < m->layers.length; ++i)
+    for (size_t at = 0; s == LITRYN_OK && at < m->pages.length; ++at)
     {
-        const litryn_publishing_layer *row = rows + i;
-        if (row->non_printing || row->depth || row->node >= m->nodes.length)
+        const litryn_publishing_page *page = pages + at;
+        for (size_t i = 0; s == LITRYN_OK && i < page->layer_count; ++i)
         {
-            continue;
-        }
-        size_t *last = (size_t *)read.data + row->node;
-        const litryn_publishing_page *page = pages + row->page;
-        if (*last && *last - 1 != row->page && same_output_box(pages + *last - 1, page))
-        {
-            continue;
-        }
-        *last = row->page + 1;
-        int64_t box[4];
-        if (!output_box(page, box))
-        {
-            continue;
-        }
-        const litryn_publishing_node *n = nodes + row->node;
-        const litryn_publishing_placement *use =
-            n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX
-                ? (const litryn_publishing_placement *)m->placements.data + n->object
-                : NULL;
-        if (use && use->spread)
-        {
-            continue;
-        }
-        bool on = true;
-        if (!use || use->use)
-        {
-            s = may_stand_on(c, row->node, &identity, box, &on);
-            s = s == LITRYN_OK && !on
-                    ? litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_OFF_PAGE, n->whole)
-                    : s;
-            continue;
-        }
-        if (use->artwork == SIZE_MAX)
-        {
-            continue;
-        }
-        const litryn_publishing_owner *artwork =
-            (const litryn_publishing_owner *)m->owners.data + use->artwork;
-        for (size_t k = artwork->first; s == LITRYN_OK && k < artwork->end; k = nodes[k].end)
-        {
-            if (row->part != LITRYN_PUBLISHING_LAYER_DEFAULT &&
-                layer_of(m, nodes[k].layer) != row->part)
+            const litryn_publishing_layer *row = rows + page->first_layer + i;
+            if (row->non_printing || row->depth || row->node >= m->nodes.length)
             {
                 continue;
             }
-            s = may_stand_on(c, k, &identity, box, &on);
-            s = s == LITRYN_OK && !on
-                    ? litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_OFF_PAGE, nodes[k].whole)
-                    : s;
+            size_t *last = (size_t *)read.data + row->node;
+            if (*last && *last - 1 != at && same_output_box(pages + *last - 1, page))
+            {
+                continue;
+            }
+            *last = at + 1;
+            int64_t box[4];
+            if (!output_box(page, box))
+            {
+                continue;
+            }
+            const litryn_publishing_node *n = nodes + row->node;
+            const litryn_publishing_placement *use =
+                n->kind == LITRYN_PUBLISHING_NODE_INSTANCE && n->object != SIZE_MAX
+                    ? (const litryn_publishing_placement *)m->placements.data + n->object
+                    : NULL;
+            if (use && use->spread)
+            {
+                continue;
+            }
+            bool on = true;
+            if (!use || use->use)
+            {
+                s = may_stand_on(c, row->node, &identity, box, &on);
+                s = s == LITRYN_OK && !on
+                        ? litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_OFF_PAGE, n->whole)
+                        : s;
+                continue;
+            }
+            if (use->artwork == SIZE_MAX)
+            {
+                continue;
+            }
+            const litryn_publishing_owner *artwork =
+                (const litryn_publishing_owner *)m->owners.data + use->artwork;
+            for (size_t k = artwork->first; s == LITRYN_OK && k < artwork->end; k = nodes[k].end)
+            {
+                if (row->part != LITRYN_PUBLISHING_LAYER_DEFAULT &&
+                    layer_of(m, nodes[k].layer) != row->part)
+                {
+                    continue;
+                }
+                s = may_stand_on(c, k, &identity, box, &on);
+                s = s == LITRYN_OK && !on
+                        ? litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_OFF_PAGE, nodes[k].whole)
+                        : s;
+            }
         }
     }
     litryn_vector_destroy(&read);

@@ -2141,13 +2141,11 @@ const litrynBuildPreview = async (
         adopted: (token, activate = true, restore = true, follow = activate) => {
             if (token !== pageToken || !active || (editorHost && !associated())) return false;
             const shown = litrynShownCaret;
-            let kept = false;
-            if (
-                restore &&
-                editable &&
-                shown?.document === location.pathname.split('/')[3] &&
-                shown.revision === data.revision
-            )
+            const sameDocument = shown && shown.document === location.pathname.split('/')[3];
+            // A blank story offers a starting point even on a settings edit. A person who
+            // put the caret away still has none. A real edit or history relocation stands.
+            let kept = sameDocument && shown.places === null && data.native.relocationInitial;
+            if (restore && editable && sameDocument && shown.revision === data.revision)
                 try {
                     const [anchor, focus] = shown.places?.map(geometry.stopAt) ?? [null, null];
                     kept = !shown.places;

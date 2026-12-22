@@ -1,6 +1,5 @@
-/* The graph's text chunks a session holds (PUBLISHING "The graph's text chunks"): staged with
- * the preparing publication and held once it is made, and what the authored updates since them
- * replaced, from which the next graph derives its own. */
+/* The session stages text and numbering chunks together (PUBLISHING "The graph's text chunks").
+ * Only a successful publication replaces the inputs to the next graph. */
 #include "chunk_driver.h"
 #include "live_session_internal.h"
 
@@ -21,6 +20,9 @@ void litryn_live_text_chunks_drop(litryn_live_session *s)
 {
     chunks_release(s, &s->text_chunks);
     chunks_release(s, &s->text_staged);
+    litryn_driver_sequence_drop(s->page_chunks);
+    litryn_driver_sequence_drop(s->page_staged);
+    s->page_chunks = s->page_staged = NULL;
     s->text_chunks_revision = 0;
     s->text_staged_set = false;
 }
@@ -29,6 +31,8 @@ litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn
                                             litryn_u64 revision, size_t *made)
 {
     chunks_release(s, &s->text_staged);
+    litryn_driver_sequence_drop(s->page_staged);
+    s->page_staged = NULL;
     s->text_staged_set = true;
     s->text_staged_revision = 0;
     size_t count = 0;
@@ -49,7 +53,12 @@ litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn
         litryn_driver_sequence_hold(t[i].items);
         (void)litryn_vector_append(&s->text_staged, &t[i], 1); /* Reserved: it cannot fail. */
     }
-    s->text_staged_revision = r == LITRYN_OK ? revision : 0;
+    if (r == LITRYN_OK)
+    {
+        s->page_staged = litryn_publishing_page_chunks_of(graph);
+        litryn_driver_sequence_hold(s->page_staged);
+        s->text_staged_revision = revision;
+    }
     return r;
 }
 
@@ -61,9 +70,14 @@ void litryn_live_text_chunks_settle(litryn_live_session *s, bool made)
         const litryn_vector staged = s->text_chunks;
         s->text_chunks = s->text_staged;
         s->text_staged = staged;
+        litryn_driver_sequence_drop(s->page_chunks);
+        s->page_chunks = s->page_staged;
+        s->page_staged = NULL;
         s->text_chunks_revision = s->text_staged_revision;
     }
     chunks_release(s, &s->text_staged);
+    litryn_driver_sequence_drop(s->page_staged);
+    s->page_staged = NULL;
     s->text_staged_set = false;
 }
 
@@ -78,7 +92,8 @@ litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_sessi
     {
         return (litryn_publishing_derivation){.verify = verify};
     }
-    return (litryn_publishing_derivation){.last = s->text_chunks.data,
+    return (litryn_publishing_derivation){.pages = s->page_chunks,
+                                          .last = s->text_chunks.data,
                                           .last_count = s->text_chunks.length,
                                           .root_child = change->root_child,
                                           .splices = change->splices,

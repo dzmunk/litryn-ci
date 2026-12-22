@@ -563,10 +563,12 @@ static litryn_result speculate_at(litryn_allocator allocator,
 static size_t written_pages(const litryn_publishing_view *graph)
 {
     size_t written = 0;
-    for (size_t at = 0; at < graph->page_count; ++at)
+    for (size_t t = 0; t < graph->sequence_count; ++t)
     {
-        const size_t flow = graph->pages[at].inserted;
-        written += flow && flow <= graph->sequence_count && graph->sequences[flow - 1].minimum;
+        if (graph->sequences[t].minimum)
+        {
+            written += graph->sequences[t].insertion_count;
+        }
     }
     return written;
 }

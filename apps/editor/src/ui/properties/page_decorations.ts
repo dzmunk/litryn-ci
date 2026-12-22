@@ -176,9 +176,8 @@ function noArtwork(commit: Commit, error: ReturnType<typeof refusal>) {
     return box;
 }
 
-/** The Decorations section; `show` follows the selected page, `open` brings it into view. Header and
- * Footer commit with `caretCommit`, which leaves the caret they place in the text. */
-export function decorationsSection(commit: Commit, caretCommit: Commit) {
+/** The Decorations section; `show` follows the selected page, `open` brings it into view. */
+export function decorationsSection(commit: Commit) {
     const section: KitSection = panelSection({
         title: 'Decorations',
         test: 'properties.decorations',
@@ -210,7 +209,7 @@ export function decorationsSection(commit: Commit, caretCommit: Commit) {
         ...[head.frame, head.level, head.which, head.show].map((f) => f.element),
         row(fields.running, fields.count),
     ];
-    const none = noArtwork(caretCommit, error);
+    const none = noArtwork(commit, error);
     section.body.append(said, none, ...controls, line);
     const show = (next: DecorationFacts) =>
         showChosen(next, artwork.control.value, list, fields, head);

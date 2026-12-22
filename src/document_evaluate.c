@@ -1007,6 +1007,102 @@ static litryn_result keep_stand_in(coordinator *c, litryn_content_value *value, 
     return s;
 }
 
+/* Stop at the first refusal. A Content limit is a successful builder call with
+ * a non-built outcome and no handle for the following call to consume. */
+static litryn_result supply_stand_in(coordinator *c, const litryn_content_command *provenance,
+                                     const unsigned char *bytes, size_t length, bool problem)
+{
+    const litryn_document_request *r = c->request;
+    if (!problem && !length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_content_builder *builder = NULL;
+    const litryn_content_generator generator = {.identity = r->identity,
+                                                .source_id = r->document.source_id,
+                                                .revision = r->revision,
+                                                .source_length = r->source_length,
+                                                .site = c->report.invocation,
+                                                .whole = provenance->whole,
+                                                .payload = provenance->whole};
+    litryn_result s =
+        litryn_content_builder_create(c->allocator, r->operation.content, generator, &builder);
+    if (s == LITRYN_OK)
+    {
+        s = litryn_content_builder_command(builder, provenance);
+    }
+    const bool blocks = !problem && c->returns == LITRYN_COMMAND_RETURNS_BLOCKS;
+    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
+    litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
+    litryn_content_handle root;
+    litryn_content_handle parts[3];
+    litryn_content_handle text;
+    if (!problem)
+    {
+        static const char label[] = "Needs trust";
+        if (s == LITRYN_OK)
+        {
+            s = litryn_content_text(builder, (const unsigned char *)label, sizeof(label) - 1,
+                                    &outcome, &text);
+        }
+        if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+        {
+            s = litryn_content_presentation(builder, LITRYN_CONTENT_STRONG, text, NULL, 0, &outcome,
+                                            &parts[0]);
+        }
+        if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+        {
+            s = litryn_content_text(builder, (const unsigned char *)" ", 1, &outcome, &parts[1]);
+        }
+    }
+    if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && length)
+    {
+        s = litryn_content_text(builder, bytes, length, &outcome, &text);
+        if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+        {
+            s = litryn_content_native(builder,
+                                      blocks ? LITRYN_CONTENT_VERBATIM : LITRYN_CONTENT_VERB, &text,
+                                      1, &literal, 1, &outcome, &root);
+        }
+    }
+    if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+    {
+        if (!problem)
+        {
+            parts[blocks ? 1 : 2] = root;
+            s = litryn_content_sequence(builder, parts, blocks ? 2 : 3, &outcome, &root);
+        }
+        else if (!length)
+        {
+            s = litryn_content_sequence(builder, NULL, 0, &outcome, &root);
+        }
+    }
+    litryn_content_value *value = NULL;
+    if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+    {
+        s = litryn_content_finish(builder, root, &outcome, &value);
+    }
+    if (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT)
+    {
+        s = keep_stand_in(c, value, problem);
+        if (s != LITRYN_OK)
+        {
+            litryn_content_destroy(value);
+        }
+        else
+        {
+            c->result->problems += problem;
+            s = litryn_content_assembly_supply(c->assembly, value, provenance->identity, NULL, 0);
+        }
+    }
+    litryn_content_builder_destroy(builder);
+    if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
+    {
+        (void)limit(c, LITRYN_DOCUMENT_LIMIT_GRAPH);
+    }
+    return s;
+}
+
 /* Untrusted (LANGUAGE §9): the call shows as generated Content marked as needing trust, with
  * its source exactly as written, of the kind it declares: inline, a strong "Needs trust" and the
  * call as `\\verb`; blocks, that label's paragraph and the call as `\\verbatim`. Built natively:
@@ -1070,65 +1166,11 @@ static litryn_result stand_in(coordinator *c)
                                                .header = whole,
                                                .definitions = &definition,
                                                .definition_count = 1};
-    litryn_content_builder *builder = NULL;
-    const litryn_content_generator generator = {.identity = r->identity,
-                                                .source_id = r->document.source_id,
-                                                .revision = r->revision,
-                                                .source_length = r->source_length,
-                                                .site = c->report.invocation,
-                                                .whole = whole,
-                                                .payload = whole};
     if (s == LITRYN_OK)
     {
-        s = litryn_content_builder_create(c->allocator, r->operation.content, generator, &builder);
+        s = supply_stand_in(c, &provenance, bytes, whole.length, false);
     }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_content_builder_command(builder, &provenance);
-    }
-    static const char label[] = "Needs trust";
-    litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
-    litryn_content_handle text, strong, gap, source, call, parts[3];
-    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
-    const bool blocks = c->returns == LITRYN_COMMAND_RETURNS_BLOCKS;
-#define BUILT(call) \
-    (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
-    if (BUILT(litryn_content_text(builder, (const unsigned char *)label, sizeof(label) - 1,
-                                  &outcome, &text)) &&
-        BUILT(litryn_content_presentation(builder, LITRYN_CONTENT_STRONG, text, NULL, 0, &outcome,
-                                          &strong)) &&
-        BUILT(litryn_content_text(builder, (const unsigned char *)" ", 1, &outcome, &gap)) &&
-        BUILT(litryn_content_text(builder, bytes, whole.length, &outcome, &source)) &&
-        BUILT(litryn_content_native(builder, blocks ? LITRYN_CONTENT_VERBATIM : LITRYN_CONTENT_VERB,
-                                    &source, 1, &literal, 1, &outcome, &call)))
-    {
-        parts[0] = strong;
-        parts[1] = blocks ? call : gap;
-        parts[2] = call;
-        litryn_content_handle root;
-        litryn_content_value *value = NULL;
-        if (BUILT(litryn_content_sequence(builder, parts, blocks ? 2 : 3, &outcome, &root)) &&
-            BUILT(litryn_content_finish(builder, root, &outcome, &value)))
-        {
-            s = keep_stand_in(c, value, false);
-            if (s != LITRYN_OK)
-            {
-                litryn_content_destroy(value);
-            }
-            else
-            {
-                s = litryn_content_assembly_supply(c->assembly, value, identity, NULL, 0);
-            }
-        }
-    }
-#undef BUILT
-    litryn_content_builder_destroy(builder);
     litryn_deallocate(c->allocator, bytes, whole.length, 1);
-    if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
-    {
-        /* The stand-in met a Content limit the call's own result would have met too. */
-        (void)limit(c, LITRYN_DOCUMENT_LIMIT_GRAPH);
-    }
     return s;
 }
 
@@ -1143,7 +1185,8 @@ static litryn_result stand_in(coordinator *c)
 static litryn_result replaced_runs(litryn_allocator a, unsigned char **bytes, size_t *length)
 {
     const unsigned char *from = *bytes;
-    size_t runs = 0, kept = 0;
+    size_t runs = 0;
+    size_t kept = 0;
     for (size_t at = 0; at < *length;)
     {
         const size_t scalar = litryn_utf8_scalar_at(from + at, *length - at);
@@ -1286,57 +1329,13 @@ static litryn_result problem_stand_in(coordinator *c)
                                                .header = whole,
                                                .definitions = &definition,
                                                .definition_count = 1};
-    litryn_content_builder *builder = NULL;
-    const litryn_content_generator generator = {.identity = r->identity,
-                                                .source_id = r->document.source_id,
-                                                .revision = r->revision,
-                                                .source_length = r->source_length,
-                                                .site = c->report.invocation,
-                                                .whole = whole,
-                                                .payload = whole};
     if (s == LITRYN_OK)
     {
-        s = litryn_content_builder_create(c->allocator, r->operation.content, generator, &builder);
+        s = supply_stand_in(c, &provenance, bytes, shown, true);
     }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_content_builder_command(builder, &provenance);
-    }
-    litryn_content_outcome outcome = LITRYN_CONTENT_BUILT;
-    const litryn_content_setting literal = LITRYN_CONTENT_STAND_IN;
-    litryn_content_handle text, root;
-    litryn_content_value *value = NULL;
-#define BUILT(call) \
-    (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
-    if (length ? BUILT(litryn_content_text(builder, bytes, shown, &outcome, &text)) &&
-                     BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, &literal,
-                                                 1, &outcome, &root))
-               : BUILT(litryn_content_sequence(builder, NULL, 0, &outcome, &root)))
-    {
-        if (BUILT(litryn_content_finish(builder, root, &outcome, &value)))
-        {
-            s = keep_stand_in(c, value, true);
-            c->result->problems += s == LITRYN_OK;
-            if (s != LITRYN_OK)
-            {
-                litryn_content_destroy(value);
-            }
-            else
-            {
-                s = litryn_content_assembly_supply(c->assembly, value, identity, NULL, 0);
-            }
-        }
-    }
-#undef BUILT
-    litryn_content_builder_destroy(builder);
     if (bytes)
     {
         litryn_deallocate(c->allocator, bytes, shown, 1);
-    }
-    if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
-    {
-        /* The stand-in met a Content limit its bytes as text would have met too. */
-        (void)limit(c, LITRYN_DOCUMENT_LIMIT_GRAPH);
     }
     return s;
 }
@@ -1721,7 +1720,8 @@ static litryn_result collect_generated(coordinator *c, const litryn_assembly_eve
     {
         return LITRYN_OK; /* A note's body, entered again: its entry is its mark's. */
     }
-    litryn_assembly_call value_call, calling;
+    litryn_assembly_call value_call;
+    litryn_assembly_call calling;
     litryn_result s = litryn_content_assembly_call(c->assembly, e->value, &value_call);
     if (s == LITRYN_OK)
     {
@@ -1998,7 +1998,7 @@ static litryn_result collect_story(coordinator *c)
                      construct.core_form == LITRYN_AUTHORED_CORE_TABLE ||
                      construct.core_form == LITRYN_AUTHORED_CORE_CAPTION ||
                      construct.core_form == LITRYN_AUTHORED_CORE_ITEM ||
-                     construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
+                     litryn_authored_core_note(construct.core_form) ||
                      construct.core_form == LITRYN_AUTHORED_CORE_EQUATION ||
                      construct.core_form == LITRYN_AUTHORED_CORE_ENDNOTES)
             {
@@ -2765,7 +2765,8 @@ litryn_result litryn_document_evaluate(litryn_allocator allocator, const litryn_
     litryn_document_request request = *r;
     const size_t count = litryn_authored_result_node_count(r->document.authored);
     unsigned char *standing = NULL;
-    litryn_vector found = {0}, options = {0};
+    litryn_vector found = {0};
+    litryn_vector options = {0};
     litryn_publishing *reading = NULL; /* The graph read without `options`. */
     s = litryn_vector_init(&found, allocator, sizeof(litryn_semantic_issue),
                            _Alignof(litryn_semantic_issue));
@@ -2943,7 +2944,8 @@ struct litryn_document_semantics
 
 static int picture_order(const void *a, const void *b)
 {
-    const litryn_publishing_picture *x = a, *y = b;
+    const litryn_publishing_picture *x = a;
+    const litryn_publishing_picture *y = b;
     const size_t shorter = x->length < y->length ? x->length : y->length;
     const int bytes = shorter ? memcmp(x->spelling, y->spelling, shorter) : 0;
     return bytes ? bytes : (x->length > y->length) - (x->length < y->length);

@@ -57,77 +57,69 @@ static litryn_result anchor_start(const litryn_text_itemization_view *text,
 /* Where each page written inside flow `sequence`'s text stands (LANGUAGE §4 rule 3): after the
  * occurrence holding the last line set before it in source order, or the first when none is.
  * `after` has one place per written page of the graph, in source order. */
-static litryn_result flow_anchors(const litryn_publishing *graph, size_t sequence,
+static litryn_result flow_anchors(const litryn_publishing_view *view, size_t sequence,
                                   const litryn_document_result *document,
                                   const litryn_authored_result *authored,
                                   const litryn_text_display *display, unsigned *after)
 {
-    litryn_publishing_view view;
-    TRY(litryn_publishing_get(graph, &view));
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
     litryn_text_display_reader d_read = litryn_text_display_read(&d);
     litryn_text_itemization_view text;
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &text));
-    for (size_t at = 0; at < view.page_count; ++at)
+    const litryn_publishing_sequence *flow = view->sequences + sequence;
+    /* Visit composition lines last to first. A line qualifies for a suffix of the
+     * remaining pages because their anchors are in source order. The first match
+     * assigns each page permanently, even if the line origins are out of order. */
+    const size_t first = flow->first_insertion;
+    size_t end = first + flow->insertion_count;
+    for (size_t i = d.line_count; i && end > first; --i)
     {
-        if (!view.pages[at].inserted)
+        const size_t paint = litryn_text_display_source_line(&d, i - 1);
+        const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
+        if (paragraph >= text.paragraph_count)
         {
             continue;
         }
-        /* Its place among the written pages, in source order: how many begin before it. */
-        size_t mine = 0;
-        for (size_t other = 0; other < view.page_count; ++other)
+        /* Where this line's text begins in source: the origin of the first authored mapping
+         * reaching its logical start. A page call always ends a text fragment, so a mapping
+         * lies wholly before or after the page. A generated number or marker has no source
+         * position. */
+        const litryn_text_paragraph *record = &text.paragraphs[paragraph];
+        const size_t from = litryn_text_display_read_logical_start(&d_read, paint);
+        size_t start = SIZE_MAX;
+        for (size_t m = 0; m < record->mapping_count && start == SIZE_MAX; ++m)
         {
-            mine += view.pages[other].inserted && view.pages[other].anchor < view.pages[at].anchor;
+            const litryn_text_mapping mapping =
+                litryn_text_mapping_get(&text, record->first_mapping + m);
+            if (mapping.owner.domain == LITRYN_FLOW_AUTHORED && !mapping.origin.source_entry &&
+                (mapping.logical_start + mapping.logical_length > from ||
+                 m + 1 == record->mapping_count))
+            {
+                start = mapping.origin.start;
+                TRY(anchor_start(&text, authored, mapping.context, &start));
+            }
         }
-        if (view.pages[at].inserted != sequence + 1)
+        if (start == SIZE_MAX)
         {
             continue;
         }
-        unsigned placed = 1;
-        for (size_t i = 0; i < d.line_count; ++i)
+        const unsigned occurrence =
+            d.framed ? litryn_native_frame_occurrence(
+                           view, litryn_text_display_read_frame(&d_read, paint), sequence)
+                     : 0;
+        if (occurrence)
         {
-            const size_t paint = litryn_text_display_source_line(&d, i);
-            const size_t paragraph = litryn_text_display_read_paragraph(&d_read, paint);
-            if (paragraph >= text.paragraph_count)
+            while (end > first && start < view->pages[view->insertions[end - 1]].anchor)
             {
-                continue;
-            }
-            /* Where this line's text begins in source: the origin of the first authored mapping
-             * reaching its logical start. A page call always ends a text fragment, so a mapping
-             * lies wholly before or after the page. A generated number or marker has no source
-             * position. */
-            const litryn_text_paragraph *record = &text.paragraphs[paragraph];
-            const size_t from = litryn_text_display_read_logical_start(&d_read, paint);
-            size_t start = SIZE_MAX;
-            for (size_t m = 0; m < record->mapping_count && start == SIZE_MAX; ++m)
-            {
-                const litryn_text_mapping mapping =
-                    litryn_text_mapping_get(&text, record->first_mapping + m);
-                if (mapping.owner.domain == LITRYN_FLOW_AUTHORED && !mapping.origin.source_entry &&
-                    (mapping.logical_start + mapping.logical_length > from ||
-                     m + 1 == record->mapping_count))
-                {
-                    start = mapping.origin.start;
-                    TRY(anchor_start(&text, authored, mapping.context, &start));
-                }
-            }
-            if (start == SIZE_MAX)
-            {
-                continue;
-            }
-            const unsigned occurrence =
-                d.framed ? litryn_native_frame_occurrence(
-                               &view, litryn_text_display_read_frame(&d_read, paint), sequence)
-                         : 0;
-            if (start < view.pages[at].anchor && occurrence)
-            {
-                placed = occurrence;
+                after[--end] = occurrence;
             }
         }
-        after[mine] = placed;
+    }
+    while (end > first)
+    {
+        after[--end] = 1;
     }
     return LITRYN_OK;
 }
@@ -339,8 +331,8 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
     return r;
 }
 
-/* The layout of a sizing pass, before it is released: the written pages of the flows its story
- * continues, and what breaks made of their occurrences. */
+/* The layout of a sizing pass, before it is released: the written pages of the story's flow
+ * and what breaks made of its occurrences. */
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const litryn_text_layout_frames *inputs)
@@ -348,20 +340,18 @@ litryn_result litryn_native_publication_anchor_layout(void *user,
     const anchoring *k = user;
     litryn_publishing_view view;
     TRY(litryn_publishing_get(k->graph, &view));
-    for (size_t t = 0; t < view.sequence_count; ++t)
+    const size_t t = view.stories[k->story].sequence;
+    if (t == SIZE_MAX)
     {
-        if (view.sequences[t].story != k->story)
-        {
-            continue;
-        }
-        if (k->after)
-        {
-            TRY(flow_anchors(k->graph, t, k->document, k->authored, display, k->after));
-        }
-        if (k->marks)
-        {
-            TRY(flow_marks(&view, t, display, inputs, k->marks));
-        }
+        return LITRYN_OK;
+    }
+    if (k->after && view.sequences[t].insertion_count)
+    {
+        TRY(flow_anchors(&view, t, k->document, k->authored, display, k->after));
+    }
+    if (k->marks)
+    {
+        TRY(flow_marks(&view, t, display, inputs, k->marks));
     }
     return LITRYN_OK;
 }

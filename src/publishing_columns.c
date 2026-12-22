@@ -1,0 +1,314 @@
+/* Exact column measures and their placement in the publishing graph. */
+#include "layout_unit.h"
+#include "litryn/vector.h"
+#include "publishing_internal.h"
+
+static litryn_result column_exact(litryn_quantity left, litryn_quantity right,
+                                  litryn_authored_operator op, litryn_quantity *out)
+{
+    litryn_quantity_outcome outcome;
+    TRY(litryn_quantity_binary(left, right, op, &outcome, out));
+    if (outcome == LITRYN_QUANTITY_OVERFLOW)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    return outcome == LITRYN_QUANTITY_EVALUATED ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* An edge in layout units, either sign: a frame may stand off its page's top left. */
+static litryn_result column_coordinate(litryn_quantity q, int64_t *out)
+{
+    if (q.kind != LITRYN_QUANTITY_LENGTH || !litryn_quantity_is_valid(q) ||
+        q.as.length.em.numerator)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!q.as.length.absolute.numerator)
+    {
+        *out = 0;
+        return LITRYN_OK;
+    }
+    litryn_quantity_length magnitude = q.as.length;
+    magnitude.absolute.negative = false;
+    TRY(litryn_layout_from_length(magnitude, out));
+    *out = q.as.length.absolute.negative ? -*out : *out;
+    return LITRYN_OK;
+}
+
+static litryn_result exact_width(const litryn_quantity *q, unsigned columns, litryn_quantity *out)
+{
+    if (!columns)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {2, 1, false}};
+    litryn_quantity used;
+    litryn_quantity width;
+    TRY(column_exact(q[LITRYN_PUBLISHING_INSET], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
+    TRY(column_exact(q[LITRYN_PUBLISHING_WIDTH], used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
+    scalar.as.scalar.numerator = columns - 1;
+    TRY(column_exact(q[LITRYN_PUBLISHING_GUTTER], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                     &used));
+    TRY(column_exact(width, used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
+    scalar.as.scalar.numerator = columns;
+    TRY(column_exact(width, scalar, LITRYN_AUTHORED_OPERATOR_DIVIDE, out));
+    return LITRYN_OK;
+}
+
+/* Coordinate overflow can refuse one column without invalidating the width or
+ * its neighbours. Round the exact measure once, independently of position. */
+static litryn_result column_compute(const litryn_publishing_frame *f, const litryn_quantity *q,
+                                    litryn_quantity width, size_t column,
+                                    litryn_publishing_column_edges *out)
+{
+    litryn_quantity left;
+    litryn_quantity top;
+    litryn_quantity bottom;
+    TRY(column_exact(q[LITRYN_PUBLISHING_X], q[LITRYN_PUBLISHING_INSET],
+                     LITRYN_AUTHORED_OPERATOR_ADD, &left));
+    if (column)
+    {
+        /* Column zero has no offset. An unused gutter must not introduce an
+         * overflowing intermediate for an otherwise representable box. */
+        litryn_quantity step;
+        litryn_quantity used;
+        litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {column, 1, false}};
+        TRY(column_exact(width, q[LITRYN_PUBLISHING_GUTTER], LITRYN_AUTHORED_OPERATOR_ADD, &step));
+        TRY(column_exact(step, scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
+        TRY(column_exact(left, used, LITRYN_AUTHORED_OPERATOR_ADD, &left));
+    }
+    TRY(column_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET],
+                     LITRYN_AUTHORED_OPERATOR_ADD, &top));
+    TRY(column_exact(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT],
+                     LITRYN_AUTHORED_OPERATOR_ADD, &bottom));
+    TRY(column_exact(bottom, q[LITRYN_PUBLISHING_INSET], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                     &bottom));
+    litryn_publishing_column_edges box = {0};
+    TRY(column_coordinate(left, &box.left));
+    {
+        /* A frame's columns share one measure, the column width rounded once rather than each
+         * edge: balancing moves a line between them unchanged, and a story set in them has one
+         * measure, which the paragraph composer's uniform route needs. */
+        int64_t measure;
+        TRY(column_coordinate(width, &measure));
+        if (box.left > 0 && measure > INT64_MAX - box.left)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        box.right = box.left + measure;
+    }
+    TRY(column_coordinate(top, &box.top));
+    TRY(column_coordinate(bottom, &box.bottom));
+    if (f->shaped)
+    {
+        /* A shaped frame's box is its outline's bounds where its origin stands (LANGUAGE §5):
+         * x and y place the origin, the bounds start shape_box from it. */
+        const int64_t dx = f->shape_box[0];
+        const int64_t dy = f->shape_box[1];
+        if ((dx > 0 && (box.left > INT64_MAX - dx || box.right > INT64_MAX - dx)) ||
+            (dx < 0 && (box.left < INT64_MIN - dx || box.right < INT64_MIN - dx)) ||
+            (dy > 0 && (box.top > INT64_MAX - dy || box.bottom > INT64_MAX - dy)) ||
+            (dy < 0 && (box.top < INT64_MIN - dy || box.bottom < INT64_MIN - dy)))
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        box.left += dx;
+        box.right += dx;
+        box.top += dy;
+        box.bottom += dy;
+        if (f->along)
+        {
+            /* A path frame's one line, unbent: from its bounds' top
+             * left, its reach wide and LITRYN_PUBLISHING_ALONG_EXTENT high. */
+            const int64_t measure = f->along_end - f->along_start;
+            if (measure <= 0 || box.left > INT64_MAX - measure ||
+                box.top > INT64_MAX - LITRYN_PUBLISHING_ALONG_EXTENT)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            box.right = box.left + measure;
+            box.bottom = box.top + LITRYN_PUBLISHING_ALONG_EXTENT;
+        }
+    }
+    if (box.left >= box.right || box.top >= box.bottom)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = box;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publishing_frame *f,
+                                         size_t *out)
+{
+    litryn_quantity q[LITRYN_PUBLISHING_FRAME_LENGTHS];
+    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    {
+        q[i] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->lengths[i]};
+    }
+    column_set set = {
+        .first = p->column_edges.length, .count = 1, .next = f->generated ? SIZE_MAX : f->next};
+    set.status = exact_width(q, f->columns, &set.width);
+    if (f->columns > SIZE_MAX - set.first)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    TRY(litryn_vector_reserve(&p->column_edges, set.first + f->columns));
+    for (size_t k = 0; k < f->columns; ++k)
+    {
+        litryn_publishing_column_edges e = {0};
+        e.status = set.status == LITRYN_OK ? column_compute(f, q, set.width, k, &e) : set.status;
+        TRY(litryn_vector_push(&p->column_edges, &e, sizeof(e)));
+    }
+    *out = p->column_sets.length;
+    return litryn_vector_push(&p->column_sets, &set, sizeof(set));
+}
+
+size_t litryn_publishing_next_column_frame(const litryn_publishing *p, size_t frame)
+{
+    if (!p || frame >= p->frames.length)
+    {
+        return SIZE_MAX;
+    }
+    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    return ((const column_set *)p->column_sets.data)[f->column_set].next;
+}
+
+/* A flow contributes at most two geometries in first-use order. A written
+ * frame or an artwork frame contributes its own. Preserve the first error
+ * just as a walk of every physical frame would. */
+static litryn_result thread_columns(const litryn_publishing *p, size_t story, size_t first,
+                                    litryn_publishing_thread_columns *out)
+{
+    const litryn_publishing_frame *frames = p->frames.data;
+    const column_set *sets = p->column_sets.data;
+    const litryn_publishing_column_edges *edges = p->column_edges.data;
+    size_t visited = 0;
+    litryn_quantity first_width = {0};
+    bool multiple = false;
+    bool different = false;
+    out->first_baseline = SIZE_MAX;
+    for (size_t i = first; i != SIZE_MAX; i = sets[frames[i].column_set].next)
+    {
+        if (i >= p->frames.length || frames[i].story != story ||
+            frames[i].column_set >= p->column_sets.length)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_publishing_frame *f = frames + i;
+        const column_set *set = sets + f->column_set;
+        if (!set->count || set->count > p->frames.length - visited ||
+            f->columns > (SIZE_MAX - out->regions) / set->count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        visited += set->count;
+        litryn_quantity width;
+        TRY(litryn_publishing_column_width(p, i, &width));
+        out->regions += f->columns * set->count;
+        if (f->first_baseline && out->first_baseline == SIZE_MAX)
+        {
+            out->first_baseline = i;
+        }
+        out->balanced |= f->column_balance && f->columns > 1;
+        multiple |= f->columns > 1;
+        if (i == first || f->columns < out->minimum)
+        {
+            out->minimum = f->columns;
+        }
+        if (i == first)
+        {
+            first_width = width;
+        }
+        else
+        {
+            bool equal;
+            TRY(litryn_quantity_equal(first_width, width, &equal));
+            out->unequal |= !equal;
+            const litryn_quantity a = {.kind = LITRYN_QUANTITY_LENGTH,
+                                       .as.length =
+                                           frames[first].lengths[LITRYN_PUBLISHING_GUTTER]};
+            const litryn_quantity b = {.kind = LITRYN_QUANTITY_LENGTH,
+                                       .as.length = f->lengths[LITRYN_PUBLISHING_GUTTER]};
+            TRY(litryn_quantity_equal(a, b, &equal));
+            different |= !equal || f->columns != frames[first].columns;
+        }
+        for (size_t k = 0; k < f->columns; ++k)
+        {
+            const litryn_publishing_column_edges *e = edges + set->first + k;
+            if (e->status != LITRYN_OK)
+            {
+                return e->status;
+            }
+            const int64_t measure = e->right - e->left;
+            if (!out->narrowest || measure < out->narrowest)
+            {
+                out->narrowest = measure;
+            }
+        }
+    }
+    /* A span in a thread of single columns is just the column. */
+    out->uneven_span = multiple && (out->unequal || different);
+    return LITRYN_OK;
+}
+
+/* The body frames already have columns. Only written and artwork frames
+ * require final placement before their geometry is known. */
+litryn_result litryn_publish_placed_columns(litryn_publishing *p)
+{
+    litryn_publishing_frame *frames = p->frames.data;
+    const size_t placed = p->frames.length - p->generated_frame_count;
+    for (size_t n = 0; n < placed; ++n)
+    {
+        const size_t i = n < p->source_frame_count ? n : n + p->generated_frame_count;
+        TRY(litryn_publish_columns_add(p, &frames[i], &frames[i].column_set));
+    }
+    litryn_publishing_story *stories = p->stories.data;
+    for (size_t i = 0; i < p->stories.length; ++i)
+    {
+        litryn_publishing_thread_columns columns = {0};
+        columns.status = thread_columns(p, i, stories[i].first_frame, &columns);
+        stories[i].columns = columns;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publishing_column_width(const litryn_publishing *p, size_t frame,
+                                             litryn_quantity *out)
+{
+    if (!p || !out || frame >= p->frames.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    const column_set *set = (const column_set *)p->column_sets.data + f->column_set;
+    if (set->status == LITRYN_OK)
+    {
+        *out = set->width;
+    }
+    return set->status;
+}
+
+litryn_result litryn_publishing_column_edges_at(const litryn_publishing *p, size_t frame,
+                                                size_t column, litryn_publishing_column_edges *out)
+{
+    if (!p || !out || frame >= p->frames.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_frame *f = (const litryn_publishing_frame *)p->frames.data + frame;
+    if (column >= f->columns)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const column_set *set = (const column_set *)p->column_sets.data + f->column_set;
+    *out = ((const litryn_publishing_column_edges *)p->column_edges.data)[set->first + column];
+    if (out->status == LITRYN_OK)
+    {
+        out->page = f->page;
+        out->side = f->page < p->pages.length
+                        ? ((const litryn_publishing_page *)p->pages.data)[f->page].side
+                        : 0;
+    }
+    return LITRYN_OK;
+}

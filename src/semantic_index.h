@@ -257,10 +257,6 @@ litryn_result litryn_semantic_page_read(const litryn_semantic_pages *, const cha
 /* The key of a heading's page by its entry in the index the text read: `#e<entry>`. */
 #define LITRYN_SEMANTIC_PAGE_ENTRY "#e%zu"
 
-/* Whether the \\footnote or \\endnote call at node is a footnote: its name, read from source. */
-litryn_result litryn_semantic_note_footnote(const litryn_source *, litryn_source_id,
-                                            const litryn_authored_result *, litryn_authored_handle,
-                                            bool *footnote);
 /* An item's marker, its bytes appended to `out` (a vector of char): its level's bullet, or its
  * number, its level's unless `numbering` (null for none) names a style, then "{n}.", or a format; a
  * format here gives `{n}` and `{p}`, the `parent_length` bytes of `parent`, the enclosing item's

@@ -68,13 +68,23 @@ typedef struct layer_name
     size_t index;
 } layer_name;
 
-/* An interruption in a flow's generated pages. All written pages and
- * spread blanks after this occurrence count towards the same prefix. */
-typedef struct page_gap
+/* First occurrence after a change of break kind or a page insertion.
+ * Preceding counts written pages and spread blanks before the new range. */
+typedef struct page_boundary
 {
-    unsigned after;
     size_t preceding;
-} page_gap;
+    unsigned after;
+    unsigned char opening;
+} page_boundary;
+
+typedef struct column_set
+{
+    size_t first;
+    size_t count; /* Frames sharing this geometry in the thread. */
+    size_t next;  /* First frame of the following geometry, else SIZE_MAX. */
+    litryn_quantity width;
+    litryn_result status; /* Width and placement can refuse independently. */
+} column_set;
 
 struct litryn_publishing
 {
@@ -82,6 +92,9 @@ struct litryn_publishing
     /* Every name its records hold (ids, styles, layers, libraries), each once, whole, where it
      * never moves (DEVELOPMENT "No artificial limits"). */
     litryn_held_names names;
+    /* Generated occurrence ids and labels belong to the immutable range
+     * that spells them. The body frame takes its page's same id. */
+    struct litryn_driver_sequence *page_chunks;
     const litryn_source *source;            /* Association only, not ownership. */
     const litryn_authored_result *authored; /* Association only, never dereferenced detached. */
     litryn_source_id id;
@@ -90,7 +103,7 @@ struct litryn_publishing
         styled_paints, box_edges, style_objects, images, resources, sequences, declarations, uses,
         owners, nodes, layers, shapes, path_segments, placements, placement_overrides, values,
         value_uses, value_bindings, warnings, fonts, inputs, use_arguments, input_strings, strings,
-        page_gaps, identity, spots, element_paragraphs, outline_spans;
+        page_boundaries, insertions, identity, spots, element_paragraphs, outline_spans;
     /* The items of each root child's text (litryn_publishing_text_chunks), in root child order:
      * what the walks over the text read of each item (PUBLISHING "The graph's text chunks"). */
     litryn_vector text_chunks;
@@ -108,9 +121,9 @@ struct litryn_publishing
     /* Where an artwork's own body reads an input's name (origins): a relationship, like a name
      * read as a `\\let` value, that a tool keeps rather than overwrites. */
     litryn_vector input_reads;
-    /* Every frame's columns, materialized once (columns_build): column_first (size_t) is each
-     * frame's first row of column_edges (litryn_publishing_column_edges). */
-    litryn_vector column_first, column_edges;
+    /* A column_set per frame geometry and its litryn_publishing_column_edges.
+     * Each occurrence takes its flow's set for its actual side. */
+    litryn_vector column_sets, column_edges;
     /* The values of Lua-valued calls read after the graph, in source order of their calls. */
     litryn_vector lua_readings;
     /* The places of uses of an artwork with text written in text this graph was built with and
@@ -158,6 +171,8 @@ struct litryn_publishing
     litryn_command_manifest *commands;
     size_t frames_close, graphics_close, source_story_count, source_frame_count,
         source_graphic_count, source_image_count;
+    size_t layer_count;           /* Logical rows across all pages. */
+    size_t generated_frame_count; /* One body frame per occurrence, before instances. */
     size_t grown_count; /* Auto-size frames, each its ordinal in litryn_publishing_frame.grown. */
     litryn_semantic_index semantics;
     litryn_authored_handle reading_order; /* Sequence of story names; null means default. */
@@ -954,8 +969,8 @@ litryn_result litryn_publish_label_separator(collector *c, litryn_authored_handl
 litryn_result litryn_publish_numbering_value(collector *c, litryn_authored_handle h,
                                              litryn_publishing_numbering *out);
 
-litryn_result litryn_publish_page_label(litryn_publishing *m, const litryn_publishing_numbering *n,
-                                        unsigned number, const char **out);
+litryn_result litryn_publish_page_text(collector *c);
+void litryn_publish_page_chunks_destroy(litryn_publishing *p);
 
 litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
                                          const litryn_publishing_sequence *flow, size_t index);
@@ -1202,12 +1217,30 @@ litryn_result litryn_publish_text_places(collector *c);
 
 litryn_result litryn_publish_anchor_wraps(collector *c);
 
+/* A contiguous range of a flow's occurrences of the same break kind.
+ * Offset in the flow is zero-based. */
+typedef struct occurrence_range
+{
+    size_t page;
+    unsigned offset, count;
+    unsigned char opening;
+} occurrence_range;
+
+occurrence_range litryn_publish_occurrence_range(const litryn_publishing *model,
+                                                 const litryn_publishing_sequence *flow,
+                                                 size_t index);
+
 /* An existing generated occurrence, one-based, in resolved page order. */
 size_t litryn_publish_occurrence_page(const litryn_publishing *model, size_t sequence,
                                       unsigned occurrence);
 
 litryn_result litryn_publish_expand_pages(collector *c);
+litryn_result litryn_publish_page_layout(collector *c);
+litryn_result litryn_publish_columns_add(litryn_publishing *p, const litryn_publishing_frame *f,
+                                         size_t *out);
+litryn_result litryn_publish_placed_columns(litryn_publishing *p);
 litryn_result litryn_publish_page_instances(collector *c);
+litryn_result litryn_publish_layers(collector *c);
 
 litryn_result litryn_publish_instance_rows(collector *c);
 

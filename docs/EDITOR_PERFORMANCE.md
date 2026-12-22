@@ -37,7 +37,8 @@ A complete rebuild counts both sets of rows. An edit that triggers further sizin
 can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
 contexts before it copied), the view per chunk (made, or copied and its identity compared), the
 graph its collector visits and missing-node scans (walked), text items built, charged graph
-records and semantic entries (made), the source projection the bytes it scans (made), copies
+records, semantic entries, insertion positions and page range boundaries (made), the source projection
+the bytes it scans (made), copies
 from the previous projection (zero for shared text) and compares in the patch, line breaks the
 descriptor ranges shared and individual descriptors copied (copied), and the paragraphs
 visited for language warnings (walked), line geometry the adjustments checked for
@@ -57,45 +58,29 @@ written (made) or supplied to the unit comparison (compared).
 stages. The five fields have different costs. Compare like fields with the same
 instrumentation and use instruction counts and browser time to judge cost.
 
-On `37c4ed5ac` the growing rows for a prose letter in the viewport total 4,488,
-18,553 and 44,819. The largest includes 3,955 target tuples compared and 20 made.
-Those fields were absent from the 40,843 recorded on `cae428d76`. One extra graph
-record accounts for the rest. The table isolates that accounting change on those two builds.
+For a prose letter in the viewport the growing rows total 4,060, 14,443 and
+33,864. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
+totals are 50,810 for a notes letter, 52,314 for a list letter, 73,919 for list
+Backspace and 39,152 for a contents letter.
 
-| Viewport edit at 264 pages | Change in sum | Newly counted target tuples | Change in other fields |
-| --- | ---: | ---: | ---: |
-| Prose letter | +3,976 | 3,975 | +1 |
-| Notes letter | +6,902 | 6,854 | +48 |
-| List letter | +4,581 | 4,464 | +117 |
-| List Backspace | +4,756 | 4,462 | +294 |
-| Contents letter | +3,841 | 4,174 | −333 |
+The graph counts visits and records across all attempts, including those before
+recovery. For a prose letter the collector visits 290 at each size and makes
+36, 208 and 530 records. These include one text item, one layer row for the flow,
+and a page and frame per occurrence. A notes letter makes 110, 654 and 1,671.
+The layer count measures stored rows. Each page still binds and outputs its own
+rows. Collector visits exclude work inside other readers such as semantic
+indexing. Count their outputs separately and keep checking instructions.
 
-With held mapping ranges and the same graph accounting, the prose totals are 4,269, 17,076 and 40,995.
-The writer compares 28, 68 and 131 tuples. Work still grows with the number of
-units. At 264 pages the corresponding totals are 61,441 for a notes letter,
-54,745 for a list letter, 76,362 for list Backspace and 45,650 for a contents letter.
-
-The previous graph counter added the number of authored nodes for each build.
-The current one uses the collector's visit and record charges, including attempts
-before a problem gets a stand-in. For a prose letter the collector visits 290 at
-each size, with 52, 310 and 793 records made. These include one text item and three
-records per page (page, frame and layer). A notes letter makes 126, 756 and 1,934.
-This change in accounting cannot be treated as a speedup. Visits exclude work
-inside other readers such as semantic indexing. Count their outputs separately
-and keep checking instructions.
-
-Keep the owner boundaries. They let a single Enter after 10,500 blanks write five
-target tuples, even when the targets have the same logical offset. The list pays
-116 extra directory entries in both edits. The notes letter adds 47 serialization
-records. List Backspace also adds 84 composer and 108 inspection records while
-saving 15 glyph geometry records. Check these independently of improvements in
-whole publications. Follow the [dependency order](ROADMAP.md#one-incremental-design)
-and check the writer and installation timings at each handoff.
+A single Enter after 10,500 blanks writes five target tuples, even when
+the targets have the same logical offset. Check the directory entries and
+target tuples independently of whole publication costs. Follow the
+[dependency order](ROADMAP.md#one-incremental-design) and check the writer
+and installation timings at each handoff.
 
 **Instructions outside the record counts**
 
 Steady Callgrind instructions in millions on `b8a62f268`, GCC 13.3 Release, near
-the start with two pages in view. Subtract the one-edit run from the three-edit run
+the start with every page exact. Subtract the one-edit run from the three-edit run
 and divide by two. Each cell gives the whole profile followed by the part in
 `litryn_vector_append`, including its callees. The sizes use 247, 1,545 and 3,955
 paragraphs. Check every size independently.
@@ -629,17 +614,17 @@ story (A4, Tinos) in Firefox 162.0 and Chrome 159.0.8154.58. Four rounds per lan
 alternated which build ran first. Each session typed ten characters one at a time
 into the middle paragraph. All 32 sessions passed the source, history and caret checks.
 Each cell gives the median and nearest-rank p95 of 40 keys in ms. The candidate
-code matches `b8a62f268` and the baseline matches `cae428d76`. Setup installs
+code matches `f12e83d3b` and the baseline matches `1452cff57`. Setup installs
 the observer before dispatch. Inclusive includes that setup.
 
 | Lane | Target | Baseline caret | Candidate caret | Setup | Inclusive |
 | --- | --- | --- | --- | --- | --- |
-| Wasm, Firefox | 30 / 60 | 36 / 44 | 38 / 46 | 8 / 10 | 45 / 57 |
-| Wasm, Chrome | 25 / 50 | 30.1 / 54.6 | 27.5 / 51.2 | 6.9 / 7.5 | 34.15 / 58.4 |
-| Native, Firefox | 20 / 40 | 33 / 41 | 33 / 43 | 9 / 11 | 42.5 / 52 |
-| Native, Chrome | 16 / 33 | 20.1 / 33.2 | 20.1 / 32.9 | 7.8 / 8.8 | 27.75 / 41.1 |
+| Wasm, Firefox | 30 / 60 | 38.5 / 45 | 38 / 52 | 8 / 10 | 47 / 61 |
+| Wasm, Chrome | 25 / 50 | 24.6 / 55.4 | 24.2 / 52.6 | 6.8 / 7.8 | 30.75 / 62.3 |
+| Native, Firefox | 20 / 40 | 32.5 / 41 | 33 / 41 | 8 / 10 | 42 / 50 |
+| Native, Chrome | 16 / 33 | 20.25 / 32.3 | 19.8 / 31.3 | 7.7 / 9.3 | 27.85 / 40.3 |
 
-**All four medians miss. Wasm Chrome and native Firefox also miss p95.**
+**Only Wasm Chrome meets its median target. Wasm Chrome and native Firefox miss p95.**
 The paired sessions
 do not establish a consistent latency improvement. These are typing measurements
 only. The [frozen schedule](#frozen-schedule) also covers other actions and fixtures.
@@ -658,10 +643,13 @@ Medians of intervals need not add to the median total.
 
 | Lane | Through scheduling | Layout and capture | Handoff | Transfer | Staging | Install commit | To caret |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Wasm, Firefox | 8 | 13.5 | 1 | 6 | 5 | 1 | 2 |
-| Wasm, Chrome | 3.35 | 10.1 | 0.7 | 1.8 | 3 | 0.55 | 2.55 |
-| Native, Firefox | 9 | 10 | 1 | 5 | 5 | 1 | 2 |
-| Native, Chrome | 5.45 | 7.65 | 0.4 | 1.6 | 2.8 | 0.6 | 1.85 |
+| Wasm, Firefox | 9 | 13.5 | 0 | 5.5 | 5 | 1 | 2 |
+| Wasm, Chrome | 3.7 | 10.35 | 0.6 | 1.6 | 3 | 0.5 | 1.9 |
+| Native, Firefox | 9 | 8 | 1 | 4 | 5 | 1 | 2 |
+| Native, Chrome | 4.85 | 7.6 | 0.4 | 1.5 | 2.8 | 0.5 | 1.85 |
+
+Transfer plus staging took a median 12 ms in Wasm Firefox, 4.7 in Wasm Chrome,
+9 in native Firefox and 4.4 in native Chrome. Both phase goals are unmet in every lane.
 
 A separate session per lane on `5704d39a2` measured ten Enter edits
 (`numbered-prose-1544`, visual split).

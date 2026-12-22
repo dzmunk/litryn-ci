@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { pause, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import { queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -106,12 +106,20 @@ try {
         await b.key('Enter');
         await b.wait(async () => (await bytes()) !== blank);
         await ready();
-        // The edit's publication puts no caret back: Properties stays on the page for the next
-        // field.
-        for (let k = 0; k < 10; k++) {
-            assert.equal(await title(), 'Page', `${stage}: still the page after the field`);
-            await pause(100);
-        }
+        await queriesQuiet(b);
+        assert.equal(await title(), 'Page', `${stage}: still the page after the field`);
+        const caret = () =>
+            b.evaluate(`${frame}.contentWindow.litrynPreview.selectionState().nativeSelection`);
+        assert.equal(await caret(), null, 'the blank story has no new text selection');
+        // An intentional press right after the edit takes the page back, even at the very
+        // stop that would have been offered on opening an empty story.
+        const here = await point(2, 1.5);
+        await b.click(here.x, here.y);
+        await b.wait(async () => (await title()) === 'Text' && (await caret())?.collapsed);
+        await click(hook('menu.page'));
+        await click(hook('page-menu.settings'));
+        await b.wait(async () => (await title()) === 'Page');
+        assert.equal(await caret(), null);
         const margined = await bytes();
 
         stage = 'Decorations, with no artwork, says what one is and writes the header';

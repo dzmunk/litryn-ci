@@ -38,7 +38,7 @@ litryn_result litryn_forward_note_scope(const litryn_evaluated_snapshot *v,
         }
         litryn_authored_construct_info construct;
         TRY(litryn_authored_result_construct(authored, o->authored, &construct));
-        if (construct.core_form != LITRYN_AUTHORED_CORE_NOTE)
+        if (!litryn_authored_core_note(construct.core_form))
         {
             continue;
         }

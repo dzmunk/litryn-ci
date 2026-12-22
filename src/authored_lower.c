@@ -104,8 +104,8 @@ static bool names_subject(const lower_context *context, size_t argument);
 static size_t subject_argument(const lower_context *context, size_t list);
 static bool named_subject(const lower_context *context, size_t argument);
 static litryn_result math_issue(lower_context *context, size_t payload, bool display,
-                                litryn_authored_lowering_issue_code *code, size_t *at,
-                                size_t *length_out);
+                                bool *has_issue, litryn_authored_lowering_issue_code *code,
+                                size_t *at, size_t *length_out);
 
 static litryn_result lower_fail(lower_context *context, litryn_result result)
 {
@@ -262,7 +262,7 @@ static bool presentation_separator(const lower_context *context, size_t index)
     }
     const litryn_authored_core_form core = core_form(context, name);
     /* A note's body holds paragraphs, though its mark stands inside one (LANGUAGE §12). */
-    return litryn_authored_core_scope(core) || core == LITRYN_AUTHORED_CORE_NOTE;
+    return litryn_authored_core_scope(core) || litryn_authored_core_note(core);
 }
 
 /* Whether a separator stands directly in a \\row's body, where only `|` separates cells. */
@@ -2634,7 +2634,7 @@ static bool heading_site(const lower_context *context, size_t syntax_node, bool 
         const litryn_authored_core_form core =
             name == LITRYN_SYNTAX_NONE ? LITRYN_AUTHORED_CORE_NONE : core_form(context, name);
         return context->nodes[owner].info.kind == LITRYN_SYNTAX_CONSTRUCT &&
-               (core == LITRYN_AUTHORED_CORE_BLOCK || core == LITRYN_AUTHORED_CORE_NOTE) &&
+               (core == LITRYN_AUTHORED_CORE_BLOCK || litryn_authored_core_note(core)) &&
                (anywhere || alone_in_block(context, paragraph, syntax_node));
     }
     /* Every block but an anchored block visual (`anywhere`) stands anywhere among its text, where
@@ -2700,7 +2700,7 @@ static bool heading_site(const lower_context *context, size_t syntax_node, bool 
     /* A text owner's Content, a \\block's, an item's, a table's \\cell's or a note's. */
     return core == LITRYN_AUTHORED_CORE_NONE || core == LITRYN_AUTHORED_CORE_BLOCK ||
            core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_CELL ||
-           core == LITRYN_AUTHORED_CORE_NOTE;
+           litryn_authored_core_note(core);
 }
 
 /* The core form of the construct whose Content holds this one, through the
@@ -2738,7 +2738,7 @@ static bool inside_note(const lower_context *context, size_t syntax_node)
             continue;
         }
         const size_t name = child_of_kind(context, at, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
-        if (name != LITRYN_SYNTAX_NONE && core_form(context, name) == LITRYN_AUTHORED_CORE_NOTE)
+        if (name != LITRYN_SYNTAX_NONE && litryn_authored_core_note(core_form(context, name)))
         {
             return true;
         }
@@ -2796,7 +2796,8 @@ static bool tree_name(const lower_context *context, size_t qualified)
  * so a visual there stands in that text as in a story's (anchored_visual). */
 static bool use_in_tree(const lower_context *context, size_t construct)
 {
-    size_t inner = LITRYN_SYNTAX_NONE, from = construct;
+    size_t inner = LITRYN_SYNTAX_NONE;
+    size_t from = construct;
     for (size_t at = context->nodes[construct].parent; at != LITRYN_SYNTAX_NONE;
          inner = from, from = at, at = context->nodes[at].parent)
     {
@@ -3246,12 +3247,14 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
             literal == LITRYN_SYNTAX_NONE
                 ? LITRYN_SYNTAX_NONE
                 : child_of_kind(context, literal, LITRYN_SYNTAX_LITERAL_PAYLOAD, 0);
-        litryn_authored_lowering_issue_code code = 0;
-        size_t at = 0, length = 0;
+        bool has_issue = false;
+        litryn_authored_lowering_issue_code code;
+        size_t at = 0;
+        size_t length = 0;
         if (notation != LITRYN_SYNTAX_NONE &&
             child_of_kind(context, literal, LITRYN_SYNTAX_TOKEN, 1) != LITRYN_SYNTAX_NONE &&
-            (math_issue(context, notation, true, &code, &at, &length) != LITRYN_OK ||
-             (code && append_lowering_issue(context, at, length, code) != LITRYN_OK)))
+            (math_issue(context, notation, true, &has_issue, &code, &at, &length) != LITRYN_OK ||
+             (has_issue && append_lowering_issue(context, at, length, code) != LITRYN_OK)))
         {
             return context->status;
         }
@@ -3333,7 +3336,7 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
     }
     if (((core == LITRYN_AUTHORED_CORE_ITEM &&
           enclosing_core(context, syntax_node) != LITRYN_AUTHORED_CORE_LIST) ||
-         (core == LITRYN_AUTHORED_CORE_NOTE && inside_note(context, syntax_node)) ||
+         (litryn_authored_core_note(core) && inside_note(context, syntax_node)) ||
          (core == LITRYN_AUTHORED_CORE_CAPTION &&
           enclosing_core(context, syntax_node) != LITRYN_AUTHORED_CORE_FIGURE &&
           enclosing_core(context, syntax_node) != LITRYN_AUTHORED_CORE_TABLE) ||
@@ -3358,7 +3361,7 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
          core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
          core == LITRYN_AUTHORED_CORE_CONTENTS || core == LITRYN_AUTHORED_CORE_TABLE ||
          core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL ||
-         core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_ENDNOTES ||
+         litryn_authored_core_note(core) || core == LITRYN_AUTHORED_CORE_ENDNOTES ||
          core == LITRYN_AUTHORED_CORE_BREAK || core == LITRYN_AUTHORED_CORE_TODAY) &&
         named_arguments(context, syntax_node, core != LITRYN_AUTHORED_CORE_DOCUMENT) != LITRYN_OK)
     {
@@ -3824,14 +3827,14 @@ static litryn_result lower_lua(lower_context *context, size_t syntax_node)
 
 /* Maths that does not read (LANGUAGE §12 "Maths"): its notation, the payload `payload` of a
  * closed \\( … \\) or \\equation body, is read here without laying it out, and a refusal is the
- * node's problem (*code, else 0), located at the bytes where reading stops (*at, *length_out),
- * so the maths stands in as its bytes and the rest composes. math_parse.c reads it again where it
- * is set. */
+ * node's problem (*code when *has_issue), located at the bytes where reading stops (*at,
+ * *length_out), so the maths stands in as its bytes and the rest composes. math_parse.c reads it
+ * again where it is set. */
 static litryn_result math_issue(lower_context *context, size_t payload, bool display,
-                                litryn_authored_lowering_issue_code *code, size_t *at,
-                                size_t *length_out)
+                                bool *has_issue, litryn_authored_lowering_issue_code *code,
+                                size_t *at, size_t *length_out)
 {
-    *code = 0;
+    *has_issue = false;
     const size_t start = context->nodes[payload].info.start;
     const size_t length = context->nodes[payload].info.length;
     unsigned char held[256];
@@ -3864,6 +3867,7 @@ static litryn_result math_issue(lower_context *context, size_t payload, bool dis
     {
         return LITRYN_OK;
     }
+    *has_issue = true;
     *code = report.problem == LITRYN_MATH_UNKNOWN_NAME ? LITRYN_AUTHORED_LOWERING_MATH_NAME
             : report.problem == LITRYN_MATH_ALIGNMENT  ? LITRYN_AUTHORED_LOWERING_MATH_ALIGN
             : report.problem == LITRYN_MATH_NESTED     ? LITRYN_AUTHORED_LOWERING_MATH_DEPTH
@@ -3904,13 +3908,15 @@ static litryn_result lower_math(lower_context *context, size_t syntax_node)
      * stopped, and its whole origin the bytes that stand in. */
     if (payload != LITRYN_SYNTAX_NONE && closer != LITRYN_SYNTAX_NONE)
     {
+        bool has_issue = false;
         litryn_authored_lowering_issue_code code;
-        size_t at = 0, length = 0;
-        if (math_issue(context, payload, false, &code, &at, &length) != LITRYN_OK ||
-            (code && (append_origin(context, context->nodes[syntax_node].info.start,
-                                    context->nodes[syntax_node].info.length,
-                                    LITRYN_AUTHORED_ORIGIN_WHOLE, 0) != LITRYN_OK ||
-                      append_lowering_issue(context, at, length, code) != LITRYN_OK)))
+        size_t at = 0;
+        size_t length = 0;
+        if (math_issue(context, payload, false, &has_issue, &code, &at, &length) != LITRYN_OK ||
+            (has_issue && (append_origin(context, context->nodes[syntax_node].info.start,
+                                         context->nodes[syntax_node].info.length,
+                                         LITRYN_AUTHORED_ORIGIN_WHOLE, 0) != LITRYN_OK ||
+                           append_lowering_issue(context, at, length, code) != LITRYN_OK)))
         {
             return context->status;
         }

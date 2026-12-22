@@ -485,8 +485,9 @@ wrappers (Strong, Emphasis, Strike, Underline, Superscript, Subscript), MATH lea
 invocations, values and diagnosed recovery. The native core forms, each an ordinary invocation
 with a core tag, are root document configuration, Style, Block (`\block` and `\quote`), Heading,
 Code, Listing, Equation, Link, Ref, Page-number, Page-count, Contents, List, Item, Figure, the
-figure's picture, Caption, Table, Row, Cell, Blankline, Note (`\footnote` and `\endnote`, told
-apart by name), Endnotes and Anchored. An `\image`, `\group` or drawn shape (`\rectangle`,
+figure's picture, Caption, Table, Row, Cell, Blankline, Footnote, Endnote, Endnotes and
+Anchored. Lowering distinguishes the two kinds of note once. Semantic indexing and assembly
+read the same tag. Both kinds share body and nesting rules. An `\image`, `\group` or drawn shape (`\rectangle`,
 `\ellipse`, `\line`, `\path`, `\union`, `\intersect`, `\subtract`) written directly in a figure's
 body is that figure's picture: the figure reads it, and nothing calls it or places it in a page
 tree. Anchored is one of those written in a story's text outside a figure, or in the body of an

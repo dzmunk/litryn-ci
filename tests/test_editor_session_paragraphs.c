@@ -72,6 +72,7 @@ static bool empty_story_paragraph_style(void)
     CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
           litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK && geometry.framed &&
           litryn_native_edit_stop_get(snap.interaction, geometry.identity, 0, &stop) == LITRYN_OK);
+    CHECK(snapshot_count(&snap, "\"relocationInitial\":true") == 1);
     const litryn_live_edit_target caret = {snap.epoch,
                                            snap.generation,
                                            snap.revision,

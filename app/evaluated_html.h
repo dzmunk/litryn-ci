@@ -196,7 +196,8 @@ typedef struct litryn_native_html_parts
      * stead: a restored caret's later place (LITRYN_AUTHORED_EDIT_POST_RESTORED) or the next stop
      * after a caret before text, the lowest the best. */
     size_t relocation_rank;
-    bool relocation_reveal; /* A restored caret: the view scrolls to it. */
+    bool relocation_initial; /* Default for an empty story with no post-edit selection. */
+    bool relocation_reveal;  /* A restored caret: the view scrolls to it. */
     litryn_u64 resource_namespace;
     /* When not NULL, it gains the sections' work (stage_work.h): each directory entry written is a
      * record encoded, each page whose entries are the last sections' one walked.

@@ -511,10 +511,10 @@ static litryn_result field_object(const litryn_evaluated_snapshot *v,
     TRY(litryn_authored_result_construct(authored, o->authored, &call));
     const litryn_authored_core_form core = call.core_form;
     if (!call.complete ||
-        (core != LITRYN_AUTHORED_CORE_NOTE && core != LITRYN_AUTHORED_CORE_REF &&
+        (!litryn_authored_core_note(core) && core != LITRYN_AUTHORED_CORE_REF &&
          core != LITRYN_AUTHORED_CORE_PAGE_NUMBER && core != LITRYN_AUTHORED_CORE_PAGE_COUNT &&
          core != LITRYN_AUTHORED_CORE_TODAY) ||
-        (core == LITRYN_AUTHORED_CORE_NOTE && marker))
+        (litryn_authored_core_note(core) && marker))
     {
         return LITRYN_OK;
     }

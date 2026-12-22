@@ -240,7 +240,7 @@ static litryn_result anchored_plan(litryn_allocator allocator,
             ((construct.core_form == LITRYN_AUTHORED_CORE_NONE ||
               construct.core_form == LITRYN_AUTHORED_CORE_FIGURE) &&
              litryn_authored_realized_object(r->realized, ci)) ||
-            (construct.complete && (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
+            (construct.complete && (litryn_authored_core_note(construct.core_form) ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_REF ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||
                                     construct.core_form == LITRYN_AUTHORED_CORE_PAGE_COUNT ||
@@ -307,7 +307,7 @@ static litryn_result anchored_plan(litryn_allocator allocator,
                 status = litryn_authored_result_construct(r->result, child, &construct);
                 ++work.authored_records_inspected;
                 object = status == LITRYN_OK && construct.complete &&
-                         construct.core_form == LITRYN_AUTHORED_CORE_NOTE;
+                         litryn_authored_core_note(construct.core_form);
             }
         }
         if (status != LITRYN_OK)

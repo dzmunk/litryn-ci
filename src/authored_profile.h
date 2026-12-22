@@ -282,7 +282,8 @@ static inline bool litryn_authored_block_neighbour(litryn_authored_core_form cor
         case LITRYN_AUTHORED_CORE_STYLE:
         case LITRYN_AUTHORED_CORE_CONTENTS:
         case LITRYN_AUTHORED_CORE_ENDNOTES:
-        case LITRYN_AUTHORED_CORE_NOTE:
+        case LITRYN_AUTHORED_CORE_FOOTNOTE:
+        case LITRYN_AUTHORED_CORE_ENDNOTE:
         case LITRYN_AUTHORED_CORE_REF:
         case LITRYN_AUTHORED_CORE_PAGE_NUMBER:
         case LITRYN_AUTHORED_CORE_PAGE_COUNT:

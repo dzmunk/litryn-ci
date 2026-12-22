@@ -211,15 +211,12 @@ static bool drawn(const doc *d, size_t page, const char *expected)
     char facts[1024] = {0};
     size_t used = 0;
     unsigned next = 0;
-    for (size_t i = 0; i < d->view.layer_count; ++i)
+    for (size_t i = 0; i < d->view.pages[page].layer_count; ++i)
     {
-        const litryn_publishing_layer *l = d->view.layers + i;
+        const litryn_publishing_layer local = litryn_publishing_layer_at(&d->view, page, i);
+        const litryn_publishing_layer *l = &local;
         const char *name = NULL;
         char used_name[KEY + 2];
-        if (l->page != page)
-        {
-            continue;
-        }
         switch (l->kind)
         {
             case LITRYN_PUBLISHING_LAYER_FRAME:
@@ -865,6 +862,28 @@ static bool document_layers(void)
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
     CHECK(drawn(&d, 0, "[mix/background] @@t/1/mix/fa [mix/text] @t/1 [mix/notes] @@t/1/mix/fb"));
     doc_close(&d);
+    /* The same decoration rows on later pages bind to those pages' own body
+     * and item frames. A blank side break interrupts the range. */
+    CHECK(doc_open(&d, LAYERS "\\artwork(ident){\\frame(h,x:1in,y:1in,width:2in,height:1in){H}}\n"
+                              "\\paginate(t,decorations:[ident]){Body}\n"));
+    const unsigned counts[] = {5};
+    const litryn_publishing_page_mark mark = {
+        .sequence = 0, .occurrence = 3, .kind = LITRYN_PUBLISHING_PAGE_BLANK};
+    const litryn_publishing_occurrences resolved = {
+        .count = 1, .counts = counts, .marks = &mark, .mark_count = 1};
+    d.counts = &resolved;
+    CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY);
+    CHECK(d.view.layer_count == 13 && d.view.layer_row_count == 7 && d.view.instance_count == 4 &&
+          d.view.generated_frame_count == 5);
+    CHECK(drawn(&d, 0, "[ident] @@t/1/ident/h @t/1") &&
+          drawn(&d, 1, "[ident] @@t/2/ident/h @t/2") && drawn(&d, 2, "@t/3") &&
+          drawn(&d, 3, "[ident] @@t/4/ident/h @t/4") && drawn(&d, 4, "[ident] @@t/5/ident/h @t/5"));
+    for (size_t j = 0; j < d.view.frame_count; ++j)
+    {
+        const litryn_publishing_frame *frame = d.view.frames + j;
+        CHECK(frame->paint == (frame->generated ? (j == 2 ? 0u : 2u) : 1u));
+    }
+    doc_close(&d);
     /* A spread paints layer by layer: each page's content of a layer, then the spread's own
      * children of that layer. */
     CHECK(doc_open(&d, LAYERS
@@ -961,15 +980,19 @@ static bool many_document_layers(void)
           d.view.placement_layers[mix->first_layer + 1] == 25 &&
           d.view.placement_layers[mix->first_layer + 2] == 38);
     size_t flagged = 0;
-    for (size_t i = 0; i < d.view.layer_count; ++i)
+    for (size_t page = 0; page < d.view.page_count; ++page)
     {
-        const litryn_publishing_layer *row = d.view.layers + i;
-        const bool expected = row->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? row->part == 25
-                              : row->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC && row->page == 1
-                                  ? d.view.nodes[d.view.graphics[row->object].node].layer == 39
-                                  : row->non_printing;
-        CHECK(row->non_printing == expected);
-        flagged += row->non_printing;
+        for (size_t i = 0; i < d.view.pages[page].layer_count; ++i)
+        {
+            const litryn_publishing_layer local = litryn_publishing_layer_at(&d.view, page, i);
+            const litryn_publishing_layer *row = &local;
+            const bool expected = row->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? row->part == 25
+                                  : row->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC && page == 1
+                                      ? d.view.nodes[d.view.graphics[row->object].node].layer == 39
+                                      : row->non_printing;
+            CHECK(row->non_printing == expected);
+            flagged += row->non_printing;
+        }
     }
     CHECK(flagged >= 2);
     doc_close(&d);
@@ -1838,6 +1861,24 @@ static bool spread_in_text(void)
         CHECK(d.view.warning_count == 0);
         doc_close(&d);
     }
+    /* The spread waits for a left page. The earlier page stays put, the later
+     * one follows the spread, and sizing can still find all four by source order. */
+    {
+        doc d;
+        const unsigned counts[] = {3};
+        const unsigned after[] = {1, 1, 1, 1};
+        const litryn_publishing_occurrences resolved = {
+            .counts = counts, .count = 1, .after = after, .after_count = 4};
+        CHECK(doc_open(&d, "\\document(binding:left)\n"
+                           "\\paginate(t,width:5in,height:7in){a\n\n\\page(before){}\n\n"
+                           "\\spread{\\page(l)\n\\page(r)}\n\n\\page(last){}\n\nb}\n"));
+        d.counts = &resolved;
+        CHECK(doc_build(&d) && d.report.outcome == LITRYN_PUBLISHING_READY);
+        CHECK(page_order(&d, "@t/1 before @t/2 l r last @t/3"));
+        CHECK(d.view.insertion_count == 4 && d.view.insertions[0] == 1 &&
+              d.view.insertions[1] == 3 && d.view.insertions[2] == 4 && d.view.insertions[3] == 5);
+        doc_close(&d);
+    }
     puts("PASS spread in text: after its page, on a left page with a binding, inheriting paper");
     return true;
 }
@@ -2457,10 +2498,11 @@ static bool drawn_at(const doc *d, size_t page, const char *expected)
 {
     char facts[256] = {0};
     size_t used = 0;
-    for (size_t i = 0; i < d->view.layer_count; ++i)
+    for (size_t i = 0; i < d->view.pages[page].layer_count; ++i)
     {
-        const litryn_publishing_layer *l = d->view.layers + i;
-        if (l->page == page && l->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC)
+        const litryn_publishing_layer local = litryn_publishing_layer_at(&d->view, page, i);
+        const litryn_publishing_layer *l = &local;
+        if (l->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC)
         {
             const litryn_quantity_rational x = d->view.graphics[l->object].lengths[0].absolute;
             used += (size_t)snprintf(facts + used, sizeof(facts) - used, "%s%llu", used ? " " : "",

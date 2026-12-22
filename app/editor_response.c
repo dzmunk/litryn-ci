@@ -94,18 +94,6 @@ static void quantity(unsigned char *out, litryn_quantity_length length)
     rational(out, length.absolute);
 }
 
-/* Generated flow body frames follow the source frames in graph order. */
-static size_t generated_frames(const litryn_publishing_view *view)
-{
-    size_t generated = 0;
-    while (view->source_frame_count + generated < view->frame_count &&
-           view->frames[view->source_frame_count + generated].generated)
-    {
-        ++generated;
-    }
-    return generated;
-}
-
 /* Graphic or image rows on the wire: every paged one. */
 static size_t placed_rows(const litryn_publishing_view *view, bool graphics)
 {
@@ -336,7 +324,7 @@ static bool write_publishing(const litryn_publishing_report *graph,
     _Static_assert(LITRYN_APP_RECORD_PUBLISHING_STYLE > LITRYN_APP_RECORD_PUBLISHING_NODE,
                    "the style record is the longest");
     unsigned char record[LITRYN_APP_RECORD_PUBLISHING_STYLE] = {0};
-    const size_t generated = generated_frames(view);
+    const size_t generated = view->generated_frame_count;
     const litryn_u64 header[] = {LITRYN_PUBLISHING_VERSION, graph->outcome,
                                  own_start(graph->origin),  own_length(graph->origin),
                                  view->page_count,          view->source_story_count,
@@ -1139,33 +1127,39 @@ static bool write_publishing(const litryn_publishing_report *graph,
             return false;
         }
     }
-    for (size_t i = 0; i < view->layer_count; ++i)
+    for (size_t page = 0; page < view->page_count; ++page)
     {
-        const litryn_publishing_layer *layer = view->layers + i;
-        const size_t object =
-            layer->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC ? object_row(view, true, layer->object)
-            : layer->kind == LITRYN_PUBLISHING_LAYER_IMAGE ? object_row(view, false, layer->object)
-                                                           : layer->object;
-        const litryn_u64 words[] = {
-            layer->page, layer->owner, layer->node == SIZE_MAX ? UINT64_MAX : layer->node,
-            object == SIZE_MAX || layer->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? UINT64_MAX
-                                                                                  : object,
-            /* Bits 8 up: one more than the document layer of an artwork's part, zero for all. */
-            (litryn_u64)layer->kind | (layer->part == LITRYN_PUBLISHING_LAYER_DEFAULT
-                                           ? 0u
-                                           : (litryn_u64)(layer->part + 1) << 8),
-            layer->depth, layer->paint,
-            /* The paint's own source index, as the page writes it. */
-            layer->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC ? layer->object
-            : layer->kind == LITRYN_PUBLISHING_LAYER_IMAGE ? view->graphic_count + layer->object
-                                                           : UINT64_MAX};
-        for (size_t j = 0; j < sizeof(words) / sizeof(*words); ++j)
+        for (size_t i = 0; i < view->pages[page].layer_count; ++i)
         {
-            encode(record + j * 8, 8, words[j]);
-        }
-        if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_LAYER))
-        {
-            return false;
+            const litryn_publishing_layer local = litryn_publishing_layer_at(view, page, i);
+            const litryn_publishing_layer *layer = &local;
+            const size_t object = layer->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC
+                                      ? object_row(view, true, layer->object)
+                                  : layer->kind == LITRYN_PUBLISHING_LAYER_IMAGE
+                                      ? object_row(view, false, layer->object)
+                                      : layer->object;
+            const litryn_u64 words[] = {
+                page, layer->owner, layer->node == SIZE_MAX ? UINT64_MAX : layer->node,
+                object == SIZE_MAX || layer->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? UINT64_MAX
+                                                                                      : object,
+                /* Bits 8 up: one more than the document layer of an artwork's part, zero for all.
+                 */
+                (litryn_u64)layer->kind | (layer->part == LITRYN_PUBLISHING_LAYER_DEFAULT
+                                               ? 0u
+                                               : (litryn_u64)(layer->part + 1) << 8),
+                layer->depth, layer->paint,
+                /* The paint's own source index, as the page writes it. */
+                layer->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC ? layer->object
+                : layer->kind == LITRYN_PUBLISHING_LAYER_IMAGE ? view->graphic_count + layer->object
+                                                               : UINT64_MAX};
+            for (size_t j = 0; j < sizeof(words) / sizeof(*words); ++j)
+            {
+                encode(record + j * 8, 8, words[j]);
+            }
+            if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_LAYER))
+            {
+                return false;
+            }
         }
     }
     for (size_t i = 0; i < view->shape_count; ++i)

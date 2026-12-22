@@ -2554,11 +2554,11 @@ static bool decorations_by_page(void)
         {
             used += (size_t)snprintf(pages + used, sizeof(pages) - used, "%s", page ? " " : "");
             const size_t named = used;
-            for (size_t i = 0; i < view.layer_count && used < sizeof(pages); ++i)
+            for (size_t i = 0; i < view.pages[page].layer_count && used < sizeof(pages); ++i)
             {
-                const litryn_publishing_layer *l = view.layers + i;
-                if (l->page == page && l->kind == LITRYN_PUBLISHING_LAYER_INSTANCE &&
-                    !view.placements[l->object].use)
+                const litryn_publishing_layer local = litryn_publishing_layer_at(&view, page, i);
+                const litryn_publishing_layer *l = &local;
+                if (l->kind == LITRYN_PUBLISHING_LAYER_INSTANCE && !view.placements[l->object].use)
                 {
                     used += (size_t)snprintf(pages + used, sizeof(pages) - used, "%s%s",
                                              used > named ? "," : "",

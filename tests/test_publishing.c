@@ -2002,16 +2002,17 @@ static bool decoration_furniture(void)
     litryn_publishing_view v;
     CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.furniture_count == 2 &&
           v.instance_count == 4 && v.source_story_count == 1 && v.source_frame_count == 0 &&
-          v.story_count == 5 && v.frame_count == 4);
+          v.generated_frame_count == 0 && v.story_count == 5 && v.frame_count == 4);
     for (size_t i = 0; i < 4; ++i)
     {
         CHECK(v.instances[i].page == i / 2 && v.instances[i].item == i % 2);
         /* The decoration paints first on each page, its items in the artwork's order. */
         CHECK(v.frames[v.instances[i].frame].paint == 1 + i % 2);
         CHECK(v.instances[i].story == i + 1 && v.instances[i].frame == i &&
-              v.stories[i + 1].instance == i + 1 && v.frames[i].instance == i + 1 &&
-              v.frames[i].page == i / 2 && v.frames[i].story == i + 1 &&
-              v.stories[i + 1].first_frame == i && v.frames[i].next == SIZE_MAX);
+              v.stories[i + 1].instance == i + 1 && v.stories[i + 1].sequence == SIZE_MAX &&
+              v.frames[i].instance == i + 1 && v.frames[i].page == i / 2 &&
+              v.frames[i].story == i + 1 && v.stories[i + 1].first_frame == i &&
+              v.frames[i].next == SIZE_MAX);
         CHECK(!strcmp(v.stories[i + 1].id, v.frames[i].id) &&
               !strcmp(v.stories[i + 1].id, v.frames[i].story_id));
         /* The header's style is its object style, its fill; its text is wrapped. */
@@ -4142,6 +4143,7 @@ static bool refusals_name_their_problem(void)
          "nowhere", LITRYN_PUBLISHING_HINT_SHAPE_UNKNOWN},
         {"\\paginate(s, text-style: nowhere){x}\n", "nowhere",
          LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN},
+        {"\\story(s, through: [nowhere]){x}\n", "nowhere]", LITRYN_PUBLISHING_HINT_FRAME_UNKNOWN},
         {TWO_FRAMES "\\story(s, through: [f1, nowhere]){x}\n", "nowhere]",
          LITRYN_PUBLISHING_HINT_FRAME_UNKNOWN},
         {TWO_FRAMES "\\story(s, through: [f1, f2, f1]){x}\n", "f1]",
@@ -4841,7 +4843,7 @@ static bool generated_rows(void)
     CHECK(v.page_count == 5 && v.sequence_count == 1 && v.story_count == 1 &&
           !strcmp(v.pages[4].id, "@body/4") && v.pages[4].occurrence == 4 &&
           v.pages[4].sequence == 0 && v.sequences[0].story == 0 &&
-          v.sequences[0].occurrences == 4 && !v.sequences[0].gap_count &&
+          v.sequences[0].occurrences == 4 && !v.sequences[0].boundary_count &&
           v.sequences[0].first_page == 1 && v.images[0].page == 0);
     /* Generated body frames thread the story through each occurrence. */
     CHECK(v.source_frame_count == 0 && v.frame_count == 4 && v.stories[0].first_frame == 0);
@@ -8782,6 +8784,71 @@ static bool occurrence_origins(void)
     return true;
 }
 
+/* Numbering follows the prefix until a restart, even across a moved insertion.
+ * A range may still supply its ids and labels after the old graph is gone. */
+static bool numbering_ranges(void)
+{
+    const char text[] = "\\paginate(one,width:4in,height:5in,numbering:\"A-{n:i}\",start:3){"
+                        "A.\n\n\\page(a){}\n\nB.}\n"
+                        "\\page(mid,width:4in,height:5in)\n"
+                        "\\paginate(two,width:4in,height:5in,start:10){After.}\n";
+    fixture f = {0};
+    CHECK(prepare(&f, text));
+    const unsigned steps[][3] = {{4, 1, 2}, {4, 1, 2}, {5, 2, 2}, {5, 5, 2}, {5, 2, 2}, {4, 1, 2}};
+    litryn_publishing_report prior = {0};
+    for (size_t step = 0; step < sizeof(steps) / sizeof(*steps); ++step)
+    {
+        const unsigned counts[] = {steps[step][0], steps[step][2]};
+        const litryn_publishing_occurrences at = {
+            .counts = counts, .count = 2, .after = steps[step] + 1, .after_count = 1};
+        const litryn_publishing_derivation from = litryn_publishing_recount(
+            prior.result, f.source, (litryn_source_id){91}, f.authored, true);
+        litryn_publishing_report now = {0}, cold = {0};
+        CHECK(litryn_publishing_build_values(litryn_allocator_system(), f.source,
+                                             (litryn_source_id){91}, f.authored, &at, NULL, NULL,
+                                             NULL, &from, &now) == LITRYN_OK &&
+              now.result);
+        const litryn_driver_sequence *made = litryn_publishing_page_chunks_of(now.result);
+        CHECK(litryn_driver_sequence_count(made) == (step == 3 ? 4u : 5u));
+        if (step == 1)
+        {
+            CHECK(made == from.pages);
+        }
+        if (step == 2)
+        {
+            litryn_driver_chunk before, after;
+            CHECK(litryn_driver_sequence_chunk(from.pages, 4, &before) == LITRYN_OK &&
+                  litryn_driver_sequence_chunk(made, 4, &after) == LITRYN_OK && before.record &&
+                  before.record == after.record && after.base[0] == before.base[0] + 1);
+        }
+        litryn_publishing_report_destroy(&prior);
+        CHECK(litryn_publishing_build_values(litryn_allocator_system(), f.source,
+                                             (litryn_source_id){91}, f.authored, &at, NULL, NULL,
+                                             NULL, NULL, &cold) == LITRYN_OK &&
+              cold.result);
+        litryn_publishing_view a, b;
+        CHECK(litryn_publishing_get(now.result, &a) == LITRYN_OK &&
+              litryn_publishing_get(cold.result, &b) == LITRYN_OK &&
+              a.page_count == counts[0] + 4u && a.page_count == b.page_count);
+        for (size_t i = 0; i < a.page_count; ++i)
+        {
+            const litryn_publishing_page *p = a.pages + i, *q = b.pages + i;
+            CHECK(p->number == (i < counts[0] + 2u ? i + 3 : i - counts[0] + 8) &&
+                  p->number == q->number && p->label_style == q->label_style &&
+                  p->label_prefix == q->label_prefix && !strcmp(p->id, q->id) &&
+                  !strcmp(p->label, q->label));
+        }
+        CHECK(!strcmp(a.pages[0].label, "A-iii") && !strcmp(a.pages[0].id, "@one/1") &&
+              !strcmp(a.pages[a.page_count - 1].label, "11") &&
+              !strcmp(a.pages[a.page_count - 1].id, "@two/2"));
+        litryn_publishing_report_destroy(&cold);
+        prior = now;
+    }
+    litryn_publishing_report_destroy(&prior);
+    destroy(&f);
+    return true;
+}
+
 /* Compare random access and the frame cursor to independently walking the
  * resolved pages. Consecutive insertions share a boundary. End pages add none. */
 static bool occurrence_positions(void)
@@ -8793,38 +8860,110 @@ static bool occurrence_positions(void)
     fixture f = {0};
     CHECK(prepare(&f, text));
     const unsigned counts[] = {17, 7};
-    for (unsigned i = 1; i <= counts[0]; ++i)
+    /* Breaks can coincide with an insertion or divide its two neighbouring
+     * runs. A mark beyond this sizing pass must never hide the next flow's. */
+    const litryn_publishing_page_mark marks[] = {
+        {0, 1, LITRYN_PUBLISHING_PAGE_OPENED},  {0, 3, LITRYN_PUBLISHING_PAGE_OPENED},
+        {0, 4, LITRYN_PUBLISHING_PAGE_OPENED},  {0, 5, LITRYN_PUBLISHING_PAGE_BLANK},
+        {0, 18, LITRYN_PUBLISHING_PAGE_OPENED}, {1, 3, LITRYN_PUBLISHING_PAGE_BLANK},
+        {1, 7, LITRYN_PUBLISHING_PAGE_OPENED}};
+    for (unsigned marked = 0; marked < 2; ++marked)
     {
-        const unsigned after[] = {1, i, i, 3};
-        const litryn_publishing_occurrences resolved = {
-            .counts = counts, .count = 2, .after = after, .after_count = 4};
-        litryn_publishing_report r = {0};
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source,
-                                                (litryn_source_id){91}, f.authored, &resolved, NULL,
-                                                &r) == LITRYN_OK &&
-              r.result);
-        litryn_publishing_view v;
-        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 29 &&
-              v.sequence_count == 2 && v.frame_count == 24);
-        CHECK(v.sequences[0].gap_count == (i == 1 || i == counts[0] ? 1u : 2u));
-        CHECK(v.sequences[1].gap_count == 1);
-        unsigned seen[2] = {0};
-        for (size_t j = 0; j < v.page_count; ++j)
+        size_t base_made = 0;
+        for (unsigned i = 1; i <= counts[0]; ++i)
         {
-            const size_t flow = v.pages[j].sequence;
-            if (flow != SIZE_MAX)
+            const unsigned after[] = {1, i, i, 3};
+            const litryn_publishing_occurrences resolved = {
+                .counts = counts,
+                .count = 2,
+                .after = after,
+                .after_count = 4,
+                .marks = marks,
+                .mark_count = marked ? sizeof(marks) / sizeof(*marks) : 0};
+            litryn_publishing_report r = {0};
+            const litryn_publishing_derivation from = {.verify = true};
+            CHECK(litryn_publishing_build_values(litryn_allocator_system(), f.source,
+                                                 (litryn_source_id){91}, f.authored, &resolved,
+                                                 NULL, NULL, NULL, &from, &r) == LITRYN_OK &&
+                  r.result);
+            litryn_publishing_view v;
+            CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 29 &&
+                  v.sequence_count == 2 && v.frame_count == 24 && v.generated_frame_count == 24);
+            CHECK(v.layer_count == 24 && v.layer_row_count == 2);
+            for (size_t t = 0; t < v.sequence_count; ++t)
             {
-                CHECK(flow < 2);
-                const unsigned k = ++seen[flow];
-                CHECK(k <= counts[flow] && v.pages[j].occurrence == k);
-                CHECK(litryn_publish_occurrence_page(r.result, flow, k) == j);
-                const size_t frame = v.sequences[flow].first_frame + k - 1;
-                CHECK(frame < v.frame_count && v.frames[frame].page == j &&
-                      v.frames[frame].sequence == flow && v.frames[frame].occurrence == k);
+                const litryn_publishing_sequence *flow = v.sequences + t;
+                unsigned offset = 0;
+                size_t end = flow->first_page;
+                unsigned previous = 0;
+                for (size_t n = 0; n <= flow->boundary_count; ++n)
+                {
+                    const occurrence_range range =
+                        litryn_publish_occurrence_range(r.result, flow, n);
+                    CHECK(range.offset == offset && range.count);
+                    CHECK(range.page >= end &&
+                          (!n || range.page != end || range.opening != previous));
+                    previous = range.opening;
+                    for (unsigned j = 0; j < range.count; ++j)
+                    {
+                        CHECK(range.page + j < v.page_count);
+                        const litryn_publishing_page *page = v.pages + range.page + j;
+                        CHECK(page->sequence == t && page->occurrence == offset + 1);
+                        unsigned expected = 0;
+                        for (size_t k = 0; k < resolved.mark_count; ++k)
+                        {
+                            if (marks[k].sequence == t && marks[k].occurrence == page->occurrence)
+                            {
+                                expected = marks[k].kind;
+                            }
+                        }
+                        CHECK(page->opening == expected && range.opening == expected);
+                        ++offset;
+                    }
+                    end = range.page + range.count;
+                }
+                CHECK(offset == counts[t]);
             }
+            const bool extra =
+                i != 1 && i != counts[0] && (!marked || (i != 2 && i != 4 && i != 5));
+            CHECK(v.sequences[0].boundary_count == (marked ? 4u : 1u) + extra);
+            CHECK(v.sequences[1].boundary_count == (marked ? 3u : 1u));
+            if (i == 1)
+            {
+                base_made = r.work.made;
+            }
+            CHECK(r.work.made == base_made + extra);
+            CHECK(v.insertion_count == 4 && v.sequences[0].first_insertion == 0 &&
+                  v.sequences[0].insertion_count == 3 && v.sequences[1].first_insertion == 3 &&
+                  v.sequences[1].insertion_count == 1);
+            for (size_t k = 0; k < v.insertion_count; ++k)
+            {
+                const size_t page = v.insertions[k];
+                CHECK(page < v.page_count && v.pages[page].inserted == (k == 3 ? 2u : 1u));
+                CHECK(v.pages[page].id[0] == "abcd"[k] && !v.pages[page].id[1]);
+            }
+            unsigned seen[2] = {0};
+            for (size_t j = 0; j < v.page_count; ++j)
+            {
+                const size_t flow = v.pages[j].sequence;
+                if (flow != SIZE_MAX)
+                {
+                    CHECK(flow < 2);
+                    const unsigned k = ++seen[flow];
+                    CHECK(k <= counts[flow] && v.pages[j].occurrence == k);
+                    CHECK(litryn_publish_occurrence_page(r.result, flow, k) == j);
+                    CHECK(v.pages[j].layer_count == 1 && v.pages[j].first_layer == flow);
+                    const litryn_publishing_layer layer = litryn_publishing_layer_at(&v, j, 0);
+                    CHECK(layer.kind == LITRYN_PUBLISHING_LAYER_REGION &&
+                          layer.object == v.sequences[flow].first_frame + k - 1);
+                    const size_t frame = v.sequences[flow].first_frame + k - 1;
+                    CHECK(frame < v.frame_count && v.frames[frame].page == j &&
+                          v.frames[frame].sequence == flow && v.frames[frame].occurrence == k);
+                }
+            }
+            CHECK(seen[0] == counts[0] && seen[1] == counts[1]);
+            litryn_publishing_report_destroy(&r);
         }
-        CHECK(seen[0] == counts[0] && seen[1] == counts[1]);
-        litryn_publishing_report_destroy(&r);
     }
     destroy(&f);
     return true;
@@ -8856,7 +8995,8 @@ static bool written_pages(void)
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.page_count == 5);
         const unsigned place = after ? after : 3;
-        CHECK(v.sequences[0].gap_count == (place < 3));
+        CHECK(v.sequences[0].boundary_count == (place < 3));
+        CHECK(v.insertion_count == 1 && v.insertions[0] == place);
         CHECK(!strcmp(v.pages[place].id, "map") && v.pages[place].inserted == 1 &&
               v.pages[place].width.absolute.numerator == 4 && !strcmp(v.pages[4].id, "back"));
         /* Its paper is the paginate's unless it says otherwise; it is no root page to reorder. */
@@ -9282,7 +9422,7 @@ int main(void)
         !empty_body_warnings() || !off_page_warnings() || !semantic_bounds() ||
         !page_numbering_plans() || !margin_text_plans() || !numbering_formats_whole() ||
         !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
-        !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !paper_and_margins() || !page_box_by_edge() || !written_pages() || !numbering_ranges() ||
         !occurrence_positions() || !occurrence_origins() || !frame_own_text() ||
         !delete_style_ownership() || !duplicate_style_limits() || !generated_formatting() ||
         !readable_declarations() || !readable_furniture_and_resources() || !readable_mutations() ||

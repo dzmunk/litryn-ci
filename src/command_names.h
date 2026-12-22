@@ -35,8 +35,8 @@
     X("cell", CONTEXTUAL, SOURCE, CELL) \
     X("caption", PRESENTATION, SOURCE, CAPTION) \
     X("contents", CONTEXTUAL, SOURCE, CONTENTS) \
-    X("footnote", PRESENTATION, SOURCE, NOTE) \
-    X("endnote", PRESENTATION, SOURCE, NOTE) \
+    X("footnote", PRESENTATION, SOURCE, FOOTNOTE) \
+    X("endnote", PRESENTATION, SOURCE, ENDNOTE) \
     X("endnotes", CONTEXTUAL, SOURCE, ENDNOTES) \
     X("newline", INLINE, SOURCE, NONE) \
     X("space", INLINE, SOURCE, NONE) \

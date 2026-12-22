@@ -159,6 +159,7 @@ static litryn_result relocate(const litryn_native_presentation *p,
     parts.relocated_range = false;
     parts.relocation_stop = parts.relocation_focus = parts.relocation_target = 0;
     parts.relocation_rank = 0;
+    parts.relocation_initial = false;
     parts.relocation_reveal = false;
     const bool restored = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
     if (post && post->source_id.value == view.identity.source_id.value &&
@@ -371,6 +372,7 @@ static litryn_result relocate(const litryn_native_presentation *p,
             if (s == LITRYN_OK)
             {
                 parts.relocated = true;
+                parts.relocation_initial = true;
                 parts.relocation_stop = 0;
                 parts.relocation_target = stop.target;
             }
@@ -432,6 +434,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                                walked.relocation_target != parts.relocation_target ||
                                walked.relocation_stop != parts.relocation_stop ||
                                walked.relocation_rank != parts.relocation_rank ||
+                               walked.relocation_initial != parts.relocation_initial ||
                                walked.relocation_reveal != parts.relocation_reveal))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;

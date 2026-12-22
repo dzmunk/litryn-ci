@@ -2260,9 +2260,23 @@ route reads of the minimum graph (whether a story has calls, whether a flow cont
 artworks holding text, the pages written in paginate text) the counted graph gives as well. When a
 story has calls, or neither the speculation nor its estimate is kept, the minimum graph is built.
 `paragraphEdits` counts the route (graph); under verify the minimum graph is built as well and must
-declare the same faces and read the same. A graph computes a frame's column boxes once per
-geometry: a frame whose boxes one of the last four computed frames gives takes them, so a flow's
-facing pages cost two computations.
+declare the same faces and read the same. The graph owns each frame's exact column width
+and rounded edges (`src/publishing_columns.c`). A flow builds one set per used side.
+Each body frame takes its side's set even across page insertions and blank ranges.
+Queries bind the current page and side. A refused edge leaves the exact width
+and other edges available when valid. Written frames and artwork frames supply
+their own geometry after placement.
+
+A story's column measures follow those sets in first-use order. Each set
+contributes the number of frames it represents. The story records the
+total regions, narrowest placed column, minimum column count, first frame
+with a written baseline, balance and exact width and gutter comparisons.
+A single-column thread needs no span agreement. An unplaced story has no
+regions, so a table takes the virtual measure. A refused measure stays local
+to the story. Text setup and table sizing read the same result. Spans take
+the minimum over the same sets, including the rightmost columns for
+right-to-left text. Placement, wrap and page identity still follow every
+physical frame.
 
 #### The graph's text chunks
 
@@ -2293,7 +2307,8 @@ declarations, without executing the source. A refusal can still use the same lis
 to locate nested setup before the collector releases it. Before the list is ready
 or with a node left out, the reader visits every node.
 
-The session keeps the text chunks of the graph used to select faces once publication succeeds.
+The session keeps the text and numbering chunks of the graph used to select faces
+once publication succeeds.
 A failed publication leaves the previous chunks in place. The next graph and realization use
 the same ordered list of item splices (`litryn_document_change`) since that publication.
 Edits inside one story's text that touch or overlap are joined. Separate edits leave the
@@ -2303,12 +2318,55 @@ adjacent item. A book, a mismatch in revision or files, an update outside that t
 full paragraph control and publication reuse off all require a full build. Under verify every chunk is made again too and compared, and the nodes listed must be every
 node a walk of every node reads.
 
-Page order and generated frames use one boundary per interruption of a flow
-(`src/publishing_pages.c`). A boundary records the last occurrence before the
-insertion and the cumulative number of intervening pages. It includes a blank
-before a spread. Contiguous occurrences use the flow's first page directly.
-Random access searches those boundaries. Frame generation advances through them
-in order. Pages inserted after the last occurrence affect only later flows.
+Each flow owns a range of written pages in source order. The graph records their
+physical page indices in that same order for sizing and content assembly.
+Sizing reads the story's flow directly. Decoration instances have no flow. It
+walks composition lines backwards once, assigning each line the remaining
+insertions whose anchors follow its start. The page anchors are ordered even
+when line origins are not. An insertion before all lines follows occurrence one.
+A collected endnote stands at its collection site. Page
+expansion consumes each range once. When a spread waits for a left page, it and
+the remaining pages wait together. Earlier pages stay in place. A blank at the end
+of the text counts in physical order only. After placement the graph resolves
+sides, page labels and body frames in `src/publishing_page_layout.c`.
+
+Page order and generated frames use the same ranges (`src/publishing_pages.c`).
+An insertion or a change of break kind starts a range. When both coincide they
+make one boundary. Each boundary stores the last occurrence before it, the
+cumulative count of inserted pages and spread blanks, and the next break kind.
+The first range starts at the flow's first page. The graph consumes the ordered
+break marks once, including runs of identical marks. It ignores marks beyond
+the current sizing pass. Pages after the last occurrence affect only later flows.
+
+Each range gives the first physical page, the occurrence offset, the count
+and whether the pages are ordinary, opened by a break or blank. Random access
+searches the boundaries. Body layout reads ranges in order, resolves width
+once per side and suppresses column rules throughout a blank range. The graph
+supplies its count of generated frames directly to the editor.
+
+Numbering uses the same driver (`src/publishing_page_text.c`). Each physical
+range reads its count, first occurrence, numbering restart, counter style,
+generated id stem and label prefix. A written page and a spread blank each
+take one range and keep their current id. Slots identify those inputs only.
+The previous number passes between ranges. A restart can bring it back into
+agreement, so the following ranges retain their records even after a shift.
+Each record owns the label strings and generated ids. The graph binds the
+same id to an occurrence and its body frame. No source location, edit target
+or page position comes from a numbering record.
+
+The driver checks every range's inputs at present. If an insertion changes
+the number of ranges, later slots can change too. Under verify it compares
+taken records with fresh spelling and checks the sequence against a full
+build. Page and frame arrays are still materialized on each build.
+
+A page reads its own paint order with
+`litryn_publishing_layer_at`. Each row is local to the page. A body row binds
+to that occurrence's frame and a text item to the page's instance range. Within
+one graph the next occurrence takes the same rows when its owner, decoration
+selectors and ordered item inputs agree (`src/publishing_layers.c`). This works
+across inserted pages. Verification flattens the tree again and checks each
+field and the row count. The editor still receives the fully resolved order.
+The graph still visits each page and binds its frames on each build.
 
 A generated page and its body frame refer to the current flow for the source
 location of its argument list (the insertion point for an omitted list).
@@ -2317,10 +2375,10 @@ page or frame carries its own origin. A spread blank keeps the spread's origin
 and an item frame keeps the item's. A diagnostic can report these locations.
 An edit still needs proof of its authored owner in the current publication.
 
-Open: the pages the graph expands from the occurrence counts, each page's record and label made
-again every build; a reading of a text with many notes, headings or lists reads every item holding
-one, where its index entries could be the chunks' own; the graphs a publication builds besides the
-one faces are selected on make their chunks whole.
+The graph still expands all page and frame records on each build. It checks every
+numbering range and rebuilds the column geometry for each used side. Semantic
+reading still visits every item holding notes, headings or lists. Only the graph
+used for face selection retains chunks between publications.
 
 #### The settle loop's bound
 

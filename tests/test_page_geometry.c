@@ -164,7 +164,8 @@ static bool columns_equal_reference(const litryn_publishing *graph)
             CHECK(status != LITRYN_OK ||
                   (box.left == expected.left && box.right == expected.right &&
                    box.top == expected.top && box.bottom == expected.bottom &&
-                   box.page == expected.page && box.frame == f && box.column == i));
+                   box.page == expected.page && box.frame == f && box.column == i &&
+                   box.page < view.page_count && box.side == view.pages[box.page].side));
         }
     }
     return true;
@@ -208,6 +209,30 @@ static bool flow_columns(void)
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.frame_count == 9);
     CHECK(columns_equal_reference(graph.result));
+    /* Seven occurrences share the two sets of edges. The exact measure is
+     * (6 - 1/3 - 5/7 - 2/9) / 3 inches on both sides. */
+    const size_t body = view.sequences[0].first_frame;
+    CHECK(body <= view.frame_count - counts[0]);
+    CHECK(view.frames[body].column_set != view.frames[body + 1].column_set);
+    for (size_t n = 0; n < counts[0]; ++n)
+    {
+        litryn_quantity width;
+        CHECK(view.frames[body + n].column_set == view.frames[body + n % 2].column_set);
+        CHECK(litryn_publishing_column_width(graph.result, body + n, &width) == LITRYN_OK);
+        CHECK(width.kind == LITRYN_QUANTITY_LENGTH && !width.as.length.absolute.negative &&
+              width.as.length.absolute.numerator == 298 &&
+              width.as.length.absolute.denominator == 189 && !width.as.length.em.numerator);
+    }
+    const litryn_publishing_thread_columns *thread = &view.stories[view.frames[body].story].columns;
+    CHECK(thread->status == LITRYN_OK && thread->regions == 21 && thread->minimum == 3 &&
+          !thread->unequal && !thread->uneven_span && !thread->balanced &&
+          thread->first_baseline == SIZE_MAX);
+    CHECK(litryn_publishing_next_column_frame(graph.result, body) == body + 1 &&
+          litryn_publishing_next_column_frame(graph.result, body + 1) == SIZE_MAX);
+    litryn_quantity untouched = {.kind = LITRYN_QUANTITY_SCALAR};
+    CHECK(litryn_publishing_column_width(graph.result, view.frame_count, &untouched) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          untouched.kind == LITRYN_QUANTITY_SCALAR);
     /* The flow's frames on facing pages stand apart: two boxes, alternating. */
     litryn_publishing_column_box first[3] = {{0}};
     for (size_t f = 0, flow = 0; f < view.frame_count && flow < 3; ++f)
@@ -216,6 +241,7 @@ static bool flow_columns(void)
             CHECK(litryn_publishing_column_materialize(graph.result, f, 0, &first[flow++]) ==
                   LITRYN_OK);
     }
+    CHECK(thread->narrowest == first[0].right - first[0].left);
     CHECK(first[0].left != first[1].left && first[0].left == first[2].left &&
           first[0].right - first[0].left == first[1].right - first[1].left &&
           first[0].page != first[2].page);
@@ -261,6 +287,14 @@ static bool columns(const char *geometry, const litryn_layout_unit *left,
     litryn_token_stream_destroy(tokens);
     litryn_source_destroy(source);
     CHECK(columns_equal_reference(graph.result));
+    litryn_publishing_view view;
+    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
+          view.stories[view.frames[0].story].columns.status == status);
+    /* Failure to place or round an edge leaves the unrounded measure available. */
+    litryn_quantity width;
+    CHECK(litryn_publishing_column_width(graph.result, 0, &width) == LITRYN_OK &&
+          width.kind == LITRYN_QUANTITY_LENGTH && width.as.length.absolute.numerator &&
+          !width.as.length.absolute.negative);
     for (size_t i = 0; i < count; ++i)
     {
         litryn_publishing_column_box box = {.frame = 99}, sentinel = box;
@@ -845,6 +879,86 @@ static bool room_is(litryn_publishing *graph, size_t column, litryn_layout_unit 
     return true;
 }
 
+/* The physical frame chain remains independent of the measure walk. Equal
+ * widths can have unequal gutters, and exact widths can differ before rounding. */
+static bool thread_columns(void)
+{
+    static const char *const tail[] = {
+        "width:2.5in,columns:2,gutter:0.5in",
+        "width:2.25in + 1in / 8589934592,columns:2,gutter:0.25in",
+        "width:1in",
+        "width:2.25in,columns:2,gutter:0.25in",
+    };
+    for (size_t i = 0; i < 4; ++i)
+    {
+        char source[512];
+        snprintf(source, sizeof(source),
+                 "\\page(other,width:8in,height:10in){\n"
+                 "  \\frame(a,x:0in,y:0in,width:2.25in,height:1in,columns:2,gutter:0.25in,"
+                 "column-balance:true)\n"
+                 "  \\frame(b,x:0in,y:1in,height:1in,%s)\n}\n"
+                 "\\story(t,through:[a,b]){Text.}\n"
+                 "\\story(u,through:[]){}\n",
+                 tail[i]);
+        litryn_publishing *g = shaped_graph(source, "x:0in,y:0in,width:4in,height:6in");
+        CHECK(g);
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(g, &v) == LITRYN_OK && v.story_count == 3 &&
+              v.frame_count == 3);
+        const litryn_publishing_thread_columns *c = &v.stories[v.frames[0].story].columns;
+        CHECK(c->status == LITRYN_OK && c->regions == (i == 2 ? 3u : 4u) &&
+              c->minimum == (i == 2 ? 1u : 2u) && c->balanced &&
+              c->narrowest == LITRYN_LAYOUT_ONE_INCH && c->unequal == (i == 1) &&
+              c->uneven_span == (i != 3));
+        CHECK(litryn_publishing_next_column_frame(g, 0) == 1 &&
+              litryn_publishing_next_column_frame(g, 1) == SIZE_MAX);
+        const litryn_publishing_thread_columns *unplaced = &v.stories[1].columns;
+        CHECK(unplaced->status == LITRYN_OK && !unplaced->regions && !unplaced->minimum &&
+              !unplaced->narrowest && unplaced->first_baseline == SIZE_MAX);
+        litryn_publishing_destroy(g);
+    }
+    return true;
+}
+
+/* An unrepresentable coordinate refuses both kinds of wrap before a bound
+ * or an outline can be constructed from the missing graphic. */
+static bool refused_wrap(void)
+{
+    static const char *const modes[] = {"bounds", "outline"};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char frame[256];
+        snprintf(frame, sizeof(frame),
+                 "x:0in,y:0in,width:4in,height:6in)\n"
+                 "  \\rectangle(x:2147483648in,y:1in,width:1in,height:1in,fill:black,wrap:%s",
+                 modes[i]);
+        litryn_publishing *g = shaped_graph("", frame);
+        CHECK(g);
+        if (!i)
+        {
+            size_t blocks;
+            CHECK(litryn_publishing_wraps(g, 0, 0, NULL, 0, &blocks) == LITRYN_ERROR_LIMIT);
+        }
+        else
+        {
+            litryn_allocator a = litryn_allocator_system();
+            litryn_vector rings;
+            litryn_vector outlines;
+            CHECK(litryn_vector_init(&rings, a, sizeof(litryn_path_segment),
+                                     _Alignof(litryn_path_segment)) == LITRYN_OK);
+            CHECK(litryn_vector_init(&outlines, a, sizeof(litryn_publishing_wrap_outline),
+                                     _Alignof(litryn_publishing_wrap_outline)) == LITRYN_OK);
+            CHECK(litryn_publishing_wrap_outlines(g, 0, 0, &rings, &outlines) ==
+                  LITRYN_ERROR_LIMIT);
+            CHECK(!rings.length && !outlines.length);
+            litryn_vector_destroy(&outlines);
+            litryn_vector_destroy(&rings);
+        }
+        litryn_publishing_destroy(g);
+    }
+    return true;
+}
+
 /* `wrap: outline`: a triangle drawn on the page, its apex at (2in, 1in), its base from
  * (0in, 3in) to (4in, 3in), beside a 4in frame. Across a band the outline blocks its exact extent
  * there (each edge's x at the band's heights), on both sides; grown by a gap the band reaches the
@@ -1272,8 +1386,9 @@ static bool shaped_room(void)
 int main(void)
 {
     return image_placement() && crop_equivalence() && graphic_geometry() && geometry() &&
-                   publishing_columns() && flow_columns() && shaped_room() && outline_wrap_room() &&
-                   image_outline_wrap() && path_arithmetic()
+                   publishing_columns() && flow_columns() && thread_columns() && shaped_room() &&
+                   refused_wrap() && outline_wrap_room() && image_outline_wrap() &&
+                   path_arithmetic()
                ? 0
                : 1;
 }

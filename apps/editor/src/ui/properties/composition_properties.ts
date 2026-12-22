@@ -20,7 +20,7 @@ import {
     editableComposition,
     sameComposition,
 } from './composition_facts';
-import { type Commit, pageCommitter, type Marked, refusal, showValue } from './field_commit';
+import { type Commit, committer, type Marked, refusal, showValue } from './field_commit';
 import type { ReleaseLanguage } from '../../edits/languages';
 import { ALIGNMENT_CHOICES, COMPOSER_CHOICES } from '../../edits/typography_units';
 import { languageList } from './language_list';
@@ -325,7 +325,7 @@ interface CompositionProperties {
 /** Commits a field through `composition.set` for the document shown; the refusal line names
  * the field it stands under. */
 function fieldWriter(ui: UiContext, line: HTMLElement, shown: () => CompositionFacts | null) {
-    const commit: Commit = pageCommitter(ui);
+    const commit: Commit = committer(ui);
     const lineOf = refusal(line);
     const write = (name: CompositionField, field: Marked, value: string) => {
         const facts = shown();

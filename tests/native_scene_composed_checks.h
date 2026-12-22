@@ -1411,12 +1411,16 @@ static bool composed_artwork_frame_paints(litryn_font_opentype *fonts)
     /* The text rows: each use's `t` and `b` (the first's `b` empty: that use has no body). */
     unsigned items[4];
     size_t item_count = 0;
-    for (size_t k = 0; k < model.layer_count; ++k)
+    for (size_t page = 0; page < model.page_count; ++page)
     {
-        if (model.layers[k].kind == LITRYN_PUBLISHING_LAYER_ITEM)
+        for (size_t k = 0; k < model.pages[page].layer_count; ++k)
         {
-            CHECK(item_count < 4);
-            items[item_count++] = model.layers[k].paint;
+            const litryn_publishing_layer row = litryn_publishing_layer_at(&model, page, k);
+            if (row.kind == LITRYN_PUBLISHING_LAYER_ITEM)
+            {
+                CHECK(item_count < 4);
+                items[item_count++] = row.paint;
+            }
         }
     }
     CHECK(item_count == 4);

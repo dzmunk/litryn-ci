@@ -683,7 +683,7 @@ static litryn_result title_text(const walker *w, litryn_authored_handle node, un
         for (size_t i = 0; construct.core_form != LITRYN_AUTHORED_CORE_FIGURE_VISUAL &&
                            construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED &&
                            construct.core_form != LITRYN_AUTHORED_CORE_ROW &&
-                           construct.core_form != LITRYN_AUTHORED_CORE_NOTE && i < info.entry_count;
+                           !litryn_authored_core_note(construct.core_form) && i < info.entry_count;
              ++i)
         {
             litryn_authored_entry entry;
@@ -764,31 +764,6 @@ static litryn_result add_entry(walker *w, litryn_semantic_entry *entry, litryn_a
     entry->style = entry->style ? entry->style : "";
     entry->figure_kind = entry->figure_kind ? entry->figure_kind : "";
     return litryn_vector_append(&w->index->entries, entry, 1);
-}
-
-litryn_result litryn_semantic_note_footnote(const litryn_source *source, litryn_source_id id,
-                                            const litryn_authored_result *authored,
-                                            litryn_authored_handle node, bool *footnote)
-{
-    *footnote = false;
-    litryn_authored_name name;
-    size_t segments;
-    TRY(litryn_authored_result_name(authored, node, &name));
-    TRY(litryn_authored_result_name_segment_count(authored, name, &segments));
-    if (segments != 1)
-    {
-        return LITRYN_OK;
-    }
-    litryn_authored_origin segment;
-    TRY(litryn_authored_result_name_segment(authored, name, 0, &segment));
-    char bytes[8];
-    if (segment.length != sizeof(bytes))
-    {
-        return LITRYN_OK;
-    }
-    TRY(litryn_authored_result_copy_origin(authored, &segment, id, source, bytes));
-    *footnote = !memcmp(bytes, "footnote", sizeof(bytes));
-    return LITRYN_OK;
 }
 
 /* Whether the block `node` is a \\title, or an \\author when `author`. */
@@ -1265,7 +1240,8 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             TRY(add_entry(w, &entry, node));
             return LITRYN_OK;
         }
-        case LITRYN_AUTHORED_CORE_NOTE:
+        case LITRYN_AUTHORED_CORE_FOOTNOTE:
+        case LITRYN_AUTHORED_CORE_ENDNOTE:
         {
             if (!w->declares)
             {
@@ -1273,9 +1249,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             }
             /* Numbered by its own kind's counter in the finishing pass; its body, set elsewhere,
              * may hold figures and lists, indexed where it is written. */
-            bool footnote = false;
-            TRY(litryn_semantic_note_footnote(w->source, w->source_id, w->authored, node,
-                                              &footnote));
+            const bool footnote = construct.core_form == LITRYN_AUTHORED_CORE_FOOTNOTE;
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_NOTE, .level = footnote ? 1 : 2};
             TRY(element_options(w, node, info.entry_count, &entry));
             TRY(add_entry(w, &entry, node));

@@ -113,7 +113,7 @@ endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
     target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_figures.c app/native_relocation.c app/native_layout_inputs.c app/native_semantics.c
         app/native_page_targets.c app/native_table_grid.c app/native_scene.c
-        app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
+        app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_spreads.c app/native_scene_effects.c
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)

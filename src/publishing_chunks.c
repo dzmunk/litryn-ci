@@ -361,6 +361,7 @@ litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *s
         graph->authored == authored)
     {
         from.last = litryn_publishing_text_chunks_of(graph, &from.last_count);
+        from.pages = graph->page_chunks;
     }
     return from;
 }

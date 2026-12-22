@@ -92,7 +92,11 @@ static bool paged_publication_create(const char *text, litryn_font_opentype *fon
               LITRYN_OK &&
           out->flow.outcome == LITRYN_NATIVE_FLOW_READY);
     const litryn_publishing_occurrences counts = {.counts = out->flow.counts,
-                                                  .count = out->flow.count};
+                                                  .count = out->flow.count,
+                                                  .after = out->flow.after,
+                                                  .after_count = out->flow.after_count,
+                                                  .marks = out->flow.marks.marks,
+                                                  .mark_count = out->flow.marks.count};
     CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), out->f.source, source_id,
                                             out->f.authored, &counts, NULL,
                                             &out->resolved) == LITRYN_OK &&
@@ -111,6 +115,31 @@ static void paged_publication_destroy(paged_publication *p)
     litryn_publishing_report_destroy(&p->resolved);
     litryn_publishing_report_destroy(&p->graph);
     destroy(&p->f);
+}
+
+/* The occurrence holding the last line before each insertion, across two flows.
+ * A collected note follows its collection site, even when its mark precedes a page. */
+static bool written_page_positions(litryn_font_opentype *fonts)
+{
+    const char text[] =
+        "\\paginate(one){\\page(front){}\n\nFirst.\\endnote{Note.}\n\n\\break(page)\n"
+        "Second.\n\n\\page(a){}\n\n\\spread{\\page(l)\n\\page(r)}\n\n"
+        "\\break(page)\n\\endnotes\n\n\\page(b){}}\n"
+        "\\paginate(two){Start.\n\n\\page(c){}\n\n\\break(page)\nEnd.\n\n\\page(d){}}\n";
+    const unsigned after[] = {1, 2, 2, 2, 3, 1, 2};
+    paged_publication p;
+    CHECK(paged_publication_create(text, fonts, 1, &p));
+    CHECK(p.flow.count == 2 && p.flow.counts[0] == 3 && p.flow.counts[1] == 2);
+    CHECK(p.flow.after_count == sizeof(after) / sizeof(*after));
+    for (size_t i = 0; i < p.flow.after_count; ++i)
+    {
+        CHECK(p.flow.after[i] == after[i]);
+    }
+    litryn_publishing_view view;
+    CHECK(litryn_publishing_get(p.resolved.result, &view) == LITRYN_OK);
+    CHECK(litryn_native_publication_flow_exact(p.publication, &view, &p.flow));
+    paged_publication_destroy(&p);
+    return true;
 }
 
 /* Retention memory that is overwritten as it is freed: a read of a unit freed under a live output

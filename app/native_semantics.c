@@ -346,10 +346,12 @@ static litryn_result heading_title(litryn_native_presentation *p,
         const litryn_text_mapping m = litryn_text_mapping_at(items, &mapping_at, j);
         litryn_authored_handle note;
         size_t note_generated;
-        TRY(litryn_native_enclosing(
-            items->typography, authored, m.context, LITRYN_AUTHORED_CORE_NOTE,
-            LITRYN_AUTHORED_CORE_NOTE, LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK,
-            LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK, &note, &note_generated));
+        TRY(litryn_native_enclosing(items->typography, authored, m.context,
+                                    litryn_native_form(LITRYN_AUTHORED_CORE_FOOTNOTE) |
+                                        litryn_native_form(LITRYN_AUTHORED_CORE_ENDNOTE),
+                                    LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK,
+                                    LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK, &note,
+                                    &note_generated));
         if (!m.logical_length || litryn_authored_handle_is_valid(note) ||
             note_generated != SIZE_MAX || m.logical_start + m.logical_length > items->utf8_length)
         {
@@ -589,8 +591,11 @@ static litryn_result paragraph_label(semantic_walk *w, const litryn_text_paragra
     litryn_authored_handle owner;
     size_t generated;
     TRY(litryn_native_enclosing(typography, w->authored, q->context,
-                                pass ? LITRYN_AUTHORED_CORE_ITEM : LITRYN_AUTHORED_CORE_HEADING,
-                                pass ? LITRYN_AUTHORED_CORE_NOTE : LITRYN_AUTHORED_CORE_FIGURE,
+                                pass ? litryn_native_form(LITRYN_AUTHORED_CORE_ITEM) |
+                                           litryn_native_form(LITRYN_AUTHORED_CORE_FOOTNOTE) |
+                                           litryn_native_form(LITRYN_AUTHORED_CORE_ENDNOTE)
+                                     : litryn_native_form(LITRYN_AUTHORED_CORE_HEADING) |
+                                           litryn_native_form(LITRYN_AUTHORED_CORE_FIGURE),
                                 LITRYN_TYPOGRAPHY_SEMANTIC_HEADING,
                                 LITRYN_TYPOGRAPHY_SEMANTIC_FIGURE, &owner, &generated));
     const litryn_semantic_entry *entry = litryn_authored_handle_is_valid(owner) && w->index
@@ -954,10 +959,12 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
         }
         if (m.context != w->held_context)
         {
-            TRY(litryn_native_enclosing(
-                items->typography, authored, m.context, LITRYN_AUTHORED_CORE_LINK,
-                LITRYN_AUTHORED_CORE_REF, LITRYN_TYPOGRAPHY_SEMANTIC_LINK,
-                LITRYN_TYPOGRAPHY_SEMANTIC_LINK, &w->held, &w->held_generated));
+            TRY(litryn_native_enclosing(items->typography, authored, m.context,
+                                        litryn_native_form(LITRYN_AUTHORED_CORE_LINK) |
+                                            litryn_native_form(LITRYN_AUTHORED_CORE_REF),
+                                        LITRYN_TYPOGRAPHY_SEMANTIC_LINK,
+                                        LITRYN_TYPOGRAPHY_SEMANTIC_LINK, &w->held,
+                                        &w->held_generated));
             w->held_context = m.context;
         }
         if (!litryn_authored_handle_is_valid(w->held) && w->held_generated == SIZE_MAX)

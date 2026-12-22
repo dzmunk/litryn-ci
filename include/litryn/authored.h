@@ -116,7 +116,8 @@ typedef enum litryn_authored_core_form
     LITRYN_AUTHORED_CORE_CELL,
     /* \\footnote or \\endnote: a generated reference mark where it is written; its block body is
      * set elsewhere (an endnote's where \\endnotes collects it). */
-    LITRYN_AUTHORED_CORE_NOTE,
+    LITRYN_AUTHORED_CORE_FOOTNOTE,
+    LITRYN_AUTHORED_CORE_ENDNOTE,
     /* Where the endnotes written before it in its text are set, each after its number. */
     LITRYN_AUTHORED_CORE_ENDNOTES,
     /* An anchored object (LANGUAGE §5): an \image, \group or drawn shape (\rectangle,
@@ -136,6 +137,12 @@ typedef enum litryn_authored_core_form
 } litryn_authored_core_form;
 
 #define LITRYN_AUTHORED_CORE_LAST LITRYN_AUTHORED_CORE_TODAY
+
+/* Notes share the editing and nesting rules for a body set elsewhere. */
+static inline bool litryn_authored_core_note(litryn_authored_core_form core)
+{
+    return core == LITRYN_AUTHORED_CORE_FOOTNOTE || core == LITRYN_AUTHORED_CORE_ENDNOTE;
+}
 
 /* Native scopes whose single Content body holds directly authored text. */
 static inline bool litryn_authored_core_scope(litryn_authored_core_form core)

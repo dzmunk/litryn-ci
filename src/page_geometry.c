@@ -117,7 +117,8 @@ litryn_result litryn_publishing_region_materialize(const litryn_publishing *mode
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_column_box start, end;
+    litryn_publishing_column_box start;
+    litryn_publishing_column_box end;
     litryn_result r = litryn_publishing_column_materialize(model, frame, first, &start);
     if (r == LITRYN_OK)
     {
@@ -139,52 +140,6 @@ litryn_result litryn_publishing_region_materialize(const litryn_publishing *mode
     box.bottom = box.top + extent;
     *out = box;
     return LITRYN_OK;
-}
-
-litryn_result litryn_publishing_column_width(const litryn_publishing *model, size_t frame,
-                                             litryn_quantity *out)
-{
-    litryn_publishing_view view;
-    if (!model || !out || litryn_publishing_get(model, &view) != LITRYN_OK ||
-        frame >= view.frame_count || !view.frames[frame].columns)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_publishing_frame *f = &view.frames[frame];
-    litryn_quantity q[LITRYN_PUBLISHING_FRAME_LENGTHS];
-    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
-    {
-        q[i] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->lengths[i]};
-    }
-    litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {2, 1, false}};
-    litryn_quantity used, width;
-    litryn_result r =
-        exact_binary(q[LITRYN_PUBLISHING_INSET], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used);
-    if (r == LITRYN_OK)
-    {
-        r = exact_binary(q[LITRYN_PUBLISHING_WIDTH], used, LITRYN_AUTHORED_OPERATOR_SUBTRACT,
-                         &width);
-    }
-    scalar.as.scalar.numerator = f->columns - 1;
-    if (r == LITRYN_OK)
-    {
-        r = exact_binary(q[LITRYN_PUBLISHING_GUTTER], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
-                         &used);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = exact_binary(width, used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width);
-    }
-    scalar.as.scalar.numerator = f->columns;
-    if (r == LITRYN_OK)
-    {
-        r = exact_binary(width, scalar, LITRYN_AUTHORED_OPERATOR_DIVIDE, &width);
-    }
-    if (r == LITRYN_OK)
-    {
-        *out = width;
-    }
-    return r;
 }
 
 litryn_result litryn_publishing_column_materialize(const litryn_publishing *model, size_t frame,
@@ -508,7 +463,8 @@ static litryn_result wrap_box(const litryn_affine *world, const litryn_layout_un
     out[2] = out[3] = INT64_MIN;
     for (size_t k = 0; k < 4; ++k)
     {
-        int64_t x, y;
+        int64_t x;
+        int64_t y;
         const litryn_result r =
             litryn_affine_apply(world, box[k & 1u ? 2 : 0], box[k & 2u ? 3 : 1], &x, &y);
         if (r != LITRYN_OK)
@@ -609,6 +565,25 @@ static litryn_result sized_box(const litryn_quantity_length lengths[4], litryn_l
     return r;
 }
 
+/* A line's endpoints may run either way. Only read the normalized bounds
+ * after the graphic and its corners have materialized successfully. */
+static litryn_result graphic_bounds(const litryn_publishing_view *m,
+                                    const litryn_publishing_graphic *g, litryn_layout_unit box[4],
+                                    litryn_publishing_graphic_box *b)
+{
+    const litryn_result r = litryn_publishing_graphic_materialize(
+        g, &litryn_publishing_graphic_parts(m, g).corner->corner, b);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    box[0] = b->left < b->right ? b->left : b->right;
+    box[1] = b->top < b->bottom ? b->top : b->bottom;
+    box[2] = b->left < b->right ? b->right : b->left;
+    box[3] = b->top < b->bottom ? b->bottom : b->top;
+    return LITRYN_OK;
+}
+
 /* A leaf's box in its own coordinates: a rectangle's, an ellipse's or an image's x, y
  * and size (an image's natural or written one); a line's from its start to its end, either way; a
  * path's or a drawn outline's end points and curves' extremes from its x and y; a frame's box. Its
@@ -652,14 +627,8 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
             }
             return r;
         }
-        litryn_publishing_graphic_box b;
-        r = litryn_publishing_graphic_materialize(
-            &g, &litryn_publishing_graphic_parts(m, &g).corner->corner, &b);
-        box[0] = b.left < b.right ? b.left : b.right;
-        box[1] = b.top < b.bottom ? b.top : b.bottom;
-        box[2] = b.left < b.right ? b.right : b.left;
-        box[3] = b.top < b.bottom ? b.bottom : b.top;
-        return r;
+        litryn_publishing_graphic_box b = {0};
+        return graphic_bounds(m, &g, box, &b);
     }
     if (n->kind == LITRYN_PUBLISHING_NODE_IMAGE && n->object < m->image_count)
     {
@@ -669,9 +638,13 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
         r = image.resource < m->resource_count
                 ? litryn_publishing_image_size(&image, &m->resources[image.resource], size)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
         const litryn_quantity_length lengths[4] = {image.lengths[0], image.lengths[1], size[0],
                                                    size[1]};
-        return r == LITRYN_OK ? sized_box(lengths, box) : r;
+        return sized_box(lengths, box);
     }
     if (n->kind == LITRYN_PUBLISHING_NODE_FRAME && n->object < m->frame_count)
     {
@@ -1110,7 +1083,8 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
     {
         return r;
     }
-    const size_t page = w.page, holder = w.holder;
+    const size_t page = w.page;
+    const size_t holder = w.holder;
     const litryn_affine page_map = litryn_affine_identity();
     /* Each drawn shape and image with a wrap, then each group, use and decoration with
      * one. */
@@ -1235,29 +1209,26 @@ static litryn_result outline_leaf(const litryn_publishing_view *m, size_t node,
     }
     else if (g->kind == LITRYN_PUBLISHING_RECTANGLE || g->kind == LITRYN_PUBLISHING_ELLIPSE)
     {
-        litryn_publishing_graphic_box b;
-        r = litryn_publishing_graphic_materialize(
-            g, &litryn_publishing_graphic_parts(m, g).corner->corner, &b);
-        const int64_t l = b.left < b.right ? b.left : b.right,
-                      rt = b.left < b.right ? b.right : b.left;
-        const int64_t tp = b.top < b.bottom ? b.top : b.bottom,
-                      bt = b.top < b.bottom ? b.bottom : b.top;
-        if (r != LITRYN_OK || rt <= l || bt <= tp)
+        litryn_publishing_graphic_box b = {0};
+        litryn_layout_unit box[4];
+        r = graphic_bounds(m, g, box, &b);
+        if (r != LITRYN_OK || box[2] <= box[0] || box[3] <= box[1])
         {
             return r;
         }
         if (g->kind == LITRYN_PUBLISHING_ELLIPSE)
         {
-            r = litryn_path_ellipse_segments(l, tp, rt, bt, local);
+            r = litryn_path_ellipse_segments(box[0], box[1], box[2], box[3], local);
             count = 6;
         }
         else if (b.corner[0] || b.corner[1] || b.corner[2] || b.corner[3])
         {
-            r = litryn_path_rounded_rectangle_segments(l, tp, rt, bt, b.corner, local, &count);
+            r = litryn_path_rounded_rectangle_segments(box[0], box[1], box[2], box[3], b.corner,
+                                                       local, &count);
         }
         else
         {
-            r = litryn_path_rectangle_segments(l, tp, rt, bt, local);
+            r = litryn_path_rectangle_segments(box[0], box[1], box[2], box[3], local);
             count = 5;
         }
     }
@@ -1294,7 +1265,8 @@ static litryn_result outline_leaf(const litryn_publishing_view *m, size_t node,
 /* Pixel edge `at` of `count` across `extent` layout units, exactly, rounded down or `up`. */
 static litryn_result pixel_edge(uint32_t at, uint32_t count, int64_t extent, bool up, int64_t *out)
 {
-    litryn_u64 q = 0, rem = 0;
+    litryn_u64 q = 0;
+    litryn_u64 rem = 0;
     const litryn_result r = litryn_integer_product_ratio(at, (litryn_u64)extent, count, &q, &rem);
     if (r != LITRYN_OK)
     {
@@ -1347,8 +1319,10 @@ static litryn_result outline_image(const litryn_publishing_view *m, size_t node,
     else
     {
         const uint32_t *outline = m->outline_spans + file->outline_first;
-        const uint32_t columns = file->pixels[0], rows = file->pixels[1];
-        const int64_t width = box[2] - box[0], height = box[3] - box[1];
+        const uint32_t columns = file->pixels[0];
+        const uint32_t rows = file->pixels[1];
+        const int64_t width = box[2] - box[0];
+        const int64_t height = box[3] - box[1];
         for (uint32_t row = 0; r == LITRYN_OK && row < rows;)
         {
             if (!outline[(size_t)row * 2 + 1])
@@ -1380,9 +1354,11 @@ static litryn_result outline_image(const litryn_publishing_view *m, size_t node,
                         }
                         last = next;
                     }
-                    const uint32_t upper = side ? last : at, lower = side ? at : last;
+                    const uint32_t upper = side ? last : at;
+                    const uint32_t lower = side ? at : last;
                     /* Its pixel edges on the layout grid, exactly, rounded outward. */
-                    int64_t x = 0, y[2] = {0, 0};
+                    int64_t x = 0;
+                    int64_t y[2] = {0, 0};
                     r = pixel_edge(side ? outline[(size_t)at * 2] : outline[(size_t)at * 2 + 1],
                                    columns, width, !side, &x);
                     r = r == LITRYN_OK ? pixel_edge(upper, rows, height, false, &y[0]) : r;
@@ -1517,10 +1493,10 @@ litryn_result litryn_publishing_wrap_outlines(const litryn_publishing *p, size_t
                         : LITRYN_OK;
             }
         }
-        const litryn_layout_unit top = box[1] - o.gap[0] - c->top,
-                                 bottom = box[3] + o.gap[2] - c->top,
-                                 left = box[0] - o.gap[3] - c->left,
-                                 right = box[2] + o.gap[1] - c->left;
+        const litryn_layout_unit top = box[1] - o.gap[0] - c->top;
+        const litryn_layout_unit bottom = box[3] + o.gap[2] - c->top;
+        const litryn_layout_unit left = box[0] - o.gap[3] - c->left;
+        const litryn_layout_unit right = box[2] + o.gap[1] - c->left;
         if (r != LITRYN_OK || right <= 0 || left >= width || bottom <= 0 ||
             top >= c->bottom - c->top || top >= bottom || left >= right)
         {
@@ -1595,7 +1571,8 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *p, size_t fr
     for (size_t k = first; k < chords->length; ++k)
     {
         const litryn_path_chord *c = (const litryn_path_chord *)chords->data + k;
-        const int64_t xs[2] = {c->x0, c->x1}, ys[2] = {c->y0, c->y1};
+        const int64_t xs[2] = {c->x0, c->x1};
+        const int64_t ys[2] = {c->y0, c->y1};
         for (size_t e = 0; e < 2; ++e)
         {
             box[0] = xs[e] < box[0] ? xs[e] : box[0];
@@ -1679,10 +1656,12 @@ typedef struct room_edge
 /* An edge's x at height y (y0 <= y <= y1), rounded up or down. */
 static litryn_result edge_x(const room_edge *e, int64_t y, bool up, int64_t *out)
 {
-    const litryn_u64 t = (litryn_u64)(y - e->y0), dy = (litryn_u64)(e->y1 - e->y0);
+    const litryn_u64 t = (litryn_u64)(y - e->y0);
+    const litryn_u64 dy = (litryn_u64)(e->y1 - e->y0);
     const bool rising = e->x1 >= e->x0;
     const litryn_u64 dx = rising ? (litryn_u64)(e->x1 - e->x0) : (litryn_u64)(e->x0 - e->x1);
-    litryn_u64 q = 0, rem = 0;
+    litryn_u64 q = 0;
+    litryn_u64 rem = 0;
     if (t && dx)
     {
         litryn_result r = litryn_integer_product_ratio(t, dx, dy, &q, &rem);
@@ -1699,7 +1678,8 @@ static litryn_result edge_x(const room_edge *e, int64_t y, bool up, int64_t *out
 
 static int compare_heights(const void *a, const void *b)
 {
-    const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    const int64_t x = *(const int64_t *)a;
+    const int64_t y = *(const int64_t *)b;
     return (x > y) - (x < y);
 }
 
@@ -1712,7 +1692,8 @@ typedef struct room_cut
 
 static int compare_cuts(const void *a, const void *b)
 {
-    const room_cut *x = a, *y = b;
+    const room_cut *x = a;
+    const room_cut *y = b;
     if (x->key0 + (x->key1 - x->key0) / 2 != y->key0 + (y->key1 - y->key0) / 2)
     {
         return x->key0 + (x->key1 - x->key0) / 2 < y->key0 + (y->key1 - y->key0) / 2 ? -1 : 1;
@@ -1734,10 +1715,11 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out_count = 0;
-    const int64_t band_top = top - inset, band_bottom = (bottom > top ? bottom : top + 1) + inset;
+    const int64_t band_top = top - inset;
+    const int64_t band_bottom = (bottom > top ? bottom : top + 1) + inset;
     /* Edges, their cuts across a part, and the heights with three interval lists. */
     const size_t slots = count + 1;
-    const size_t numbers = (2 * count + 2) + 3 * 2 * slots;
+    const size_t numbers = (2 * count + 2) + 6 * slots;
     room_edge *edges = NULL;
     room_cut *cuts = NULL;
     int64_t *heights = NULL;
@@ -1762,11 +1744,15 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
         return r;
     }
     int64_t *kept = heights + (2 * count + 2);
-    int64_t *part = kept + 2 * slots, *into = part + 2 * slots;
-    size_t edge_count = 0, height_count = 0, kept_count = 0;
+    int64_t *part = kept + 2 * slots;
+    int64_t *into = part + 2 * slots;
+    size_t edge_count = 0;
+    size_t height_count = 0;
+    size_t kept_count = 0;
     bool any = false; /* Whether `kept` holds a part's intervals yet. */
     /* The rings' straight edges, horizontal ones aside (they bound nothing between heights). */
-    int64_t start[2] = {0, 0}, at[2] = {0, 0};
+    int64_t start[2] = {0, 0};
+    int64_t at[2] = {0, 0};
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_path_segment *s = &rings[i];
@@ -1823,7 +1809,8 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
     qsort(heights, height_count, sizeof(*heights), compare_heights);
     for (size_t h = 0; r == LITRYN_OK && h + 1 < height_count; ++h)
     {
-        const int64_t a = heights[h], b = heights[h + 1];
+        const int64_t a = heights[h];
+        const int64_t b = heights[h + 1];
         if (a == b)
         {
             continue;
@@ -1856,12 +1843,16 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
             {
                 continue;
             }
-            int64_t l0 = 0, l1 = 0, r0 = 0, r1 = 0;
+            int64_t l0 = 0;
+            int64_t l1 = 0;
+            int64_t r0 = 0;
+            int64_t r1 = 0;
             r = edge_x(&edges[cuts[k].edge], a, true, &l0);
             r = r == LITRYN_OK ? edge_x(&edges[cuts[k].edge], b, true, &l1) : r;
             r = r == LITRYN_OK ? edge_x(&edges[cuts[k + 1].edge], a, false, &r0) : r;
             r = r == LITRYN_OK ? edge_x(&edges[cuts[k + 1].edge], b, false, &r1) : r;
-            const int64_t lo = l0 > l1 ? l0 : l1, hi = r0 < r1 ? r0 : r1;
+            const int64_t lo = l0 > l1 ? l0 : l1;
+            const int64_t hi = r0 < r1 ? r0 : r1;
             if (r != LITRYN_OK || lo >= hi)
             {
                 continue;
@@ -1889,7 +1880,9 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
             continue;
         }
         /* What holds over both: the two lists intersected. */
-        size_t n = 0, i = 0, j = 0;
+        size_t n = 0;
+        size_t i = 0;
+        size_t j = 0;
         while (i < kept_count && j < part_count)
         {
             const int64_t lo = kept[2 * i] > part[2 * j] ? kept[2 * i] : part[2 * j];
@@ -1920,7 +1913,8 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
         const int64_t width = right - left;
         for (size_t i = 0; i < kept_count; ++i)
         {
-            int64_t lo = kept[2 * i] + inset, hi = kept[2 * i + 1] - inset;
+            int64_t lo = kept[2 * i] + inset;
+            int64_t hi = kept[2 * i + 1] - inset;
             lo = lo > left ? lo : left;
             hi = hi < right ? hi : right;
             if (hi > lo && (hi - lo) >= width / 4 + (width % 4 != 0) &&
@@ -1944,7 +1938,8 @@ static litryn_result rings_extent(const litryn_path_segment *rings, size_t count
                                   int64_t hi, int64_t *least, int64_t *most, bool *met)
 {
     *met = false;
-    int64_t start[2] = {0, 0}, at[2] = {0, 0};
+    int64_t start[2] = {0, 0};
+    int64_t at[2] = {0, 0};
     for (size_t i = 0; i < count; ++i)
     {
         const litryn_path_segment *s = &rings[i];
@@ -1983,8 +1978,10 @@ static litryn_result rings_extent(const litryn_path_segment *rings, size_t count
             {
                 continue;
             }
-            const int64_t a = e.y0 > lo ? e.y0 : lo, b = e.y1 < hi ? e.y1 : hi;
-            int64_t lows[2], highs[2];
+            const int64_t a = e.y0 > lo ? e.y0 : lo;
+            const int64_t b = e.y1 < hi ? e.y1 : hi;
+            int64_t lows[2];
+            int64_t highs[2];
             litryn_result r = edge_x(&e, a, false, &lows[0]);
             r = r == LITRYN_OK ? edge_x(&e, b, false, &lows[1]) : r;
             r = r == LITRYN_OK ? edge_x(&e, a, true, &highs[0]) : r;
@@ -2043,7 +2040,8 @@ litryn_result litryn_publishing_outline_cut(
             status = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        int64_t least = 0, most = 0;
+        int64_t least = 0;
+        int64_t most = 0;
         bool met = false;
         status = rings_extent(rings + o->first, o->count, top - o->gap[2], band_bottom + o->gap[0],
                               &least, &most, &met);

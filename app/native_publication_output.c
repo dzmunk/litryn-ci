@@ -3372,6 +3372,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             }
             if (r == LITRYN_OK && take)
             {
+                parts.relocation_initial = local.relocation_initial;
                 parts.relocation_target = stop.target;
                 parts.relocation_stop = anchor;
                 parts.relocation_focus = focus;

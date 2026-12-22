@@ -1113,7 +1113,8 @@ static litryn_result push_owned_children(litryn_authored_profile_projection *pro
         return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
                       LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
     }
-    size_t low, high;
+    size_t low;
+    size_t high;
     status = window_children(projection, owner, info.child_count, &low, &high);
     if (status != LITRYN_OK)
     {
@@ -1514,7 +1515,7 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
          * note's body is planned on its own); a \verb's literal text likewise, typed into in
          * place. */
         if (projection->windowed && construct.complete &&
-            (construct.core_form == LITRYN_AUTHORED_CORE_NOTE ||
+            (litryn_authored_core_note(construct.core_form) ||
              construct.core_form == LITRYN_AUTHORED_CORE_CODE ||
              construct.core_form == LITRYN_AUTHORED_CORE_REF ||
              construct.core_form == LITRYN_AUTHORED_CORE_PAGE_NUMBER ||

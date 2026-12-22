@@ -472,13 +472,9 @@ static litryn_result frame_vertical_intrinsic(void *user,
 static litryn_result rooms_open(frame_composition *f)
 {
     const size_t count = f->flow.region_count;
-    if (!count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if (f->rooms)
     {
-        return LITRYN_OK;
+        return count && f->shaped && f->along ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_result r = LITRYN_OK;
     if (!f->outline_rings.element_size)
@@ -499,6 +495,11 @@ static litryn_result rooms_open(frame_composition *f)
     {
         return r;
     }
+    /* Zero regions produce no storage. Only publish a complete set. */
+    if (!f->rooms || !f->shaped || !f->along)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     memset(f->rooms, 0, count * sizeof(*f->rooms));
     memset(f->shaped, 0, count * sizeof(*f->shaped));
     memset(f->along, 0, count * sizeof(*f->along));
@@ -517,90 +518,7 @@ static litryn_result rooms_open(frame_composition *f)
             return status_; \
     } while (0)
 
-/* Split paragraphs' lanes (`split`, LANGUAGE §4): in a thread whose frames' columns are all
- * as wide, exactly, each lane is the narrowest column, or an upright table cell's content (its
- * cell_edges), less the gutters over the lanes, rounded down (litryn_publishing_lane_width), and
- * the paragraph's lines are set in it as in a column of that width, its indent included. The
- * first paragraph that cannot be split is refused, and stands in set without lanes
- * (litryn_stand_in). */
-static litryn_result frame_lanes(frame_composition *f, const litryn_publishing_view *model)
-{
-    const litryn_text_layout_frames *input = f->request->frames;
-    f->flow.split_count = f->paragraphs;
-    bool even = true;
-    litryn_quantity first = {0};
-    for (size_t frame = model->stories[input->story].first_frame; even && frame != SIZE_MAX;
-         frame = model->frames[frame].next)
-    {
-        litryn_quantity width;
-        FRAME_TRY(litryn_publishing_column_width(input->publishing, frame, &width));
-        if (frame == model->stories[input->story].first_frame)
-        {
-            first = width;
-        }
-        else
-        {
-            FRAME_TRY(litryn_quantity_equal(first, width, &even));
-        }
-    }
-    f->lanes_even = even;
-    return LITRYN_OK;
-}
-
-/* Spanning paragraphs (`span`, LANGUAGE §4): in a thread whose frames have as many columns of
- * one width a gutter apart, exactly, a paragraph spans its columns, all of them when the frame has
- * fewer, from the first, or for a right-to-left paragraph spanning fewer than all to the last, at
- * the narrowest such span of the thread's frames (litryn_paragraph_flow.span_columns). In frames
- * all of one column nothing spans. The first that cannot span is refused: a list item, a table's
- * paragraph (LANGUAGE §8), a split paragraph or one with a drop cap wherever it stands, or any
- * in frames of other columns, and stands in set without its span (litryn_stand_in). */
-static litryn_result frame_spans(frame_composition *f, const litryn_publishing_view *model)
-{
-    const litryn_text_layout_frames *input = f->request->frames;
-    const size_t head = model->stories[input->story].first_frame;
-    if (head == SIZE_MAX)
-    {
-        return LITRYN_OK; /* A story in no frame is unplaced, its text overset whole. */
-    }
-    bool even = true;
-    {
-        litryn_quantity width;
-        FRAME_TRY(litryn_publishing_column_width(input->publishing, head, &width));
-        for (size_t frame = model->frames[head].next; even && frame != SIZE_MAX;
-             frame = model->frames[frame].next)
-        {
-            litryn_quantity other;
-            FRAME_TRY(litryn_publishing_column_width(input->publishing, frame, &other));
-            FRAME_TRY(litryn_quantity_equal(width, other, &even));
-            const litryn_quantity g = {.kind = LITRYN_QUANTITY_LENGTH,
-                                       .as.length =
-                                           model->frames[head].lengths[LITRYN_PUBLISHING_GUTTER]};
-            const litryn_quantity h = {.kind = LITRYN_QUANTITY_LENGTH,
-                                       .as.length =
-                                           model->frames[frame].lengths[LITRYN_PUBLISHING_GUTTER]};
-            bool gutter = true;
-            FRAME_TRY(litryn_quantity_equal(g, h, &gutter));
-            even = even && gutter && model->frames[frame].columns == model->frames[head].columns;
-        }
-    }
-    const size_t columns = model->frames[head].columns;
-    /* Frames all of one column take a span as their column, whatever their widths. */
-    bool multiple = columns > 1;
-    for (size_t frame = head; frame != SIZE_MAX && !multiple; frame = model->frames[frame].next)
-    {
-        multiple = model->frames[frame].columns > 1;
-    }
-    f->spans_framed = true;
-    f->spans_uneven = multiple && !even;
-    if (columns >= 2) /* A one-column frame's span is its column. */
-    {
-        f->flow.span_count = f->paragraphs;
-        f->span_frame_columns = columns;
-    }
-    return LITRYN_OK;
-}
-
-/* The first paragraph that cannot span (frame_spans), refused. */
+/* The first paragraph that cannot span (LANGUAGE §4), refused. */
 static void spans_refused(frame_composition *f)
 {
     const litryn_text_layout_frames *input = f->request->frames;
@@ -741,21 +659,11 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
     f->flow.vertical = frame_vertical;
     f->flow.vertical_intrinsic = frame_vertical_intrinsic;
     f->flow.vertical_user = f;
-    size_t frame = model.stories[input->story].first_frame;
-    size_t visits = 0;
-    bool balanced = false;
-    while (frame != SIZE_MAX)
-    {
-        if (frame >= model.frame_count || ++visits > model.frame_count ||
-            model.frames[frame].story != input->story ||
-            model.frames[frame].columns > SIZE_MAX - f->flow.region_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        f->flow.region_count += model.frames[frame].columns;
-        balanced |= model.frames[frame].column_balance && model.frames[frame].columns > 1;
-        frame = model.frames[frame].next;
-    }
+    const litryn_publishing_story *story = &model.stories[input->story];
+    const litryn_publishing_thread_columns *thread = &story->columns;
+    FRAME_TRY(thread->status);
+    f->flow.region_count = thread->regions;
+    const bool balanced = thread->balanced;
     /* Frames whose columns balance (litryn_paragraph_flow.balance): the one holding the last
      * line does. */
     if (balanced)
@@ -799,15 +707,7 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
                                         _Alignof(unsigned char), (void **)&f->flow.region_starts));
     }
     /* A frame's first baseline (litryn_paragraph_flow.first_kinds): only with one written. */
-    f->first_framed = SIZE_MAX;
-    for (frame = model.stories[input->story].first_frame; frame != SIZE_MAX;
-         frame = model.frames[frame].next)
-    {
-        if (model.frames[frame].first_baseline && f->first_framed == SIZE_MAX)
-        {
-            f->first_framed = frame;
-        }
-    }
+    f->first_framed = thread->first_baseline;
     if (f->first_framed != SIZE_MAX)
     {
         FRAME_TRY(litryn_frame_allocate(f, f->flow.region_count, sizeof(*f->first_kinds),
@@ -822,9 +722,8 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
     }
     size_t region = 0;
     size_t previous_page = SIZE_MAX;
-    litryn_layout_unit narrowest = 0; /* The thread's narrowest column, which sets lane widths. */
-    for (frame = model.stories[input->story].first_frame; frame != SIZE_MAX;
-         frame = model.frames[frame].next)
+    const litryn_layout_unit narrowest = thread->narrowest;
+    for (size_t frame = story->first_frame; frame != SIZE_MAX; frame = model.frames[frame].next)
     {
         for (size_t i = 0; i < model.frames[frame].columns; ++i)
         {
@@ -865,9 +764,11 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
             }
             ((litryn_paragraph_region *)f->flow.regions)[region++] = (litryn_paragraph_region){
                 .measure = box.right - box.left, .extent = box.bottom - box.top};
-            narrowest =
-                region == 1 || box.right - box.left < narrowest ? box.right - box.left : narrowest;
         }
+    }
+    if (region != f->flow.region_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* Text wrap (LANGUAGE §5): the blocks each wrap on a column's page makes there, read from
      * the graph as pagination reads them (litryn_publishing_wraps). */
@@ -1112,11 +1013,19 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
     {
         /* A footnote's split paragraph sets its lanes in its area, whose measure is the
          * narrowest column's as theirs is (litryn_paragraph_flow.note_measure). */
-        FRAME_TRY(frame_lanes(f, &model));
+        f->flow.split_count = f->paragraphs;
+        f->lanes_even = !thread->unequal;
     }
-    if (spanning)
+    if (spanning && story->first_frame != SIZE_MAX)
     {
-        FRAME_TRY(frame_spans(f, &model));
+        f->spans_framed = true;
+        f->spans_uneven = thread->uneven_span;
+        const size_t count = model.frames[story->first_frame].columns;
+        if (count >= 2)
+        {
+            f->flow.span_count = f->paragraphs;
+            f->span_frame_columns = count;
+        }
     }
     FRAME_TRY(litryn_paragraph_set_build(f, shape, &shaped, &items, narrowest, last, work));
     const litryn_driver_sequence *rows = f->set.rows.sequence;

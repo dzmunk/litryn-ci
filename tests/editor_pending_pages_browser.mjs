@@ -112,14 +112,41 @@ try {
                     JSON.stringify([from, await wholeCompletions(), now]),
             );
         };
-        // The page shows the current revision and publication, every page exact unless `whole`
-        // is false.
-        const ready = (whole = true) =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${frame})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        // Each completion batch in verify mode checks against a full cold publication.
+        // Bound each wait by progress in exact pages of this revision. A new publication
+        // alone cannot extend the wait, and the last batch must still finish.
+        const ready = async (whole = true) => {
+            const { document, revision } = app.snapshot();
+            let exact = -1;
+            let pages;
+            let done = false;
+            while (!done) {
+                await b.wait(async () => {
+                    const state = app.snapshot();
+                    check(
+                        state.document === document && state.revision === revision,
+                        'the document and revision stay fixed while completing pages',
+                    );
+                    const shown = await b.evaluate(
+                        `(()=>{const p=document.querySelector(${frame})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(revision)}&&p.identity.publication===${JSON.stringify(state.artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'?{pending:p.pendingPages()}:null;})()`,
+                    );
+                    if (!shown) return false;
+                    if (!whole || !shown.pending) {
+                        done = true;
+                        return true;
+                    }
+                    const pending = shown.pending;
+                    pages ??= pending.pages;
+                    check(
+                        pending.pages === pages && pending.exact < pages && pending.exact >= exact,
+                        'completion preserves the page count and every exact page',
+                    );
+                    if (pending.exact === exact) return false;
+                    exact = pending.exact;
+                    return true;
+                });
+            }
+        };
         // The page's sections: how many, which are pending, which are blank (no glyph run).
         const sections = () =>
             b.evaluate(

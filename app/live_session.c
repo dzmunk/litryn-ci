@@ -5773,7 +5773,7 @@ static bool core_list(litryn_authored_core_form form)
 static bool core_counted(litryn_authored_core_form form)
 {
     return form == LITRYN_AUTHORED_CORE_HEADING || form == LITRYN_AUTHORED_CORE_FIGURE ||
-           form == LITRYN_AUTHORED_CORE_TABLE || form == LITRYN_AUTHORED_CORE_NOTE ||
+           form == LITRYN_AUTHORED_CORE_TABLE || litryn_authored_core_note(form) ||
            form == LITRYN_AUTHORED_CORE_EQUATION;
 }
 

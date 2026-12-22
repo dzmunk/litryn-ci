@@ -465,7 +465,7 @@ litryn_result litryn_typography_build_cell(litryn_typography_builder *b,
 litryn_result litryn_typography_build_native(litryn_typography_builder *b,
                                              const litryn_content_value *value,
                                              litryn_content_handle node, size_t parent, size_t edge,
-                                             litryn_typography_shape *shape, size_t *context);
+                                             litryn_typography_shape *out, size_t *context);
 /* What a reference shows of its target entry, `show` (shape.reference_show less one) its part:
  * its label, number, title, or label and title. The bytes appended to `out`, and in *title_at
  * where its title starts, SIZE_MAX for none. The text the typography gives the reference. */

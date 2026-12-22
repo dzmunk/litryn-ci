@@ -241,7 +241,8 @@ static litryn_result paint_head(paint_stream *t, const litryn_text_svg_graphic *
     if (head.gradient.count)
     {
         /* Its stroke's gradient, the same span, relative to its own corner. */
-        const int64_t dx = stroke->left - head.left, dy = stroke->top - head.top;
+        const int64_t dx = stroke->left - head.left;
+        const int64_t dy = stroke->top - head.top;
         head.gradient.geometry[0] += dx;
         head.gradient.geometry[1] += dy;
         if (!head.gradient.radial)
@@ -447,7 +448,10 @@ static litryn_result paint_edges(paint_stream *t, const litryn_publishing_graphi
         TRY(litryn_native_scene_stream_add(t, paint));
     }
     /* Where each edge starts and ends, and the corner after it, on the edges' own lines. */
-    const litryn_layout_unit l = box->left, r = box->right, top = box->top, b = box->bottom;
+    const litryn_layout_unit l = box->left;
+    const litryn_layout_unit r = box->right;
+    const litryn_layout_unit top = box->top;
+    const litryn_layout_unit b = box->bottom;
     const litryn_layout_unit starts[4][2] = {
         {l, at.at[0]}, {at.at[1], top}, {r, at.at[2]}, {at.at[3], b}};
     const litryn_layout_unit ends[4][2] = {
@@ -466,7 +470,8 @@ static litryn_result paint_edges(paint_stream *t, const litryn_publishing_graphi
         size_t k = first;
         bool arc = false;
         litryn_layout_unit point[2];
-        litryn_path_segment whole, halves[2];
+        litryn_path_segment whole;
+        litryn_path_segment halves[2];
         if (box->corner[k])
         {
             /* From the corner before it: the second half of its arc, or its diagonal. */
@@ -594,7 +599,8 @@ static litryn_result paint_shape(paint_stream *t, const litryn_publishing_graphi
         for (size_t end = 0; end < 2; ++end)
         {
             const unsigned kind = end ? parts->line->line.end : parts->line->line.start;
-            int64_t at[2], away[2];
+            int64_t at[2];
+            int64_t away[2];
             if (kind && outline_end(paint.path, paint.path_count, end, at, away))
             {
                 at[0] += origin.left;
@@ -622,7 +628,8 @@ static litryn_result paint_shape(paint_stream *t, const litryn_publishing_graphi
         TRY(stroke_gradient(t, &parts->gradients->fill, &paint));
         TRY(litryn_native_scene_stream_add(t, &paint));
         /* Its arrowheads, at its start and its end, pointing away from it. */
-        const int64_t start[2] = {box.left, box.top}, end[2] = {box.right, box.bottom};
+        const int64_t start[2] = {box.left, box.top};
+        const int64_t end[2] = {box.right, box.bottom};
         const int64_t back[2] = {box.left - box.right, box.top - box.bottom};
         const int64_t on[2] = {box.right - box.left, box.bottom - box.top};
         if (parts->line->line.start)
@@ -802,8 +809,8 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
     {
         TRY(litryn_native_scene_frame_unit(f->lengths[k], &v[k]));
     }
-    const litryn_layout_unit inset = v[LITRYN_PUBLISHING_INSET],
-                             gutter = v[LITRYN_PUBLISHING_GUTTER];
+    const litryn_layout_unit inset = v[LITRYN_PUBLISHING_INSET];
+    const litryn_layout_unit gutter = v[LITRYN_PUBLISHING_GUTTER];
     const litryn_layout_unit left = v[LITRYN_PUBLISHING_X] + inset;
     const litryn_layout_unit width = v[LITRYN_PUBLISHING_WIDTH] - 2 * inset;
     const litryn_layout_unit columns = (litryn_layout_unit)f->columns;
@@ -817,7 +824,8 @@ static litryn_result paint_frame_rules(paint_stream *t, const litryn_publishing_
     const litryn_native_scene_line *lines = s->lines.data;
     const child *children = s->children.data;
     unsigned held = 0;
-    litryn_layout_unit top = 0, foot = 0;
+    litryn_layout_unit top = 0;
+    litryn_layout_unit foot = 0;
     for (size_t k = t->before; k < s->lines.length; ++k)
     {
         TRY(charge(s, 1));
@@ -979,7 +987,8 @@ static litryn_result paint_bent_box(paint_stream *t, const litryn_paragraph_box 
     litryn_native_scene *s = t->s;
     REQUIRE(t->publishing && !t->bend);
     box_bend b = {.left = left, .anchor = anchor};
-    litryn_vector chords = {0}, whole = {0};
+    litryn_vector chords = {0};
+    litryn_vector whole = {0};
     litryn_result r = litryn_vector_init(&chords, s->allocator, sizeof(litryn_path_chord),
                                          _Alignof(litryn_path_chord));
     r = r == LITRYN_OK ? litryn_vector_init(&whole, s->allocator, sizeof(litryn_path_segment),
@@ -1097,7 +1106,8 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
                                  litryn_text_display_line_placed(d, ref.local)->nudge[1];
         litryn_layout_unit bottom = litryn_text_display_line_placed(d, ref.local)->block_end -
                                     litryn_text_display_line_placed(d, ref.local)->nudge[1];
-        size_t first = litryn_text_display_line_at(d, ref.local).input_line, last = first;
+        size_t first = litryn_text_display_line_at(d, ref.local).input_line;
+        size_t last = first;
         size_t e = k + 1;
         for (; e < s->lines.length; ++e)
         {
@@ -1122,7 +1132,8 @@ static litryn_result paint_paragraph_boxes(paint_stream *t, size_t page, unsigne
             first = line.input_line < first ? line.input_line : first;
             last = line.input_line > last ? line.input_line : last;
         }
-        const bool open_top = first > r->first, open_bottom = last < r->last;
+        const bool open_top = first > r->first;
+        const bool open_bottom = last < r->last;
         litryn_layout_unit inset[4] = {0};
         for (size_t side = 0; side < 4; ++side)
         {
@@ -1398,7 +1409,9 @@ static litryn_result shade_figures(paint_stream *t)
     litryn_native_scene_line *lines = s->lines.data;
     const size_t from =
         ((const litryn_text_svg_graphic *)s->graphics.data)[t->shade_inner].before_line;
-    const size_t to = t->before, page = t->page, start = s->graphics.length;
+    const size_t to = t->before;
+    const size_t page = t->page;
+    const size_t start = s->graphics.length;
     const unsigned masks = t->masks;
     const bool non_printing = t->non_printing;
     REQUIRE(from <= to && to <= s->lines.length);
@@ -1545,7 +1558,8 @@ static size_t artwork_frame(const paint_stream *t, const litryn_publishing_place
         return 0;
     }
     const size_t use = (size_t)(placement - model->placements);
-    size_t low = 0, high = model->instance_count;
+    size_t low = 0;
+    size_t high = model->instance_count;
     while (low < high)
     {
         const size_t middle = low + (high - low) / 2;
@@ -1799,7 +1813,8 @@ static litryn_result text_place_of(const litryn_publishing_view *model,
     }
     /* Text repeated by a use holds none (the graph refuses it there, text_uses). */
     REQUIRE(host < model->frame_count && !model->frames[host].instance);
-    litryn_layout_unit x, y;
+    litryn_layout_unit x;
+    litryn_layout_unit y;
     litryn_affine turn;
     TRY(figure_origin(figure, line, &x, &y, &turn));
     litryn_affine placed = litryn_affine_identity();
@@ -1858,7 +1873,8 @@ static litryn_result collect_text_places(litryn_native_scene *s,
         {
             const litryn_native_table_repeat *r = &repeats[k];
             REQUIRE(r->line < c->display.line_count && r->anchor < c->display.line_count);
-            size_t lo = 0, hi = c->owner->figures.length; /* In line order (repeat_figures). */
+            size_t lo = 0;
+            size_t hi = c->owner->figures.length; /* In line order (repeat_figures). */
             while (lo < hi)
             {
                 const size_t mid = lo + (hi - lo) / 2;
@@ -1926,7 +1942,10 @@ static litryn_result collect_anchor_wraps(litryn_native_scene *s,
             REQUIRE(list[f].line < c->placed_lines && c->display.framed);
             const size_t frame = litryn_text_display_line_frame(&c->display, list[f].line);
             REQUIRE(frame < model->frame_count);
-            litryn_layout_unit x, y, width, height;
+            litryn_layout_unit x;
+            litryn_layout_unit y;
+            litryn_layout_unit width;
+            litryn_layout_unit height;
             litryn_affine turn;
             const litryn_glyph_geometry_line line =
                 litryn_text_display_line_at(&c->display, list[f].line);
@@ -1975,7 +1994,8 @@ static litryn_result figure_paint(paint_stream *t, const litryn_native_figure *f
                                   size_t index, size_t own)
 {
     const litryn_publishing_view *model = t->model;
-    litryn_layout_unit x, y;
+    litryn_layout_unit x;
+    litryn_layout_unit y;
     litryn_affine turn;
     TRY(figure_origin(figure, line, &x, &y, &turn));
     if (figure->artwork)
@@ -2279,7 +2299,8 @@ static litryn_result repeat_figures(paint_stream *t, size_t story, const size_t 
     {
         const litryn_native_table_repeat *r = &repeats[k];
         REQUIRE(r->line < owner->display.line_count && r->anchor < owner->display.line_count);
-        size_t lo = 0, hi = figures; /* In line order: the first on the repeated line. */
+        size_t lo = 0;
+        size_t hi = figures; /* In line order: the first on the repeated line. */
         while (lo < hi)
         {
             const size_t mid = lo + (hi - lo) / 2;
@@ -2345,6 +2366,7 @@ static litryn_result collect_repeats(paint_stream *t, size_t sorted)
     for (size_t i = 0; i < s->children.length; ++i)
     {
         const litryn_native_presentation *p = children[i].owner;
+        REQUIRE(p && children[i].display.line_count <= SIZE_MAX - total);
         any |= p->table_repeats.length && p->figures.length;
         total += children[i].display.line_count;
     }
@@ -2353,7 +2375,8 @@ static litryn_result collect_repeats(paint_stream *t, size_t sorted)
         return LITRYN_OK;
     }
     REQUIRE(total == s->lines.length);
-    size_t *first = NULL, *scene = NULL;
+    size_t *first = NULL;
+    size_t *scene = NULL;
     litryn_result r = litryn_allocate(s->allocator, s->children.length * sizeof(size_t),
                                       _Alignof(size_t), (void **)&first);
     if (r == LITRYN_OK && total)
@@ -2411,87 +2434,6 @@ static litryn_result collect_figures(paint_stream *t)
     return mask_ordinals(s);
 }
 
-/* A length that may be zero or negative, such as a place in a spread, in layout units. */
-static litryn_result signed_units(litryn_quantity_length length, litryn_layout_unit *out)
-{
-    *out = 0;
-    if (!length.absolute.numerator)
-    {
-        return length.em.numerator ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
-    }
-    const bool negative = length.absolute.negative;
-    length.absolute.negative = false;
-    TRY(litryn_layout_from_length(length, out));
-    *out = negative ? -*out : *out;
-    return LITRYN_OK;
-}
-
-/* Where each page of a spread stands when the editor's preview shows its pages side by side
- * (litryn_text_svg_spread_page), from its place in the spread and its paper; a page alone has kind
- * zero. A spread's pages are consecutive in page order, its first marked by the spread's call. */
-litryn_result litryn_native_scene_spread_places(litryn_native_scene *s,
-                                                const litryn_publishing_view *model)
-{
-    TRY(litryn_vector_reserve(&s->spreads, model->page_count));
-    for (size_t p = 0; p < model->page_count;)
-    {
-        size_t end = p + 1;
-        if (model->pages[p].in_spread && model->pages[p].spread.length)
-        {
-            while (end < model->page_count && model->pages[end].in_spread &&
-                   !model->pages[end].spread.length)
-            {
-                ++end;
-            }
-        }
-        if (end == p + 1)
-        {
-            const litryn_text_svg_spread_page alone = {0};
-            TRY(litryn_vector_append(&s->spreads, &alone, 1));
-            ++p;
-            continue;
-        }
-        /* The box around its pages, then each page's place in it. */
-        litryn_layout_unit low[2] = {INT64_MAX, INT64_MAX}, high[2] = {INT64_MIN, INT64_MIN};
-        for (int pass = 0; pass < 2; ++pass)
-        {
-            litryn_layout_unit bottom = 0;
-            for (size_t k = p; k < end; ++k)
-            {
-                TRY(charge(s, 1));
-                const litryn_publishing_page *page = &model->pages[k];
-                litryn_layout_unit at[2], size[2];
-                TRY(signed_units(page->spread_at[0], &at[0]));
-                TRY(signed_units(page->spread_at[1], &at[1]));
-                TRY(litryn_layout_from_length(page->width, &size[0]));
-                TRY(litryn_layout_from_length(page->height, &size[1]));
-                if (!pass)
-                {
-                    for (size_t axis = 0; axis < 2; ++axis)
-                    {
-                        low[axis] = at[axis] < low[axis] ? at[axis] : low[axis];
-                        high[axis] =
-                            at[axis] + size[axis] > high[axis] ? at[axis] + size[axis] : high[axis];
-                    }
-                    continue;
-                }
-                const litryn_text_svg_spread_page place = {
-                    .kind = k == p         ? 1
-                            : k + 1 == end ? 3
-                                           : 2,
-                    .left = at[0] - low[0],
-                    .half = (high[0] - low[0]) / 2,
-                    .rise = k == p ? at[1] - low[1] : at[1] - bottom,
-                    .tail = k + 1 == end ? high[1] - (at[1] + size[1]) : 0};
-                bottom = at[1] + size[1];
-                TRY(litryn_vector_append(&s->spreads, &place, 1));
-            }
-        }
-        p = end;
-    }
-    return LITRYN_OK;
-}
-
 /* The ordered tree of every page, as paint: each group with an effect is one bracket around its
  * children, whose text lines are contiguous because they sort by paint position. */
 litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
@@ -2530,7 +2472,6 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
         t.boxes |= children[i].owner &&
                    (children[i].owner->box_runs.length || children[i].owner->table_paints.length);
     }
-    size_t row = 0;
     for (size_t page = 0; page < model->page_count; ++page)
     {
         t.page = page;
@@ -2556,9 +2497,10 @@ litryn_result litryn_native_scene_collect_graphics(litryn_native_scene *s,
         } \
         ++t.before; \
     }
-        for (; row < model->layer_count && model->layers[row].page == page; ++row)
+        for (size_t row = 0; row < model->pages[page].layer_count; ++row)
         {
-            const litryn_publishing_layer *layer = &model->layers[row];
+            const litryn_publishing_layer local = litryn_publishing_layer_at(model, page, row);
+            const litryn_publishing_layer *layer = &local;
             /* What closes belongs to the rows before, in their document layer. */
             while (open_count && layer->depth <= open[open_count - 1].depth)
             {

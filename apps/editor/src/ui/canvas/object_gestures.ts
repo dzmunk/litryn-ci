@@ -2,8 +2,8 @@
 // resize), the drag shows its exact displacement, and the release commits it once. A read in
 // flight changes neither the publication nor the source, so a press starts through it. While the
 // publication is not current a press waits for the next one with the drag made meanwhile
-// (installation.ts `ObjectPress`), on the new page too. Enter or a double click edits a frame's text; Delete removes it; the arrows nudge,
-// Alt+arrows resize, Shift takes an eighth of an inch.
+// (installation.ts `ObjectPress`), on the new page too. A double click edits a frame's text.
+import { objectKeydown } from './object_keys';
 import {
     fittingGroup,
     localSteps,
@@ -28,7 +28,7 @@ import { captured, carryPress, followPress, pressLife } from './waiting_press';
 type At = { clientX: number; clientY: number; shiftKey?: boolean; altKey?: boolean };
 type Grip = Pick<ObjectPress, 'resize' | 'turn' | 'edge'>;
 
-type ObjectHandle = {
+export type ObjectHandle = {
     object: CanvasObject;
     page: SVGSVGElement;
     layer: SVGGElement;
@@ -69,7 +69,7 @@ export function bindObject(h: Handles, o: ObjectHandle) {
             },
             { signal },
         );
-    o.layer.addEventListener('keydown', (event) => keyed(h, o, event), { signal });
+    o.layer.addEventListener('keydown', (event) => objectKeydown(h, o, event), { signal });
 }
 
 function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
@@ -317,84 +317,4 @@ function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
     o.draw();
     o.preview?.end();
     h.inst.report(say('canvas.drag-interrupted'));
-}
-
-function keyed(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
-    const { inst, gestures } = h;
-    const object = o.object;
-    if (!event.isTrusted) return;
-    // Neither a read nor a publication on its way takes Enter into the frame's text away: the
-    // entry waits for the page, and refuses if the handle's source has changed.
-    if (event.key === 'Enter' && 'story' in object) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        inst.ports.edit?.(object, inst.context);
-        return;
-    }
-    if (event.key === 'Escape') {
-        delete gestures.nudge;
-        event.preventDefault();
-        gestures.drag = null;
-        o.draw();
-        o.preview?.end();
-        return;
-    }
-    // A nudge follows the same publication-bound path as a drag. A formatting read
-    // started by the click can still be running when the person presses the arrow.
-    const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(event.key);
-    if (direction >= 0 && !event.ctrlKey && !event.metaKey) {
-        if (!gestures.drag && !gestures.waiting) nudge(h, o, event, direction);
-        return;
-    }
-    // The Object shortcuts reach the selected rows through the page's keymap.
-    // A drag or a stale handle cannot initiate an object command.
-    if (gestures.drag || !inst.current()) {
-        if (event.ctrlKey || event.metaKey) event.stopPropagation();
-        return;
-    }
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (event.repeat) return;
-        h.choose(object);
-        inst.ports.action?.('delete', object, inst.context);
-        return;
-    }
-}
-
-function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent, direction: number) {
-    const { inst, gestures } = h;
-    const step = event.shiftKey ? 8 : 1;
-    const dx = direction === 0 ? -step : direction === 1 ? step : 0;
-    const dy = direction === 2 ? -step : direction === 3 ? step : 0;
-    if (inst.kept()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        h.choose(o.object);
-        h.publish(o.object, dx, dy, event.altKey);
-        return;
-    }
-    const publication = inst.ports.held?.();
-    const target = objectKey(o.object);
-    const { context } = inst;
-    if (
-        !publication ||
-        publication === context.key ||
-        gestures.selected !== target ||
-        context.root.activeElement !== o.layer
-    )
-        return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (gestures.nudge) return inst.report(say('editor.still-updating'));
-    gestures.nudge = {
-        target,
-        publication,
-        document: context.document,
-        revision: context.revision,
-        owners: ordinalShape(context.graph),
-        dx,
-        dy,
-        resize: event.altKey,
-    };
 }

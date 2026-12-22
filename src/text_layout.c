@@ -823,7 +823,7 @@ litryn_result litryn_text_layout_span_measure(const litryn_publishing *publishin
     }
     litryn_layout_unit measure = 0;
     for (size_t frame = model.stories[story].first_frame; frame != SIZE_MAX;
-         frame = model.frames[frame].next)
+         frame = litryn_publishing_next_column_frame(publishing, frame))
     {
         const size_t columns = model.frames[frame].columns;
         if (n > columns)

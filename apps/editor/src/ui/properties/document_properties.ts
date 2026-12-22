@@ -11,7 +11,7 @@ import type { UiContext } from '../shell/context';
 import type { IdentityField } from '../../protocol';
 import { type DocumentFacts, documentFacts, sameFacts } from './document_facts';
 import { exceptionsSection } from './exceptions_section';
-import { type Commit, pageCommitter, refusal, showValue } from './field_commit';
+import { type Commit, committer, refusal, showValue } from './field_commit';
 
 type Field = KitTextField;
 interface Bound {
@@ -196,7 +196,7 @@ interface DocumentProperties {
 
 export function createDocumentProperties(ui: UiContext): DocumentProperties {
     const root = make('div', 'properties');
-    const commit = pageCommitter(ui);
+    const commit = committer(ui);
     const identity = identitySection(commit);
     const defaults = textDefaultsSection(commit);
     const exceptions = exceptionsSection(ui, commit);

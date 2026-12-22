@@ -828,6 +828,18 @@ static size_t count_core(const profile_fixture *fixture, litryn_authored_core_fo
     return count;
 }
 
+static bool note_forms(void)
+{
+    const char text[] = "A\\footnote{Here.} B\\endnote{There.} C\\footnote{Again.}\n\n\\endnotes()";
+    profile_fixture fixture;
+    CHECK(fixture_build(&fixture, text, sizeof(text) - 1, false));
+    CHECK(count_core(&fixture, LITRYN_AUTHORED_CORE_FOOTNOTE) == 2);
+    CHECK(count_core(&fixture, LITRYN_AUTHORED_CORE_ENDNOTE) == 1);
+    CHECK(count_core(&fixture, LITRYN_AUTHORED_CORE_ENDNOTES) == 1);
+    fixture_destroy(&fixture);
+    return true;
+}
+
 static bool grammar_counterexamples(void)
 {
     const char intraword[] = "foo@style(font-weight: 700){bar}baz\n";
@@ -1419,6 +1431,7 @@ static bool all_tests(void)
     CHECK(neutral_prefix_witness());
     CHECK(whitespace_and_empty_cases());
     CHECK(rejection_cases());
+    CHECK(note_forms());
     CHECK(grammar_counterexamples());
     CHECK(unrelated_unsupported_owner());
     CHECK(incremental_projection_case());

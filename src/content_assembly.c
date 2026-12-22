@@ -61,7 +61,8 @@ struct litryn_content_assembly
     litryn_authored_handle root, configuration;
     /* The pages written in this story's text, when it is a paginate's: their calls are skipped. */
     const litryn_publishing_page *pages;
-    size_t page_count, flow;
+    const size_t *insertions;
+    size_t insertion_count;
     litryn_vector stack, events, calls, bindings, slots;
     /* This text's endnotes (assembly_note) as their marks are met; the first `collected` are
      * collected. */
@@ -639,7 +640,7 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
             }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NOTE && f->event.collected)
+            else if (litryn_authored_core_note(call.core_form) && f->event.collected)
             {
                 /* Collected by \\endnotes: its body, laid out after its number. */
                 if (!call.complete || !call.has_name || f->info.child_count)
@@ -667,17 +668,14 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
             }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NOTE)
+            else if (litryn_authored_core_note(call.core_form))
             {
                 /* Its mark, a generated leaf; an endnote's body waits for an \\endnotes. */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
-                bool footnote = false;
-                TRY(litryn_semantic_note_footnote(a->request.document.source,
-                                                  a->request.document.source_id, authored,
-                                                  f->event.node, &footnote));
+                const bool footnote = call.core_form == LITRYN_AUTHORED_CORE_FOOTNOTE;
                 const assembly_note met = {
                     .node = f->event.node,
                     .has_reference = f->event.has_reference,
@@ -897,7 +895,7 @@ static litryn_result written_page(litryn_content_assembly *a, litryn_authored_ha
 {
     const litryn_authored_result *authored = a->request.document.authored;
     *out = false;
-    if (a->flow == SIZE_MAX)
+    if (!a->insertion_count)
     {
         return LITRYN_OK;
     }
@@ -913,10 +911,9 @@ static litryn_result written_page(litryn_content_assembly *a, litryn_authored_ha
     {
         return LITRYN_OK;
     }
-    for (size_t p = 0; p < a->page_count && !*out; ++p)
+    for (size_t p = 0; p < a->insertion_count && !*out; ++p)
     {
-        *out = a->pages[p].inserted == a->flow + 1 &&
-               litryn_authored_handle_equal(a->pages[p].call, call);
+        *out = litryn_authored_handle_equal(a->pages[a->insertions[p]].call, call);
     }
     return LITRYN_OK;
 }
@@ -1260,8 +1257,8 @@ static litryn_result initialize(litryn_content_assembly *a)
     }
     litryn_authored_handle selected = a->root;
     a->pages = NULL;
-    a->page_count = 0;
-    a->flow = SIZE_MAX;
+    a->insertions = NULL;
+    a->insertion_count = 0;
     if (a->request.document.publishing)
     {
         TRY(litryn_publishing_bind(a->request.document.publishing, a->request.document.source,
@@ -1272,15 +1269,17 @@ static litryn_result initialize(litryn_content_assembly *a)
         TRY(litryn_publishing_get(a->request.document.publishing, &view));
         if (a->request.document.story < view.story_count)
         {
-            a->wrapper = view.stories[a->request.document.story].text_body;
-        }
-        for (size_t t = 0; t < view.sequence_count; ++t)
-        {
-            if (view.sequences[t].story == a->request.document.story)
+            const litryn_publishing_story *story = view.stories + a->request.document.story;
+            a->wrapper = story->text_body;
+            if (story->sequence < view.sequence_count)
             {
-                a->flow = t;
-                a->pages = view.pages;
-                a->page_count = view.page_count;
+                const litryn_publishing_sequence *flow = view.sequences + story->sequence;
+                if (flow->insertion_count)
+                {
+                    a->insertions = view.insertions + flow->first_insertion;
+                    a->pages = view.pages;
+                    a->insertion_count = flow->insertion_count;
+                }
             }
         }
     }

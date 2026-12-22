@@ -7,14 +7,19 @@
  * reads (its labels) and each heading's, figure's and table's first placed line, which contents
  * and running heads read; and whether an edited paragraph holds one of them. */
 
-/* The nearest enclosing construct of one of the two forms, authored or generated: its handle, or
+/* The authored forms a reader accepts in a single walk of the owner chain. */
+static inline litryn_u64 litryn_native_form(litryn_authored_core_form form)
+{
+    _Static_assert(LITRYN_AUTHORED_CORE_LAST < 64, "an authored form must fit the set");
+    return (litryn_u64)1 << form;
+}
+
+/* The nearest enclosing construct of the requested forms, authored or generated: its handle, or
  * its context when a call built it. Contexts are the tree realization made, so this reads what the
  * text really sits in, including text a \\ref generated. */
 litryn_result litryn_native_enclosing(const litryn_typography_result *typography,
                                       const litryn_authored_result *authored, size_t context,
-                                      litryn_authored_core_form first,
-                                      litryn_authored_core_form second,
-                                      litryn_typography_semantic generated_first,
+                                      litryn_u64 forms, litryn_typography_semantic generated_first,
                                       litryn_typography_semantic generated_second,
                                       litryn_authored_handle *out, size_t *out_generated);
 

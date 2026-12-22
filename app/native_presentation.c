@@ -1887,44 +1887,17 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             s = litryn_vector_init(&frame_placements, a, sizeof(litryn_text_layout_placement),
                                    _Alignof(litryn_text_layout_placement));
         }
-        /* A table's columns resolve against its thread's narrowest column (LANGUAGE §8), as
-         * lanes and spans do, in a thread whose frames' columns are exactly as wide: columns of one
-         * width may round a unit apart, and a unit wider column gives its cells' text the unit, as
-         * a paragraph box's insets do. An unplaced story's is its virtual measure. */
-        litryn_layout_unit table_measure = measure;
-        bool table_unequal = false, table_first = true;
-        litryn_quantity table_width = {0};
-        for (size_t frame = model.stories[policy->story].first_frame;
-             s == LITRYN_OK && frame != SIZE_MAX && frame < model.frame_count;
-             frame = model.frames[frame].next)
+        /* Tables, split paragraphs and spans read the same thread geometry.
+         * An unplaced story uses its virtual measure. */
+        const litryn_publishing_thread_columns *thread = &model.stories[policy->story].columns;
+        if (s == LITRYN_OK)
         {
-            litryn_quantity width;
-            bool even = true;
-            s = litryn_publishing_column_width(policy->publishing, frame, &width);
-            if (s == LITRYN_OK && !table_first)
-            {
-                s = litryn_quantity_equal(table_width, width, &even);
-            }
-            table_unequal |= !even;
-            table_width = table_first ? width : table_width;
-            for (size_t k = 0; s == LITRYN_OK && k < model.frames[frame].columns; ++k)
-            {
-                litryn_publishing_column_box box;
-                s = litryn_publishing_column_materialize(policy->publishing, frame, k, &box);
-                const litryn_layout_unit column = box.right - box.left;
-                table_measure = table_first || column < table_measure ? column : table_measure;
-                table_first = false;
-            }
+            s = thread->status;
         }
+        const litryn_layout_unit table_measure = thread->regions ? thread->narrowest : measure;
+        const bool table_unequal = thread->unequal;
         p.table_measure = table_measure;
-        /* A spanning table's measure, as text layout makes a span's (`span`, LANGUAGE §4): of
-         * as many columns as every frame of the thread has, at most. */
-        size_t columns = SIZE_MAX;
-        for (size_t frame = model.stories[policy->story].first_frame;
-             frame != SIZE_MAX && frame < model.frame_count; frame = model.frames[frame].next)
-        {
-            columns = model.frames[frame].columns < columns ? model.frames[frame].columns : columns;
-        }
+        const size_t columns = thread->minimum;
         /* [0] and [1] the narrowest column, [n] n columns side by side, the last all of them. */
         const size_t spans = columns != SIZE_MAX && columns >= 2 ? columns + 1 : 1;
         if (s == LITRYN_OK && !p.table_spans.element_size)
