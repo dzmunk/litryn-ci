@@ -51,9 +51,8 @@ typedef struct litryn_stage_work
     /* Paragraph shaper input, including probes and retries, excluding context. */
     size_t shaper_bytes;
     /* Glyph geometry's runs made (litryn_glyph_geometry_work.runs_made), its walks of its runs
-     * whose change was found over every line because the one found near the edit did not stand
-     * (runs_rederived), and those made whole because neither stood, a defect (runs_redone):
-     * always zero. */
+     * whose change was found over every line and not in the composition's patch alone
+     * (runs_rederived), and those made whole, a defect (runs_redone): always zero. */
     size_t runs_made, runs_rederived, runs_redone;
     /* Searches for paragraph labels in paragraph order, excluding sequential reads. */
     size_t label_seeks;

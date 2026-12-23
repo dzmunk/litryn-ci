@@ -60,6 +60,48 @@ static bool reserve_record(test_allocator_state *state)
     return true;
 }
 
+/* What fresh memory holds: as a count or an index, past every bound a check admits. Memory
+ * sanitizer keeps knowing it as unwritten. */
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#define TEST_MEMORY_SANITIZER 1
+#endif
+#endif
+static unsigned char fills[2] = {0xa5, 0x5a};
+
+static void fill(void *memory, size_t size, unsigned char value)
+{
+#ifndef TEST_MEMORY_SANITIZER
+    memset(memory, value, size);
+#else
+    (void)memory;
+    (void)size;
+    (void)value;
+#endif
+}
+
+static void *filled_allocate(void *user, size_t size, size_t alignment)
+{
+    void *memory = NULL;
+    if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
+    {
+        return NULL;
+    }
+    fill(memory, size, *(const unsigned char *)user);
+    return memory;
+}
+
+static void filled_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    (void)user;
+    litryn_deallocate(litryn_allocator_system(), memory, size, alignment);
+}
+
+litryn_allocator test_allocator_filled(bool other)
+{
+    return (litryn_allocator){&fills[other], filled_allocate, filled_deallocate};
+}
+
 static void *tracked_allocate(void *user, size_t size, size_t alignment)
 {
     test_allocator_state *state = user;
@@ -78,6 +120,7 @@ static void *tracked_allocate(void *user, size_t size, size_t alignment)
     {
         return NULL;
     }
+    fill(memory, size, fills[0]);
     place(state->live, state->live_capacity, (test_allocation){memory, size, alignment});
     ++state->allocations;
     ++state->live_count;

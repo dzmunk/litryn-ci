@@ -533,6 +533,7 @@ reader still scans an unaffected range.
   Flows with tables, lanes, wraps, anchored objects or aligned frames are placed whole.
 - Open. Glyph geometry and the display still read every line of a page whose lines moved
   (step 5), each now made on reading. For footnotes that costs more than the lines held before.
+  A flow with a path frame or a turned cell reads all its lines to find a run's.
 - Open. Carry multiple ranges through placement, keep each sizing pass's inputs with its
   plans and reject mixed generations. Retain note measurements across region changes.
 - Done. Sizing and the estimated retry use body progress while notes are deferred.

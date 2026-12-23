@@ -183,7 +183,7 @@ typedef struct builder
     const litryn_u64 *changing;
     size_t changing_count;
     size_t *positions;
-    size_t position_count;
+    size_t position_count, positions_held;
     bool threaded;
     bool logical_start;
     bool verify_take;
@@ -2905,241 +2905,129 @@ static litryn_result walk(builder *b, const litryn_driver_sequence *last,
     return LITRYN_OK;
 }
 
-/* The old run at the first line replaced, including when no new line stands there.
- * The driver walks from this run to the first kept origin or the end of the sequence. */
-static litryn_u64 replaced_run(const builder *b, size_t line, litryn_u64 before)
+/* The chunks of the last runs made again (positions), of those [at, to) standing where composition
+ * lines [line, end) stand now: each the lines hold no more, each held over more or fewer lines,
+ * those the lines hold in another order, and the one before each run or anonymous stretch the last
+ * runs do not hold (the first where none stands before it), which the walk makes on from. Every
+ * other chunk is the lines' own, in their order: its run's id proves its lines the ones it was made
+ * of. */
+static litryn_result change_over(builder *b, size_t line, size_t end, size_t at, size_t to)
 {
-    const size_t at = litryn_driver_sequence_find(b->last_runs, 0, line);
-    litryn_driver_chunk stood;
-    if (at < litryn_driver_sequence_count(b->last_runs) &&
-        litryn_driver_sequence_chunk(b->last_runs, at, &stood) == LITRYN_OK && stood.identity &&
-        stood.base[0] <= line && line - stood.base[0] < stood.count[0])
+    void *marks = NULL;
+    TRY(allocate(b->result->allocator, to - at, sizeof(size_t), _Alignof(size_t), &marks));
+    /* Per chunk, one past itself when it is kept, further when it opens a replacement ending
+     * there, and zero when it is made again. The names of whole runs are unique, so a run that
+     * moved marks its old place directly, and no order needs sorting. */
+    size_t *through = marks;
+    b->positions = through;
+    b->positions_held = to - at;
+    litryn_driver_cursor cursor = {0};
+    size_t before = SIZE_MAX;   /* The chunk held last. */
+    size_t furthest = SIZE_MAX; /* The furthest of those held. */
+    bool first = false;
+    for (size_t count = 0; line < end; line += count)
     {
-        return stood.identity;
-    }
-    return before;
-}
-
-/* When two surviving origins become adjacent, the old chunks between them were
- * removed. Name just the first one: run_make consumes the interval to the next origin.
- * A missing right neighbour at the end of the sequence has the same rule. */
-static litryn_result removed_runs(builder *b, litryn_vector *change, size_t left, size_t right)
-{
-    if (left != SIZE_MAX && right != SIZE_MAX && left + 1 < right)
-    {
-        litryn_driver_chunk first;
-        TRY(litryn_driver_sequence_chunk(b->last_runs, left + 1, &first));
-        if (first.identity)
+        const litryn_u64 id = litryn_glyph_chunk_at(&b->composed, &b->result->view, line, &count);
+        ++b->work.counted.compared;
+        litryn_driver_chunk was;
+        if (!litryn_driver_cursor_read_unique(b->last_runs, &cursor, id, &was) || was.index < at ||
+            was.index >= to)
         {
-            TRY(litryn_vector_append(change, &first.identity, 1));
+            first = first || before == SIZE_MAX;
+            if (before != SIZE_MAX && through[before - at] == before + 1)
+            {
+                through[before - at] = 0;
+            }
+            continue;
+        }
+        before = was.index;
+        if (furthest != SIZE_MAX && before <= furthest)
+        {
+            /* The two sides of a crossing form one replacement. Its records are kept by
+             * identity inside it. */
+            through[before - at] = furthest + 1;
+            continue;
+        }
+        furthest = before;
+        through[before - at] = was.count[0] == count ? before + 1 : 0;
+    }
+    if (first && to > at && through[0] == at + 1)
+    {
+        through[0] = 0;
+    }
+    size_t past = at;
+    for (size_t k = at; k < to; ++k)
+    {
+        ++b->work.counted.compared;
+        const size_t upto = through[k - at];
+        past = upto > k + 1 && upto > past ? upto : past;
+        if (!upto || k < past)
+        {
+            /* In place: no more are listed than were read. Naming their identities instead would
+             * have the driver search its index for the same positions. */
+            through[b->position_count++] = k;
         }
     }
     return LITRYN_OK;
 }
 
-/* Near the composition's patch (request.changed_lines), what the walk of the last runs makes
- * again: the runs of no origin (id 0); the runs of the lines just before and just after the
- * patch's lines where the patch's lines continue them (a run whole outside the patch is
- * its lines as they were, and is taken); and inside the patch, before each run the last sequence
- * does not hold, the run before it there, or for the patch's first such run the last sequence's
- * run that stood at its first line, so the walk makes from each until it meets a run the last
- * sequence holds (run_make), the runs the patch removed replaced. A run inside the patch that the
- * last sequence holds is taken: its lines' origins prove them the lines it was made of. A line far
- * from the patch turned or upright now that was not is not seen here: the sequence then does not
- * stand and the change is found over every line (change_whole). With no patch, every line is the
- * patch's. */
-static litryn_result change_near(builder *b, litryn_vector *change)
+/* Whether the composition's patch (request.changed_lines) makes these lines of those the last runs
+ * hold, by their numbers. */
+static bool patch_fits(const builder *b)
+{
+    const litryn_edit_range *patch = &b->changed_lines;
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(b->last_runs, totals);
+    return patch->start <= patch->end && patch->end <= totals[0] &&
+           patch->length <= b->composed.line_count &&
+           patch->start + (totals[0] - patch->end) == b->composed.line_count - patch->length;
+}
+
+/* What the walk of the last runs makes again: over the composition's patch
+ * (request.changed_lines) and the chunks standing at its ends, or over every line (`whole`), which
+ * finds the same. Outside the patch the lines and so their runs are the last ones, but for the
+ * runs of no origin (id 0), which name no lines and are made again wherever they stand, and the
+ * run the placed lines end within, whole no more: `names`. A line turned or upright now that was
+ * not is seen only over every line. */
+static litryn_result find_change(builder *b, bool whole, litryn_vector *names)
 {
     const size_t composed = b->composed.line_count;
-    const size_t after = b->changed_lines.start + b->changed_lines.length;
-    const size_t from = b->changed_lines.start < composed ? b->changed_lines.start : composed;
-    const size_t to = after < composed ? after : composed;
+    const size_t chunks = litryn_driver_sequence_count(b->last_runs);
+    const litryn_edit_range *patch = &b->changed_lines;
     const litryn_u64 zero = 0;
-    TRY(litryn_vector_append(change, &zero, 1));
-    /* A run the placed lines end within is whole no more: its lines are anonymous. */
+    TRY(litryn_vector_append(names, &zero, 1));
+    if (whole)
+    {
+        return change_over(b, 0, composed, 0, chunks);
+    }
+    size_t totals[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(b->last_runs, totals);
     const size_t placed = b->result->view.line_count;
     if (placed && placed < composed)
     {
         const litryn_u64 cut = litryn_line_origin_run_id(line_origin(b, placed));
         TRY(cut && cut == litryn_line_origin_run_id(line_origin(b, placed - 1))
-                ? litryn_vector_append(change, &cut, 1)
+                ? litryn_vector_append(names, &cut, 1)
                 : LITRYN_OK);
     }
-    if (!from)
+    litryn_driver_chunk c;
+    size_t at = 0;
+    size_t line = 0;
+    if (patch->start)
     {
-        const litryn_u64 first = replaced_run(b, from, 0);
-        TRY(first ? litryn_vector_append(change, &first, 1) : LITRYN_OK);
+        at = litryn_driver_sequence_find(b->last_runs, 0, patch->start - 1);
+        TRY(litryn_driver_sequence_chunk(b->last_runs, at, &c));
+        line = c.base[0];
     }
-    const size_t end = to < composed ? to + 1 : composed;
-    litryn_u64 previous = 0;
-    bool previous_inside = false;
-    const bool removed = b->changed_lines.start < b->changed_lines.end &&
-                         b->changed_lines.length < b->changed_lines.end - b->changed_lines.start;
-    size_t left = SIZE_MAX;
-    for (size_t line = from ? from - 1 : 0; line < end; ++line)
+    size_t to = chunks;
+    size_t end = composed;
+    if (patch->end < totals[0])
     {
-        ++b->work.counted.compared;
-        const litryn_u64 id = litryn_line_origin_run_id(line_origin(b, line));
-        if (!id || id == previous)
-        {
-            left = id ? left : SIZE_MAX;
-            previous = id;
-            previous_inside = previous_inside || (line >= from && line < to);
-            continue;
-        }
-        /* A run's lines follow one another: on to its last line where that line is the run's. */
-        const litryn_line_origin o = line_origin(b, line);
-        litryn_u32 run_first;
-        litryn_u32 run_end;
-        litryn_line_origin_run(o.lines, o.index, &run_first, &run_end);
-        const size_t last = line + (run_end - o.index) - 1;
-        size_t skip = line;
-        if (last > line && last < end)
-        {
-            const litryn_line_origin z = line_origin(b, last);
-            skip = litryn_line_origin_run_id(z) == id && z.index == run_end - 1 ? last - 1 : line;
-        }
-        const size_t held = removed || (line >= from && line < to)
-                                ? litryn_driver_sequence_named(b->last_runs, id)
-                                : SIZE_MAX;
-        if (removed)
-        {
-            TRY(removed_runs(b, change, left, held));
-            left = held;
-        }
-        /* Inside the patch a run the last sequence holds keeps its lines (their origins prove
-         * them the lines it holds): only the run before a new one is made again, and the walk
-         * makes on from there until it meets a run held. */
-        if (line < from ? last >= from : line >= to ? run_first < o.index : false)
-        {
-            TRY(litryn_vector_append(change, &id, 1));
-        }
-        else if (line >= from && line < to && held == SIZE_MAX)
-        {
-            /* The patch's first new run starts the walk where the last sequence's named run
-             * stood at its line (the lines before the patch are those the last sequence holds);
-             * where none of its own did, from the run before it, as every later new run does. */
-            const litryn_u64 start = previous_inside ? previous : replaced_run(b, line, previous);
-            TRY(start ? litryn_vector_append(change, &start, 1) : LITRYN_OK);
-        }
-        previous = id;
-        previous_inside = line >= from && line < to;
-        line = skip;
+        to = litryn_driver_sequence_find(b->last_runs, 0, patch->end) + 1;
+        TRY(litryn_driver_sequence_chunk(b->last_runs, to - 1, &c));
+        end = composed - (totals[0] - (c.base[0] + c.count[0]));
     }
-    if (to == composed && removed)
-    {
-        TRY(removed_runs(b, change, left, litryn_driver_sequence_count(b->last_runs)));
-    }
-    return LITRYN_OK;
-}
-
-/* Over every line, what the walk of the last runs makes again: the runs of no origin (id 0), the
- * runs these lines no longer hold, those before a run they followed (with the run before them),
- * those continued over more or fewer breaks or composed again (the patch), and the run before
- * each run these lines hold that the last do not (made from there on). */
-static litryn_result change_whole(builder *b, litryn_vector *change)
-{
-    const litryn_glyph_geometry_view *v = &b->result->view;
-    const litryn_u64 zero = 0;
-    litryn_driver_reader reader = {0};
-    /* Whole runs have unique origins. Follow the previous sequence in order,
-     * marking old positions directly so a move needs no sort of identities. */
-    litryn_driver_cursor cursor = {0};
-    const size_t chunks = litryn_driver_sequence_count(b->last_runs);
-    void *marks = NULL;
-    TRY(allocate(b->result->allocator, chunks, sizeof(size_t), _Alignof(size_t), &marks));
-    size_t *through = marks;
-    size_t previous_index = SIZE_MAX;
-    litryn_result s = litryn_vector_append(change, &zero, 1);
-    litryn_u64 previous = 0;
-    size_t last_named = 0;
-    bool any_named = false;
-    for (size_t line = 0, count = 0; s == LITRYN_OK && line < b->composed.line_count; line += count)
-    {
-        const litryn_u64 id = litryn_glyph_chunk_at(&b->composed, v, line, &count);
-        ++b->work.counted.compared;
-        const litryn_u64 before = previous;
-        previous = id;
-        if (!id)
-        {
-            /* The change already names all anonymous chunks. Where a new
-             * one opens a gap, start at the old chunk just after the left
-             * anchor. It may already be named for removal. At the end,
-             * include the anchor itself so there is a chunk to remake. */
-            const size_t left = previous_index;
-            previous_index = SIZE_MAX;
-            if (chunks && (!line || left != SIZE_MAX))
-            {
-                const size_t at = !line ? 0 : left + 1 < chunks ? left + 1 : left;
-                litryn_u64 old;
-                s = litryn_driver_identity_at(b->last_runs, &reader, at, &old);
-                if (s == LITRYN_OK && old)
-                {
-                    s = litryn_vector_append(change, &old, 1);
-                }
-            }
-            continue;
-        }
-        litryn_driver_chunk was;
-        const size_t named =
-            chunks && litryn_driver_cursor_read_unique(b->last_runs, &cursor, id, &was) ? was.index
-                                                                                        : SIZE_MAX;
-        previous_index = named;
-        if (named != SIZE_MAX)
-        {
-            /* The two sides of a transposition form one replacement. Keep
-             * their records by identity inside it. Store the end of each
-             * crossed interval at its start and merge them in the walk below. */
-            if (any_named && named <= last_named)
-            {
-                through[named] = last_named + 1;
-                continue;
-            }
-            through[named] = named + 1;
-        }
-        bool composed = false;
-        for (size_t k = line; named != SIZE_MAX && k < line + count && !composed; ++k)
-        {
-            composed =
-                k >= b->changed_lines.start && k - b->changed_lines.start < b->changed_lines.length;
-        }
-        if (s == LITRYN_OK && named != SIZE_MAX && (was.count[0] != count || composed))
-        {
-            /* Composed again, or continued over more or fewer breaks: made again. */
-            s = litryn_vector_append(change, &id, 1);
-        }
-        if (s != LITRYN_OK || named != SIZE_MAX)
-        {
-            any_named = any_named || named != SIZE_MAX;
-            last_named = named != SIZE_MAX ? named : last_named;
-            continue;
-        }
-        litryn_u64 first = 0;
-        if (!line && litryn_driver_sequence_count(b->last_runs))
-        {
-            s = litryn_driver_identity_at(b->last_runs, &reader, 0, &first);
-        }
-        const litryn_u64 from = line ? before : first;
-        s = s == LITRYN_OK && from ? litryn_vector_append(change, &from, 1) : s;
-    }
-    size_t past = 0;
-    for (size_t k = 0; s == LITRYN_OK && k < chunks; ++k)
-    {
-        ++b->work.counted.compared;
-        if (through[k] > k + 1 && through[k] > past)
-        {
-            past = through[k];
-        }
-        if (through[k] && k >= past)
-        {
-            continue;
-        }
-        /* Compact the old positions in place. Sending their identities
-         * would make the driver search its index for the same positions. */
-        through[b->position_count++] = k;
-    }
-    b->positions = through;
-    return s;
+    return change_over(b, line, end, at, to);
 }
 
 /* The composition lines whose pages need run records, a stretch at a time: ranges that follow one
@@ -3182,16 +3070,16 @@ static litryn_result begin_runs(builder *b, const litryn_driver_sequence *s, siz
 }
 
 /* Whether a sequence stands for the lines: as many as composed, and each chunk holding a line of a
- * page whose runs hold records a whole run of the composition's origins known by its id, or of
- * lines starting none, holding its run. */
+ * page whose runs hold records (under verify, every chunk) a whole run of the composition's origins
+ * known by its id, or of lines starting none. */
 static litryn_result runs_stand(builder *b, const litryn_driver_sequence *s, bool *stands)
 {
     const litryn_glyph_geometry_view *v = &b->result->view;
     size_t totals[LITRYN_DRIVER_SPACES];
     litryn_driver_sequence_totals(s, totals);
     *stands = totals[0] == b->composed.line_count;
-    record_lines span = {0};
-    while (*stands && next_record_lines(b, &span))
+    record_lines span = {.end = b->verify_runs ? b->composed.line_count : 0};
+    while (*stands && (b->verify_runs ? span.first < span.end : next_record_lines(b, &span)))
     {
         litryn_driver_cursor c;
         TRY(begin_runs(b, s, span.first, &c));
@@ -3203,6 +3091,7 @@ static litryn_result runs_stand(builder *b, const litryn_driver_sequence *s, boo
             const litryn_u64 id = litryn_glyph_whole_run(&b->composed, v, chunk.base[0], &count);
             *stands = chunk.count[0] && chunk.identity == id && (!id || count == chunk.count[0]);
         }
+        span.first = b->verify_runs ? span.end : span.first;
     }
     return LITRYN_OK;
 }
@@ -3385,40 +3274,30 @@ static litryn_result use_runs(builder *b, litryn_driver_sequence **s)
     return LITRYN_OK;
 }
 
-/* The last runs walked with the change `find` finds: *out the sequence when it stands for the
- * lines (runs_stand), else NULL. Verify's refusal of a run taken counts as not standing: the
- * change found over every line is verified again. */
-static litryn_result walk_changed(builder *b, litryn_result (*find)(builder *, litryn_vector *),
-                                  litryn_driver_sequence **out)
+/* The last runs walked with what changed (find_change): *out the sequence when it stands for the
+ * lines (runs_stand), else NULL. */
+static litryn_result walk_changed(builder *b, bool whole, litryn_driver_sequence **out)
 {
     *out = NULL;
-    litryn_vector change;
-    TRY(litryn_vector_init(&change, b->result->allocator, sizeof(litryn_u64),
-                           _Alignof(litryn_u64)));
+    litryn_vector names;
+    TRY(litryn_vector_init(&names, b->result->allocator, sizeof(litryn_u64), _Alignof(litryn_u64)));
     litryn_driver_sequence *s = NULL;
-    litryn_result status = find(b, &change);
+    litryn_result status = find_change(b, whole, &names);
     if (status == LITRYN_OK)
     {
-        qsort(change.data, change.length, sizeof(litryn_u64), by_id);
-        b->changing = change.data;
-        b->changing_count = change.length;
-        status = walk(b, b->last_runs, &change, &s);
+        qsort(names.data, names.length, sizeof(litryn_u64), by_id);
+        b->changing = names.data;
+        b->changing_count = names.length;
+        status = walk(b, b->last_runs, &names, &s);
         b->changing = NULL;
         b->changing_count = 0;
     }
-    if (b->positions)
-    {
-        litryn_deallocate(b->result->allocator, b->positions,
-                          litryn_driver_sequence_count(b->last_runs) * sizeof(size_t),
-                          _Alignof(size_t));
-        b->positions = NULL;
-        b->position_count = 0;
-    }
-    litryn_vector_destroy(&change);
-    if (status == LITRYN_ERROR_INVALID_ARGUMENT && b->verify_runs && find == change_near)
-    {
-        return LITRYN_OK;
-    }
+    litryn_deallocate(b->result->allocator, b->positions, b->positions_held * sizeof(size_t),
+                      _Alignof(size_t));
+    b->positions = NULL;
+    b->position_count = 0;
+    b->positions_held = 0;
+    litryn_vector_destroy(&names);
     TRY(status);
     bool stands = false;
     status = s ? runs_stand(b, s, &stands) : LITRYN_OK;
@@ -3432,8 +3311,10 @@ static litryn_result walk_changed(builder *b, litryn_result (*find)(builder *, l
 }
 
 /* The runs of every line (litryn_glyph_geometry_request.runs): walked from the request's, or
- * made, and given to the lines of the pages built. A walk whose sequence does not stand for the
- * lines (runs_stand) is made whole again, counted (runs_redone). */
+ * made, and given to the lines of the pages built. What changed is read over every line where a
+ * line can be turned, and where the patch does not fit, counted (runs_rederived). A walk whose
+ * sequence does not stand for the lines (runs_stand) is made whole again, counted (runs_redone).
+ * The last two are defects verify refuses. */
 static litryn_result walk_runs(builder *b)
 {
     litryn_glyph_geometry_result *r = b->result;
@@ -3466,14 +3347,11 @@ static litryn_result walk_runs(builder *b)
     b->first_walk = true;
     if (b->last_runs && litryn_driver_sequence_count(b->last_runs))
     {
-        /* Near the patch; else over every line, counted; else made whole, counted. A walk of no
-         * runs has none to take: the runs are made. */
-        TRY(walk_changed(b, change_near, &s));
-        if (!s)
-        {
-            ++b->work.runs_rederived;
-            TRY(walk_changed(b, change_whole, &s));
-        }
+        /* A walk of no runs has none to take: the runs are made. */
+        const bool fits = patch_fits(b);
+        REQUIRE(fits || !b->verify_runs);
+        TRY(walk_changed(b, b->turned || !fits, &s));
+        b->work.runs_rederived += b->turned || !fits;
         b->work.runs_redone += !s;
         if (!s && b->verify_runs)
         {

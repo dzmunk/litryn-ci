@@ -1127,6 +1127,8 @@ litryn_result litryn_flow_measure_joined(const litryn_flow_engine *b, size_t sta
         *out = 0;
         if (before && after && before->run == after->run && joins(b, before, before->run))
         {
+            /* No original text between them: no point has read the run's measure yet. */
+            TRY(prepare(b, litryn_typesetting_run_at(&b->text, before->run).paragraph));
             return slice_joined(b, before->run, 0, before, after, out);
         }
         return LITRYN_OK;

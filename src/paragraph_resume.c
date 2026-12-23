@@ -81,7 +81,8 @@ typedef struct packed_group
 } packed_group;
 
 #define MIDPOINT 0x80000000u
-#define FITNESS_SHIFT 5
+/* A state's flags are LITRYN_KEPT_PREPARED at most; its fitness is above them. */
+#define FITNESS_SHIFT 6
 
 typedef struct packed_state
 {
@@ -92,6 +93,9 @@ typedef struct packed_state
 } packed_state;
 
 _Static_assert(sizeof(packed_state) == 32, "a kept state is 32 bytes");
+_Static_assert(LITRYN_KEPT_PREPARED < 1 << FITNESS_SHIFT &&
+                   LITRYN_PARAGRAPH_VERY_LOOSE << FITNESS_SHIFT <= UCHAR_MAX,
+               "a kept state's flags and fitness fit its facts");
 
 typedef struct packed_step
 {
@@ -1709,6 +1713,14 @@ litryn_result litryn_optimizer_resume_find(builder *b, size_t last, size_t start
 
 /* ---- Checkpoints and steps. ---- */
 
+/* How many steps of its selection a kept search holds past checkpoint i. One that selected nothing
+ * has none, though the chunks it shares with others (the head's before the edit, the tail's past a
+ * convergence) hold the steps those selected. */
+static size_t steps_past(const litryn_optimizer_resume *r, size_t i)
+{
+    return r->selected ? selection_of(&r->entries[i])->step_count : 0;
+}
+
 bool litryn_optimizer_resume_selected(const litryn_optimizer_resume *r)
 {
     return r->selected;
@@ -1741,7 +1753,7 @@ void litryn_optimizer_resume_checkpoint(const litryn_optimizer_resume *r, size_t
         .reach = c->reach + z.bytes,
         .most_score = c->most_score + z.score,
         .most_overflow = c->most_overflow + z.overflow,
-        .crossing = selection_of(&r->entries[i])->crossing,
+        .crossing = r->selected ? selection_of(&r->entries[i])->crossing : SIZE_MAX,
         .selection = r->entries[i].selection,
         .shift = z,
         .selection_shift = selection_shift_of(&r->entries[i])};
@@ -1811,8 +1823,8 @@ static kept_step step_moved(kept_step k, shift z)
     k.automatic += z.automatic;
     k.discretionaries += z.discretionaries;
     k.lines += z.lines;
-    k.expansion_range.start += z.bytes;
-    k.expansion_range.end += z.bytes;
+    k.expansion_range.start += k.flags & LITRYN_KEPT_FAST ? z.bytes : 0;
+    k.expansion_range.end += k.flags & LITRYN_KEPT_FAST ? z.bytes : 0;
     k.left_splice_floor += k.use & LITRYN_KEPT_SPLICE_FLOOR ? z.bytes : 0;
     return k;
 }
@@ -1820,7 +1832,7 @@ static kept_step step_moved(kept_step k, shift z)
 bool litryn_optimizer_resume_next_step(const litryn_optimizer_resume *r, size_t *entry,
                                        size_t *index, kept_step *out)
 {
-    while (*entry < r->entry_count && *index >= selection_of(&r->entries[*entry])->step_count)
+    while (*entry < r->entry_count && *index >= steps_past(r, *entry))
     {
         ++*entry;
         *index = 0;
@@ -1839,11 +1851,11 @@ bool litryn_optimizer_resume_last_step(const litryn_optimizer_resume *r, size_t 
 {
     for (size_t e = r->entry_count; e > from; --e)
     {
-        const chunk *s = selection_of(&r->entries[e - 1]);
-        if (s->step_count)
+        const kept_entry *past = &r->entries[e - 1];
+        const size_t steps = steps_past(r, e - 1);
+        if (steps)
         {
-            *out =
-                step_moved(step_in(s, s->step_count - 1), selection_shift_of(&r->entries[e - 1]));
+            *out = step_moved(step_in(selection_of(past), steps - 1), selection_shift_of(past));
             return true;
         }
     }
@@ -1878,8 +1890,9 @@ static bool resume_step_at(const litryn_optimizer_resume *r, size_t at, kept_ste
     const kept_entry *e = &r->entries[low];
     const chunk *c = selection_of(e);
     const size_t in = at - selection_shift_of(e).candidates;
+    const size_t steps = steps_past(r, low);
     size_t lo = 0;
-    size_t hi = c->step_count;
+    size_t hi = steps;
     while (lo < hi)
     {
         const size_t mid = lo + (hi - lo) / 2;
@@ -1892,7 +1905,7 @@ static bool resume_step_at(const litryn_optimizer_resume *r, size_t at, kept_ste
             hi = mid;
         }
     }
-    if (lo == c->step_count || wide(c->steps[lo].candidate) != in)
+    if (lo == steps || wide(c->steps[lo].candidate) != in)
     {
         return false;
     }
@@ -1905,11 +1918,12 @@ static bool resume_step_at(const litryn_optimizer_resume *r, size_t at, kept_ste
     }
     for (size_t i = low; i > 0; --i)
     {
-        const chunk *before = selection_of(&r->entries[i - 1]);
-        if (before->step_count)
+        const kept_entry *before = &r->entries[i - 1];
+        const size_t held = steps_past(r, i - 1);
+        if (held)
         {
-            *previous = wide(before->steps[before->step_count - 1].candidate) +
-                        selection_shift_of(&r->entries[i - 1]).candidates;
+            *previous = wide(selection_of(before)->steps[held - 1].candidate) +
+                        selection_shift_of(before).candidates;
             break;
         }
     }
@@ -1970,6 +1984,7 @@ void litryn_optimizer_resume_begin(litryn_optimizer_resumption *x)
     x->layout_at = 0;
     x->converged = SIZE_MAX;
     x->prefix = x->prefix_at = x->loaded = x->loaded_count = 0;
+    x->crossed = SIZE_MAX;
     x->offset = (shift){0};
 }
 
@@ -2402,9 +2417,27 @@ static litryn_result ahead_find(builder *b, size_t last, litryn_optimizer_resump
                                        : *next;
         }
     }
+    /* A folded group's member goes on as the state its group expanded, but for the edge every
+     * member has to the paragraph's end: where that state's cost is the member's, so is its next.
+     */
     for (size_t i = 0; i < x->alias.length && i < n; ++i)
     {
-        values[i] = ahead_of(x, i);
+        const litryn_u32 to = ((const litryn_u32 *)x->alias.data)[i];
+        if (to == UINT32_MAX || !values[to].reaches)
+        {
+            continue;
+        }
+        const litryn_u32 own = best[i] & ~BEST_TIED;
+        const litryn_u32 next = best[to] & ~BEST_TIED;
+        if (!values[i].reaches || ahead_below(&values[to], &values[i]))
+        {
+            values[i] = values[to];
+            best[i] = next < BEST_BEFORE ? best[to] : BEST_BEFORE;
+        }
+        else if (!ahead_below(&values[i], &values[to]) && own < BEST_BEFORE && next < BEST_BEFORE)
+        {
+            best[i] |= own != next ? BEST_TIED : best[to] & BEST_TIED; /* Alike. */
+        }
     }
     *found = true;
     return LITRYN_OK;
@@ -2740,6 +2773,8 @@ static litryn_result chunk_make(litryn_allocator a, size_t groups, size_t states
 static bool step_pack(const state *s, size_t start, packed_step *out)
 {
     const bool floor = s->prepared_use.has_left_splice_floor;
+    const litryn_optimizer_range range =
+        s->fast_records ? s->expansion_range : (litryn_optimizer_range){start, start};
     *out = (packed_step){
         .hyphens = (unsigned char)s->hyphens,
         .fitness = (unsigned char)s->fitness,
@@ -2754,8 +2789,8 @@ static bool step_pack(const state *s, size_t start, packed_step *out)
     return s->hyphens <= UCHAR_MAX && s->candidate != SIZE_MAX &&
            narrow(s->candidate, &out->candidate) && narrow(s->automatic, &out->automatic) &&
            narrow(s->discretionaries, &out->discretionaries) && narrow(s->lines, &out->lines) &&
-           narrow(s->expansion_range.start - start, &out->range_start) &&
-           narrow(s->expansion_range.end - start, &out->range_end) &&
+           narrow(range.start - start, &out->range_start) &&
+           narrow(range.end - start, &out->range_end) &&
            narrow(floor ? s->prepared_use.left_splice_floor - start : 0, &out->splice_floor);
 }
 
@@ -3023,7 +3058,7 @@ static litryn_result live_chunk(const builder *b, litryn_optimizer_resumption *x
     c->crossing = SIZE_MAX;
     for (size_t k = 0; k < m->state_count; ++k)
     {
-        if (live[k] == crossing)
+        if (litryn_optimizer_itself(states, live[k]) == crossing)
         {
             c->crossing = k;
             break;
@@ -3376,28 +3411,28 @@ static bool same_completion(const kept_entry *a, const kept_entry *z, size_t k)
     return false;
 }
 
-bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *a,
-                                   const litryn_optimizer_resume *z)
+bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *resumed,
+                                   const litryn_optimizer_resume *fresh)
 {
-    if (!a || !z || a->entry_count != z->entry_count || a->candidates != z->candidates ||
-        a->selected != z->selected || a->restarted != z->restarted)
+    if (!resumed || !fresh || resumed->entry_count != fresh->entry_count ||
+        resumed->candidates != fresh->candidates || resumed->selected != fresh->selected ||
+        resumed->restarted != fresh->restarted)
     {
         return false;
     }
-    for (size_t i = 0; i < a->entry_count; ++i)
+    for (size_t i = 0; i < resumed->entry_count; ++i)
     {
         litryn_optimizer_kept_frontier f;
         litryn_optimizer_kept_frontier g;
-        litryn_optimizer_resume_checkpoint(a, i, &f);
-        litryn_optimizer_resume_checkpoint(z, i, &g);
+        litryn_optimizer_resume_checkpoint(resumed, i, &f);
+        litryn_optimizer_resume_checkpoint(fresh, i, &g);
         if (f.candidate != g.candidate || f.end != g.end || f.retired_start != g.retired_start ||
             f.back != g.back || f.reach != g.reach ||
-            ((a->entries[i].flags & z->entries[i].flags & ENTRY_EXACT) &&
-             (f.reached != g.reached || f.most_score != g.most_score ||
-              f.most_overflow != g.most_overflow)) ||
+            ((resumed->entries[i].flags & fresh->entries[i].flags & ENTRY_EXACT) &&
+             (f.reached != g.reached || f.most_score < g.most_score ||
+              f.most_overflow < g.most_overflow)) ||
             f.crossing != g.crossing || f.group_count != g.group_count ||
-            f.state_count != g.state_count ||
-            selection_of(&a->entries[i])->step_count != selection_of(&z->entries[i])->step_count)
+            f.state_count != g.state_count || steps_past(resumed, i) != steps_past(fresh, i))
         {
             return false;
         }
@@ -3412,9 +3447,11 @@ bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *a,
         }
         /* Where one search's frontier is another's moved (ENTRY_EXACT), only the selection's
          * state there is compared by its totals (its line count among them, and the frontier's
-         * best one), and the others by their keys. */
-        const bool exact = (a->entries[i].flags & z->entries[i].flags & ENTRY_EXACT) != 0;
-        const bool costs = (a->entries[i].flags & z->entries[i].flags & ENTRY_AHEAD) &&
+         * best one), and the others by their keys. Which of the lines ending alike in a state it
+         * keeps follows the totals too, and only an exact frontier, loaded, reads where that line
+         * started. */
+        const bool exact = (resumed->entries[i].flags & fresh->entries[i].flags & ENTRY_EXACT) != 0;
+        const bool costs = (resumed->entries[i].flags & fresh->entries[i].flags & ENTRY_AHEAD) &&
                            f.chunk->ahead && g.chunk->ahead;
         for (size_t k = 0; k < f.state_count; ++k)
         {
@@ -3429,6 +3466,13 @@ bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *a,
                 x.discretionaries = y.discretionaries;
                 x.lines = y.lines;
             }
+            if (!exact)
+            {
+                x.from = y.from;
+                x.prior = y.prior;
+                x.flags = (unsigned char)((x.flags & ~LITRYN_KEPT_FROM_PREFIX) |
+                                          (y.flags & LITRYN_KEPT_FROM_PREFIX));
+            }
             if (!same_kept_state(&x, &y))
             {
                 return false;
@@ -3439,18 +3483,19 @@ bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *a,
                 const ahead v = ahead_in(g.chunk, k);
                 if (u.reaches != v.reaches ||
                     (u.reaches && (ahead_below(&u, &v) || ahead_below(&v, &u))) ||
-                    !same_completion(&a->entries[i], &z->entries[i], k))
+                    !same_completion(&resumed->entries[i], &fresh->entries[i], k))
                 {
                     return false;
                 }
             }
         }
-        const chunk *sa = selection_of(&a->entries[i]);
-        const chunk *sz = selection_of(&z->entries[i]);
-        for (size_t k = 0; k < sa->step_count; ++k)
+        const chunk *sa = selection_of(&resumed->entries[i]);
+        const chunk *sz = selection_of(&fresh->entries[i]);
+        for (size_t k = 0; k < steps_past(resumed, i); ++k)
         {
-            const kept_step x = step_moved(step_in(sa, k), selection_shift_of(&a->entries[i]));
-            const kept_step y = step_moved(step_in(sz, k), selection_shift_of(&z->entries[i]));
+            const kept_step x =
+                step_moved(step_in(sa, k), selection_shift_of(&resumed->entries[i]));
+            const kept_step y = step_moved(step_in(sz, k), selection_shift_of(&fresh->entries[i]));
             if (!same_step(&x, &y))
             {
                 return false;

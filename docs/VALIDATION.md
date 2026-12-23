@@ -132,8 +132,10 @@ The CTest `litryn.random_edits` (label `fuzz`, editor profile) makes random edit
 documents (letters, breaks, joins, pastes, notes, lists, tables, Undo, Replace All, malformed text)
 and holds each publication to a new session's: its facts, every editing cell and the PDF. It counts
 what it compared, refuses a document that does not open, and first checks that a one-letter
-difference is found. `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed seeds;
-`litryn_random_edits_tests --seeds FROM COUNT EDITS` runs others, going on past a failure, and
+difference is found. An edit whose own build is refused where a later one is taken fails too. Each
+seed also edits the words of a document whose every paragraph has a footnote, every build
+verified. `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed seeds; `litryn_random_edits_tests --seeds
+FROM COUNT EDITS` runs others, going on past a failure, `--noted` as many of the second kind, and
 `LITRYN_RANDOM_KEEP=DIR` keeps a failure's text for `--replay FILE FROM TO TEXT`.
 `--cost SEED EDITS MIDDLE plain|notes|structure` makes the same edits in documents that differ only
 in the text between their ends, so that a difference in cost is the length's; for instruction

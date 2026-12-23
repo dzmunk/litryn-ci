@@ -55,6 +55,10 @@ typedef struct test_allocator_state
 } test_allocator_state;
 
 litryn_allocator test_allocator_make(test_allocator_state *state);
+/* The system allocator with every fresh byte set, to another value for `other`: two results made
+ * from the same input through the two differ where one read memory nothing had written. Fresh
+ * memory from test_allocator_make is set as from the first. */
+litryn_allocator test_allocator_filled(bool other);
 /* The bytes of the live allocations. */
 size_t test_allocator_live_bytes(const test_allocator_state *state);
 /* The size of live allocation `memory`; zero when it is not one. */

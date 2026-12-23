@@ -129,6 +129,8 @@ typedef struct litryn_live_report
     unsigned flow_speculation;
     /* Of its compositions, those stopped once a story's lines were placed (counts not exact). */
     unsigned flow_speculation_stops;
+    /* What it failed with (litryn_publication_compile_report.speculation_failure). */
+    litryn_result flow_speculation_failure;
     /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
     unsigned page_passes;
     /* Paragraphs whose lines the compositions before the last searched: none when the first one's

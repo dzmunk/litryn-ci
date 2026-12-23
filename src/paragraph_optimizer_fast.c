@@ -4013,17 +4013,19 @@ static bool line_held(const state *s)
 
 /* A kept state's prefix, which its search composed with the edge it ends and the kept search did
  * not keep: that edge composed again from the candidate its line starts at, after `lines` lines,
- * from its predecessor's prefix `prior` (loaded before it, or NULL). */
+ * from its predecessor's prefix `prior` (loaded before it, or NULL), exactly unless it was a
+ * prepared boundary's. */
 static litryn_result kept_prefix(builder *b, size_t start, state *s, size_t from, size_t lines,
-                                 litryn_compose_prefix *prior)
+                                 litryn_compose_prefix *prior, bool prepared)
 {
     candidate *candidates = b->candidates.data;
     const size_t byte = from == SIZE_MAX ? start : candidates[from].line.consumed_boundary;
     b->search_measure = lines ? b->body_measure : b->first_measure;
     b->following_measure = b->body_measure;
     evaluated edge = {0};
-    litryn_result status =
-        litryn_optimizer_fast_edge(b, &candidates[s->candidate], byte, start, prior, &edge);
+    litryn_result status = prepared ? litryn_optimizer_fast_edge(b, &candidates[s->candidate], byte,
+                                                                 start, prior, &edge)
+                                    : LITRYN_OK;
     if (status == LITRYN_OK && b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
     {
         litryn_compose_prefix_destroy(edge.composed.prefix);
@@ -4057,6 +4059,7 @@ static litryn_result kept_state_of(builder *b, const litryn_optimizer_resumption
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const bool floor = step->use & LITRYN_KEPT_SPLICE_FLOOR;
+    const bool fast = step->flags & LITRYN_KEPT_FAST;
     state s = {.predecessor = predecessor,
                .candidate = at,
                .automatic = step->automatic + z->automatic,
@@ -4068,9 +4071,9 @@ static litryn_result kept_state_of(builder *b, const litryn_optimizer_resumption
                .retired = step->flags & LITRYN_KEPT_RETIRED,
                .tolerance = (litryn_paragraph_tolerance)step->tolerance,
                .record_count = step->record_count,
-               .fast_records = step->flags & LITRYN_KEPT_FAST,
-               .expansion_range = {step->expansion_range.start + z->bytes + start,
-                                   step->expansion_range.end + z->bytes + start},
+               .fast_records = fast,
+               .expansion_range = {fast ? step->expansion_range.start + z->bytes + start : 0,
+                                   fast ? step->expansion_range.end + z->bytes + start : 0},
                .prepared_use = {.incoming_prefix = step->use & LITRYN_KEPT_INCOMING_PREFIX,
                                 .has_left_splice_floor = floor,
                                 .left_splice_floor =
@@ -4158,6 +4161,9 @@ static litryn_result load_head(builder *b, litryn_optimizer_resumption *x, const
     /* A frontier state's place among the states: the root's, or the loaded ones' in order. */
     const bool rooted =
         f.group_count && litryn_optimizer_kept_group_at(&f, 0).candidate == SIZE_MAX;
+    x->crossed = f.crossing >= f.state_count ? SIZE_MAX
+                 : rooted && f.crossing == 0 ? 0
+                                             : x->loaded + f.crossing - rooted;
     /* The selection's states among the frontier's: the one it crosses the checkpoint from, and
      * back from it each one's predecessor that is there too (where its prefix began), each with
      * the state made for it. */
@@ -4260,8 +4266,8 @@ static litryn_result load_head(builder *b, litryn_optimizer_resumption *x, const
                     }
                     prior = &((state *)b->states.data)[x->loaded + ks.prior - rooted];
                 }
-                TRY(kept_prefix(b, start, &s, ks.from, ks.lines - set,
-                                prior ? prior->prefix : NULL));
+                TRY(kept_prefix(b, start, &s, ks.from, ks.lines - set, prior ? prior->prefix : NULL,
+                                ks.flags & LITRYN_KEPT_PREPARED));
                 if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
                 {
                     litryn_compose_prefix_destroy(s.prefix);
@@ -4367,11 +4373,16 @@ static litryn_result mark_frontier(builder *b, litryn_optimizer_resumption *x, s
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
+                litryn_compose_prefix_facts made;
+                litryn_compose_prefix_get_facts(s->prefix, &made);
                 flags |=
                     (unsigned char)(LITRYN_KEPT_PREFIX |
                                     (reads_prior(p->prefix, s->prefix) ? LITRYN_KEPT_FROM_PREFIX
                                                                        : 0) |
-                                    (s->lines - p->lines == 2 ? LITRYN_KEPT_TWO_LINES : 0));
+                                    (s->lines - p->lines == 2 ? LITRYN_KEPT_TWO_LINES : 0) |
+                                    (made.origin == LITRYN_COMPOSE_PREFIX_PREPARED_DISCRETIONARY
+                                         ? LITRYN_KEPT_PREPARED
+                                         : 0));
                 from = p->candidate;
             }
             const litryn_optimizer_kept_state k = {.score = s->score,
@@ -4608,9 +4619,12 @@ static litryn_result take_completion(builder *b, litryn_optimizer_resumption *x,
     return LITRYN_OK;
 }
 
-/* The selection at candidate `last` (litryn_optimizer_finish_segment's), traced into b->reverse;
- * *held false where it reaches a loaded state whose line this search does not hold. */
-static litryn_result trace(builder *b, size_t last, bool *held)
+/* The selection to its least end at candidate `last`, traced back into b->reverse. *held false, and
+ * nothing traced, where it takes a loaded state whose line it does not hold, or crosses the
+ * checkpoint it resumed at from another state than the head's selection does: the head's chunks
+ * before the checkpoint, which this search shares, hold the head's. */
+static litryn_result trace(builder *b, const litryn_optimizer_resumption *x, size_t last,
+                           bool *held)
 {
     *held = true;
     litryn_vector_clear(&b->reverse);
@@ -4628,23 +4642,29 @@ static litryn_result trace(builder *b, size_t last, bool *held)
             best = i;
         }
     }
-    for (size_t i = best; i != 0; i = states[i].predecessor)
+    bool crossed = x->head_entry == SIZE_MAX;
+    for (size_t i = best;; i = litryn_optimizer_itself(states, states[i].predecessor))
     {
-        if (!line_held(&states[i]))
+        const bool crosses = !crossed && (i == 0 || states[i].candidate < x->candidate);
+        if ((crosses && i != x->crossed) || (i != 0 && !line_held(&states[i])))
         {
             litryn_vector_clear(&b->reverse);
             *held = false;
             return LITRYN_OK;
         }
+        crossed = crossed || crosses;
+        if (i == 0)
+        {
+            return LITRYN_OK;
+        }
         TRY(litryn_vector_append(&b->reverse, &i, 1));
-        states = b->states.data;
     }
-    return LITRYN_OK;
 }
 
 /* A graft's search at the frontier where the search it serves loaded x->graft_count states from
- * x->graft_at: where its own frontier is those states, each loaded one without its line takes the
- * line and predecessor of its own. The frontier kept at the graft's start becomes the search's
+ * x->graft_at: where its own frontier is those states, each loaded one becomes its own, with its
+ * line and predecessor, or, open where the graft began too, the one the graft loaded
+ * (litryn_optimizer_state.again). The frontier kept at the graft's start becomes the search's
  * first. */
 static litryn_result graft_onto(builder *b, litryn_optimizer_resumption *x)
 {
@@ -4675,11 +4695,16 @@ static litryn_result graft_onto(builder *b, litryn_optimizer_resumption *x)
                         break;
                     }
                 }
-                else if (!line_held(loaded))
+                else
                 {
                     litryn_compose_prefix *const prefix = loaded->prefix; /* Held for it. */
                     *loaded = *own;
                     loaded->prefix = prefix;
+                    if (i >= x->loaded && i < x->loaded + x->loaded_count)
+                    {
+                        loaded->predecessor = i;
+                        loaded->again = true;
+                    }
                 }
             }
         }
@@ -5357,11 +5382,12 @@ static litryn_result resumed_search(builder *b, size_t first, size_t last, size_
             litryn_vector_clear(&b->reverse);
             break;
         }
-        TRY(trace(b, last, &held));
+        TRY(trace(b, x, last, &held));
         while (!held && x->head_entry != SIZE_MAX)
         {
-            /* The selection left a loaded frontier by a state whose line it does not hold: the
-             * lines before it are searched again from an earlier checkpoint up to that frontier. */
+            /* The selection left the loaded frontier by another state than the head's does, or one
+             * whose line it does not hold: the lines before it are searched again from an earlier
+             * checkpoint up to that frontier. */
             ++b->report.interactive.resume_grafts;
             /* A graft's states come before the frontier it gives predecessors: its log ends. */
             x->logging = false;
@@ -5371,7 +5397,7 @@ static litryn_result resumed_search(builder *b, size_t first, size_t last, size_
             {
                 break;
             }
-            TRY(trace(b, last, &held));
+            TRY(trace(b, x, last, &held));
         }
         if (held)
         {
@@ -5432,7 +5458,7 @@ static litryn_result resumed_search(builder *b, size_t first, size_t last, size_
     }
     else if (same)
     {
-        status = trace(b, last, &held);
+        status = trace(b, x, last, &held);
         same = status == LITRYN_OK && held;
     }
     if (same)

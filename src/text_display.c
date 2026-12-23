@@ -2965,24 +2965,22 @@ static void scratch_clear(run_scratch *s)
     s->color_count = s->stroke_count = 0;
 }
 
-/* Line k of glyph run `run`, geometry's line li, appended to s as display records standing where
- * `at` puts it, each position then moved by (dx, dy), with its line (x and y its origin as `at`
- * gives it): each cluster with the composition's records for its source cluster, each draw's style
- * appended to s's styles unless it equals the last one there. Each record is checked against the
- * composition and the fonts as it is read: its visual place, mappings, run, face and glyph. */
+/* Line k of glyph run `run`, the composition's line `composed`, appended to s as display records
+ * standing where `at` puts it, each position then moved by (dx, dy), with its line (x and y its
+ * origin as `at` gives it): each cluster with the composition's records for its source cluster,
+ * each draw's style appended to s's styles unless it equals the last one there. Each record is
+ * checked against the composition and the fonts as it is read: its visual place, mappings, run,
+ * face and glyph. */
 static litryn_result line_records(const litryn_text_display *r,
                                   const litryn_text_display_request *q,
                                   const litryn_glyph_geometry_view *g,
                                   const litryn_line_compose_view *c, const litryn_glyph_run *run,
-                                  size_t k, size_t li, litryn_glyph_run_place at,
+                                  size_t k, size_t composed_line, litryn_glyph_run_place at,
                                   litryn_layout_unit dx, litryn_layout_unit dy, run_scratch *s)
 {
-    REQUIRE(k < run->line_count && li < g->line_count);
+    REQUIRE(k < run->line_count && composed_line < c->line_count);
     const litryn_glyph_run_line *rl = &run->lines[k];
-    const litryn_glyph_geometry_line l_at = litryn_glyph_geometry_line_at(g, li);
-    const litryn_glyph_geometry_line *l = &l_at;
-    REQUIRE(l->composition_line < c->line_count);
-    const litryn_line_compose_line cl = litryn_line_compose_line_at(c, l->composition_line);
+    const litryn_line_compose_line cl = litryn_line_compose_line_at(c, composed_line);
     REQUIRE(cl.visual_cluster_count == rl->cluster_count &&
             range(cl.first_visual_cluster, cl.visual_cluster_count, c->visual_cluster_count) &&
             range(cl.first_mapping, cl.mapping_count, c->mapping_count));
@@ -2990,7 +2988,7 @@ static litryn_result line_records(const litryn_text_display *r,
     {
         const litryn_line_compose_mapping m =
             litryn_line_compose_mapping_at(c, cl.first_mapping + j);
-        REQUIRE(m.line == l->composition_line &&
+        REQUIRE(m.line == composed_line &&
                 range(m.display_start, m.display_length, c->display_length));
     }
     const litryn_allocator a = r->allocator;
@@ -3035,7 +3033,7 @@ static litryn_result line_records(const litryn_text_display *r,
                 range(kc.first_mapping - cl.first_mapping, kc.mapping_count, cl.mapping_count));
         const litryn_line_compose_run_ref run_ref = litryn_line_compose_run_at(c, kc.run);
         const litryn_line_compose_run *composed = run_ref.record;
-        REQUIRE(run_ref.line == l->composition_line && composed->units_per_em);
+        REQUIRE(run_ref.line == composed_line && composed->units_per_em);
         if (kc.run != checked_run)
         {
             TRY(litryn_font_resources_get(q->resources, q->resource_namespace, composed->face.value,
@@ -3481,6 +3479,61 @@ taken_run(const litryn_text_display *r, const litryn_text_display_request *q,
     return x;
 }
 
+/* Where the `count` lines of a run from composition line `composed` stand, from the first of them
+ * geometry placed. Those of a page it left unplaced (litryn_glyph_geometry_view.unplaced) follow
+ * the placed ones at the last step between two of them. Any place would do for them: a page's
+ * pieces stand by their own lines, and only lines standing alike share one (page_pieces). */
+static litryn_result run_places(const litryn_glyph_geometry_view *g, size_t composed, size_t count,
+                                litryn_glyph_run_place places[LITRYN_GLYPH_RUN_LINES])
+{
+    bool known[LITRYN_GLYPH_RUN_LINES];
+    size_t first = count;
+    litryn_layout_unit origin[2] = {0, 0};
+    for (size_t k = 0; k < count; ++k)
+    {
+        const litryn_glyph_placed_range *at = litryn_glyph_geometry_placed(g, composed + k);
+        REQUIRE(at);
+        known[k] = litryn_glyph_geometry_page_placed(g, at->page);
+        if (!known[k])
+        {
+            continue;
+        }
+        const litryn_glyph_geometry_line line =
+            litryn_glyph_geometry_line_at(g, at->line + (composed + k - at->composition));
+        if (first == count)
+        {
+            first = k;
+            origin[0] = line.inline_origin;
+            origin[1] = line.baseline;
+        }
+        TRY(offset(line.inline_origin, origin[0], &places[k].inline_origin));
+        TRY(offset(line.baseline, origin[1], &places[k].baseline));
+    }
+    REQUIRE(first < count);
+    litryn_layout_unit step = 0;
+    for (size_t k = first + 1; k < count; ++k)
+    {
+        const litryn_glyph_run_place *before = &places[k - 1];
+        if (!known[k])
+        {
+            places[k].inline_origin = before->inline_origin;
+            places[k].baseline = before->baseline;
+            TRY(shift(&places[k].baseline, step));
+        }
+        else if (known[k - 1] && places[k].baseline > before->baseline)
+        {
+            TRY(offset(places[k].baseline, before->baseline, &step));
+        }
+    }
+    for (size_t k = first; k-- > 0;)
+    {
+        places[k].inline_origin = places[k + 1].inline_origin;
+        places[k].baseline = places[k + 1].baseline;
+        TRY(shift(&places[k].baseline, -step));
+    }
+    return LITRYN_OK;
+}
+
 /* The chunk of line li's run held in *h: kept when it is that run's, else taken from the previous
  * display (taken_run) or made of the run's lines (one reference held either way). */
 static litryn_result hold_run(litryn_text_display *r, const litryn_text_display_request *q,
@@ -3497,30 +3550,20 @@ static litryn_result hold_run(litryn_text_display *r, const litryn_text_display_
     h->chunk = NULL;
     const litryn_glyph_run_use *use = &g->runs[at.run];
     const litryn_glyph_run *run = use->run;
-    /* Its lines follow one another in the composition, wherever they are placed. */
-    const size_t composed_at = litryn_glyph_geometry_line_at(g, li).composition_line;
-    REQUIRE(run && at.line < run->line_count && composed_at >= at.line &&
-            run->line_count <= g->line_count - (composed_at - at.line));
-    size_t placed[LITRYN_GLYPH_RUN_LINES];
-    REQUIRE(run->line_count <= LITRYN_GLYPH_RUN_LINES);
-    for (size_t k = 0; k < run->line_count; ++k)
-    {
-        placed[k] = litryn_glyph_geometry_composed_line(g, composed_at - at.line + k);
-        REQUIRE(placed[k] != SIZE_MAX);
-    }
-    const litryn_glyph_geometry_line first_at = litryn_glyph_geometry_line_at(g, placed[0]);
-    const litryn_glyph_geometry_line *first = &first_at;
+    /* Its lines follow one another in the composition, wherever they stand: on a page geometry left
+     * unplaced too, so they are read there. */
+    const size_t line = litryn_glyph_geometry_line_at(g, li).composition_line;
+    REQUIRE(run && run->line_count <= LITRYN_GLYPH_RUN_LINES && at.line < run->line_count &&
+            line >= at.line && range(line - at.line, run->line_count, c->line_count));
+    const size_t composed = line - at.line;
     /* Its bytes, from its lines' first to their last end (lines need not be in text order). */
     size_t lo = SIZE_MAX;
     size_t to = 0;
     for (size_t k = 0; k < run->line_count; ++k)
     {
-        const litryn_glyph_geometry_line line_at = litryn_glyph_geometry_line_at(g, placed[k]);
-        const litryn_glyph_geometry_line *line = &line_at;
-        lo = smallest(lo, line->logical_start);
-        to = line->logical_start + line->logical_length > to
-                 ? line->logical_start + line->logical_length
-                 : to;
+        const litryn_line_compose_line l = litryn_line_compose_line_at(c, composed + k);
+        lo = smallest(lo, l.logical_start);
+        to = l.logical_start + l.logical_length > to ? l.logical_start + l.logical_length : to;
     }
     const bool after = lo != 0;
     const size_t from = after ? lo - 1 : 0;
@@ -3534,18 +3577,19 @@ static litryn_result hold_run(litryn_text_display *r, const litryn_text_display_
     }
     run_scratch *s = &r->made;
     scratch_clear(s);
+    litryn_glyph_run_place places[LITRYN_GLYPH_RUN_LINES];
     for (size_t k = 0; k < run->line_count; ++k)
     {
-        litryn_glyph_run_place place = {.line = k,
-                                        .first_cluster = run->lines[k].first_cluster,
-                                        .first_glyph = run->lines[k].first_glyph,
-                                        .source_cluster = use->source_cluster,
-                                        .source_glyph = use->source_glyph};
-        TRY(offset(litryn_glyph_geometry_line_at(g, placed[k]).inline_origin, first->inline_origin,
-                   &place.inline_origin));
-        TRY(offset(litryn_glyph_geometry_line_at(g, placed[k]).baseline, first->baseline,
-                   &place.baseline));
-        TRY(line_records(r, q, g, c, run, k, placed[k], place, 0, 0, s));
+        places[k] = (litryn_glyph_run_place){.line = k,
+                                             .first_cluster = run->lines[k].first_cluster,
+                                             .first_glyph = run->lines[k].first_glyph,
+                                             .source_cluster = use->source_cluster,
+                                             .source_glyph = use->source_glyph};
+    }
+    TRY(run_places(g, composed, run->line_count, places));
+    for (size_t k = 0; k < run->line_count; ++k)
+    {
+        TRY(line_records(r, q, g, c, run, k, composed + k, places[k], 0, 0, s));
     }
     bool keyed = !run->turns;
     if (keyed)
@@ -3864,7 +3908,8 @@ static litryn_result verify_page(litryn_text_display *r, const litryn_text_displ
         }
         const litryn_glyph_geometry_records records = litryn_glyph_geometry_records_of(g, li);
         scratch_clear(s);
-        TRY(line_records(r, q, g, c, records.run, records.line, li, records.place, dx, dy, s));
+        TRY(line_records(r, q, g, c, records.run, records.line, line->composition_line,
+                         records.place, dx, dy, s));
         REQUIRE(s->cluster_count == line->cluster_count && s->draw_count == line->glyph_count);
         for (size_t i = 0; i < s->cluster_count; ++i)
         {
@@ -4210,7 +4255,8 @@ litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_v
     TRY(litryn_linebreak_get(c.linebreak, &breaks));
     TRY(litryn_typesetting_get(breaks.typesetting, &shaping));
     size_t sources_exact = 0;
-    return litryn_text_display_exact_pages(q, &shaping, &c, g, pages, &sources_exact, pending);
+    return litryn_text_display_exact_pages(q, &shaping, &c, g, false, pages, &sources_exact,
+                                           pending);
 }
 
 /* Keep the exact composition's text chunks. The display's page chunks and they may
@@ -4439,7 +4485,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
         memset(holes, 0, g.page_count * sizeof(bool));
     }
     litryn_result stopped =
-        litryn_text_display_exact_pages(q, &shaping, &c, &g, &exact, &sources_exact, holes);
+        litryn_text_display_exact_pages(q, &shaping, &c, &g, true, &exact, &sources_exact, holes);
     size_t hole_count = 0;
     for (size_t p = 0; stopped == LITRYN_OK && p < exact; ++p)
     {

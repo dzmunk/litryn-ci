@@ -236,6 +236,47 @@ static bool long_paragraph_takes_its_runs(void)
     return true;
 }
 
+/* Two pages in view, a footnote on every paragraph: a note taken away and put back moves every
+ * later body, some to where another's lines were, on pages nobody builds. Verify holds each run
+ * there, as those in view, to the lines standing in its place. */
+static bool runs_out_of_view_follow_their_lines(void)
+{
+    static const char *const notes[] = {"Seen from the shore.", "The same words again.",
+                                        "Counted twice that year.", "The same words again."};
+    size_t at[60];
+    size_t n = (size_t)snprintf(source, CAP, "\\paginate(s,margin:0.75in){");
+    for (size_t p = 0; p < 60; ++p)
+    {
+        n += (size_t)snprintf(source + n, CAP - n, "%sParagraph %zu has a few words",
+                              p ? "\n\n" : "", p);
+        at[p] = n;
+        n += (size_t)snprintf(source + n, CAP - n, "\\footnote{%s} and ends.", notes[p % 4]);
+    }
+    n += (size_t)snprintf(source + n, CAP - n, "}\n");
+    CHECK(n < CAP);
+    litryn_stage_work work = {0};
+    session t = {0};
+    CHECK(open_run_session(&t, n, true, &work));
+    for (size_t p = 1; p < 9; ++p)
+    {
+        char note[64];
+        const size_t length = (size_t)snprintf(note, sizeof(note), "\\footnote{%s}", notes[p % 4]);
+        CHECK(edit_run_session(&t, (litryn_editor_source_change){at[p], at[p] + length, "", 0},
+                               &work));
+        CHECK(
+            edit_run_session(&t, (litryn_editor_source_change){at[p], at[p], note, length}, &work));
+        /* Away again with a paragraph more before it, and both as they were. */
+        CHECK(edit_run_session(&t, (litryn_editor_source_change){at[p], at[p] + length, "\n\n", 2},
+                               &work));
+        CHECK(edit_run_session(&t, (litryn_editor_source_change){at[p], at[p] + 2, note, length},
+                               &work));
+    }
+    session_close(&t);
+    CHECK(!t.memory.live_count && !t.memory.metadata_error);
+    puts("PASS runs on pages out of view follow their lines when notes leave and return, verified");
+    return true;
+}
+
 /* A paragraph inserted moves every later line: each page's paint is cut at its lines (kind 5),
  * and a moved line's unit, and the rest after it, are sent as the host's units holding those very
  * bytes, so only what changed travels. The transport verifies every reference against the

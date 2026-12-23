@@ -171,7 +171,20 @@ typedef struct litryn_optimizer_state
      * its own are read from the tail's plan where the selection is set
      * (litryn_optimizer_fast_take), and none is a state of the search. */
     bool taken;
+    /* A loaded frontier's state that a graft's own frontier holds too, its start open at both: it
+     * is state `predecessor`, which the graft loaded (litryn_optimizer_itself). */
+    bool again;
 } litryn_optimizer_state;
+
+/* The state n is: itself, or the one it is again. */
+static inline size_t litryn_optimizer_itself(const litryn_optimizer_state *states, size_t n)
+{
+    while (states[n].again)
+    {
+        n = states[n].predecessor;
+    }
+    return n;
+}
 
 /* A cell spanning rows whose last row is still to close: its end and the rows it still spans, its
  * own row's close counted. */
@@ -375,15 +388,16 @@ typedef struct litryn_optimizer_builder
     litryn_vector starts;
     /* Balancing (litryn_optimizer_balance): with flow.balance, each paragraph's incoming cursor
      * as the loop last entered it, and the caller's floors. During a trial the balanced frame's
-     * regions [limit_first, limit_end) hold limit_extent, and limit_next is the least extent
-     * above it at which a test of theirs that failed would pass (INT64_MAX: none). */
+     * regions [limit_first, limit_end) hold limit_extent, limit_next is the least extent above it
+     * at which a test of theirs that failed would pass (INT64_MAX: none), and note_cuts counts
+     * the footnotes carried from one of them to the next. */
     litryn_vector entries;
     bool caller_floors; /* The flow gives start_regions. */
     bool limited;
     /* The cursor's region was filled by cut spacing (litryn_optimizer_flow_spacing), so its use
      * follows the trial extent until the cut stops. */
     bool limit_cut;
-    size_t limit_first, limit_end;
+    size_t limit_first, limit_end, note_cuts;
     litryn_layout_unit limit_extent, limit_next;
     /* The table row being placed (litryn_paragraph_flow.cells): its top, the furthest its cells
      * have reached, and whether a row of the table being placed reaches past its region's end.
@@ -882,8 +896,9 @@ enum
     LITRYN_KEPT_PREFIX = 4,      /* It held a prefix, which is not kept. */
     LITRYN_KEPT_FROM_PREFIX = 8, /* Its predecessor held one. */
     LITRYN_KEPT_TWO_LINES = 16,  /* Its edge set two lines (one otherwise). */
-    LITRYN_KEPT_FAST = 32,       /* A step's records are the indexed search's. */
-    LITRYN_KEPT_PREPARED = 64    /* A step's candidate was prepared. */
+    LITRYN_KEPT_PREPARED = 32,   /* A step's candidate was prepared; a frontier's state's prefix
+                                  * is a prepared boundary's, not an exact composition's. */
+    LITRYN_KEPT_FAST = 64        /* A step's records are the indexed search's. */
 };
 
 /* A step's use of its prepared boundary (litryn_compose_prepared_use). */
@@ -895,7 +910,9 @@ enum
 
 /* A state of a kept frontier: all an edge from it reads, its totals, and where it holds a prefix,
  * the candidate its line starts at (`from`, SIZE_MAX the paragraph's start, and SIZE_MAX without a
- * prefix), from which the prefix is composed again, and where its predecessor held one too, that
+ * prefix), from which the prefix is composed again, as it was (LITRYN_KEPT_PREPARED: whether the
+ * edges from it are the index's or composed exactly, which decides whether an overfull one retires
+ * its start, follows from it), and where its predecessor held one too, that
  * predecessor's place among the frontier's states (`prior`, UINT32_MAX where it is not there: then
  * the frontier is not loaded). */
 typedef struct litryn_optimizer_kept_state
@@ -907,10 +924,10 @@ typedef struct litryn_optimizer_kept_state
 } litryn_optimizer_kept_state;
 
 /* A state of the kept selection, less its lines and score, which are its plan's (its line count
- * names them, the last one's totals are its own): its candidate, counts, adjustment range and
- * prepared boundary's use. A frontier's state is the selection's where the selection has a state at
- * its candidate alike in fitness, hyphen, hyphen run and line count, as no two states of one
- * candidate are. */
+ * names them, the last one's totals are its own): its candidate, counts, adjustment range (the
+ * index's lines alone have one, LITRYN_KEPT_FAST) and prepared boundary's use. A frontier's state
+ * is the selection's where the selection has a state at its candidate alike in fitness, hyphen,
+ * hyphen run and line count, as no two states of one candidate are. */
 typedef struct litryn_optimizer_kept_step
 {
     size_t candidate, automatic, discretionaries, lines;
@@ -933,7 +950,7 @@ typedef struct litryn_optimizer_kept_frontier
     size_t group_count, state_count;
     /* The least byte the edges of its candidates read, and the furthest; the greatest totals its
      * edges scored; which of its states the selection crosses the checkpoint from, the last
-     * selected one before it (SIZE_MAX none). */
+     * selected one before it (SIZE_MAX none, as of a search that selected nothing). */
     size_t back, reach;
     litryn_u64 most_score, most_overflow;
     size_t crossing;
@@ -1001,17 +1018,17 @@ typedef struct litryn_optimizer_resumption
     size_t converged, next_tail;
     /* The states it made for the head's selection before its checkpoint, [1, 1 + prefix), and
      * the frontier it loaded, [loaded, loaded + loaded_count) of the states, as the head keeps
-     * them (`frontier`), with for each the selection's state it is (`path`, SIZE_MAX none). The
-     * line count of the paragraph's start (`base`). */
-    size_t prefix, prefix_at, loaded, loaded_count, base;
+     * them (`frontier`), with for each the selection's state it is (`path`, SIZE_MAX none), and
+     * the state the head's selection crosses the checkpoint from (`crossed`, 0 the root, SIZE_MAX
+     * none). The line count of the paragraph's start (`base`). */
+    size_t prefix, prefix_at, loaded, loaded_count, crossed, base;
     litryn_vector path, frontier;
     /* Whether the search restarted where retirement's exchange did not hold: kept to there, with
      * no selection. */
     bool restarted;
     /* Grafting (`graft` in paragraph_optimizer_fast.c): a search from an earlier checkpoint that
      * stops at candidate `stop`, where its frontier is the states [graft_at, + graft_count) a
-     * search loaded there, and gives each of those its predecessor the selection left the frontier
-     * by; `grafted` whether it did. */
+     * search loaded there, and makes each of those its own; `grafted` whether it did. */
     bool grafting, grafted;
     size_t stop, graft_at, graft_count;
     litryn_optimizer_resume_shift offset;
@@ -1120,7 +1137,7 @@ litryn_optimizer_kept_state litryn_optimizer_kept_state_at(const litryn_optimize
 /* Where retirement last started before a kept frontier: none in the paragraph. */
 #define LITRYN_KEPT_BEFORE SIZE_MAX
 /* The kept selection's steps in order, from checkpoint `*entry`'s first (`*index` zero): each in
- * its kept search's numbers; false past the last. */
+ * its kept search's numbers; false past the last. A search that selected nothing has none. */
 bool litryn_optimizer_resume_next_step(const litryn_optimizer_resume *, size_t *entry,
                                        size_t *index, litryn_optimizer_kept_step *);
 /* The kept selection's last step, in its kept search's numbers, where checkpoint `from` or a later
@@ -1150,8 +1167,10 @@ void litryn_optimizer_resume_ordered(litryn_optimizer_resumption *, size_t from,
  * tail's, moved; a failure keeps none. The edge log is released before the search is kept. */
 litryn_result litryn_optimizer_resume_keep(litryn_optimizer_builder *, size_t last,
                                            litryn_optimizer_resumption *);
-/* Whether two kept searches are one: every checkpoint's frontier and steps, in their own numbers
- * (the verify control's comparison of a resumed search with one from the paragraph's start). */
+/* Whether a resumed search is the one from the paragraph's start (the verify control): every
+ * checkpoint's frontier and steps equal, in their own numbers, and its greatest totals no less. A
+ * frontier does not keep which starts are parked (PARAGRAPH_OPTIMIZATION "Dead starts"), so a
+ * resumed search scores a line from each again before it parks it. */
 bool litryn_optimizer_resume_equal(const litryn_optimizer_resume *,
                                    const litryn_optimizer_resume *);
 /* After a selection (b->reverse) by a search resumed by x, or by any other: appends to b->found,

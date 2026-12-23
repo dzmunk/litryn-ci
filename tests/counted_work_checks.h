@@ -19,8 +19,8 @@
  * and with every page exact, for a Replace All of 200 matches spread through the text, and for a
  * reveal of the last paragraph set and, in a document of its own, of a blank line in a run of them
  * before it (a reveal's compared records are the pages whose cells it searched). Glyph geometry's
- * walks find their change over every line only with notes, overset or a table, and never make a
- * walk whole. Every stage's counts must be equal
+ * walks never read every line for their change, and never make a walk whole. Every stage's counts
+ * must be equal
  * at every length but pagination's, which may grow by a few records per page added, and a reveal's,
  * which halves over the text, its lines, its pages and a page's cells and so may grow by a few
  * records each time the document doubles. tests/counted_work.txt lists today's exceptions, each a
@@ -294,7 +294,7 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
     litryn_live_native_policy native = session_native;
     native.reuse_plans = true;
     native.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
-    native.retention_allocator = litryn_allocator_system();
+    native.retention_allocator = test_allocator_filled(false);
     native.update_sections = true;
     native.queries_elsewhere = native.glyph_runs = true;
     native.work = &work;
@@ -381,6 +381,8 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             }
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);
+            /* No edit's own build fails: composing whole then would count as its work. */
+            CHECK(report.flow_speculation_failure == LITRYN_OK);
             /* Growing either single-run paragraph must not grow the
              * input to the shaper for a letter among its first words. */
             if ((document == 5 || document == 7) && e == 0)
@@ -447,15 +449,15 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             /* Unchanged layout inputs and setup stay in the shared sequence,
              * even when a split or join moves them to another index. */
             CHECK(work.stage[LITRYN_STAGE_LAYOUT_INPUTS].copied == 0);
-            /* Notes, overset and tables move lines far from the edit. */
-            const bool far = document == 1 || (document >= 3 && document != 6);
-            if (work.runs_redone || (!far && work.runs_rederived))
+            /* Notes, overset and tables move lines far from the edit: their runs are the same
+             * ones there. */
+            if (work.runs_redone || work.runs_rederived)
             {
                 fprintf(stderr, "%s %s: glyph runs found over every line %zu, made whole %zu\n",
                         work_documents[document], work_edits[e], work.runs_rederived,
                         work.runs_redone);
             }
-            CHECK(!work.runs_redone && (far || !work.runs_rederived));
+            CHECK(!work.runs_redone && !work.runs_rederived);
         }
         counts[e] = work;
     }

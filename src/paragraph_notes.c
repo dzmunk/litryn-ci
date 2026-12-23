@@ -384,6 +384,11 @@ litryn_layout_unit litryn_optimizer_note_bound(const builder *b, const cursor *c
 
 void litryn_optimizer_next_region(builder *b, cursor *c)
 {
+    if (b->limited && c->pending < c->due && c->region >= b->limit_first &&
+        c->region + 1 < b->limit_end)
+    {
+        ++b->note_cuts;
+    }
     ++c->region;
     c->used = 0;
     c->area = 0;

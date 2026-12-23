@@ -10,7 +10,8 @@ typedef litryn_optimizer_builder builder;
 
 /* Balanced columns (`column-balance`, LANGUAGE §5). The frame holding the text's last line,
  * with nothing overset, sets its lines in the least extent at which the ordinary flow, with each
- * of its columns cut to that extent, keeps every line in the frame and moves no line before it.
+ * of its columns cut to that extent, keeps every line in the frame, moves no line before it and
+ * splits as few footnotes between its columns as any such extent does (note_cuts).
  * The lines are those the paragraph loop selected: a frame's columns share one measure and a
  * line's height does not depend on where it stands, so balancing places them again and never
  * breaks them again. A trial is the loop's placement with the selected lines: transitions,
@@ -25,7 +26,8 @@ typedef litryn_optimizer_builder builder;
  * extent below that one repeats the trial's course exactly, so the next trial starts there. The
  * first trial is at the tallest line or the lines' total over the column count, whichever is more,
  * a split line counting its height over its lanes: no fewer can hold them. The scan ends at the
- * frame's own extent, where the loop's placement holds. No budget is charged. */
+ * first extent that fits and splits no footnote, else at the frame's own, where the loop's
+ * placement holds. No budget is charged. */
 
 typedef struct balance_frame
 {
@@ -108,15 +110,18 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
     }
     b->cursor = ((const litryn_optimizer_cursor *)b->entries.data)[t->group];
     b->limit_cut = false; /* A group's cursor follows a line, or a cut the loop entered with. */
+    b->note_cuts = 0;
     size_t group = t->group;
     litryn_optimizer_cursor group_cursor = b->cursor;
     bool group_cut = false;
+    size_t group_note_cuts = 0;
     for (size_t pi = t->group; pi < count;)
     {
         if (pi == group)
         {
             group_cursor = b->cursor;
             group_cut = b->limit_cut;
+            group_note_cuts = b->note_cuts;
         }
         const unsigned kind = litryn_paragraph_flow_break(f, pi);
         if (kind && b->cursor.region < f->region_count &&
@@ -200,6 +205,7 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
                 t->causes[group - t->group] = cause;
                 b->cursor = group_cursor;
                 b->limit_cut = group_cut;
+                b->note_cuts = group_note_cuts;
                 pi = group;
                 continue;
             }
@@ -237,6 +243,14 @@ static litryn_result trial(builder *b, balance_frame *t, bool *fits)
     return LITRYN_OK;
 }
 
+static litryn_result trial_at(builder *b, balance_frame *t, litryn_layout_unit extent, bool *fits)
+{
+    b->limit_extent = extent;
+    b->limit_next = INT64_MAX;
+    ++b->report.balance_trials;
+    return trial(b, t, fits);
+}
+
 static litryn_result scan(builder *b, balance_frame *t, litryn_layout_unit lowest,
                           litryn_layout_unit extent, litryn_layout_unit *out)
 {
@@ -245,22 +259,34 @@ static litryn_result scan(builder *b, balance_frame *t, litryn_layout_unit lowes
     b->limited = true;
     b->limit_first = t->first;
     b->limit_end = t->end;
-    litryn_layout_unit h = lowest;
-    bool fits = false;
-    while (h < extent)
+    /* The least extent splitting the fewest footnotes: one splitting none ends the scan. */
+    litryn_layout_unit least = extent;
+    size_t fewest = SIZE_MAX;
+    bool fits;
+    for (litryn_layout_unit h = lowest; h < extent && fewest; h = b->limit_next)
     {
-        b->limit_extent = h;
-        b->limit_next = INT64_MAX;
-        ++b->report.balance_trials;
-        TRY(trial(b, t, &fits));
-        if (fits)
+        TRY(trial_at(b, t, h, &fits));
+        if (fits && b->note_cuts < fewest)
         {
-            break;
+            least = h;
+            fewest = b->note_cuts;
         }
-        h = b->limit_next;
+    }
+    if (fewest && fewest != SIZE_MAX)
+    {
+        /* Each splits one: the frame's own extent may split fewer, else the least is set again. */
+        TRY(trial_at(b, t, extent, &fits));
+        if (fits && b->note_cuts < fewest)
+        {
+            least = extent;
+        }
+        else
+        {
+            TRY(trial_at(b, t, least, &fits));
+        }
     }
     b->limited = false;
-    if (!fits)
+    if (least == extent)
     {
         for (size_t i = t->from_line; i < lines; ++i)
         {
@@ -277,7 +303,7 @@ static litryn_result scan(builder *b, balance_frame *t, litryn_layout_unit lowes
         ps[pi].floor_reason = t->reasons[pi - t->group];
         ps[pi].floor_cause = t->causes[pi - t->group];
     }
-    *out = h;
+    *out = least;
     return LITRYN_OK;
 }
 

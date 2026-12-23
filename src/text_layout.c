@@ -3469,11 +3469,13 @@ shaping:
         }
         if (patched || was_carried->runs_generation == plan_was)
         {
+            size_t held[LITRYN_DRIVER_SPACES];
+            litryn_driver_sequence_totals(was_carried->runs, held);
             geometry_request.runs = was_carried->runs;
             geometry_request.changed_lines =
                 patched ? (litryn_edit_range){patch.front_lines, patch.tail_from,
                                               patch.tail_to - patch.front_lines}
-                        : (litryn_edit_range){.length = composed_view.line_count};
+                        : (litryn_edit_range){.end = held[0], .length = composed_view.line_count};
         }
     }
     geometry_request.run_allocator = q->reuse ? litryn_paragraph_reuse_allocator(q->reuse) : a;

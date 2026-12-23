@@ -508,7 +508,7 @@ litryn_result litryn_optimizer_finish_segment(builder *b, size_t last, state *su
     summary->prefix = NULL;
     summary->taken = false;
     litryn_vector_clear(&b->reverse);
-    for (size_t i = best; i != 0; i = states[i].predecessor)
+    for (size_t i = best; i != 0; i = litryn_optimizer_itself(states, states[i].predecessor))
     {
         TRY(litryn_vector_append(&b->reverse, &i, 1));
     }

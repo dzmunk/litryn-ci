@@ -903,9 +903,11 @@ inputs, and warm and cold runs give the same layout.
   column width rounded once), so balancing re-places the selected lines and never re-breaks them: a
   trial is the loop's own placement from the cursor entering the keep group that holds the frame's first
   line, each column cut to the trial extent, all rules applying; it fails when a line ends past the
-  frame or an earlier line moves. A threshold scan finds the least extent (each failure records the
+  frame or an earlier line moves. A threshold scan finds the least extent (each trial records the
   least extent above it at which some test would change), starting at the tallest line or the lines'
-  total over the columns. It enters no plan key; the layout key holds each frame's flag. `place_plan`
+  total over the columns; past one that splits a footnote between the columns it goes on, to the
+  first splitting none or the frame's own, and takes the least of those splitting the fewest. It
+  enters no plan key; the layout key holds each frame's flag. `place_plan`
   uses the plan's extent and refuses one on anything but the whole last frame, below the columns'
   extent, or with text overset. The page count is unchanged.
 - **Split paragraphs**: lines take the lane's measure in every column, so breaks do not depend on
@@ -2637,35 +2639,32 @@ Glyph geometry's runs are chunks of the chunk driver (`src/chunk_driver.h`). A w
 its lines consecutive in the composition and placed upright, is one chunk named by its run id; other
 lines (no origin, a turned line, a run continued apart over a break) form chunks of at most 64 lines
 of one paragraph, named by zero. The layout holds the last sequence of runs in its plan store. The
-next walk makes again the chunks of zero, the runs of the lines just before and just after the
-composition's patch where the patch's lines continue them (a run whole outside the patch is taken),
-and inside the patch the run before each run the last sequence does not hold (for the first, the
-last sequence's named run that stood at its first line, if one did), then every run after each until it meets one
-the last sequence holds. The composition supplies both ends of the old interval and the number
-of new lines. When the patch shortens the composition and two kept origins become neighbours
-or the last kept origin now ends
-the story, the first old run in the gap starts the driver's walk. It drops the removed runs
-up to the kept suffix or the end, even when the change made no lines at all. A letter in a paragraph of one
-run makes that run alone, and an Enter near the start of a long document makes no run past its paragraph. A run inside the patch that
-the last sequence holds is taken, its lines' origins proving them the lines it was made of, so a
-letter near the start of a paragraph of 900 lines makes one run, as in one of 300 lines
-(`long_paragraph_takes_its_runs`); the patch is read a run, not a line, at a time. Every other run
-is taken by reference, unmade; a run made again equal to the one it replaces keeps it (backdated). A
+next walk reads the composition's patch (the last sequence's lines it replaced and the lines now in
+their place) with the chunks standing at its ends, and no other line. There it makes again each chunk
+the lines hold no more, each held over more or fewer lines, those the lines hold in another order, a
+crossing one replacement from its nearest chunk to its furthest, and the one before each run or
+anonymous stretch the last sequence does not hold, which the walk makes on from. Outside the patch it
+makes again the chunks of zero and the run the placed lines end within. A letter in a paragraph of one
+run makes that run alone, and an Enter near the start of a long document makes no run past its
+paragraph. A run inside the patch that the last sequence holds is taken, its lines' origins proving
+them the lines it was made of, so a letter near the start of a paragraph of 900 lines makes one run,
+as in one of 300 lines (`long_paragraph_takes_its_runs`). Every other run is taken by reference,
+unmade; a run made again equal to the one it replaces keeps it (backdated). A
 rebuilt line can still identify a line in the last sequence. Geometry first uses the
 line's own origin, even across a placement split. Only when that origin is absent does
 it try the previous origin stored with a remade line. That hint may predate the last
 sequence. The old run must identify one line per origin. This index
 (`litryn_glyph_geometry_view.taken_lines`) gives the display a candidate. Only
-`runs_taken` records that the run itself was held. When the walk does not stand
-for the lines (a line placed differently far from the edit: text overset past the last frame, a
-table moved to another frame, a note area an Enter moved), the change is found over every line
-instead. Inside a replacement a whole upright run can still keep its record and id.
+`runs_taken` records that the run itself was held. Where a line of the flow can stand turned (a frame
+with a path, a turned cell) the change is read over every line instead, by the same rule, counted
+(`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`).
+Inside a replacement a whole upright run can still keep its record and id.
 Its origin must occur in that replacement or remain unclaimed from an earlier one.
 Every selected line must occur once, without
 a continuation or a placement read on either side. Under verify, glyph geometry emits
-the run independently and requires exact equality. This walk also starts before a new anonymous run between two previously
-adjacent named runs. It is counted (`litryn_glyph_geometry_work.runs_rederived`, `litryn_stage_work`); a walk that
-stands for neither would be made whole (`runs_redone`), a defect verify refuses. Checking runs,
+the run independently and requires exact equality, and every chunk, those of pages out of view too,
+must be the run standing at its lines. A walk that does not stand for the lines of the pages built
+would be made whole (`runs_redone`), a defect verify refuses. Checking runs,
 finding missing records and assigning runs to lines each seek once per contiguous range of lines
 needing records. A run crossing a page break is visited once in that range.
 When consulting the last sequence, the driver reads consecutive named runs in order
@@ -2674,9 +2673,8 @@ has no such match. A match locates the old chunk, and only the identical record 
 a whole run was taken. An individual kept line still needs its own origin. Lines of pending and
 reused pages separate ranges, and blank pages need no seek. A layout that sets
 no glyphs keeps the last runs, and the next one finds the composition's patch from them through the
-composition the display read. The counted-work table holds glyph geometry's counts equal at 17, 103
-and 264 pages but where the change is found over every line: the overset and table fixtures and an
-Enter in the text with notes.
+composition the display read. The counted-work table holds glyph geometry's counts at 17, 103
+and 264 pages, its walks never reading every line.
 
 Open: a paragraph's first letter after Open is searched from the paragraph's start (the Open's
 build keeps no search), and a tolerance pass the last build did not select keeps nothing, so their

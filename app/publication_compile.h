@@ -231,6 +231,9 @@ typedef struct litryn_publication_compile_report
     /* Compositions of the speculation that stopped once a story's lines were placed, which showed
      * its counts were not exact (litryn_native_publication_request.counts_exact). */
     unsigned speculation_stops;
+    /* What a rejected speculation failed with; LITRYN_OK when only its counts were not exact. A
+     * publication ready after a failure hides a fault: composing it whole found none. */
+    litryn_result speculation_failure;
     litryn_publishing_outcome graph;
     litryn_authored_origin origin;           /* Refused declaration when graph is not READY. */
     litryn_publishing_hint hint;             /* The problem that refusal names, or none. */

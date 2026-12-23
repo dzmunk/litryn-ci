@@ -153,9 +153,9 @@ typedef struct litryn_glyph_geometry_request
      * page, and none else. `runs` (optional, borrowed) is the sequence
      * of an earlier result of this story whose composition the request's composition was made
      * from: each chunk of it the composition still holds whole and nothing names again is taken
-     * with its run, by reference, wherever its lines stand now. The composition's patch
-     * replaces [start,end) with length lines, possibly none. With no patch the whole
-     * composition is visited. NULL runs: every chunk is made. */
+     * with its run, by reference, wherever its lines stand now. Lines [start, end) of that
+     * composition became `length` lines of this one, possibly none, and every other line is as it
+     * was: where nothing is known of them, all of both. NULL runs: every chunk is made. */
     const litryn_driver_sequence *runs;
     litryn_edit_range changed_lines;
     /* Where runs and their sequence are made: allocators that outlive every result holding them.
@@ -229,10 +229,9 @@ typedef struct litryn_glyph_geometry_work
     /* The driver's walks of the runs: runs made (with records or without), taken by reference,
      * and backdated (made equal to one held); runs made again with records once their lines
      * stand on a page built (a second walk); the walks whose change was found over every line
-     * because the one found near the composition's patch did not stand for the lines (a line
-     * placed far from the edit: overset, a table moved to another frame); and the walks made
-     * whole because neither change gave a sequence standing for the lines (which never happens
-     * but on a defect). */
+     * instead of the composition's patch, a line of the flow being turned; and the walks made
+     * whole because theirs gave no sequence standing for the lines (which never happens but on
+     * a defect). */
     size_t runs_made, runs_taken, runs_backdated, runs_named, runs_rederived, runs_redone;
     /* Lines built in a run made again that the composition kept as a line it had
      * (litryn_line_origin.kept_making) but whose line the last result cannot name, its run

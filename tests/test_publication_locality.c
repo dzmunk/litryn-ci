@@ -9836,6 +9836,7 @@ int main(int argc, char **argv)
                     inserted_paragraph_keeps_other_context_units() &&
                     paths_moved_apart_converge_by_cost_to_go() &&
                     phase_shifts_converge_by_least_completion() &&
+                    folded_completions_go_on_as_their_group() &&
                     a_letter_changes_one_page_and_the_next_bindings() &&
                     a_letter_writes_its_own_bindings_and_targets() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
@@ -9861,8 +9862,8 @@ int main(int argc, char **argv)
                     allocation_failures() && graph_text_chunks_follow_edits() &&
                     cells_follow_the_exact_lines() && hard_breaks_bound_their_cells() &&
                     twins_keep_their_runs() && deleted_lines_leave_their_runs() &&
-                    long_paragraph_takes_its_runs() && elsewhere_pages() &&
-                    first_and_last_paragraphs_take_their_edits() &&
+                    long_paragraph_takes_its_runs() && runs_out_of_view_follow_their_lines() &&
+                    elsewhere_pages() && first_and_last_paragraphs_take_their_edits() &&
                     layout_inputs_follow_neighbouring_edits() && text_typed_at_paragraph_starts() &&
                     pending_pages_keep_the_placement_proof() && several_stories_pages() &&
                     paragraph_boxes_invalidate() && box_width_follows_direction() &&

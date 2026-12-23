@@ -1887,12 +1887,12 @@ Tables keep their own.
 
 `column-balance: true` on a `\frame` or a `\paginate` sets the columns of the frame holding the
 text's last line (a paginate's last page) to the least even height at which the ordinary flow,
-each column cut to it, keeps every line in the frame and moves no line before it. Only with nothing
-overset; the lines keep their breaks, and the spacing rules, column breaks, a short paragraph's drop
-cap, `orphans`, `widows` and `keep-with-next` hold at that height, each column's footnote area
-standing at its foot. A frame's columns, balanced or not, share one measure. A frame of one column
-or not holding the last line is unchanged, and the page count never changes
-([PUBLISHING](PUBLISHING.md#paragraph-flow)).
+each column cut to it, keeps every line in the frame, moves no line before it and splits as few
+footnotes between the columns as any such height does. Only with nothing overset; the lines keep
+their breaks, and the spacing rules, column breaks, a short paragraph's drop cap, `orphans`,
+`widows` and `keep-with-next` hold at that height, each column's footnote area standing at its foot.
+A frame's columns, balanced or not, share one measure. A frame of one column or not holding the last
+line is unchanged, and the page count never changes ([PUBLISHING](PUBLISHING.md#paragraph-flow)).
 
 #### Refusals
 

@@ -193,7 +193,15 @@ static void put_table(writer *w, random_state *r)
     put(w, "}");
 }
 
-static void put_paragraph(writer *w, random_state *r, bool notes)
+/* How many of a document's paragraphs have a footnote. */
+typedef enum note_use
+{
+    NOTES_NONE,
+    NOTES_SOME,
+    NOTES_EVERYWHERE
+} note_use;
+
+static void put_paragraph(writer *w, random_state *r, note_use notes)
 {
     /* Mostly ordinary paragraphs, some of a few words and a few of several hundred. */
     const size_t shape = random_below(r, 40);
@@ -202,7 +210,7 @@ static void put_paragraph(writer *w, random_state *r, bool notes)
     const size_t half = count / 2;
     put(w, "The ");
     put_words(w, r, half);
-    if (notes && !random_below(r, 3))
+    if (notes == NOTES_EVERYWHERE || (notes && !random_below(r, 3)))
     {
         put_note(w, r);
     }
@@ -220,7 +228,8 @@ static void put_paragraph(writer *w, random_state *r, bool notes)
 /* What a document holds besides paragraphs. */
 typedef struct document_shape
 {
-    bool notes, structure, contents;
+    note_use notes;
+    bool structure, contents;
     unsigned columns;
 } document_shape;
 
@@ -597,10 +606,10 @@ static void subject_open(subject *t, const text *source, bool verify)
     t->native.queries_elsewhere = t->native.glyph_runs = true;
     t->native.publication_reuse =
         verify ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
-    t->native.retention_allocator = litryn_allocator_system();
+    t->native.retention_allocator = test_allocator_filled(false);
     t->policy = session_policy();
     t->policy.native = &t->native;
-    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 8, &t->policy,
+    CHECK(litryn_editor_session_create_with_files(test_allocator_filled(false), 8, &t->policy,
                                                   source->bytes, source->length, NULL, 0, NULL,
                                                   &t->s) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(t->s, &t->report) == LITRYN_OK);
@@ -782,7 +791,7 @@ static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm
     litryn_live_policy policy = session_policy();
     litryn_editor_session *cold = NULL;
     litryn_live_report report;
-    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 7, &policy, t->bytes,
+    CHECK(litryn_editor_session_create_with_files(test_allocator_filled(true), 7, &policy, t->bytes,
                                                   t->length, NULL, 0, NULL, &cold) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK);
     *why = NULL;
@@ -826,11 +835,15 @@ static void subject_complete(subject *t)
     CHECK(litryn_editor_session_prepare(t->s, &t->report) == LITRYN_OK);
 }
 
+static bool subject_ready(const subject *t)
+{
+    return t->report.phase == LITRYN_LIVE_READY && t->report.status == LITRYN_OK;
+}
+
 static edit_kind kind_draw(random_state *r, const subject *t, bool local)
 {
     /* A text that is refused compares little: it is mostly undone at once. */
-    if (t->undos && (t->report.phase != LITRYN_LIVE_READY || t->report.status != LITRYN_OK) &&
-        random_below(r, 4))
+    if (t->undos && !subject_ready(t) && random_below(r, 4))
     {
         return EDIT_UNDO;
     }
@@ -903,22 +916,68 @@ static void keep_text(const char *directory, uint64_t seed, size_t number, const
     fprintf(stderr, "  %s\n", path);
 }
 
-/* `edits` random edits of the document `seed` makes, each compared with a new session. */
-static bool check_seed(uint64_t seed, size_t edits)
+/* Whether the last build went on from the one before, failed, and was composed whole instead: its
+ * publication is right and shows nothing of the fault. */
+static bool subject_fell_back(const subject *t)
+{
+    if (!subject_ready(t) || t->report.flow_speculation_failure == LITRYN_OK)
+    {
+        return false;
+    }
+    fprintf(stderr, "a build's own attempt failed with status %d\n",
+            (int)t->report.flow_speculation_failure);
+    return true;
+}
+
+/* The publication after an edit, all its pages composed, compared with a new session's. What a
+ * build that goes on from the last one refuses, as a verified one does what it finds wrong, a
+ * later build composes whole and takes: the edit's own must have been taken too. */
+static void edit_compared(subject *t, size_t *compared, const char **why)
+{
+    const bool edited = subject_ready(t);
+    bool whole = subject_fell_back(t);
+    subject_complete(t);
+    whole = whole || subject_fell_back(t);
+    if (whole)
+    {
+        *why = "a build going on from the last one failed and was composed whole";
+        return;
+    }
+    if (!edited && subject_ready(t))
+    {
+        *why = "only a build after the edit's own takes it";
+        return;
+    }
+    equals_cold(t->s, &t->report, &t->now, compared, why);
+}
+
+/* `edits` random edits of the document `seed` makes, each compared with a new session. With
+ * `noted` every paragraph has a footnote and nothing but paragraphs stands about them, the edits
+ * are to their words, and each build is verified: nearly every one goes on from the last. */
+static bool check_seed(uint64_t seed, size_t edits, bool noted)
 {
     random_state r = {seed ^ 0x5bd1e995u};
-    const document_shape shape = {.notes = random_below(&r, 2) != 0,
-                                  .structure = random_below(&r, 3) != 0,
-                                  .contents = !random_below(&r, 4),
-                                  .columns = 1 + (unsigned)random_below(&r, 3) / 2};
+    /* One draw to a statement: within one, each compiler orders them its own way and would make
+     * another document of the seed. */
+    document_shape shape = {0};
+    shape.notes = random_below(&r, 2) ? NOTES_SOME : NOTES_NONE;
+    shape.structure = random_below(&r, 3) != 0;
+    shape.contents = !random_below(&r, 4);
+    shape.columns = 1 + (unsigned)random_below(&r, 3) / 2;
+    if (noted)
+    {
+        shape = (document_shape){.notes = NOTES_EVERYWHERE, .columns = shape.columns};
+    }
     const size_t middle = random_below(&r, 60);
-    text source =
-        document_make(seed, &shape, 4 + random_below(&r, 30), middle, 2 + random_below(&r, 20));
+    const size_t before_it = 4 + random_below(&r, 30);
+    const size_t after_it = 2 + random_below(&r, 20);
+    text source = document_make(seed, &shape, before_it, middle, after_it);
     static subject t;
-    subject_open(&t, &source, seed % 4 == 3);
+    const bool verified = noted || seed % 4 == 3;
+    subject_open(&t, &source, verified);
     text_free(&source);
     /* A document neither session sets would agree with anything. */
-    if (t.report.phase != LITRYN_LIVE_READY || t.report.status != LITRYN_OK)
+    if (!subject_ready(&t))
     {
         fprintf(stderr, "FAIL seed %llu: the document does not open: phase %d status %d\n",
                 (unsigned long long)seed, (int)t.report.phase, (int)t.report.status);
@@ -937,7 +996,7 @@ static bool check_seed(uint64_t seed, size_t edits)
     for (; k < edits && !why; ++k)
     {
         bool at_end = false;
-        edit_draw(&e, &r, &t, false, &at_end);
+        edit_draw(&e, &r, &t, noted, &at_end);
         /* Mostly as the editor publishes, two pages exact and then the rest; some edits leave the
          * rest to a later one, as keys typed faster than the pages are completed do. */
         view_set(&t, random_below(&r, 4) != 0, at_end);
@@ -945,20 +1004,18 @@ static bool check_seed(uint64_t seed, size_t edits)
         double ms;
         if (subject_edit(&t, &e, &ms, &why) && (k + 1 == edits || random_below(&r, 3)))
         {
-            subject_complete(&t);
-            refused += t.report.phase != LITRYN_LIVE_READY || t.report.status != LITRYN_OK;
-            equals_cold(t.s, &t.report, &t.now, &compared, &why);
+            edit_compared(&t, &compared, &why);
+            refused += !subject_ready(&t);
         }
         if (why)
         {
             /* Whether the last edit alone shows it, on a session opened at the text before it. */
             const char *alone = NULL;
             static subject again;
-            subject_open(&again, &before, false);
+            subject_open(&again, &before, verified);
             if (e.count && subject_edit(&again, &e, &ms, &alone))
             {
-                subject_complete(&again);
-                equals_cold(again.s, &again.report, &again.now, &compared, &alone);
+                edit_compared(&again, &compared, &alone);
             }
             subject_close(&again);
             fprintf(stderr, "FAIL seed %llu edit %zu (%s): %s; %s\n", (unsigned long long)seed, k,
@@ -981,9 +1038,9 @@ static bool check_seed(uint64_t seed, size_t edits)
     subject_close(&t);
     if (!why)
     {
-        printf(
-            "PASS seed %llu: %zu edits, %zu publications a new session's, %zu refused as its are\n",
-            (unsigned long long)seed, k, compared, refused);
+        printf("PASS seed %llu%s: %zu edits, %zu publications a new session's, %zu refused as its "
+               "are\n",
+               (unsigned long long)seed, noted ? " noted" : "", k, compared, refused);
     }
     return !why;
 }
@@ -1083,7 +1140,7 @@ static bool replay(const char *path, size_t from, size_t to, const char *insert)
     static subject t;
     static edit e;
     subject_open(&t, &source, false);
-    if (t.report.phase != LITRYN_LIVE_READY || t.report.status != LITRYN_OK)
+    if (!subject_ready(&t))
     {
         printf("the document does not open: phase %d status %d, layout phase %zu, flow outcome %u, "
                "story %zu\n",
@@ -1118,7 +1175,7 @@ int main(int argc, char **argv)
     size_t failed = 0;
     if (argc == 6 && !strcmp(argv[1], "--cost"))
     {
-        const document_shape shape = {.notes = !strcmp(argv[5], "notes"),
+        const document_shape shape = {.notes = strcmp(argv[5], "notes") ? NOTES_NONE : NOTES_SOME,
                                       .structure = !strcmp(argv[5], "structure"),
                                       .columns = 1};
         failed = !cost_seed(strtoull(argv[2], NULL, 10), (size_t)strtoull(argv[3], NULL, 10),
@@ -1131,7 +1188,8 @@ int main(int argc, char **argv)
     }
     else
     {
-        const bool given = argc == 5 && !strcmp(argv[1], "--seeds");
+        const bool noted = argc == 5 && !strcmp(argv[1], "--noted");
+        const bool given = noted || (argc == 5 && !strcmp(argv[1], "--seeds"));
         const char *rounds = getenv("LITRYN_FUZZ_ROUNDS");
         const uint64_t from = given ? strtoull(argv[2], NULL, 10) : 1;
         const uint64_t count =
@@ -1142,10 +1200,15 @@ int main(int argc, char **argv)
         CHECK(difference_found());
         for (uint64_t seed = from; seed < from + count; ++seed)
         {
-            failed += !check_seed(seed, edits);
+            failed += !check_seed(seed, edits, noted);
+            if (!given)
+            {
+                failed += !check_seed(seed, edits, true);
+            }
             fflush(stdout);
         }
-        printf("%zu of %llu seeds failed\n", failed, (unsigned long long)count);
+        printf("%zu of %llu documents failed\n", failed,
+               (unsigned long long)(given ? count : 2 * count));
     }
     litryn_font_opentype_destroy(session_native.fonts);
     return failed ? 1 : 0;

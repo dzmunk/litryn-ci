@@ -418,15 +418,22 @@ static bool in_step(const litryn_glyph_geometry_view *g, const litryn_text_displ
  * leaves none pending (PUBLISHING "Pending pages"). When a page holding lines is taken whole after
  * the last page the edit changed, the edit has come back in step before the text's end: every page
  * is exact at the cost of the changed ones alone, as a whole capture would build them, and none is
- * left for a completion to build again. */
+ * left for a completion to build again. With `decided` no further than the pages built. */
 static size_t past_taken(const litryn_glyph_geometry_view *g, const litryn_text_display_view *last,
-                         size_t exact)
+                         size_t exact, bool decided)
 {
+    const size_t from = exact;
     while (exact < g->page_count && taken(g, last, exact))
     {
         ++exact;
     }
-    return in_step(g, last, exact) ? g->page_count : exact;
+    exact = in_step(g, last, exact) ? g->page_count : exact;
+    size_t end = from;
+    while (decided && end < exact && litryn_glyph_geometry_built(g, end))
+    {
+        ++end;
+    }
+    return decided ? end : exact;
 }
 
 /* The pages a capture of q over g makes exact, and how far its exact sources reach (PUBLISHING
@@ -435,11 +442,15 @@ static size_t past_taken(const litryn_glyph_geometry_view *g, const litryn_text_
  * `pending` (page_count flags, all clear) is given for): the window, the prefix and the pages
  * asked for, each source's page and the one after it, each page taken whole and each page the
  * geometry has built already (a continued capture's), through the last of which *exact_pages runs,
- * marking the others before it pending. */
+ * marking the others before it pending.
+ *
+ * The geometry builds what this decides before it builds a page (`decided` false). The capture
+ * asks again of the pages built (`decided`), and takes their word: a page asked only once built
+ * may prove taken, which must not ask for pages that were left. */
 litryn_result litryn_text_display_exact_pages(const litryn_text_display_request *q,
                                               const litryn_typesetting_view *shaping,
                                               const litryn_line_compose_view *c,
-                                              const litryn_glyph_geometry_view *g,
+                                              const litryn_glyph_geometry_view *g, bool decided,
                                               size_t *exact_pages, size_t *sources_exact,
                                               bool *pending)
 {
@@ -467,12 +478,12 @@ litryn_result litryn_text_display_exact_pages(const litryn_text_display_request 
             pending[p] = true;
         }
         /* Every page, when the edit has come back in step (past_taken). */
-        const bool every = in_step(g, last, 0);
+        const bool every = !decided && in_step(g, last, 0);
         bool whole = true;
         for (size_t p = 0; p < g->page_count; ++p)
         {
-            pending[p] =
-                every || pending[p] || taken(g, last, p) || litryn_glyph_geometry_built(g, p);
+            pending[p] = every || pending[p] || (!decided && taken(g, last, p)) ||
+                         litryn_glyph_geometry_built(g, p);
             whole = whole && pending[p];
         }
         /* The sources are found while a page would be pending, or for a later text's stop. */
@@ -493,12 +504,12 @@ litryn_result litryn_text_display_exact_pages(const litryn_text_display_request 
         *exact_pages = bound;
         return LITRYN_OK;
     }
-    exact = past_taken(g, last, exact);
+    exact = past_taken(g, last, exact, decided);
     /* The sources are found while a page would be pending, or for a later text's stop. */
     if (exact < g->page_count || q->sources_read_later)
     {
         TRY(exact_through_sources(q, shaping, c, g, sources_exact, NULL));
     }
-    *exact_pages = *sources_exact > exact ? past_taken(g, last, *sources_exact) : exact;
+    *exact_pages = *sources_exact > exact ? past_taken(g, last, *sources_exact, decided) : exact;
     return LITRYN_OK;
 }

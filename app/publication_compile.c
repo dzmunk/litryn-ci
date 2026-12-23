@@ -651,6 +651,7 @@ static bool speculate(litryn_allocator allocator, const litryn_publication_compi
     {
         report->stage = LITRYN_PUBLICATION_COMPILE_SIZING;
         report->speculation = LITRYN_PUBLICATION_SPECULATION_REJECTED;
+        report->speculation_failure = r;
         return false;
     }
     report->sized = true;
@@ -823,7 +824,8 @@ static bool speculate_counted(litryn_allocator allocator,
         *report =
             (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX},
                                                 .speculation = report->speculation,
-                                                .speculation_stops = report->speculation_stops};
+                                                .speculation_stops = report->speculation_stops,
+                                                .speculation_failure = report->speculation_failure};
     }
     return kept;
 }

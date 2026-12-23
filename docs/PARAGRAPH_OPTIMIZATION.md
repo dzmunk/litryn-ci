@@ -2060,10 +2060,11 @@ frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_s
     start), the selected states from there to the next checkpoint, the least and furthest bytes
     their edges read and the greatest totals they scored. A chunk is immutable and reference
     counted, so a search that takes the kept selection past its convergence holds the kept
-    chunks past it, each with the offset that moves it. A chunk holds every candidate and byte in
-    32 bits and each state's totals and counts above the chunk's least (a state in 32 bytes, an
-    open start in 8, a selected state in 36); a search with a value that does not fit keeps
-    nothing.
+    chunks past it, each with the offset that moves it. A search that selected nothing has no
+    selected states, though a chunk it shares holds those of the search that made it. A chunk
+    holds every candidate and byte in 32 bits and each state's totals and counts above the
+    chunk's least (a state in 32 bytes, an open start in 8, a selected state in 36); a search
+    with a value that does not fit keeps nothing.
   No edge, no candidate's states and no copy of the shaping is kept; candidates are derived again
   from the held break opportunities.
 
@@ -2088,10 +2089,12 @@ frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_s
   before it takes that state's prior from the kept selection; the others take their prefixes by
   composing the edge that ends them once more. The search goes on from there exactly as from the
   paragraph's start, keeping its own checkpoints. Where the selection leaves the loaded frontier
-  by a state whose line no kept chunk holds, that line and those before it are searched again from
-  the checkpoint before (a graft): the graft's search runs up to the loaded frontier and, where its
-  states there equal the loaded ones, gives them their lines and predecessors. Only where a graft
-  finds them unequal does the search resume again from further back.
+  by another state than the kept selection does, the kept chunks before it hold other lines than
+  the selection's: those are searched again from the checkpoint before (a graft). The graft's search
+  runs up to the loaded frontier and, where its states there equal the loaded ones, each of these
+  becomes the graft's, with its line and predecessor; one whose start was open at the checkpoint
+  before too is the state the graft loaded there. Only where a graft finds them unequal does the
+  search resume again from further back.
 - **Converged.** At each of the tail record's checkpoints after the edit's inputs end, the search
   compares its frontier with the kept one moved (`litryn_optimizer_resume_converges`). The open
   starts must be the kept ones, state for state, in all an edge reads of them (fitness, hyphen
@@ -2127,15 +2130,24 @@ frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_s
 
 With `reuse_verify` (the publication's verify control) a resumed search is also run from the
 paragraph's start: its checkpoints, selected states and lines must all equal the resumed
-search's, or the build is refused. Plan reuse off (`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store
-and so resumes nothing. The tests in `tests/test_paragraph_optimizer.c` exercise this under that
-control:
+search's, or the build is refused. Only a checkpoint's greatest totals, which bound an offset, may
+be the resumed search's greater ones: a frontier does not keep which starts are parked ("Dead
+starts"), and a resumed search scores a line from each before it parks it again. Plan reuse off
+(`LITRYN_NATIVE_PLAN_REUSE=off`) keeps no store and so resumes nothing. The tests in
+`tests/test_paragraph_optimizer.c` exercise this under that control:
 - `resumed_search` edits a paragraph in its middle, near its end, at its start and by a deletion,
   each converging a few candidates after the edit.
 - `resumed_long_word` types into a word hyphenated over ten lines.
+- `a_search_that_selects_nothing_keeps_no_steps` types a word wider than the measure near the end
+  of a long paragraph, whose first tolerance pass then fails, letters around it, and deletes it.
 - `resumed_large_offset` prepends a long word to a paragraph of more than 48 lines, so that the
   frontier converges with an offset larger than any total the first lines score, with every
   allocation failure along the way unobservable.
+- `resumed_random_paragraphs` edits eight paragraphs at random: long ones of few words, with many
+  ways alike to break them, and narrow ones whose words break every letter or two and are shaped
+  apart, some after another paragraph. Each needs one part of a resumed search (a graft, a shaped
+  prefix's origin, a line composed exactly), and each sets the lines a build with no store sets,
+  under the control and without it.
 - `paths_moved_apart_converge_by_cost_to_go` (`tests/resumed_search_session_checks.h`) types a
   letter near the start of three 40-line paragraphs set with protrusion: in one the letter moves
   the paths apart for good and the search goes on to the end, in one it moves them alike and the
@@ -2207,7 +2219,8 @@ go (`ahead_least` and `litryn_optimizer_resume_converges` in `paragraph_resume.c
   (`litryn_optimizer_order_states`) reaches counts only between states alike in fitness,
   discretionary and hyphens, which on this route admission has merged. Verification treats a
   frontier's counts, and its best count, as its other totals: the selection's always, the others
-  where both records are exact.
+  where both records are exact. Which of the lines ending alike in a state it keeps follows the
+  totals, so where that line started is compared only there too.
 - **What is kept after it.** The search's own checkpoints before the convergence are exact; the
   tail's past it are the tail search's, moved by r's offset, which for every state but the
   selection's is not this search's total. Such a record still describes a real search, the
@@ -2241,8 +2254,9 @@ search converges there and composes that completion (`ahead_least`, `completion_
   as nodes, 8 bytes each, a candidate and the link from it, shared where completions meet
   (`chunk_links`): a link names a node, the place in the next checkpoint's frontier the
   completion crosses it from, or the paragraph's end, or keeps none (a completion going back to
-  an earlier state of the frontier, or through a folded group's member, whose future is its
-  expanded state's). Only breaks are kept: a phase shift's lines differ from the kept selection's
+  an earlier state of the frontier). A folded group's member goes on as its expanded state does,
+  whose cost to go it has: its own edge to the paragraph's end is its next only where that costs
+  no more. Only breaks are kept: a phase shift's lines differ from the kept selection's
   and are composed anyway. The edge log's peak includes these.
 - **Ties.** A link where another next state completes alike is tied, and a completion through
   one refuses, as does a tie between two states' sums: where totals tie the search keeps the

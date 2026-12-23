@@ -188,9 +188,10 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
                 .x_advance = advance,
                 .cluster_start = cluster,
                 .flags =
-                    !b->patch && ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
-                                  (b->unsafe_spaces && q->logical_start + start > 0 &&
-                                   litryn_typesetting_shape_text(q)[start - 1] == ' '))
+                    !b->patch &&
+                            ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
+                             (b->unsafe_spaces && q->logical_start + start > q->context_start &&
+                              q->utf8[q->logical_start + start - q->context_start - 1] == ' '))
                         ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
                         : 0};
             if (b->patch && b->bad_concat && b->shapes >= 3)

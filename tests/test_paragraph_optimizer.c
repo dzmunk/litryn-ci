@@ -239,9 +239,10 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
                 .x_advance = advance,
                 .cluster_start = cluster,
                 .flags =
-                    !b->patch && ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
-                                  (b->unsafe_spaces && q->logical_start + start > 0 &&
-                                   litryn_typesetting_shape_text(q)[start - 1] == ' '))
+                    !b->patch &&
+                            ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
+                             (b->unsafe_spaces && q->logical_start + start > q->context_start &&
+                              q->utf8[q->logical_start + start - q->context_start - 1] == ' '))
                         ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
                         : 0};
             if (!b->patch && b->concat_spaces && cp == 0x20)
@@ -4473,31 +4474,70 @@ static bool footnote_areas(void)
 
 /* Footnotes in a balanced frame (litryn_paragraph_flow.balance and note_bodies): the balanced
  * extent holds each column's text and its footnote area. The oracle composes again, cold and
- * without balancing, with both columns cut to every extent from 1: the least at which every text
- * and note line is placed in the frame is the balanced one, and its lines, places and areas are
- * the balanced ones. */
+ * without balancing, with both columns cut to every extent from 1 to the frame's own: of those at
+ * which every text and note line is placed in the frame, the least splitting the fewest notes
+ * between the columns is the balanced one, and its lines, places and areas are the balanced ones.
+ */
 static bool footnote_balance(void)
 {
+#define LINES3(x) x "\\newline()" x "\\newline()" x
+
     static const struct
     {
         const char *name, *text;
         size_t marks[2]; /* The text line holding each note's mark. */
         size_t notes;
+        litryn_layout_unit extent; /* The frame's own. */
+        litryn_layout_unit least;  /* The balanced one: the frame's own where nothing balances. */
+        size_t splits;             /* The notes split between the columns at it. */
     } cases[] = {
         {"a note in the first column",
          "a\\newline()b\\newline()c\\newline()d\\newline()e\n\nn",
          {1},
-         1},
-        {"a note carried to the second column",
-         "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
-         "n",
+         1,
+         200,
+         65,
+         0},
+        {"a short note whole, past the least height holding the lines",
+         LINES3("a") "\\newline()" LINES3("b") "\n\nn\\newline()n",
+         {2},
+         1,
+         200,
+         105,
+         0},
+        {"a long note whole",
+         "a\\newline()b\\newline()c\\newline()d\n\n" LINES3("n") "\\newline()n\\newline()n",
          {0},
-         1},
+         1,
+         200,
+         125,
+         0},
         {"two notes",
          "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\n\nn\\newline()n\n\nm",
          {0, 5},
-         2},
+         2,
+         200,
+         105,
+         0},
+        {"a note no column holds",
+         "a\\newline()b\\newline()c\\newline()d\n\n" LINES3("n") "\\newline()" LINES3(
+             "n") "\\newline()" LINES3("n") "\\newline()" LINES3("n"),
+         {0},
+         1,
+         200,
+         165,
+         1},
+        {"a note whole only at the frame's own height",
+         "a\\newline()b\\newline()c\\newline()d\n\n" LINES3("n") "\\newline()" LINES3(
+             "n") "\\newline()" LINES3("n"),
+         {0},
+         1,
+         205,
+         205,
+         0},
     };
+
+#undef LINES3
 
     const unsigned char balance[2] = {3, 1};
     for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
@@ -4511,7 +4551,7 @@ static bool footnote_balance(void)
         CHECK(hyphenate(&s, &l, &h));
         const size_t paragraphs = s.bv.paragraph_count;
         CHECK(paragraphs == 1 + cases[k].notes);
-        const litryn_paragraph_region full[2] = {{55, 200}, {55, 200}};
+        const litryn_paragraph_region full[2] = {{55, cases[k].extent}, {55, cases[k].extent}};
         litryn_paragraph_flow plain = {
             .regions = full, .region_count = 2, .vertical = region_height};
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 55);
@@ -4537,9 +4577,10 @@ static bool footnote_balance(void)
         q.flow = &flow;
         litryn_paragraph_optimizer_report balanced_report;
         litryn_paragraph_optimizer_view balanced;
-        CHECK(optimize(&q, &balanced_report, &balanced) && balanced.balance.region_count == 2);
+        CHECK(optimize(&q, &balanced_report, &balanced));
         litryn_layout_unit least = 0;
-        for (litryn_layout_unit extent = 1; extent <= 200 && !least; ++extent)
+        size_t fewest = SIZE_MAX;
+        for (litryn_layout_unit extent = 1; extent <= cases[k].extent; ++extent)
         {
             const litryn_paragraph_region fixed[2] = {{55, extent}, {55, extent}};
             litryn_paragraph_flow oracle = flow;
@@ -4551,11 +4592,27 @@ static bool footnote_balance(void)
             litryn_paragraph_optimizer_view w;
             CHECK(optimize(&o, &report, &w));
             bool in = true;
+            size_t splits = 0;
+            size_t paragraph = 0;
+            size_t region = 0;
             for (size_t i = 0; i < w.line_count; ++i)
-                in &= litryn_paragraph_optimizer_line_at(w.result, i).flow.region < 2;
-            if (in)
+            {
+                const litryn_paragraph_optimizer_line line =
+                    litryn_paragraph_optimizer_line_at(w.result, i);
+                in &= line.flow.region < 2;
+                /* A note's line in another column than the one before it. */
+                splits += line.selected.paragraph && line.selected.paragraph == paragraph &&
+                          line.flow.region != region;
+                paragraph = line.selected.paragraph;
+                region = line.flow.region;
+            }
+            if (in && splits < fewest)
             {
                 least = extent;
+                fewest = splits;
+            }
+            if (in && extent == cases[k].least)
+            {
                 CHECK(same_placement(&w, &balanced) && w.area_count == balanced.area_count);
                 for (size_t a = 0; a < w.area_count; ++a)
                     CHECK(w.areas[a].region == balanced.areas[a].region &&
@@ -4563,17 +4620,21 @@ static bool footnote_balance(void)
             }
             litryn_paragraph_optimizer_destroy(report.result);
         }
-        printf("footnotes balanced %s: %lld after %zu trials\n", cases[k].name,
-               (long long)balanced.balance.extent, balanced_report.balance_trials);
-        CHECK(least && least == balanced.balance.extent);
+        printf("footnotes balanced %s: %lld, %zu split, after %zu trials\n", cases[k].name,
+               (long long)balanced.balance.extent, fewest, balanced_report.balance_trials);
+        CHECK(least == cases[k].least && fewest == cases[k].splits);
+        if (least == cases[k].extent)
+            CHECK(!balanced.balance.region_count && !balanced.balance.extent);
+        else
+            CHECK(balanced.balance.region_count == 2 && balanced.balance.extent == least);
         CHECK(differential(&q, true, false, NULL));
         litryn_paragraph_optimizer_destroy(balanced_report.result);
         litryn_paragraph_optimizer_destroy(plain_report.result);
         litryn_hyphenation_destroy(h);
         cleanup(&s);
     }
-    puts("PASS footnotes balanced: the least extent holding each column's text and footnote area, "
-         "as composing at every extent finds it");
+    puts("PASS footnotes balanced: the least extent holding each column's text and footnote area "
+         "with the fewest notes split, as composing at every extent finds it");
     return true;
 }
 
@@ -6723,6 +6784,189 @@ static bool grafted_search(void)
     return true;
 }
 
+/* Hyphenation points every `*user` letters of each word (0: none). */
+static litryn_result provide_every(void *user, const litryn_hyphenation_provider_request *q,
+                                   litryn_hyphenation_emit_fn emit, void *sink, bool *available)
+{
+    const size_t every = *(const size_t *)user;
+    *available = true;
+    for (size_t at = 0; every && at < q->logical_length;)
+    {
+        size_t n = 0;
+        while (at + n < q->logical_length && q->utf8[at + n] != ' ')
+            ++n;
+        for (size_t k = every; k + 1 < n; k += every)
+        {
+            const litryn_result status =
+                emit(sink, q->logical_start + at, n, q->logical_start + at + k);
+            if (status != LITRYN_OK)
+                return status;
+        }
+        at += n + 1;
+    }
+    return LITRYN_OK;
+}
+
+static size_t draw(uint64_t *state, size_t below)
+{
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    return (size_t)((*state >> 11) % below);
+}
+
+/* A paragraph edited at random ten times, its search kept in two stores and resumed at each edit
+ * (PARAGRAPH_OPTIMIZATION "Resumed search"): the lines a search without a store sets, and in the
+ * second store, under reuse_verify, every state of a search from the paragraph's start. What a
+ * kept search carries across a checkpoint varies: many ways alike to break a long paragraph of
+ * few words, or, at narrow measures, overfull lines and parked starts, states that hold a broken
+ * word's shaped rest, lines composed exactly and offsets other than the document's, after a
+ * paragraph before it. *resumes: whether a last letter, typed near the paragraph's end, takes
+ * states of the search kept before it in both stores. */
+static bool resumed_random_edits(uint64_t seed, size_t *grafts, bool *resumes)
+{
+    static const char *const words[] = {"harbour", "nets",           "at",    "quiet",
+                                        "a",       "responsibility", "gulls", "interpretation",
+                                        "boats",   "early",          "of",    "I"};
+    static const int64_t narrow[] = {12, 18, 24, 30, 45, 60};
+    static const int64_t wide[] = {90, 140, 200};
+
+    enum
+    {
+        EDITS = 10,
+        LETTER = EDITS /* The last letter typed. */
+    };
+
+    *resumes = true;
+    uint64_t r = (seed + 1) * 0x9e3779b97f4a7c15u;
+    spacing p = {0};
+    p.stretch = (int64_t)draw(&r, 3) * 8;
+    p.shrink = (int64_t)draw(&r, 3) * 5;
+    const size_t kinds = 2 + draw(&r, sizeof(words) / sizeof(*words) - 1);
+    int64_t measure = wide[draw(&r, 3)];
+    size_t count = 60 + draw(&r, 140);
+    size_t before = 0;
+    size_t every = 0;
+    backend shaping = {0};
+    if (draw(&r, 2))
+    {
+        /* Lines of a word or less, broken words shaped apart. */
+        measure = narrow[draw(&r, 6)];
+        count = 40 + draw(&r, 50);
+        before = draw(&r, 2) ? strlen("Before.\n\n") : 0;
+        every = draw(&r, 5);
+        shaping.concat = draw(&r, 4) != 0;
+        shaping.concat_spaces = draw(&r, 2) != 0;
+        shaping.patch_advance = (int64_t)draw(&r, 4) * 5;
+        shaping.mark_advance = (int64_t)draw(&r, 3) * 5;
+    }
+    char text[4096] = "Before.\n\n";
+    size_t n = before;
+    for (size_t i = 0; i < count; ++i)
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%s", i ? " " : "",
+                              words[draw(&r, kinds)]);
+    litryn_paragraph_reuse *reuse[2];
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[0]) == LITRYN_OK);
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[1]) == LITRYN_OK);
+    for (size_t e = 0; e <= LETTER; ++e)
+    {
+        if (e)
+        {
+            /* A few bytes or half of what follows deleted, and a word, a space or nothing put
+             * there; the last a letter alone. */
+            const size_t length = n - before;
+            const bool half = draw(&r, 4) == 0;
+            size_t cut = draw(&r, 6);
+            const size_t what = draw(&r, 6);
+            const char *add = words[draw(&r, kinds)];
+            size_t at = before + draw(&r, length);
+            if (e == LETTER)
+                at = n - 2, cut = 0, add = "e";
+            else if (what < 2)
+                add = what ? " " : "";
+            if (e != LETTER && half)
+                cut = (n - at) / 2;
+            cut = cut < n - at ? cut : n - at - 1;
+            char tail[sizeof(text)];
+            memcpy(tail, text + at + cut, n - at - cut + 1);
+            const size_t added = strlen(add);
+            memcpy(text + at, add, added);
+            memcpy(text + at + added, tail, n - at - cut + 1);
+            n += added - cut;
+        }
+        setup s = {0};
+        backend b = shaping;
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        const litryn_hyphenation_request points = {
+            .linebreak = s.breaks.result, .provider = provide_every, .provider_user = &every};
+        litryn_hyphenation_report h;
+        CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &points, &h) == LITRYN_OK &&
+              h.result);
+        litryn_paragraph_optimizer_request q = request(&s, h.result, &b, &p, measure);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        litryn_paragraph_optimizer_report cold;
+        litryn_paragraph_optimizer_view expected;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &cold) == LITRYN_OK &&
+              cold.result && litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK);
+        const unsigned char identity[] = {11};
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        for (unsigned verify = 0; verify < 2; ++verify)
+        {
+            q.reuse = reuse[verify];
+            q.reuse_verify = verify != 0;
+            litryn_paragraph_optimizer_report warm = {0};
+            litryn_paragraph_optimizer_view v;
+            const litryn_result status = litryn_paragraph_optimizer_build_interactive(
+                litryn_allocator_system(), &q, &o, &warm);
+            const bool set = status == LITRYN_OK && warm.result &&
+                             litryn_paragraph_optimizer_get(warm.result, &v) == LITRYN_OK &&
+                             v.line_count == expected.line_count &&
+                             value_fingerprint(&v) == value_fingerprint(&expected);
+            if (!set)
+                fprintf(stderr,
+                        "random paragraph %llu, edit %zu%s: not a cold build's %zu lines "
+                        "(status %d)\n",
+                        (unsigned long long)seed, e, verify ? " verified" : "", expected.line_count,
+                        (int)status);
+            CHECK(set);
+            *resumes = *resumes && (e != LETTER || warm.interactive.resumed_states);
+            *grafts += warm.interactive.resume_grafts;
+            litryn_paragraph_optimizer_destroy(warm.result);
+        }
+        litryn_paragraph_optimizer_destroy(cold.result);
+        litryn_hyphenation_destroy(h.result);
+        cleanup(&s);
+    }
+    litryn_paragraph_reuse_destroy(reuse[0]);
+    litryn_paragraph_reuse_destroy(reuse[1]);
+    return true;
+}
+
+/* Paragraphs of resumed_random_edits that each need one part of a resumed search: a graft joined at
+ * a start both of its frontiers hold (450, 3500, 3899), greatest totals that a parked start raised
+ * (1277), a broken word's shaped rest composed again as it was, and a line composed exactly after
+ * another paragraph (361, 617), and a line of two broken words' ends alone in a paragraph no
+ * search has measured (2064, 2507). */
+static bool resumed_random_paragraphs(void)
+{
+    static const uint64_t seeds[] = {361, 450, 617, 1277, 2064, 2507, 3500, 3899};
+    size_t grafts = 0;
+    for (size_t i = 0; i < sizeof(seeds) / sizeof(*seeds); ++i)
+    {
+        bool resumes;
+        CHECK(resumed_random_edits(seeds[i], &grafts, &resumes) && resumes);
+    }
+    CHECK(grafts != 0);
+    printf("PASS paragraphs edited at random: %zu grafts, every search as one from its start\n",
+           grafts);
+    return true;
+}
+
 /* A word wider than the measure early in a long paragraph with no hyphenation: the first tolerance
  * pass reaches no line past it, every line from a start before it to a later base end overflows,
  * and the pass parks those starts and ends failed there, searching none of the paragraph after it,
@@ -7181,6 +7425,92 @@ static bool resumed_long_word(void)
     return true;
 }
 
+/* A word wider than the measure typed near the end of a long paragraph fails the first tolerance
+ * pass, whose kept search, resumed from the one before it that selected, shares that one's
+ * checkpoints before the word and selected nothing itself: it holds no step of a selection, and the
+ * next letters' first passes, resumed from it, take none (PARAGRAPH_OPTIMIZATION "Resumed search").
+ * The word deleted, the pass selects again. Each lays the paragraph out as a search without the
+ * store, and with reuse_verify every kept search is one from the paragraph's start. */
+static bool a_search_that_selects_nothing_keeps_no_steps(void)
+{
+    static const char *const words[] = {"harbour", "nets", "at", "quiet", "gulls", "a", "boats"};
+    static const char *const wide = " unbreakablewordwiderthanthemeasure";
+    char text[2048];
+    size_t n = 0;
+    for (size_t i = 0; i < 220; ++i)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%s", i ? " " : "",
+                              words[(i * 5 + i / 4) % 7]);
+    }
+    CHECK(n + 64 < sizeof(text));
+    /* At the end of the word most of the way through the paragraph. */
+    const size_t at = (size_t)(strchr(text + n * 4 / 5, ' ') - text);
+
+    const struct
+    {
+        size_t at, deleted;
+        const char *inserted;
+    } edits[] = {{0, 0, ""},          {at, 0, wide},    {at + strlen(wide) + 3, 0, "x"},
+                 {at - 40, 0, "y"},   {n / 10, 0, "z"}, {at + 2, strlen(wide), ""},
+                 {n * 9 / 10, 0, "w"}};
+
+    litryn_paragraph_reuse *reuse[2];
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[0]) == LITRYN_OK);
+    CHECK(litryn_paragraph_reuse_create(litryn_allocator_system(), &reuse[1]) == LITRYN_OK);
+    const unsigned char identity[] = {5};
+    size_t resumed = 0;
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        const size_t inserted = strlen(edits[e].inserted);
+        char *place = text + edits[e].at;
+        memmove(place + inserted, place + edits[e].deleted, strlen(place + edits[e].deleted) + 1);
+        memcpy(place, edits[e].inserted, inserted);
+        setup s = {0};
+        backend b = {0};
+        language l = {0};
+        spacing p = {.stretch = 15, .shrink = 10};
+        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&s, &l, &h));
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 120);
+        const litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b};
+        litryn_paragraph_optimizer_report cold;
+        litryn_paragraph_optimizer_view expected;
+        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                           &cold) == LITRYN_OK &&
+              cold.result && litryn_paragraph_optimizer_get(cold.result, &expected) == LITRYN_OK);
+        /* Three checkpoints at least, one of them past the first before every edit but one. */
+        CHECK(expected.line_count > 64);
+        q.reuse_identity = identity;
+        q.reuse_identity_length = sizeof(identity);
+        for (unsigned verify = 0; verify < 2; ++verify)
+        {
+            q.reuse = reuse[verify];
+            q.reuse_verify = verify != 0;
+            litryn_paragraph_optimizer_report r;
+            litryn_paragraph_optimizer_view v;
+            CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &o,
+                                                               &r) == LITRYN_OK &&
+                  r.result && litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
+            CHECK(v.line_count == expected.line_count &&
+                  value_fingerprint(&v) == value_fingerprint(&expected));
+            resumed += r.interactive.resumed_states != 0;
+            litryn_paragraph_optimizer_destroy(r.result);
+        }
+        litryn_paragraph_optimizer_destroy(cold.result);
+        litryn_hyphenation_destroy(h);
+        cleanup(&s);
+    }
+    litryn_paragraph_reuse_destroy(reuse[0]);
+    litryn_paragraph_reuse_destroy(reuse[1]);
+    CHECK(resumed == 2 * (sizeof(edits) / sizeof(*edits) - 1));
+    puts("PASS a search that selects nothing keeps no steps of the one it resumed from");
+    return true;
+}
+
 /* An edit before a long paragraph's first line that makes that line overfull adds one large
  * offset to every total after it while every later frontier is the last search's: the search
  * converges on the last one with that offset, and with reuse_verify every state equals a search
@@ -7459,10 +7789,11 @@ static bool measured_search(void)
         cleanup(&s);
     }
     puts("PASS variable-measure exhaustive objective, forced boundaries and exact plan reuse");
-    return resumed_search() && grafted_search() && dead_starts_end_a_failed_pass() &&
-           kept_line_origins() && origin_churn() && resumed_long_word() && resumed_large_offset() &&
-           measured_reuse_scope() && measured_refinement() && region_top_spacing() &&
-           first_line_indents() && explicit_region_transitions() &&
+    return resumed_search() && grafted_search() && resumed_random_paragraphs() &&
+           dead_starts_end_a_failed_pass() && kept_line_origins() && origin_churn() &&
+           resumed_long_word() && a_search_that_selects_nothing_keeps_no_steps() &&
+           resumed_large_offset() && measured_reuse_scope() && measured_refinement() &&
+           region_top_spacing() && first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&
            paragraph_composers() && repeated_regions() && kept_regions() && column_balance() &&
            keep_groups_keep_their_uniform_breaks() && split_lanes() && span_bands() &&

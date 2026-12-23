@@ -156,4 +156,64 @@ static bool phase_shifts_converge_by_least_completion(void)
     return true;
 }
 
+/* A folded group's member (PARAGRAPH_OPTIMIZATION "Cost to go") has its expanded state's cost to go
+ * and its own edge to the paragraph's end, whatever that overflows by. Its least completion goes on
+ * as the expanded state's: words typed near a paragraph's end and taken out again, the search
+ * converges by such a completion, and sets the last word on a line of its own as a cold build does,
+ * not over the margin on the line before. */
+static bool folded_completions_go_on_as_their_group(void)
+{
+    static const char text[] =
+        "The tide tide a or office of harbour fjord the responsibility responsibility tide "
+        "cafe light a interpretation river or of boats paragraph field and typesetting and a "
+        "harbour quiet tide the interpretation cafe responsibility naive fjord boats naive and "
+        "fjord stone quiet and mill afternoon water the office typesetting river waffle office "
+        "waffle of naive light paragraph a paragraph harbour cafe of naivex the light stone "
+        "afternoon responsibility water and typesetting tide fjord tide and and quiet tide "
+        "between stone cafe office stone between light boats a light stone mill harbour "
+        "typesetting waffle waffle fjord responsibility mill river or tide river waffle boats "
+        "naive cafe of mill of field water light cafe responsibility typesetting fjord "
+        "paragraph interpretation boats typesetting.";
+    const size_t n = (size_t)snprintf(
+        source, CAP,
+        "\\style(basic, font-family: \"Tinos\", font-size: 12pt, language: \"en-us\", "
+        "align: justify, hyphenate: true)\n\\document(style: basic)\n"
+        "\\paginate(text, margin: 0.9in, columns: 2){\nA.\n\n%s\n\nThe last words.\n}\n",
+        text);
+    CHECK(n < CAP);
+    session t = {0};
+    litryn_stage_work work = {0};
+    t.native = session_native;
+    t.native.reuse_plans = true;
+    t.native.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    t.native.work = &work;
+    t.native.retention_allocator = litryn_allocator_system();
+    t.policy = session_policy();
+    t.policy.native = &t.native;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t.memory), 8, &t.policy,
+                                                  source, n, NULL, 0, NULL, &t.s) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY && t.report.status == LITRYN_OK);
+
+    static const struct
+    {
+        const char *before, *text;
+    } edits[] = {{" typesetting river", " quiet waffle"},
+                 {" interpretation boats typesetting.", "\n\nThe"},
+                 {" stone mill harbour", " stone the stone"}};
+
+    size_t at = 0;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        at = offset_of(t.s, edits[i].before);
+        CHECK(at != SIZE_MAX && session_edit(&t, at, at, edits[i].text));
+    }
+    work = (litryn_stage_work){0};
+    CHECK(session_edit(&t, at, at + strlen(edits[2].text), ""));
+    CHECK(work.converged_by_completion == 1);
+    session_close(&t);
+    puts("PASS a folded state's least completion goes on as its group's, as cold");
+    return true;
+}
+
 #endif
