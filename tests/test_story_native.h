@@ -980,7 +980,8 @@ static bool native_paragraph_reference(void)
                  {"\\block(accent){Hello world.\n\n" OVERSET_SIBLING "}", true,
                   "\\block(accent){\\block(body){Hello world.}\n\n" OVERSET_SIBLING "}"},
                  {"\\block(accent){Hello world.\\blankline()}", false, NULL},
-                 {"\\block(accent){Hello world.\\empty}", false, NULL}};
+                 /* A document command's use beside the text is the paragraph's too. */
+                 {"\\block(accent){Hello world.\\empty}", true, NULL}};
 
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;

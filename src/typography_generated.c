@@ -238,18 +238,18 @@ static litryn_result running_head(builder *b, const litryn_authored_handle *valu
         owner = sequence < view.sequence_count ? view.sequences[sequence].story : SIZE_MAX;
     }
     const litryn_semantic_index *index = index_of(b);
-    const litryn_semantic_entry *entries = index->entries.data;
+    const size_t entry_count = litryn_semantic_count(index);
     const litryn_semantic_placement *placed = b->request->placements->items;
     size_t first = SIZE_MAX;
     size_t last = SIZE_MAX;
     size_t before = SIZE_MAX;
     for (size_t k = 0; k < b->request->placements->count; ++k)
     {
-        if (placed[k].entry >= index->entries.length)
+        if (placed[k].entry >= entry_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_semantic_entry *e = &entries[placed[k].entry];
+        const litryn_semantic_entry *e = litryn_semantic_at(index, placed[k].entry);
         if (e->kind != LITRYN_SEMANTIC_HEADING || (level && e->level != level) ||
             (owner != SIZE_MAX && e->story != owner))
         {
@@ -269,8 +269,9 @@ static litryn_result running_head(builder *b, const litryn_authored_handle *valu
     chosen = chosen == SIZE_MAX ? before : chosen;
     out->leaf = true;
     out->generated_length = 0;
-    return chosen == SIZE_MAX ? LITRYN_OK
-                              : entry_text(b, &entries[placed[chosen].entry], show, out);
+    return chosen == SIZE_MAX
+               ? LITRYN_OK
+               : entry_text(b, litryn_semantic_at(index, placed[chosen].entry), show, out);
 }
 
 static litryn_result page_read(builder *b, litryn_authored_handle node, const char *label,

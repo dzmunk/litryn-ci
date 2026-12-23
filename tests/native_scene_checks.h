@@ -184,7 +184,7 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
                   test_allocator_make(&producer), document.result, f.source, f.syntax, f.authored,
                   91, &policy, (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
                   &children[i], &report) == LITRYN_OK);
-        CHECK(!children[i].source.data && !children[i].html.data && !report.svg_bytes &&
+        CHECK(!children[i].source && !children[i].html.data && !report.svg_bytes &&
               !report.packet_bytes);
         litryn_document_destroy(document.result);
         litryn_document_report_release(&document);

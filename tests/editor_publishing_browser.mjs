@@ -2433,7 +2433,27 @@ try {
                 b.evaluate(
                     `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object][aria-label^=${JSON.stringify(kind)}]').dataset.publishingObject`,
                 );
+            // A shape not chosen shows no grips: a click chooses it, and its grips show.
+            const chooseForGrip = async (key) => {
+                const grip = () =>
+                    b.evaluate(
+                        `(()=>{const g=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="'+${JSON.stringify(key)}+'"]'),r=g.querySelector('[data-publishing-resize]');return{chosen:g.getAttribute('aria-pressed'),shown:getComputedStyle(r).visibility}})()`,
+                    );
+                assert.deepEqual(await grip(), { chosen: 'false', shown: 'hidden' });
+                const at = await objectPoint(key);
+                await b.click(at.start.x, at.start.y);
+                await b.wait(async () => (await grip()).shown === 'visible');
+                assert.equal((await grip()).chosen, 'true');
+                // The grip is drawn over the object's own run and box: a press there is the grip's.
+                assert(
+                    await b.evaluate(
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect(),d=f.contentDocument,r=d.querySelector('[data-publishing-object="'+${JSON.stringify(key)}+'"] [data-publishing-resize]').getBoundingClientRect();return !!d.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('[data-publishing-resize]')})()`,
+                    ),
+                    'the grip takes a press at its centre',
+                );
+            };
             const panelKey = await keyOf('rectangle');
+            await chooseForGrip(panelKey);
             objectGesture = await objectPoint(panelKey, true);
             await dragPainted(panelKey, 'path[data-graphic]', objectGesture, 'width', true);
             await objectReady();
@@ -2478,6 +2498,7 @@ try {
             await undoExact(imageCreated.source, true);
             await objectReady(true);
             // A line's end moves with its resize handle: its `to:`, in its own coordinates.
+            await chooseForGrip(await keyOf('line'));
             objectGesture = await objectPoint(await keyOf('line'), true);
             await b.drag(objectGesture.start, objectGesture.end);
             await b.wait(
@@ -2505,12 +2526,39 @@ try {
             await ready();
             await undoExact(imageCreated.source, true);
             await objectReady(true);
+            // The Text tool reaches the objects (EDITOR_APP "One tool for text and objects"): no
+            // guides, the three shapes' quiet handles, none chosen, and a click in the frame's text
+            // places the caret.
             await click(hook('tool.text'));
-            assert.equal(
-                await b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll("[data-publishing-object],[data-publishing-guides]").length`,
+            await b.wait(async () =>
+                b.evaluate(
+                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-object]')].every(e=>e.dataset.reach)`,
                 ),
-                0,
+            );
+            assert.deepEqual(
+                JSON.parse(
+                    await b.evaluate(
+                        `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return JSON.stringify({guides:d.querySelectorAll('[data-publishing-guides]').length,objects:[...d.querySelectorAll('[data-publishing-object]')].map(e=>[e.getAttribute('aria-label').split('.')[0],!!e.dataset.reach,e.getAttribute('aria-pressed')])})})()`,
+                    ),
+                ),
+                {
+                    guides: 0,
+                    objects: [
+                        ['rectangle', true, 'false'],
+                        ['Image', true, 'false'],
+                        ['line', true, 'false'],
+                    ],
+                },
+            );
+            // The middle of the first page's first glyph, scrolled into view.
+            const words = await b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,g=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).find(g=>g.page===0&&g.ink),svg=f.contentDocument.querySelectorAll('svg.page')[0],at=()=>{const p=svg.createSVGPoint();p.x=(g.ink[0]+g.ink[2])/2;p.y=(g.ink[1]+g.ink[3])/2;return p.matrixTransform(svg.getScreenCTM())};let q=at();if(q.y<40||q.y>f.clientHeight-40){w.scrollBy(0,q.y-f.clientHeight/2);q=at()}const r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y}})()`,
+            );
+            await b.click(words.x, words.y);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState()?.nativeSelection?.collapsed===true`,
+                ),
             );
             await undoExact(imageBefore.source);
             assert.equal((await imageFacts()).length, 0);

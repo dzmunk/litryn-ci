@@ -844,7 +844,8 @@ static void payload_of(const general_context *c, const scope *s, size_t *from, s
 
 /* Whether literal text fits the body of `s` where it is written: a brace-literal body takes no
  * brace, a literal group no `]` (either could end it), and neither a carriage return or a line
- * ending at the text's end, which its closer would take; only `\\verbatim` takes a line ending. */
+ * ending at the text's end, which its closer would take; a `\\verb`'s delimiters follow its text
+ * (literal_respelled), which takes both. */
 static bool literal_fits(const general_context *c, const scope *s, const unsigned char *text,
                          size_t length)
 {
@@ -852,9 +853,9 @@ static bool literal_fits(const general_context *c, const scope *s, const unsigne
     const bool brace = byte_at(c, s->open_end - 1, &opener) && opener == '{';
     for (size_t i = 0; i < length; ++i)
     {
-        if (text[i] == '\r' ||
-            (text[i] == '\n' && (s->kind != SCOPE_VERBATIM || i + 1 == length)) ||
-            (brace ? text[i] == '{' || text[i] == '}' : text[i] == ']'))
+        if (text[i] == '\r' || (text[i] == '\n' && (s->maths || i + 1 == length)) ||
+            (s->kind != SCOPE_LITERAL &&
+             (brace ? text[i] == '{' || text[i] == '}' : text[i] == ']')))
         {
             return false;
         }
@@ -865,6 +866,84 @@ static bool literal_fits(const general_context *c, const scope *s, const unsigne
 static litryn_result push_byte(litryn_vector *out, unsigned char byte)
 {
     return append(out, &byte, 1);
+}
+
+bool litryn_literal_closes(const unsigned char *payload, size_t length, size_t level)
+{
+    for (size_t i = 0; i < length; ++i)
+    {
+        if (payload[i] != ']')
+        {
+            continue;
+        }
+        size_t k = i + 1;
+        size_t equals = 0;
+        while (k < length && payload[k] == '=' && equals < level)
+        {
+            ++k;
+            ++equals;
+        }
+        /* At the end, the closer's own first `]` completes the one begun here. */
+        if (equals == level && (k == length || payload[k] == ']'))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A `\\verb` whose text changes: whether its delimiters would no longer read the text back
+ * (braces that do not balance, a group's closer in it), and then the literal group's that do. */
+typedef struct respelling
+{
+    size_t open, close_end; /* Its opener's start and its closer's end. */
+    size_t level;
+    bool needed;
+} respelling;
+
+static litryn_result literal_respelled(const general_context *c, const scope *s,
+                                       const unsigned char *text, size_t length, respelling *out)
+{
+    litryn_syntax_node_info body;
+    unsigned char opener = 0;
+    const litryn_result r = node(c, s->body, &body);
+    *out = (respelling){.open = body.start, .close_end = s->end};
+    if (r != LITRYN_OK || s->kind != SCOPE_LITERAL || !byte_at(c, body.start, &opener))
+    {
+        return r;
+    }
+    if (opener == '{')
+    {
+        size_t depth = 0;
+        for (size_t i = 0; i < length && !out->needed; ++i)
+        {
+            out->needed = text[i] == '}' && !depth;
+            depth += text[i] == '{';
+            depth -= text[i] == '}' && depth;
+        }
+        out->needed = out->needed || depth;
+    }
+    else
+    {
+        out->level = s->open_end - body.start - 2;
+        out->needed = litryn_literal_closes(text, length, out->level);
+    }
+    while (out->needed && litryn_literal_closes(text, length, out->level))
+    {
+        ++out->level;
+    }
+    return r;
+}
+
+/* A literal group's opener (`bracket` `[`) or closer of a level. */
+static litryn_result literal_delimiter(litryn_vector *out, char bracket, size_t level)
+{
+    litryn_result r = push_byte(out, (unsigned char)bracket);
+    for (size_t i = 0; r == LITRYN_OK && i < level; ++i)
+    {
+        r = push_byte(out, '=');
+    }
+    return r == LITRYN_OK ? push_byte(out, (unsigned char)bracket) : r;
 }
 
 /* The indentation a `\\verbatim`'s lines share, which it does not show (LANGUAGE "Code and
@@ -1807,6 +1886,49 @@ static litryn_result plan_across(const general_context *c, const scope_path *pa,
     return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
 }
 
+/* The scope `s` closed after what it keeps, or opened again before it, a respelled `\\verb` with
+ * its new delimiters. */
+static litryn_result close_scope(const general_context *c, const scope *s,
+                                 const respelling *spelled, litryn_vector *out)
+{
+    return spelled ? literal_delimiter(out, ']', spelled->level)
+                   : append_source(c, out, s->close_start, s->end);
+}
+
+static litryn_result open_scope(const general_context *c, const scope *s, const respelling *spelled,
+                                litryn_vector *out)
+{
+    const litryn_result r = append_source(c, out, s->start, spelled ? spelled->open : s->open_end);
+    return r == LITRYN_OK && spelled ? literal_delimiter(out, '[', spelled->level) : r;
+}
+
+/* How the innermost scope of `path` is spelled round the text it keeps, [from, to) and `typed`:
+ * *out is NULL when as it is written. */
+static litryn_result kept_spelling(const general_context *c, const scope_path *path, size_t common,
+                                   size_t from, size_t to, const unsigned char *typed,
+                                   size_t length, respelling *spelled, const respelling **out)
+{
+    *out = NULL;
+    if (path->depth <= common || path->at[path->depth - 1].kind != SCOPE_LITERAL)
+    {
+        return LITRYN_OK;
+    }
+    const scope *s = &path->at[path->depth - 1];
+    size_t payload = 0;
+    size_t payload_end = 0;
+    payload_of(c, s, &payload, &payload_end);
+    litryn_vector text = {0};
+    litryn_result r = litryn_vector_init(&text, c->allocator, 1, 1);
+    from = from > payload ? from : payload;
+    to = to < payload_end ? to : payload_end;
+    r = r == LITRYN_OK && from < to ? append_source(c, &text, from, to) : r;
+    r = r == LITRYN_OK && length ? append(&text, typed, length) : r;
+    r = r == LITRYN_OK ? literal_respelled(c, s, text.data, text.length, spelled) : r;
+    litryn_vector_destroy(&text);
+    *out = r == LITRYN_OK && spelled->needed ? spelled : NULL;
+    return r;
+}
+
 /* `apart`: a deletion or typing whose two ends' paragraphs cannot join (literal text taking
  * what it cannot hold) leaves them apart, as Enter does, the typed text at the first's end. */
 static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
@@ -1889,9 +2011,12 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             a = shown_end;
         }
     }
-    /* A wrapper or `\\verb` whose whole text a deletion takes goes with it. */
-    while (kind == LITRYN_GENERAL_EDIT_REPLACE && !length && common > 1 && common == pa.depth &&
-           common == pb.depth &&
+    /* A wrapper or `\\verb` whose whole text a deletion takes goes with it, and a `\\verb` whose
+     * whole text Enter breaks. */
+    while (!length && common > 1 &&
+           (kind == LITRYN_GENERAL_EDIT_REPLACE || (kind == LITRYN_GENERAL_EDIT_SPLIT && a < b &&
+                                                    pa.at[common - 1].kind == SCOPE_LITERAL)) &&
+           common == pa.depth && common == pb.depth &&
            (pa.at[common - 1].kind == SCOPE_INLINE || pa.at[common - 1].kind == SCOPE_LITERAL) &&
            a == pa.at[common - 1].open_end && b == pa.at[common - 1].close_start &&
            pa.at[common - 1].close_start != pa.at[common - 1].end)
@@ -1901,14 +2026,17 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         --common;
         pa.depth = pb.depth = common;
     }
-    /* A deletion leaving two spaces side by side takes the later too, as they would show as
+    /* A deletion leaving spaces side by side takes the later ones too, as they would show as
      * one. */
     unsigned char spaces[2] = {0, 0};
     if (kind == LITRYN_GENERAL_EDIT_REPLACE && !length && a < b && a &&
         byte_at(c, a - 1, &spaces[0]) && spaces[0] == ' ' && byte_at(c, b, &spaces[1]) &&
         spaces[1] == ' ')
     {
-        ++b;
+        while (byte_at(c, b, &spaces[1]) && spaces[1] == ' ')
+        {
+            ++b;
+        }
         r = path_of(c, b, &pb);
         if (r != LITRYN_OK || pb.overflow)
         {
@@ -2063,7 +2191,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     const unsigned char *le = (const unsigned char *)endings[ending];
     const size_t le_length = strlen(endings[ending]);
     litryn_vector *bytes = &g->bytes;
-    planned_edit edits[2];
+    planned_edit edits[4];
     size_t count = 0;
     size_t caret = 0;
     litryn_authored_edit_affinity affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
@@ -2080,6 +2208,17 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
     if (literal_landing && length && !literal_fits(c, &pa.at[pa.depth - 1], text, length))
     {
         return LITRYN_OK;
+    }
+    respelling left_spelling, right_spelling;
+    const respelling *left_spelled = NULL, *right_spelled = NULL;
+    r = kept_spelling(c, &pa, common, 0, a, text, literal_landing ? length : 0, &left_spelling,
+                      &left_spelled);
+    r = r == LITRYN_OK
+            ? kept_spelling(c, &pb, common, b, SIZE_MAX, NULL, 0, &right_spelling, &right_spelled)
+            : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
     }
     /* The scopes the edit's paragraphs stand in. */
     size_t level = common;
@@ -2136,7 +2275,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             planned_edit e = {a, empty_end ? to : b, bytes->length, 0};
             for (size_t i = pa.depth; r == LITRYN_OK && i > k + 1; --i)
             {
-                r = append_source(c, bytes, pa.at[i - 1].close_start, pa.at[i - 1].end);
+                r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, bytes);
             }
             r = r == LITRYN_OK ? append_source(c, bytes, caption->close_start, caption->end) : r;
             r = r == LITRYN_OK ? append_source(c, bytes, figure->close_start, figure->end) : r;
@@ -2156,7 +2295,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
             for (size_t i = k + 1; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
             {
-                r = append_source(c, bytes, pb.at[i].start, pb.at[i].open_end);
+                r = open_scope(c, &pb.at[i], i + 1 == pb.depth ? right_spelled : NULL, bytes);
             }
             if (r != LITRYN_OK)
             {
@@ -2218,7 +2357,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             const size_t typed = bytes->length - e.offset;
             for (size_t i = pa.depth; r == LITRYN_OK && !empty_start && i > level; --i)
             {
-                r = append_source(c, bytes, pa.at[i - 1].close_start, pa.at[i - 1].end);
+                r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, bytes);
             }
             /* Comments the selection held stay, at the earlier half's end. */
             g->comment_start = bytes->length;
@@ -2240,7 +2379,9 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             for (size_t i = level; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
             {
                 r = i < common && pb.at[i].single ? heading_header(c, pb.at[i].node, bytes)
-                                                  : reopen(c, &pb.at[i], b, bytes);
+                    : i + 1 == pb.depth && right_spelled
+                        ? open_scope(c, &pb.at[i], right_spelled, bytes)
+                        : reopen(c, &pb.at[i], b, bytes);
             }
             if (r != LITRYN_OK)
             {
@@ -2377,11 +2518,11 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             kept_start ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
         for (size_t i = a_inline; r == LITRYN_OK && i > a_blocks; --i)
         {
-            r = append_source(c, bytes, pa.at[i - 1].close_start, pa.at[i - 1].end);
+            r = close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, bytes);
         }
         for (size_t i = b_blocks; r == LITRYN_OK && i < b_inline; ++i)
         {
-            r = append_source(c, bytes, pb.at[i].start, pb.at[i].open_end);
+            r = open_scope(c, &pb.at[i], i + 1 == pb.depth ? right_spelled : NULL, bytes);
         }
         if (r != LITRYN_OK)
         {
@@ -2427,27 +2568,6 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 e.length = bytes->length - e.offset;
                 affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
                 post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
-            }
-            if (!length && e.length == 0 && post_kind == LITRYN_AUTHORED_EDIT_POST_TEXT)
-            {
-                /* Spaces the caret would follow at its line's end show nothing: before them. */
-                unsigned char x = 0;
-                size_t back = e.start;
-                size_t ahead = e.end;
-                while (back > holder->open_end && byte_at(c, back - 1, &x) &&
-                       (x == ' ' || x == '\t'))
-                {
-                    --back;
-                }
-                while (byte_at(c, ahead, &x) && (x == ' ' || x == '\t'))
-                {
-                    ++ahead;
-                }
-                if (back < e.start && byte_at(c, ahead, &x) && (x == '\n' || x == '\r' || x == '}'))
-                {
-                    caret -= e.start - back;
-                    affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-                }
             }
             edits[count++] = e;
         }
@@ -2549,7 +2669,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             {
                 r = promote && i == a_blocks
                         ? append(bytes, "}", 1)
-                        : append_source(c, bytes, pa.at[i - 1].close_start, pa.at[i - 1].end);
+                        : close_scope(c, &pa.at[i - 1], i == pa.depth ? left_spelled : NULL, bytes);
             }
             g->comment_start = bytes->length;
             move_atoms(g, at_offset, SIZE_MAX, g->comment_start - at_offset);
@@ -2568,10 +2688,15 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
             for (size_t i = common; r == LITRYN_OK && i < keeping; ++i)
             {
-                r = append_source(c, bytes, pb.at[i].start, pb.at[i].open_end);
+                r = open_scope(c, &pb.at[i], i + 1 == pb.depth ? right_spelled : NULL, bytes);
             }
             planned_edit closing = {joined, to, at_offset, bytes->length - at_offset};
             const bool convert = into_literal || inner->literal;
+            if ((promote || convert) && (left_spelled || right_spelled))
+            {
+                litryn_vector_destroy(&converted);
+                return r; /* Its text moves into another body: not planned. */
+            }
             if (r == LITRYN_OK && (promote || convert))
             {
                 /* One edit from the promoted body's opener, or the kept start, to the closing:
@@ -2641,7 +2766,91 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             }
         }
     }
+    /* A respelled `\\verb`'s other delimiter, before what the edit writes or after it. */
+    if (left_spelled)
+    {
+        const size_t offset = bytes->length;
+        const size_t open_end = pa.at[pa.depth - 1].open_end;
+        r = literal_delimiter(bytes, '[', left_spelled->level);
+        memmove(edits + 1, edits, count * sizeof(*edits));
+        edits[0] = (planned_edit){left_spelled->open, open_end, offset, bytes->length - offset};
+        caret = caret + edits[0].length - (open_end - left_spelled->open);
+        ++count;
+    }
+    if (r == LITRYN_OK && right_spelled)
+    {
+        const size_t offset = bytes->length;
+        const size_t after = left_spelled ? 2 : 1;
+        r = literal_delimiter(bytes, ']', right_spelled->level);
+        memmove(edits + after + 1, edits + after, (count - after) * sizeof(*edits));
+        edits[after] = (planned_edit){pb.at[pb.depth - 1].close_start, right_spelled->close_end,
+                                      offset, bytes->length - offset};
+        ++count;
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
     return commit_plan(c, &pa, level, edits, count, caret, affinity, post_kind, g, planned);
+}
+
+/* The byte at `at` of the document the plan's edits make; false past its end. */
+static bool result_byte(const general_context *c, const litryn_general_edit *g, size_t at,
+                        unsigned char *out)
+{
+    const litryn_source_edit *e = g->edits.data;
+    size_t position = 0; /* In the source, `at` counted from there. */
+    for (size_t i = 0; i < g->edits.length; ++i)
+    {
+        if (at < e[i].start - position)
+        {
+            break;
+        }
+        at -= e[i].start - position;
+        if (at < e[i].insert_length)
+        {
+            *out = ((const unsigned char *)e[i].insert)[at];
+            return true;
+        }
+        at -= e[i].insert_length;
+        position = e[i].start + e[i].delete_length;
+    }
+    return byte_at(c, position + at, out);
+}
+
+/* Spaces a deletion's caret would follow at the end of its line, or of its cell in a bare row,
+ * show nothing: it stands before them. */
+static litryn_result shown_caret(const general_context *c, size_t start, litryn_general_edit *g)
+{
+    if (g->post.kind != LITRYN_AUTHORED_EDIT_POST_TEXT || g->post.length)
+    {
+        return LITRYN_OK;
+    }
+    scope_path path;
+    const litryn_result r = path_of(c, start, &path);
+    if (r != LITRYN_OK || (path.depth && path.at[path.depth - 1].literal))
+    {
+        return r;
+    }
+    const bool row = path.depth && path.at[path.depth - 1].kind == SCOPE_ROW;
+    unsigned char x = 0;
+    size_t back = g->post.start;
+    size_t ahead = g->post.start;
+    while (back && result_byte(c, g, back - 1, &x) && (x == ' ' || x == '\t'))
+    {
+        --back;
+    }
+    while (result_byte(c, g, ahead, &x) && (x == ' ' || x == '\t'))
+    {
+        ++ahead;
+    }
+    if (back < g->post.start && result_byte(c, g, ahead, &x) &&
+        (x == '\n' || x == '\r' || x == '}' || (row && x == '|')))
+    {
+        g->post.start = back;
+        g->post.start_affinity = g->post.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    }
+    return LITRYN_OK;
 }
 
 /* An empty plan; *out, when not NULL, is the caller's to destroy whatever the result. */
@@ -2695,6 +2904,10 @@ litryn_result litryn_general_edit_plan(litryn_allocator allocator, const litryn_
     if (r == LITRYN_OK)
     {
         r = plan_edits(&c, start, end, text, length, kind, ending, false, g, &planned);
+    }
+    if (r == LITRYN_OK && planned && kind == LITRYN_GENERAL_EDIT_REPLACE && !length)
+    {
+        r = shown_caret(&c, start, g);
     }
     if (r != LITRYN_OK || !planned)
     {

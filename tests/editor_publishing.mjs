@@ -1010,6 +1010,10 @@ class SvgElement {
     remove() {
         this.parent.children = this.parent.children.filter((c) => c !== this);
     }
+    after(...siblings) {
+        for (const c of siblings) c.parent = this.parent;
+        this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, ...siblings);
+    }
     // As the DOM's: in its root's tree (a page with no parent stands in the document).
     get isConnected() {
         return !this.parent || (this.parent.children.includes(this) && this.parent.isConnected);

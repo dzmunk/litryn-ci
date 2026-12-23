@@ -3328,8 +3328,44 @@ static bool paragraph_kinds(void)
          "\\item{Three.}\n}}\n"},
         {"\\paginate(text){On[]e.}\n", N, 0,
          "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n}}\n"},
-        /* Items already: nothing to do. */
-        {"\\paginate(text){\\list{\n\\item{[One.}\n\\item{Tw]o.}\n}}\n", L, 0, NULL},
+        /* Items already of that kind leave their list, as Word's button toggles: the list closes
+         * before them and opens again after them. */
+        {"\\paginate(text){\\list{\n\\item{[One.}\n\\item{Tw]o.}\n}}\n", L, 0,
+         "\\paginate(text){One.\n\nTwo.}\n"},
+        {"\\paginate(text){\\list{\n\\item{One.}\n\\item{T[]wo.}\n\\item{Three.}\n}}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{One.}\n}\n\nTwo.\n\n\\list{\n\\item{Three.}\n}}\n"},
+        {"\\paginate(text){\\list{\n\\item{O[]ne.}\n\\item{Two.}\n}\n\nEnd.}\n", L, 0,
+         "\\paginate(text){One.\n\n\\list{\n\\item{Two.}\n}\n\nEnd.}\n"},
+        /* A nested item leaves its own list, a paragraph of the item round it. */
+        {"\\paginate(text){\\list{\n\\item{One.\n\\list{\\item{I[]n.}}}\n}}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{One.\n\nIn.}\n}}\n"},
+        /* Its list written among a paragraph's lines: the text stays apart from them. */
+        {"\\paginate(text){Lead\n\\list{\\item{O[]ne.}}\nend.}\n", L, 0,
+         "\\paginate(text){Lead\n\nOne.\n\nend.}\n"},
+        /* An item's own options stay on its text. */
+        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\list{\\item(align: end, style: "
+         "lead){O[]ne.}}}\n",
+         L, 0,
+         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead, align: end){One.}}\n"},
+        /* A comment line between two items stays. */
+        {"\\paginate(text){\\list{\n\\item{[One.}\n-- note\n\\item{Tw]o.}\n}}\n", L, 0,
+         "\\paginate(text){One.\n\n-- note\nTwo.}\n"},
+        /* Items of the other kind: their list changes whole, without the options it cannot take. */
+        {"\\paginate(text){\\list{\n\\item{O[]ne.}\n\\item{Two.}\n}}\n", N, 0,
+         "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n\\item{Two.}\n}}\n"},
+        {"\\paginate(text){\\list(kind: numbered, start: 3){\n\\item{O[]ne.}\n}}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{One.}\n}}\n"},
+        /* Items and paragraphs together become one list, the list's own options kept. */
+        {"\\paginate(text){On[e.\n\n\\list(kind: numbered, start: 3){\n\\item{Two.}\n}\n\n"
+         "Thr]ee.}\n",
+         N, 0,
+         "\\paginate(text){\\list(kind: numbered, start: 3){\n\\item{One.}\n\\item{Two.}\n"
+         "\\item{Three.}\n}}\n"},
+        {"\\paginate(text){\\list{\n\\item{O[ne.}\n}\n\nTw]o.\n\nEnd.}\n", N, 0,
+         "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n\\item{Two.}\n}\n\nEnd.}\n"},
+        {"\\paginate(text){\\list{\n\\item{O[ne.}\n}\n\n\\list(kind: numbered){\n\\item{Tw]o.}\n}}"
+         "\n",
+         L, 0, "\\paginate(text){\\list{\n\\item{One.}\n\\item{Two.}\n}}\n"},
         /* A quote round all of them, the paragraphs between kept. */
         {"\\paginate(text){Lead.\n\n[One.\n\nTw]o.\n\nEnd.}\n", Q, 0,
          "\\paginate(text){Lead.\n\n\\quote{One.\n\nTwo.}\n\nEnd.}\n"},
@@ -3436,6 +3472,10 @@ static bool properties_over_selection(void)
                                                .paragraph_choice = 1,
                                                .paragraph_length = {{0, 1, false}, {0, 1, false}}};
 
+    static const litryn_editor_command clear = {.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
+                                                .furniture_field = LITRYN_LIVE_PARAGRAPH_CLEAR};
+    static const litryn_editor_command unstyle = {
+        .kind = LITRYN_EDITOR_PARAGRAPH_FIELDS, .furniture_field = LITRYN_LIVE_PARAGRAPH_NO_STYLE};
     static const litryn_editor_command show_box = {.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
                                                    .furniture_field = LITRYN_LIVE_PARAGRAPH_BOX_ON};
     static const litryn_editor_command hide_box = {
@@ -3454,6 +3494,14 @@ static bool properties_over_selection(void)
         {"\\paginate(text){\\block(stroke:none,fill:none,inset:2pt){One []two.}}\n", &show_box, 4,
          4, "\\paginate(text){\\block(stroke:black,fill:none,inset:2pt){One two.}}\n"},
 
+        /* Overrides cleared, or the style removed, from each paragraph that has one. */
+        {"\\paginate(text){\\block(align: end){One [two.}\n\nThr]ee.}\n", &clear, 4, 11,
+         "\\paginate(text){\\block{One two.}\n\nThree.}\n"},
+        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead, align: end){One "
+         "[two.}\n\nThr]ee.}\n",
+         &unstyle, 4, 11,
+         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(align: end){One "
+         "two.}\n\nThree.}\n"},
         {"\\paginate(text){One [two] three.}\n", &language, 4, 7,
          "\\paginate(text){One \\format(language: \"fr\"){two} three.}\n"},
         {"\\paginate(text){One [two.\n\nThr]ee.}\n", &language, 4, 11,

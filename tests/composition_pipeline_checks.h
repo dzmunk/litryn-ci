@@ -863,12 +863,12 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
         ++usable;
     }
     CHECK(editable ? usable > 0 : usable == 0);
-    CHECK(result.source.length == litryn_source_length(f->source));
+    CHECK(result.source->length == litryn_source_length(f->source));
     char source_bytes[4096];
-    CHECK(result.source.length < sizeof(source_bytes) &&
-          litryn_source_copy(f->source, litryn_source_revision(f->source), 0, result.source.length,
+    CHECK(result.source->length < sizeof(source_bytes) &&
+          litryn_source_copy(f->source, litryn_source_revision(f->source), 0, result.source->length,
                              source_bytes) == LITRYN_OK &&
-          !memcmp(result.source.data, source_bytes, result.source.length));
+          !memcmp(result.source->bytes, source_bytes, result.source->length));
     /* Uniform host fallbacks cannot change this source-declared geometry or its
      * envelope, even for an overset story. Same publication for literal equality. */
     policy.measure = 77 * LITRYN_LAYOUT_ONE_INCH;
@@ -931,9 +931,8 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
                                                     NULL, &control, &report) != LITRYN_OK &&
                   control.frame == result.frame && control.inspection == result.inspection &&
                   control.interaction.geometry == result.interaction.geometry &&
-                  control.source.data == result.source.data &&
-                  control.html.data == result.html.data && memory.live_count == live &&
-                  !memory.metadata_error);
+                  control.source == result.source && control.html.data == result.html.data &&
+                  memory.live_count == live && !memory.metadata_error);
             memory.fail_on_attempt = 0;
         }
         printf("selected story presentation: %zu allocation refusals preserve published owner\n",
@@ -4372,7 +4371,7 @@ static bool composition_publication(void)
         CHECK(result != LITRYN_OK && marker.frame == prior.frame &&
               marker.inspection == prior.inspection &&
               marker.interaction.geometry == prior.interaction.geometry &&
-              marker.source.data == prior.source.data && marker.html.data == prior.html.data &&
+              marker.source == prior.source && marker.html.data == prior.html.data &&
               a.live_count == live && !a.metadata_error);
         a.fail_on_attempt = 0;
     }
@@ -4384,8 +4383,8 @@ static bool composition_publication(void)
     litryn_native_edit_view edit;
     CHECK(litryn_native_edit_get(prior.interaction.geometry, &edit) == LITRYN_OK &&
           edit.count > 16);
-    CHECK(prior.source.length == strlen(source) &&
-          !memcmp(prior.source.data, source, strlen(source)));
+    CHECK(prior.source->length == strlen(source) &&
+          !memcmp(prior.source->bytes, source, strlen(source)));
     litryn_native_presentation_destroy(&prior);
     CHECK(!a.live_count && !fonts_allocator.live_count && !a.metadata_error &&
           !fonts_allocator.metadata_error);
@@ -4630,8 +4629,8 @@ static bool hyphenation_pipeline(void)
               test_stop_source(&frame.interaction, after).position &&
           test_stop_source(&frame.interaction, before).affinity !=
               test_stop_source(&frame.interaction, after).affinity);
-    CHECK(frame.source.length == strlen(story_text) &&
-          !memcmp(frame.source.data, story_text, strlen(story_text)));
+    CHECK(frame.source->length == strlen(story_text) &&
+          !memcmp(frame.source->bytes, story_text, strlen(story_text)));
     litryn_native_presentation_destroy(&frame);
     litryn_document_destroy(story_result.result);
     litryn_document_report_release(&story_result);

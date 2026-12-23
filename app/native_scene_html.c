@@ -1266,7 +1266,7 @@ static size_t span_from(const build *b, size_t k, size_t story, size_t at, bool 
 static litryn_result entry_elements(build *b)
 {
     const litryn_semantic_index *index = b->semantics;
-    const size_t n = index ? index->entries.length : 0;
+    const size_t n = litryn_semantic_count(index);
     if (b->entry_tags || !n)
     {
         return LITRYN_OK;
@@ -1281,7 +1281,6 @@ static litryn_result entry_elements(build *b)
     {
         b->entry_tags[k] = SIZE_MAX;
     }
-    const litryn_semantic_entry *entries = index->entries.data;
     for (size_t t = 0; t < b->tag_count; ++t)
     {
         const litryn_text_svg_role role = role_of(b, t);
@@ -1309,7 +1308,7 @@ static litryn_result entry_elements(build *b)
             if (e && (e->kind == LITRYN_SEMANTIC_HEADING || e->kind == LITRYN_SEMANTIC_FIGURE ||
                       e->kind == LITRYN_SEMANTIC_TABLE))
             {
-                const size_t k = (size_t)(e - entries);
+                const size_t k = litryn_semantic_place(index, e);
                 b->entry_tags[k] = b->entry_tags[k] == SIZE_MAX ? t : b->entry_tags[k];
                 b->info[t].listed = true;
                 break;
@@ -1374,11 +1373,11 @@ static litryn_result contents_target(build *b, size_t story, size_t start, size_
 {
     *target = SIZE_MAX;
     B_TRY(entry_elements(b));
-    const litryn_semantic_entry *entries = b->entry_count ? b->semantics->entries.data : NULL;
     for (size_t n = 0; n < b->entry_count; ++n)
     {
         const size_t k = (b->contents_next + n) % b->entry_count;
-        if (b->entry_tags[k] != SIZE_MAX && entry_line(items_of(b, story), start, end, &entries[k]))
+        if (b->entry_tags[k] != SIZE_MAX &&
+            entry_line(items_of(b, story), start, end, litryn_semantic_at(b->semantics, k)))
         {
             b->contents_next = k + 1;
             *target = b->entry_tags[k];

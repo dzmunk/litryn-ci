@@ -69,7 +69,8 @@ litryn_result litryn_edit_project_edit_content(
     litryn_authored_edit_capability *capability);
 
 /* Rebind leaf facts in a validated owned projection; borrows it unchanged. */
-litryn_result litryn_edit_formatted_projection_text(litryn_authored_formatted_text *,
+litryn_result litryn_edit_formatted_projection_text(const litryn_authored_result *,
+                                                    litryn_authored_formatted_text *,
                                                     litryn_authored_handle,
                                                     litryn_authored_edit_capability *,
                                                     litryn_authored_edit_measurement *);

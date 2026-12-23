@@ -279,3 +279,35 @@ test('a press in text taken still down but given no carrier ends', async (root) 
     assert.ok(held.ended.signal.aborted, 'nothing hears its pointer any more');
     assert.ok(!busy(on) && !g.carried, 'neither busy nor carried');
 });
+
+test('Escape after a click that waits goes on to its object’s handle, one drawn again included', (root) => {
+    const g = gestures(),
+        on = page(root);
+    // The object's handle drawn again by a page since the press, and one of another object.
+    const drawn = (key: string) => {
+        const handle = on.createElement('div');
+        handle.dataset.publishingInText = key;
+        on.body.append(handle);
+        return handle;
+    };
+    const [again, other] = [drawn('lead'), drawn('other')];
+    const escape = (at: Element) =>
+        at.dispatchEvent(
+            new (on.defaultView as unknown as typeof window).KeyboardEvent('keydown', {
+                key: 'Escape',
+                bubbles: true,
+                cancelable: true,
+            }),
+        );
+    waiting(g, on);
+    pointer(on, 'pointerup', 10, 10, 0);
+    assert.equal(escape(again), true, 'the handle drawn again hears it');
+    assert.equal(g.waiting, null, 'the click is given up');
+    waiting(g, on);
+    pointer(on, 'pointerup', 10, 10, 0);
+    assert.equal(escape(other), false, 'elsewhere the click takes Escape itself');
+    assert.equal(g.waiting, null, 'and is given up');
+    waiting(g, on);
+    assert.equal(escape(again), false, 'a press still down takes Escape itself');
+    assert.equal(g.waiting, null, 'and is given up');
+});

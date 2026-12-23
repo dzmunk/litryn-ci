@@ -154,11 +154,12 @@ export function makeState(p: Projection, text: string) {
                 'aria-label': 'Litryn source editor',
                 spellcheck: 'false',
             }),
-            // Ctrl+Enter is Insert › Page Break, as in Word, in Source as on the page.
+            // Ctrl+Enter is Insert › Page Break, as in Word, in Source as on the page; Ctrl+F is
+            // Edit › Find, which opens Source's find bar or the page's for where the keyboard is.
             keymap.of([
                 ...defaultKeymap.filter((binding) => binding.key !== 'Mod-Enter'),
                 indentWithTab,
-                ...searchKeymap,
+                ...searchKeymap.filter((binding) => binding.key !== 'Mod-f'),
             ]),
             EditorView.updateListener.of((update) => observed(p, update)),
             sessionUndo(p),

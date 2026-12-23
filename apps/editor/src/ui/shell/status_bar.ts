@@ -47,18 +47,40 @@ const HINTS: Record<string, string> = {
     crop: '**Drag** inside to move the picture, an **edge** to crop, a **corner** to scale. **Escape** cancels.',
 };
 const DRAW_HINT = '**Drag** on a page to draw.';
+// An object in text chosen with the Text tool (EDITOR_APP "Objects in text"): its handle's
+// gestures and keys (in_text_keys.ts).
+const IN_TEXT_HINTS = {
+    line: '**Drag** to move it to another place in the text. **Delete** removes it, **Escape** goes back to the text.',
+    free: '**Drag** to move it, a **grip** to size it. **Arrows** nudge it, **Alt+arrows** size it. **Delete** removes it, **Escape** goes back to the text.',
+};
 
-/** The tool's hint, shown for the tool in force. */
+/** The object in text chosen: whether it stands free or in its text ('' none chosen). */
+function chosenInText({ selection: { subject }, model }: EditorState): '' | 'free' | 'line' {
+    if (subject.kind !== 'in-text') return '';
+    const o = model.textObjects?.objects.find((t) => `${t.story} ${t.figure}` === subject.key);
+    return o?.free ? 'free' : 'line';
+}
+
+/** The tool's hint, shown for the tool in force; with the Text tool, for the object in text
+ * chosen while one is. */
 function toolHint(ui: UiContext) {
     const hint = item({ test: 'status.hint' }, 'status-bar__item status-bar__hint');
-    const show = (tool: string) =>
+    let tool = 'text',
+        chosen: '' | 'free' | 'line' = '';
+    const show = () => {
+        const text = tool === 'text' && chosen ? IN_TEXT_HINTS[chosen] : (HINTS[tool] ?? DRAW_HINT);
         hint.replaceChildren(
-            ...(HINTS[tool] ?? DRAW_HINT)
+            ...text
                 .split('**')
                 .map((part, k) => (k % 2 ? make('b', '', part) : document.createTextNode(part))),
         );
-    show('text');
-    return { hint, stop: ui.events.on('tool-shown', show) };
+    };
+    show();
+    const stops = [
+        ui.events.on('tool-shown', (next) => ((tool = next), show())),
+        ui.store.watch(chosenInText, (next) => ((chosen = next), show())),
+    ];
+    return { hint, stop: () => stops.forEach((stop) => stop()) };
 }
 /** The engine's state is shown only when it asks for attention; its text stays for readers. */
 const ordinary = (s: EditorState['session']) =>

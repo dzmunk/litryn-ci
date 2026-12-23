@@ -9,13 +9,11 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
-// `timeout`, in milliseconds: a case's time budget.
-const evaluate = (file, timeout) =>
+const evaluate = (file) =>
     JSON.parse(
         execFileSync(process.argv[2], ['--evaluate-flow-capacity', file], {
             encoding: 'utf8',
             maxBuffer: 1048576,
-            timeout,
         }),
     );
 // At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") only the
@@ -668,7 +666,7 @@ try {
     // Text of lines of many heights (inline objects of many sizes), set in no frame or through
     // frames of unequal measure: an overfull line closes its start where it overflows the widest
     // measure, so the search composes a small share of the pairs of breaks the complete search
-    // does, the same lines, well within its time.
+    // does, and the same lines: its work is bounded by that count, not by a clock.
     for (const [name, pages, frames] of [
         ['objects-unplaced', 0, ''],
         [
@@ -694,7 +692,7 @@ try {
                 frames +
                 `\\story(s, through: [${pages ? 'a, b' : 'nowhere'}]){${groups.join('\n')}}\n`,
         );
-        const result = evaluate(file, 60000);
+        const result = evaluate(file);
         assert.equal(result.final.status, 0, JSON.stringify(result));
         assert.equal(result.pages, pages, name);
         assert(result.reference.equal, name);

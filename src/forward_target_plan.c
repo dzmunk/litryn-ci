@@ -41,7 +41,8 @@ object_delete(litryn_allocator a, litryn_authored_text_edit_request r,
 {
     r.target = object->owner;
     /* Its realized item is one object of its line. */
-    r.realized = (litryn_authored_realized){litryn_forward_realized_object, object};
+    r.realized =
+        (litryn_authored_realized){.object = litryn_forward_realized_object, .context = object};
     r.replacement = NULL;
     r.replacement_length = 0;
     r.selection = (litryn_authored_edit_selection){.start = object->marker_origin.start,
@@ -262,7 +263,8 @@ static litryn_result target_plan(
             /* Enter where the object ends or starts its paragraph: a paragraph after or before. */
             bool applies = false;
             litryn_authored_text_edit_request edge = r;
-            edge.realized = (litryn_authored_realized){litryn_forward_realized_object, &target};
+            edge.realized = (litryn_authored_realized){.object = litryn_forward_realized_object,
+                                                       .context = &target};
             const litryn_result entered = litryn_authored_anchored_enter_plan(
                 a, &edge,
                 (litryn_authored_content_scope){.content = content,
@@ -279,7 +281,7 @@ static litryn_result target_plan(
             /* Backspace before the object starting its paragraph, or Delete after one ending
              * it: the paragraph joins its neighbour there. */
             bool applies = false;
-            const litryn_forward_nearby near = {t, id};
+            const litryn_forward_nearby near = {.targets = t, .at = id};
             litryn_authored_text_edit_request edge = r;
             edge.realized = litryn_forward_realized(&near);
             const litryn_authored_content_scope edge_scope = {.content = content,
@@ -353,7 +355,7 @@ static litryn_result target_plan(
         const litryn_authored_handle scope =
             target.kind == LITRYN_FORWARD_TARGET_EMPTY_STORY ? target.owner : content;
         /* The objects its publication realized near the caret (an artwork's use among them). */
-        const litryn_forward_nearby near = {t, id};
+        const litryn_forward_nearby near = {.targets = t, .at = id};
         r.realized = litryn_forward_realized(&near);
         if (action == 1 && !target.scoped)
         {

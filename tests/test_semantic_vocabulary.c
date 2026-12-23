@@ -187,11 +187,13 @@ static bool semantics(const char *text, size_t entries, size_t issues, const cha
                                             &graph) == LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
-    if (x->entries.length != entries || x->issues.length != issues)
+    const size_t read = litryn_semantic_count(x);
+    const size_t wrong = litryn_semantic_issue_count(x);
+    if (read != entries || wrong != issues)
     {
-        fprintf(stderr, "entries=%zu issues=%zu: %s\n", x->entries.length, x->issues.length, text);
+        fprintf(stderr, "entries=%zu issues=%zu: %s\n", read, wrong, text);
     }
-    CHECK(x->entries.length == entries && x->issues.length == issues);
+    CHECK(read == entries && wrong == issues);
     if (label)
     {
         const litryn_semantic_entry *e = litryn_semantic_find_label(x, label);
@@ -574,30 +576,27 @@ static bool note_labels(const char *text, const char *labels, size_t uncollected
                                             &graph) == LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
-    const litryn_semantic_entry *entries = x->entries.data;
     char got[256] = {0};
     size_t used = 0;
-    for (size_t i = 0; i < x->entries.length; ++i)
+    litryn_semantic_cursor notes = litryn_semantic_from(x, 0, 1u << LITRYN_SEMANTIC_NOTE);
+    for (const litryn_semantic_entry *e; (e = litryn_semantic_next(&notes)) != NULL;)
     {
-        if (entries[i].kind == LITRYN_SEMANTIC_NOTE)
-        {
-            const int n = snprintf(got + used, sizeof(got) - used, "%s%s|",
-                                   entries[i].level == 1 ? "F" : "", entries[i].number);
-            CHECK(n > 0 && (size_t)n < sizeof(got) - used);
-            used += (size_t)n;
-        }
+        const int n =
+            snprintf(got + used, sizeof(got) - used, "%s%s|", e->level == 1 ? "F" : "", e->number);
+        CHECK(n > 0 && (size_t)n < sizeof(got) - used);
+        used += (size_t)n;
     }
-    const litryn_semantic_issue *issues = x->issues.data;
+    const size_t issues = litryn_semantic_issue_count(x);
     size_t loose = 0;
-    for (size_t i = 0; i < x->issues.length; ++i)
+    for (size_t i = 0; i < issues; ++i)
     {
-        loose += issues[i].kind == LITRYN_SEMANTIC_ENDNOTE_UNCOLLECTED;
+        loose += litryn_semantic_issue_at(x, i).kind == LITRYN_SEMANTIC_ENDNOTE_UNCOLLECTED;
     }
-    if (strcmp(got, labels) || loose != uncollected || loose != x->issues.length)
+    if (strcmp(got, labels) || loose != uncollected || loose != issues)
     {
-        fprintf(stderr, "notes [%s] issues %zu of %zu: %s\n", got, loose, x->issues.length, text);
+        fprintf(stderr, "notes [%s] issues %zu of %zu: %s\n", got, loose, issues, text);
     }
-    CHECK(!strcmp(got, labels) && loose == uncollected && loose == x->issues.length);
+    CHECK(!strcmp(got, labels) && loose == uncollected && loose == issues);
     litryn_publishing_report_destroy(&graph);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
@@ -1267,12 +1266,8 @@ static bool figure_write(const char *text, litryn_semantic_figure_field field, c
     litryn_library_bank_destroy(bank);
     CHECK(built == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY);
     const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
-    const litryn_semantic_entry *figure = NULL;
-    for (size_t i = 0; !figure && i < x->entries.length; ++i)
-    {
-        const litryn_semantic_entry *e = (const litryn_semantic_entry *)x->entries.data + i;
-        figure = e->kind == LITRYN_SEMANTIC_FIGURE ? e : NULL;
-    }
+    litryn_semantic_cursor figures = litryn_semantic_from(x, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+    const litryn_semantic_entry *figure = litryn_semantic_next(&figures);
     CHECK(figure);
     litryn_vector bytes;
     CHECK(litryn_vector_init(&bytes, a, 1, 1) == LITRYN_OK);

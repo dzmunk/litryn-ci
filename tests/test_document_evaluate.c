@@ -3239,7 +3239,15 @@ static bool evaluated_references_outlive_graph(void)
                                             f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     const litryn_semantic_index *authored = litryn_publishing_semantics(graph.result);
-    CHECK(authored->references.length == 2);
+    litryn_semantic_records_cursor written = {0};
+    const litryn_semantic_reference *from[2];
+    const litryn_semantic_reference *refs[2];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        from[i] = litryn_semantic_next_reference(authored, &written);
+        CHECK(from[i]);
+    }
+    CHECK(!litryn_semantic_next_reference(authored, &written));
     litryn_document_request request = document_request(&f);
     request.document.publishing = graph.result;
     litryn_document_semantics *held = NULL;
@@ -3247,12 +3255,15 @@ static bool evaluated_references_outlive_graph(void)
               LITRYN_OK &&
           held);
     const litryn_semantic_index *x = litryn_document_semantics_index(held);
-    const litryn_semantic_reference *refs = x->references.data;
-    const litryn_semantic_reference *from = authored->references.data;
-    CHECK(x->references.length == 2 && refs[0].label != from[0].label &&
-          refs[1].label != from[1].label);
+    litryn_semantic_records_cursor held_ones = {0};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        refs[i] = litryn_semantic_next_reference(x, &held_ones);
+        CHECK(refs[i] && refs[i]->label != from[i]->label);
+    }
+    CHECK(!litryn_semantic_next_reference(x, &held_ones));
     litryn_publishing_report_destroy(&graph);
-    CHECK(!strcmp(refs[0].label, "far-target") && !strcmp(refs[1].label, "made"));
+    CHECK(!strcmp(refs[0]->label, "far-target") && !strcmp(refs[1]->label, "made"));
     litryn_document_semantics_release(held);
     destroy(&f);
     puts("PASS the evaluated index holds its copied references' targets again");
@@ -3290,7 +3301,8 @@ static bool generated_semantics(void)
                                             f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     const litryn_semantic_index *authored = litryn_publishing_semantics(graph.result);
-    CHECK(authored->calls && authored->entries.length == 2 && authored->issues.length == 0);
+    CHECK(authored->calls && litryn_semantic_count(authored) == 2 &&
+          !litryn_semantic_issue_count(authored));
     litryn_document_request request = document_request(&f);
     request.document.publishing = graph.result;
     litryn_document_semantics *held = NULL;
@@ -3298,15 +3310,20 @@ static bool generated_semantics(void)
               LITRYN_OK &&
           held);
     const litryn_semantic_index *x = litryn_document_semantics_index(held);
-    const litryn_semantic_entry *e = x->entries.data;
     /* Reading order a, b; the omitted input's heading is absent; Plain takes no number. */
-    CHECK(x->entries.length == 4 && x->issues.length == 0);
-    CHECK(e[0].generated && !strcmp(e[0].label, "one") && !strcmp(e[0].number, "1") &&
-          !strcmp(e[0].title, "T A"));
-    CHECK(e[1].generated && !e[1].label[0] && !e[1].number[0] && !strcmp(e[1].title, "Plain"));
-    CHECK(e[2].generated && !strcmp(e[2].label, "two") && !strcmp(e[2].number, "2"));
-    CHECK(!e[3].generated && !strcmp(e[3].label, "own") && !strcmp(e[3].number, "3"));
-    CHECK(litryn_semantic_find_generated(x, e[2].story, e[2].occurrence) == &e[2]);
+    CHECK(litryn_semantic_count(x) == 4 && !litryn_semantic_issue_count(x));
+    const litryn_semantic_entry *e[4];
+    for (size_t i = 0; i < 4; ++i)
+    {
+        e[i] = litryn_semantic_at(x, i);
+        CHECK(litryn_semantic_place(x, e[i]) == i);
+    }
+    CHECK(e[0]->generated && !strcmp(e[0]->label, "one") && !strcmp(e[0]->number, "1") &&
+          !strcmp(e[0]->title, "T A"));
+    CHECK(e[1]->generated && !e[1]->label[0] && !e[1]->number[0] && !strcmp(e[1]->title, "Plain"));
+    CHECK(e[2]->generated && !strcmp(e[2]->label, "two") && !strcmp(e[2]->number, "2"));
+    CHECK(!e[3]->generated && !strcmp(e[3]->label, "own") && !strcmp(e[3]->number, "3"));
+    CHECK(litryn_semantic_find_generated(x, e[2]->story, e[2]->occurrence) == e[2]);
     CHECK(!litryn_semantic_find_label(x, "gone"));
     CHECK(litryn_document_semantics_calls(held) == 4);
     /* The source alone is unchanged, and a second collection is the same. */
@@ -3314,11 +3331,12 @@ static bool generated_semantics(void)
     CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &again) ==
               LITRYN_OK &&
           again);
-    const litryn_semantic_entry *y = litryn_document_semantics_index(again)->entries.data;
-    for (size_t i = 0; i < x->entries.length; ++i)
+    for (size_t i = 0; i < 4; ++i)
     {
-        CHECK(!strcmp(e[i].number, y[i].number) && !strcmp(e[i].label, y[i].label) &&
-              e[i].occurrence == y[i].occurrence);
+        const litryn_semantic_entry *y =
+            litryn_semantic_at(litryn_document_semantics_index(again), i);
+        CHECK(y && !strcmp(e[i]->number, y->number) && !strcmp(e[i]->label, y->label) &&
+              e[i]->occurrence == y->occurrence);
     }
     litryn_document_semantics_release(again);
 
@@ -4326,12 +4344,12 @@ static bool caption_separators(void)
     const litryn_semantic_index *index = litryn_publishing_semantics(graph.result);
     const size_t at = (size_t)(strstr(source, "separator: 3") - source) + 11;
     size_t located = 0;
-    for (size_t k = 0; index && k < index->issues.length; ++k)
+    for (size_t k = 0; index && k < litryn_semantic_issue_count(index); ++k)
     {
-        const litryn_semantic_issue *issue = (const litryn_semantic_issue *)index->issues.data + k;
-        located += issue->kind == LITRYN_SEMANTIC_LABEL_OPTION &&
-                   issue->code == LITRYN_SEMANTIC_SEPARATOR_CODE && issue->origin.start == at &&
-                   issue->origin.length == 1;
+        const litryn_semantic_issue issue = litryn_semantic_issue_at(index, k);
+        located += issue.kind == LITRYN_SEMANTIC_LABEL_OPTION &&
+                   issue.code == LITRYN_SEMANTIC_SEPARATOR_CODE && issue.origin.start == at &&
+                   issue.origin.length == 1;
     }
     CHECK(located == 1);
     litryn_document_destroy(report.result);

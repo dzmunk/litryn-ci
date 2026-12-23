@@ -3355,23 +3355,26 @@ static int check(job *j)
         }
     }
     const litryn_semantic_index *semantics = litryn_publication_semantics(&j->compiled);
-    const litryn_semantic_entry *entries = semantics->entries.data;
-    for (size_t i = 0; semantics->pictureless && i < semantics->entries.length; ++i)
+    litryn_semantic_cursor figures =
+        litryn_semantic_from(semantics, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+    const litryn_semantic_entry *figure;
+    while (semantics->pictureless && (figure = litryn_semantic_next(&figures)) != NULL)
     {
-        if (entries[i].generated && entries[i].pictureless)
+        if (figure->generated && figure->pictureless)
         {
-            report_in(j, entries[i].origin, "warning: %s",
+            report_in(j, litryn_semantic_origin(semantics, figure), "warning: %s",
                       litryn_publishing_warning_message(LITRYN_PUBLISHING_WARNING_NO_PICTURE));
         }
     }
-    const litryn_semantic_issue *issues = semantics->issues.data;
-    for (size_t i = 0; i < semantics->issues.length; ++i)
+    const size_t issues = litryn_semantic_issue_count(semantics);
+    for (size_t i = 0; i < issues; ++i)
     {
+        const litryn_semantic_issue issue = litryn_semantic_issue_at(semantics, i);
         /* The catalogue's text, then the id it is about. A call to no command is a language
          * problem, which refuses output as syntax does; the rest block it (EXIT_BLOCKED). */
-        j->problems += issues[i].kind == LITRYN_SEMANTIC_UNKNOWN_COMMAND;
-        j->meaning += issues[i].kind != LITRYN_SEMANTIC_UNKNOWN_COMMAND;
-        report_in(j, issues[i].origin, "%s%s", problem_said(j), issue_said(j, &issues[i]));
+        j->problems += issue.kind == LITRYN_SEMANTIC_UNKNOWN_COMMAND;
+        j->meaning += issue.kind != LITRYN_SEMANTIC_UNKNOWN_COMMAND;
+        report_in(j, issue.origin, "%s%s", problem_said(j), issue_said(j, &issue));
     }
     /* `hyphenate` on where the text's language has no patterns: that text is not hyphenated,
      * which a warning says at each first such run (LANGUAGE §6, "Hyphenation"; never blocks). */
@@ -3993,18 +3996,19 @@ static size_t unindexed_unknown(job *j)
     const litryn_native_publication_report *p = &j->report.produced;
     const litryn_semantic_index *semantics =
         j->compiled.publication ? litryn_publication_semantics(&j->compiled) : NULL;
-    const litryn_semantic_issue *listed = semantics ? semantics->issues.data : NULL;
+    const size_t listed = litryn_semantic_issue_count(semantics);
     size_t found = 0;
     for (size_t i = 0; i < p->unknown_count; ++i)
     {
         const litryn_semantic_issue *issue =
             i < sizeof(p->unknown) / sizeof(p->unknown[0]) ? &p->unknown[i] : NULL;
         bool indexed = false;
-        for (size_t k = 0; issue && semantics && k < semantics->issues.length; ++k)
+        for (size_t k = 0; issue && !indexed && k < listed; ++k)
         {
-            indexed |= listed[k].kind == issue->kind &&
-                       listed[k].origin.source_entry == issue->origin.source_entry &&
-                       listed[k].origin.start == issue->origin.start;
+            const litryn_semantic_issue held = litryn_semantic_issue_at(semantics, k);
+            indexed = held.kind == issue->kind &&
+                      held.origin.source_entry == issue->origin.source_entry &&
+                      held.origin.start == issue->origin.start;
         }
         if (indexed)
         {

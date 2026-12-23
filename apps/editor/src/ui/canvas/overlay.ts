@@ -17,7 +17,7 @@ import {
 import { installInTextRelease, installSmartPress } from './smart_press';
 import { svgFactory } from './svg';
 import { textPresses } from './text_press';
-import { endPress, followPress, waitAgain } from './waiting_press';
+import { endPress, followPress, takePress, waitAgain } from './waiting_press';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
@@ -82,7 +82,7 @@ class CanvasOverlay {
     ) {
         if (context || mode) this.tool = toolOf(context ?? mode!);
         if (this.tool !== 'select' || (!context && !keepPaint)) delete this.gestures.nudge;
-        if (this.tool !== 'select') delete this.gestures.focusFree;
+        if (this.tool !== 'select' && this.tool !== 'guides') delete this.gestures.focusFree;
         if (!context) return this.retire(keepPaint, mode);
         // A preview retired and installed again under the same publication may have dropped
         // the layers: then they are drawn again.
@@ -98,10 +98,11 @@ class CanvasOverlay {
         }
         // The handle the person has focused keeps the focus through any installation again (a
         // reading of the objects in text installs once more after a publication's).
-        const focused = installed?.root.activeElement as HTMLOrSVGElement | null | undefined;
-        const held = focused?.dataset?.publishingObject;
+        const held = (installed?.root.activeElement as HTMLOrSVGElement | null)?.dataset ?? {};
         this.clear();
-        if (held && !this.gestures.focusFrame) this.gestures.focusFrame = held;
+        if (held.publishingObject) this.gestures.focusFrame ||= held.publishingObject;
+        const inText = held.publishingFree ?? held.publishingInText;
+        if (inText) this.gestures.focusFree ??= inText;
         this.forget(context);
         return this.install(context);
     }
@@ -160,13 +161,14 @@ class CanvasOverlay {
     }
 
     // A publication that replaced pages while its graph is still unread took their layers with
-    // them. A drawing tool's surfaces are drawn again on the pages now shown, for an installation
-    // never current: a press on one waits for the installation that follows, which takes it on the
-    // same page (draw_tool.ts `press`). Select redraws only the free handles, inert
-    // until the new publication is bound. A drawing under way is left as it is.
+    // them. What the new pages' own paint places is drawn again on them, for an installation never
+    // current: a press there waits for the installation that follows, which takes it, on the object
+    // or page it was made on (waiting_press.ts). A drawing tool's surfaces (draw_tool.ts `press`);
+    // with Select or the Text tool the handles of the objects in text, which each page paints, never
+    // a page object's, which the unread graph places. A drawing under way is left as it is.
     private standIn(context: CanvasContext) {
         const { tool } = context;
-        if (context.guidesOnly || !tool || tool === 'crop' || this.moving()) return;
+        if (tool === 'crop' || this.moving()) return;
         this.lifetime?.abort();
         for (const layer of this.layers) layer.remove();
         this.layers = [];
@@ -174,18 +176,15 @@ class CanvasOverlay {
         this.lifetime = new AbortController();
         const inst = this.installation(context);
         this.standingIn = true;
-        // The rulers and the grid are drawn again at once, so they never blink off for the
-        // moment the new publication's graph is read.
+        // The rulers and the grid are drawn again at once, never blinking off while it is read.
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         inchRulers(inst);
         // Before the frame tools' part has loaded there is nothing to draw again.
-        if (tool === 'select') frameTools?.installFreeHandles(inst);
-        else
-            frameTools?.installDrawTool(
-                { ...inst, current: () => false, kept: () => false },
-                this.gestures,
-            );
+        const waits = { ...inst, current: () => false, kept: () => false };
+        if (!tool || tool === 'select' || context.guidesOnly)
+            frameTools?.installInTextStandIns(waits, this.gestures, !!context.guidesOnly);
+        else frameTools?.installDrawTool(waits, this.gestures);
     }
 
     private installation(context: CanvasContext): Installation {
@@ -244,9 +243,13 @@ class CanvasOverlay {
         this.lifetime = new AbortController();
         const inst = this.installation(context);
         const select = !context.guidesOnly && (!context.tool || context.tool === 'select');
+        const inText = context.root.querySelectorAll('svg.page g[data-object]').length > 0;
+        // A free object's handle is drawn by its command: a line's ends, a box's eight grips.
         this.ports.readInText?.(
-            context.root.querySelectorAll('svg.page g[data-object]').length > 0,
-            select && !context.inText && !!context.root.querySelector('svg.page g[data-free]'),
+            inText,
+            (select || !!context.guidesOnly) &&
+                !context.inText &&
+                !!context.root.querySelector('svg.page g[data-free]'),
         );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
@@ -255,20 +258,28 @@ class CanvasOverlay {
         if (context.guidesOnly) {
             frameGuides(inst);
             installSmartPress(inst, this.gestures);
+            // The Text tool reaches shapes and pictures by their own handles.
+            if (inText || context.graph.graphics.length || context.graph.images.length)
+                this.withTools(inst, (t) => (this.follow = t.installReach(inst, this.gestures)));
             return;
         }
         if (context.tool === 'crop') return this.installCrop(context, inst);
         const drawing = !!context.tool && context.tool !== 'select';
-        if (frameTools) return this.frameTool(inst, frameTools, drawing);
+        return this.withTools(inst, (tools) => this.frameTool(inst, tools, drawing), true);
+    }
+
+    /** Runs `draw` with the frame tools (loaded on first use) while `inst` stands, then gives a
+     * waiting press to what it drew; one that cannot load clears the canvas where `needed`. */
+    private withTools(inst: Installation, draw: (tools: FrameTools) => void, needed = false) {
+        const use = (tools: FrameTools) => (draw(tools), this.take(inst.context));
+        if (frameTools) return use(frameTools);
+        const live = () => this.installed === inst.context && !inst.signal.aborted;
         return loadPart(() => import('./frame_tools')).then(
             (loaded) => {
                 frameTools = loaded;
-                if (this.installed === context && !inst.signal.aborted)
-                    this.frameTool(inst, loaded, drawing);
+                if (live()) use(loaded);
             },
-            () => {
-                if (this.installed === context && !inst.signal.aborted) this.clear();
-            },
+            () => void (needed && live() && this.clear()),
         );
     }
 
@@ -276,7 +287,6 @@ class CanvasOverlay {
     private frameTool(inst: Installation, tools: FrameTools, drawing: boolean) {
         if (!drawing) return this.select(inst, tools);
         tools.installDrawTool(inst, this.gestures);
-        this.take(inst.context);
     }
 
     private select(inst: Installation, tool: FrameTools) {
@@ -290,23 +300,16 @@ class CanvasOverlay {
         const { groups, takeNudge, follow } = handles;
         this.takeNudge = takeNudge;
         this.follow = follow;
+        // The handle in text focused before a change takes the keyboard again (quiet_handle.ts).
         tool.installFreeHandles(inst, this.gestures);
-        tool.installInTextHandles(inst);
+        tool.installInTextHandles(inst, this.gestures);
+        delete this.gestures.focusFree;
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;
         if (focus && host && host.ownerDocument.activeElement === host)
             groups.get(focus)?.focus({ preventScroll: true });
-        const free = this.gestures.focusFree;
-        if (free && host && host.ownerDocument.activeElement === host) {
-            const layer = context.root.querySelector<SVGGElement>(
-                `[data-publishing-free="${CSS.escape(free)}"]`,
-            );
-            layer?.focus({ preventScroll: true });
-        }
-        delete this.gestures.focusFree;
         this.gestures.focusFrame = '';
-        this.take(context);
     }
 
     /** The Crop tool, its code loaded when the tool is first chosen. */
@@ -368,19 +371,7 @@ class CanvasOverlay {
         queueMicrotask(() => {
             if (this.gestures.waiting !== press || this.installed !== context) return;
             if (!same(this.ports.context(), context)) return;
-            this.gestures.waiting = null;
-            clearTimeout(press.timer);
-            press.restore();
-            // Taken still down, its part carries it on; otherwise it ends here.
-            if (press.document === context.document) {
-                const reshaped =
-                    (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
-                    (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
-                const start = reshaped ? undefined : this.gestures.starts.get(press.key);
-                if (start) start(press);
-                else this.ports.report(say('canvas.select-again'), context);
-            }
-            if (!press.carrier) endPress(this.gestures, press);
+            takePress(this.gestures, press, context, (m) => this.ports.report(m, context));
         });
     }
 }

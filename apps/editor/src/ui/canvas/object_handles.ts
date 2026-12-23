@@ -24,11 +24,14 @@ import { turnHandle } from './turn_handle';
 import { bindObject } from './object_gestures';
 import { paintedExtent, paintedImage, paintedOutline } from './painted';
 import { focusStroke, inchesOf, setAttributes } from './svg';
+import { outlineShown, pageReach, thin } from './quiet_handle';
 
 /** The handles of one installation and what their gestures do. */
 export interface Handles {
     inst: Installation;
     gestures: Gestures;
+    /** The Text tool's handles (installHandles). */
+    reach: boolean;
     groups: Map<string, SVGGElement>;
     turn: ReturnType<typeof turnHandle>;
     sides: ReturnType<typeof pageGrips>;
@@ -52,11 +55,13 @@ const SELECTED = '#a64406',
 
 /** Draws a handle over every object the select tool can move, in page and paint order; null when
  * an object's page is not drawn. Generated flow body frames are derived: no handles, only flow
- * edits. Hidden and locked layers are workspace state: no handle, no accidental drag. */
-export function installHandles(inst: Installation, gestures: Gestures) {
+ * edits. Hidden and locked layers are workspace state: no handle, no accidental drag. With
+ * `reach`, the Text tool's: no frame's, whose text is the tool's own, and each shape's pressed on
+ * its paint alone until it is chosen (quiet_handle.ts). */
+export function installHandles(inst: Installation, gestures: Gestures, reach = false) {
     const graph = inst.context.graph;
     const objects: CanvasObject[] = [
-        ...graph.frames.filter((frame) => !frame.generated),
+        ...graph.frames.filter((frame) => !frame.generated && !reach),
         ...graph.graphics,
         ...graph.images,
     ]
@@ -66,6 +71,7 @@ export function installHandles(inst: Installation, gestures: Gestures) {
     const handles: Handles = {
         inst,
         gestures,
+        reach,
         groups: new Map(),
         turn: null,
         sides: null,
@@ -173,33 +179,6 @@ function publish(
     }
 }
 
-/** Whether `layer`'s outline shows: always for a text frame; for another object while it is
- * chosen, focused or `pointed` at. */
-function outlineShown(layer: SVGGElement, pointed = false) {
-    const rect = layer.querySelector('rect');
-    if (!rect || layer.dataset.publishingQuiet === undefined) return;
-    const shown =
-        pointed ||
-        layer.getAttribute('aria-pressed') === 'true' ||
-        layer.ownerDocument.activeElement === layer;
-    rect.setAttribute('stroke-opacity', shown ? '1' : '0');
-    layer
-        .querySelector('[data-publishing-resize]')
-        ?.setAttribute('visibility', shown ? 'visible' : 'hidden');
-    rect.toggleAttribute('stroke-dasharray', false);
-    if (!shown) rect.setAttribute('stroke-dasharray', '.06 .03');
-}
-
-/** A shape or picture shows its outline only when chosen, pointed at or focused, as in Figma and
- * Canva; a text frame's edge always shows, the one sign of an empty frame. */
-function quietOutline(layer: SVGGElement, signal: AbortSignal) {
-    layer.dataset.publishingQuiet = '';
-    for (const type of ['pointerenter', 'pointerleave', 'focus', 'blur'])
-        layer.addEventListener(type, () => outlineShown(layer, type === 'pointerenter'), {
-            signal,
-        });
-}
-
 /** The object's dashed outline, which moves it, and its corner, which resizes it. */
 function outlineRects(rect: SVGRectElement, handle: SVGRectElement, key: string) {
     setAttributes(rect, {
@@ -231,19 +210,21 @@ function objectHandle(h: Handles, object: CanvasObject) {
         stroke: key === h.gestures.selected ? SELECTED : UNSELECTED,
     });
     layer.style.touchAction = 'none';
-    focusStroke(layer, rect);
-    if (!('story' in object)) quietOutline(layer, inst.signal);
+    const quiet = !('story' in object);
+    if (!quiet) focusStroke(layer, rect);
     const world = worldOf(inst.context.graph, object.node);
     if (world) layer.setAttribute('transform', matrixAttribute(world));
     const box = objectBox(inst.context.graph, page, object);
     outlineRects(rect, handle, key);
     layer.append(rect, handle);
-    outlineShown(layer);
     if ('story' in object && inst.ports.action) layer.append(outlet(h, object, box));
     page.append(layer);
     inst.add(layer);
     h.groups.set(key, layer);
-    const place = drawer(object, box, rect, handle);
+    // A shape or picture is quiet; a line has a stroke along it in place of a box.
+    const reached = quiet ? pageReach(inst, object, layer, rect, h.reach) : null;
+    if (quiet) thin(rect);
+    const place = drawer(object, box, rect, handle, reached?.lines ?? []);
     place();
     const mount = () => {
         h.sides = pageGrips(inst, object, layer, box, rect, handle);
@@ -261,6 +242,7 @@ function objectHandle(h: Handles, object: CanvasObject) {
         handle,
         world,
         draw: resetTurn(layer, world, place, current, sides),
+        ...(reached && h.reach ? { owns: reached.owns } : {}),
         preview: previewPlacement(inst, object),
         get turn() {
             return current();
@@ -329,7 +311,13 @@ function objectBox(graph: PublishingState, page: SVGSVGElement, object: CanvasOb
 
 // Draws the box, moved or resized by (dx, dy) sixty-fourths of an inch while a gesture runs. A
 // line's box stands a little past both ends.
-function drawer(object: CanvasObject, box: Box, rect: SVGRectElement, handle: SVGRectElement) {
+function drawer(
+    object: CanvasObject,
+    box: Box,
+    rect: SVGRectElement,
+    handle: SVGRectElement,
+    lines: SVGPathElement[],
+) {
     const line = 'shape' in object && object.shape === 'line';
     return (dx = 0, dy = 0, resize = false) => {
         const left = box.x + box.shift[0]! + (resize ? 0 : dx / 64),
@@ -348,6 +336,7 @@ function drawer(object: CanvasObject, box: Box, rect: SVGRectElement, handle: SV
                 : { x: left, y: top, width: w, height: h },
         );
         setAttributes(handle, { x: left + w - 0.05, y: top + h - 0.05 });
+        for (const path of lines) path.setAttribute('d', `M${left} ${top}L${left + w} ${top + h}`);
     };
 }
 

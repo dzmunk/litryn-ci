@@ -40,6 +40,7 @@ struct litryn_authored_profile_projection
     bool windowed;
     size_t window_start, window_end;
     const litryn_authored_profile_request *request; /* Borrowed while projecting. */
+    litryn_authored_realized realized;              /* Its caller's, as `result` is. */
 };
 
 static bool add_size(size_t left, size_t right, size_t *out)
@@ -1329,6 +1330,28 @@ static litryn_result anchored_block(litryn_authored_profile_projection *projecti
     return status;
 }
 
+/* One construct of the paragraph's flow, whole: an atom, or for a format a piece. */
+static litryn_result add_piece(litryn_authored_profile_projection *projection, profile_task task)
+{
+    litryn_authored_origin whole = {0};
+    litryn_result status =
+        origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE, &whole);
+    ++projection->measurement.authored_records_inspected;
+    if (status == LITRYN_OK)
+    {
+        status = add_event(projection,
+                           projection->request->pieces ? LITRYN_AUTHORED_PROFILE_PIECE
+                                                       : LITRYN_AUTHORED_PROFILE_ATOM,
+                           task.context, task.node, LITRYN_AUTHORED_PROFILE_INDEX_NONE);
+    }
+    if (status == LITRYN_OK)
+    {
+        ((litryn_authored_profile_event *)projection->events.data)[projection->events.length - 1]
+            .fragment_length = whole.length;
+    }
+    return status;
+}
+
 static litryn_result process_node(litryn_authored_profile_projection *projection,
                                   const litryn_authored_profile_request *request,
                                   litryn_vector *tasks, profile_task task)
@@ -1346,6 +1369,11 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
     }
     if (node_has_profile_issue(&info))
     {
+        if (request->pieces && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
+            !(info.flags & LITRYN_AUTHORED_NODE_INCOMPLETE))
+        {
+            return add_piece(projection, task);
+        }
         return refuse(projection, LITRYN_AUTHORED_PROFILE_REJECTED,
                       LITRYN_AUTHORED_PROFILE_REASON_SOURCE_ISSUE);
     }
@@ -1454,22 +1482,7 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
         !info.issue_count)
     {
         /* Inline maths (LANGUAGE §12): one atom of its paragraph's flow, edited in Source. */
-        litryn_authored_origin whole = {0};
-        status =
-            origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE, &whole);
-        ++projection->measurement.authored_records_inspected;
-        if (status == LITRYN_OK)
-        {
-            status = add_event(projection, LITRYN_AUTHORED_PROFILE_ATOM, task.context, task.node,
-                               LITRYN_AUTHORED_PROFILE_INDEX_NONE);
-        }
-        if (status == LITRYN_OK)
-        {
-            ((litryn_authored_profile_event *)
-                 projection->events.data)[projection->events.length - 1]
-                .fragment_length = whole.length;
-        }
-        return status;
+        return add_piece(projection, task);
     }
     if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
@@ -1530,28 +1543,17 @@ static litryn_result process_node(litryn_authored_profile_projection *projection
             {
                 return status;
             }
-            above = whole.source_entry || (whole.start < projection->window_end &&
-                                           projection->window_start < whole.start + whole.length);
+            above =
+                whole.source_entry || (!request->pieces && whole.start < projection->window_end &&
+                                       projection->window_start < whole.start + whole.length);
         }
+        /* A document command's use: the text it returns stands in this line. */
+        above = above && !(request->pieces && projection->windowed && construct.complete &&
+                           construct.core_form == LITRYN_AUTHORED_CORE_NONE);
         if (!above)
         {
             /* An inline object: one atom of its paragraph's flow (LANGUAGE §5). */
-            litryn_authored_origin whole = {0};
-            status = origin_with_role(projection->result, task.node, LITRYN_AUTHORED_ORIGIN_WHOLE,
-                                      &whole);
-            ++projection->measurement.authored_records_inspected;
-            if (status == LITRYN_OK)
-            {
-                status = add_event(projection, LITRYN_AUTHORED_PROFILE_ATOM, task.context,
-                                   task.node, LITRYN_AUTHORED_PROFILE_INDEX_NONE);
-            }
-            if (status == LITRYN_OK)
-            {
-                ((litryn_authored_profile_event *)
-                     projection->events.data)[projection->events.length - 1]
-                    .fragment_length = whole.length;
-            }
-            return status;
+            return add_piece(projection, task);
         }
     }
     return refuse(projection, LITRYN_AUTHORED_PROFILE_UNSUPPORTED,
@@ -1575,7 +1577,8 @@ static litryn_result suppress_paragraph_edges(litryn_authored_profile_projection
     for (size_t i = begin; i < end; ++i)
     {
         litryn_authored_profile_event *event = &events[i];
-        if (event->kind == LITRYN_AUTHORED_PROFILE_ATOM)
+        if (event->kind == LITRYN_AUTHORED_PROFILE_ATOM ||
+            event->kind == LITRYN_AUTHORED_PROFILE_PIECE)
         {
             /* An inline object is content: no space beside it is a paragraph edge's. */
             leading = previous_horizontal = false;
@@ -1760,6 +1763,7 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
     projection->reason = LITRYN_AUTHORED_PROFILE_REASON_NONE;
     projection->windowed = request->windowed && request->window_start <= request->window_end;
     projection->request = request;
+    projection->realized = request->realized;
     projection->window_start = request->window_start;
     projection->window_end = request->window_end;
     projection->measurement.allocation_calls = 1;
@@ -2042,7 +2046,8 @@ litryn_authored_profile_project_content(litryn_allocator allocator, litryn_autho
                 visible |=
                     event->suppressed_prefix + event->suppressed_suffix < event->fragment_length;
             }
-            else if (event->kind == LITRYN_AUTHORED_PROFILE_ATOM)
+            else if (event->kind == LITRYN_AUTHORED_PROFILE_ATOM ||
+                     event->kind == LITRYN_AUTHORED_PROFILE_PIECE)
             {
                 visible = true;
             }
@@ -2162,4 +2167,107 @@ litryn_authored_profile_measurement
 litryn_authored_profile_projection_measurement(const litryn_authored_profile_projection *projection)
 {
     return projection == NULL ? (litryn_authored_profile_measurement){0} : projection->measurement;
+}
+
+/* The literal Text of a \\verb, its one Text; none when it holds no text. */
+static litryn_result code_text(const litryn_authored_result *result, litryn_authored_handle node,
+                               litryn_authored_profile_piece *piece)
+{
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(result, node, &info);
+    for (size_t i = 0; status == LITRYN_OK && i < info.entry_count; ++i)
+    {
+        litryn_authored_entry entry;
+        litryn_authored_node_info body;
+        litryn_authored_handle paragraph, text;
+        litryn_authored_text_fragment fragment;
+        status = litryn_authored_result_entry(result, node, i, &entry);
+        if (status != LITRYN_OK || entry.kind != LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            continue;
+        }
+        text = entry.target;
+        status = litryn_authored_result_node(result, text, &body);
+        while (status == LITRYN_OK && body.kind != LITRYN_AUTHORED_TEXT && body.child_count == 1)
+        {
+            paragraph = text;
+            status = litryn_authored_result_child(result, paragraph, 0, &text);
+            status =
+                status == LITRYN_OK ? litryn_authored_result_node(result, text, &body) : status;
+        }
+        if (status == LITRYN_OK && body.kind == LITRYN_AUTHORED_TEXT &&
+            litryn_authored_result_text_fragment(result, text, 0, &fragment) == LITRYN_OK &&
+            fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM && !fragment.origin.source_entry)
+        {
+            piece->text_start = fragment.origin.start;
+            piece->text_end = fragment.origin.start + fragment.origin.length;
+        }
+        return status;
+    }
+    return status;
+}
+
+litryn_result
+litryn_authored_profile_projection_piece(const litryn_authored_profile_projection *projection,
+                                         size_t event, litryn_authored_profile_piece *out)
+{
+    if (!projection || !out || event >= projection->events.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_authored_profile_event *e =
+        &((const litryn_authored_profile_event *)projection->events.data)[event];
+    litryn_authored_node_info info;
+    litryn_authored_origin whole;
+    if (e->kind != LITRYN_AUTHORED_PROFILE_PIECE)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result status = litryn_authored_result_node(projection->result, e->owner, &info);
+    status = status == LITRYN_OK ? origin_with_role(projection->result, e->owner,
+                                                    LITRYN_AUTHORED_ORIGIN_WHOLE, &whole)
+                                 : status;
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    litryn_authored_profile_piece piece = {.start = whole.start,
+                                           .end = whole.start + whole.length,
+                                           .kind = LITRYN_AUTHORED_PROFILE_PIECE_TEXT};
+    if (node_has_profile_issue(&info) ||
+        litryn_authored_realized_problem(projection->realized, e->owner))
+    {
+        piece.kind = LITRYN_AUTHORED_PROFILE_PIECE_PROBLEM;
+    }
+    else if (info.kind == LITRYN_AUTHORED_MATH)
+    {
+        piece.kind = LITRYN_AUTHORED_PROFILE_PIECE_MATHS;
+    }
+    else
+    {
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(projection->result, e->owner, &construct);
+        const bool named = status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_NONE;
+        /* A \ref, a field or a note's mark is one cell of its line too, and yet text. */
+        if (status == LITRYN_OK &&
+            (construct.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
+             construct.core_form == LITRYN_AUTHORED_CORE_FIGURE ||
+             (named && litryn_authored_realized_object(projection->realized, e->owner))))
+        {
+            piece.kind = LITRYN_AUTHORED_PROFILE_PIECE_OBJECT;
+        }
+        else if (named)
+        {
+            piece.elsewhere = true;
+        }
+        else if (status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_CODE)
+        {
+            status = code_text(projection->result, e->owner, &piece);
+        }
+    }
+    if (status == LITRYN_OK)
+    {
+        *out = piece;
+    }
+    return status;
 }

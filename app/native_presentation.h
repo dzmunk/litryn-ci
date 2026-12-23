@@ -10,6 +10,7 @@
 #include "native_inspection.h"
 #include "native_serialization.h"
 #include "render_frame.h"
+#include "source_text.h"
 #include "text_layout.h"
 
 /* Per-stage ceilings. A complete-publication producer passes remaining allowances
@@ -434,7 +435,8 @@ typedef struct litryn_native_presentation
      * target_runs relates mapping targets to previous_write alone. */
     litryn_snapshot_written *previous_write, *written;
     litryn_vector target_runs;
-    litryn_vector source, html;
+    const litryn_source_text *source; /* Held once serialized. */
+    litryn_vector html;
     /* litryn_publishing_problem: each paragraph set without lanes or a span it could not take,
      * where its text is written (LANGUAGE "Problems and their stand-ins"). */
     litryn_vector stand_ins;

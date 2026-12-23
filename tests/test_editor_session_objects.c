@@ -1906,13 +1906,12 @@ static bool artwork_use_editing(void)
              "\\item(style:b){Lead \\mark tail.}"},
             {source, 5, 5, false, ENTER, "Lead \n\n\\mark tail."},
             {source, 8, 8, true, ENTER, "Lead \\mark\n\n tail."},
-            /* Refused for another reason (`\\color`, which only a window reads), with no atom: the
-             * windowed retry is not taken, the whole projection's refusal stands. An underline is
-             * a fixed wrapper the whole projection reads, as a strike is. */
+            /* A span with options is read in its paragraph's window; an underline is a fixed
+             * wrapper the whole projection reads, as a strike is. */
             {AU_HEAD "Lead \\color((r: 160, g: 40, b: 20)){word} tail.}\n", 0, 15, false,
-             PARAGRAPH_STYLE, NULL},
+             PARAGRAPH_STYLE, "\\block(b){Lead \\color((r: 160, g: 40, b: 20)){word} tail.}"},
             {AU_HEAD "Lead \\color((r: 160, g: 40, b: 20)){word} tail.}\n", 0, 15, false,
-             COMPOSITION, NULL},
+             COMPOSITION, "{Lead \\color((r: 160, g: 40, b: 20)){word} tail.}}"},
             {AU_HEAD "Lead \\underline{word} tail.}\n", 0, 15, false, PARAGRAPH_STYLE,
              "\\block(b){Lead \\underline{word} tail.}"},
             {AU_HEAD "Lead \\underline{word} tail.}\n", 0, 15, false, COMPOSITION,
@@ -2485,13 +2484,21 @@ static bool inline_object_editing(void)
                                       LITRYN_NATIVE_EDIT_LEFT, 0, &hit) == LITRYN_OK &&
               hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical == 5);
     }
-    /* Copying a selection holding it is refused: it is no text (its U+FFFC would paste as a
-     * character); text beside it copies. */
+    /* Copying a selection holding it copies the text round it: it is no text (its U+FFFC would
+     * paste as a character), so alone it is refused. */
     {
         litryn_live_edit_target a, b;
         CHECK(stop_target(session, 2, false, &a) && stop_target(session, 10, false, &b));
         a.focus = b.anchor;
         size_t copied = 0;
+        char text[16];
+        CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) == LITRYN_OK &&
+              copied == 5);
+        CHECK(litryn_editor_session_extract(session, a, text, 4, &copied) == LITRYN_ERROR_LIMIT);
+        CHECK(litryn_editor_session_extract(session, a, text, sizeof(text), &copied) == LITRYN_OK &&
+              copied == 5 && !memchr(text, 0xEF, copied));
+        CHECK(stop_target(session, 5, false, &a) && stop_target(session, 8, false, &b));
+        a.focus = b.anchor;
         CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) != LITRYN_OK);
         CHECK(stop_target(session, 9, false, &a) && stop_target(session, 11, false, &b));
         a.focus = b.anchor;

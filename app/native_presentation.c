@@ -968,7 +968,7 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     litryn_visual_answers_destroy(&p->answers);
     litryn_text_layout_continuation_destroy(p->continuation);
     litryn_render_frame_destroy(p->frame);
-    litryn_vector_destroy(&p->source);
+    litryn_source_text_drop(p->source);
     litryn_vector_destroy(&p->html);
     litryn_vector_destroy(&p->stand_ins);
     litryn_vector_destroy(&p->figures);
@@ -3008,20 +3008,9 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 profile->source_bytes = view.identity.source_length;
             }
             litryn_serialization_begin(profile, 0);
-            s = litryn_vector_init(&p.source, a, 1, 1);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_vector_reserve(&p.source, view.identity.source_length);
-        }
-        if (s == LITRYN_OK)
-        {
-            s = litryn_source_copy(source, view.identity.revision, 0, view.identity.source_length,
-                                   p.source.data);
-        }
-        if (s == LITRYN_OK)
-        {
-            p.source.length = view.identity.source_length;
+            const litryn_source_text *text = NULL;
+            s = litryn_source_text_of(source, view.identity.revision, &text);
+            p.source = s == LITRYN_OK ? litryn_source_text_hold(text) : NULL;
         }
         if (profile && (profile->entered & 1u))
         {
@@ -3092,7 +3081,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 litryn_serialization_begin(profile, 4);
                 s = litryn_evaluated_native_html(a, litryn_render_frame_semantics(p.frame),
-                                                 p.source.data, p.source.length, &parts, cap,
+                                                 p.source->bytes, p.source->length, &parts, cap,
                                                  &p.html);
                 litryn_serialization_end(profile, 4);
             }

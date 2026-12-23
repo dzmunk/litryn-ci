@@ -246,7 +246,7 @@ try {
         // in its own paint within its box: no focus ring drawn in the page's inches, nothing black.
         const freeHandles = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free]')].map((h)=>{const c=h.querySelector('[data-publishing-resize]').getBoundingClientRect(),q=h.querySelector('rect');return {key:h.dataset.publishingFree,mode:h.dataset.freeMode,grips:[...h.querySelectorAll('[data-grip]')].map((g)=>g.dataset.grip).join(' '),corner:{x:r.x+c.x+c.width/2,y:r.y+c.y+c.height/2},box:['x','y','width','height'].map((a)=>Number(q.getAttribute(a)))};}).sort((a,c)=>a.box[0]-c.box[0])})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free]')].map((h)=>{const e=h.querySelector('[data-publishing-resize]'),c=e.getBoundingClientRect(),q=h.querySelector('rect'),o=q.getBoundingClientRect();return {key:h.dataset.publishingFree,mode:h.dataset.freeMode,chosen:getComputedStyle(e).visibility!=='hidden',centre:{x:r.x+o.x+o.width/2,y:r.y+o.y+o.height/2},grips:[...h.querySelectorAll('[data-grip]')].map((g)=>g.dataset.grip).join(' '),corner:{x:r.x+c.x+c.width/2,y:r.y+c.y+c.height/2},box:['x','y','width','height'].map((a)=>Number(q.getAttribute(a)))};}).sort((a,c)=>a.box[0]-c.box[0])})()`,
             );
         // Once the objects in text are read, a rectangle and an ellipse take eight grips, a line
         // its two ends.
@@ -289,6 +289,11 @@ try {
                 const size = [width, height];
                 const turned = w + dx < 0 || h + dy < 0;
                 const to = { x: handle.corner.x + dx * inch, y: handle.corner.y + dy * inch };
+                // Grips show on the chosen object alone: a click on it chooses it first.
+                if (!handle.chosen) {
+                    await b.click(handle.centre.x, handle.centre.y);
+                    await b.wait(async () => (await freeHandles())[k].chosen);
+                }
                 await b.hold(handle.corner);
                 await b.holdMove({
                     x: (handle.corner.x + to.x) / 2,

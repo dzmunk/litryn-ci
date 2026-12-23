@@ -118,6 +118,7 @@ void litryn_source_destroy(litryn_source *source)
     {
         const litryn_allocator allocator = source->allocator;
         destroy_storage(source);
+        litryn_source_text_supersede(source);
         litryn_deallocate(allocator, source, sizeof(litryn_source), _Alignof(litryn_source));
     }
 }
@@ -446,6 +447,7 @@ litryn_result litryn_source_apply(litryn_source *source, litryn_u64 expected_rev
         source->root = staged_root;
         source->length = new_length;
         ++source->revision;
+        litryn_source_text_supersede(source);
         metric_increment(&source->metrics.changed_commits);
         metric_add(&source->metrics.inserted_bytes_appended, inserted);
         {

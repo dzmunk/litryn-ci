@@ -3910,9 +3910,9 @@ static bool non_printing_graph(void)
     }
     CHECK(rows == 4 && flagged == 3); /* f; the notes group, its frame g and its rectangle r. */
     const litryn_semantic_index *semantics = litryn_publishing_semantics(d.report.result);
-    const litryn_semantic_issue *issues = semantics->issues.data;
-    CHECK(semantics->issues.length == 1 && issues[0].kind == LITRYN_SEMANTIC_NON_PRINTING_TARGET &&
-          !strcmp(issues[0].label, "b"));
+    CHECK(litryn_semantic_issue_count(semantics) == 1);
+    const litryn_semantic_issue issue = litryn_semantic_issue_at(semantics, 0);
+    CHECK(issue.kind == LITRYN_SEMANTIC_NON_PRINTING_TARGET && !strcmp(issue.label, "b"));
     const litryn_semantic_entry *b = litryn_semantic_find_label(semantics, "b");
     const litryn_semantic_entry *a = litryn_semantic_find_label(semantics, "a");
     CHECK(a && b && !a->non_printing && a->reading && b->non_printing && !b->reading);
@@ -3925,7 +3925,7 @@ static bool non_printing_graph(void)
                                     "{\\frame(f,x:1in,y:1in,width:2in,height:2in)"
                                     "\\group(layer:notes){\\frame(g,x:1in,y:4in,width:2in,"
                                     "height:2in)}}\n"));
-    CHECK(!litryn_publishing_semantics(d.report.result)->issues.length);
+    CHECK(!litryn_semantic_issue_count(litryn_publishing_semantics(d.report.result)));
     for (size_t page = 0; page < d.view.page_count; ++page)
     {
         for (size_t i = 0; i < litryn_publishing_page_at(d.view.order, page).layer_count; ++i)

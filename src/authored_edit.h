@@ -39,6 +39,10 @@ typedef struct litryn_authored_content_scope
      * item, a caption) is looked through to the container's own Paragraph (inline wrappers and
      * named formats are written there); unset, such a Paragraph refuses. */
     bool containers;
+    /* Format only, windowed: what stands in the text beside plain text (code, a \\ref, a field, a
+     * note's mark, maths, an object, source with a problem) is a piece of it
+     * (litryn_authored_profile_request.pieces), inside the window too; unset, it refuses there. */
+    bool pieces;
     /* The constructs the publication realized as one object each: a windowed projection takes
      * each as one atom of its paragraph's flow, as it does an inline group. */
     litryn_authored_realized realized;
@@ -470,11 +474,6 @@ litryn_result
 litryn_authored_format_range_paragraph(const litryn_authored_format_range *range, size_t index,
                                        const litryn_authored_formatted_text **out_context,
                                        size_t *out_start, size_t *out_end);
-/* Whether a paragraph of the range holds an atom of its flow (an inline object, a note's mark,
- * a \\ref's label, inline maths), as only a windowed projection reads one. */
-litryn_result litryn_authored_format_range_atoms(const litryn_authored_format_range *range,
-                                                 bool *out_atoms,
-                                                 litryn_authored_edit_measurement *work);
 /* One shared ON/OFF implementation; source validation is independent of the
  * optional action's whole-Paragraph Unicode endpoint policy. */
 litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
@@ -537,15 +536,6 @@ litryn_result litryn_authored_paragraph_style_range_create(
     litryn_authored_content_scope, litryn_authored_handle style, litryn_authored_format_range **,
     litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
 
-/* As above for a composition change: the paragraph's own scope may also be a heading's call,
- * and a scope with options other than its style is admitted; the composition planner writes the
- * field among the scope's own options (litryn_authored_paragraph_header_range_plan). The
- * paragraph-style planner refuses such a range. */
-litryn_result litryn_authored_paragraph_composition_range_create(
-    litryn_allocator, const litryn_authored_text_edit_request *, litryn_authored_handle last_text,
-    litryn_authored_content_scope, litryn_authored_handle scope, litryn_authored_format_range **,
-    litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
-
 /* Apply a single explicit paragraph scope around one fully selected, proved
  * authored Paragraph. Retains its wrappers/comments and the selected bytes.
  * Partial, multi-paragraph and structural selections refuse; native semantic
@@ -576,6 +566,12 @@ litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_for
 litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_range *,
                                                size_t *out_start, size_t *out_end,
                                                bool *out_comment);
+/* The bytes a call stands in and those between its body's braces: *out_own false, and neither set,
+ * for a call of another file or one without a body written so. */
+litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_request *,
+                                          litryn_authored_handle call, size_t whole[2],
+                                          size_t body[2], bool *out_own);
+
 /* The first byte of the body of the construct whose header (its name or options, before its
  * body) holds the byte `at`: where a caret on a header line in Source reaches that construct's
  * text. SIZE_MAX when no header holds it. Read only. */

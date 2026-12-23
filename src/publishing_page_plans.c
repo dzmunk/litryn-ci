@@ -920,10 +920,11 @@ static bool element_available(const litryn_publishing *p, const char *name, bool
     {
         return false;
     }
-    const litryn_semantic_reference *refs = p->semantics.references.data;
-    for (size_t i = 0; generated && i < p->semantics.references.length; ++i)
+    litryn_semantic_records_cursor references = {0};
+    const litryn_semantic_reference *ref;
+    while (generated && (ref = litryn_semantic_next_reference(&p->semantics, &references)) != NULL)
     {
-        if (!refs[i].url && !strcmp(refs[i].label, name))
+        if (!ref->url && !strcmp(ref->label, name))
         {
             return false;
         }

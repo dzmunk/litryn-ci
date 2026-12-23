@@ -23,8 +23,7 @@ typedef enum typing_state
 
 typedef struct checkpoint
 {
-    unsigned char *bytes;
-    size_t length;
+    const litryn_source_text *text; /* Held. */
     litryn_u64 token;
     litryn_u64 revision;
 } checkpoint;
@@ -34,8 +33,7 @@ typedef struct checkpoint
 typedef struct litryn_editor_snapshot
 {
     litryn_source_projection *projection;
-    unsigned char *bytes;
-    size_t length;
+    litryn_source_text *text;
     litryn_source_projection_patch patch;
 } litryn_editor_snapshot;
 
@@ -44,8 +42,8 @@ litryn_result litryn_editor_snapshot_prepare(litryn_editor_session *s, const lit
                                              litryn_editor_snapshot *p);
 litryn_result litryn_editor_snapshot_open(litryn_editor_session *s, const void *bytes,
                                           size_t length);
-void litryn_editor_snapshot_drop(litryn_allocator allocator, litryn_source_projection *projection,
-                                 unsigned char *bytes, size_t length);
+void litryn_editor_snapshot_drop(litryn_source_projection *projection,
+                                 const litryn_source_text *text);
 
 struct litryn_editor_session
 {
@@ -57,8 +55,8 @@ struct litryn_editor_session
     litryn_source_history *history;
     litryn_source_projection *projection;
     litryn_stage_work *work; /* litryn_live_native_policy.work: the projection's counts. */
-    unsigned char *bytes;
-    size_t length;
+    /* The document's bytes at its revision, which its source and publications share. */
+    const litryn_source_text *text;
     size_t source_limit;
     size_t edit_limit;
     litryn_source_eol eol;
@@ -324,6 +322,10 @@ litryn_editor_session_counted_entry(litryn_editor_session *s, litryn_live_edit_t
                                     litryn_source_id *id, litryn_authored_handle *counted,
                                     const litryn_semantic_entry **entry);
 
+/* Figure `ordinal` of the index, in logical order: how the figure commands name one; NULL past
+ * the last. */
+const litryn_semantic_entry *litryn_editor_figure_at(const litryn_semantic_index *x,
+                                                     size_t ordinal);
 const char *litryn_editor_session_counted_kind(const litryn_semantic_entry *entry,
                                                unsigned *command, unsigned *level);
 

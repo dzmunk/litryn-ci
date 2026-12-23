@@ -57,7 +57,7 @@ if(LITRYN_BUILD_EDITOR)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
     add_library(litryn_live_session STATIC app/live_session.c app/live_session_chunks.c
         app/live_session_format.c app/live_session_local.c app/live_session_objects.c app/live_session_reveal.c
-        app/live_session_keys.c app/live_session_typing.c
+        app/live_session_keys.c app/live_session_selection.c app/live_session_typing.c
         app/preview_policy.c app/evaluated_html.c app/snapshot_chunks.c app/snapshot_contexts.c app/snapshot_units.c app/snapshot_source.c app/section_units.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
@@ -162,6 +162,17 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     target_link_libraries(litryn_edit_sweep_tests PRIVATE litryn_editor_session)
     target_compile_definitions(litryn_edit_sweep_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     litryn_configure_target(litryn_edit_sweep_tests)
+    # Every ordinary command over every ordinary selection, and each Shift key from each place.
+    add_executable(litryn_selection_matrix_tests tests/test_selection_matrix.c tests/test_allocator.c)
+    litryn_test_hyphenation_packs(litryn_selection_matrix_tests)
+    target_include_directories(litryn_selection_matrix_tests PRIVATE src app)
+    target_link_libraries(litryn_selection_matrix_tests PRIVATE litryn_editor_session)
+    target_compile_definitions(litryn_selection_matrix_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    litryn_configure_target(litryn_selection_matrix_tests)
+    foreach(shard RANGE 1 4)
+        add_test(NAME litryn.selection_matrix.${shard} COMMAND litryn_selection_matrix_tests --shard ${shard}/4)
+        set_tests_properties(litryn.selection_matrix.${shard} PROPERTIES LABELS "editor;runtime;integration" TIMEOUT 600)
+    endforeach()
     file(GLOB litryn_sweep_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
     list(SORT litryn_sweep_examples)
     # Keep the longest sweep from occupying a sanitizer worker for the whole run.

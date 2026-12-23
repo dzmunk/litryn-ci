@@ -284,10 +284,9 @@ litryn_editor_session_counted_entry(litryn_editor_session *s, litryn_live_edit_t
         return r;
     }
     const litryn_semantic_index *x = litryn_publishing_semantics(graph->result);
-    const litryn_semantic_entry *entries = x->entries.data;
-    for (size_t i = 0; i < x->entries.length && !*entry; ++i)
+    litryn_semantic_cursor entries = litryn_semantic_from(x, 0, 0);
+    for (const litryn_semantic_entry *e; !*entry && (e = litryn_semantic_next(&entries)) != NULL;)
     {
-        const litryn_semantic_entry *e = entries + i;
         *entry = !e->generated && litryn_authored_handle_equal(e->node, *counted) &&
                          (e->kind == LITRYN_SEMANTIC_HEADING || e->kind == LITRYN_SEMANTIC_FIGURE ||
                           e->kind == LITRYN_SEMANTIC_TABLE || e->kind == LITRYN_SEMANTIC_NOTE ||
@@ -813,12 +812,12 @@ static litryn_result outline_targets(const litryn_editor_session *s, litryn_u64 
         [LITRYN_SEMANTIC_TABLE] = "table",     [LITRYN_SEMANTIC_NOTE] = "note",
         [LITRYN_SEMANTIC_ENDNOTES] = NULL,     [LITRYN_SEMANTIC_EQUATION] = "equation",
     };
-    const litryn_semantic_entry *entries = x->entries.data;
     const char *comma = "";
     litryn_result r = LITRYN_OK;
-    for (size_t i = 0; r == LITRYN_OK && i < x->entries.length; ++i)
+    litryn_semantic_cursor entries = litryn_semantic_from(x, 0, 0);
+    for (const litryn_semantic_entry *e;
+         r == LITRYN_OK && (e = litryn_semantic_next(&entries)) != NULL;)
     {
-        const litryn_semantic_entry *e = &entries[i];
         const bool named = e->kind == LITRYN_SEMANTIC_HEADING ||
                            e->kind == LITRYN_SEMANTIC_FIGURE || e->kind == LITRYN_SEMANTIC_TABLE ||
                            e->kind == LITRYN_SEMANTIC_EQUATION;
@@ -855,7 +854,7 @@ static litryn_result outline_targets(const litryn_editor_session *s, litryn_u64 
         }
         if (r == LITRYN_OK)
         {
-            r = json_origin(s, revision, v, cap, "source", e->origin);
+            r = json_origin(s, revision, v, cap, "source", litryn_semantic_origin(x, e));
         }
         if (r == LITRYN_OK)
         {
@@ -897,18 +896,13 @@ static litryn_result figure_fields(litryn_editor_session *s, litryn_u64 revision
     const litryn_semantic_index *evaluated = litryn_live_semantics(s->live, revision);
     const litryn_semantic_index *x =
         evaluated ? evaluated : litryn_publishing_semantics(report->result);
-    const litryn_semantic_entry *entries = x->entries.data;
     size_t ordinal = 0;
-    for (size_t i = 0; i < x->entries.length; ++i)
+    litryn_semantic_cursor figures = litryn_semantic_from(x, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+    for (const litryn_semantic_entry *e; (e = litryn_semantic_next(&figures)) != NULL;)
     {
-        const litryn_semantic_entry *e = &entries[i];
-        if (e->kind != LITRYN_SEMANTIC_FIGURE)
-        {
-            continue;
-        }
+        const litryn_authored_origin at = litryn_semantic_origin(x, e);
         /* Listed as its paragraph, its call may come with its line's ending. */
-        if (!e->generated && !e->origin.source_entry && e->origin.start == o->at &&
-            e->origin.length <= o->length)
+        if (!e->generated && !at.source_entry && at.start == o->at && at.length <= o->length)
         {
             litryn_result r = json_put(v, cap, ",\"figureFields\":{\"ordinal\":%zu", ordinal);
             r = r == LITRYN_OK ? outline_figure(s, litryn_live_authored(s->live), id, e, v, cap)
@@ -1039,20 +1033,18 @@ litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64
         const litryn_semantic_index *evaluated = litryn_live_semantics(s->live, revision);
         const litryn_semantic_index *x =
             evaluated ? evaluated : litryn_publishing_semantics(report.result);
-        const litryn_semantic_entry *entries = x->entries.data;
         const char *comma = "";
         if (r == LITRYN_OK)
         {
             r = json_put(&v, cap, "{\"available\":true,\"entries\":[");
         }
-        for (size_t i = 0; r == LITRYN_OK && i < x->entries.length; ++i)
+        litryn_semantic_cursor entries =
+            litryn_semantic_from(x, 0,
+                                 1u << LITRYN_SEMANTIC_HEADING | 1u << LITRYN_SEMANTIC_FIGURE |
+                                     1u << LITRYN_SEMANTIC_TABLE);
+        for (const litryn_semantic_entry *e;
+             r == LITRYN_OK && (e = litryn_semantic_next(&entries)) != NULL;)
         {
-            const litryn_semantic_entry *e = &entries[i];
-            if (e->kind != LITRYN_SEMANTIC_HEADING && e->kind != LITRYN_SEMANTIC_FIGURE &&
-                e->kind != LITRYN_SEMANTIC_TABLE)
-            {
-                continue;
-            }
             const bool figure = e->kind == LITRYN_SEMANTIC_FIGURE;
             r = json_put(&v, cap, "%s{\"kind\":\"%s\",\"level\":%u,\"number\":", comma,
                          figure                             ? "figure"
@@ -1097,12 +1089,14 @@ litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64
             }
             if (r == LITRYN_OK)
             {
-                r = json_origin(s, revision, &v, cap, "source", e->origin);
+                r = json_origin(s, revision, &v, cap, "source", litryn_semantic_origin(x, e));
             }
             if (r == LITRYN_OK)
             {
-                r = json_origin(s, revision, &v, cap, "reveal",
-                                e->text_origin.length ? e->text_origin : e->origin);
+                r = json_origin(
+                    s, revision, &v, cap, "reveal",
+                    litryn_semantic_written(x, e->item,
+                                            e->text_in_item.length ? e->text_in_item : e->in_item));
             }
             if (r == LITRYN_OK && e->pictureless)
             {
@@ -1121,11 +1115,13 @@ litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64
         {
             r = json_put(&v, cap, "],\"references\":[");
         }
-        const litryn_semantic_reference *refs = x->references.data;
-        for (size_t i = 0; r == LITRYN_OK && i < x->references.length; ++i)
+        litryn_semantic_records_cursor references = {0};
+        const litryn_semantic_reference *q;
+        for (bool any = false;
+             r == LITRYN_OK && (q = litryn_semantic_next_reference(x, &references)) != NULL;
+             any = true)
         {
-            const litryn_semantic_reference *q = &refs[i];
-            r = json_put(&v, cap, "%s{\"kind\":\"%s\",\"label\":", i ? "," : "",
+            r = json_put(&v, cap, "%s{\"kind\":\"%s\",\"label\":", any ? "," : "",
                          q->link ? "link" : "ref");
             if (r == LITRYN_OK)
             {
@@ -1137,11 +1133,13 @@ litryn_result litryn_editor_session_outline(litryn_editor_session *s, litryn_u64
             }
             if (r == LITRYN_OK)
             {
-                r = json_origin(s, revision, &v, cap, "source", q->origin);
+                r = json_origin(s, revision, &v, cap, "source",
+                                litryn_semantic_written(x, q->item, q->in_item));
             }
             if (r == LITRYN_OK)
             {
-                r = json_origin(s, revision, &v, cap, "target", q->target);
+                r = json_origin(s, revision, &v, cap, "target",
+                                litryn_semantic_written(x, q->item, q->target_in_item));
             }
             if (r == LITRYN_OK)
             {

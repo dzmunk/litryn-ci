@@ -54,7 +54,9 @@ typedef struct litryn_authored_edit_post_selection
     size_t length;
     litryn_authored_edit_affinity start_affinity;
     litryn_authored_edit_affinity end_affinity;
+    /* What the caret, or a range's start, stands on; and what a range's end does. */
     litryn_authored_edit_post_kind kind;
+    litryn_authored_edit_post_kind end_kind;
     /* Independently typed endpoints; structural coverage need not have bytes. */
     litryn_authored_selection_role roles[2];
     /* RESTORED, and the place of a `selected` one that has no stop: the restored text

@@ -1267,7 +1267,8 @@ owner, and complete preparation never selects a story. Direct story text uses an
 capability from the original graph and evaluated scope; a same-byte Source is not the owner, generated
 and repeated output have no direct target, and planning capabilities supply no caret by themselves.
 Copy and Cut extract plain UTF-8 (paragraph ends and hard breaks as LF, no formatting) from a current
-selection in one story, refusing stale, cross-story or generated ranges; Cut revalidates after the
+selection in one story, passing over objects and maths (a selection of those alone copies nothing and
+is refused), and refuse stale, cross-story or generated ranges; Cut revalidates after the
 clipboard write and submits one checked deletion. Shift-Enter inserts no hard break.
 
 ### Scoped publication snapshot
@@ -1949,21 +1950,18 @@ after the last paragraph. Each chunk declares what it is made from:
   (`litryn_text_flow_generated_alone`); any other is not, and the whole story is realized again.
   Generated text whose value is no such entry's (a page a reference reads, a missing target, a
   running head, a call's result) declares nothing, and its story is realized whole.
-- *Which names it reads again*: those whose values may have changed. The session keeps what readers
-  read of the last publication's semantic index (`litryn_semantic_index_reading`: each entry by
-  node, all but where it is written, and each kind's listing), and a realization driven from that
-  revision states against it which nodes' entries changed and which kinds' listings
-  (`litryn_semantic_changes`). A graph derived from the last text chunks prepares one
-  immutable reading for all stories and for the session to retain. Identical bytes state no
-  change. Otherwise one pass compares both readings by node and listing. Without a prepared
-  reading each comparison writes its own. The session keeps too the table of
+- *Which names it reads again*: those whose values may have changed. The session keeps the numbers
+  of the last publication's semantic index ([The semantic index by chunk](#the-semantic-index-by-chunk)),
+  and an index made from them states which nodes' entries changed and which kinds' listings
+  (`litryn_semantic_changes_state`). An index that is those numbers states no change; one made from
+  neither them nor what they were made from states nothing. The session keeps too the table of
   the pages its targets settled on, and each settle pass with a table states against it which
   entries' pages it sets elsewhere (one merge of the two tables, both ordered by label). The walk
   then reads only those nodes' names, their pages and the pages stated changed, and the listings
   when one changed (`litryn_driver_stage` `changed`): a letter in the text asks nothing, a letter
   in a heading its own entry and page, an Enter the pages of the headings it pushed onto later
   pages. The first pass, reading the assumed page, reads every page; with an evaluated index
-  (calls) or no reading kept, every name is read.
+  (calls) or no numbers kept, every name is read.
 - *Its page reads*, recorded for the settle passes (LANGUAGE §12) as a full realization records
   them, in its order and each by its reader's origin: a driven realization records them from its
   sequence's index, the chunks reading a page found by name, none walked, so a taken chunk's reads
@@ -2480,6 +2478,46 @@ The graph still builds the physical ranges on each update. It checks every
 numbering range and rebuilds the column geometry for each used side. Semantic
 reading still visits every item holding notes, headings or lists. Only the graph
 used for face selection retains chunks between publications.
+
+#### The semantic index by chunk
+
+A graph's semantic index (`src/semantic_index.h`) is a driver sequence of numbered pieces
+(`src/semantic_numbers.h`). Reading and numbering are apart:
+
+- *What an item gives*: its facts (`litryn_semantic_facts`), the entries, references, empty inline
+  formats and problems of one item of a text, read from its nodes alone, each place counted from
+  the item's start. The item's text chunk holds them, so an edit reads the items it replaced.
+- *What a piece adds*: each entry's number. A piece reads its item's facts, the styles' numbering
+  and the counters handed into it (each heading level's, the tables', equations', notes' and figure
+  kinds'), and hands on the counters after it. It is made again when its item was replaced or a
+  counter handed to it changed; every other piece is shared by reference. The counters settle at the
+  first piece they reach as they were, so a letter makes its own item's piece, and a heading added
+  makes those up to where the numbering no longer differs.
+
+A story's pieces stand in the order it is read: its items', each `\endnotes` followed by the bodies
+of the endnotes before it, then its footnotes' bodies, then its end. A piece's flags fold which
+kinds it has, so a reader of one kind (`litryn_semantic_from`) passes over the rest. An entry is
+found by its node, by where a call generated it and by its label through the sequence's key index,
+and its place among the entries is a prefix sum: each in time logarithmic in the pieces. A reader
+that orders entries compares places; an entry's address orders nothing.
+
+The problems of the whole (a label given twice, a reference to nothing, an endnote with no
+`\endnotes` after it) are found again only when a piece with a label, a reference or a problem was
+made or taken away, or when the names of the graph's elements changed; else the last are kept.
+
+An index made from the last one's numbers states what changed (`litryn_semantic_changes_state`):
+the nodes whose entries differ in anything a reader reads of them but where they are written, or
+that only one of the two has, those of headings, figures and tables whose place among the entries
+moved, and the kinds a listing of which changed. Numbers made from each other share a line and
+count, so a statement is refused between two that are not one step apart. An index with a call only
+evaluation can read states nothing.
+
+A graph is given the last numbers with the edit's splices (`litryn_publishing_derivation`). A graph
+at other page counts, in the same composition or a later settle pass, takes the text's items and the
+index whole from the one before it, which the compile passes on
+(`litryn_publication_compile_request.passed`). The evaluated index, made of what calls produced, is
+numbered by the same rules in one build. Under verify the pieces are also made from nothing and
+compared, and every entry is found by its place, node and label.
 
 #### The settle loop's bound
 

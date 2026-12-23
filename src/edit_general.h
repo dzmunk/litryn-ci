@@ -151,4 +151,8 @@ litryn_result litryn_general_edit_verify(const litryn_general_edit *, bool *clea
 
 void litryn_general_edit_destroy(litryn_general_edit *);
 
+/* Whether literal text in a literal group of this level (FRONTEND "Literal groups") would hold
+ * its closer, `]=*]`, or form it with the closer's own first bytes. */
+bool litryn_literal_closes(const unsigned char *payload, size_t length, size_t level);
+
 #endif

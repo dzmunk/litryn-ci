@@ -10,12 +10,13 @@ import { paintedImage } from './painted';
 import type { SignedInches } from '../../protocol';
 import type { Gestures, Installation } from './installation';
 
+const REACHED = '[data-publishing-free], [data-publishing-in-text], [data-publishing-object]';
 type Placed = { node: number | null; lengths: (SignedInches | null)[] };
 const inches = (q: SignedInches | null) =>
     q ? ((q.negative ? -1 : 1) * Number(q.numerator)) / Number(q.denominator) : 0;
 
 /** Whether page point (x, y) is inside `o`'s written box, under its matrix. */
-function inside(inst: Installation, o: Placed, x: number, y: number) {
+export function inside(inst: Installation, o: Placed, x: number, y: number) {
     const [bx, by, bw, bh] = o.lengths.slice(0, 4).map(inches);
     const at = toLocal(worldOf(inst.context.graph, o.node), x, y);
     const [left, right] = [bx!, bx! + bw!].sort((a, b) => a - b);
@@ -166,6 +167,8 @@ export function installSmartPress(inst: Installation, gestures: Gestures) {
         (event) => {
             if (!event.isTrusted || event.button !== 0 || event.pointerType === 'touch') return;
             if (event.shiftKey || event.ctrlKey || event.metaKey) return;
+            // An object whose handle the Text tool draws takes the press itself (frame_tools.ts).
+            if ((event.target as Element).closest?.(REACHED)) return;
             const object = objectAt(inst, event.clientX, event.clientY, event.altKey);
             if (!object || !choose(object)) return;
             event.preventDefault();
@@ -193,7 +196,8 @@ export function installInTextRelease(inst: Installation, drawn: (at: Node) => bo
     inst.context.root.addEventListener(
         'pointerdown',
         (event) => {
-            if (!event.isTrusted || event.button !== 0 || !inst.current()) return;
+            // A read in flight holds no choice: the press leaves the object all the same.
+            if (!event.isTrusted || event.button !== 0) return;
             // The page's own window: its nodes are not this window's Node.
             const at = event.target as Node | null;
             if (!at || drawn(at)) return;

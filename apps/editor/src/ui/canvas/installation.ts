@@ -70,11 +70,15 @@ export interface CanvasPorts {
     /** The transient displacement shown in Properties, never a command. */
     previewPlacement?: (preview: PlacementPreview) => void;
     previewFree?: (preview: FreePreview) => void;
+    /** Tells `follow` the key of the object in text chosen ('' none), now and at each change,
+     * until `signal` ends. */
+    chosenInText?: (signal: AbortSignal, follow: (key: string) => void) => void;
     /** Selects the object in text `story figure`, '' none; settled once it is the selection. */
     selectInText?: (key: string) => unknown;
     /** A press on the page's text, not on an object in it: the object in text chosen is chosen no
-     * more, and the caret the press places takes the text back. */
-    leaveInText?: () => void;
+     * more, and the caret the press places takes the text back; Escape on the handle of the object
+     * in text `after` puts the caret just after its call. */
+    leaveInText?: (after?: string) => void;
     deleteInText?: (key: string) => void;
     /** A free line `story figure` dragged where written alone it would not stand, by how far its
      * start and end moved (inches), on `context`: written held in a group sized to it. */

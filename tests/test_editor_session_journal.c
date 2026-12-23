@@ -300,7 +300,8 @@ static bool construction_and_replay_failures(void)
 
 static bool checkpoints(void)
 {
-    for (size_t failure = 0; failure <= 2; ++failure)
+    /* A checkpoint holds the session's own text: only its acknowledgement allocates. */
+    for (size_t failure = 0; failure <= 1; ++failure)
     {
         test_allocator_state memory = {0};
         litryn_editor_session *s = NULL;

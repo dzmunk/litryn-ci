@@ -1174,6 +1174,40 @@ litryn_result litryn_edit_range_break_interior(const litryn_authored_text_edit_r
     return status;
 }
 
+litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_request *r,
+                                          litryn_authored_handle call, size_t whole[2],
+                                          size_t body[2], bool *out_own)
+{
+    if (!r || !r->source || !r->syntax || !r->result || !whole || !body || !out_own)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_own = false;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_construct_info construct;
+    break_step step = {0};
+    litryn_result status = litryn_authored_result_construct(r->result, call, &construct);
+    status = status == LITRYN_OK ? litryn_edit_node_whole(r->result, call, &step.whole) : status;
+    if (status != LITRYN_OK || !construct.complete || step.whole.source_entry)
+    {
+        return status;
+    }
+    step.core = construct.core_form;
+    bool own = false;
+    status = litryn_edit_range_break_interior(
+        r, (litryn_authored_content_scope){.records = SIZE_MAX, .bytes = SIZE_MAX}, call, &step,
+        &own, &work);
+    if (status == LITRYN_OK && own)
+    {
+        whole[0] = step.whole.start;
+        whole[1] = step.whole.start + step.whole.length;
+        body[0] = step.interior_start;
+        body[1] = step.interior_end;
+        *out_own = true;
+    }
+    return status;
+}
+
 /* Whether [from, to) holds no line break and no more than BREAK_HEADER bytes: a header or a
  * closing copied to reopen or close a scope is written on one line. */
 litryn_result litryn_edit_range_break_header(const litryn_authored_text_edit_request *r,

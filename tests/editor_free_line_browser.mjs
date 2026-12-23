@@ -84,12 +84,16 @@ try {
         await b.clickElement(hook('tool.select'));
 
         stage = 'the line’s end dragged up level with its start writes it in a group';
-        // The end's grip, where a point on screen reaches it, and the page's inch on screen.
-        const grip = () =>
+        // The end's grip, where a point on screen reaches it (`shown` false: where it stands), and
+        // the page's inch on screen. It shows once a click on the line chooses it.
+        const grip = (shown = true) =>
             b.evaluate(
-                `(()=>{const f=${frame},d=f.contentDocument,o=f.getBoundingClientRect(),g=d.querySelector('[data-publishing-free^="text "] [data-grip="se"]');if(!g)return null;const r=g.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return g.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y,inch:d.querySelector('svg.page').getScreenCTM().a}:null})()`,
+                `(()=>{const f=${frame},d=f.contentDocument,o=f.getBoundingClientRect(),g=d.querySelector('[data-publishing-free^="text "] [data-grip="se"]');if(!g)return null;const r=g.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return !${shown}||g.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y,inch:d.querySelector('svg.page').getScreenCTM().a}:null})()`,
             );
         let end = null;
+        await b.wait(async () => !!(end = await grip(false)));
+        await queriesQuiet(b);
+        await b.click(end.x, end.y);
         await b.wait(async () => !!(end = await grip()));
         await queriesQuiet(b);
         await b.drag(end, { x: end.x, y: end.y - 0.5 * end.inch });

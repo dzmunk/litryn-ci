@@ -38,6 +38,8 @@ export type ObjectHandle = {
     turn: ReturnType<typeof turnHandle>;
     preview: ReturnType<typeof previewPlacement>;
     draw(dx?: number, dy?: number, resize?: boolean, drag?: BoxDrag): void;
+    /** From the Text tool: whether a press is the text's (quiet_handle.ts `textOwns`). */
+    owns?: (event: PointerEvent) => boolean;
 };
 
 export function bindObject(h: Handles, o: ObjectHandle) {
@@ -74,6 +76,7 @@ export function bindObject(h: Handles, o: ObjectHandle) {
 
 function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if (!event.isTrusted || event.button !== 0) return;
+    if (o.owns?.(event)) return h.inst.ports.leaveInText?.();
     delete h.gestures.nudge;
     // A text frame's outlet takes its own press: it draws the next frame, not a move.
     if ((event.target as Element).closest?.('[data-publishing-outlet]')) return;

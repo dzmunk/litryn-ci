@@ -3,9 +3,16 @@
 // pointer made and released meanwhile. The press owns its lifetime, never an installation: it is
 // heard on every page drawn while it lasts, and ends when it is released, cancelled or given up
 // (Escape, another tool, its wait's ten seconds) or its document is replaced.
-import { ordinalShape, treeShape } from '../../edits/geometry';
+import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
-import type { Carrier, Gestures, Installation, ObjectPress, Press } from './installation';
+import type {
+    CanvasContext,
+    Carrier,
+    Gestures,
+    Installation,
+    ObjectPress,
+    Press,
+} from './installation';
 
 /** A new press's own lifetime, first heard on `page`. */
 export const pressLife = (page: Document) => ({
@@ -43,9 +50,13 @@ export function followPress(gestures: Gestures, press: Press, page: Document) {
             'keydown',
             (event) => {
                 if ((event as KeyboardEvent).key !== 'Escape' || gestures.waiting !== press) return;
+                gestures.release('', true);
+                // A click that waits is done with the pointer: Escape on the object's handle, the
+                // one it gave the keyboard or the one drawn again since, goes on to that handle, as
+                // after the click taken (an object in text gives the text its caret back after it).
+                if (press.kind === 'object' && !press.down && onHandle(press, event.target)) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                gestures.release('', true);
             },
             { capture: true, signal },
         );
@@ -56,6 +67,15 @@ export function followPress(gestures: Gestures, press: Press, page: Document) {
                 { capture: true, signal },
             );
     }
+}
+
+/** Whether `target` is on a handle of the object `press` was made on, on any page drawn since. */
+function onHandle(press: ObjectPress, target: EventTarget | null) {
+    const key = CSS.escape(press.key.replace(/^in-text\//, ''));
+    const handles = ['in-text', 'free', 'object'].map(
+        (kind) => `[data-publishing-${kind}="${key}"]`,
+    );
+    return !!(target as Element | null)?.closest?.(handles.join(','));
 }
 
 function heard(gestures: Gestures, press: Press, e: PointerEvent, o: { x: number; y: number }) {
@@ -116,13 +136,15 @@ export function endPress(gestures: Gestures, press: Press) {
     if (gestures.carried === press) gestures.carried = null;
 }
 
-/** Holds `event`'s press on `layer` for the next installation's start of `key`. */
+/** Holds `event`'s press on `layer` for the next installation's start of `key`: `edge` is the grip
+ * it was made on, and with `keyboard` the handle it is taken by takes the keyboard. */
 export function waitPress(
     gestures: Gestures,
     inst: Installation,
     layer: SVGGraphicsElement,
     key: string,
     event: PointerEvent,
+    { edge, keyboard = false }: { edge?: ObjectPress['edge']; keyboard?: boolean } = {},
 ) {
     const { context } = inst;
     gestures.release();
@@ -139,8 +161,9 @@ export function waitPress(
         x: event.clientX,
         y: event.clientY,
         resize: false,
+        ...(edge ? { edge } : {}),
         down: true,
-        keyboard: false,
+        keyboard,
         timer: setTimeout(() => {
             if (gestures.waiting === waiting) gestures.release(say('editor.still-updating'));
         }, 10000),
@@ -184,6 +207,67 @@ export function carryPress(gestures: Gestures, page: Document, press: Press, car
     followPress(gestures, press, page);
 }
 
+/** A press on the handle `layer` of an object in text, the canvas's press `key`: the handle takes
+ * the keyboard at once (the text's caret goes with it). On the current installation `begin` starts
+ * its drag, carried (`carryPress`) so that an installation drawn anew while it runs, as a read
+ * landing mid-drag draws one, takes it up from where its pointer is (`waitAgain`, then the new
+ * installation's start of `key`, `takeUp`); while a publication is on its way it waits for the
+ * next installation's start of `key`. `edge` is the grip pressed. */
+export function pressHandle(
+    gestures: Gestures,
+    inst: Installation,
+    layer: SVGGraphicsElement,
+    key: string,
+    event: PointerEvent,
+    begin: () => Carrier | null,
+    edge?: ObjectPress['edge'],
+) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    layer.focus({ preventScroll: true });
+    if (!inst.kept()) return waitPress(gestures, inst, layer, key, event, { edge, keyboard: true });
+    const carrier = begin();
+    if (!carrier) return;
+    const { context } = inst;
+    const press: ObjectPress = {
+        kind: 'object',
+        key,
+        shape: treeShape(context.graph),
+        ordinals: ordinalShape(context.graph),
+        document: context.document,
+        context,
+        layer,
+        pointer: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        resize: false,
+        ...(edge ? { edge } : {}),
+        down: true,
+        keyboard: true,
+        timer: setTimeout(() => {}, 0),
+        restore() {},
+        ...pressLife(layer.ownerDocument),
+    };
+    carryPress(gestures, layer.ownerDocument, press, carrier);
+}
+
+/** The press `press` taken by a handle whose drag `carrier` has begun again from where it was
+ * pressed: still down, it is carried on from where its pointer went; released, it ends there. */
+export function takeUp(gestures: Gestures, layer: Element, press: ObjectPress, carrier: Carrier) {
+    if (press.down) carryPress(gestures, layer.ownerDocument, press, carrier);
+    if (press.to) carrier.move(pointerAt(press, press.to));
+    if (!press.down) carrier.end(pointerAt(press, press.to ?? press));
+}
+
+/** A pointer event of `press`'s pointer at `to`, with the keys held there, as a gesture taken up
+ * is told where its pointer went. */
+const pointerAt = (press: Press, to: { x: number; y: number; alt?: boolean; shift?: boolean }) =>
+    ({
+        ...seen(null, to.x, to.y, 'pointermove', press.pointer, press.down ? 1 : 0),
+        altKey: !!to.alt,
+        shiftKey: !!to.shift,
+    }) as PointerEvent;
+
 /** The carried press of an installation that ends waits again, still down, for the next one's part
  * of its key, which takes it up from where its pointer last went; true if there was one. A press made
  * since, waiting, has replaced it. */
@@ -203,6 +287,29 @@ export function waitAgain(gestures: Gestures) {
     }, 10000);
     gestures.waiting = press;
     return true;
+}
+
+/** Gives the waiting `press` to the part of its key that `context`'s installation drew (its
+ * `gestures.starts`): taken still down, that part carries it on; otherwise it ends here. An object
+ * found by a shape the graph no longer has, or none drawn, is refused with `report`. */
+export function takePress(
+    gestures: Gestures,
+    press: ObjectPress,
+    context: CanvasContext,
+    report: (message: string) => void,
+) {
+    gestures.waiting = null;
+    clearTimeout(press.timer);
+    press.restore();
+    if (press.document === context.document) {
+        const reshaped =
+            (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
+            (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
+        const start = reshaped ? undefined : gestures.starts.get(press.key);
+        if (start) start(press);
+        else report(say('canvas.select-again'));
+    }
+    if (!press.carrier) endPress(gestures, press);
 }
 
 /** A pointer event as the page sees it: at `x`, `y` in its coordinates. */

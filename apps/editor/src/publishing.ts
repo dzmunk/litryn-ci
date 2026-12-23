@@ -23,6 +23,7 @@ import { currentTextObjects } from './core/text_objects_reading';
 import type { PublishingState, PublishingChange } from './protocol';
 import { onChange } from './state/store';
 import { inTextCommands } from './edits/in_text_commands';
+import { chosenInText } from './ui/canvas/in_text_outline';
 import { drawnLineMove, pageLineBox, writtenSpan } from './edits/drawn_line';
 import type { DrawnRequest } from './ui/canvas/drawn_shape';
 import { lineTurner, objectMenuPort } from './ui/canvas/menu_ports';
@@ -168,6 +169,8 @@ export function createPublishing(
     let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
+    // Chosen with the Text tool, which stays (EDITOR_APP "One tool for text and objects").
+    let reached = false;
     let tool: CanvasTool = 'select';
     let selectedObject = '';
     let selectedRows: readonly string[] | null = null;
@@ -337,6 +340,7 @@ export function createPublishing(
     });
     function sync() {
         workflowPanels();
+        if (frameMode) reached = false;
         if (documentId !== (ports.current?.document ?? null)) {
             documentId = ports.current?.document ?? null;
             key = '';
@@ -404,7 +408,10 @@ export function createPublishing(
             selectedObject = '';
         }
         ports.showObject(
-            layer ?? (frameMode ? objectSubject(graph, selectedObject, readPublication) : null),
+            layer ??
+                (frameMode || reached
+                    ? objectSubject(graph, selectedObject, readPublication)
+                    : null),
         );
     }
     const outline = inTextOutline();
@@ -634,8 +641,8 @@ export function createPublishing(
             guidesOnly: !frameMode,
             gridLines: ports.store.get().workspace.baselineGrid,
             cropTarget: tool === 'crop' ? selectedObject : '',
-            selected: selectedObject,
-            chosen: selectedRows ?? [],
+            selected: frameMode || reached ? selectedObject : '',
+            chosen: frameMode ? (selectedRows ?? []) : [],
             inText: commandsInText(ports.store.get().model.textObjects, state),
         };
     }
@@ -702,7 +709,11 @@ export function createPublishing(
         context: canvasContext,
         held: canvasKey,
         layerBlocked: (id) => layers?.blocked(id) ?? false,
-        select: (frame) => selectOnCanvas(frame),
+        select: (frame) => {
+            if ((reached = !frameMode))
+                ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
+            selectOnCanvas(frame);
+        },
         toggleChosen: (object) => void loadLayers().then(() => layers?.toggle(objectKey(object))),
         // The Text tool's press on a shape or picture, or Escape in a frame's text: the Select
         // tool with it chosen, the caret dropped (EDITOR_APP "One tool for text and objects").
@@ -721,18 +732,22 @@ export function createPublishing(
         menu: objectMenuPort(() => ports.frame, ports.events),
         lineInGroup: lineTurn,
         ...objectPreviews(ports.events),
+        chosenInText: chosenInText(ports.store),
         selectInText: (key) => {
             openProperties();
             return ports.commands.run('object.select-in-text', key);
         },
-        leaveInText: () => {
+        leaveInText: (after) => {
             // The press goes to the text, as a click beside a drawn shape does in a word processor:
             // the Text tool, and the caret the press placed told again once the object is chosen
             // no more (it was kept beside the object while it stood chosen).
-            if (ports.store.get().selection.subject.kind !== 'in-text') return;
+            const left = reached && !frameMode;
+            if (left) [reached, selectedObject] = [false, ''];
+            if (!after && ports.store.get().selection.subject.kind !== 'in-text')
+                return left ? refreshPublishing() : undefined;
             frameMode = false;
             tool = 'select';
-            void ports.commands.run('object.select-in-text', '').then(() => refreshPublishing());
+            void ports.commands.run('object.leave-in-text', after).then(() => refreshPublishing());
         },
         action: (action, object) => {
             selectedObject = objectKey(object);
@@ -795,6 +810,7 @@ export function createPublishing(
                 return;
             }
             frameMode = value;
+            reached = false;
             tool = 'select';
             threadAfter = '';
             refreshPublishing();

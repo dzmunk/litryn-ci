@@ -25,12 +25,10 @@ typedef struct litryn_content_document_context
     /* Optional evaluated index replacing the graph's source-derived one: what reached calls
      * produced, with its numbers. Borrowed during operation; never edit authority. */
     const litryn_semantic_index *semantics;
-    /* Optional, with no evaluated index: what readers read of the graph's index at revision
-     * `semantic_revision` (litryn_semantic_index_reading), the `semantic_reading_length` bytes
-     * `semantic_reading`, against which a realization driven from that revision states what
-     * changed (litryn_semantic_changes_state). */
-    const unsigned char *semantic_reading;
-    size_t semantic_reading_length;
+    /* Optional, with no evaluated index: the numbers of the graph's index at revision
+     * `semantic_revision`, against which a realization driven from that revision states what
+     * changed (litryn_semantic_changes_state). Borrowed during operation. */
+    const litryn_semantic_numbers *semantic_last;
     litryn_u64 semantic_revision;
     /* Optional, entries of that index (else the graph's): where its headings were set, for the
      * running heads of repeated text. NULL where layout has not placed the text owners. */

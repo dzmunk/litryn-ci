@@ -3343,8 +3343,33 @@ static bool one_position(const litryn_native_edit *v, const litryn_native_edit_s
            start.navigation_group == cell_at(v, (a->after ? a : b)->id / 2).navigation_group;
 }
 
+/* Whether a selection may start or end at a cell of another target: a text's, or an empty line's,
+ * whose one stop is its place. */
+static bool range_end_cell(const litryn_native_edit_cell *c)
+{
+    return !c->suppressed && (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
+                              c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH);
+}
+
+/* Whether stop b stands before a in their group. At one offset, one paragraph's end and the next
+ * one's start with the empty lines between them stand in the order of their lines. */
+static bool stop_precedes(const litryn_native_edit *v, const litryn_native_edit_stop *b,
+                          const litryn_native_edit_cell *bc, const litryn_native_edit_stop *a,
+                          const litryn_native_edit_cell *ac)
+{
+    if (a->logical != b->logical)
+    {
+        return b->logical < a->logical;
+    }
+    return ac->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH ||
+                   bc->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH
+               ? view_order(v, b->line) < view_order(v, a->line)
+               : b->after;
+}
+
 /* Detached group geometry only. Source ownership and Unicode seams are reacquired
- * by the mutation coordinator. Prefix maxima retain overlapping/tied records. */
+ * by the mutation coordinator. Prefix maxima retain overlapping/tied records. An empty line a
+ * range starts at is in it, and one it ends at is not, as a paragraph's text is. */
 static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit_stop a,
                                  litryn_native_edit_stop b, litryn_inspection_scratch scratch,
                                  size_t *out, size_t capacity, size_t *count, size_t *work)
@@ -3353,12 +3378,12 @@ static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit
     const litryn_native_edit_cell *ac = &ac_cell;
     const litryn_native_edit_cell bc_cell = cell_at(v, b.id / 2);
     const litryn_native_edit_cell *bc = &bc_cell;
-    REQUIRE(ac->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-            bc->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !ac->suppressed && !bc->suppressed &&
-            ac->navigation_group == bc->navigation_group && !one_position(v, &a, &b) &&
-            (a.logical != b.logical || a.after != b.after));
-    /* From one paragraph's end to the next one's start, at one offset: no cell between. */
-    if (a.logical > b.logical || (a.logical == b.logical && b.after))
+    const bool blank = ac->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH ||
+                       bc->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH;
+    REQUIRE(
+        range_end_cell(ac) && range_end_cell(bc) && ac->navigation_group == bc->navigation_group &&
+        (blank || (!one_position(v, &a, &b) && (a.logical != b.logical || a.after != b.after))));
+    if (stop_precedes(v, &b, bc, &a, ac))
     {
         litryn_native_edit_stop t = a;
         a = b;
@@ -3367,6 +3392,8 @@ static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit
     const size_t group = ac->navigation_group;
     const size_t lo = a.logical;
     const size_t hi = b.logical;
+    const size_t from_blank =
+        cell_at(v, a.id / 2).kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH ? a.id / 2 : SIZE_MAX;
     size_t low = 0;
     size_t high = v->data.count;
     size_t visits = 0;
@@ -3412,7 +3439,8 @@ static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit
         if (c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH)
         {
             if (c->start < lo ||
-                (c->start == lo && view_order(v, c->line) <= view_order(v, a.line)) ||
+                (c->start == lo && index != from_blank &&
+                 view_order(v, c->line) <= view_order(v, a.line)) ||
                 (c->start == hi && view_order(v, c->line) >= view_order(v, b.line)))
             {
                 continue;

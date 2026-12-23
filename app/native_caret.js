@@ -227,6 +227,12 @@ const litrynCaret = (() => {
     document.addEventListener('scroll', request, { capture: true, passive: true });
     // A press anywhere on the page ends the typing: what follows is a move.
     document.addEventListener('pointerdown', () => (burst = null), { capture: true });
+    // The keyboard leaving the page's text (a handle pressed, a panel's field) hides it at once, and
+    // its coming back shows it: the page's pane says which (`data-input-focused`).
+    new MutationObserver(request).observe(document.documentElement, {
+        subtree: true,
+        attributeFilter: ['data-input-focused'],
+    });
     return Object.freeze({
         /** The reader drew the native caret `l` (an SVG line), or none (null); `selection` when
          * it is the end of a selected range. */

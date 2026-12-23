@@ -265,20 +265,23 @@ static litryn_result key_named_values(const litryn_native_publication_request *q
  * through litryn_native_publication_story_key. Styles, shapes, artwork and other shared
  * declarations that read it make it an input of everything they are, below, by its value and not by
  * how it is spelled. */
-static bool mentions(const litryn_vector *key, size_t from, const char *needle);
+static bool mentions(const unsigned char *bytes, size_t length, const char *needle);
+static bool key_mentions(const litryn_vector *key, size_t from, const litryn_story_key *declared,
+                         const char *needle);
 
-/* The natural size (LANGUAGE §5) of each file whose path the key's bytes from `from` mention:
+/* The natural size (LANGUAGE §5) of each file whose path the key's bytes from `from`, or the
+ * declaration a story's key names, mention:
  * an image or a group with no box written in text, or an artwork's image that sizes a use there,
  * takes it. A file only a page names reaches no story: its size is placement and paint. */
 static litryn_result key_naturals(const litryn_publishing_view *graph, litryn_vector *key,
-                                  size_t from)
+                                  size_t from, const litryn_story_key *declared)
 {
     const size_t end = key->length;
     for (size_t i = 0; i < graph->resource_count; ++i)
     {
         const litryn_publishing_resource *r = &graph->resources[i];
-        if (r->path[0] &&
-            mentions(&(litryn_vector){.data = key->data, .length = end}, from, r->path))
+        if (r->path[0] && key_mentions(&(litryn_vector){.data = key->data, .length = end}, from,
+                                       declared, r->path))
         {
             TRY(key_word(key, i));
             TRY(key_length(key, r->natural[0]));
@@ -446,7 +449,7 @@ static litryn_result shared_key_holes(const litryn_native_publication_request *q
         }
         walked = in_hole ? LITRYN_OK : key_reading(key, &graph->lua_readings[i]);
     }
-    TRY(key_naturals(graph, key, 0));
+    TRY(key_naturals(graph, key, 0, NULL));
     value_walk_destroy(&walk);
     TRY(walked);
     /* A library's bytes can change under an unchanged \\use. */
@@ -505,13 +508,12 @@ litryn_result litryn_native_publication_shared_key(const litryn_native_publicati
 
 /* Goes from one occurrence of the needle's first byte to the next: a command's `\\` is rare in
  * text, which is most of a key. */
-static bool mentions(const litryn_vector *key, size_t from, const char *needle)
+static bool mentions(const unsigned char *bytes, size_t length, const char *needle)
 {
     const size_t n = strlen(needle);
-    const unsigned char *bytes = key->data;
-    for (size_t i = from; i < key->length && n <= key->length - i; ++i)
+    for (size_t i = 0; i < length && n <= length - i; ++i)
     {
-        const unsigned char *at = memchr(bytes + i, needle[0], key->length - n + 1 - i);
+        const unsigned char *at = memchr(bytes + i, needle[0], length - n + 1 - i);
         if (!at)
         {
             return false;
@@ -523,6 +525,15 @@ static bool mentions(const litryn_vector *key, size_t from, const char *needle)
         }
     }
     return false;
+}
+
+static bool key_mentions(const litryn_vector *key, size_t from, const litryn_story_key *declared,
+                         const char *needle)
+{
+    return (declared && declared->text &&
+            mentions(declared->text->bytes + declared->start, declared->length, needle)) ||
+           (key->length > from &&
+            mentions((const unsigned char *)key->data + from, key->length - from, needle));
 }
 
 /* Whether a text's bytes mention a reader of the semantic index: `\\ref`, `\\contents` or
@@ -575,8 +586,10 @@ static litryn_result text_mentions(const litryn_native_publication_request *q,
                    (litryn_authored_origin){.start = start, .length = end - start});
     if (r == LITRYN_OK)
     {
-        *out = mentions(&bytes, 0, "\\ref") || mentions(&bytes, 0, "\\contents") ||
-               mentions(&bytes, 0, "\\link") || mentions(&bytes, 0, "\\body");
+        *out = mentions(bytes.data, bytes.length, "\\ref") ||
+               mentions(bytes.data, bytes.length, "\\contents") ||
+               mentions(bytes.data, bytes.length, "\\link") ||
+               mentions(bytes.data, bytes.length, "\\body");
     }
     litryn_vector_destroy(&bytes);
     return r;
@@ -600,6 +613,79 @@ static litryn_result key_origin(const litryn_native_publication_request *q, litr
     }
     TRY(key_word(key, range.source_entry));
     return key_source(key, own, litryn_source_revision(own), range);
+}
+
+/* A story's declaration in its own file, by its place in that file's text. */
+static litryn_result key_declaration(const litryn_native_publication_request *q,
+                                     litryn_authored_origin range, litryn_story_key *key)
+{
+    const litryn_source *own = q->document.document.source;
+    if (range.source_entry)
+    {
+        own = litryn_authored_result_origin_source(q->document.document.authored, &range,
+                                                   q->document.document.source_id, own);
+    }
+    const litryn_source_text *text = NULL;
+    if (!own)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(key_word(&key->words, range.source_entry));
+    TRY(litryn_source_text_of(
+        own, range.source_entry ? litryn_source_revision(own) : q->document.revision, &text));
+    if (range.start > text->length || range.length > text->length - range.start)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    key->text = litryn_source_text_hold(text);
+    key->start = range.start;
+    key->length = range.length;
+    return LITRYN_OK;
+}
+
+bool litryn_story_key_equal(const litryn_story_key *a, const litryn_story_key *b)
+{
+    return a->length == b->length && a->words.length == b->words.length &&
+           !memcmp(a->words.data, b->words.data, a->words.length) &&
+           ((a->text == b->text && a->start == b->start) ||
+            !memcmp(a->text->bytes + a->start, b->text->bytes + b->start, a->length));
+}
+
+void litryn_story_key_follow(litryn_story_key *key, const litryn_story_key *current)
+{
+    const litryn_source_text *was = key->text;
+    key->text = litryn_source_text_hold(current->text);
+    key->left = 0;
+    key->start = current->start;
+    litryn_source_text_drop(was);
+}
+
+litryn_result litryn_story_key_settle(litryn_story_key *key, litryn_u64 revision,
+                                      litryn_allocator allocator)
+{
+    if (!key->text || !key->text->superseded || key->length == key->text->length)
+    {
+        return LITRYN_OK;
+    }
+    if (!key->left || key->left == revision)
+    {
+        key->left = revision;
+        return LITRYN_OK;
+    }
+    litryn_source_text *own = NULL;
+    TRY(litryn_source_text_make(allocator, key->length, key->text->revision, &own));
+    memcpy(own->bytes, key->text->bytes + key->start, key->length);
+    litryn_source_text_drop(key->text);
+    key->text = own;
+    key->start = 0;
+    return LITRYN_OK;
+}
+
+void litryn_story_key_destroy(litryn_story_key *key)
+{
+    litryn_vector_destroy(&key->words);
+    litryn_source_text_drop(key->text);
+    *key = (litryn_story_key){0};
 }
 
 /* The bytes of a text, from its first origin to its last, in its own file; a word 0 for none. */
@@ -638,14 +724,16 @@ static litryn_result key_text_of(const litryn_native_publication_request *q, lit
 litryn_result litryn_native_publication_story_key(const litryn_native_publication_request *q,
                                                   const litryn_publishing_view *graph, size_t story,
                                                   const litryn_semantic_placements *placed,
-                                                  litryn_vector *key)
+                                                  litryn_allocator allocator, litryn_story_key *out)
 {
     const litryn_publishing_story *s = &graph->stories[story];
+    litryn_vector *key = &out->words;
+    TRY(litryn_vector_init(key, allocator, 1, 1));
     TRY(key_word(key, story));
     const size_t body = key->length;
     const litryn_authored_origin declared_range = s->instance ? s->whole : s->declaration;
-    TRY(key_origin(q, key, declared_range));
-    TRY(key_naturals(graph, key, body));
+    TRY(key_declaration(q, declared_range, out));
+    TRY(key_naturals(graph, key, body, out));
     value_walk walk;
     TRY(value_walk_init(&walk, graph, key->allocator));
     litryn_result walked = LITRYN_OK;
@@ -672,11 +760,11 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
         q->document.document.semantics
             ? q->document.document.semantics
             : litryn_publishing_semantics(q->document.document.publishing);
-    const litryn_semantic_entry *entries = index->entries.data;
     /* Repeated text's declaration is its frame's options and its text; a `\\body` there shows its
      * use's body (LANGUAGE §3), whose bytes it reads too, and which may read the index. */
-    bool reads_index = mentions(key, body, "\\ref") || mentions(key, body, "\\contents") ||
-                       mentions(key, body, "\\link");
+    bool reads_index = key_mentions(key, body, out, "\\ref") ||
+                       key_mentions(key, body, out, "\\contents") ||
+                       key_mentions(key, body, out, "\\link");
     if (s->instance && !reads_index)
     {
         TRY(text_mentions(q, s->body, key->allocator, &reads_index));
@@ -718,20 +806,24 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
             TRY(key_word(key, at[k].page < page ? 0 : at[k].page == page ? 1 : 2));
         }
     }
-    for (size_t i = 0; i < index->entries.length; ++i)
+    size_t from = 0;
+    size_t entries = litryn_semantic_count(index);
+    if (!reads_index)
     {
-        if (!reads_index && entries[i].story != story)
-        {
-            continue;
-        }
-        TRY(key_word(key, entries[i].kind));
-        TRY(key_word(key, entries[i].story));
-        TRY(key_word(key, entries[i].level));
-        TRY(key_word(key, entries[i].numbered));
-        TRY(key_word(key, entries[i].reading));
-        TRY(key_text(key, entries[i].label));
-        TRY(key_text(key, entries[i].number));
-        TRY(key_text(key, entries[i].title));
+        (void)litryn_semantic_story_entries(index, story, &from, &entries);
+    }
+    litryn_semantic_cursor at = litryn_semantic_from(index, from, 0);
+    for (size_t i = 0; i < entries; ++i)
+    {
+        const litryn_semantic_entry *e = litryn_semantic_next(&at);
+        TRY(key_word(key, e->kind));
+        TRY(key_word(key, e->story));
+        TRY(key_word(key, e->level));
+        TRY(key_word(key, e->numbered));
+        TRY(key_word(key, e->reading));
+        TRY(key_text(key, e->label));
+        TRY(key_text(key, e->number));
+        TRY(key_text(key, e->title));
     }
     /* A reference may name a page, frame, story or paginate (LANGUAGE §8): whether an id is
      * one decides what it shows, so a story that refers to anything reads every such id. */

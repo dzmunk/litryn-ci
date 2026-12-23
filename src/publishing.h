@@ -566,6 +566,8 @@ bool litryn_publishing_document_option(const char *name);
 /* Whether `id` names a page, frame, story or paginate the graph `graph` (a litryn_publishing)
  * declares outside artworks: the element ids text elements share (LANGUAGE §12 "Names"). */
 bool litryn_publishing_element_declared(const void *graph, const char *id);
+/* Every such id, NUL-ended, appended to `out` (a vector of char). */
+litryn_result litryn_publishing_element_names(const void *graph, litryn_vector *out);
 
 /* Which element of that namespace an id names, and its row: a page's in pages, a frame's in
  * frames, a story's in stories (a paginate's is its own text's story there). The page, frame or
@@ -3406,6 +3408,7 @@ typedef struct litryn_publishing_text_chunks
     litryn_authored_handle body;
     struct litryn_driver_sequence *items;
     size_t made;
+    bool derived;
 } litryn_publishing_text_chunks;
 
 /* One splice inside a story's text that the authored update stated
@@ -3432,6 +3435,7 @@ typedef struct litryn_publishing_derivation
 {
     /* The numbering ranges from that graph, held for this build. */
     const struct litryn_driver_sequence *pages;
+    const litryn_semantic_numbers *semantics; /* That graph's index's. */
     const litryn_publishing_text_chunks *last;
     size_t last_count;
     size_t root_child;

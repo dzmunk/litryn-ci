@@ -1,0 +1,1031 @@
+/* Every ordinary command over every ordinary selection (EDITING "Ranges across targets"): each
+ * construct a paragraph can hold, selected inside, whole, from inside it, to inside it, across it,
+ * across paragraphs and from or to a blank line, given each format on and off, a font, size,
+ * colour, style, alignment and paragraph kind, copied, cut, deleted, typed over, pasted over and
+ * split by Enter; and each Shift key from each place a caret stands. An applied command keeps what
+ * it must: a format changes no shown character, then reads as set and keeps the selection, and Undo
+ * gives the bytes back exactly. A refusal is counted by the reason a writer is given.
+ * --table prints every outcome that is not applied, one a line. */
+#include "test_editor_session.h"
+
+#include <ctype.h>
+
+/* What a selection's places are in a construct's source: its words are `kone ktwo kthree`, with
+ * `beta` before it and `gamma` after it. */
+typedef struct construct
+{
+    const char *name;
+    const char *text; /* The construct as written. */
+    bool block;       /* It stands between paragraphs. */
+    bool words;       /* It holds the three words, else it is one thing. */
+    const char *head; /* Declarations it needs, or NULL. */
+} construct;
+
+static const construct constructs[] = {
+    {"plain", "kone ktwo kthree", false, true, NULL},
+    {"strong", "\\strong{kone ktwo kthree}", false, true, NULL},
+    {"emph", "\\emph{kone ktwo kthree}", false, true, NULL},
+    {"underline", "\\underline{kone ktwo kthree}", false, true, NULL},
+    {"color", "\\color(accent){kone ktwo kthree}", false, true, NULL},
+    {"format", "\\format(font-size: 14pt){kone ktwo kthree}", false, true, NULL},
+    {"named-format", "\\format(heavy){kone ktwo kthree}", false, true, NULL},
+    {"nested", "\\strong{kone \\emph{ktwo} kthree}", false, true, NULL},
+    {"script", "x^{kone ktwo kthree}", false, true, NULL},
+    {"link", "\\link(\"https://example.org\"){kone ktwo kthree}", false, true, NULL},
+    {"verb", "\\verb{kone ktwo kthree}", false, true, NULL},
+    {"verb-literal", "\\verb[[kone ktwo kthree]]", false, true, NULL},
+    {"verb-braces", "\\verb{kone {ktwo} kthree}", false, true, NULL},
+    {"verb-bracket", "\\verb[[kone ]ktwo kthree]]", false, true, NULL},
+    {"verbatim", "\\verbatim{\nkone ktwo kthree\nkfour\n}", true, true, NULL},
+    {"ref", "\\ref(place)", false, false, NULL},
+    {"maths", "\\(a + b\\)", false, false, NULL},
+    {"footnote", "\\footnote{A note.}", false, false, NULL},
+    {"newline", "\\newline ", false, false, NULL},
+    {"tab", "\\tab ", false, false, NULL},
+    {"space", "\\space ", false, false, NULL},
+    {"nobreak", "\\nobreak{kone ktwo kthree}", false, true, NULL},
+    {"page-number", "\\page-number ", false, false, NULL},
+    {"object", "\\rectangle(width: 0.3in, height: 0.1in, fill: accent)", false, false, NULL},
+    {"figure",
+     "\\figure(f){\\group(width: 1in, height: 0.3in){\\rectangle(width: 1in, "
+     "height: 0.3in, fill: accent)}\n\\caption{kone ktwo kthree}}",
+     true, true, NULL},
+    {"comment-line", "\n-- A remark.\n", false, false, NULL},
+    {"comment-line-emph", "\n-- A remark.\n\\emph{kone ktwo kthree}", false, true, NULL},
+    {"comment-line-between", "-- A remark.", true, false, NULL},
+    {"blank-line", "\\blankline", true, false, NULL},
+    {"blank-lines", "\\blankline\n\n\\blankline", true, false, NULL},
+    {"heading", "\\heading{kone ktwo kthree}", true, true, NULL},
+    {"list-item", "\\list{\n\\item{kone ktwo kthree}\n\\item{Another item}\n}", true, true, NULL},
+    {"table-cell", "\\table{\\row{kone ktwo kthree | Beside}\n\\row{Under | Last}}", true, true,
+     NULL},
+    {"quote", "\\quote{kone ktwo kthree}", true, true, NULL},
+    {"block", "\\block(space-after: 6pt){kone ktwo kthree}", true, true, NULL},
+    {"equation", "\\equation{a + b}", true, false, NULL},
+    {"command", "\\saying ", false, false, "\\command(saying){ return \"Many words said\" }\n"},
+    {"command-body", "\\marking{kone ktwo kthree}", false, true,
+     "\\command(marking, takes: inline){ return doc.forward(body) }\n"},
+    {"artwork-use", "\\stamp ", false, false,
+     "\\artwork(stamp){\\rectangle(width: 0.3in, height: 0.1in, fill: accent)}\n"},
+    {"problem-word", "\\unknown ", false, false, NULL},
+    {"problem-name", "\\unknown{kone ktwo kthree}", false, false, NULL},
+    {"escape", "kone \\{ktwo\\} kthree", false, true, NULL},
+    {"literal-group", "[[kone ktwo kthree]]", false, true, NULL},
+};
+
+enum
+{
+    CONSTRUCTS = sizeof(constructs) / sizeof(*constructs)
+};
+
+typedef enum place
+{
+    INSIDE,
+    WHOLE,
+    STARTS_IN,
+    ENDS_IN,
+    SPANS,
+    FROM_ABOVE,
+    TO_BELOW,
+    FROM_IT, /* From the construct's own start, a blank line's or an object's own place. */
+    TO_IT,
+    PLACES
+} place;
+
+static const char *const place_names[PLACES] = {"inside",   "whole",   "starts-in",
+                                                "ends-in",  "spans",   "from-above",
+                                                "to-below", "from-it", "to-it"};
+
+typedef enum command
+{
+    STRONG,
+    EMPHASIS,
+    STRIKE,
+    SUPERSCRIPT,
+    SUBSCRIPT,
+    UNDERLINE,
+    WRAPPERS,
+    FONT = WRAPPERS,
+    SIZE,
+    COLOUR,
+    TEXT_STYLE,
+    TEXT_COMMANDS,
+    PARAGRAPH_STYLE = TEXT_COMMANDS,
+    ALIGN,
+    KEEP,
+    HEADING,
+    LIST,
+    NUMBERED,
+    QUOTE,
+    COPY,
+    CUT,
+    BACKSPACE,
+    DELETE,
+    TYPE,
+    PASTE,
+    ENTER,
+    COMMANDS
+} command;
+
+static const char *const command_names[COMMANDS] = {
+    "strong", "emphasis",  "strike", "superscript", "subscript",       "underline",
+    "font",   "size",      "colour", "text-style",  "paragraph-style", "align",
+    "keep",   "heading",   "list",   "numbered",    "quote",           "copy",
+    "cut",    "backspace", "delete", "type",        "paste",           "enter"};
+
+/* litryn_authored_edit_capability, then litryn_live_edit_refusal, in value order. */
+static const char *const capability_names[] = {
+    "capable",        "target",         "body",        "selection", "replacement",
+    "malformed-text", "boundary",       "empty-block", "paragraph", "empty-side",
+    "trivia",         "word-selection", "profile",     "creation",  "problem"};
+static const char *const refusal_names[] = {"none",   "cell-boundary", "profile",
+                                            "source", "caption",       "problem"};
+
+typedef enum outcome
+{
+    APPLIED,
+    NOTHING, /* Accepted, and nothing changed. */
+    UNAVAILABLE,
+    REFUSED,
+    WRONG, /* Applied, and what it had to keep it did not. */
+    OUTCOMES
+} outcome;
+
+static const char *const outcome_names[OUTCOMES] = {"applied", "nothing", "unavailable", "refused",
+                                                    "wrong"};
+
+static size_t totals[OUTCOMES];
+static size_t keys[3]; /* Shift keys: moved, stayed, refused. */
+static bool table, bytes_shown, listing;
+
+/* What one construct's commands did not do, a line for each command and reason with the selections
+ * it was so for: a line of tests/selection_matrix_refusals.txt. */
+typedef struct finding
+{
+    char key[128], places[256];
+} finding;
+
+static finding findings[512];
+static size_t finding_count;
+
+static bool say(const char *what, const construct *k, const char *where, const char *verb,
+                const char *why)
+{
+    if (table)
+    {
+        printf("%s\t%s\t%s\t%s\t%s\n", what, k->name, where, verb, why);
+    }
+    char key[sizeof(findings[0].key)];
+    snprintf(key, sizeof(key), "%s | %s | %s | %s | ", k->name, *verb ? verb : "-", what,
+             *why ? why : "-");
+    size_t i = 0;
+    while (i < finding_count && strcmp(findings[i].key, key))
+    {
+        ++i;
+    }
+    CHECK(i < sizeof(findings) / sizeof(*findings));
+    if (i == finding_count)
+    {
+        ++finding_count;
+        snprintf(findings[i].key, sizeof(findings[i].key), "%s", key);
+        findings[i].places[0] = 0;
+    }
+    char *const places = findings[i].places;
+    const size_t used = strlen(places);
+    const int n =
+        snprintf(places + used, sizeof(findings[i].places) - used, "%s%s", used ? ", " : "", where);
+    CHECK(n > 0 && (size_t)n < sizeof(findings[i].places) - used);
+    return true;
+}
+
+/* The construct's findings are the listed ones, no more and no fewer. */
+static bool as_listed(const construct *k, const char *listed)
+{
+    bool same = true;
+    const size_t name = strlen(k->name);
+    for (size_t i = 0; i < finding_count; ++i)
+    {
+        char line[sizeof(finding) + 2];
+        const int n = snprintf(line, sizeof(line), "\n%s%s\n", findings[i].key, findings[i].places);
+        if (n < 0 || !strstr(listed, line))
+        {
+            fprintf(stderr, "FAIL not listed:%s", line);
+            same = false;
+        }
+    }
+    for (const char *at = strchr(listed, '\n'); at && at[1]; at = strchr(at + 1, '\n'))
+    {
+        const char *const line = at + 1;
+        const size_t length = strcspn(line, "\n");
+        if (strncmp(line, k->name, name) || strncmp(line + name, " | ", 3))
+        {
+            continue;
+        }
+        bool found = false;
+        for (size_t i = 0; i < finding_count && !found; ++i)
+        {
+            const size_t key = strlen(findings[i].key);
+            found = length == key + strlen(findings[i].places) &&
+                    !strncmp(line, findings[i].key, key) &&
+                    !strncmp(line + key, findings[i].places, length - key);
+        }
+        if (!found)
+        {
+            fprintf(stderr, "FAIL listed and no longer so: %.*s\n", (int)length, line);
+            same = false;
+        }
+    }
+    return same;
+}
+
+static bool document_of(const construct *k, char *out, size_t room)
+{
+    const int n =
+        snprintf(out, room,
+                 "\\let(accent: (r: 180, g: 40, b: 40))\n"
+                 "\\style(basic, font-family: \"Tinos\", font-size: 12pt)\n"
+                 "\\style(heavy, font-weight: 700)\n\\style(roomy, space-after: 12pt)\n%s"
+                 "\\document(style: basic)\n"
+                 "\\paginate(t, width: 5in, height: 7in, margin: 0.5in){\n"
+                 "\\heading(place){Opening}\n\nLine above here.\n\nalpha beta%s%s%sgamma omega.\n\n"
+                 "Line below here.\n}\n",
+                 k->head ? k->head : "", k->block ? "\n\n" : " ", k->text, k->block ? "\n\n" : " ");
+    return n > 0 && (size_t)n < room;
+}
+
+static size_t find(const char *text, const char *word)
+{
+    const char *at = strstr(text, word);
+    return at ? (size_t)(at - text) : SIZE_MAX;
+}
+
+/* The source bytes a selection runs between; false where the construct has no such place. */
+static bool ends_of(const construct *k, const char *text, place at, size_t out[2])
+{
+    const size_t beta = find(text, "beta"), gamma = find(text, "gamma");
+    const size_t own = beta + 4 + (k->block ? 2 : 1), past = own + strlen(k->text);
+    const size_t one = k->words ? find(text, "kone") : own;
+    const size_t two = k->words ? find(text, "ktwo") : own;
+    const size_t three = k->words ? find(text, "kthree") + 6 : past;
+    switch (at)
+    {
+        case INSIDE:
+            out[0] = two;
+            out[1] = two + 4;
+            return k->words;
+        case WHOLE:
+            out[0] = one;
+            out[1] = three;
+            return k->words || !k->block;
+        case STARTS_IN:
+            out[0] = two;
+            out[1] = gamma + 5;
+            return k->words;
+        case ENDS_IN:
+            out[0] = beta;
+            out[1] = two + 4;
+            return k->words;
+        case SPANS:
+            out[0] = beta;
+            out[1] = gamma + 5;
+            return true;
+        case FROM_ABOVE:
+            out[0] = find(text, "above");
+            out[1] = gamma + 5;
+            return true;
+        case TO_BELOW:
+            out[0] = beta;
+            out[1] = find(text, "below") + 5;
+            return true;
+        case FROM_IT:
+            out[0] = own;
+            out[1] = gamma + 5;
+            return k->block && !k->words;
+        case TO_IT:
+            out[0] = beta;
+            out[1] = own;
+            return k->block && !k->words;
+        default:
+            return false;
+    }
+}
+
+static bool target_of(litryn_editor_session *session, size_t anchor, size_t focus,
+                      litryn_live_edit_target *out)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop stop;
+    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, anchor, &stop) !=
+            LITRYN_OK)
+    {
+        return false;
+    }
+    *out = (litryn_live_edit_target){.epoch = snap.epoch,
+                                     .generation = snap.generation,
+                                     .revision = snap.revision,
+                                     .attempt = snap.attempt,
+                                     .publication = snap.publication,
+                                     .evaluation = geometry.identity.evaluation,
+                                     .resources = geometry.identity.resources,
+                                     .target = stop.target,
+                                     .anchor = anchor,
+                                     .focus = focus};
+    return true;
+}
+
+static bool ready(litryn_editor_session *session)
+{
+    litryn_live_report report;
+    return litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
+}
+
+/* The selection from source byte `ends[0]` to `ends[1]`, each at the caret a click there gives. */
+static bool select_bytes(litryn_editor_session *session, const size_t ends[2],
+                         litryn_live_edit_target *out)
+{
+    litryn_live_edit_target from, to;
+    return byte_stop(session, ends[0], &from) && byte_stop(session, ends[1], &to) &&
+           from.anchor != to.anchor && target_of(session, from.anchor, to.anchor, out);
+}
+
+/* The place one character on from the caret at source byte `at`, or one back. */
+static bool stop_beside(litryn_editor_session *session, size_t at, bool forward, size_t *out)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_hit hit;
+    litryn_live_edit_target caret;
+    if (!byte_stop(session, at, &caret) ||
+        litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
+        litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor, forward,
+                                    &hit) != LITRYN_OK ||
+        hit.outcome != LITRYN_NATIVE_EDIT_CARET)
+    {
+        return false;
+    }
+    *out = hit.stop.id;
+    return true;
+}
+
+/* The trial's selection: by its bytes, or with no caret at them (a generated number, a space) by
+ * the places beside the text around it; its moving end first when backward. */
+static bool select_trial(litryn_editor_session *session, const size_t ends[2], bool backward,
+                         litryn_live_edit_target *out)
+{
+    size_t from = 0, to = 0;
+    if (select_bytes(session, ends, out))
+    {
+        from = out->anchor;
+        to = out->focus;
+    }
+    else if (!ends[0] || !stop_beside(session, ends[0] - 1, true, &from) ||
+             !stop_beside(session, ends[1] + 1, false, &to) || from == to)
+    {
+        return false;
+    }
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop a, b;
+    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, from, &a) != LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, to, &b) != LITRYN_OK)
+    {
+        return false;
+    }
+    /* The page ends a selection where the anchor's text does: none runs out of a command's body. */
+    litryn_native_edit_hit clamped;
+    if (litryn_native_edit_clamp(snap.interaction, geometry.identity, from, to, &clamped) !=
+            LITRYN_OK ||
+        clamped.outcome != LITRYN_NATIVE_EDIT_CARET || clamped.stop.logical != b.logical)
+    {
+        return false;
+    }
+    const bool turned = (a.logical > b.logical) != backward;
+    return target_of(session, turned ? to : from, turned ? from : to, out);
+}
+
+/* The caret or selection an edit leaves, as the page takes it (native_relocation.c). */
+static bool settled_selection(litryn_editor_session *session, litryn_live_edit_target *out)
+{
+    litryn_live_snapshot snap;
+    litryn_vector whole;
+    if (!ready(session) || litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
+        !snapshot_whole(&snap, &whole))
+    {
+        return false;
+    }
+    static const char marker[] = "\"relocation\":[", focus_marker[] = "\"relocationFocus\":";
+    unsigned long long target = 0, anchor = 0, focus = 0;
+    bool found = false, range = false;
+    const char *const bytes = whole.data;
+    for (size_t i = 0; i + sizeof(focus_marker) - 1 <= whole.length; ++i)
+    {
+        if (!memcmp(bytes + i, marker, sizeof(marker) - 1))
+        {
+            found = sscanf(bytes + i + sizeof(marker) - 1, "%llu,%llu]", &target, &anchor) == 2;
+        }
+        else if (!memcmp(bytes + i, focus_marker, sizeof(focus_marker) - 1))
+        {
+            range = sscanf(bytes + i + sizeof(focus_marker) - 1, "%llu", &focus) == 1;
+            break;
+        }
+    }
+    litryn_vector_destroy(&whole);
+    return found && target_of(session, (size_t)anchor, (size_t)(range ? focus : anchor), out);
+}
+
+static const char *cell_kind_name(litryn_native_edit_cell_kind kind)
+{
+    static const char *const names[] = {"text", "blank", "gap", "break", "hard-line"};
+    return names[kind];
+}
+
+/* Every character the text shows, cell by cell in the order they stand. */
+static size_t shown(litryn_editor_session *session, char *out, size_t room)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    size_t n = 0;
+    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < geometry.count; ++i)
+    {
+        litryn_native_edit_cell cell;
+        litryn_live_edit_target target;
+        size_t length = 0;
+        if (litryn_native_edit_read_cell(snap.interaction, i, &cell) == LITRYN_OK &&
+            cell.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !cell.suppressed &&
+            target_of(session, 2 * i + (cell.rtl ? 1 : 0), 2 * i + (cell.rtl ? 0 : 1), &target) &&
+            litryn_editor_session_extract(session, target, out + n, room - n, &length) == LITRYN_OK)
+        {
+            n += length;
+        }
+    }
+    return n;
+}
+
+static litryn_editor_command command_of(command c)
+{
+    static const litryn_quantity_length fourteen = {.absolute = {7, 36, false},
+                                                    .em = {0, 1, false}};
+    const litryn_editor_command fields = {.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
+                                          .format_visual = true,
+                                          .furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                          .frame_fields = 1,
+                                          .paragraph_length = {{0, 1, false}, {0, 1, false}}};
+    litryn_editor_command out = fields;
+    switch (c)
+    {
+        case FONT:
+            out.property =
+                (litryn_publishing_property_change){.field = LITRYN_PRESENTATION_FAMILY,
+                                                    .text = (const unsigned char *)"Tinos",
+                                                    .length = 5};
+            break;
+        case SIZE:
+            out.property = (litryn_publishing_property_change){.field = LITRYN_PRESENTATION_SIZE,
+                                                               .size = fourteen,
+                                                               .unit = LITRYN_PUBLISHING_UNIT_PT};
+            break;
+        case COLOUR:
+            out.property =
+                (litryn_publishing_property_change){.field = LITRYN_PRESENTATION_COLOR,
+                                                    .text = (const unsigned char *)"accent",
+                                                    .length = 6};
+            break;
+        case KEEP:
+            out.frame_fields = 2;
+            out.paragraph_field = LITRYN_PUBLISHING_KEEP_TOGETHER;
+            out.paragraph_choice = 1;
+            break;
+        case TEXT_STYLE:
+        case PARAGRAPH_STYLE:
+            out = (litryn_editor_command){.kind = c == TEXT_STYLE ? LITRYN_EDITOR_TEXT_STYLE
+                                                                  : LITRYN_EDITOR_PARAGRAPH_STYLE,
+                                          .format_visual = true,
+                                          .style = c == TEXT_STYLE ? "heavy" : "roomy"};
+            break;
+        case ALIGN:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                          .format_visual = true,
+                                          .composition_field = LITRYN_COMPOSITION_ALIGNMENT,
+                                          .composition_amount = 1};
+            break;
+        case HEADING:
+        case LIST:
+        case NUMBERED:
+        case QUOTE:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_PARAGRAPH_KIND,
+                                          .format_visual = true,
+                                          .paragraph_kind = c == HEADING ? LITRYN_LIVE_KIND_HEADING
+                                                            : c == LIST  ? LITRYN_LIVE_KIND_LIST
+                                                            : c == NUMBERED
+                                                                ? LITRYN_LIVE_KIND_NUMBERED
+                                                                : LITRYN_LIVE_KIND_QUOTE,
+                                          .level = c == HEADING ? 2 : 0};
+            break;
+        case CUT:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_REPLACE_RANGE};
+            break;
+        case BACKSPACE:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+            break;
+        case DELETE:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_DELETE_FORWARD};
+            break;
+        case TYPE:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                          .typing = 1,
+                                          .text = "x",
+                                          .length = 1};
+            break;
+        case PASTE:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                          .text = "one\ntwo",
+                                          .length = 7};
+            break;
+        case ENTER:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                          .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+            break;
+        default:
+            out = (litryn_editor_command){.kind = LITRYN_EDITOR_SET_FORMAT,
+                                          .format_visual = true,
+                                          .wrapper = (litryn_authored_wrapper_kind)c};
+            break;
+    }
+    return out;
+}
+
+typedef struct trial
+{
+    litryn_editor_session *session;
+    const construct *k;
+    const char *source;
+    size_t length;
+    litryn_u64 *sequence;
+    size_t ends[2];
+    bool backward;
+    char *text, *after;
+    size_t shown;
+} trial;
+
+enum
+{
+    SHOWN_ROOM = 4096
+};
+
+static litryn_result run(trial *t, litryn_editor_command c, litryn_editor_receipt *receipt)
+{
+    c.sequence = (*t->sequence)++;
+    c.revision = litryn_editor_session_state(t->session).revision;
+    c.typing = c.typing ? c.sequence : 0;
+    return litryn_editor_session_execute(t->session, &c, receipt);
+}
+
+/* What a format had to keep: the characters shown, the selection's text and the mark it set. */
+static const char *kept(trial *t, command c, const char *selected, size_t selected_length, bool on)
+{
+    if (!ready(t->session))
+    {
+        return "does not lay out";
+    }
+    if (shown(t->session, t->after, SHOWN_ROOM) != t->shown || memcmp(t->after, t->text, t->shown))
+    {
+        return "the shown text changed";
+    }
+    litryn_live_edit_target now;
+    char text[SHOWN_ROOM];
+    size_t length = 0;
+    if (!settled_selection(t->session, &now))
+    {
+        return "no selection left";
+    }
+    if (selected_length != SIZE_MAX &&
+        (litryn_editor_session_extract(t->session, now, text, sizeof(text), &length) != LITRYN_OK ||
+         length != selected_length || memcmp(text, selected, length)))
+    {
+        return "the selection moved";
+    }
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop from, to;
+    if (litryn_editor_session_snapshot(t->session, &snap) != LITRYN_OK ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, now.anchor, &from) !=
+            LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, now.focus, &to) !=
+            LITRYN_OK ||
+        (from.logical != to.logical && (from.logical > to.logical) != t->backward))
+    {
+        return "the selection turned round";
+    }
+    if (c < WRAPPERS)
+    {
+        litryn_editor_command q = command_of(c);
+        litryn_editor_receipt receipt;
+        q.target = now;
+        q.revision = litryn_editor_session_state(t->session).revision;
+        if (litryn_editor_session_format_query(t->session, &q, &receipt) != LITRYN_OK ||
+            receipt.status != LITRYN_OK ||
+            receipt.format.state != (on ? LITRYN_LIVE_FORMAT_ON : LITRYN_LIVE_FORMAT_OFF))
+        {
+            return on ? "does not read on" : "does not read off";
+        }
+    }
+    return NULL;
+}
+
+/* One command over the trial's selection; the bytes are as they were after it. */
+static bool try_command(trial *t, const char *where, command c)
+{
+    litryn_live_edit_target target;
+    CHECK(ready(t->session) && select_trial(t->session, t->ends, t->backward, &target));
+    char selected[SHOWN_ROOM];
+    size_t selected_length = 0;
+    const litryn_result copied = litryn_editor_session_extract(t->session, target, selected,
+                                                               sizeof(selected), &selected_length);
+    if (c == COPY)
+    {
+        const outcome o = copied == LITRYN_OK ? APPLIED : REFUSED;
+        ++totals[o];
+        if (o != APPLIED)
+        {
+            (void)say(outcome_names[o], t->k, where, command_names[c],
+                      litryn_result_string(copied));
+        }
+        return true;
+    }
+    litryn_editor_command q = command_of(c);
+    litryn_editor_receipt receipt;
+    q.target = target;
+    unsigned states[2] = {LITRYN_AUTHORED_EDIT_WRAPPER_ON, LITRYN_AUTHORED_EDIT_WRAPPER_OFF};
+    size_t steps = 1, undos = 0;
+    if (c < WRAPPERS)
+    {
+        q.revision = litryn_editor_session_state(t->session).revision;
+        const litryn_result asked = litryn_editor_session_format_query(t->session, &q, &receipt);
+        if (asked != LITRYN_OK)
+        {
+            ++totals[REFUSED];
+            (void)say(outcome_names[REFUSED], t->k, where, command_names[c], "the query fails");
+            return true;
+        }
+        const litryn_live_format_info info = receipt.format;
+        if (receipt.status != LITRYN_OK || !(info.set_on || info.set_off))
+        {
+            ++totals[UNAVAILABLE];
+            (void)say(outcome_names[UNAVAILABLE], t->k, where, command_names[c],
+                      receipt.status != LITRYN_OK ? litryn_result_string(receipt.status)
+                                                  : capability_names[info.reason]);
+            return true;
+        }
+        if (info.state == LITRYN_LIVE_FORMAT_ON)
+        {
+            states[0] = LITRYN_AUTHORED_EDIT_WRAPPER_OFF;
+            states[1] = LITRYN_AUTHORED_EDIT_WRAPPER_ON;
+        }
+        steps = 2;
+    }
+    for (size_t step = 0; step < steps; ++step)
+    {
+        const bool on = states[step] == LITRYN_AUTHORED_EDIT_WRAPPER_ON;
+        const char *const verb = c < WRAPPERS ? (on ? "on" : "off") : "";
+        char name[48];
+        snprintf(name, sizeof(name), "%s%s%s", command_names[c], *verb ? " " : "", verb);
+        q.wrapper_state = (litryn_authored_edit_wrapper_state)states[step];
+        if (run(t, q, &receipt) != LITRYN_OK)
+        {
+            ++totals[REFUSED];
+            (void)say(outcome_names[REFUSED], t->k, where, name, "the command fails");
+            break;
+        }
+        outcome o = receipt.status != LITRYN_OK ? REFUSED
+                    : receipt.update.committed  ? APPLIED
+                                                : NOTHING;
+        const char *why = "";
+        if (o == REFUSED)
+        {
+            why = c >= CUT && receipt.edit_refusal ? refusal_names[receipt.edit_refusal]
+                  : receipt.format.reason          ? capability_names[receipt.format.reason]
+                                                   : litryn_result_string(receipt.status);
+        }
+        else if (o == APPLIED)
+        {
+            ++undos;
+            if (c < TEXT_COMMANDS)
+            {
+                why = kept(t, c, selected, copied == LITRYN_OK ? selected_length : SIZE_MAX, on);
+                o = why ? WRONG : APPLIED;
+            }
+            else if (!ready(t->session))
+            {
+                why = "does not lay out";
+                o = WRONG;
+            }
+            else if (c >= CUT && !settled_selection(t->session, &target))
+            {
+                why = "no caret left";
+                o = WRONG;
+            }
+        }
+        ++totals[o];
+        if (o != APPLIED)
+        {
+            (void)say(outcome_names[o], t->k, where, name, why);
+        }
+        if ((o == WRONG && table) || (o == APPLIED && bytes_shown))
+        {
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(t->session, &length);
+            const char *from = strstr((const char *)bytes, "Line above");
+            fprintf(stderr, "%s %s %s: %s: %.*s\n", t->k->name, where, name, why,
+                    from ? (int)(length - (size_t)(from - (const char *)bytes)) : (int)length,
+                    from ? from : (const char *)bytes);
+        }
+        if (o != APPLIED || step + 1 == steps || !settled_selection(t->session, &q.target))
+        {
+            break;
+        }
+    }
+    for (; undos; --undos)
+    {
+        CHECK(run(t, (litryn_editor_command){.kind = LITRYN_EDITOR_UNDO}, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+    }
+    CHECK(bytes_are(t->session, t->source));
+    return true;
+}
+
+typedef enum shift_key
+{
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_UP,
+    KEY_DOWN,
+    KEY_HOME,
+    KEY_END,
+    KEY_WORD_LEFT,
+    KEY_WORD_RIGHT,
+    KEY_PARAGRAPH_UP,
+    KEY_PARAGRAPH_DOWN,
+    SHIFT_KEYS
+} shift_key;
+
+static const char *const key_names[SHIFT_KEYS] = {"Left",    "Right",    "Up",        "Down",
+                                                  "Home",    "End",      "Ctrl+Left", "Ctrl+Right",
+                                                  "Ctrl+Up", "Ctrl+Down"};
+
+/* The place a Shift key moves a selection's end to, as the page asks for it. */
+static litryn_result key_move(const litryn_native_edit *edit, litryn_inspection_identity id,
+                              shift_key key, size_t from, litryn_i64 x, litryn_native_edit_hit *hit)
+{
+    switch (key)
+    {
+        case KEY_HOME:
+        case KEY_END:
+            return litryn_native_edit_line_edge(edit, id, from, key == KEY_END, hit);
+        case KEY_WORD_LEFT:
+        case KEY_WORD_RIGHT:
+            return litryn_native_edit_word_move(edit, id, from,
+                                                key == KEY_WORD_RIGHT
+                                                    ? LITRYN_NATIVE_EDIT_WORD_FORWARD
+                                                    : LITRYN_NATIVE_EDIT_WORD_BACKWARD,
+                                                hit);
+        case KEY_PARAGRAPH_UP:
+        case KEY_PARAGRAPH_DOWN:
+            return litryn_native_edit_unit_step(edit, id, from, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH,
+                                                key == KEY_PARAGRAPH_DOWN, hit);
+        default:
+            return litryn_native_edit_move(edit, id, from, (litryn_native_edit_direction)key, x,
+                                           hit);
+    }
+}
+
+/* Each Shift key from each place a caret stands, then held until it moves no more: every step
+ * leaves a selection the page can show. */
+static bool shift_keys(litryn_editor_session *session, const construct *k)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(ready(session) && litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    const litryn_native_edit *edit = snap.interaction;
+    for (size_t anchor = 0; anchor < 2 * geometry.count; ++anchor)
+    {
+        litryn_native_edit_stop start;
+        if (litryn_native_edit_stop_get(edit, geometry.identity, anchor, &start) != LITRYN_OK)
+        {
+            continue;
+        }
+        litryn_native_edit_cell cell;
+        CHECK(litryn_native_edit_read_cell(edit, anchor / 2, &cell) == LITRYN_OK);
+        for (unsigned key = 0; key < SHIFT_KEYS; ++key)
+        {
+            size_t focus = anchor;
+            for (size_t held = 0; held < 2 * geometry.count + 2; ++held)
+            {
+                litryn_native_edit_hit hit = {0};
+                size_t count = 0, work = 0;
+                const litryn_result moved =
+                    key_move(edit, geometry.identity, (shift_key)key, focus, start.x, &hit);
+                const char *why = moved != LITRYN_OK                            ? "move refused"
+                                  : hit.outcome == LITRYN_NATIVE_EDIT_AMBIGUOUS ? "ambiguous"
+                                                                                : NULL;
+                /* As the page does before it sends the range (EDITING "Ranges across targets"). */
+                if (!why && hit.outcome == LITRYN_NATIVE_EDIT_CARET)
+                {
+                    CHECK(litryn_native_edit_clamp(edit, geometry.identity, anchor, hit.stop.id,
+                                                   &hit) == LITRYN_OK);
+                }
+                if (!why && (hit.outcome == LITRYN_NATIVE_EDIT_NONE || hit.stop.id == focus))
+                {
+                    ++keys[1];
+                    break;
+                }
+                if (!why && litryn_native_edit_range(edit, geometry.identity, anchor, hit.stop.id,
+                                                     (litryn_inspection_scratch){0}, NULL, 0,
+                                                     &count, &work) != LITRYN_OK)
+                {
+                    why = "no such range";
+                }
+                if (why)
+                {
+                    ++keys[2];
+                    char where[64];
+                    snprintf(where, sizeof(where), "%s cell, %s", cell_kind_name(cell.kind),
+                             held ? "held" : "first press");
+                    (void)say("key", k, where, key_names[key], why);
+                    break;
+                }
+                ++keys[0];
+                focus = hit.stop.id;
+            }
+        }
+    }
+    return true;
+}
+
+/* At a caret anywhere, an empty line's too, each mark can be turned for the text typed next. */
+static bool carets(litryn_editor_session *session, const construct *k)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(ready(session) && litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    for (size_t at = 0; at < 2 * geometry.count; ++at)
+    {
+        litryn_native_edit_cell cell;
+        litryn_editor_command q = command_of(STRONG);
+        litryn_editor_receipt receipt = {0};
+        if (!target_of(session, at, at, &q.target))
+        {
+            continue;
+        }
+        CHECK(litryn_native_edit_read_cell(snap.interaction, at / 2, &cell) == LITRYN_OK);
+        q.revision = litryn_editor_session_state(session).revision;
+        const bool asked = litryn_editor_session_format_query(session, &q, &receipt) == LITRYN_OK &&
+                           receipt.status == LITRYN_OK && receipt.format.set_on &&
+                           receipt.format.set_off;
+        ++totals[asked ? APPLIED : UNAVAILABLE];
+        if (!asked)
+        {
+            (void)say(outcome_names[UNAVAILABLE], k, "caret", "strong", cell_kind_name(cell.kind));
+        }
+    }
+    return true;
+}
+
+static bool matrix_of(const construct *k, const char *listed)
+{
+    finding_count = 0;
+    static char source[8192], text[SHOWN_ROOM], after[SHOWN_ROOM];
+    CHECK(document_of(k, source, sizeof(source)));
+    litryn_live_policy policy = session_policy();
+    test_allocator_state memory = {0};
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 4130, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    if (!ready(session))
+    {
+        fprintf(stderr, "FAIL %s does not lay out:\n%s", k->name, source);
+        return false;
+    }
+    litryn_u64 sequence = 1;
+    if (!litryn_editor_session_trusted(session))
+    {
+        const litryn_editor_command trust = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && ready(session));
+    }
+    trial t = {.session = session,
+               .k = k,
+               .source = source,
+               .length = strlen(source),
+               .sequence = &sequence,
+               .text = text,
+               .after = after,
+               .shown = shown(session, text, sizeof(text))};
+    CHECK(shift_keys(session, k) && carets(session, k));
+    for (unsigned at = 0; at < PLACES; ++at)
+    {
+        litryn_live_edit_target target;
+        if (!ends_of(k, source, (place)at, t.ends))
+        {
+            continue;
+        }
+        CHECK(ready(session));
+        if (!select_trial(session, t.ends, false, &target))
+        {
+            (void)say("unselectable", k, place_names[at], "", "");
+            continue;
+        }
+        for (unsigned turn = 0; turn < 2; ++turn)
+        {
+            char where[32];
+            t.backward = turn != 0;
+            snprintf(where, sizeof(where), "%s%s", turn ? "backward " : "", place_names[at]);
+            for (unsigned c = 0; c < COMMANDS; ++c)
+            {
+                CHECK(try_command(&t, where, (command)c));
+            }
+        }
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    for (size_t i = 0; listing && i < finding_count; ++i)
+    {
+        printf("%s%s\n", findings[i].key, findings[i].places);
+    }
+    return listing || as_listed(k, listed);
+}
+
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+    {
+        return 1;
+    }
+    litryn_vector stix = {0};
+    if (!read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+                      &stix))
+    {
+        return 1;
+    }
+    session_native.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
+    size_t shard = 1, shards = 1;
+    const char *only = NULL;
+    for (int i = 1; i < argc; ++i)
+    {
+        if (!strcmp(argv[i], "--table"))
+            table = true;
+        else if (!strcmp(argv[i], "--list"))
+            listing = true;
+        else if (!strcmp(argv[i], "--bytes"))
+            bytes_shown = true;
+        else if (!strcmp(argv[i], "--shard") && i + 1 < argc)
+            sscanf(argv[++i], "%zu/%zu", &shard, &shards);
+        else
+            only = argv[i];
+    }
+    litryn_vector listed = {0};
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/tests/selection_matrix_refusals.txt", &listed));
+    CHECK(litryn_vector_push(&listed, "", 1) == LITRYN_OK);
+    bool passed = true;
+    for (size_t i = 0; i < CONSTRUCTS; ++i)
+    {
+        if (only ? !strcmp(only, constructs[i].name) : i % shards == shard - 1)
+        {
+            passed = matrix_of(&constructs[i], listed.data) && passed;
+        }
+    }
+    fprintf(listing ? stderr : stdout,
+            "selections: %zu applied, %zu nothing to do, %zu unavailable, %zu refused, %zu wrong; "
+            "Shift keys: %zu moved, %zu stayed, %zu refused\n",
+            totals[APPLIED], totals[NOTHING], totals[UNAVAILABLE], totals[REFUSED], totals[WRONG],
+            keys[0], keys[1], keys[2]);
+    litryn_vector_destroy(&listed);
+    litryn_vector_destroy(&stix);
+    litryn_font_opentype_destroy(session_native.fonts);
+    return passed ? 0 : 1;
+}

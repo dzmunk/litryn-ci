@@ -926,6 +926,7 @@ DISPLAY_CONSUMERS = {
     "live_session_objects.c",
     "live_session_reveal.c",
     "live_session_keys.c",
+    "live_session_selection.c",
     "live_session_typing.c",
     "live_session_internal.h",
     "editor_worker.c",
@@ -1204,6 +1205,7 @@ def module_check() -> None:
         "syntax.c",
         "syntax_evidence.c",
         "source.c",
+        "source_text.c",
         "source_tree.c",
     }
     for path in (ROOT / "src").glob("*.c"):
@@ -2834,6 +2836,12 @@ def module_check() -> None:
             "litryn/vector.h",
             "presentation_value.h",
         },
+        # The numbered semantic index: its records, and the files that number, diagnose and read them.
+        "semantic_numbers.h": {"chunk_driver.h", "semantic_index.h"},
+        "semantic_numbers.c": {"semantic_numbers.h"},
+        "semantic_counters.c": {"semantic_numbers.h"},
+        "semantic_problems.c": {"semantic_numbers.h"},
+        "semantic_lookup.c": {"semantic_numbers.h"},
         "publishing_names.c": {
             "publishing_internal.h",
             "authored_value.h",

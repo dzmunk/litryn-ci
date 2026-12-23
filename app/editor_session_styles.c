@@ -1835,7 +1835,7 @@ litryn_result litryn_editor_session_language_command(litryn_editor_session *s,
     tag[c->length] = 0;
     /* Room for what the planners write: the tag quoted, and the document's option list with it
      * when that list is rewritten whole. */
-    const size_t capacity = 2 * c->length + 64 + s->length;
+    const size_t capacity = 2 * c->length + 64 + s->text->length;
     char *bytes = NULL;
     r = !litryn_presentation_language(tag, c->length)
             ? LITRYN_ERROR_INVALID_ARGUMENT
@@ -1918,12 +1918,12 @@ static litryn_result record_options_list(litryn_editor_session *s, const documen
 {
     const litryn_authored_result *authored = litryn_live_authored(s->live);
     const litryn_authored_origin list = d->style->whole;
-    if (list.source_entry || list.start > s->length || list.length > s->length - list.start ||
-        list.length < 2 || list.length >= capacity)
+    if (list.source_entry || list.start > s->text->length ||
+        list.length > s->text->length - list.start || list.length < 2 || list.length >= capacity)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    memcpy(bytes, s->bytes + list.start, list.length);
+    memcpy(bytes, s->text->bytes + list.start, list.length);
     size_t length = list.length;
     litryn_authored_node_info call;
     litryn_result r = litryn_authored_result_node(authored, d->style->composition, &call);

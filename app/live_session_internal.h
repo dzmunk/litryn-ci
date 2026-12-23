@@ -166,6 +166,7 @@ struct litryn_live_session
      * the preparing publication's until it is made or fails (stores_end), when staged is set. */
     litryn_vector text_chunks, text_staged;
     const struct litryn_driver_sequence *page_chunks, *page_staged;
+    const litryn_semantic_numbers *semantic_numbers, *semantic_staged; /* Its index's. */
     litryn_u64 text_chunks_revision, text_staged_revision;
     /* The files the last composition's graph found missing or differing from their pins
      * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
@@ -204,11 +205,6 @@ struct litryn_live_session
      * (litryn_publication_compile_request.first_pages). */
     litryn_publication_first_pages first_pages;
     litryn_u64 first_pages_revision;
-    /* What readers read of the semantic index of the last publication made, at revision
-     * semantic_revision (zero: none), against which the next compile states what changed
-     * (litryn_semantic_index_reading). */
-    litryn_vector semantic_reading;
-    litryn_u64 semantic_revision;
     /* The pages every target was set on when the last publication made settled, at revision
      * settled_pages_revision (zero: none), against which the next compile states which entries'
      * pages changed (litryn_publication_compile_request.settled_pages). */
@@ -357,6 +353,17 @@ static inline bool free_source(const litryn_evaluated_snapshot *v, const litryn_
         return true;
     }
     return false;
+}
+
+/* What an edit's selection stands on at a target: its text, its blank line's marker, or a gap. */
+static inline litryn_authored_edit_post_kind
+litryn_live_target_post_kind(const litryn_forward_targets *targets, size_t target)
+{
+    const litryn_forward_target_kind kind = litryn_forward_target_at(targets, NULL, target).kind;
+    return kind == LITRYN_FORWARD_TARGET_BLANKLINE ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
+           : kind == LITRYN_FORWARD_TARGET_GAP || kind == LITRYN_FORWARD_TARGET_EMPTY_STORY
+               ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START
+               : LITRYN_AUTHORED_EDIT_POST_TEXT;
 }
 
 static inline const litryn_authored_result *document_authored(const litryn_live_session *s)

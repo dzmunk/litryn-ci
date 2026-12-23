@@ -531,14 +531,9 @@ static litryn_result listing_value(const litryn_semantic_index *index, unsigned 
                                    litryn_vector *out)
 {
     const litryn_semantic_kind kind = listed_kind(contents_of);
-    const litryn_semantic_entry *entries = index->entries.data;
-    for (size_t i = 0; i < index->entries.length; ++i)
+    litryn_semantic_cursor at = litryn_semantic_from(index, 0, 1u << kind);
+    for (const litryn_semantic_entry *e; (e = litryn_semantic_next(&at)) != NULL;)
     {
-        const litryn_semantic_entry *e = &entries[i];
-        if (e->kind != kind)
-        {
-            continue;
-        }
         const litryn_u32 node = e->generated ? UINT32_MAX : e->node.index;
         unsigned char record[6];
         memcpy(record, &node, sizeof(node));
@@ -563,7 +558,7 @@ static void entry_page_key(const litryn_semantic_index *index, const litryn_sema
                            char key[sizeof(LITRYN_SEMANTIC_PAGE_ENTRY) + 20])
 {
     snprintf(key, sizeof(LITRYN_SEMANTIC_PAGE_ENTRY) + 20, LITRYN_SEMANTIC_PAGE_ENTRY,
-             (size_t)(e - (const litryn_semantic_entry *)index->entries.data));
+             litryn_semantic_place(index, e));
 }
 
 /* A read of the chunk the flow made last, or with none made since `bytes_before`, the one open or
@@ -643,27 +638,29 @@ static litryn_result generated_contents(builder *b, const frame *f,
     const litryn_semantic_index *index =
         b->type_request.semantics ? b->type_request.semantics
                                   : litryn_publishing_semantics(b->type_request.publishing);
-    const litryn_semantic_entry *entries = index->entries.data;
+    const unsigned listed = 1u << listed_kind(f->shape.contents_of);
+    const litryn_semantic_entry *e;
     const litryn_typography_fragment whole = {.owner = generated_owner(occurrence),
                                               .text = litryn_authored_handle_null(),
                                               .context = f->context};
     /* Headings' entries indent from the first level listed. */
     const bool levels = f->shape.contents_of == LITRYN_TYPOGRAPHY_CONTENTS_HEADINGS;
     unsigned first = 0;
-    TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, levels ? index->entries.length : 0));
-    for (size_t i = 0; levels && i < index->entries.length; ++i)
+    litryn_semantic_cursor at = litryn_semantic_from(index, 0, listed);
+    while (levels && (e = litryn_semantic_next(&at)) != NULL)
     {
-        if (contents_lists(&f->shape, &entries[i]) && (!first || entries[i].level < first))
+        TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
+        if (contents_lists(&f->shape, e) && (!first || e->level < first))
         {
-            first = entries[i].level;
+            first = e->level;
         }
     }
     size_t contexts[7] = {0}; /* Each level's, made where first listed; zero, the root's, none. */
     bool listed_any = false;
-    for (size_t i = 0; i < index->entries.length; ++i)
+    at = litryn_semantic_from(index, 0, listed);
+    while ((e = litryn_semantic_next(&at)) != NULL)
     {
         TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-        const litryn_semantic_entry *e = &entries[i];
         if (!contents_lists(&f->shape, e))
         {
             continue;
@@ -689,16 +686,16 @@ static litryn_result generated_contents(builder *b, const frame *f,
         /* The line, its number then its title, after the builder's generated text, which it
          * leaves as it found it. */
         litryn_vector *text = &b->typography.generated;
-        const size_t at = text->length;
-        if (n > SIZE_MAX - at)
+        const size_t had = text->length;
+        if (n > SIZE_MAX - had)
         {
             return LITRYN_ERROR_OVERFLOW;
         }
-        TRY(litryn_vector_reserve(text, at + n));
+        TRY(litryn_vector_reserve(text, had + n));
         TRY(litryn_vector_append(text, e->number, title ? title - 1 : 0));
         TRY(litryn_vector_append(text, " ", title ? 1 : 0));
         TRY(litryn_vector_append(text, e->title, n - title));
-        const unsigned char *line = (const unsigned char *)text->data + at;
+        const unsigned char *line = (const unsigned char *)text->data + had;
         const size_t before = b->report.work.flow.bytes;
         const size_t bytes_before = b->flow.result->bytes.length;
         const char *page = NULL;
@@ -723,7 +720,7 @@ static litryn_result generated_contents(builder *b, const frame *f,
         {
             status = litryn_text_flow_generated_paragraph(&b->flow, &fragment, line, n, title);
         }
-        text->length = at;
+        text->length = had;
         b->report.work.generated_bytes += b->report.work.flow.bytes - before;
         TRY(status);
         TRY(declare_entry(b, f, index, e, page, bytes_before, !listed_any));
@@ -2744,13 +2741,12 @@ static litryn_result changed_names(drive *d)
         DRIVE_TRY(litryn_vector_init(&paged, d->bounded, sizeof(litryn_u32), _Alignof(litryn_u32)));
         litryn_result s =
             x->changed.length ? litryn_vector_append(&paged, nodes, x->changed.length) : LITRYN_OK;
-        const litryn_semantic_entry *entries = q->semantics->entries.data;
         for (size_t k = 0; s == LITRYN_OK && k < q->pages_changed_count; ++k)
         {
-            const size_t e = q->pages_changed[k];
-            if (e < q->semantics->entries.length && !entries[e].generated)
+            const litryn_semantic_entry *e = litryn_semantic_at(q->semantics, q->pages_changed[k]);
+            if (e && !e->generated)
             {
-                s = litryn_vector_append(&paged, &entries[e].node.index, 1);
+                s = litryn_vector_append(&paged, &e->node.index, 1);
             }
         }
         if (s == LITRYN_OK && paged.length > 1)
@@ -4143,15 +4139,22 @@ static litryn_result walk_bodies(resumed *rd, const litryn_authored_handle *note
     return LITRYN_OK;
 }
 
-/* The note whose body chunk `j` of the last realization is, by its handle now, and its entry in the
- * semantic index, which holds the notes in the order of their marks; false for one the update
- * replaced, *entry NULL where none is known. */
-static bool body_note(const resumed *rd, size_t j, litryn_authored_handle *node,
-                      const litryn_semantic_entry **entry)
+/* Where a note's entry stands in the semantic index, which holds the notes in the order of their
+ * marks; SIZE_MAX where none is known. */
+static size_t note_place(const resumed *rd, litryn_authored_handle node)
+{
+    const litryn_semantic_index *index = rd->d->request->semantics;
+    const litryn_semantic_entry *entry = index ? litryn_semantic_find_node(index, node) : NULL;
+    return entry ? litryn_semantic_place(index, entry) : SIZE_MAX;
+}
+
+/* The note whose body chunk `j` of the last realization is, by its handle now, and its place among
+ * the notes (note_place); false for one the update replaced. */
+static bool body_note(const resumed *rd, size_t j, litryn_authored_handle *node, size_t *place)
 {
     const drive *d = rd->d;
     litryn_driver_chunk c;
-    *entry = NULL;
+    *place = SIZE_MAX;
     if (litryn_driver_sequence_chunk(d->last->chunks, j, &c) != LITRYN_OK || !c.identity ||
         c.identity - 1 > UINT32_MAX)
     {
@@ -4162,17 +4165,16 @@ static bool body_note(const resumed *rd, size_t j, litryn_authored_handle *node,
         return false;
     }
     *node = (litryn_authored_handle){.index = (litryn_u32)(c.identity - 1)};
-    *entry = d->request->semantics ? litryn_semantic_find_node(d->request->semantics, *node) : NULL;
+    *place = note_place(rd, *node);
     return true;
 }
 
-/* The waiting footnote `k`'s entry (resumed.waiting). */
-static const litryn_semantic_entry *waiting_entry(const resumed *rd, size_t k)
+/* The place of the next footnote waiting to be placed (resumed.waiting), or SIZE_MAX. */
+static size_t waiting_place(const resumed *rd)
 {
-    const litryn_semantic_index *index = rd->d->request->semantics;
-    return index ? litryn_semantic_find_node(index,
-                                             ((const litryn_authored_handle *)rd->waiting.data)[k])
-                 : NULL;
+    return rd->placed < rd->waiting.length
+               ? note_place(rd, ((const litryn_authored_handle *)rd->waiting.data)[rd->placed])
+               : SIZE_MAX;
 }
 
 /* Chunks of footnotes' bodies, collected after the text, from chunk `at` of the last realization
@@ -4226,10 +4228,10 @@ static litryn_result walk_body(resumed *rd, litryn_driver_build *build, size_t a
     litryn_vector_clear(&rd->notes);
     const litryn_authored_handle *waiting = rd->waiting.data;
     litryn_authored_handle node;
-    const litryn_semantic_entry *entry;
+    size_t place;
     if (rd->placed < rd->waiting.length && from > 0 && body_chunk(rd, from - 1) &&
-        body_note(rd, from - 1, &node, &entry) &&
-        (!entry || !waiting_entry(rd, rd->placed) || waiting_entry(rd, rd->placed) < entry))
+        body_note(rd, from - 1, &node, &place) &&
+        (place == SIZE_MAX || waiting_place(rd) == SIZE_MAX || waiting_place(rd) < place))
     {
         rd->refused = true;
         return LITRYN_OK;
@@ -4245,17 +4247,16 @@ static litryn_result walk_body(resumed *rd, litryn_driver_build *build, size_t a
             continue;
         }
         previous = c.identity;
-        if (!body_note(rd, j, &node, &entry))
+        if (!body_note(rd, j, &node, &place))
         {
             continue;
         }
-        if (!entry)
+        if (place == SIZE_MAX)
         {
             rd->refused = true;
             return LITRYN_OK;
         }
-        while (rd->placed < rd->waiting.length && waiting_entry(rd, rd->placed) &&
-               waiting_entry(rd, rd->placed) < entry)
+        while (waiting_place(rd) < place)
         {
             DRIVE_TRY(litryn_vector_append(&rd->notes, &waiting[rd->placed++], 1));
         }

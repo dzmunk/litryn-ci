@@ -32,7 +32,7 @@ range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
     }
     /* The objects its publication realized (an artwork's use among them is no call to the
      * planners), near the range's first end. */
-    const litryn_forward_nearby near = {targets, first};
+    const litryn_forward_nearby near = {.targets = targets, .at = first};
     const litryn_authored_realized realized = litryn_forward_realized(&near);
     const litryn_authored_text_edit_request request = {
         .realized = realized,

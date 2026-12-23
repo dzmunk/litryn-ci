@@ -86,6 +86,21 @@ function problemMarker(view: () => EditorView) {
     return mark;
 }
 
+/** Focus in the editor gives Source the keyboard even when the window itself has no focus
+ * (CodeMirror then reports no focus change), and its caret is where commands act; the person's
+ * focusing it (not the editor's own, `focusing`) makes its caret the subject. Firefox sends no
+ * focus event at all to a window without focus, so a press or a key in Source gives it the
+ * keyboard too. */
+function holdKeyboard(p: Projection, content: HTMLElement, focusing: () => boolean) {
+    const away = windowAway(content);
+    content.addEventListener('focusin', () => {
+        p.deps.focused();
+        if (!focusing() && !away()) queueMicrotask(() => p.deps.caretMoved());
+    });
+    for (const type of ['pointerdown', 'keydown'])
+        content.addEventListener(type, () => p.deps.focused(), true);
+}
+
 /** What the session drives: the worker's changes, never the person's. The problem marks of a
  * source acknowledged while the person types are drawn once typing rests, so none flickers by the
  * caret meanwhile. */
@@ -101,15 +116,7 @@ function sessionSide(p: Projection, view: () => EditorView) {
     return {
         create(text: string) {
             p.view = new EditorView({ state: makeState(p, text), parent: p.deps.host });
-            // Focus in the editor gives Source the keyboard even when the window itself has no
-            // focus (CodeMirror then reports no focus change), and its caret is where commands
-            // act; the person's focusing it makes its caret the subject.
-            const content = p.view.contentDOM,
-                away = windowAway(content);
-            content.addEventListener('focusin', () => {
-                p.deps.focused();
-                if (!focusing && !away()) queueMicrotask(() => p.deps.caretMoved());
-            });
+            holdKeyboard(p, p.view.contentDOM, () => focusing);
             installComposition(p);
         },
         text: () => view().state.doc.toString(),

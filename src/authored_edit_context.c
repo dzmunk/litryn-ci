@@ -1028,6 +1028,23 @@ litryn_result litryn_edit_include_edit_measurement(litryn_authored_edit_measurem
     return LITRYN_OK;
 }
 
+/* Whether the piece at `event` holds the Text or construct `text`: a \\verb its literal text. */
+static litryn_result piece_holds(const litryn_authored_result *result,
+                                 const litryn_authored_profile_projection *projection, size_t event,
+                                 litryn_authored_handle text, litryn_authored_profile_piece *piece,
+                                 bool *holds)
+{
+    litryn_authored_origin origin = {0};
+    litryn_result status = litryn_authored_profile_projection_piece(projection, event, piece);
+    if (status == LITRYN_OK && litryn_authored_handle_is_valid(text))
+    {
+        status = litryn_edit_node_whole(result, text, &origin);
+    }
+    *holds = status == LITRYN_OK && litryn_authored_handle_is_valid(text) && !origin.source_entry &&
+             origin.start >= piece->start && origin.start + origin.length <= piece->end;
+    return status;
+}
+
 litryn_result litryn_edit_project_edit_content(
     const litryn_authored_content_scope *scope, litryn_allocator allocator,
     const litryn_source *source, const litryn_syntax_tree *syntax,
@@ -1048,6 +1065,7 @@ litryn_result litryn_edit_project_edit_content(
         .windowed = scope && scope->windowed,
         .window_start = scope ? scope->window_start : 0,
         .window_end = scope ? scope->window_end : 0,
+        .pieces = scope && scope->windowed && scope->pieces,
         .realized = scope ? scope->realized : (litryn_authored_realized){0},
     };
     litryn_authored_profile_projection *projection = NULL;
@@ -1096,8 +1114,15 @@ litryn_result litryn_edit_project_edit_content(
                 {
                     break;
                 }
-                if (event.kind == LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT &&
-                    litryn_authored_handle_equal(event.owner, selected_text))
+                bool holds = event.kind == LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT &&
+                             litryn_authored_handle_equal(event.owner, selected_text);
+                if (event.kind == LITRYN_AUTHORED_PROFILE_PIECE)
+                {
+                    litryn_authored_profile_piece piece;
+                    status = piece_holds(result, projection, block.first_event + j, selected_text,
+                                         &piece, &holds);
+                }
+                if (status == LITRYN_OK && holds)
                 {
                     selected_block = i;
                     break;
@@ -1137,7 +1162,8 @@ litryn_result litryn_edit_project_edit_content(
 }
 
 /* Rebind only leaf facts in an already validated, operation-local projection. */
-litryn_result litryn_edit_formatted_projection_text(litryn_authored_formatted_text *context,
+litryn_result litryn_edit_formatted_projection_text(const litryn_authored_result *result,
+                                                    litryn_authored_formatted_text *context,
                                                     litryn_authored_handle text,
                                                     litryn_authored_edit_capability *out_capability,
                                                     litryn_authored_edit_measurement *work)
@@ -1157,6 +1183,32 @@ litryn_result litryn_edit_formatted_projection_text(litryn_authored_formatted_te
         if (status != LITRYN_OK)
         {
             return status;
+        }
+        if (event.kind == LITRYN_AUTHORED_PROFILE_PIECE)
+        {
+            litryn_authored_profile_piece piece;
+            bool holds;
+            status = piece_holds(result, context->projection, context->block.first_event + i, text,
+                                 &piece, &holds);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            context->visible_start = visible ? context->visible_start : piece.start;
+            context->visible_start_text = visible ? context->visible_start_text : event.owner;
+            context->visible_end = piece.end;
+            context->visible_end_text = event.owner;
+            visible = true;
+            if (holds)
+            {
+                context->context = event.context;
+                context->text = (litryn_authored_origin){.start = piece.start,
+                                                         .length = piece.end - piece.start};
+                context->leaf_start = piece.start;
+                context->leaf_end = piece.end;
+                context->leaf_visible = true;
+            }
+            continue;
         }
         if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
         {
@@ -1350,7 +1402,8 @@ litryn_result litryn_edit_scoped_formatted_text_query(
             goto done;
         }
     }
-    status = litryn_edit_formatted_projection_text(&context, request->text, &capability, &work);
+    status = litryn_edit_formatted_projection_text(request->result, &context, request->text,
+                                                   &capability, &work);
     if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET &&
         !litryn_authored_handle_is_valid(request->text) && content_scope && content_scope->windowed)
     {

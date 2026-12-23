@@ -1673,12 +1673,12 @@ static inline litryn_result node(collector *c, litryn_authored_handle h,
 /* A text chunk's counts (PUBLISHING "The graph's text chunks"): the nodes of its item the walks
  * of every node read (graph_node in publishing_chunks.c; its own node among them when this counts
  * one more than its further identities), the nodes a reading of its text reads (semantic
- * invocations, empty inline formats, or one for an item so deep a reading stops in it), and its
- * `\page` and
- * `\spread` calls. */
+ * invocations, empty inline formats, or one for an item so deep a reading stops in it), its
+ * `\page` and `\spread` calls, and one for an item a reading reads: a part of its text. */
 #define LITRYN_PUBLISH_TEXT_NODES 0u
 #define LITRYN_PUBLISH_TEXT_READ 1u
 #define LITRYN_PUBLISH_TEXT_PAGES 2u
+#define LITRYN_PUBLISH_TEXT_PARTS 3u
 
 /* Each root child's text chunks, derived from c->derive where it can be, made whole otherwise;
  * and, with nothing left out, the nodes the walks of every node read (c->graph_nodes). */
@@ -1690,9 +1690,16 @@ const litryn_publishing_text_chunks *litryn_publish_text_chunks_of(const collect
                                                                    litryn_authored_handle body);
 /* The first item at or after from with a nonzero count in space, or SIZE_MAX. */
 size_t litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t space, size_t from);
-/* Append the authored handles the semantic reading visits, in story order. */
-litryn_result litryn_publish_read_children(const litryn_publishing_text_chunks *t,
-                                           litryn_vector *children);
+/* The parts of the text's items [from, end) a semantic reading reads, in order, appended to
+ * `parts` with their facts, held by their chunks. */
+litryn_result litryn_publish_read_parts(const litryn_publishing_text_chunks *t, size_t from,
+                                        size_t end, litryn_vector *parts);
+/* What the edits c->derive states did to the parts of story `story`, whose text is `t` (NULL: it
+ * has no chunks, and any part of it may differ), appended to `splices` (litryn_semantic_splice);
+ * the parts now in their place to `parts`, which its caller reserves for every item made. */
+litryn_result litryn_publish_part_splices(const collector *c,
+                                          const litryn_publishing_text_chunks *t, size_t story,
+                                          litryn_vector *parts, litryn_vector *splices);
 
 /* Walks every node a walk of every node reads, in handle order: c->graph_nodes when listed, else
  * every node (litryn_authored_result_next_node). */

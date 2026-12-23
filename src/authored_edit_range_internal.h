@@ -29,7 +29,7 @@ struct litryn_authored_format_range
     litryn_authored_origin paragraph_style; /* Proved existing symbol; zero means new scope. */
     /* A scope only a composition change writes (paragraph_scope_range_create): a paragraph style
      * refuses it. */
-    bool composition_only;
+    size_t subject_end; /* Where the id of a scope that has one ends, else 0. */
     /* A list item's, a caption's or a cell's scope: its paragraph style is its own `style:`
      * option, which a new style is written as (LANGUAGE §6), not a subject. */
     bool style_option;

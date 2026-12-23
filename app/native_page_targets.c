@@ -199,19 +199,12 @@ static litryn_result placed_entries(litryn_vector *out, litryn_authored_core_for
                                           : LITRYN_SEMANTIC_HEADING;
     const litryn_semantic_index *index =
         policy->semantics ? policy->semantics : litryn_publishing_semantics(policy->publishing);
-    const litryn_semantic_entry *entries = index ? index->entries.data : NULL;
     size_t first = 0;
-    while (index && first < index->entries.length && entries[first].story != policy->story)
-    {
-        ++first;
-    }
+    size_t entries = 0;
+    (void)litryn_semantic_story_entries(index, policy->story, &first, &entries);
     /* A story with no entry of the form has none placed: its paragraphs are not read. */
-    bool any = false;
-    for (size_t k = first; index && !any && k < index->entries.length; ++k)
-    {
-        any = entries[k].story == policy->story && entries[k].kind == kind;
-    }
-    if (!any)
+    litryn_semantic_cursor of_form = litryn_semantic_from(index, first, 1u << kind);
+    if (!entries || !litryn_semantic_next(&of_form) || of_form.place - first >= entries)
     {
         index = NULL;
     }
@@ -253,11 +246,11 @@ static litryn_result placed_entries(litryn_vector *out, litryn_authored_core_for
             entry = litryn_semantic_find_generated(index, policy->story, made.identity.occurrence);
         }
         if (!entry || entry->story != policy->story || entry->kind != kind ||
-            (size_t)(entry - entries) < first)
+            litryn_semantic_place(index, entry) < first)
         {
             continue;
         }
-        const litryn_native_heading heading = {.rank = (size_t)(entry - entries) - first,
+        const litryn_native_heading heading = {.rank = litryn_semantic_place(index, entry) - first,
                                                .line = i};
         TRY(litryn_vector_append(out, &heading, 1));
     }
@@ -927,7 +920,6 @@ static litryn_result join_forms(places *pl)
     const placed_page *pages = p->placed_pages.data;
     const placed_item *items = p->placed_items.data;
     litryn_vector *out[PLACED_FORMS] = {&p->headings, &p->placed_figures, &p->placed_tables};
-    const litryn_semantic_entry *entries = pl->ranked ? pl->ranked->entries.data : NULL;
     for (unsigned f = 0; f < PLACED_FORMS; ++f)
     {
         litryn_authored_handle previous = litryn_authored_handle_null();
@@ -972,12 +964,13 @@ static litryn_result join_forms(places *pl)
                                                                made.identity.occurrence);
                     }
                     if (!entry || entry->story != pl->policy->story ||
-                        entry->kind != placed_kinds[f] || (size_t)(entry - entries) < pl->first)
+                        entry->kind != placed_kinds[f] ||
+                        litryn_semantic_place(pl->ranked, entry) < pl->first)
                     {
                         continue;
                     }
                     const litryn_native_heading placed = {
-                        .rank = (size_t)(entry - entries) - pl->first,
+                        .rank = litryn_semantic_place(pl->ranked, entry) - pl->first,
                         .line = item->line == SIZE_MAX ? SIZE_MAX
                                                        : page_first_line(pl, n) + item->line};
                     TRY(litryn_vector_append(out[f], &placed, 1));
@@ -1127,20 +1120,14 @@ litryn_result litryn_native_page_places(
                  .counted = counted};
     pl.ranked =
         policy->semantics ? policy->semantics : litryn_publishing_semantics(policy->publishing);
-    const litryn_semantic_entry *entries = pl.ranked ? pl.ranked->entries.data : NULL;
-    while (pl.ranked && pl.first < pl.ranked->entries.length &&
-           entries[pl.first].story != policy->story)
-    {
-        ++pl.first;
-    }
+    size_t entries = 0;
+    (void)litryn_semantic_story_entries(pl.ranked, policy->story, &pl.first, &entries);
     /* A story's entries are one stretch: a form with none there is placed nowhere. */
-    for (size_t k = pl.first;
-         pl.ranked && k < pl.ranked->entries.length && entries[k].story == policy->story; ++k)
+    for (unsigned f = 0; entries && f < PLACED_FORMS; ++f)
     {
-        for (unsigned f = 0; f < PLACED_FORMS; ++f)
-        {
-            pl.forms |= entries[k].kind == placed_kinds[f] ? 1u << f : 0u;
-        }
+        litryn_semantic_cursor at =
+            litryn_semantic_from(pl.ranked, pl.first, 1u << placed_kinds[f]);
+        pl.forms |= litryn_semantic_next(&at) && at.place - pl.first < entries ? 1u << f : 0u;
     }
     TRY(litryn_vector_reserve_exact(&p->placed_pages, display->page_count + 1));
     placed_page *pages = p->placed_pages.data;

@@ -6,6 +6,7 @@
 #include "litryn/vector.h"
 #include "source_cursor.h"
 #include "source_metrics.h"
+#include "source_text.h"
 
 #ifndef LITRYN_ENABLE_SOURCE_METRICS
 #define LITRYN_ENABLE_SOURCE_METRICS 0
@@ -78,6 +79,7 @@ struct litryn_source
     litryn_source_node_id root;
     size_t length;
     litryn_u64 revision;
+    const litryn_source_text *text; /* This revision's (litryn_source_text_of), or none yet. */
     litryn_source_metrics metrics;
 };
 

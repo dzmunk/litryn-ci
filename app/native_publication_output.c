@@ -1769,8 +1769,8 @@ static litryn_result verify_cold(litryn_native_publication *p, litryn_evaluated_
     if (r == LITRYN_OK)
     {
         r = litryn_evaluated_publication_html(p->allocator, identity, count ? fresh : stories,
-                                              count, p->source.data, p->source.length, &parts, cap,
-                                              &cold);
+                                              count, p->source->bytes, p->source->length, &parts,
+                                              cap, &cold);
     }
     if (fresh)
     {
@@ -2411,7 +2411,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                                   .revision = scene.identity.revision,
                                                   .publication = scene.identity.frame,
                                                   .source_id = scene.identity.source,
-                                                  .source_bytes = p->source.length,
+                                                  .source_bytes = p->source->length,
                                                   .sections = sections};
     }
     litryn_inspection_view inspection;
@@ -3387,7 +3387,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
                                                 scene.identity.evaluation,
                                                 scene.identity.revision,
                                                 {scene.identity.source},
-                                                p->source.length};
+                                                p->source->length};
     litryn_serialization_end(profile, 3);
     /* Retained units are referred to, not copied into the output: each piece holds a reference
      * on its unit, so it outlives this retention's next update. */
@@ -3428,8 +3428,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         if (r == LITRYN_OK)
         {
             r = litryn_snapshot_source_cuts(retention ? &retention->source : NULL, change,
-                                            p->request.document.revision, p->source.data,
-                                            p->source.length, &cut_list, &source_list);
+                                            p->request.document.revision, p->source->bytes,
+                                            p->source->length, &cut_list, &source_list);
         }
         if (r == LITRYN_OK)
         {
@@ -3441,7 +3441,7 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         for (size_t k = 0;
              r == LITRYN_OK && p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY && k < source_count; ++k)
         {
-            if (litryn_source_chunk_end(p->source.data, p->source.length, source_cuts[k]) !=
+            if (litryn_source_chunk_end(p->source->bytes, p->source->length, source_cuts[k]) !=
                 source_cuts[k + 1])
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -3514,7 +3514,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     {
         litryn_serialization_begin(profile, 4);
         r = litryn_evaluated_publication_html(p->allocator, identity, stories, p->children.length,
-                                              p->source.data, p->source.length, &parts, cap, &html);
+                                              p->source->bytes, p->source->length, &parts, cap,
+                                              &html);
         litryn_serialization_end(profile, 4);
     }
     if (r == LITRYN_OK && source_cuts)

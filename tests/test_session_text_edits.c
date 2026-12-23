@@ -56,44 +56,44 @@ typedef enum edit_class
 {
     CLASS_SAME, /* the former route wrote the same bytes, or refused alike */
     /* The session is right: */
-    CLASS_LINE_ENDING,   /* a new separator takes the document's line ending, its first; the
-                            former route took one from its caller */
-    CLASS_STORY_EMPTIED, /* deleting a story's last text empties its braces (PUBLISHING
-                            "Continuation"); the former route left `\blankline`, as a paragraph
-                            among others still does (the cases with a `Tail` paragraph) */
-    CLASS_NO_VACANCY,    /* where the former route left a right vacancy or a caret in an
-                            existing gap, the session, which has no vacant-gap caret
-                            (OUTPUT), writes a `\blankline` paragraph */
-    CLASS_GAP_TARGET,    /* the former caret was a paragraph-start gap; the session's caret at
-                            that byte is in the text beside it */
-    CLASS_NO_STOP,       /* the former caret, before a space that follows a fixed-width
-                            space, has no stop of its own: the session's is after that space,
-                            which merges into it and stays (LANGUAGE §8) */
-    CLASS_VISIBLE_NOOP,  /* typing over a selection what it already shows keeps its bytes
-                            (a space over `\space` or a run of spaces) */
-    CLASS_ADMITS,        /* the session writes what the former route's narrower profiles
-                            refused or left alone: an empty replacement deletes, a line break
-                            in a wrapper, Strong inside a `\format`, a soft space kept as
-                            `\space` at a paragraph's edge, hyphens joined into `--` (prose),
-                            text beside `--keep` (prose) or a comment line, an empty
-                            paragraph deleted across a comment line (the comment is no
-                            barrier, the maintainer's ruling of 4 Dec); a paragraph with a
-                            comment line inside it, paragraphs joined across one, a
-                            selection holding a comment line whole with its text, which
-                            deletes it (the brief of 5 Dec); and what the general edit takes
-                            (EDITING "The general edit"): a range over an empty wrapper or a
-                            forced break, Enter over all of a paragraph's text, a deletion
-                            leaving a line between forced breaks, comments kept at the edge */
-    CLASS_SEAM_SPACES,   /* Enter leaves the spaces beside it where they are written, and a
-                            join keeps the spaces written at the seam, the left paragraph's
-                            when both have some (EDITING "Enter", "Joins"), so Enter and a
-                            join undo each other byte for byte; the former route dropped them */
-    CLASS_MARKER_SIDE,   /* a marker goes with the line endings of one side only, the other's
-                            staying as written (EDITING "Marker correction"); the former route
-                            rewrote the separator */
+    CLASS_LINE_ENDING,    /* a new separator takes the document's line ending, its first; the
+                             former route took one from its caller */
+    CLASS_STORY_EMPTIED,  /* deleting a story's last text empties its braces (PUBLISHING
+                             "Continuation"); the former route left `\blankline`, as a paragraph
+                             among others still does (the cases with a `Tail` paragraph) */
+    CLASS_NO_VACANCY,     /* where the former route left a right vacancy or a caret in an
+                             existing gap, the session, which has no vacant-gap caret
+                             (OUTPUT), writes a `\blankline` paragraph */
+    CLASS_GAP_TARGET,     /* the former caret was a paragraph-start gap; the session's caret at
+                             that byte is in the text beside it */
+    CLASS_NO_STOP,        /* the former caret, before a space that follows a fixed-width
+                             space, has no stop of its own: the session's is after that space,
+                             which merges into it and stays (LANGUAGE §8) */
+    CLASS_VISIBLE_NOOP,   /* typing over a selection what it already shows keeps its bytes
+                             (a space over `\space` or a run of spaces) */
+    CLASS_ADMITS,         /* the session writes what the former route's narrower profiles
+                             refused or left alone: an empty replacement deletes, a line break
+                             in a wrapper, Strong inside a `\format`, a soft space kept as
+                             `\space` at a paragraph's edge, hyphens joined into `--` (prose),
+                             text beside `--keep` (prose) or a comment line, an empty
+                             paragraph deleted across a comment line (the comment is no
+                             barrier, the maintainer's ruling of 4 Dec); a paragraph with a
+                             comment line inside it, paragraphs joined across one, a
+                             selection holding a comment line whole with its text, which
+                             deletes it (the brief of 5 Dec); and what the general edit takes
+                             (EDITING "The general edit"): a range over an empty wrapper or a
+                             forced break, Enter over all of a paragraph's text, a deletion
+                             leaving a line between forced breaks, comments kept at the edge */
+    CLASS_SEAM_SPACES,    /* Enter leaves the spaces beside it where they are written, and a
+                             join keeps the spaces written at the seam, the left paragraph's
+                             when both have some (EDITING "Enter", "Joins"), so Enter and a
+                             join undo each other byte for byte; the former route dropped them */
+    CLASS_MARKER_SIDE,    /* a marker goes with the line endings of one side only, the other's
+                             staying as written (EDITING "Marker correction"); the former route
+                             rewrote the separator */
+    CLASS_BLANK_ENDPOINT, /* a range starting or ending at a `\blankline` marker: the marker goes
+                             with what is taken there (EDITING "The general edit") */
     /* The former route admitted what the contract refuses: */
-    CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline` marker: blank
-                              cells are no cross-target range's endpoints (OUTPUT) */
     CLASS_INSIDE_GRAPHEME, /* the caret stood inside a grapheme: between a space (an explicit
                               one too) and the combining mark shaped apart from it, as the
                               former route had it, or between the texts of a grapheme across

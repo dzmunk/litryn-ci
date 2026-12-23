@@ -828,6 +828,30 @@ static bool speculate_counted(litryn_allocator allocator,
     return kept;
 }
 
+/* Leaves `graph` to the next composition of this compile (litryn_publication_compile_request
+ * .passed), or lets it go where there is none. */
+static void pass_graph(const litryn_publication_compile_request *q, litryn_publishing *graph)
+{
+    if (q->passed && graph)
+    {
+        litryn_publishing_destroy(*q->passed);
+        *q->passed = graph;
+    }
+    else
+    {
+        litryn_publishing_destroy(graph);
+    }
+}
+
+/* Lets a composition go before the next one, all but its graph. */
+static void pass_over(const litryn_publication_compile_request *q, litryn_publication_compiled *out)
+{
+    litryn_publishing *graph = out->graph;
+    out->graph = NULL;
+    litryn_publication_compiled_destroy(out);
+    pass_graph(q, graph);
+}
+
 /* One composition of the whole publication with a page table, its text going around the objects
  * in text with a wrap where `wraps` stand them (none on the first): sizing and production read the
  * same values, so a paginate's page count follows the text those values make. */
@@ -856,9 +880,14 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
         }
         if (q->first_pages)
         {
-            litryn_publishing_destroy(built);
+            pass_graph(q, built);
             return LITRYN_ERROR_LIMIT;
         }
+    }
+    else if (q->passed)
+    {
+        built = *q->passed;
+        *q->passed = NULL;
     }
     litryn_publishing_report minimum = {0};
     litryn_result r = LITRYN_OK;
@@ -869,8 +898,8 @@ compose_once(litryn_allocator allocator, const litryn_publication_compile_reques
     }
     else
     {
-        /* Even a rejected count was built from this authored result. Borrow
-         * its items until the minimum graph has taken its own references. */
+        /* Even a rejected count, or an earlier pass's graph, was built from this authored
+         * result. Borrow its items until the minimum graph has taken its own references. */
         litryn_document_request seed = document;
         seed.document.publishing = built;
         seed.document.pictures = NULL;
@@ -1054,7 +1083,7 @@ static litryn_result compile_once(litryn_allocator allocator,
         {
             memcpy(next, found, count * sizeof(*next));
         }
-        litryn_publication_compiled_destroy(out);
+        pass_over(q, out);
         litryn_publication_compile_report_release(report);
         if (held)
         {
@@ -1391,7 +1420,9 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         return r;
     }
     litryn_semantic_pages pages = {0};
+    litryn_publishing *passed = NULL;
     litryn_publication_compile_request stopped = *q;
+    stopped.passed = &passed;
     size_t searches = 0;
     /* An edit inside one paragraph that moves no line of the first pass leaves the pages it set
      * as they were, so the second is composed with them alone (PUBLISHING "The first pass's
@@ -1430,7 +1461,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
             {
                 break;
             }
-            litryn_publication_compiled_destroy(out);
+            pass_over(&stopped, out);
             litryn_publication_compile_report_release(report);
             stopped.exact_pages = ++stopped.stop_passes < 3 ? highest : 0;
             r = compile_once(allocator, &stopped, &pages, out, report);
@@ -1448,10 +1479,11 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
                 }
             }
             stopped = *q;
+            stopped.passed = &passed;
             stopped.first_pages = NULL;
             if (!held)
             {
-                litryn_publication_compiled_destroy(out);
+                pass_over(&stopped, out);
                 litryn_publication_compile_report_release(report);
                 *report = (litryn_publication_compile_report){.flow = {.failed = SIZE_MAX}};
                 r = litryn_story_store_restore(q->stories, q->checkpoint);
@@ -1525,7 +1557,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
         }
         const size_t searched = report->produced.total.layout.reuse_misses;
         searches = searched > SIZE_MAX - searches ? SIZE_MAX : searches + searched;
-        litryn_publication_compiled_destroy(out);
+        pass_over(&stopped, out);
         litryn_publication_compile_report_release(report);
         pages = set;
     }
@@ -1536,6 +1568,7 @@ litryn_result litryn_publication_compile(litryn_allocator allocator,
     {
         litryn_publication_first_pages_release(&report->settled_pages);
     }
+    litryn_publishing_destroy(passed);
     litryn_vector_destroy(&changed);
     litryn_vector_destroy(&tables[0]);
     litryn_vector_destroy(&tables[1]);

@@ -1,0 +1,342 @@
+#include "live_session_internal.h"
+#include <string.h>
+
+/* Where the command's caret or selection stands (litryn_live_before), by the source places of its
+ * two stops, its moving end the second; `anchor` the first's stop, `last_target` the second's
+ * target. */
+static litryn_result record_before(litryn_live_session *s, const litryn_native_presentation *owner,
+                                   const litryn_evaluated_snapshot *view, size_t anchor,
+                                   size_t last_target, const litryn_native_edit_source *from,
+                                   const litryn_native_edit_source *to)
+{
+    litryn_native_edit_cell cell;
+    bool hangs = false;
+    litryn_result r = litryn_native_edit_read_cell(owner->interaction.geometry, anchor / 2, &cell);
+    if (r == LITRYN_OK && anchor % 2)
+    {
+        r = litryn_native_edit_hanging(owner->interaction.geometry, anchor / 2, &hangs);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const bool backward = to->position < from->position;
+    const litryn_native_edit_source *first = backward ? to : from;
+    const litryn_native_edit_source *last = backward ? from : to;
+    s->before = (litryn_authored_edit_post_selection){
+        .source_id = view->identity.source_id,
+        .revision = view->identity.revision,
+        .start = first->position,
+        .length = last->position - first->position,
+        .start_affinity = first->affinity,
+        .end_affinity = last->affinity,
+        .kind = litryn_live_target_post_kind(&owner->edits, backward ? last_target : cell.target),
+        .end_kind =
+            litryn_live_target_post_kind(&owner->edits, backward ? cell.target : last_target),
+        .upstream = hangs,
+        .backward = backward};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
+                                        native_selection *out)
+{
+    if (!s || !out || !s->policy.editable || !s->policy.native || !s->state.derived)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result r = association(s, id.epoch, id.revision);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (s->state.edit_operations == 1000000)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    const litryn_live_snapshot *good = &s->good.info;
+    if (!good->publication || good->epoch != id.epoch || good->generation != id.generation ||
+        good->revision != id.revision || good->attempt != id.attempt ||
+        good->publication != id.publication)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    const litryn_native_presentation *owner = &s->good.native;
+    if (scene)
+    {
+        litryn_native_scene_view current;
+        r = litryn_native_scene_get(scene, &current);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        if (id.evaluation != current.identity.evaluation ||
+            id.resources != current.identity.resources)
+        {
+            return LITRYN_ERROR_REVISION_MISMATCH;
+        }
+        litryn_native_scene_ref target;
+        litryn_native_scene_ref anchor;
+        litryn_native_scene_ref focus;
+        r = litryn_native_scene_target(scene, current.identity, id.target, &target);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_native_scene_stop(scene, current.identity, id.anchor, &anchor);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_native_scene_stop(scene, current.identity, id.focus, &focus);
+        }
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        if (target.story != anchor.story || target.story != focus.story)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        size_t count;
+        size_t visits;
+        r = litryn_native_edit_range(current.interaction, current.identity, id.anchor, id.focus,
+                                     (litryn_inspection_scratch){0}, NULL, 0, &count, &visits);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_live_story_current(s, target.story);
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_native_scene_child(scene, target.story, &owner);
+        }
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+#ifdef LITRYN_TEXT_OPTIMIZER
+        s->typed_page = litryn_native_publication_story_page(s->good.complete, target.story);
+#endif
+        id.target = target.local;
+        id.anchor = anchor.local;
+        id.focus = focus.local;
+    }
+    litryn_evaluated_snapshot view;
+    r = litryn_evaluated_get(litryn_render_frame_semantics(owner->frame), &view);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if ((!scene && view.identity.evaluation != id.evaluation) ||
+        litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts)) != id.resources)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const litryn_forward_targets *targets = &owner->edits;
+    if (id.target >= litryn_forward_target_count(targets))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_native_edit_capture *geometry = &owner->interaction;
+    litryn_native_edit_view descriptors;
+    r = litryn_native_edit_get(geometry->geometry, &descriptors);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_native_edit_stop anchor;
+    litryn_native_edit_stop focus;
+    r = litryn_native_edit_stop_get(geometry->geometry, descriptors.identity, id.anchor, &anchor);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_native_edit_stop_get(geometry->geometry, descriptors.identity, id.focus, &focus);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (anchor.target != id.target || id.anchor >= geometry->stop_count ||
+        id.focus >= geometry->stop_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* In a publication the range was proved on its index above, over these same cells, and
+     * the story keeps only its descriptors; a selected story is its own index. */
+    if (!scene)
+    {
+        size_t count;
+        size_t visits;
+        r = litryn_native_edit_range(geometry->geometry, descriptors.identity, id.anchor, id.focus,
+                                     (litryn_inspection_scratch){0}, NULL, 0, &count, &visits);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_native_edit_source_reader sources = {.capture = geometry};
+    litryn_native_edit_source left;
+    litryn_native_edit_source right;
+    r = litryn_native_edit_source_read(&sources, id.anchor, &left);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_native_edit_source_read(&sources, id.focus, &right);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    size_t first_target = anchor.target;
+    size_t last_target = focus.target;
+    if (!s->before.source_id.value && left.position != SIZE_MAX && right.position != SIZE_MAX)
+    {
+        r = record_before(s, owner, &view, id.anchor, focus.target, &left, &right);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    if (left.position > right.position)
+    {
+        first_target = focus.target;
+        last_target = anchor.target;
+        litryn_native_edit_source t = left;
+        left = right;
+        right = t;
+    }
+    if (left.position == right.position)
+    {
+        /* Coincident source positions may be distinct wrap placements. The
+         * active focus supplies the affinity of a collapsed selection. */
+        left = right;
+    }
+    litryn_authored_edit_selection selection = {left.position, right.position - left.position,
+                                                left.affinity, right.affinity};
+    if (selection.length)
+    {
+        selection.start_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+        selection.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    }
+    size_t logical = anchor.logical < focus.logical ? anchor.logical : focus.logical;
+    size_t logical_length = anchor.logical < focus.logical ? focus.logical - anchor.logical
+                                                           : anchor.logical - focus.logical;
+    *out = (native_selection){view,
+                              owner,
+                              id.target,
+                              selection,
+                              first_target,
+                              last_target,
+                              logical,
+                              logical_length,
+                              anchor.target != focus.target,
+                              0,
+                              0};
+    return LITRYN_OK;
+}
+
+litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_target id,
+                                  void *destination, size_t capacity, size_t *length)
+{
+    if (!length || (!destination && capacity))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    native_selection proof;
+    litryn_result result = litryn_live_selection_get(s, id, &proof);
+    if (result != LITRYN_OK)
+    {
+        return result;
+    }
+    if (!proof.source.length && !proof.logical_length)
+    {
+        *length = 0;
+        return LITRYN_OK;
+    }
+    const size_t first = litryn_live_selection_paragraph(&proof, proof.first_target);
+    const size_t last = litryn_live_selection_paragraph(&proof, proof.last_target);
+    const litryn_evaluated_snapshot *view = &proof.view;
+    if (first > last || last >= view->paragraph_count || proof.logical > view->text_length ||
+        proof.logical_length > view->text_length - proof.logical)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t end = proof.logical + proof.logical_length;
+    const litryn_text_paragraph left = view->paragraphs[first];
+    const litryn_text_paragraph right = view->paragraphs[last];
+    if (proof.logical < left.logical_start ||
+        proof.logical - left.logical_start > left.logical_length || end < right.logical_start ||
+        end - right.logical_start > right.logical_length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (last - first > SIZE_MAX - proof.logical_length)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    /* An inline object (LANGUAGE §5) is no text (its U+FFFC would paste as a character), so the
+     * text round it is copied; one with none round it is not. Source copies its command. */
+    unsigned char *out = destination;
+    size_t chunk = 0;
+    size_t probes = 0;
+    size_t count = 0;
+    bool text = false;
+    bool object = false;
+    size_t item = litryn_text_item_search(&view->records, &chunk, LITRYN_TEXT_ITEM_ENDS_PAST,
+                                          proof.logical, 0, &probes);
+    for (size_t i = first; i <= last; ++i)
+    {
+        const litryn_text_paragraph p = view->paragraphs[i];
+        const size_t finish = i == last ? end : p.logical_start + p.logical_length;
+        size_t at = i == first ? proof.logical : p.logical_start;
+        while (at < finish)
+        {
+            size_t stop = finish;
+            size_t next = finish;
+            for (; item < view->item_count; ++item)
+            {
+                const litryn_text_item held = litryn_evaluated_item_at(view, &chunk, item);
+                if (held.logical_start >= finish)
+                {
+                    break;
+                }
+                if (held.kind == LITRYN_TEXT_ITEM_OBJECT &&
+                    held.logical_start + held.logical_length > at)
+                {
+                    stop = held.logical_start > at ? held.logical_start : at;
+                    next = held.logical_start + held.logical_length;
+                    object = true;
+                    break;
+                }
+            }
+            if (stop > at)
+            {
+                if (out && (capacity < count || capacity - count < stop - at))
+                {
+                    return LITRYN_ERROR_LIMIT;
+                }
+                if (out)
+                {
+                    memcpy(out + count, view->text + at, stop - at);
+                }
+                count += stop - at;
+                text = true;
+            }
+            at = next;
+        }
+        if (i != last)
+        {
+            if (out && capacity <= count)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            if (out)
+            {
+                out[count] = '\n';
+            }
+            ++count;
+        }
+    }
+    if (object && !text)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *length = count;
+    return LITRYN_OK;
+}

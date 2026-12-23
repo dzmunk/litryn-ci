@@ -295,8 +295,8 @@ annotations at start and end (NONE, WORD_START, WORD_END, BOTH), `bent`, `contin
 
 - **TEXT_CLUSTER** (0).
 - **BLANK_PARAGRAPH** (1): a `\blankline` paragraph's line: no cluster, zero length, full measure,
-  one even stop at the line's origin (centred with the paragraph). A point returns it; a collapsed
-  range has no highlight; adjacency returns NONE.
+  one even stop at the line's origin (centred with the paragraph). A point returns it, and a range
+  starting there holds it; a collapsed range has no highlight; adjacency returns NONE.
 - **VACANT_GAP** (2): zero length, no cluster, RTL or suppression, a flag marking its right edge. A
   positive rectangle has a GAP region in TARGET state; a zero-width one serves relocation only. GAP
   queries never cross targets; authority needs zero-child supplied Content.
@@ -314,7 +314,7 @@ One C implementation answers point-to-stop, same-group ranges, logical adjacency
 (`litryn_edit_move`, exact signed preferred x) from bounded indexes, without allocation or source,
 font or layout access. A horizontal press moves one visible position (co-located affinities resolve
 to `after`, a boundary at a soft line end to the next line's start); carets cross into adjacent Text or blanks of their group and move vertically along its
-lines; other ties refuse. Blanks may lie inside a range, never end one across targets; GAP cells and
+lines; other ties refuse. Blanks may lie inside a range and end one; GAP cells and
 other groups never contribute. The range index answers in O(log N + K), two size_t a cell.
 JavaScript supplies only transformed input and opaque IDs and stops. Eligibility, bidi and
 relocation are [EDITING](EDITING.md#stops)'s. Spacing, expansion, tracking, optical origins and

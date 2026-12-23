@@ -85,3 +85,33 @@ test('a selection made after another keeps the states shown until its own are re
     show({ state: 'busy' }, false);
     assert.deepEqual(store.get().selection.formats, { state: 'busy' }, 'nothing read yet to keep');
 });
+
+test('while work is in flight, a selection still being read stays being read', async () => {
+    const { store, writers, show, rereads } = setup();
+    writers.selection.set({ formats: { state: 'busy' } });
+    writers.session.set({ busy: true });
+    await task();
+    show({ state: 'none' }, false);
+    assert.deepEqual(store.get().selection.formats, { state: 'busy' }, 'none is not known yet');
+    show({ state: 'busy' }, false);
+    assert.deepEqual(store.get().selection.formats, { state: 'busy' }, 'still being read');
+    writers.session.set({ busy: false });
+    await task();
+    assert.equal(rereads.length, 1, 'read again once the session is free');
+    const read: Formats = { ...armed, caret: false };
+    show(read, false);
+    assert.equal(store.get().selection.formats, read, 'its reading shows');
+});
+
+test('while work is in flight a reading shows at once, and none stands where none was', async () => {
+    const { store, writers, show } = setup();
+    writers.selection.set({ formats: { state: 'busy' } });
+    writers.publication.set({ current: false });
+    await task();
+    const read: Formats = { ...armed, caret: false, strong: fact(false) };
+    show(read, false);
+    assert.equal(store.get().selection.formats, read, 'a reading is never held');
+    writers.selection.set({ formats: { state: 'none' } });
+    show({ state: 'none' }, false);
+    assert.deepEqual(store.get().selection.formats, { state: 'none' }, 'nothing selected stays so');
+});

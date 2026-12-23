@@ -104,8 +104,31 @@ typedef enum litryn_authored_profile_event_kind
     /* An inline object (LANGUAGE §5) in a windowed projection: one opaque atom of its
      * paragraph's flow, its owner the construct and fragment_length its whole extent. Visible,
      * never text: a range wholly over it, with text around or none, is the anchored planner's. */
-    LITRYN_AUTHORED_PROFILE_ATOM
+    LITRYN_AUTHORED_PROFILE_ATOM,
+    /* The same where the request asks for pieces, inside the window too: what a format of the text
+     * around it takes whole, carries or passes over (litryn_authored_profile_projection_piece). */
+    LITRYN_AUTHORED_PROFILE_PIECE
 } litryn_authored_profile_event_kind;
+
+/* What a format does with a piece of its paragraph's flow that is not plain text. */
+typedef enum litryn_authored_profile_piece_kind
+{
+    LITRYN_AUTHORED_PROFILE_PIECE_TEXT = 0, /* Shows marks and text properties: code, a \ref, a
+                                             * field, a note's mark, what a command makes. */
+    LITRYN_AUTHORED_PROFILE_PIECE_MATHS,    /* Shows text properties, no mark. */
+    LITRYN_AUTHORED_PROFILE_PIECE_OBJECT,   /* Shows neither. */
+    LITRYN_AUTHORED_PROFILE_PIECE_PROBLEM   /* Source with a problem: its bytes are left alone. */
+} litryn_authored_profile_piece_kind;
+
+typedef struct litryn_authored_profile_piece
+{
+    litryn_authored_profile_piece_kind kind;
+    size_t start, end;
+    /* A \verb's literal text, which may be formatted in part; empty for any other piece. */
+    size_t text_start, text_end;
+    bool elsewhere; /* A document command's use: its text is made elsewhere, so no caret of this
+                     * paragraph's stands at the use's own ends. */
+} litryn_authored_profile_piece;
 
 typedef struct litryn_authored_profile_event
 {
@@ -159,12 +182,21 @@ typedef struct litryn_authored_realized
 {
     bool (*object)(const void *context, litryn_authored_handle construct);
     const void *context;
+    /* Whether a problem's stand-in answered it (LANGUAGE "Problems and their stand-ins"), as an
+     * unknown command's, which source alone cannot tell from a document command's use either. */
+    bool (*problem)(const void *context, litryn_authored_handle construct);
 } litryn_authored_realized;
 
 static inline bool litryn_authored_realized_object(litryn_authored_realized realized,
                                                    litryn_authored_handle construct)
 {
     return realized.object && realized.object(realized.context, construct);
+}
+
+static inline bool litryn_authored_realized_problem(litryn_authored_realized realized,
+                                                    litryn_authored_handle construct)
+{
+    return realized.problem && realized.problem(realized.context, construct);
 }
 
 typedef struct litryn_authored_profile_request
@@ -180,6 +212,7 @@ typedef struct litryn_authored_profile_request
      * separator parts from [window_start, window_end] is an opaque neighbour, never projected. */
     bool windowed;
     size_t window_start, window_end;
+    bool pieces; /* A windowed projection for a format: LITRYN_AUTHORED_PROFILE_PIECE. */
     /* A windowed projection takes each as one atom of its paragraph's flow. */
     litryn_authored_realized realized;
 } litryn_authored_profile_request;
@@ -204,6 +237,9 @@ size_t litryn_authored_profile_projection_context_count(
 size_t litryn_authored_profile_projection_event_count(
     const litryn_authored_profile_projection *projection);
 
+litryn_result
+litryn_authored_profile_projection_piece(const litryn_authored_profile_projection *projection,
+                                         size_t event, litryn_authored_profile_piece *out);
 litryn_result
 litryn_authored_profile_projection_block(const litryn_authored_profile_projection *projection,
                                          size_t index, litryn_authored_profile_block *out_block);

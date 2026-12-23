@@ -173,6 +173,10 @@ typedef struct litryn_publication_compile_request
     /* The compile's own, while it composes with `counted` (litryn_native_publication_request.
      * graph_counted); a caller leaves it false. */
     bool graph_counted;
+    /* The compile's own, for each composition after its first; a caller leaves it NULL. The graph
+     * the last one composed with, or NULL: of the same source at other counts, so the next graph
+     * takes its text's items and numbers from it. Its holder's until the composition takes it. */
+    litryn_publishing **passed;
     /* Optional: this exact source's graph as litryn_publishing_build_libraries gives it with no
      * occurrence counts, already built by the caller. The compile takes its result and zeroes
      * *minimum; NULL builds it. */

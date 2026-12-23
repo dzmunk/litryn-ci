@@ -16,35 +16,20 @@
             return status_; \
     } while (0)
 
-/* A figure kind's own counter: its name ("" the default), count and restart. */
-typedef struct figure_counter
-{
-    const char *kind; /* Its first figure's, in the index's text. */
-    /* Its label when no numbering gives one, held there too: "Figure {n}", "Listing {n}", or any
-     * other kind's name capitalised. */
-    const char *fallback;
-    unsigned count, reset;
-} figure_counter;
-
 typedef struct walker
 {
-    litryn_semantic_index *index;
+    litryn_semantic_facts *facts;  /* What is read goes there, */
+    litryn_semantic_records *into; /* the item's own records or its notes' bodies'. */
+    litryn_allocator allocator;
+    litryn_held_text *text; /* Where names and titles are held: the facts'. */
     const litryn_source *source;
     litryn_source_id source_id;
     const litryn_authored_result *authored;
-    size_t story;
-    bool reading, declares, calls, non_printing;
-    unsigned list_depth;
-    bool numbered_figure; /* Inside a figure of a reading story: its caption is counted. */
+    unsigned list_depth, open_calls;
+    bool numbered_figure; /* Inside a figure or table: its caption is an entry. */
     /* The last figure's picture: a use of an artwork written directly there is no call. */
     litryn_authored_handle picture;
-    litryn_semantic_artworks artworks; /* A use of one written in text is no call either. */
-    size_t parent_item;                /* The item this content is in, or SIZE_MAX. */
-    /* This text's endnotes no \\endnotes has collected yet: their bodies are read where one
-     * collects them, as they are shown. */
-    litryn_vector *endnotes;
-    /* This text's footnotes, whose bodies are read at its end, where they are entered. */
-    litryn_vector *footnotes;
+    size_t parent_item;                       /* The item this content is in, or SIZE_MAX. */
     litryn_semantic_numbering list_numbering; /* The innermost list's own `numbering:`. */
     const char *list_style;                   /* Its `style:`, "" without one. */
 } walker;
@@ -67,19 +52,59 @@ static bool same_name(const char *a, const char *b)
     return !strcmp(a ? a : "", b ? b : "");
 }
 
-litryn_result litryn_semantic_index_add(litryn_semantic_index *x, const litryn_semantic_entry *e)
+/* An entry's or a reference's names, or an issue's, held in `text`. */
+static litryn_result hold_names(litryn_held_text *text, const char **names[], size_t count)
 {
-    litryn_vector_clear(&x->reading);
+    for (size_t i = 0; i < count; ++i)
+    {
+        TRY(litryn_held_text_copy(text, *names[i], names[i]));
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_semantic_index_add(litryn_semantic_index *x, const litryn_semantic_index *from,
+                                        const litryn_semantic_entry *e)
+{
     litryn_semantic_entry copy = *e;
-    TRY(litryn_held_text_copy(&x->text, e->title, &copy.title));
-    TRY(litryn_held_text_copy(&x->text, e->number, &copy.number));
-    TRY(litryn_held_text_copy(&x->text, e->label, &copy.label));
-    TRY(litryn_held_text_copy(&x->text, e->style, &copy.style));
-    TRY(litryn_held_text_copy(&x->text, e->figure_kind, &copy.figure_kind));
+    if (from)
+    {
+        copy.in_item = litryn_semantic_written(from, e->item, e->in_item);
+        copy.label_in_item = litryn_semantic_written(from, e->item, e->label_in_item);
+        copy.text_in_item = litryn_semantic_written(from, e->item, e->text_in_item);
+    }
+    copy.item = litryn_authored_handle_null();
+    const char **names[] = {&copy.title, &copy.number, &copy.label, &copy.style, &copy.figure_kind};
+    TRY(hold_names(&x->text, names, sizeof(names) / sizeof(*names)));
     TRY(litryn_held_text_hold(&x->text, e->numbering.format, e->numbering.length,
                               &copy.numbering.format));
-    return litryn_vector_append(&x->entries, &copy, 1);
+    return litryn_vector_append(&x->collected.entries, &copy, 1);
 }
+
+litryn_result litryn_semantic_index_add_reference(litryn_semantic_index *x,
+                                                  const litryn_semantic_index *from,
+                                                  const litryn_semantic_reference *r)
+{
+    litryn_semantic_reference copy = *r;
+    if (from)
+    {
+        copy.in_item = litryn_semantic_written(from, r->item, r->in_item);
+        copy.target_in_item = litryn_semantic_written(from, r->item, r->target_in_item);
+    }
+    copy.item = litryn_authored_handle_null();
+    TRY(litryn_held_text_copy(&x->text, r->label, &copy.label));
+    return litryn_vector_append(&x->collected.references, &copy, 1);
+}
+
+litryn_result litryn_semantic_index_add_issue(litryn_semantic_index *x,
+                                              const litryn_semantic_issue *issue)
+{
+    litryn_semantic_issue copy = *issue;
+    TRY(litryn_held_text_copy(&x->text, issue->label, &copy.label));
+    return litryn_vector_append(&x->collected.issues, &copy, 1);
+}
+
+static litryn_result records_init(litryn_semantic_records *r, litryn_allocator a);
+static void records_destroy(litryn_semantic_records *r);
 
 litryn_result litryn_semantic_index_init(litryn_semantic_index *x, litryn_allocator allocator)
 {
@@ -89,41 +114,22 @@ litryn_result litryn_semantic_index_init(litryn_semantic_index *x, litryn_alloca
     }
     *x = (litryn_semantic_index){.allocator = allocator, .title = "", .authors = ""};
     litryn_held_text_init(&x->text, allocator);
-    TRY(litryn_vector_init(&x->entries, allocator, sizeof(litryn_semantic_entry),
-                           _Alignof(litryn_semantic_entry)));
-    TRY(litryn_vector_init(&x->issues, allocator, sizeof(litryn_semantic_issue),
-                           _Alignof(litryn_semantic_issue)));
-    TRY(litryn_vector_init(&x->reading, allocator, 1, 1));
-    TRY(litryn_vector_init(&x->by_node, allocator, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&x->by_label, allocator, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&x->by_occurrence, allocator, sizeof(size_t), _Alignof(size_t)));
+    TRY(records_init(&x->collected, allocator));
     TRY(litryn_vector_init(&x->stories, allocator, sizeof(litryn_semantic_story),
                            _Alignof(litryn_semantic_story)));
-    TRY(litryn_vector_init(&x->styles, allocator, sizeof(litryn_semantic_style),
-                           _Alignof(litryn_semantic_style)));
-    TRY(litryn_vector_init(&x->figure_kinds, allocator, sizeof(figure_counter),
-                           _Alignof(figure_counter)));
-    TRY(litryn_vector_init(&x->empty_bodies, allocator, sizeof(litryn_authored_origin),
-                           _Alignof(litryn_authored_origin)));
-    return litryn_vector_init(&x->references, allocator, sizeof(litryn_semantic_reference),
-                              _Alignof(litryn_semantic_reference));
+    return litryn_vector_init(&x->styles, allocator, sizeof(litryn_semantic_style),
+                              _Alignof(litryn_semantic_style));
 }
 
 void litryn_semantic_index_destroy(litryn_semantic_index *x)
 {
     if (x)
     {
-        litryn_vector_destroy(&x->entries);
-        litryn_vector_destroy(&x->issues);
-        litryn_vector_destroy(&x->reading);
-        litryn_vector_destroy(&x->by_node);
-        litryn_vector_destroy(&x->by_label);
-        litryn_vector_destroy(&x->by_occurrence);
+        litryn_semantic_numbers_drop(x->numbers);
+        x->numbers = NULL;
+        records_destroy(&x->collected);
         litryn_vector_destroy(&x->stories);
         litryn_vector_destroy(&x->styles);
-        litryn_vector_destroy(&x->figure_kinds);
-        litryn_vector_destroy(&x->empty_bodies);
-        litryn_vector_destroy(&x->references);
         litryn_held_text_destroy(&x->text);
     }
 }
@@ -145,14 +151,6 @@ static litryn_result whole(const walker *w, litryn_authored_handle node,
     }
     *out = (litryn_authored_origin){0};
     return LITRYN_OK;
-}
-
-static litryn_result issue(litryn_semantic_index *x, litryn_semantic_issue_kind kind,
-                           litryn_authored_origin origin, const char *label)
-{
-    litryn_semantic_issue item = {.kind = kind, .origin = origin};
-    TRY(litryn_held_text_copy(&x->text, label, &item.label));
-    return litryn_vector_append(&x->issues, &item, 1);
 }
 
 static litryn_result option(const walker *w, litryn_authored_handle node, const char *key,
@@ -213,7 +211,7 @@ static litryn_result hold_symbol(const walker *w, litryn_authored_handle value, 
         return LITRYN_OK;
     }
     char *held = NULL;
-    TRY(litryn_held_text_make(&w->index->text, where->length, &held));
+    TRY(litryn_held_text_make(w->text, where->length, &held));
     TRY(litryn_authored_result_copy_origin(w->authored, where, w->source_id, w->source, held));
     *out = held;
     return LITRYN_OK;
@@ -351,7 +349,7 @@ static litryn_result numbering_value(const walker *w, litryn_authored_handle val
         return LITRYN_OK;
     }
     litryn_vector text = {0};
-    TRY(litryn_vector_init(&text, w->index->allocator, 1, 1));
+    TRY(litryn_vector_init(&text, w->allocator, 1, 1));
     bool valid = false;
     size_t read = 0;
     litryn_result r = litryn_authored_decode_string(w->source, w->source_id, w->authored, value,
@@ -367,14 +365,14 @@ static litryn_result numbering_value(const walker *w, litryn_authored_handle val
                                                   ? LITRYN_SEMANTIC_LIST_FORMAT_CODE
                                                   : LITRYN_SEMANTIC_FORMAT_CODE};
         r = litryn_authored_string_span(w->authored, value, at, fault, &item.origin);
-        r = r == LITRYN_OK ? litryn_held_text_copy(&w->index->text, NULL, &item.label) : r;
-        r = r == LITRYN_OK ? litryn_vector_append(&w->index->issues, &item, 1) : r;
+        r = r == LITRYN_OK ? litryn_held_text_copy(w->text, NULL, &item.label) : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&w->into->issues, &item, 1) : r;
     }
     /* A format is held whole in the index's text, however long. */
     else if (r == LITRYN_OK && valid &&
              litryn_semantic_numbering_read(text.data, text.length, true, out))
     {
-        r = litryn_semantic_index_hold(w->index, out->format, out->length, &out->format);
+        r = litryn_held_text_hold(w->text, out->format, out->length, &out->format);
         *out = r == LITRYN_OK ? *out : (litryn_semantic_numbering){0};
     }
     litryn_vector_destroy(&text);
@@ -409,7 +407,7 @@ static litryn_result element_options(const walker *w, litryn_authored_handle nod
     TRY(litryn_semantic_options_read(w->source, w->source_id, w->authored, node, entries, &label,
                                      options, count));
     litryn_authored_origin where;
-    TRY(hold_symbol(w, label, &entry->label, &entry->label_origin));
+    TRY(hold_symbol(w, label, &entry->label, &entry->label_in_item));
     TRY(hold_symbol(w, style, &entry->style, &where));
     TRY(numbering_value(w, numbering, LITRYN_COUNTER_TAKES_ELEMENT, &entry->numbering));
     TRY(integer_value(w, start, 0, &entry->start));
@@ -438,7 +436,7 @@ static litryn_result separator_option(const walker *w, litryn_authored_handle no
     litryn_authored_node_info info;
     TRY(litryn_authored_result_node(w->authored, value, &info));
     litryn_vector text = {0};
-    TRY(litryn_vector_init(&text, w->index->allocator, 1, 1));
+    TRY(litryn_vector_init(&text, w->allocator, 1, 1));
     bool valid = false;
     size_t read = 0;
     litryn_result r = info.kind == LITRYN_AUTHORED_STRING_LITERAL
@@ -454,8 +452,8 @@ static litryn_result separator_option(const walker *w, litryn_authored_handle no
     litryn_semantic_issue item = {.kind = LITRYN_SEMANTIC_LABEL_OPTION,
                                   .code = LITRYN_SEMANTIC_SEPARATOR_CODE};
     TRY(whole(w, value, &item.origin));
-    TRY(litryn_held_text_copy(&w->index->text, NULL, &item.label));
-    return litryn_vector_append(&w->index->issues, &item, 1);
+    TRY(litryn_held_text_copy(w->text, NULL, &item.label));
+    return litryn_vector_append(&w->into->issues, &item, 1);
 }
 
 litryn_result litryn_semantic_title_append(litryn_vector *title, const char *bytes, size_t count)
@@ -713,6 +711,16 @@ litryn_result litryn_semantic_title(const litryn_source *source, litryn_source_i
     return title_text(&w, node, 0, title, first);
 }
 
+litryn_semantic_mark litryn_semantic_mark_of(const litryn_semantic_records *r)
+{
+    return (litryn_semantic_mark){.entries = r->entries.length,
+                                  .issues = r->issues.length,
+                                  .references = r->references.length,
+                                  .empty_bodies = r->empty_bodies.length,
+                                  .bylines = r->bylines.length,
+                                  .calls = r->calls.length};
+}
+
 static litryn_result visit(walker *w, litryn_authored_handle node, unsigned depth);
 
 static litryn_result visit_inputs(walker *w, litryn_authored_handle node,
@@ -735,12 +743,12 @@ static litryn_result entry_title(const walker *w, litryn_authored_handle node,
                                  litryn_semantic_entry *entry)
 {
     litryn_vector title;
-    TRY(litryn_vector_init(&title, w->index->allocator, 1, 1));
-    litryn_result r = title_text(w, node, 0, &title, &entry->text_origin);
+    TRY(litryn_vector_init(&title, w->allocator, 1, 1));
+    litryn_result r = title_text(w, node, 0, &title, &entry->text_in_item);
     litryn_semantic_title_trim(&title);
     if (r == LITRYN_OK)
     {
-        r = litryn_semantic_index_hold(w->index, title.data, title.length, &entry->title);
+        r = litryn_held_text_hold(w->text, title.data, title.length, &entry->title);
     }
     litryn_vector_destroy(&title);
     return r;
@@ -753,17 +761,14 @@ static litryn_result add_entry(walker *w, litryn_semantic_entry *entry, litryn_a
     {
         entry->parent = w->parent_item;
     }
-    entry->story = w->story;
-    entry->reading = w->reading;
-    entry->non_printing = w->non_printing;
-    TRY(whole(w, node, &entry->origin));
+    TRY(whole(w, node, &entry->in_item));
     /* Its title, label and names are held in the index's text already, or it has none. */
     entry->title = entry->title ? entry->title : "";
     entry->number = entry->number ? entry->number : "";
     entry->label = entry->label ? entry->label : "";
     entry->style = entry->style ? entry->style : "";
     entry->figure_kind = entry->figure_kind ? entry->figure_kind : "";
-    return litryn_vector_append(&w->index->entries, entry, 1);
+    return litryn_vector_append(&w->into->entries, entry, 1);
 }
 
 /* Whether the block `node` is a \\title, or an \\author when `author`. */
@@ -791,94 +796,13 @@ static litryn_result title_block(const walker *w, litryn_authored_handle node, b
     return LITRYN_OK;
 }
 
-/* A \\title's or \\author's plain text: the first title is the document's, and the authors are
- * joined with ", " (LANGUAGE "\\title, \\author"). */
-static litryn_result title_text_of(walker *w, litryn_authored_handle node, bool author)
+/* A \\title's or \\author's plain text, unless it is empty. */
+static litryn_result byline(walker *w, litryn_authored_handle node, bool author)
 {
     litryn_semantic_entry read = {0};
     TRY(entry_title(w, node, &read));
-    const char *now = author ? w->index->authors : w->index->title;
-    if (!read.title || !read.title[0] || (!author && now[0]))
-    {
-        return LITRYN_OK;
-    }
-    if (!now[0])
-    {
-        *(author ? &w->index->authors : &w->index->title) = read.title;
-        return LITRYN_OK;
-    }
-    litryn_vector joined;
-    TRY(litryn_vector_init(&joined, w->index->allocator, 1, 1));
-    litryn_result r = litryn_vector_append(&joined, now, strlen(now));
-    r = r == LITRYN_OK ? litryn_vector_append(&joined, ", ", 2) : r;
-    r = r == LITRYN_OK ? litryn_vector_append(&joined, read.title, strlen(read.title)) : r;
-    r = r == LITRYN_OK
-            ? litryn_semantic_index_hold(w->index, joined.data, joined.length, &w->index->authors)
-            : r;
-    litryn_vector_destroy(&joined);
-    return r;
-}
-
-typedef struct counters
-{
-    unsigned headings[6];
-    unsigned char styles[6]; /* Each level's style, for `{k}`. */
-} counters;
-
-static litryn_result render(const litryn_semantic_numbering *n, const char *fallback,
-                            unsigned value, const counters *c, const char *parent,
-                            size_t parent_length, litryn_vector *out, size_t span[2]);
-
-/* The built-in look of a list at `level` (LANGUAGE "Built-in looks"), repeating every three: its
- * bullet, "•", "–" and "•", and its numbering, "{n}.", "({n:a})" and "{n:i}.". */
-static const char *list_bullet(unsigned level)
-{
-    return level % 3 == 2 ? "\xE2\x80\x93" : "\xE2\x80\xA2"; /* "–" and "•". */
-}
-
-static litryn_semantic_numbering list_numbering(unsigned level)
-{
-    static const struct
-    {
-        unsigned char style;
-        const char *format;
-    } levels[] = {{LITRYN_COUNTER_ROMAN, "{n:i}."},
-                  {LITRYN_COUNTER_ARABIC, "{n}."},
-                  {LITRYN_COUNTER_ALPHA, "({n:a})"}};
-
-    const char *format = levels[level % 3].format;
-    return (litryn_semantic_numbering){
-        .style = levels[level % 3].style, .format = format, .length = strlen(format)};
-}
-
-litryn_result litryn_semantic_item_marker(bool ordered, unsigned level, size_t number,
-                                          const litryn_semantic_numbering *numbering,
-                                          const char *parent, size_t parent_length,
-                                          litryn_vector *out)
-{
-    if (!ordered)
-    {
-        const char *bullet = list_bullet(level);
-        return litryn_vector_append(out, bullet, strlen(bullet));
-    }
-    litryn_semantic_numbering n =
-        numbering && (numbering->style || numbering->length) ? *numbering : list_numbering(level);
-    n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-    const counters none = {{0}, {0}};
-    size_t span[2];
-    /* A generated item stands outside the index: no heading's number for it; `{p}` is the
-     * enclosing item's label. */
-    size_t fault = 0;
-    const bool own =
-        litryn_counter_format_fault(n.format, n.length,
-                                    LITRYN_COUNTER_TAKES_LIST & ~LITRYN_COUNTER_TAKES_HEADINGS,
-                                    &fault) == n.length;
-    if (!own || n.style == LITRYN_COUNTER_NONE || number > (unsigned)-1)
-    {
-        return LITRYN_OK;
-    }
-    return render(&n, n.length ? "" : "{n}.", (unsigned)number, &none, parent, parent_length, out,
-                  span);
+    const litryn_semantic_byline line = {.text = read.title, .author = author};
+    return named(read.title) ? litryn_vector_append(&w->into->bylines, &line, 1) : LITRYN_OK;
 }
 
 static litryn_result visit_item(walker *w, litryn_authored_handle node,
@@ -893,20 +817,21 @@ static litryn_result visit_item(walker *w, litryn_authored_handle node,
                                    .numbering = w->list_numbering};
     entry.style = w->list_style;
     /* Its id, a reference's target (LANGUAGE §8 "Numbered elements"). */
-    TRY(symbol_option(w, node, "id", &entry.label, &entry.label_origin));
+    TRY(symbol_option(w, node, "id", &entry.label, &entry.label_in_item));
     /* Its marker until numbering: its level's bullet, or its value and a full stop. */
     char marker[32];
-    const int written = ordered ? snprintf(marker, sizeof(marker), "%u.", *counter)
-                                : snprintf(marker, sizeof(marker), "%s", list_bullet(entry.level));
+    const int written =
+        ordered ? snprintf(marker, sizeof(marker), "%u.", *counter)
+                : snprintf(marker, sizeof(marker), "%s", litryn_semantic_list_bullet(entry.level));
     if (written < 0 || (size_t)written >= sizeof(marker))
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    TRY(litryn_semantic_index_hold(w->index, marker, (size_t)written, &entry.number));
+    TRY(litryn_held_text_hold(w->text, marker, (size_t)written, &entry.number));
     *counter = next_count(*counter);
     TRY(add_entry(w, &entry, node));
     const size_t parent = w->parent_item;
-    w->parent_item = w->index->entries.length - 1;
+    w->parent_item = w->into->entries.length - 1;
     const litryn_result r = visit_inputs(w, node, info, depth);
     w->parent_item = parent;
     return r;
@@ -919,7 +844,9 @@ static litryn_result visit_list(walker *w, litryn_authored_handle node,
     {
         litryn_authored_origin origin;
         TRY(whole(w, node, &origin));
-        return issue(w->index, LITRYN_SEMANTIC_LIST_DEPTH, origin, NULL);
+        const litryn_semantic_issue deep = {
+            .kind = LITRYN_SEMANTIC_LIST_DEPTH, .origin = origin, .label = ""};
+        return litryn_vector_append(&w->into->issues, &deep, 1);
     }
     litryn_authored_handle kind_value;
     litryn_authored_handle start;
@@ -992,7 +919,7 @@ static litryn_result visit_list(walker *w, litryn_authored_handle node,
 static litryn_result read_reference(const walker *w, litryn_authored_handle node, bool link,
                                     bool *present, litryn_semantic_reference *out)
 {
-    litryn_semantic_reference r = {.link = link, .story = w->story};
+    litryn_semantic_reference r = {.item = litryn_authored_handle_null(), .link = link};
     litryn_authored_handle target;
     litryn_authored_handle show_value;
     const litryn_semantic_option show_option = {"show", &show_value};
@@ -1000,7 +927,7 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
     TRY(litryn_authored_result_node(w->authored, node, &command));
     TRY(litryn_semantic_options_read(w->source, w->source_id, w->authored, node,
                                      command.entry_count, &target, &show_option, link ? 0 : 1));
-    TRY(hold_symbol(w, target, &r.label, &r.target));
+    TRY(hold_symbol(w, target, &r.label, &r.target_in_item));
     if (!r.label[0] && r.link)
     {
         /* A link's target written as a string is an address: \\link("https://…"). */
@@ -1011,7 +938,7 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
             TRY(litryn_authored_result_node(w->authored, url, &info));
             if (info.kind == LITRYN_AUTHORED_STRING_LITERAL)
             {
-                TRY(whole(w, url, &r.target));
+                TRY(whole(w, url, &r.target_in_item));
                 r.url = true;
             }
         }
@@ -1029,7 +956,7 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
     }
     if (*present)
     {
-        TRY(whole(w, node, &r.origin));
+        TRY(whole(w, node, &r.in_item));
         *out = r;
     }
     return LITRYN_OK;
@@ -1043,42 +970,36 @@ litryn_result litryn_semantic_read_reference(litryn_semantic_index *holder,
 {
     litryn_authored_construct_info construct;
     TRY(litryn_authored_result_construct(authored, node, &construct));
-    const walker w = {
-        .index = holder, .source = source, .source_id = id, .authored = authored, .story = story};
-    return read_reference(&w, node, construct.core_form == LITRYN_AUTHORED_CORE_LINK, present, out);
+    const walker w = {.allocator = holder->allocator,
+                      .text = &holder->text,
+                      .source = source,
+                      .source_id = id,
+                      .authored = authored};
+    TRY(read_reference(&w, node, construct.core_form == LITRYN_AUTHORED_CORE_LINK, present, out));
+    out->story = *present ? story : out->story;
+    return LITRYN_OK;
 }
 
-/* Whether this construct names a declared artwork: its name, its segments joined by dots, as
- * content assembly reads it. */
-static litryn_result artwork_use(const walker *w, const litryn_authored_construct_info *call,
-                                 bool *out)
+/* A call's name as it is spelled, `cone` or a library's `house.cone`, held; "" for none. */
+static litryn_result call_name(walker *w, const litryn_authored_construct_info *call,
+                               const char **out)
 {
-    *out = false;
-    size_t segments;
-    if (!w->artworks.declared ||
-        litryn_authored_result_name_segment_count(w->authored, call->name, &segments) != LITRYN_OK)
+    *out = "";
+    size_t segments = 0;
+    if (litryn_authored_result_name_segment_count(w->authored, call->name, &segments) != LITRYN_OK)
     {
         return LITRYN_OK;
     }
     litryn_vector name;
-    TRY(litryn_vector_init(&name, w->index->allocator, 1, 1));
+    TRY(litryn_vector_init(&name, w->allocator, 1, 1));
     litryn_result r = LITRYN_OK;
     for (size_t k = 0; r == LITRYN_OK && k < segments; ++k)
     {
         litryn_authored_origin spelled;
         r = litryn_authored_result_name_segment(w->authored, call->name, k, &spelled);
-        if (r == LITRYN_OK && k)
-        {
-            r = litryn_vector_append(&name, ".", 1);
-        }
-        if (r == LITRYN_OK && spelled.length > SIZE_MAX - name.length)
-        {
-            r = LITRYN_ERROR_OVERFLOW;
-        }
-        if (r == LITRYN_OK)
-        {
-            r = litryn_vector_reserve(&name, name.length + spelled.length);
-        }
+        r = r == LITRYN_OK && k ? litryn_vector_append(&name, ".", 1) : r;
+        r = r == LITRYN_OK && spelled.length > SIZE_MAX - name.length ? LITRYN_ERROR_OVERFLOW : r;
+        r = r == LITRYN_OK ? litryn_vector_reserve(&name, name.length + spelled.length) : r;
         if (r == LITRYN_OK)
         {
             r = litryn_authored_result_copy_origin(w->authored, &spelled, w->source_id, w->source,
@@ -1086,12 +1007,7 @@ static litryn_result artwork_use(const walker *w, const litryn_authored_construc
             name.length += r == LITRYN_OK ? spelled.length : 0;
         }
     }
-    const size_t used = name.length;
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_append(&name, "", 1);
-    }
-    *out = r == LITRYN_OK && used && w->artworks.declared(w->artworks.context, name.data);
+    r = r == LITRYN_OK ? litryn_held_text_hold(w->text, name.data, name.length, out) : r;
     litryn_vector_destroy(&name);
     return r;
 }
@@ -1101,7 +1017,7 @@ static litryn_result empty_body(walker *w, litryn_authored_handle node)
 {
     litryn_authored_origin o;
     TRY(whole(w, node, &o));
-    return o.length ? litryn_vector_append(&w->index->empty_bodies, &o, 1) : LITRYN_OK;
+    return o.length ? litryn_vector_append(&w->into->empty_bodies, &o, 1) : LITRYN_OK;
 }
 
 /* Whether the invocation `node` is a `\\link` (`link`), or a `\\format`, `\\color` or `\\nobreak`,
@@ -1152,7 +1068,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
     if (depth > LITRYN_SEMANTIC_MAX_DEPTH)
     {
         /* Unseen, so it could hold a call. */
-        w->calls = true;
+        w->facts->deep = true;
         return LITRYN_OK;
     }
     litryn_authored_node_info info;
@@ -1194,10 +1110,6 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         case LITRYN_AUTHORED_CORE_TABLE:
         {
             const bool heading = construct.core_form == LITRYN_AUTHORED_CORE_HEADING;
-            if (!w->declares)
-            {
-                break;
-            }
             litryn_semantic_entry entry = {.kind =
                                                heading ? LITRYN_SEMANTIC_HEADING
                                                : construct.core_form == LITRYN_AUTHORED_CORE_TABLE
@@ -1219,7 +1131,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             }
             TRY(entry_title(w, node, &entry));
             TRY(add_entry(w, &entry, node));
-            if (!heading && w->reading)
+            if (!heading)
             {
                 w->numbered_figure = true;
                 TRY(visit_inputs(w, node, info, depth));
@@ -1231,10 +1143,6 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         case LITRYN_AUTHORED_CORE_EQUATION:
         {
             /* Its number, if numbered, is read where it is set and by \\ref (LANGUAGE §8). */
-            if (!w->declares)
-            {
-                break;
-            }
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_EQUATION};
             TRY(element_options(w, node, info.entry_count, &entry));
             TRY(add_entry(w, &entry, node));
@@ -1243,39 +1151,29 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         case LITRYN_AUTHORED_CORE_FOOTNOTE:
         case LITRYN_AUTHORED_CORE_ENDNOTE:
         {
-            if (!w->declares)
-            {
-                break;
-            }
             /* Numbered by its own kind's counter in the finishing pass; its body, set elsewhere,
              * may hold figures and lists, indexed where it is written. */
             const bool footnote = construct.core_form == LITRYN_AUTHORED_CORE_FOOTNOTE;
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_NOTE, .level = footnote ? 1 : 2};
             TRY(element_options(w, node, info.entry_count, &entry));
             TRY(add_entry(w, &entry, node));
-            /* A body is read where it is entered: an endnote's where \\endnotes collects it, a
+            /* Its body is read apart: an index enters an endnote's where \\endnotes collects it, a
              * footnote's at the end of its text. */
-            return litryn_vector_append(footnote ? w->footnotes : w->endnotes, &node, 1);
+            const litryn_semantic_note note = {.node = node,
+                                               .entry = w->into->entries.length - 1,
+                                               .footnote = footnote,
+                                               .nested = w->into == &w->facts->bodies};
+            return litryn_vector_append(&w->facts->notes, &note, 1);
         }
         case LITRYN_AUTHORED_CORE_ENDNOTES:
         {
-            if (!w->declares)
-            {
-                break;
-            }
             litryn_semantic_entry entry = {.kind = LITRYN_SEMANTIC_ENDNOTES};
             TRY(add_entry(w, &entry, node));
-            /* Each collected body in turn; a note in one is refused, so none is added here. */
-            const size_t count = w->endnotes->length;
-            for (size_t k = 0; k < count; ++k)
+            if (w->into == &w->facts->item && !w->open_calls)
             {
-                const litryn_authored_handle note =
-                    ((const litryn_authored_handle *)w->endnotes->data)[k];
-                litryn_authored_node_info note_info;
-                TRY(litryn_authored_result_node(w->authored, note, &note_info));
-                TRY(visit_inputs(w, note, note_info, depth));
+                const litryn_semantic_mark at = litryn_semantic_mark_of(w->into);
+                TRY(litryn_vector_append(&w->facts->collects, &at, 1));
             }
-            w->endnotes->length = 0;
             break;
         }
         case LITRYN_AUTHORED_CORE_CAPTION:
@@ -1297,7 +1195,7 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
                                &r));
             if (present)
             {
-                TRY(litryn_vector_append(&w->index->references, &r, 1));
+                TRY(litryn_vector_append(&w->into->references, &r, 1));
             }
             break;
         }
@@ -1307,16 +1205,16 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
             {
                 return LITRYN_OK; /* An artwork's use: no text, and no call. */
             }
-            /* An artwork's use written in text: one object of its line, a leaf as assembly
-             * takes it, with no text and no call. */
-            bool use = false;
-            TRY(artwork_use(w, &construct, &use));
-            if (use)
-            {
-                return LITRYN_OK;
-            }
-            w->calls = true;
-            break;
+            litryn_semantic_call call = {.first = litryn_semantic_mark_of(w->into)};
+            const size_t at = w->into->calls.length;
+            TRY(call_name(w, &construct, &call.name));
+            TRY(litryn_vector_append(&w->into->calls, &call, 1));
+            ++w->open_calls;
+            TRY(visit_inputs(w, node, info, depth));
+            --w->open_calls;
+            ((litryn_semantic_call *)w->into->calls.data)[at].end =
+                litryn_semantic_mark_of(w->into);
+            return LITRYN_OK;
         }
         case LITRYN_AUTHORED_CORE_FIGURE_VISUAL:
         case LITRYN_AUTHORED_CORE_ANCHORED:
@@ -1325,12 +1223,12 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
         case LITRYN_AUTHORED_CORE_BLOCK:
         {
             bool title = false, author = false;
-            if (w->declares && w->reading && !w->non_printing && construct.complete)
+            if (construct.complete)
             {
                 TRY(title_block(w, node, false, &title));
                 TRY(title ? LITRYN_OK : title_block(w, node, true, &author));
             }
-            TRY(title || author ? title_text_of(w, node, author) : LITRYN_OK);
+            TRY(title || author ? byline(w, node, author) : LITRYN_OK);
             break;
         }
         default:
@@ -1339,762 +1237,253 @@ static litryn_result visit(walker *w, litryn_authored_handle node, unsigned dept
     return visit_inputs(w, node, info, depth);
 }
 
-typedef enum index_order
+static litryn_result records_init(litryn_semantic_records *r, litryn_allocator a)
 {
-    ORDER_NODE,
-    ORDER_LABEL,
-    ORDER_OCCURRENCE
-} index_order;
-
-static bool index_before(const litryn_semantic_entry *entries, size_t a, size_t b,
-                         index_order order)
-{
-    if (order == ORDER_LABEL)
-    {
-        const int compare = strcmp(entries[a].label, entries[b].label);
-        return compare ? compare < 0 : a < b;
-    }
-    if (order == ORDER_OCCURRENCE)
-    {
-        return entries[a].story != entries[b].story ? entries[a].story < entries[b].story
-                                                    : entries[a].occurrence < entries[b].occurrence;
-    }
-    return entries[a].node.index < entries[b].node.index;
+    TRY(litryn_vector_init(&r->entries, a, sizeof(litryn_semantic_entry),
+                           _Alignof(litryn_semantic_entry)));
+    TRY(litryn_vector_init(&r->issues, a, sizeof(litryn_semantic_issue),
+                           _Alignof(litryn_semantic_issue)));
+    TRY(litryn_vector_init(&r->references, a, sizeof(litryn_semantic_reference),
+                           _Alignof(litryn_semantic_reference)));
+    TRY(litryn_vector_init(&r->empty_bodies, a, sizeof(litryn_authored_origin),
+                           _Alignof(litryn_authored_origin)));
+    TRY(litryn_vector_init(&r->bylines, a, sizeof(litryn_semantic_byline),
+                           _Alignof(litryn_semantic_byline)));
+    return litryn_vector_init(&r->calls, a, sizeof(litryn_semantic_call),
+                              _Alignof(litryn_semantic_call));
 }
 
-/* In-place heapsort: comparisons stay bounded for adversarial label lists. */
-static void sort_indices(const litryn_semantic_entry *entries, size_t *items, size_t count,
-                         index_order label)
+static void records_destroy(litryn_semantic_records *r)
 {
-    for (size_t start = count / 2, end = count; end > 1;)
+    litryn_vector_destroy(&r->entries);
+    litryn_vector_destroy(&r->issues);
+    litryn_vector_destroy(&r->references);
+    litryn_vector_destroy(&r->empty_bodies);
+    litryn_vector_destroy(&r->bylines);
+    litryn_vector_destroy(&r->calls);
+}
+
+/* An origin in the item at `item`, taken from its place: see litryn_semantic_facts. */
+static void place(litryn_authored_origin *o, litryn_authored_origin item)
+{
+    o->start = o->start || o->length ? o->start - item.start + 1 : 0;
+}
+
+static void records_place(litryn_semantic_records *r, litryn_authored_origin item)
+{
+    litryn_semantic_entry *entries = r->entries.data;
+    for (size_t i = 0; i < r->entries.length; ++i)
     {
-        if (start)
-        {
-            --start;
-        }
-        else
-        {
-            --end;
-            const size_t top = items[end];
-            items[end] = items[0];
-            items[0] = top;
-        }
-        size_t root = start;
-        for (;;)
-        {
-            size_t child = root * 2 + 1;
-            if (child >= end)
-            {
-                break;
-            }
-            if (child + 1 < end && index_before(entries, items[child], items[child + 1], label))
-            {
-                ++child;
-            }
-            if (!index_before(entries, items[root], items[child], label))
-            {
-                break;
-            }
-            const size_t swap = items[root];
-            items[root] = items[child];
-            items[child] = swap;
-            root = child;
-        }
+        place(&entries[i].in_item, item);
+        place(&entries[i].label_in_item, item);
+        place(&entries[i].text_in_item, item);
+    }
+    litryn_semantic_issue *issues = r->issues.data;
+    for (size_t i = 0; i < r->issues.length; ++i)
+    {
+        place(&issues[i].origin, item);
+    }
+    litryn_semantic_reference *references = r->references.data;
+    for (size_t i = 0; i < r->references.length; ++i)
+    {
+        place(&references[i].in_item, item);
+        place(&references[i].target_in_item, item);
+    }
+    litryn_authored_origin *empty = r->empty_bodies.data;
+    for (size_t i = 0; i < r->empty_bodies.length; ++i)
+    {
+        place(&empty[i], item);
     }
 }
 
-static litryn_result build_stories(walker *w, litryn_semantic_index *x,
-                                   const litryn_semantic_story *stories, size_t count,
-                                   const litryn_semantic_visit *visits);
-
-litryn_result litryn_semantic_index_build(litryn_semantic_index *x, const litryn_source *source,
-                                          litryn_source_id id,
-                                          const litryn_authored_result *authored,
-                                          const litryn_semantic_story *stories, size_t count,
-                                          const litryn_semantic_visit *visits,
-                                          litryn_semantic_artworks artworks,
-                                          litryn_semantic_elements elements)
+static litryn_result facts_read(litryn_semantic_facts *f, litryn_allocator a,
+                                const litryn_semantic_reader *from, litryn_authored_handle item)
 {
-    if (!x || !source || !authored || (count && !stories))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_vector_clear(&x->reading);
-    litryn_vector endnotes = {0};
-    litryn_vector footnotes = {0};
-    TRY(litryn_vector_init(&endnotes, x->allocator, sizeof(litryn_authored_handle),
-                           _Alignof(litryn_authored_handle)));
-    litryn_result made = litryn_vector_init(
-        &footnotes, x->allocator, sizeof(litryn_authored_handle), _Alignof(litryn_authored_handle));
-    if (made != LITRYN_OK)
-    {
-        litryn_vector_destroy(&endnotes);
-        return made;
-    }
-    walker w = {.index = x,
-                .source = source,
-                .source_id = id,
-                .authored = authored,
-                .parent_item = SIZE_MAX,
-                .list_style = "",
-                .endnotes = &endnotes,
-                .footnotes = &footnotes,
+    *f = (litryn_semantic_facts){.allocator = a, .holders = 1};
+    litryn_held_text_init(&f->text, a);
+    TRY(records_init(&f->item, a));
+    TRY(records_init(&f->bodies, a));
+    TRY(litryn_vector_init(&f->notes, a, sizeof(litryn_semantic_note),
+                           _Alignof(litryn_semantic_note)));
+    TRY(litryn_vector_init(&f->collects, a, sizeof(litryn_semantic_mark),
+                           _Alignof(litryn_semantic_mark)));
+    walker w = {.facts = f,
+                .into = &f->item,
+                .allocator = a,
+                .text = &f->text,
+                .source = from->source,
+                .source_id = from->id,
+                .authored = from->authored,
                 .picture = litryn_authored_handle_null(),
-                .artworks = artworks};
-    const litryn_result r = build_stories(&w, x, stories, count, visits);
-    litryn_vector_destroy(&endnotes);
-    litryn_vector_destroy(&footnotes);
-    TRY(r);
-    return litryn_semantic_index_finish(x, x->calls, elements);
-}
-
-static litryn_result build_stories(walker *w, litryn_semantic_index *x,
-                                   const litryn_semantic_story *stories, size_t count,
-                                   const litryn_semantic_visit *visits)
-{
-    const litryn_authored_result *authored = w->authored;
-    for (size_t s = 0; s < count; ++s)
+                .parent_item = SIZE_MAX,
+                .list_style = ""};
+    TRY(visit(&w, item, 1));
+    /* What a note's body holds (figures, items) stands apart from the item it is written in. A
+     * note in a note is refused; it is an entry all the same. */
+    w.into = &f->bodies;
+    for (size_t k = 0; k < f->notes.length; ++k)
     {
-        litryn_semantic_story story = stories[s];
-        w->story = story.story;
-        w->reading = story.reading;
-        w->non_printing = story.non_printing;
-        w->declares = true;
-        w->calls = false;
-        /* Each text's own notes: footnotes entered after it, as assembly enters them, whatever
-         * \\endnotes it holds. */
-        w->endnotes->length = w->footnotes->length = 0;
-        const litryn_semantic_visit all = {.all = true};
-        const litryn_semantic_visit *read = visits ? visits + s : &all;
-        litryn_authored_node_info info = {0};
-        if (read->all)
-        {
-            TRY(litryn_authored_result_node(authored, story.body, &info));
-        }
-        const size_t children = read->all ? info.child_count : read->count;
-        for (size_t i = 0; i < children; ++i)
-        {
-            litryn_authored_handle child;
-            if (read->all)
-            {
-                TRY(litryn_authored_result_child(authored, story.body, i, &child));
-            }
-            else
-            {
-                child = read->children[i];
-            }
-            TRY(visit(w, child, 1));
-        }
-        /* Footnote bodies are entered after their text (the assembly's order): what they hold
-         * (figures, items) is read there. */
-        for (size_t k = 0; k < w->footnotes->length; ++k)
-        {
-            const litryn_authored_handle note =
-                ((const litryn_authored_handle *)w->footnotes->data)[k];
-            litryn_authored_node_info note_info;
-            TRY(litryn_authored_result_node(authored, note, &note_info));
-            TRY(visit_inputs(w, note, note_info, 1));
-        }
-        story.calls = w->calls;
-        x->calls = x->calls || w->calls;
-        TRY(litryn_vector_append(&x->stories, &story, 1));
+        const litryn_authored_handle node = ((const litryn_semantic_note *)f->notes.data)[k].node;
+        const litryn_semantic_mark first = litryn_semantic_mark_of(w.into);
+        litryn_authored_node_info info;
+        TRY(litryn_authored_result_node(from->authored, node, &info));
+        TRY(visit_inputs(&w, node, info, 1));
+        litryn_semantic_note *note = (litryn_semantic_note *)f->notes.data + k;
+        note->first = first;
+        note->end = litryn_semantic_mark_of(w.into);
     }
+    litryn_authored_origin at;
+    TRY(whole(&w, item, &at));
+    records_place(&f->item, at);
+    records_place(&f->bodies, at);
     return LITRYN_OK;
 }
 
-/* The numbering that applies: its own, else its named style's through `base`, else the `for:`
- * style of its kind (an exact level before any level), else a list's built-in one, else unset. */
-static litryn_semantic_numbering numbering_of(const litryn_semantic_index *x,
-                                              const litryn_semantic_entry *e, unsigned char command)
+static void facts_destroy(litryn_semantic_facts *f)
 {
-    if (e->numbering.style)
-    {
-        return e->numbering;
-    }
-    const litryn_semantic_style *styles = x->styles.data;
-    size_t at = SIZE_MAX;
-    for (size_t i = 0; named(e->style) && i < x->styles.length && at == SIZE_MAX; ++i)
-    {
-        at = same_name(styles[i].id, e->style) ? i : SIZE_MAX;
-    }
-    for (size_t steps = 0; at < x->styles.length && steps <= x->styles.length; ++steps)
-    {
-        if (styles[at].numbering.style)
-        {
-            return styles[at].numbering;
-        }
-        at = styles[at].base;
-    }
-    for (int exact = 1; exact >= 0; --exact)
-    {
-        for (size_t i = 0; i < x->styles.length; ++i)
-        {
-            const litryn_semantic_style *t = styles + i;
-            /* A figure's kind selects as a heading's level does. */
-            const bool selected =
-                command == 2 ? (exact ? named(t->kind) && same_name(t->kind, e->figure_kind)
-                                      : !named(t->kind))
-                             : (exact ? t->level == e->level : !t->level);
-            if (t->command == command && t->numbering.style && (command != 3 || t->numbered) &&
-                selected)
-            {
-                return t->numbering;
-            }
-        }
-    }
-    return command == 3 ? list_numbering(e->level) : (litryn_semantic_numbering){0};
+    records_destroy(&f->item);
+    records_destroy(&f->bodies);
+    litryn_vector_destroy(&f->notes);
+    litryn_vector_destroy(&f->collects);
+    litryn_held_text_destroy(&f->text);
 }
 
-litryn_semantic_numbering litryn_semantic_item_numbering(const litryn_semantic_index *x,
-                                                         litryn_semantic_numbering own,
-                                                         unsigned level)
+litryn_result litryn_semantic_facts_make(litryn_allocator a, const litryn_semantic_reader *from,
+                                         litryn_authored_handle item,
+                                         const litryn_semantic_facts **out)
 {
-    const litryn_semantic_entry e = {
-        .kind = LITRYN_SEMANTIC_ITEM, .level = level, .numbered = true, .numbering = own};
-    return numbering_of(x, &e, 3);
-}
-
-/* The `reset-at:` that applies (LANGUAGE §8), found as numbering_of finds the numbering but
- * from the styles that set a reset: zero when none does. */
-static unsigned char reset_of(const litryn_semantic_index *x, const litryn_semantic_entry *e,
-                              unsigned char command)
-{
-    const litryn_semantic_style *styles = x->styles.data;
-    for (int exact = 1; exact >= 0; --exact)
+    *out = NULL;
+    void *memory = NULL;
+    TRY(litryn_allocate(a, sizeof(litryn_semantic_facts), _Alignof(litryn_semantic_facts),
+                        &memory));
+    litryn_semantic_facts *f = memory;
+    const litryn_result r = facts_read(f, a, from, item);
+    if (r != LITRYN_OK)
     {
-        for (size_t i = 0; i < x->styles.length; ++i)
-        {
-            const litryn_semantic_style *t = styles + i;
-            const bool selected =
-                command == 2 ? (exact ? named(t->kind) && same_name(t->kind, e->figure_kind)
-                                      : !named(t->kind))
-                             : (exact ? t->level == e->level : !t->level);
-            if (t->command == command && t->numbering.reset && selected)
-            {
-                return t->numbering.reset;
-            }
-        }
+        litryn_semantic_facts_drop(f);
+        return r;
     }
-    return 0;
-}
-
-static unsigned reset_level(const litryn_semantic_numbering *n);
-
-/* Where a counter restarts (LANGUAGE §8): at headings of `reset`'s level or lower when it is
- * set, never for `none`, else at the lowest heading level its format reads. */
-static unsigned restart_level(unsigned char reset, const litryn_semantic_numbering *n)
-{
-    return reset == LITRYN_SEMANTIC_RESET_NONE ? 0 : reset ? reset : reset_level(n);
-}
-
-/* The counter of a figure's kind, made on its first figure (x->figure_kinds). */
-static litryn_result figure_kind(litryn_semantic_index *x, const litryn_semantic_entry *e,
-                                 figure_counter **out)
-{
-    figure_counter *kinds = x->figure_kinds.data;
-    for (size_t k = 0; k < x->figure_kinds.length; ++k)
-    {
-        if (same_name(kinds[k].kind, e->figure_kind))
-        {
-            *out = kinds + k;
-            return LITRYN_OK;
-        }
-    }
-    figure_counter made = {.kind = e->figure_kind ? e->figure_kind : ""};
-    const char *name = made.kind[0] ? made.kind : "figure";
-    const size_t length = strlen(name);
-    char *fallback = NULL;
-    TRY(litryn_held_text_make(&x->text, length + 4, &fallback));
-    memcpy(fallback, name, length);
-    memcpy(fallback + length, " {n}", 4);
-    if (fallback[0] >= 'a' && fallback[0] <= 'z')
-    {
-        fallback[0] = (char)(fallback[0] - 'a' + 'A');
-    }
-    made.fallback = fallback;
-    const litryn_semantic_entry plain = {.kind = LITRYN_SEMANTIC_FIGURE, .figure_kind = made.kind};
-    const litryn_semantic_numbering style = numbering_of(x, &plain, 2);
-    made.reset = restart_level(reset_of(x, &plain, 2), &style);
-    TRY(litryn_vector_append(&x->figure_kinds, &made, 1));
-    *out = (figure_counter *)x->figure_kinds.data + x->figure_kinds.length - 1;
+    *out = f;
     return LITRYN_OK;
 }
 
-/* A counter's text appended to out: as many bytes as its style spells the value with. False
- * when the style has no text for it (zero letters). */
-static litryn_result counter_append(unsigned style, unsigned value, litryn_vector *out, bool *made)
+void litryn_semantic_facts_hold(const litryn_semantic_facts *f)
 {
-    const size_t capacity = litryn_counter_capacity(style, value);
-    if (out->length > SIZE_MAX - capacity)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    TRY(litryn_vector_reserve(out, out->length + capacity));
-    char *at = (char *)out->data + out->length;
-    *made = litryn_counter_text(style, value, at, capacity);
-    out->length += *made ? strlen(at) : 0;
-    return LITRYN_OK;
+    ++((litryn_semantic_facts *)f)->holders;
 }
 
-/* A label from a format (or `fallback` without one) appended to out: `value` for `{n}`, the
- * heading numbers for `{k}` and the `parent_length` bytes of `parent` for `{p}`. span is where the
- * number stands in what it appended: from its first placeholder to the end of its last. A counter
- * with no text for its value leaves out as it was. */
-static litryn_result render(const litryn_semantic_numbering *n, const char *fallback,
-                            unsigned value, const counters *c, const char *parent,
-                            size_t parent_length, litryn_vector *out, size_t span[2])
+void litryn_semantic_facts_drop(const litryn_semantic_facts *f)
 {
-    const char *format = n->length ? n->format : fallback;
-    const size_t length = n->length ? n->length : strlen(fallback);
-    const size_t start = out->length;
-    bool placed = false;
-    span[0] = span[1] = 0;
-    for (size_t at = 0; at < length;)
+    litryn_semantic_facts *held = (litryn_semantic_facts *)f;
+    if (held && !--held->holders)
     {
-        char what = 0;
-        unsigned char style = 0;
-        const size_t taken = litryn_counter_placeholder(format, length, at, &what, &style);
-        const size_t before = out->length;
-        if (!taken || what == '{' || what == '}' || what == 't')
-        {
-            /* Text, a literal brace, or `{tab}`'s tab, which the label's text sets at its
-             * element's next tab stop (LANGUAGE §8). */
-            TRY(litryn_vector_append(out, !taken ? format + at : what == 't' ? "\t" : &what, 1));
-            at += taken ? taken : 1;
-            continue;
-        }
-        at += taken;
-        bool made = true;
-        if (what == 'p')
-        {
-            TRY(parent_length ? litryn_vector_append(out, parent, parent_length) : LITRYN_OK);
-        }
-        else if (what == 'n')
-        {
-            TRY(counter_append(n->length ? style : n->style, value, out, &made));
-        }
-        else if (what >= '1' && what <= '6')
-        {
-            const unsigned level = (unsigned)(what - '1');
-            TRY(counter_append(c->styles[level], c->headings[level], out, &made));
-        }
-        else
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        if (!made)
-        {
-            out->length = start;
-            span[0] = span[1] = 0;
-            return LITRYN_OK;
-        }
-        span[0] = placed ? span[0] : before - start;
-        span[1] = out->length - start;
-        placed = true;
+        const litryn_allocator a = held->allocator;
+        facts_destroy(held);
+        litryn_deallocate(a, held, sizeof(*held), _Alignof(litryn_semantic_facts));
     }
-    return LITRYN_OK;
 }
 
-/* A heading's default label appended to out: the numbers of its level and those above it, joined
- * by dots, from the first level with a number ("{1}.{2}.{n}"). Nothing when a number has no
- * text. */
-static litryn_result heading_label(const counters *c, unsigned level, litryn_vector *out)
+static bool origin_same(litryn_authored_origin a, litryn_authored_origin b)
 {
-    const size_t start = out->length;
-    bool started = false;
-    for (unsigned i = 0; i < level; ++i)
-    {
-        if (!started && !c->headings[i])
-        {
-            continue;
-        }
-        bool made = true;
-        TRY(started ? litryn_vector_append(out, ".", 1) : LITRYN_OK);
-        TRY(counter_append(c->styles[i], c->headings[i], out, &made));
-        if (!made)
-        {
-            out->length = start;
-            return LITRYN_OK;
-        }
-        started = true;
-    }
-    return LITRYN_OK;
+    return a.source_entry == b.source_entry && a.start == b.start && a.length == b.length &&
+           a.role == b.role && a.occurrence == b.occurrence;
 }
 
-/* Hold what label holds from `from` as an entry's label, NUL-ended in the index's text. */
-static litryn_result label_hold(litryn_semantic_index *x, const litryn_vector *label, size_t from,
-                                const char **out)
+static bool numbering_same(const litryn_semantic_numbering *a, const litryn_semantic_numbering *b)
 {
-    return litryn_semantic_index_hold(x, (const char *)label->data + from, label->length - from,
-                                      out);
+    return a->style == b->style && a->reset == b->reset && a->length == b->length &&
+           (!a->length || !memcmp(a->format, b->format, a->length));
 }
 
-/* The lowest heading level a format reads, `{k}`, which restarts its counter; zero for none. */
-static unsigned reset_level(const litryn_semantic_numbering *n)
+static bool entry_same(const litryn_semantic_entry *a, const litryn_semantic_entry *b)
 {
-    unsigned level = 0;
-    for (size_t at = 0; at + 2 < n->length; ++at)
-    {
-        if (n->format[at] == '{' && n->format[at + 1] >= '1' && n->format[at + 1] <= '6' &&
-            n->format[at + 2] == '}')
-        {
-            const unsigned k = (unsigned)(n->format[at + 1] - '0');
-            level = !level || k < level ? k : level;
-        }
-    }
-    return level;
+    return a->kind == b->kind && litryn_authored_handle_equal(a->node, b->node) &&
+           origin_same(a->in_item, b->in_item) && origin_same(a->label_in_item, b->label_in_item) &&
+           origin_same(a->text_in_item, b->text_in_item) && a->level == b->level &&
+           a->numbered == b->numbered && a->listed == b->listed &&
+           a->pictureless == b->pictureless && a->start == b->start && a->value == b->value &&
+           a->parent == b->parent && numbering_same(&a->numbering, &b->numbering) &&
+           same_name(a->label, b->label) && same_name(a->number, b->number) &&
+           same_name(a->style, b->style) && same_name(a->title, b->title) &&
+           same_name(a->figure_kind, b->figure_kind);
 }
 
-static litryn_result finish(litryn_semantic_index *x, bool defer_missing,
-                            litryn_semantic_elements elements, litryn_vector *label)
+static bool mark_same(litryn_semantic_mark a, litryn_semantic_mark b)
 {
-    counters c = {.styles = {LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC,
-                             LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC, LITRYN_COUNTER_ARABIC}};
-    unsigned tables = 0;
-    unsigned equations = 0;
-    bool numbered_figure = false;
-    /* The last numbered figure's or table's label, which its caption takes. */
-    const char *figure_label = "";
-    size_t figure_span[2] = {0, 0};
-    size_t item_span[2] = {0, 0};
-    /* Each figure kind counts apart and restarts at its `reset-at:`, else at the headings its
-     * `for:` style's format reads (LANGUAGE §8); so do tables and equations. */
-    x->figure_kinds.length = 0;
-    const litryn_semantic_entry plain_table = {.kind = LITRYN_SEMANTIC_TABLE};
-    const litryn_semantic_numbering table_style = numbering_of(x, &plain_table, 4);
-    const unsigned table_reset = restart_level(reset_of(x, &plain_table, 4), &table_style);
-    const litryn_semantic_entry plain_equation = {.kind = LITRYN_SEMANTIC_EQUATION};
-    const litryn_semantic_numbering equation_style = numbering_of(x, &plain_equation, 7);
-    const unsigned equation_reset = restart_level(reset_of(x, &plain_equation, 7), &equation_style);
-    /* Footnotes and endnotes count apart, each restarting where its `for:` format reads `{k}`. */
-    unsigned notes[2] = {0, 0};
-    unsigned note_reset[2];
-    for (unsigned k = 0; k < 2; ++k)
-    {
-        const litryn_semantic_entry plain_note = {.kind = LITRYN_SEMANTIC_NOTE, .level = k + 1};
-        const litryn_semantic_numbering style =
-            numbering_of(x, &plain_note, (unsigned char)(5 + k));
-        note_reset[k] = restart_level(reset_of(x, &plain_note, (unsigned char)(5 + k)), &style);
-    }
-    /* A heading level's counter restarts at any heading of a lower level, or at its `reset-at:`
-     * (`none`: never). */
-    unsigned char heading_reset[6];
-    for (unsigned k = 0; k < 6; ++k)
-    {
-        const litryn_semantic_entry plain_heading = {.kind = LITRYN_SEMANTIC_HEADING,
-                                                     .level = k + 1};
-        heading_reset[k] = reset_of(x, &plain_heading, 1);
-    }
-    litryn_semantic_entry *entries = x->entries.data;
-    x->pictureless = false;
-    x->by_node.length = x->by_label.length = x->by_occurrence.length = 0;
-    /* An endnote is set where an \\endnotes after it in its own text stands (a text's entries are
-     * one stretch, in its order): the first one none collects is an issue. */
-    litryn_authored_origin uncollected = {0};
-    for (size_t i = 0; i <= x->entries.length; ++i)
-    {
-        if (uncollected.length &&
-            (i == x->entries.length || entries[i].story != entries[i - 1].story))
-        {
-            TRY(issue(x, LITRYN_SEMANTIC_ENDNOTE_UNCOLLECTED, uncollected, NULL));
-            uncollected = (litryn_authored_origin){0};
-        }
-        if (i == x->entries.length)
-        {
-            break;
-        }
-        const litryn_semantic_entry *e = &entries[i];
-        if (e->kind == LITRYN_SEMANTIC_NOTE && e->level == 2 && !uncollected.length)
-        {
-            uncollected = e->origin;
-        }
-        else if (e->kind == LITRYN_SEMANTIC_ENDNOTES)
-        {
-            uncollected = (litryn_authored_origin){0};
-        }
-    }
-    for (size_t i = 0; i < x->entries.length; ++i)
-    {
-        litryn_semantic_entry *e = &entries[i];
-        if (e->kind != LITRYN_SEMANTIC_ITEM || !e->number)
-        {
-            e->number = "";
-            e->number_start = e->number_end = 0;
-        }
-        label->length = 0;
-        if (e->kind == LITRYN_SEMANTIC_HEADING)
-        {
-            /* Headings are unnumbered unless a numbering says otherwise. */
-            const litryn_semantic_numbering n = numbering_of(x, e, 1);
-            e->numbered = n.style && n.style != LITRYN_COUNTER_NONE;
-            if (e->numbered && e->reading && e->level >= 1 && e->level <= 6)
-            {
-                const unsigned level = e->level;
-                c.headings[level - 1] = e->start ? e->start : next_count(c.headings[level - 1]);
-                c.styles[level - 1] = n.style;
-                for (unsigned k = level; k < 6; ++k)
-                {
-                    const unsigned char r = heading_reset[k];
-                    if (r != LITRYN_SEMANTIC_RESET_NONE && (!r || level <= r))
-                    {
-                        c.headings[k] = 0;
-                    }
-                }
-                figure_counter *kinds = x->figure_kinds.data;
-                for (size_t k = 0; k < x->figure_kinds.length; ++k)
-                {
-                    kinds[k].count = kinds[k].reset && level <= kinds[k].reset ? 0 : kinds[k].count;
-                }
-                tables = table_reset && level <= table_reset ? 0 : tables;
-                equations = equation_reset && level <= equation_reset ? 0 : equations;
-                for (unsigned k = 0; k < 2; ++k)
-                {
-                    notes[k] = note_reset[k] && level <= note_reset[k] ? 0 : notes[k];
-                }
-                size_t span[2] = {0, 0};
-                TRY(n.length ? render(&n, "", c.headings[level - 1], &c, NULL, 0, label, span)
-                             : heading_label(&c, level, label));
-                TRY(label_hold(x, label, 0, &e->number));
-                /* The default label is numbers and dots only: all of it is the number. */
-                e->number_start = n.length ? span[0] : 0;
-                e->number_end = n.length ? span[1] : label->length;
-            }
-        }
-        else if (e->kind == LITRYN_SEMANTIC_FIGURE)
-        {
-            x->pictureless |= e->pictureless;
-            /* Figures are numbered unless `numbering: none`: "Figure {n}". */
-            litryn_semantic_numbering n = numbering_of(x, e, 2);
-            n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-            e->numbered = n.style != LITRYN_COUNTER_NONE;
-            numbered_figure = e->numbered && e->reading;
-            if (numbered_figure)
-            {
-                figure_counter *counter;
-                TRY(figure_kind(x, e, &counter));
-                counter->count = e->start ? e->start : next_count(counter->count);
-                TRY(render(&n, counter->fallback, counter->count, &c, NULL, 0, label, figure_span));
-                TRY(label_hold(x, label, 0, &figure_label));
-                e->number = figure_label;
-                e->number_start = figure_span[0];
-                e->number_end = figure_span[1];
-            }
-        }
-        else if (e->kind == LITRYN_SEMANTIC_EQUATION)
-        {
-            /* Equations are numbered only when asked (LANGUAGE §8): "({n})". */
-            litryn_semantic_numbering n = numbering_of(x, e, 7);
-            n.style = n.style ? n.style : LITRYN_COUNTER_NONE;
-            e->numbered = n.style != LITRYN_COUNTER_NONE;
-            if (e->numbered && e->reading)
-            {
-                equations = e->start ? e->start : next_count(equations);
-                size_t span[2] = {0, 0};
-                TRY(render(&n, "({n})", equations, &c, NULL, 0, label, span));
-                TRY(label_hold(x, label, 0, &e->number));
-                e->number_start = span[0];
-                e->number_end = span[1];
-            }
-        }
-        else if (e->kind == LITRYN_SEMANTIC_TABLE)
-        {
-            /* Tables are numbered by themselves unless `numbering: none`: "Table {n}"; their
-             * caption takes the label as a figure's does (LANGUAGE §8). */
-            litryn_semantic_numbering n = numbering_of(x, e, 4);
-            n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-            e->numbered = n.style != LITRYN_COUNTER_NONE;
-            numbered_figure = e->numbered && e->reading;
-            if (numbered_figure)
-            {
-                tables = e->start ? e->start : next_count(tables);
-                TRY(render(&n, "Table {n}", tables, &c, NULL, 0, label, figure_span));
-                TRY(label_hold(x, label, 0, &figure_label));
-                e->number = figure_label;
-                e->number_start = figure_span[0];
-                e->number_end = figure_span[1];
-            }
-        }
-        else if (e->kind == LITRYN_SEMANTIC_NOTE && (e->level == 1 || e->level == 2))
-        {
-            /* Notes are numbered unless `numbering: none`: "{n}" (LANGUAGE §8). A footnote is
-             * always: one with `numbering: none` is a problem, numbered as by default. */
-            const unsigned k = e->level - 1;
-            litryn_semantic_numbering n = numbering_of(x, e, (unsigned char)(5 + k));
-            if (!k && n.style == LITRYN_COUNTER_NONE)
-            {
-                if (!defer_missing && e->reading)
-                {
-                    TRY(issue(x, LITRYN_SEMANTIC_UNNUMBERED_FOOTNOTE, e->origin, NULL));
-                }
-                n = (litryn_semantic_numbering){0};
-            }
-            n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-            e->numbered = n.style != LITRYN_COUNTER_NONE;
-            if (e->numbered && e->reading)
-            {
-                notes[k] = e->start ? e->start : next_count(notes[k]);
-                size_t span[2] = {0, 0};
-                TRY(render(&n, "{n}", notes[k], &c, NULL, 0, label, span));
-                TRY(label_hold(x, label, 0, &e->number));
-                e->number_start = e->number[0] ? span[0] : 0;
-                e->number_end = e->number[0] ? span[1] : 0;
-            }
-        }
-        else if (e->kind == LITRYN_SEMANTIC_CAPTION && numbered_figure)
-        {
-            /* "Figure 3", which its separator follows (LANGUAGE §8). */
-            e->number = figure_label;
-        }
-        else if (e->kind == LITRYN_SEMANTIC_ITEM && e->numbered)
-        {
-            /* A numbered item: its list's numbering, its level's by default; `{p}` its parent's. */
-            litryn_semantic_numbering n = numbering_of(x, e, 3);
-            n.style = n.style ? n.style : LITRYN_COUNTER_ARABIC;
-            const char *parent = e->parent < i ? entries[e->parent].number : "";
-            item_span[0] = item_span[1] = 0;
-            if (n.style != LITRYN_COUNTER_NONE)
-            {
-                TRY(render(&n, n.length ? "" : "{n}.", e->value, &c, parent, strlen(parent), label,
-                           item_span));
-            }
-            TRY(label_hold(x, label, 0, &e->number));
-            e->number_start = e->number[0] ? item_span[0] : 0;
-            e->number_end = e->number[0] ? item_span[1] : 0;
-        }
-        TRY(litryn_vector_append(e->generated ? &x->by_occurrence : &x->by_node, &i, 1));
-        if (named(e->label))
-        {
-            TRY(litryn_vector_append(&x->by_label, &i, 1));
-        }
-    }
-    size_t *by_node = x->by_node.data;
-    size_t *by_label = x->by_label.data;
-    sort_indices(entries, by_node, x->by_node.length, ORDER_NODE);
-    sort_indices(entries, x->by_occurrence.data, x->by_occurrence.length, ORDER_OCCURRENCE);
-    sort_indices(entries, by_label, x->by_label.length, ORDER_LABEL);
-    for (size_t i = 0; i < x->by_label.length; ++i)
-    {
-        const litryn_semantic_entry *e = &entries[by_label[i]];
-        if ((i && !strcmp(entries[by_label[i - 1]].label, e->label)) ||
-            (elements.declared && elements.declared(elements.context, e->label)))
-        {
-            TRY(issue(x, LITRYN_SEMANTIC_DUPLICATE_LABEL, e->origin, e->label));
-        }
-    }
-    const litryn_semantic_reference *refs = x->references.data;
-    for (size_t i = 0; !defer_missing && i < x->references.length; ++i)
-    {
-        const litryn_semantic_entry *target =
-            refs[i].url ? NULL : litryn_semantic_find_label(x, refs[i].label);
-        /* A `\\ref` or `\\link` may name a page, frame, story or paginate too: a reference reads
-         * its page, and a link leads there (LANGUAGE §12). */
-        if (!refs[i].url && !target && elements.declared &&
-            elements.declared(elements.context, refs[i].label))
-        {
-            continue;
-        }
-        if (!refs[i].url && !target)
-        {
-            TRY(issue(x, LITRYN_SEMANTIC_MISSING_TARGET, refs[i].origin, refs[i].label));
-        }
-        else if (target && target->non_printing)
-        {
-            /* Not output, so nothing to lead to or number from (LANGUAGE §12). */
-            TRY(issue(x, LITRYN_SEMANTIC_NON_PRINTING_TARGET, refs[i].origin, refs[i].label));
-        }
-        else if (target && refs[i].numbered && !target->number[0])
-        {
-            /* It asks for a number its target does not have (LANGUAGE §8 "\ref"): never its title
-             * in a number's place, never nothing. */
-            TRY(issue(x, LITRYN_SEMANTIC_UNNUMBERED_TARGET, refs[i].origin, refs[i].label));
-        }
-        else if (target && refs[i].titled && !target->title[0])
-        {
-            /* It asks for a title its target does not have: an equation, a figure or table with
-             * no caption (LANGUAGE §8 "\ref"). */
-            TRY(issue(x, LITRYN_SEMANTIC_UNTITLED_TARGET, refs[i].origin, refs[i].label));
-        }
-    }
-    return LITRYN_OK;
+    return a.entries == b.entries && a.issues == b.issues && a.references == b.references &&
+           a.empty_bodies == b.empty_bodies && a.bylines == b.bylines && a.calls == b.calls;
 }
 
-const litryn_semantic_entry *litryn_semantic_find_generated(const litryn_semantic_index *x,
-                                                            size_t story, size_t occurrence)
+static bool records_same(const litryn_semantic_records *a, const litryn_semantic_records *b)
 {
-    const litryn_semantic_entry *entries = x->entries.data;
-    const size_t *order = x->by_occurrence.data;
-    size_t low = 0;
-    size_t high = x->by_occurrence.length;
-    while (low < high)
+    bool same = mark_same(litryn_semantic_mark_of(a), litryn_semantic_mark_of(b));
+    for (size_t i = 0; same && i < a->entries.length; ++i)
     {
-        const size_t mid = low + (high - low) / 2;
-        const litryn_semantic_entry *e = &entries[order[mid]];
-        if (e->story == story && e->occurrence == occurrence)
-        {
-            return e;
-        }
-        if (e->story < story || (e->story == story && e->occurrence < occurrence))
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
+        same = entry_same((const litryn_semantic_entry *)a->entries.data + i,
+                          (const litryn_semantic_entry *)b->entries.data + i);
     }
-    return NULL;
+    for (size_t i = 0; same && i < a->issues.length; ++i)
+    {
+        const litryn_semantic_issue *x = (const litryn_semantic_issue *)a->issues.data + i;
+        const litryn_semantic_issue *y = (const litryn_semantic_issue *)b->issues.data + i;
+        same = x->kind == y->kind && x->code == y->code && origin_same(x->origin, y->origin) &&
+               same_name(x->label, y->label);
+    }
+    for (size_t i = 0; same && i < a->references.length; ++i)
+    {
+        const litryn_semantic_reference *x =
+            (const litryn_semantic_reference *)a->references.data + i;
+        const litryn_semantic_reference *y =
+            (const litryn_semantic_reference *)b->references.data + i;
+        same = origin_same(x->in_item, y->in_item) &&
+               origin_same(x->target_in_item, y->target_in_item) && x->link == y->link &&
+               x->url == y->url && x->numbered == y->numbered && x->titled == y->titled &&
+               same_name(x->label, y->label);
+    }
+    for (size_t i = 0; same && i < a->empty_bodies.length; ++i)
+    {
+        same = origin_same(((const litryn_authored_origin *)a->empty_bodies.data)[i],
+                           ((const litryn_authored_origin *)b->empty_bodies.data)[i]);
+    }
+    for (size_t i = 0; same && i < a->bylines.length; ++i)
+    {
+        const litryn_semantic_byline *x = (const litryn_semantic_byline *)a->bylines.data + i;
+        const litryn_semantic_byline *y = (const litryn_semantic_byline *)b->bylines.data + i;
+        same = x->author == y->author && same_name(x->text, y->text);
+    }
+    for (size_t i = 0; same && i < a->calls.length; ++i)
+    {
+        const litryn_semantic_call *x = (const litryn_semantic_call *)a->calls.data + i;
+        const litryn_semantic_call *y = (const litryn_semantic_call *)b->calls.data + i;
+        same = same_name(x->name, y->name) && mark_same(x->first, y->first) &&
+               mark_same(x->end, y->end);
+    }
+    return same;
 }
 
-const litryn_semantic_entry *litryn_semantic_find_node(const litryn_semantic_index *x,
-                                                       litryn_authored_handle node)
+bool litryn_semantic_facts_equal(const litryn_semantic_facts *a, const litryn_semantic_facts *b)
 {
-    const litryn_semantic_entry *entries = x->entries.data;
-    const size_t *order = x->by_node.data;
-    size_t low = 0;
-    size_t high = x->by_node.length;
-    while (low < high)
+    if (!a || !b)
     {
-        const size_t mid = low + (high - low) / 2;
-        const litryn_u32 at = entries[order[mid]].node.index;
-        if (at == node.index)
-        {
-            return &entries[order[mid]];
-        }
-        if (at < node.index)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
+        return a == b;
     }
-    return NULL;
-}
-
-const litryn_semantic_entry *litryn_semantic_find_label(const litryn_semantic_index *x,
-                                                        const char *label)
-{
-    const litryn_semantic_entry *entries = x->entries.data;
-    const size_t *order = x->by_label.data;
-    size_t low = 0;
-    size_t high = x->by_label.length;
-    while (low < high)
+    bool same = a->deep == b->deep && a->notes.length == b->notes.length &&
+                a->collects.length == b->collects.length && records_same(&a->item, &b->item) &&
+                records_same(&a->bodies, &b->bodies);
+    for (size_t i = 0; same && i < a->notes.length; ++i)
     {
-        const size_t mid = low + (high - low) / 2;
-        const int compare = strcmp(entries[order[mid]].label, label);
-        if (compare < 0)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
+        const litryn_semantic_note *x = (const litryn_semantic_note *)a->notes.data + i;
+        const litryn_semantic_note *y = (const litryn_semantic_note *)b->notes.data + i;
+        same = litryn_authored_handle_equal(x->node, y->node) && x->entry == y->entry &&
+               x->footnote == y->footnote && x->nested == y->nested &&
+               mark_same(x->first, y->first) && mark_same(x->end, y->end);
     }
-    return low < x->by_label.length && !strcmp(entries[order[low]].label, label)
-               ? &entries[order[low]]
-               : NULL;
+    for (size_t i = 0; same && i < a->collects.length; ++i)
+    {
+        same = mark_same(((const litryn_semantic_mark *)a->collects.data)[i],
+                         ((const litryn_semantic_mark *)b->collects.data)[i]);
+    }
+    return same;
 }
 
 /* Whole-tree sweep, independent of story placement and reading order. */
@@ -2465,7 +1854,6 @@ static litryn_result figure_plan(const litryn_source *source, litryn_source_id i
     }
     /* The id, anchor and align are the figure's; size and alternative text are its picture's. */
     litryn_authored_handle owner = figure->node;
-    litryn_authored_origin head = figure->origin;
     if (!own)
     {
         TRY(litryn_semantic_figure_visual(authored, figure->node, &owner));
@@ -2473,9 +1861,10 @@ static litryn_result figure_plan(const litryn_source *source, litryn_source_id i
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const walker w = {.source = source, .source_id = id, .authored = authored};
-        TRY(whole(&w, owner, &head));
     }
+    const walker w = {.source = source, .source_id = id, .authored = authored};
+    litryn_authored_origin head;
+    TRY(whole(&w, owner, &head));
     /* A picture written directly, a bare \\image or a use of an artwork, takes one length, which
      * the other follows (LANGUAGE §5 "Placed pictures size alike"). */
     bool use = false;
@@ -2723,16 +2112,4 @@ litryn_result litryn_semantic_page_read(const litryn_semantic_pages *pages, cons
         return litryn_vector_append(pages->reads, &read, 1);
     }
     return LITRYN_OK;
-}
-
-litryn_result litryn_semantic_index_finish(litryn_semantic_index *x, bool defer_missing,
-                                           litryn_semantic_elements elements)
-{
-    litryn_vector_clear(&x->reading);
-    /* Each label is made here, then held in the index's text. */
-    litryn_vector label;
-    TRY(litryn_vector_init(&label, x->allocator, 1, 1));
-    const litryn_result r = finish(x, defer_missing, elements, &label);
-    litryn_vector_destroy(&label);
-    return r;
 }

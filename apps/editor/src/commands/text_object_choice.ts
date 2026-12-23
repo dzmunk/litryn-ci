@@ -13,6 +13,7 @@ import { lineInGroup, type LineMove } from '../edits/line_group';
 import type { Outcome } from '../state/slices';
 import { change, refused } from './property_commands';
 import type { CommandContext } from './registry';
+import { showOnPage } from './text_place';
 
 // The ui reads the objects shown through here.
 export {
@@ -41,6 +42,30 @@ export async function selectInText(context: CommandContext, arg: unknown): Promi
     const publication = context.services.session.current?.artifact?.publication ?? '';
     if (!o) return refused(say('editor.still-updating'));
     context.services.selectInText(inTextSubject(o, publication));
+    return { kind: 'ok' };
+}
+
+/** Chooses no object in text; given the object `after` (Escape on its handle), the page's caret
+ * goes to the text it is written in: just after its call, past the calls of objects written right
+ * after it, or else just before it. */
+export async function leaveInText(context: CommandContext, after: unknown): Promise<Outcome> {
+    const key = typeof after === 'string' ? after : '';
+    if (key)
+        try {
+            await context.services.queries.textObjects();
+        } catch {
+            // Unread, the objects give no place: the caret stays where it is.
+        }
+    const all = (key && objects(context)) || [];
+    const o = all.find((each) => textObjectKey(each) === key);
+    context.services.selectInText(null);
+    if (!o) return { kind: 'ok' };
+    let end = o.source[1];
+    for (let next = o; next; ) {
+        next = all.find((each) => each.source[0] === end)!;
+        if (next) end = next.source[1];
+    }
+    for (const at of [end, o.source[0]]) if (await showOnPage(context, at, at)) break;
     return { kind: 'ok' };
 }
 

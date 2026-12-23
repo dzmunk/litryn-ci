@@ -69,6 +69,22 @@ litryn_edit_format_projection_path(const litryn_authored_profile_projection *pro
                                    const litryn_edit_format_scope *all, size_t context,
                                    litryn_edit_format_scope *path, size_t *out_count);
 
+/* Whether a \\verb can be parted at `at`, inside its literal text: each half, in delimiters of its
+ * own like the ones it has, reads as its bytes (its braces nest there, its group closes only at its
+ * closer, and neither half has a line ending at the parting, which a literal group would drop). */
+litryn_result litryn_edit_format_code_parts(const litryn_authored_paragraph_text_request *r,
+                                            const litryn_authored_profile_piece *code, size_t at,
+                                            bool *out, litryn_authored_edit_measurement *work);
+
+/* Wraps `edit`, planned at a place inside a \\verb's text (code; NULL for none), in the \\verb's
+ * closer and, after it, its header and opener again: the code is parted there. The whole is written
+ * to payload + *used. */
+litryn_result litryn_edit_format_part_code(const litryn_authored_paragraph_text_request *r,
+                                           const litryn_authored_profile_piece *code,
+                                           unsigned char *payload, size_t *used,
+                                           struct litryn_authored_plan_edit *edit,
+                                           litryn_authored_edit_measurement *work);
+
 bool litryn_edit_format_effective(litryn_authored_profile_context context,
                                   litryn_authored_wrapper_kind kind);
 

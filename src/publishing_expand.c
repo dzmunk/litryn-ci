@@ -507,6 +507,24 @@ bool litryn_publishing_element_declared(const void *graph, const char *id)
     return false;
 }
 
+litryn_result litryn_publishing_element_names(const void *graph, litryn_vector *out)
+{
+    const litryn_publishing *m = graph;
+    for (size_t k = 0; m && k < 4; ++k)
+    {
+        for (size_t i = 0; i < element_rows(m, k); ++i)
+        {
+            const char *named;
+            litryn_authored_origin at;
+            if (element_row(m, k, i, &named, &at) && named && named[0])
+            {
+                TRY(litryn_vector_append(out, named, strlen(named) + 1));
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
 litryn_publishing_element litryn_publishing_element_find(const litryn_publishing *m, const char *id,
                                                          size_t *row)
 {

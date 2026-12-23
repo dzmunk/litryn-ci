@@ -1471,26 +1471,13 @@ litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handl
     return LITRYN_OK;
 }
 
-/* A caption's figure or table: the entry before the caption's in its story (`index` holds
- * `entry`), or NULL. */
+/* A caption's figure or table (`index` holds `entry`), or NULL. */
 static litryn_result caption_owner(builder *b, const litryn_semantic_index *index,
                                    const litryn_semantic_entry *entry,
                                    const litryn_semantic_entry **owner)
 {
-    const litryn_semantic_entry *entries = index->entries.data;
-    *owner = NULL;
-    for (size_t at = (size_t)(entry - entries); at-- > 0 && !*owner;)
-    {
-        TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-        if (entries[at].story != entry->story)
-        {
-            break;
-        }
-        if (entries[at].kind == LITRYN_SEMANTIC_FIGURE || entries[at].kind == LITRYN_SEMANTIC_TABLE)
-        {
-            *owner = entries + at;
-        }
-    }
+    TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+    *owner = litryn_semantic_owner(index, entry);
     return LITRYN_OK;
 }
 

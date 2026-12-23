@@ -247,7 +247,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run).                                                                                                                                                                                                                                                                                                                            |
 | 13, 14; 24 `publishing_state`; 100                                     | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements).                                                                                                                                                                                                                                                                                                                                                |
 | 125 `find`                                                             | [Find](#find): each match's UTF-16 from and to (16 bytes, in order, at most 10,000); JSON of each counted match's index, pending page and stops.                                                                                                                                                                                                                                                                                                     |
-| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
+| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; objects and maths are passed over; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
 | 60 `command_schema`; 70 `outline`                                      | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. A figure without a visual carries `pictureless: true` and shows **No picture** in Outline. Only figures with pictures count toward the painted figure index. Neither needs trust or evaluates.                                                                                                                                                                                                                                                                             |
 | 71 `label_rename`; 72 `figure_set`; 73 `explain`                       | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations).                                                                                                                                                                                                                                                                                      |
 | 113 `table_join`                                                       | Merges the cells of a range's rectangle into its top-left one (`\cell(…, span: w, row-span: h){…}`, contents a blank line apart); refuses a range within one cell or beyond one table, a row left with no cell, a row part neither text nor one `\cell`, a span not a whole number, a comment among moved bytes, another file's bytes, a table with issues (route `command`, `table-join`).                                                          |
@@ -461,9 +461,13 @@ In the Text tool every authored frame's outline, an empty frame's included, is d
 screen-only guide (`apps/editor/src/ui/canvas/guides.ts`): no hit surface, never in source, proof
 or export (the Select tool's outlines are its handles); clicking a frame that refused visual text
 says why.
-With Select, a text frame's dashed edge always shows; a shape's or picture's outline and corner
-grip show only while it is chosen (a solid outline), pointed at or focused, as in Figma and Canva
-(`object_handles.ts` `outlineShown`), so a page of shapes reads as it prints.
+With Select, a text frame's dashed edge always shows. A shape's or picture's handle, on a page or
+written in text, with Select or the Text tool, draws nothing while it is neither chosen, pointed at
+nor focused; pointed at or focused, one thin outline a pixel wide at any zoom and the move cursor;
+chosen, that outline and its small grips, as in Word, Figma and Canva
+(`ui/canvas/quiet_handle.ts`), so a page of shapes reads as it prints. A line draws no box: a thin
+stroke along it while pointed at, and chosen its end grips alone (a line in text its two ends, a
+page's line the end its `to:` writes, its start moving with the line).
 
 In tracked text the caret between two letters stands after the first's spacing, before the next
 letter, and a selection covers the spacing between the letters it holds. Caret stops follow
@@ -697,7 +701,9 @@ more than one character sent at once (a paste, a keyboard's correction, a compos
 puts the caret at its end, a line or a page away: the caret is hidden from the edit's dispatch
 until the page places it there, then drawn there in that frame, and the view stays where it was;
 if no place comes within that second (a refused edit, a lost reply) it is drawn where the page
-has it (`tests/editor_paste_caret_browser.mjs`). Source's caret follows the same settings.
+has it (`tests/editor_paste_caret_browser.mjs`). The keyboard leaving the page's text (a handle
+pressed, a panel's field) hides it in the next frame, and its coming back shows it, as the page's
+pane says (`data-input-focused`). Source's caret follows the same settings.
 
 At a soft line end (a wrap between words, or a word hyphenated there, as "auc-" | "tion" in the
 Balanced columns example) one position has two places: an arrow onto it, Home, Shift extending and
@@ -921,11 +927,14 @@ Native paint names each object written in text, including a painted `\figure`, b
 that story's figures (`data-object`), and a free one with what Select may do with it (`data-free`:
 `size` or `move`); the session finds it again in the current publication by that name: two shapes
 spelled alike, or written one after another where no text stands between them, are each the one
-asked for. With Select, a click on an object in text selects it and opens Properties on it, as a click
-on a page's object does. Each object standing free in text takes a box over its paint, on any page (a
-repeated row's copies of one take none). A press selects the object and opens its controls.
+asked for. With Select or the Text tool, a click on an object in text selects it and opens Properties on
+it, as a click on a page's object does. Each object standing free in text takes a box over its paint,
+on any page (a repeated row's copies of one take none), shown as [Selection and
+geometry](#selection-and-geometry) says. A press selects the object and opens its controls, and the
+same press drags it.
 The selection toolbar and Properties share the X and Y fields for a free object and the
-Width and Height fields for an object with its own size. Each field uses the same
+Width and Height fields for an object with its own size; a line, which runs to its end (`to:`),
+has none. Each field uses the same
 `object.set-in-text` command, bound to the selected object's document. The toolbar works with
 Properties closed. During the drag the paint and handles follow the pointer. Both views preview literal offsets
 in points from the original anchor, including negative positions, and leaves unreadable
@@ -999,7 +1008,11 @@ the headings and notes that supplied its entries. A note left without a collecto
 With Select, other objects written in text that do not stand free take a box over their paint too:
 a click selects it, and a drag carries the box with the pointer while the drop caret shows the text
 position under it (the page's `dropAt`, which leaves the caret and the selection as they are), as
-Word moves a picture in line. A release on text sends that position (`text_object_move`), and its
+Word moves a picture in line. The press takes the keyboard at once, so the text's caret goes with
+it. A box's drag, free or not, is the canvas's carried press (`waiting_press.ts` `pressHandle`):
+a press made while a publication is on its way waits for it, as a page object's does, and a
+reading of the objects in text that lands mid-drag draws the handles anew and takes the drag up
+where the pointer is, never ending it. A release on text sends that position (`text_object_move`), and its
 whole call moves there as written, its anchor kept, one Undo step: an object in its line leaves the
 space that would stand doubled behind; one on lines of its own (`above`, `top`, `bottom`) takes its
 blank line with it and stands parted from the text where it lands, a blank line before and after
@@ -1098,17 +1111,34 @@ Flow Earlier on a flow's page). "Text flow" is the interface's word; the source 
 
 ### One tool for text and objects
 
-The Text tool reaches objects as Word, Canva and Figma do (`ui/canvas/smart_press.ts`). A press on
-a shape or picture whose paint covers the point chooses it in the Select tool, its handles drawn
-chosen and its outline focused, and the caret goes; a press in a text frame painted above that
-object stays the text's, so a click between the lines of a frame over a background box places the
-caret and never takes the box. Alt with the press chooses the topmost object there, the box behind
-the text included; Layers chooses any object. Escape in a frame's text chooses that frame (the page
-drops its caret as before); Enter or a double click on a chosen text frame goes back into its text.
-Shift, Ctrl and touch presses stay the text's. An object written in text, and one on a hidden or
-locked layer, is not chosen this way. The decision reads the page's paint geometry and the frames'
-paint order; while typed input lands the choice is refused with the canvas's notice.
-`tests/editor_smart_select_browser.mjs` proves it on both routes.
+The Text tool reaches objects as Word, Canva and Figma do, in Write and in Design. Each shape and
+picture, on a page or written in text, takes the Select tool's handle there too
+(`ui/canvas/frame_tools.ts` `installReach`), pressed, while it is not chosen, only where it paints:
+its fill, its stroke and four pixels either side of it at any zoom, and the part of a picture that
+shows, within every clip that cuts it (`quiet_handle.ts` `paintHits`). Text wins wherever it is
+inked under the pointer: in those pixels about a stroke a press on a glyph's run is the text's
+(`textOwns`), so a click on the words beside a small or hollow object in its line places the caret,
+and one inside it, where no glyph stands, chooses it. A press there chooses it,
+its outline and grips drawn and Properties on it, and the caret goes; the same press drags it, its
+own paint following the pointer all through the drag, and the release makes one edit, one Undo
+step, the Text tool staying. A click on text inside or under an unfilled shape not chosen places the
+caret; once chosen, the shape takes a press anywhere in its box. Its grips size it, the arrows move
+it (Shift by an eighth of an inch, Alt with them sizes it from its bottom right), and Delete removes
+it, as with Select, and the status bar gives the chosen object's gestures and keys in place of the
+Text tool's. Escape, or a click in text, gives the caret back: Escape on an object in text
+puts it just after the object's call, past the calls of objects written straight after it, else
+just before it (`object.leave-in-text`), and keys typed on the page meanwhile wait for it. An
+object standing in its line follows the pointer too, the drop caret showing where it lands (see
+[Objects in text](#objects-in-text)); a figure's click shows its Anchor and Align.
+A press in a text frame painted above the object stays the text's, so a click between the lines of
+a frame over a background box places the caret and never takes the box; there the pointer shows the
+text cursor. Alt with the press chooses the topmost object there, the box behind the text included;
+Layers chooses any object. Escape in a frame's text chooses that frame (the page drops its caret as
+before); Enter or a double click on a chosen text frame goes back into its text. Shift, Ctrl and
+touch presses stay the text's. An object on a hidden or locked layer is not reached. The decision
+reads the page's paint geometry and the frames' paint order; while typed input lands the choice is
+refused with the canvas's notice. `tests/editor_smart_select_browser.mjs` proves it on both
+routes.
 
 ### Object menu
 
@@ -1546,7 +1576,8 @@ disable or rebuild a field or show "Reading…" while typing.
 
 The format buttons do the same (`state/steady_formats.ts`): between a typed key and the page of its
 revision the selection's format states are unknown, not changed, so a state read then as none or
-busy is held and the buttons keep the last reading, a format armed at the caret staying pressed;
+busy is held and the buttons keep the last reading, or go on showing a selection being read, a
+format armed at the caret staying pressed;
 a new reading or the person's own selection replaces it at once, and once the work has landed the
 selection is read again. A text selection made after another keeps the last reading shown until its
 own arrives, and a format command pressed meanwhile is taken: it waits for that reading itself and
@@ -1936,7 +1967,7 @@ configuration. Numbers name operations.
 | Paragraph alignment | `paragraph.alignment` | setting | Ctrl+L, Ctrl+E, Ctrl+R and Ctrl+J set the same alignment as the Text toolbar. Start and End follow the paragraph direction. |
 | Type → Single Spacing, 1.5 Line Spacing, Double Spacing | `type.single`, `type.one-half`, `type.double` | setting | Paragraph leading of 1.2em, 1.8em, 2.4em (Ctrl+1, Ctrl+5, Ctrl+2). |
 | Type → Superscript, Subscript                                           | `format.superscript`, `format.subscript`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | setting   | `^{…}` or `_{…}` (Ctrl+Shift+=, Ctrl+=).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| Properties for a text frame (a selected frame) | built by `apps/editor/src/ui/properties/object_properties.ts` and `object_rows.ts`, loaded when an object is first selected: `properties.object` (keyed by the frame's key), its sections `properties.frame` (Position and size, Columns, Text inset and alignment, Story, Fill and stroke, Shape and text on a path), the fields `frame.x`, `.y`, `.width`, `.height`, `.columns`, `.gutter`, `.column-balance`, `.column-rule`, `frame.wrap-ignore`, `.inset`, `.vertical-align`, `.first-baseline`, `.first-baseline-length`, `.fill`, `.stroke`, `.stroke-width`, `.corner-which`, `.corner`, `.edge`, `.edge-paint`, `.edge-width`, `.shape`, `.path-side`, `.path-align`, `.path-effect`, the note `frame.styled`, the story `frame.story` and its thread `thread.list`, `story.fit-frame`, `story.extend`, the refusal line `frame.error`; the commands `object.set`, `frame.fit`, `story.extend`, `story.thread` | setting | Each committed field is one edit of the frame (26's geometry, 50's columns, 89's box options), planned by `edits/object_fields.ts`. Fill, stroke, width, the chosen edge and corner show `data-from-style` on their control when supplied by the style. Emptying a field clears the frame's own part. None and zero are explicit values. A thread frame moved earlier or later rewrites `through:` (27); Fit and Extend are 61. |
+| Properties for a text frame (a selected frame) | built by `apps/editor/src/ui/properties/object_properties.ts` and `object_rows.ts`, loaded when an object is first selected: `properties.object` (keyed by the frame's key), its sections `properties.frame` (Position and size, Columns, Text inset and alignment, Story, Fill and stroke, Shape and text on a path), the fields `frame.x`, `.y`, `.width`, `.height`, `.columns`, `.gutter`, `.column-balance`, `.column-rule`, `frame.wrap-ignore`, `.inset`, `.vertical-align`, `.first-baseline`, `.first-baseline-length`, `.fill`, `.stroke`, `.stroke-width`, `.corner-which`, `.corner`, `.edge`, `.edge-paint`, `.edge-width`, `.shape`, `.path-side`, `.path-align`, `.path-effect`, the note `frame.styled`, the story `frame.story` and its thread `thread.list`, `story.fit-frame`, `story.extend`, the refusal line `frame.error`; the commands `object.set`, `frame.fit`, `story.extend`, `story.thread` | setting | Each committed field is one edit of the frame (26's geometry, 50's columns, 89's box options), planned by `edits/object_fields.ts`. A value committed while the frame is read again is the person's for the frame its field showed: `object.set` waits for what is in flight and the reading at the session's revision, then writes it on that frame, whatever selection or reading came meanwhile; only a key that holds for one tree shape (`#N`, an ordinal name) whose tree changed shape is refused, asking to select it again. Shapes and pictures follow the same rule. Fill, stroke, width, the chosen edge and corner show `data-from-style` on their control when supplied by the style. Emptying a field clears the frame's own part. None and zero are explicit values. A thread frame moved earlier or later rewrites `through:` (27); Fit and Extend are 61. |
 | Properties for a shape and a picture (a selected one) | built by `apps/editor/src/ui/properties/graphic_properties.ts` and `image_properties.ts` within `object_properties.ts`: `properties.graphic` with its sections Position and size (`graphic.x`, `.y`, `.width`, `.height`), Colour (`graphic.fill`, `.overprint`), Stroke (`graphic.stroke-paint`, `.line-width`, `.line-dash`, `.line-cap`, `.line-join`, `.line-position`, `.line-start`, `.line-end`), Corners and edges (`properties.graphic-box`: `graphic.corner-which`, `.corner`, `.edge`, `.edge-paint`, `.edge-width`), Print colour (`graphic.cmyk`) and Text wrap (`graphic.wrap`, `.wrap-gap`, `.wrap-side`), a paint or width the shape does not write shown muted as the value in force (its default outline's, or its style's), its refusal line `graphic.error`; `properties.image` with Position and size (`image.x`, `.y`, `.width`, `.height`), Fitting (`image.fit`, `.content-align`, `.fit-once`, the note `image.fit-note`) and Image (`image.placement`, `image.resolution` (also `selection.resolution` in the toolbar), `image.alt` and `image.decorative` via `object.appearance`, `image.replace` with its file `image.replace-file`), its refusal line `image.error`; the command `object.set` | setting | Each committed field is one edit of the owning call, planned by `edits/leaf_fields.ts` on the source as it is at that moment; other fields and comments stay. A picture's size written clears the other, which follows its proportions; its fit is its group's (41), and the picture stays selected when a new group wraps it. |
 | Decorations | `decorations-open`, `page-menu.decorations`; in the page's Properties `properties.decorations`: `decoration.current`, `decoration.artwork`, `decoration.add`, `decoration.remove-last`, `decoration.detach`, `decoration.frame`, `decoration.level`, `decoration.which`, `decoration.show`, `decoration.insert-running-head`, `decoration.insert-page-count`, the refusal line `decoration.error`; with no artwork, `decoration.none` says what one is and offers `decoration.header` and `decoration.footer` (`insert.header`, `insert.footer`); the command `page.decorate` | setting | `decorations:` of the chosen page or its paginate (38), planned by `edits/decoration_changes.ts` (loaded with the first change) on the source as it is then; **Detach a copy** (77); a running head or `\page-count` (90). |
 | Figure and label                                                        | `insert.figure`, `figure-*`, `semantic-*`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | setting   | A `\figure`, or a label renamed with its references (71, 72).                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

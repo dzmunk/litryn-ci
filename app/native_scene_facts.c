@@ -562,9 +562,9 @@ litryn_result litryn_native_scene_preflight(const litryn_native_scene *s,
                 flags |= LITRYN_NATIVE_PROOF_OVERFULL;
             }
         }
-        if (i == 0 &&
-            (s->evaluated_semantics ? s->evaluated_issues
-                                    : litryn_publishing_semantics(publishing)->issues.length))
+        if (i == 0 && (s->evaluated_semantics
+                           ? s->evaluated_issues
+                           : litryn_semantic_issue_count(litryn_publishing_semantics(publishing))))
         {
             flags |= LITRYN_NATIVE_PROOF_SEMANTIC;
         }

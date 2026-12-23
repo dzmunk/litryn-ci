@@ -25,9 +25,9 @@ typedef struct preparation
     typing_state typing_state;
 } preparation;
 
-static void checkpoint_clear(litryn_editor_session *s, checkpoint *p)
+static void checkpoint_clear(checkpoint *p)
 {
-    litryn_deallocate(s->allocator, p->bytes, p->length + 1, 1);
+    litryn_source_text_drop(p->text);
     *p = (checkpoint){0};
 }
 
@@ -37,17 +37,9 @@ static litryn_result export_snapshot(litryn_editor_session *s, litryn_u64 *out)
     {
         return LITRYN_ERROR_LIMIT;
     }
-    void *memory = NULL;
-    litryn_result r = litryn_allocate(s->allocator, s->length + 1, 1, &memory);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    memcpy(memory, s->bytes, s->length);
-    ((unsigned char *)memory)[s->length] = 0;
-    checkpoint_clear(s, &s->pending_export);
-    s->pending_export =
-        (checkpoint){memory, s->length, ++s->snapshot_sequence, litryn_live_get(s->live).revision};
+    checkpoint_clear(&s->pending_export);
+    s->pending_export = (checkpoint){litryn_source_text_hold(s->text), ++s->snapshot_sequence,
+                                     litryn_live_get(s->live).revision};
     *out = s->snapshot_sequence;
     return LITRYN_OK;
 }
@@ -59,10 +51,15 @@ static litryn_result mark_snapshot(litryn_editor_session *s, litryn_u64 token, b
         return LITRYN_ERROR_REVISION_MISMATCH;
     }
     checkpoint *destination = saved ? &s->saved : &s->exported;
-    checkpoint_clear(s, destination);
+    checkpoint_clear(destination);
     *destination = s->pending_export;
     s->pending_export = (checkpoint){0};
     return LITRYN_OK;
+}
+
+static bool same_text(const litryn_source_text *a, const litryn_source_text *b)
+{
+    return a == b || (a->length == b->length && !memcmp(a->bytes, b->bytes, a->length));
 }
 
 litryn_editor_checkpoint_info litryn_editor_session_checkpoints(const litryn_editor_session *s)
@@ -72,15 +69,13 @@ litryn_editor_checkpoint_info litryn_editor_session_checkpoints(const litryn_edi
         return (litryn_editor_checkpoint_info){0};
     }
     return (litryn_editor_checkpoint_info){
-        .saved = s->saved.token && s->saved.length == s->length &&
-                 !memcmp(s->saved.bytes, s->bytes, s->length),
-        .exported = s->exported.token && s->exported.length == s->length &&
-                    !memcmp(s->exported.bytes, s->bytes, s->length),
+        .saved = s->saved.token && same_text(s->saved.text, s->text),
+        .exported = s->exported.token && same_text(s->exported.text, s->text),
         .saved_revision = s->saved.revision,
         .exported_revision = s->exported.revision,
-        .storage_bytes = (s->saved.token ? s->saved.length + 1 : 0) +
-                         (s->exported.token ? s->exported.length + 1 : 0) +
-                         (s->pending_export.token ? s->pending_export.length + 1 : 0)};
+        .storage_bytes = (s->saved.token ? s->saved.text->length + 1 : 0) +
+                         (s->exported.token ? s->exported.text->length + 1 : 0) +
+                         (s->pending_export.token ? s->pending_export.text->length + 1 : 0)};
 }
 
 /* Whether problem `hint` at `start`, `length` of the main file is an issue lowering located, listed
@@ -128,7 +123,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
         litryn_syntax_diagnostic diagnostic;
         litryn_editor_problem p = {0};
         if (litryn_live_syntax_problem(s->live, i, &diagnostic) == LITRYN_OK &&
-            diagnostic.start <= s->length && diagnostic.length <= s->length - diagnostic.start &&
+            diagnostic.start <= s->text->length &&
+            diagnostic.length <= s->text->length - diagnostic.start &&
             litryn_source_projection_to_utf16(s->projection, revision, diagnostic.start, &p.from) ==
                 LITRYN_OK &&
             litryn_source_projection_to_utf16(
@@ -159,8 +155,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
             litryn_editor_problem p = {0};
             if (litryn_authored_result_issue(authored, node, k, &issue) == LITRYN_OK &&
                 issue.domain == LITRYN_AUTHORED_ISSUE_LOWERING && issue.has_origin &&
-                !issue.origin.source_entry && issue.origin.start <= s->length &&
-                issue.origin.length <= s->length - issue.origin.start &&
+                !issue.origin.source_entry && issue.origin.start <= s->text->length &&
+                issue.origin.length <= s->text->length - issue.origin.start &&
                 litryn_source_projection_to_utf16(s->projection, revision, issue.origin.start,
                                                   &p.from) == LITRYN_OK &&
                 litryn_source_projection_to_utf16(s->projection, revision,
@@ -194,8 +190,9 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
                                    .frame = problem->mark_frame,
                                    .source_start = file ? SIZE_MAX : at.start};
         memcpy(p.box, problem->mark, sizeof(p.box));
-        if ((file || !at.source_entry) && at.start <= s->length &&
-            at.length <= s->length - at.start && problem->hint != LITRYN_PUBLISHING_HINT_NONE &&
+        if ((file || !at.source_entry) && at.start <= s->text->length &&
+            at.length <= s->text->length - at.start &&
+            problem->hint != LITRYN_PUBLISHING_HINT_NONE &&
             (file || !lowering_found(authored, problem->hint, at.start, at.length)) &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start, &p.from) ==
                 LITRYN_OK &&
@@ -211,8 +208,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
     if (report && report->revision == revision && report->native_has_origin && count < capacity &&
         !lowering_found(authored, report->publishing_hint, report->native_origin_start,
                         report->native_origin_length) &&
-        report->native_origin_start <= s->length &&
-        report->native_origin_length <= s->length - report->native_origin_start)
+        report->native_origin_start <= s->text->length &&
+        report->native_origin_length <= s->text->length - report->native_origin_start)
     {
         litryn_editor_problem p = {.code = report->publishing_hint != LITRYN_PUBLISHING_HINT_NONE
                                                ? LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
@@ -251,8 +248,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
             file ? litryn_library_book_place(litryn_live_book(s->live), issue->origin)
                  : issue->origin;
         p.source_start = file ? SIZE_MAX : at.start;
-        if ((file || !at.source_entry) && at.start <= s->length &&
-            at.length <= s->length - at.start &&
+        if ((file || !at.source_entry) && at.start <= s->text->length &&
+            at.length <= s->text->length - at.start &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start, &p.from) ==
                 LITRYN_OK &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start + at.length,
@@ -277,8 +274,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
         const litryn_authored_origin at =
             file ? litryn_library_book_place(litryn_live_book(s->live), w->origin) : w->origin;
         p.source_start = file ? SIZE_MAX : at.start;
-        if ((file || !at.source_entry) && at.start <= s->length &&
-            at.length <= s->length - at.start &&
+        if ((file || !at.source_entry) && at.start <= s->text->length &&
+            at.length <= s->text->length - at.start &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start, &p.from) ==
                 LITRYN_OK &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start + at.length,
@@ -306,8 +303,9 @@ size_t litryn_editor_session_problem_note(const litryn_editor_session *s,
     const bool valued =
         code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_VALUE_KIND ||
         code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_VALUE_CONTEXT;
-    if (!valued || problem->source_start > s->length ||
-        !litryn_scope_option_takes(s->bytes, s->length, problem->source_start, note, capacity))
+    if (!valued || problem->source_start > s->text->length ||
+        !litryn_scope_option_takes(s->text->bytes, s->text->length, problem->source_start, note,
+                                   capacity))
     {
         note[0] = 0;
         return 0;
@@ -322,7 +320,7 @@ static void discard(litryn_editor_session *s, preparation *p)
         return;
     }
     litryn_source_history_discard(p->entry);
-    litryn_editor_snapshot_drop(s->allocator, p->next.projection, p->next.bytes, p->next.length);
+    litryn_editor_snapshot_drop(p->next.projection, p->next.text);
     litryn_deallocate(s->allocator, p, sizeof(*p), _Alignof(preparation));
 }
 
@@ -654,13 +652,13 @@ static void finish(void *user, void *ticket, bool committed)
         s->typing_content = litryn_source_history_get(s->history).content;
         s->typing_end = p->typing_end;
         s->typing_state = p->typing_state;
-        litryn_editor_snapshot_drop(s->allocator, s->projection, s->bytes, s->length);
+        litryn_editor_snapshot_drop(s->projection, s->text);
         s->patch = p->next.patch;
         s->projection = p->next.projection;
-        s->bytes = p->next.bytes;
-        s->length = p->next.length;
+        s->text = p->next.text;
         p->next.projection = NULL;
-        p->next.bytes = NULL;
+        p->next.text = NULL;
+        litryn_live_source_adopt(s->live, s->text);
     }
     discard(s, p);
 }
@@ -698,10 +696,8 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
         return r;
     }
     litryn_editor_session *s = memory;
-    *s = (litryn_editor_session){.allocator = allocator,
-                                 .length = length,
-                                 .source_limit = policy->source_bytes,
-                                 .edit_limit = policy->edits};
+    *s = (litryn_editor_session){
+        .allocator = allocator, .source_limit = policy->source_bytes, .edit_limit = policy->edits};
     litryn_vector_init(&s->languages_key, allocator, 1, 1);
     litryn_vector_init(&s->languages, allocator, 1, 1);
     r = litryn_editor_snapshot_open(s, bytes, length);
@@ -722,6 +718,7 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
         s->work = r == LITRYN_OK ? litryn_live_work(s->live) : NULL;
         if (r == LITRYN_OK)
         {
+            litryn_live_source_adopt(s->live, s->text);
             r = litryn_live_frontend_prepare(s->live);
         }
     }
@@ -801,14 +798,14 @@ static litryn_result languages_key(const litryn_editor_session *s, litryn_vector
     size_t first = 0;
     size_t second = 0;
     bool known = false;
-    for (size_t at = 0; r == LITRYN_OK && at + n <= s->length; ++at)
+    for (size_t at = 0; r == LITRYN_OK && at + n <= s->text->length; ++at)
     {
-        const unsigned char *found = memchr(s->bytes + at, 'l', s->length - n + 1 - at);
+        const unsigned char *found = memchr(s->text->bytes + at, 'l', s->text->length - n + 1 - at);
         if (!found)
         {
             break;
         }
-        at = (size_t)(found - s->bytes);
+        at = (size_t)(found - s->text->bytes);
         if (memcmp(found, word, n))
         {
             continue;
@@ -816,20 +813,22 @@ static litryn_result languages_key(const litryn_editor_session *s, litryn_vector
         const size_t start = at + n;
         if (!known || start > first)
         {
-            const unsigned char *line = memchr(s->bytes + start, '\n', s->length - start);
-            first = line ? (size_t)(line - s->bytes) : s->length;
-            line = first < s->length ? memchr(s->bytes + first + 1, '\n', s->length - first - 1)
-                                     : NULL;
-            second = line ? (size_t)(line - s->bytes) : s->length;
+            const unsigned char *line =
+                memchr(s->text->bytes + start, '\n', s->text->length - start);
+            first = line ? (size_t)(line - s->text->bytes) : s->text->length;
+            line = first < s->text->length
+                       ? memchr(s->text->bytes + first + 1, '\n', s->text->length - first - 1)
+                       : NULL;
+            second = line ? (size_t)(line - s->text->bytes) : s->text->length;
             known = true;
         }
-        const size_t end = second < s->length ? second + 1 : s->length;
+        const size_t end = second < s->text->length ? second + 1 : s->text->length;
         const size_t from = at > covered ? at : covered;
         if (end > from)
         {
             const size_t place[2] = {from, end - from};
             r = litryn_vector_append(key, place, sizeof(place));
-            r = r == LITRYN_OK ? litryn_vector_append(key, s->bytes + from, end - from) : r;
+            r = r == LITRYN_OK ? litryn_vector_append(key, s->text->bytes + from, end - from) : r;
             covered = end;
         }
         at += n - 1;
@@ -905,15 +904,15 @@ void litryn_editor_session_destroy(litryn_editor_session *s)
     {
         return;
     }
-    checkpoint_clear(s, &s->pending_export);
-    checkpoint_clear(s, &s->saved);
-    checkpoint_clear(s, &s->exported);
+    checkpoint_clear(&s->pending_export);
+    checkpoint_clear(&s->saved);
+    checkpoint_clear(&s->exported);
     litryn_live_destroy(s->live);
     litryn_vector_destroy(&s->languages_key);
     litryn_vector_destroy(&s->languages);
     litryn_vector_destroy(&s->licensed);
     litryn_source_history_destroy(s->history);
-    litryn_editor_snapshot_drop(s->allocator, s->projection, s->bytes, s->length);
+    litryn_editor_snapshot_drop(s->projection, s->text);
     for (size_t i = 0; i < s->ack_count; ++i)
     {
         litryn_vector_destroy(&s->acknowledgements[i].signature);
@@ -1317,7 +1316,8 @@ litryn_result litryn_editor_session_document_options(litryn_editor_session *s,
                                                        : "\n";
     if (!d->style)
     {
-        const size_t start = s->length >= 3 && !memcmp(s->bytes, "\xef\xbb\xbf", 3) ? 3 : 0;
+        const size_t start =
+            s->text->length >= 3 && !memcmp(s->text->bytes, "\xef\xbb\xbf", 3) ? 3 : 0;
         const int n = snprintf(bytes, capacity, "\\document(%s)%s%s", options, eol, eol);
         if (n < 0 || (size_t)n >= capacity)
         {
@@ -1632,9 +1632,9 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
     /* A label by its declaration: its references in any file follow it (a book transaction). */
     if (c->kind == LITRYN_EDITOR_LABEL_RENAME && key_length)
     {
-        const litryn_semantic_entry *label =
-            litryn_semantic_find_label(litryn_publishing_semantics(graph.result), key);
-        elsewhere = label && label->origin.source_entry;
+        const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
+        const litryn_semantic_entry *label = litryn_semantic_find_label(x, key);
+        elsewhere = label && litryn_semantic_origin(x, label).source_entry;
     }
     /* An image by #N (none when new), and the page it is placed on. */
     if (c->kind == LITRYN_EDITOR_IMAGE && c->image)
@@ -1704,16 +1704,8 @@ static bool book_target_elsewhere(litryn_editor_session *s, const litryn_editor_
     {
         /* The figure by ordinal, as litryn_editor_session_figure_set_command finds it. */
         const litryn_semantic_index *x = litryn_publishing_semantics(graph.result);
-        const litryn_semantic_entry *entries = x->entries.data;
-        size_t ordinal = 0;
-        for (size_t i = 0; i < x->entries.length; ++i)
-        {
-            if (entries[i].kind == LITRYN_SEMANTIC_FIGURE && ordinal++ == c->frame_columns)
-            {
-                elsewhere = entries[i].origin.source_entry != 0;
-                break;
-            }
-        }
+        const litryn_semantic_entry *figure = litryn_editor_figure_at(x, c->frame_columns);
+        elsewhere = figure && litryn_semantic_origin(x, figure).source_entry;
     }
     litryn_publishing_report_destroy(&graph);
     return elsewhere;
@@ -1796,7 +1788,7 @@ static litryn_source_history_place selection_place(const litryn_authored_edit_po
         p->start, p->length,
         (unsigned)p->kind | (unsigned)p->start_affinity << 2 | (unsigned)p->end_affinity << 3 |
             (unsigned)p->roles[0] << 4 | (unsigned)p->roles[1] << 6 | (unsigned)p->upstream << 8 |
-            (unsigned)p->backward << 9};
+            (unsigned)p->backward << 9 | (unsigned)p->end_kind << 10};
 }
 
 static litryn_authored_edit_post_selection place_selection(const litryn_source_history_place *p)
@@ -1811,7 +1803,8 @@ static litryn_authored_edit_post_selection place_selection(const litryn_source_h
         .roles = {(litryn_authored_selection_role)((tag >> 4) & 3u),
                   (litryn_authored_selection_role)((tag >> 6) & 3u)},
         .upstream = (tag >> 8) & 1u,
-        .backward = (tag >> 9) & 1u};
+        .backward = (tag >> 9) & 1u,
+        .end_kind = (litryn_authored_edit_post_kind)((tag >> 10) & 3u)};
 }
 
 /* A caret or selection of the Source pane at `revision` as a step's place, in UTF-16 units from
@@ -2276,6 +2269,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             /* Its range runs from the caret to the stop the key reaches. */
             from.start += from.backward ? from.length : 0;
             from.start_affinity = from.backward ? from.end_affinity : from.start_affinity;
+            from.kind = from.backward ? from.end_kind : from.kind;
+            from.end_kind = from.kind;
             from.length = 0;
             from.backward = false;
         }
@@ -2511,8 +2506,8 @@ const unsigned char *litryn_editor_session_bytes(const litryn_editor_session *s,
     {
         return NULL;
     }
-    *length = s->length;
-    return s->bytes;
+    *length = s->text->length;
+    return s->text->bytes;
 }
 
 static litryn_result prepare_publication(litryn_editor_session *s, const char *story_id,

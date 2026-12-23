@@ -138,9 +138,24 @@ static bool realized_near(const void *context, litryn_authored_handle construct)
     return false;
 }
 
+static bool problem_call(const void *context, litryn_authored_handle construct)
+{
+    const litryn_evaluated_snapshot *view = ((const litryn_forward_nearby *)context)->view;
+    for (size_t i = 0; i < view->call_count; ++i)
+    {
+        if (view->calls[i].problem &&
+            litryn_authored_handle_equal(view->calls[i].invocation, construct))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 litryn_authored_realized litryn_forward_realized(const litryn_forward_nearby *near)
 {
-    return (litryn_authored_realized){realized_near, near};
+    return (litryn_authored_realized){
+        .object = realized_near, .context = near, .problem = near->view ? problem_call : NULL};
 }
 
 /* An object target's own construct. */

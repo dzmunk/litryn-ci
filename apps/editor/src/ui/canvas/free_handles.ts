@@ -1,4 +1,4 @@
-// The select tool's handles over objects standing free in text (`anchor: free`, EDITOR_APP
+// The handles over objects standing free in text, the Select tool's and the Text tool's (`anchor: free`, EDITOR_APP
 // "Objects in text"): native paint names each one by its story and its index among the story's
 // figures, and a drag of its box moves it (its `x` and `y`). Where its options size it, eight grips
 // size it as InDesign's do (a drawn line's two ends move them), Shift keeping its proportions (a
@@ -9,7 +9,6 @@
 // (free_drag.ts); the session finds the object again in the current publication and writes only
 // the values that change.
 import { dragPaint } from './drag_paint';
-import { addGrips, drawGrips, gripSide } from './box_grips';
 import { say, shown } from '../../messages/say';
 import {
     dragWord,
@@ -19,33 +18,22 @@ import {
     sentDisplacement,
     vanishedBox,
     vanishedRun,
-    type Box,
     type FreeDrag,
-    type FreeMode,
     type Grip,
     type Run,
 } from './free_drag';
-import type { Gestures, Installation } from './installation';
-import { inTextObjectMenu } from './object_menu_keys';
-import { focusStroke, pagePoint, paintedBox, setAttributes } from './svg';
+import { freeHandle, type Drag, type Handle } from './free_handle_draw';
+import type { Carrier, Gestures, Installation } from './installation';
+import { objectKeys } from './in_text_keys';
+import { followChosen, paintHits, quietOutline, storyPaint, textOwns } from './quiet_handle';
+import { pagePoint, paintedBox, setAttributes } from './svg';
+import { captured, pressHandle, takeUp } from './waiting_press';
 
-type Drag = FreeDrag & { pointer: number; x: number; y: number };
-type Handle = {
-    inst: Installation;
-    page: SVGSVGElement;
-    story: string;
-    figure: number;
-    mode: FreeMode;
-    layer: SVGGElement;
-    box: Box;
-    grips: Map<Element, Grip>;
-    draw(drag?: FreeDrag): void;
-    drag: Drag | null;
-    preview?: ReturnType<typeof previewPaint>;
-};
-
-/** A handle over each free object painted on the installation's pages. */
-export function installFreeHandles(inst: Installation, gestures?: Gestures) {
+/** A handle over each free object painted on the installation's pages; with `reach`, the Text
+ * tool's, pressed on the object's paint alone until it is chosen. `gestures` holds the handle to
+ * focus again and the drag under way. */
+export function installFreeHandles(inst: Installation, gestures: Gestures, reach = false) {
+    const layers = new Map<string, SVGGElement>();
     for (const page of inst.pages)
         for (const shape of page.querySelectorAll<SVGGElement>('g[data-object][data-free]')) {
             const key = shape.getAttribute('data-object') ?? '';
@@ -54,127 +42,19 @@ export function installFreeHandles(inst: Installation, gestures?: Gestures) {
             const box = paintedBox(page, shape);
             if (!named || !box) continue;
             const h = freeHandle(inst, page, named[1]!, Number(named[2]), box, mode);
-            if (gestures) bind(h, shape, gestures);
-            else {
-                h.layer.removeAttribute('tabindex');
-                h.layer.setAttribute('aria-hidden', 'true');
-                h.layer.style.pointerEvents = 'none';
-            }
+            layers.set(key, h.layer);
+            if (reach) reachPaint(h, shape);
+            bind(h, shape, gestures, reach);
         }
+    followChosen(inst, layers, gestures);
 }
 
-const LABEL: Record<FreeMode, string> = {
-    move: 'Object in text. Drag to move.',
-    size: 'Object in text. Drag to move; drag a grip to size it, with Shift to keep its proportions, with Alt about its centre.',
-    scale: 'Object in text. Drag to move; drag a grip to scale it, with Alt about its centre.',
-    run: 'Line in text. Drag to move; drag an end to move it, with Shift along the line, with Alt both ends.',
-};
-
-// Its box, its grips and, while a drag runs, what the drag draws: the box moved or sized (a line
-// its two ends), or the line or dot left of a box with nothing left.
-function freeHandle(
-    inst: Installation,
-    page: SVGSVGElement,
-    story: string,
-    figure: number,
-    box: Box,
-    mode: FreeMode,
-): Handle {
-    const layer = inst.svg('g'),
-        rect = inst.svg('rect'),
-        mark = inst.svg('path');
-    layer.dataset.publishingFree = `${story} ${figure}`;
-    layer.dataset.freeMode = mode;
-    setAttributes(layer, {
-        role: 'button',
-        tabindex: '0',
-        'aria-label': LABEL[mode],
-        stroke: '#2254a2',
-    });
-    layer.style.touchAction = 'none';
-    setAttributes(rect, {
-        fill: 'transparent',
-        'stroke-width': '0.015625',
-        'stroke-dasharray': '.06 .03',
-    });
-    rect.style.cursor = 'move';
-    focusStroke(layer, rect);
-    // A line's run, or what is left of a box with no extent: drawn, never pressed.
-    setAttributes(mark, {
-        fill: 'none',
-        'stroke-width': '0.03125',
-        'stroke-linecap': 'square',
-        'pointer-events': 'none',
-    });
-    mark.dataset.freeMark = '';
-    layer.append(rect, mark);
-    const placed = addGrips(inst, layer, `${story} ${figure}`, box, mode);
-    const grips = new Map<Element, Grip>(placed);
-    page.append(layer);
-    inst.add(layer);
-    const draw = drawer(rect, mark, placed, box, mode);
-    draw();
-    return { inst, page, story, figure, mode, layer, box, grips, draw, drag: null };
-}
-
-// What draws the handle: its box and grips as painted, or as a drag `drag` would leave them (a
-// line its two ends), with the line or dot left of a box with nothing left.
-function drawer(
-    rect: SVGRectElement,
-    mark: SVGPathElement,
-    placed: [SVGRectElement, Grip][],
-    box: Box,
-    mode: FreeMode,
-) {
-    const square = gripSide(box, mode);
-    return (drag?: FreeDrag) => {
-        if (mode === 'run') {
-            const run = { x1: box.x, y1: box.y, x2: box.x + box.width, y2: box.y + box.height };
-            const r = drag ? draggedRun(run, drag) : run;
-            const x = Math.min(r.x1, r.x2),
-                y = Math.min(r.y1, r.y2);
-            setAttributes(rect, {
-                x,
-                y,
-                width: Math.abs(r.x2 - r.x1),
-                height: Math.abs(r.y2 - r.y1),
-            });
-            if (drag) mark.setAttribute('d', `M${r.x1} ${r.y1}L${r.x2} ${r.y2}`);
-            else mark.removeAttribute('d');
-            for (const [g, grip] of placed)
-                setAttributes(g, {
-                    x: (grip.across === 1 ? r.x1 : r.x2) - square / 2,
-                    y: (grip.down === 1 ? r.y1 : r.y2) - square / 2,
-                });
-            return;
-        }
-        const b = drag ? draggedBox(box, drag, mode) : box;
-        setAttributes(rect, b);
-        if (drag && (drag.grip.across || drag.grip.down) && vanishedBox(b))
-            mark.setAttribute('d', `M${b.x} ${b.y}L${b.x + b.width} ${b.y + b.height}`);
-        else mark.removeAttribute('d');
-        drawGrips(placed, b, square);
-    };
-}
-
-/** An object in text's keys: Delete removes it, Enter and Space select it, and the Menu key or
- * Shift+F10, like a right click, select it and open its menu (object_menu_keys.ts). */
-export function objectKeys(inst: Installation, layer: SVGGElement, key: string) {
-    inTextObjectMenu(inst, layer, key);
-    layer.addEventListener(
-        'keydown',
-        (event) => {
-            if (!inst.current()) return;
-            const remove = event.key === 'Delete' || event.key === 'Backspace';
-            if (!remove && event.key !== 'Enter' && event.key !== ' ') return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (event.repeat) return;
-            if (remove) inst.ports.deleteInText?.(key);
-            else inst.ports.selectInText?.(key);
-        },
-        { signal: inst.signal },
-    );
+// Reached from the Text tool, an object not chosen takes a press on its paint alone.
+function reachPaint(h: Handle, shape: SVGGElement) {
+    // A line's run takes the press as it is (free_handle_draw.ts).
+    const hits = h.mode === 'run' ? [] : paintHits(h.inst, h.layer, [shape]);
+    h.layer.dataset.reach = hits ? 'paint' : 'box';
+    if (hits) h.layer.prepend(...hits);
 }
 
 // A single preview changes only the display transform. The native transform and
@@ -222,88 +102,120 @@ function reset(h: Handle) {
     delete h.preview;
 }
 
-function bind(h: Handle, shape: SVGGElement, gestures: Gestures) {
-    objectKeys(h.inst, h.layer, `${h.story} ${h.figure}`);
+// A press on the handle chooses the object and begins its drag, the canvas's carried press
+// (waiting_press.ts `pressHandle`): a page drawn anew while it runs takes it up where its pointer is,
+// and a press made while a publication is on its way waits for it.
+function bind(h: Handle, shape: SVGGElement, gestures: Gestures, reach: boolean) {
+    const key = `${h.story} ${h.figure}`;
+    const name = `in-text/${key}`;
+    objectKeys(h.inst, h.layer, key, (grip, dx, dy) => nudge(h, gestures, grip, dx, dy));
     const signal = h.inst.signal;
-    h.layer.addEventListener(
-        'pointerdown',
-        (event) => {
-            if (gestures.drawing || h.preview) return;
-            press(h, event, shape);
-            if (h.drag) {
-                gestures.drawing = true;
-                h.inst.ports.selectInText?.(`${h.story} ${h.figure}`);
-            }
-        },
-        { capture: true, signal },
-    );
-    h.layer.addEventListener('pointermove', (event) => move(h, event), { signal });
-    h.layer.addEventListener(
-        'pointerup',
-        (event) => {
-            if (h.drag?.pointer !== event.pointerId) return;
-            gestures.drawing = false;
-            finish(h, event, gestures);
-        },
-        { signal },
-    );
+    const index = h.inst.pages.indexOf(h.page);
+    const owns = textOwns(h.inst, index, h.layer, storyPaint(h.inst, index, h.story));
+    quietOutline(h.layer, signal, reach ? owns : undefined);
     const cancel = () => {
         if (h.drag) gestures.drawing = false;
         h.drag = null;
         reset(h);
     };
+    const carrier: Carrier = {
+        live: () => !!h.drag,
+        move: (event) => move(h, event),
+        end(event) {
+            if (h.drag?.pointer !== event.pointerId) return;
+            gestures.drawing = false;
+            finish(h, event, gestures);
+        },
+        cancel,
+    };
+    const begin = (pointer: number, at: Point, grip?: Grip, keyboard = true) => {
+        press(h, shape, pointer, at, grip, keyboard);
+        if (!h.drag) return;
+        gestures.drawing = true;
+        h.inst.ports.selectInText?.(key);
+    };
+    // A press that waited, or a drag an installation drawn anew left, goes on from where it is.
+    gestures.starts.set(name, (waited) => {
+        if (gestures.drawing || h.preview) return;
+        const at = { clientX: waited.x, clientY: waited.y };
+        begin(waited.pointer, at, waited.edge, waited.keyboard);
+        if (h.drag) takeUp(gestures, h.layer, waited, carrier);
+    });
+    h.layer.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (gestures.drawing || h.preview) return;
+            if (owns(event)) return h.inst.ports.leaveInText?.();
+            if (!event.isTrusted || event.button !== 0) return;
+            const grip = h.grips.get(event.target as Element);
+            const started = () => (begin(event.pointerId, event, grip, false), h.drag && carrier);
+            pressHandle(gestures, h.inst, h.layer, name, event, started, grip);
+        },
+        { capture: true, signal },
+    );
     signal.addEventListener('abort', cancel, { once: true });
+    escapeEnds(h, cancel);
+}
+
+// Escape during a drag ends the drag alone, before the handle's own keys hear it; its carried
+// press ends with it (waiting_press.ts: a carrier no longer live).
+function escapeEnds(h: Handle, cancel: () => void) {
     h.layer.addEventListener(
         'keydown',
         (event) => {
             if (event.key !== 'Escape' || !h.drag) return;
             event.preventDefault();
-            event.stopPropagation();
+            event.stopImmediatePropagation();
             const { pointer } = h.drag;
             cancel();
             if (h.layer.hasPointerCapture(pointer)) h.layer.releasePointerCapture(pointer);
         },
-        { signal },
+        { capture: true, signal: h.inst.signal },
     );
-    for (const type of ['pointercancel', 'lostpointercapture'] as const)
-        h.layer.addEventListener(
-            type,
-            (event) => {
-                if (h.drag?.pointer === event.pointerId) cancel();
-            },
-            { signal },
-        );
 }
 
-function press(h: Handle, event: PointerEvent, shape: SVGGElement) {
-    if (!event.isTrusted || event.button !== 0) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!h.inst.kept()) {
-        h.inst.report(say('editor.still-updating'));
-        return;
-    }
+type Point = { clientX: number; clientY: number };
+
+// Begins the drag from a press at `at` on `grip` (none: the box).
+function press(
+    h: Handle,
+    shape: SVGGElement,
+    pointer: number,
+    at: Point,
+    grip: Grip | undefined,
+    keyboard: boolean,
+) {
     try {
-        const p = pagePoint(h.page, event);
-        const grip = h.grips.get(event.target as Element) ?? { across: 0, down: 0 };
+        const p = pagePoint(h.page, at);
         h.drag = {
-            pointer: event.pointerId,
+            pointer,
             x: p.x,
             y: p.y,
             dx: 0,
             dy: 0,
-            grip,
-            centred: event.altKey,
-            proportional: event.shiftKey,
+            grip: grip ?? { across: 0, down: 0 },
+            centred: !!(at as PointerEvent).altKey,
+            proportional: !!(at as PointerEvent).shiftKey,
         };
         h.preview = previewPaint(h, shape);
-        h.layer.setPointerCapture(event.pointerId);
-        h.layer.focus({ preventScroll: true });
+        captured(h.layer, pointer);
+        if (keyboard) h.layer.focus({ preventScroll: true });
     } catch (error) {
         h.drag = null;
         reset(h);
         h.inst.report(shown(error));
     }
+}
+
+// An arrow's move or size, sent as a drag of that many sixty-fourths would be; the handle keeps
+// the keyboard once the page is drawn anew.
+function nudge(h: Handle, gestures: Gestures, grip: number, dx: number, dy: number) {
+    const { inst, story, figure, mode } = h;
+    if (h.drag || gestures.drawing || (grip && mode === 'move')) return;
+    if (!inst.kept()) return inst.report(say('editor.still-updating'));
+    gestures.focusFree = h.layer.dataset.publishingFree;
+    inst.report('');
+    void inst.ports.change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context);
 }
 
 // Shift and Alt count as they are held at each step, and at the release.

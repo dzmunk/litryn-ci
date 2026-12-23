@@ -107,6 +107,23 @@ try {
         // options, so the steps count the enabled ones before it.
         const choose = (selector, value) => chooseValue(b, selector, value);
         // A click in the page placed a collapsed native caret (diagnosed when it did not).
+        // An object in its line chosen by a click: its handle holds the focus.
+        const chosenInLine = () =>
+            b.wait(() =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.closest('[data-publishing-in-text]')`,
+                ),
+            );
+        // The page's caret, collapsed, standing at `x` in the window: Escape on an object in its
+        // line gives it back just after the object.
+        const caretBeside = async (x) => {
+            await caretPlaced();
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),c=f.contentDocument.querySelector('[data-native-edit=caret]');if(!c)return false;const r=c.getBoundingClientRect();return Math.abs(f.getBoundingClientRect().x+r.x+r.width/2-${x})<3})()`,
+                ),
+            );
+        };
         const caretPlaced = async () => {
             try {
                 await b.wait(() =>
@@ -432,13 +449,15 @@ try {
         // The can: the smallest shape painted in its rust, not through a group's opacity (the
         // faded can's), the first in page order of the cans drawn alike (the text's own, before
         // the table's), scrolled into view (the steps before left the second page in view). A
-        // click in its right half puts the caret after it, its cell's nearer edge.
+        // click on it chooses it; Escape gives the caret back after it.
         const after = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(180, 80, 40)')continue;let faded=false;for(let n=e;n&&n.tagName!=='svg';n=n.parentElement)faded||=Number(getComputedStyle(n).opacity)<1||Number(n.getAttribute('opacity')??1)<1;if(faded)continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2,width:best.width}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(180, 80, 40)')continue;let faded=false;for(let n=e;n&&n.tagName!=='svg';n=n.parentElement)faded||=Number(getComputedStyle(n).opacity)<1||Number(n.getAttribute('opacity')??1)<1;if(faded)continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{left:o.x+best.left,right:o.x+best.right,x:o.x+best.left+best.width/2,y:o.y+best.top+best.height/2,width:best.width}})()`,
         );
         assert(after, 'the red can is painted');
         await b.click(after.x, after.y);
-        await caretPlaced();
+        await chosenInLine();
+        await b.key('Escape');
+        await caretBeside(after.right);
         const before = (await state()).cursor;
         await b.key('Backspace');
         await until(example.replace(can, ''));
@@ -518,14 +537,16 @@ try {
         const cone = '\\cone(alt: "Green cone") ';
         assert(example.includes(cone));
         // The cone: the smallest shape painted in its green (the post is larger), the first in page
-        // order of the cones drawn alike, scrolled into view; a click in its right half puts the
-        // caret after it.
+        // order of the cones drawn alike, scrolled into view; a click on it chooses it and Escape
+        // puts the caret after it.
         const coneAfter = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{left:o.x+best.left,right:o.x+best.right,x:o.x+best.left+best.width/2,y:o.y+best.top+best.height/2}})()`,
         );
         assert(coneAfter, 'the green cone is painted');
         await b.click(coneAfter.x, coneAfter.y);
-        await caretPlaced();
+        await chosenInLine();
+        await b.key('Escape');
+        await caretBeside(coneAfter.right);
         const coneStep = (await state()).cursor;
         await b.key('Backspace');
         await until(example.replace(cone, ''));
@@ -535,15 +556,19 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'Enter just before an artwork use in its line splits its paragraph there';
-        // A click in the cone's left quarter puts the caret before it; Enter there is the text's
+        // The cone chosen, Escape and Left put the caret before it; Enter there is the text's
         // before it, the space before the cone staying where it is written, ending the paragraph
         // before (EDITING "Enter").
         const coneBefore = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{left:o.x+best.left,right:o.x+best.right,x:o.x+best.left+best.width/2,y:o.y+best.top+best.height/2}})()`,
         );
         assert(coneBefore, 'the green cone is painted');
         await b.click(coneBefore.x, coneBefore.y);
-        await caretPlaced();
+        await chosenInLine();
+        await b.key('Escape');
+        await caretBeside(coneBefore.right);
+        await b.key('ArrowLeft');
+        await caretBeside(coneBefore.left);
         const split = (await state()).cursor;
         await b.key('Enter');
         await until(example.replace('cone ' + cone, 'cone \n\n' + cone));
@@ -829,15 +854,15 @@ try {
         await click(hook('view.workspace-design'));
         await click(hook('tool.select'));
         // Each free object's handle, by its key, with its box's centre (its grips, smaller on a
-        // small box, stand clear of it) and its bottom right grip's centre on screen; the grip only
-        // where Select sizes it. The three
+        // small box, stand clear of it) and its bottom right grip's centre on screen, shown on the
+        // chosen object alone; the grip only where Select sizes it. The three
         // stand by one line: the first, scrolled to the middle of the window across and down,
         // shows them all. A reading that scrolls reports nothing, and the next one measures the
         // view it scrolled to. Only a handle a point there reaches counts, so each drag begins
         // where it shows.
         const handles = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,o=f.getBoundingClientRect(),hit=(e,k)=>{if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width*k,y=r.y+r.height*k;return e.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y}:null};const all=[...d.querySelectorAll('[data-publishing-free^="quay "]')];const w=f.contentWindow;if(all[0]){const r=all[0].getBoundingClientRect(),dx=r.x+r.width/2-w.innerWidth/2,dy=r.y+r.height/2-w.innerHeight/2;if(Math.abs(dx)>w.innerWidth/4||Math.abs(dy)>w.innerHeight/4){w.scrollBy(dx,dy);return{}}}return Object.fromEntries(all.map((h)=>[h.dataset.publishingFree,{box:hit(h.querySelector('rect'),0.5),corner:hit(h.querySelector('[data-publishing-resize]'),0.5)}]).filter(([,e])=>e.box))})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,o=f.getBoundingClientRect(),hit=(e,k)=>{if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width*k,y=r.y+r.height*k;return e.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y}:null};const all=[...d.querySelectorAll('[data-publishing-free^="quay "]')];const w=f.contentWindow;if(all[0]){const r=all[0].getBoundingClientRect(),dx=r.x+r.width/2-w.innerWidth/2,dy=r.y+r.height/2-w.innerHeight/2;if(Math.abs(dx)>w.innerWidth/4||Math.abs(dy)>w.innerHeight/4){w.scrollBy(dx,dy);return{}}}return Object.fromEntries(all.map((h)=>[h.dataset.publishingFree,{box:hit(h.querySelector('rect'),0.5),corner:hit(h.querySelector('[data-publishing-resize]'),0.5),sized:!!h.querySelector('[data-publishing-resize]')}]).filter(([,e])=>e.box))})()`,
             );
         let held = {};
         await b
@@ -856,9 +881,14 @@ try {
             (a, c) => Number(a.split(' ')[1]) - Number(c.split(' ')[1]),
         );
         for (const key of [canKey, starKey, postKey])
-            assert(held[key].corner, `${key}: a group and a use are sized by their options`);
-        // Where a handle's box or corner is reached, once a reading reaches it.
+            assert(held[key].sized, `${key}: a group and a use are sized by their options`);
+        // Where a handle's box or corner is reached, once a reading reaches it; a corner is shown
+        // once a click on its box chooses the object.
         const reach = async (key, part) => {
+            if (part === 'corner' && !(held = await handles())[key]?.corner) {
+                const box = await reach(key, 'box');
+                await b.click(box.x, box.y);
+            }
             await b.wait(async () => !!(held = await handles())[key]?.[part]);
             return held[key][part];
         };
@@ -947,6 +977,12 @@ try {
         await queriesQuiet(b);
         await b.wait(async () => !!(coneAt = await inTextHandle()));
         const along = { x: coneAt.x + 0.75 * inch, y: coneAt.y };
+        // The cone's own paint, on screen: it follows the pointer all through the drag.
+        const conePaint = () =>
+            b.evaluate(
+                `(()=>{const r=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('g[data-object="story 1"]').getBoundingClientRect();return {x:r.x,y:r.y}})()`,
+            );
+        const coneWas = await conePaint();
         await b.hold(coneAt);
         await b.holdMove({ x: coneAt.x + 0.25 * inch, y: coneAt.y });
         await b.holdMove(along);
@@ -954,6 +990,12 @@ try {
             b.evaluate(
                 `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=drop]')`,
             ),
+        );
+        const coneHeld = await conePaint();
+        assert(
+            Math.abs(coneHeld.x - coneWas.x - (along.x - coneAt.x)) < 1 &&
+                Math.abs(coneHeld.y - coneWas.y - (along.y - coneAt.y)) < 1,
+            `the cone's paint follows the pointer: ${JSON.stringify({ coneWas, coneHeld, coneAt, along })}`,
         );
         await b.release(along);
         await b

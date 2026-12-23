@@ -1,0 +1,100 @@
+What test_selection_matrix.c finds a command does not do, by construct, command, outcome, reason and selection (written by its --list). A line goes when it is no longer so.
+artwork-use | strong | unavailable | target | whole, backward whole
+artwork-use | emphasis | unavailable | target | whole, backward whole
+artwork-use | strike | unavailable | target | whole, backward whole
+artwork-use | superscript | unavailable | target | whole, backward whole
+artwork-use | subscript | unavailable | target | whole, backward whole
+artwork-use | underline | unavailable | target | whole, backward whole
+artwork-use | font | refused | target | whole, backward whole
+artwork-use | size | refused | target | whole, backward whole
+artwork-use | colour | refused | target | whole, backward whole
+artwork-use | text-style | refused | target | whole, backward whole
+artwork-use | copy | refused | invalid argument | whole, backward whole
+command-body | enter | wrong | does not lay out | inside, backward inside
+command-body | - | unselectable | - | starts-in, ends-in
+comment-line | strong | unavailable | trivia | whole, backward whole
+comment-line | emphasis | unavailable | trivia | whole, backward whole
+comment-line | strike | unavailable | trivia | whole, backward whole
+comment-line | superscript | unavailable | trivia | whole, backward whole
+comment-line | subscript | unavailable | trivia | whole, backward whole
+comment-line | underline | unavailable | trivia | whole, backward whole
+comment-line | font | refused | trivia | whole, backward whole
+comment-line | size | refused | trivia | whole, backward whole
+comment-line | colour | refused | trivia | whole, backward whole
+comment-line | text-style | refused | trivia | whole, backward whole
+comment-line-between | - | unselectable | - | from-it, to-it
+figure | heading | refused | boundary | inside, backward inside, whole, backward whole
+figure | list | refused | boundary | inside, backward inside, whole, backward whole
+figure | numbered | refused | boundary | inside, backward inside, whole, backward whole
+figure | quote | refused | boundary | inside, backward inside, whole, backward whole
+list-item | heading | refused | boundary | inside, backward inside, whole, backward whole
+list-item | quote | refused | boundary | inside, backward inside, whole, backward whole
+maths | strong | unavailable | target | whole, backward whole
+maths | emphasis | unavailable | target | whole, backward whole
+maths | strike | unavailable | target | whole, backward whole
+maths | superscript | unavailable | target | whole, backward whole
+maths | subscript | unavailable | target | whole, backward whole
+maths | underline | unavailable | target | whole, backward whole
+maths | copy | refused | invalid argument | whole, backward whole
+newline | strong | unavailable | target | whole, backward whole
+newline | emphasis | unavailable | target | whole, backward whole
+newline | strike | unavailable | target | whole, backward whole
+newline | superscript | unavailable | target | whole, backward whole
+newline | subscript | unavailable | target | whole, backward whole
+newline | underline | unavailable | target | whole, backward whole
+newline | font | refused | target | whole, backward whole
+newline | size | refused | target | whole, backward whole
+newline | colour | refused | target | whole, backward whole
+newline | text-style | refused | target | whole, backward whole
+object | strong | unavailable | target | whole, backward whole
+object | emphasis | unavailable | target | whole, backward whole
+object | strike | unavailable | target | whole, backward whole
+object | superscript | unavailable | target | whole, backward whole
+object | subscript | unavailable | target | whole, backward whole
+object | underline | unavailable | target | whole, backward whole
+object | font | refused | target | whole, backward whole
+object | size | refused | target | whole, backward whole
+object | colour | refused | target | whole, backward whole
+object | text-style | refused | target | whole, backward whole
+object | copy | refused | invalid argument | whole, backward whole
+problem-name | strong | unavailable | target | whole, backward whole
+problem-name | emphasis | unavailable | target | whole, backward whole
+problem-name | strike | unavailable | target | whole, backward whole
+problem-name | superscript | unavailable | target | whole, backward whole
+problem-name | subscript | unavailable | target | whole, backward whole
+problem-name | underline | unavailable | target | whole, backward whole
+problem-name | font | refused | target | whole, backward whole
+problem-name | size | refused | target | whole, backward whole
+problem-name | colour | refused | target | whole, backward whole
+problem-name | text-style | refused | target | whole, backward whole
+problem-word | strong | unavailable | target | whole, backward whole
+problem-word | emphasis | unavailable | target | whole, backward whole
+problem-word | strike | unavailable | target | whole, backward whole
+problem-word | superscript | unavailable | target | whole, backward whole
+problem-word | subscript | unavailable | target | whole, backward whole
+problem-word | underline | unavailable | target | whole, backward whole
+problem-word | font | refused | target | whole, backward whole
+problem-word | size | refused | target | whole, backward whole
+problem-word | colour | refused | target | whole, backward whole
+problem-word | text-style | refused | target | whole, backward whole
+table-cell | heading | refused | boundary | inside, backward inside, whole, backward whole
+table-cell | list | refused | selection | inside, backward inside, whole, backward whole
+table-cell | numbered | refused | selection | inside, backward inside, whole, backward whole
+table-cell | quote | refused | selection | inside, backward inside, whole, backward whole
+verbatim | strong | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | emphasis | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | strike | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | superscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | subscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | underline | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim | font | refused | profile | inside, backward inside, whole, backward whole
+verbatim | size | refused | profile | inside, backward inside, whole, backward whole
+verbatim | colour | refused | profile | inside, backward inside, whole, backward whole
+verbatim | text-style | refused | profile | inside, backward inside, whole, backward whole
+verbatim | paragraph-style | refused | body | inside, backward inside, whole, backward whole
+verbatim | align | refused | body | inside, backward inside, whole, backward whole
+verbatim | keep | refused | body | inside, backward inside, whole, backward whole
+verbatim | heading | refused | body | inside, backward inside, whole, backward whole
+verbatim | list | refused | body | inside, backward inside, whole, backward whole
+verbatim | numbered | refused | body | inside, backward inside, whole, backward whole
+verbatim | quote | refused | body | inside, backward inside, whole, backward whole

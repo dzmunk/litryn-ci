@@ -251,16 +251,41 @@ content stay; coincident boundaries leave no empty wrapper. A new wrapper meetin
 kind with no byte between them merges with it (`Fo` selected before `\emph{ur}` becomes
 `\emph{Four}`); other redundant markup is never normalized. A satisfied command is a zero-edit plan.
 Both endpoints map through the finalized edits, keeping highlight and direction. Ranges may cross
-Text owners; markers between stay and hold no mark; a range ending at a marker's cell refuses. A
-selection across paragraphs is planned per paragraph (`format_split` in `live_session_format.c`):
+Text owners; markers between stay and hold no mark. A selection across paragraphs is planned per paragraph (`format_split` in `live_session_format.c`):
 each paragraph's selected text takes its own scope, inside a heading's, item's or cell's braces,
 and the parts commit together, one transaction and one Undo step. The state is on or off where every
 part's is, otherwise mixed, so Strong over a heading (bold by its style) and plain text makes all of
 it strong, writing nothing in the heading, and Strong again clears all of it, the heading's by the
 property written over it (below); a paragraph with no selected text (a comment line, a blank line)
-has no part; a part that refuses refuses the whole. The session certifies grapheme endpoints over
-whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or header-trivia
-scopes, comments within a paragraph, malformed and opaque content refuse.
+has no part, and a selection ending on one still ends there afterwards. The session certifies
+grapheme endpoints (`litryn_editor_range_certify`).
+
+**A format applies to every part of the selection that can take it.** What cannot is passed over,
+its bytes kept, and never a reason to refuse; the state is on, off or mixed by the parts that can.
+A direction is unavailable only when no part can take it, with the reason. This holds between
+paragraphs (a `\verbatim` among them keeps its bytes) and inside one, where each construct of the
+line is one piece of it (`litryn_authored_profile_projection_piece`):
+
+| Piece | A mark | A style or property |
+| --- | --- | --- |
+| `\verb`, `\ref`, a field, a note's mark, a document command's use | wrapped | wrapped |
+| maths | carried | wrapped |
+| an inline object, `\newline` | carried | carried |
+| source with a problem | passed over | passed over |
+
+A wrapped piece shows the format, alone or with the text beside it
+(`a[b \ref(x) c]d` gives `a\strong{b \ref(x) c}d`; a wrapper round a note's mark formats the mark,
+the note's text being the note's own). A carried one stands inside the wrapper where text on both
+sides takes it, and outside at the selection's edge. A wrapper closes before problem text and opens
+again after it, so no edit touches it. A comment line stands in the wrapper of the text it is
+written in, and a wrapper ending before one closes on the text's own line.
+
+A selection ending inside a `\verb` parts it there, each part with its own header and delimiters:
+`\verb{one [two] three}` gives `\verb{one }\strong{\verb{two}}\verb{ three}`. Its body is literal, so
+no mark can be written in it, and formatting all of it would change text that was not selected.
+Where the parts would not read as their bytes (`{` and `}` parted from each other, a literal group's
+closer made early, a line ending at the parting), the whole `\verb` takes the format
+(`litryn_edit_format_code_parts`).
 
 Text inside a `\format` or `\block` takes the wrapper inside its body
 (`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a
@@ -320,15 +345,27 @@ all of the changes commit together, one transaction and one Undo step. A heading
 paragraph in its own `\heading{…}`, level 1 unwritten, `level: N` otherwise (`level:N` in compact
 source); a heading already changes only its `level:` and one already that level is left. A
 paragraph in a `\block` takes its heading inside the block, which passes it its properties; one
-among others in a `\block` or `\format` body is the bytes between its separators there. A list
-makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own scope
-whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
-become one line ending, and anything else there (a comment line) stays between their items. A
-quote writes one `\quote{…}` round all of them, what lies between kept. Line endings follow the
-source's, and a closer after a comment goes on a line of its own. Items already are a list's, so
-List over items writes nothing. A paragraph in a list item, a table cell or a caption keeps its
-kind (UNSUPPORTED_STRUCTURED_BOUNDARY), and a result that would not parse as cleanly as the source
-(a heading inside a `\emph` across paragraphs) refuses, nothing written. A caret on an empty line
+among others in a `\block` or `\format` body is the bytes between its separators there.
+
+A list makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own
+scope whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
+become one line ending, and anything else there (a comment line) stays between their items. List and
+Numbered list are switches, as Word's buttons are. Over items and paragraphs together, or items of
+the other kind, everything becomes that list: a list touched changes its `kind:` whole, losing the
+options its new kind does not take (`start:` and `numbering:`, or `marker:`), and the paragraphs
+beside it become its items under its own header; two lists of different headers stay apart. The
+switch is ON where every paragraph is an item of that kind already, and the items then leave their
+list as [Backspace at an item's start](#ranges) takes one out: the list closes before them and opens
+again after them, its header copied, a blank line between; an item's own options but its id stay on
+its text in a `\block`, and a nested item becomes a paragraph of the item round its list. A quote
+writes one `\quote{…}` round all of the paragraphs, what lies between kept. Line endings follow the
+source's, and a closer after a comment goes on a line of its own.
+
+A paragraph that cannot take the kind is passed over and the others take it, a list closing before
+it and opening again after it: a paragraph in a table cell or a caption, a `\verbatim`, and for a
+heading or a quote a list item. The command refuses only where no paragraph can
+(UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_BODY), or where the result would not parse as cleanly
+as the source (a heading inside a `\emph` across paragraphs), nothing written. A caret on an empty line
 or in an empty paragraph makes it an [empty one](#empty-blocks), the caret in it (`emptyKind` in
 `vocabulary_source.ts`).
 
@@ -346,8 +383,12 @@ parse as cleanly as the source and a bound value must be of the field's kind, el
 written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
 touched; on a box it takes away only the part the paragraph writes (a line's paint or width, an
 edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
-are written as values that stand over the style's. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
-Selection act on one paragraph, and refuse a selection of several.
+are written as values that stand over the style's. A paragraph that cannot take the change (a `\verbatim`) is passed over, and it refuses only where
+none can. The style bar's style, Clear Overrides and the removal of a style act on every paragraph
+touched alike; a style is a `\block`'s subject and an element's `style:` option (`\quote(style:
+lead)`, `\heading(place, style: lead)`), or a new `\block(style)` round a paragraph with no scope of
+its own. Update Style from Selection and New Style from Selection read one paragraph, and refuse a
+selection of several.
 
 The **Paragraph rules and box** switch reads the resolved fill and strokes of one paragraph,
 including the edges supplied by its style. Turning it off writes `stroke: none` and `fill: none`
@@ -389,16 +430,19 @@ side has blocks (a heading, `\block`, `\quote`, list, item, note, figure) and th
   and style (Word): `\heading{The fi[sh}⏎⏎The ma]rket opens.` → `\heading{The firket opens.}`. A
   block of the end's that keeps text after the paragraph opens again before it with its header;
   one keeping nothing goes. A comment the selection held is kept on its own line at the joined
-  paragraph's end, and spacing at the edges stays, except that of two spaces brought together the
-  later goes, and a line left blank between two lines of text takes its line ending with it, so
+  paragraph's end, and spacing at the edges stays, except that of spaces brought together only the
+  first stays and the caret stands before those ending its line or cell, which show nothing, and a line left blank between two lines of text takes its line ending with it, so
   no blank line parts the paragraph. All the text of a story, heading, `\block`, quote, item,
   caption, note or cell deleted leaves its braces empty, the caret in them
   ([empty blocks](#empty-blocks)); all of a paragraph's among others leaves `\blankline`,
   the caret on it, also straight after a heading or an object with no blank line between
   (`empty_line_left` in `app/live_session.c`). A `\verbatim` or a literal group left with no text
-  goes: `\blankline` stands in its place where it was its paragraph's only text.
+  goes: `\blankline` stands in its place where it was its paragraph's only text. An empty line the
+  selection ends at goes with the break before it, as the next paragraph's start joins
+  (`al[pha⏎⏎]\blankline⏎⏎Last` → `al⏎⏎Last`), one it starts at with what follows
+  (`[\blankline⏎⏎La]st` → `st`); with no text left either way, `\blankline` stays.
 - Enter: the selection goes and each end keeps its scopes, the start's closed, a blank line, the
-  end's opened again. A wrapper, link or heading holding both ends is split too, the heading's
+  end's opened again; a `\verb` whose whole text it takes goes too. A wrapper, link or heading holding both ends is split too, the heading's
   second half written with its `level` and `style` and no id, as Enter in a heading writes it; an
   item holding both ends splits into two items a line apart. A half left with no text is an empty
   paragraph, `\blankline` (an item's stays an empty item), and comments the selection held stay
@@ -433,8 +477,10 @@ text into is written with an ordinary body, `\heading{…}`, so it can hold that
 spaces, line breaks, tabs and `\verb` comes in as its displayed characters, and one holding
 anything else (formatting, a field, a comment) is not joined, the two staying apart as Enter
 leaves them, the selection deleted and the typed text at the first's end. Typed text a literal
-body cannot hold (a brace in a brace-literal body, `]` in a literal group, a line break outside
-`\verbatim`) is not rewritten; maths takes no text. A range from a table's cell to text outside
+body cannot hold (a brace in a brace-literal body, `]` in a literal group) is not rewritten; maths
+takes no text. A `\verb` holds any: where its delimiters would not read back the text an edit
+leaves in it, it is written as a literal group that does (`\verb{a {b} c}` cut after its
+`{` gives `\verb[[a {]]`; `literal_respelled` in `src/edit_general.c`). A range from a table's cell to text outside
 that table clears the cells it holds as between two cells and deletes the text and blocks
 between, without joining a paragraph to the table: what is typed goes where the range starts,
 into its cell or its paragraph, and Enter there is a line break in a cell and a paragraph break
@@ -746,10 +792,9 @@ after (or before, at the end) going where two spaces or an edge space would rema
 paragraph leaving `\blankline` (never the story's only text). Typing over such a range, or a
 range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
 windowed and committed only where the window holds an ATOM (`atoms` in
-`litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
-planned windowed at its start (`format_selection` in `app/live_session_format.c`,
-`litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
-another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
+`litryn_edit_paragraph_context`). A paragraph style or composition change over a paragraph whose
+whole projection refuses is planned windowed at its start, its pieces with it
+(`format_selection` in `app/live_session_format.c`), within the paragraph's or its scope's bytes. A paragraph's new
 scope closes before the whitespace ending its last line. A window in a note's body plans there.
 
 ### Markers and whitespace
@@ -929,7 +974,7 @@ moves too where the restored text has one, so switching views later shows the sa
 ### Empty paragraphs and gaps
 
 A [BLANK_PARAGRAPH](OUTPUT.md#explicit-editable-geometry) cell's one stop carries
-marker-start/BEFORE_NEXT evidence; blank-to-Text endpoint ranges refuse. Enter writes a following marker, input replaces the marker, Backspace and
+marker-start/BEFORE_NEXT evidence, and a range may start or end at it ([below](#ranges-across-targets)). Enter writes a following marker, input replaces the marker, Backspace and
 Delete remove it ([marker correction](#marker-correction)), one per event.
 
 GAP is a third target kind: the supplied Content of a unique forward with no flags, issues or
@@ -1005,7 +1050,11 @@ the anchor's story's last text stop when that story comes after it, its first wh
 (the host applies `litryn_native_edit_clamp` before it sends the range), so a Shift-click into
 another frame's text selects to the anchor story's end and nothing refuses; the session refuses a
 range whose ends are in two stories as an invalid argument. A logical group index yields disconnected highlights and interior
-blanks in O(log N + selected records). Both ends must be nonsuppressed Text stops. At mutation
+blanks in O(log N + selected records). An end is a nonsuppressed Text stop or an empty line's: the
+line a range starts at is in it, and the one it ends at is not, as the text of a paragraph is. At
+one logical offset, a paragraph's end, the empty lines after it and the next one's start stand in
+the order of their lines. Every Shift key from any stop so leaves a selection, or leaves the one
+there was where nothing lies further. At mutation
 `forward_range` revalidates and `litryn_editor_range_certify` certifies endpoints, survivors and
 seams (core has no utf8proc); container Enter and joins are tried first.
 
@@ -1158,7 +1207,8 @@ takes its line ending (`litryn_forward_comments_kept`):
 - Re-spelt whitespace goes on the text's line (`⏎-- c⏎\space()B`, `A\space⏎-- c⏎`,
   `keep_comment_lines` in `litryn_authored_plan_batch`), as does a typed break
   (`A⏎-- c⏎\newline\space()B`).
-- Formatting over a range holding a comment line refuses.
+- A format over a range holding a comment line leaves the line as it is
+  ([Formatting](#formatting)); one over only the space the comment stands in refuses.
 
 ### What composition receives
 

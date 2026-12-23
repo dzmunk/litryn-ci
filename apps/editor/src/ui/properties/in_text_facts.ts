@@ -1,8 +1,8 @@
 // The selected object written in text as Properties shows it (EDITOR_APP "Objects in text"): its
 // anchor, and the options it writes itself as written, with which fields apply to it: a place for
 // one standing free, a size for one its own options size (a shape drawn directly, an image, a
-// group's image), paints for a shape, a wrap for one standing off its line. A document's colours
-// are its paints' swatches.
+// group's image; never a line, which runs to its end), paints for a shape, a wrap for one standing
+// off its line. A document's colours are its paints' swatches.
 import { generatedList, shownTextObjects, textObjectKey } from '../../commands/text_object_choice';
 import type { EditorState, ModelKey } from '../../state/slices';
 import type { Swatch } from '../kit/colour_well';
@@ -62,7 +62,8 @@ function inTextFacts(state: EditorState): InTextFacts | null {
         written,
         figure: !!figure,
         place: o.free,
-        size: !!figure || o.sized,
+        // A line runs to its end (`to:`): it has no width or height to write.
+        size: !!figure || (o.sized && o.command !== 'line'),
         fill: FILLED.has(o.command),
         stroke: STROKED.has(o.command),
         outline: o.outlined ? 'black' : null,

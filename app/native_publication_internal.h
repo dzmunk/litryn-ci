@@ -6,6 +6,7 @@
 #define LITRYN_NATIVE_PUBLICATION_INTERNAL_H
 
 #include "native_publication.h"
+#include "source_text.h"
 #define TRY(x) \
     do \
     { \
@@ -40,7 +41,8 @@ struct litryn_native_publication
     /* A complete output: its buffer, with the litryn_section_piece it refers to outside it, the
      * litryn_section_unit * each holds a reference on (a page's paint) and the buffers
      * (litryn_vector) they stand in: the svg, the packet and the writer's filled ones. */
-    litryn_vector children, source, html;
+    litryn_vector children, html;
+    const litryn_source_text *source; /* Its revision's, held. */
     litryn_vector pieces, piece_units, held;
     /* Sections: their header (all zero for none), their whole length and the
      * segments standing for the rest, each held (litryn_section_segment): a stretch equal to one
@@ -98,6 +100,19 @@ typedef struct capture_input
     size_t paragraphs, items, mappings, bytes;
 } capture_input;
 
+/* What a story's result was made from (litryn_native_publication_story_key): its declaration, as
+ * its place in the text it was read from (held), and every other input in `words`. One whose
+ * text its source has moved past, still kept at a later revision's publication than the first to
+ * see that (`left`, zero for none), holds its declaration alone (litryn_story_key_settle): the
+ * current text and the last publication's are all that keys hold. */
+typedef struct litryn_story_key
+{
+    litryn_vector words;
+    const litryn_source_text *text;
+    size_t start, length;
+    litryn_u64 left;
+} litryn_story_key;
+
 /* Story results.
  *
  * A story result is what one story's evaluation and capture produced: display, inspection and edit
@@ -125,7 +140,7 @@ struct litryn_story_result
     size_t start; /* Its declaration's source start at capture. */
     char *id;     /* Its story's, in id_bytes allocated bytes, once a store keeps it. */
     size_t id_bytes;
-    litryn_vector key;
+    litryn_story_key key;
     /* Its itemization's keepable paragraphs, for the story's next evaluation of the same authored
      * lineage (litryn_text_reuse). */
     litryn_text_chunk_set *chunks;
@@ -216,11 +231,21 @@ litryn_result litryn_native_publication_frames_key(const litryn_publishing *mode
 litryn_result litryn_native_publication_shared_key(const litryn_native_publication_request *q,
                                                    const litryn_publishing_view *graph,
                                                    litryn_vector *key);
-/* One story's own inputs, in graph order. */
+/* One story's own inputs, in graph order; the key is the caller's to destroy, on failure too. */
 litryn_result litryn_native_publication_story_key(const litryn_native_publication_request *q,
                                                   const litryn_publishing_view *graph, size_t story,
                                                   const litryn_semantic_placements *placed,
-                                                  litryn_vector *key);
+                                                  litryn_allocator allocator,
+                                                  litryn_story_key *key);
+bool litryn_story_key_equal(const litryn_story_key *, const litryn_story_key *);
+/* A key found equal to the current one names the current text, so the one it was read from goes. */
+void litryn_story_key_follow(litryn_story_key *, const litryn_story_key *current);
+/* A key as the publication of `revision` leaves it: its text, once its source has moved past it
+ * and an earlier revision's publication has too, gives way to a copy of its declaration alone. A
+ * capture's previous one, which the next publication drops, is thus never copied. Unchanged where
+ * the copy cannot be made. */
+litryn_result litryn_story_key_settle(litryn_story_key *, litryn_u64 revision, litryn_allocator);
+void litryn_story_key_destroy(litryn_story_key *);
 
 /* native_publication_marks.c */
 unsigned litryn_native_frame_occurrence(const litryn_publishing_view *, size_t frame,

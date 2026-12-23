@@ -9,6 +9,7 @@
 #include "native_proof.h"
 #include "publishing.h"
 #include "section_units.h"
+#include "source_text.h"
 
 /* Optional native coordinator, no OS or EditorView dependency. Caller allocator
  * and baseline strings remain alive until destroy. Single-threaded; callbacks
@@ -389,6 +390,8 @@ const litryn_publishing_problem *litryn_live_composed_problem(const litryn_live_
 litryn_result litryn_live_syntax_problem(const litryn_live_session *, size_t,
                                          litryn_syntax_diagnostic *);
 const litryn_source *litryn_live_source(const litryn_live_session *session);
+/* The host's own text of the source's revision, which its publications then share. */
+void litryn_live_source_adopt(litryn_live_session *session, const litryn_source_text *);
 /* Borrowed current frontend after frontend_prepare; invalidated by any mutation. */
 const litryn_authored_result *litryn_live_authored(const litryn_live_session *);
 /* The files the current revision includes (LANGUAGE §7), composed or refused; NULL for a
@@ -911,7 +914,7 @@ litryn_result litryn_live_paragraph_style(litryn_live_session *, litryn_live_for
 typedef enum litryn_live_paragraph_kind
 {
     LITRYN_LIVE_KIND_HEADING,  /* Each one a heading of the level asked for. */
-    LITRYN_LIVE_KIND_LIST,     /* All of them one \\list, each an \\item of it. */
+    LITRYN_LIVE_KIND_LIST,     /* All of them one \\list; its items, paragraphs again. */
     LITRYN_LIVE_KIND_NUMBERED, /* As LIST, `kind: numbered`. */
     LITRYN_LIVE_KIND_QUOTE     /* All of them one \\quote. */
 } litryn_live_paragraph_kind;
@@ -919,10 +922,12 @@ typedef enum litryn_live_paragraph_kind
 /* Makes every paragraph a selection touches (a caret's paragraph alone) a heading of `level` (1 to
  * 6), or all of them one list or one quote, in one transaction and one Undo step: a scope is
  * written round each paragraph's own bytes (its own scope's, a heading's say, when it has one), or
- * round all of them, the bytes inside kept exact; a heading changes only its `level:`. The state
- * is ON where every paragraph already is what is asked (nothing written), else OFF. A paragraph
- * whose own scope is of another kind, a paragraph without text between list items, and a result
- * that would not parse as cleanly as the source refuse, nothing written. `compact` spells a new
+ * round all of them, the bytes inside kept exact; a heading changes only its `level:`. A list is a
+ * switch: ON where every paragraph is an item of that kind, whose items then leave their list, else
+ * OFF, where lists touched change their kind and paragraphs beside them become their items. A
+ * heading's state is ON where every one is of that level (nothing written). A paragraph that cannot
+ * take the kind is passed over; where none can, or where the result would not parse as cleanly as
+ * the source, it refuses, nothing written. `compact` spells a new
  * `level:2`, else `level: 2`. */
 litryn_result litryn_live_paragraph_kind_apply(litryn_live_session *, litryn_live_format_selection,
                                                litryn_live_paragraph_kind, unsigned level,

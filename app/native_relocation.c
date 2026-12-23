@@ -167,9 +167,6 @@ static litryn_result relocate(const litryn_native_presentation *p,
         post->length <= view.identity.source_length - post->start &&
         post->space_before <= post->start &&
         post->space_after <= view.identity.source_length - post->start - post->length &&
-        (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT || restored ||
-         (!post->length && (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE ||
-                            post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START))) &&
         p->interaction.geometry)
     {
         size_t matches[2] = {0, 0};
@@ -179,6 +176,7 @@ static litryn_result relocate(const litryn_native_presentation *p,
         size_t positions[2] = {post->start, post->start + post->length};
         litryn_authored_edit_affinity affinities[2] = {post->start_affinity, post->end_affinity};
         const size_t sides = post->length && !restored ? 2u : 1u;
+        const litryn_authored_edit_post_kind kinds[2] = {post->kind, post->end_kind};
         /* A restored caret (EDITING "Undo and Redo") stands at the restored text's end; else
          * past the whitespace after it, before the next paragraph's text; else at the last stop
          * inside it (`\nobreak{*}`, whose closing brace has none); else before the whitespace
@@ -243,10 +241,10 @@ static litryn_result relocate(const litryn_native_presentation *p,
                          * a stop (an inline formula's inside). */
                         if (((restored || post->selected) &&
                              !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
-                            (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
+                            (kinds[side] == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                                 (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
                             /* A caret left in a body by its last text's deletion is that body's. */
-                            ((post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
+                            ((kinds[side] == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
                                  (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) &&
                              !(empty_story && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT &&
                                !post->length)) ||

@@ -15,10 +15,14 @@ const graph = {
     frames: [{ generated: false, id: 'lead', node: 2, columns: 1, columnBalance: false }],
 };
 
-/** A context reading `graph` for document 1, whose session records each change, refuses as told
- * and reports the fit `fit`. */
+/** A context reading `graph` for document 1 at the session's revision, whose session records each
+ * change, refuses as told and reports the fit `fit`. */
 function setup(refuse = false, fit?: { outcome: string; added: number }) {
     const changes: unknown[] = [];
+    const read = {
+        subject: null as unknown,
+        publishing: { key: { document: '1', revision: '4' }, graph } as unknown,
+    };
     const notes: string[] = [];
     const session = {
         current: { document: '1', revision: '4', fit },
@@ -35,8 +39,8 @@ function setup(refuse = false, fit?: { outcome: string; added: number }) {
     };
     const context = {
         state: () => ({
-            selection: { subject: null },
-            model: { publishing: { key: { document: '1', revision: '3' }, graph } },
+            selection: { subject: read.subject },
+            model: { publishing: read.publishing },
         }),
         notify: (text: string) => notes.push(text),
         services: {
@@ -45,9 +49,10 @@ function setup(refuse = false, fit?: { outcome: string; added: number }) {
             source: { composing: false },
             publication: { frame: {}, upToDate: () => true },
             onPage: () => false,
+            queries: { publishing: async () => {} },
         },
     } as unknown as CommandContext;
-    return { context, changes, notes };
+    return { context, changes, notes, read };
 }
 const set = (field: string, value: string, document = '1') => ({
     key: 'lead',
@@ -62,20 +67,6 @@ test("an object's field is one change at the session's revision", async () => {
     assert.deepEqual(changes, [
         [{ kind: 'box-edit', box: 'lead', field: 'fill', value: 'black' }, '1', '4'],
     ]);
-});
-
-test('an object field cannot follow a new selection or revision while loading', async () => {
-    for (const move of ['selection', 'revision']) {
-        const { context, changes } = setup();
-        const state = context.state;
-        let subject = { key: 'lead' };
-        Object.assign(context, { state: () => ({ ...state(), selection: { subject } }) });
-        const pending = run('object.set', context, set('fill', 'black'));
-        if (move === 'selection') subject = { key: 'next' };
-        else Object.assign(context.services.session.current!, { revision: '5' });
-        assert.equal((await pending)?.kind, 'refused');
-        assert.equal(changes.length, 0);
-    }
 });
 
 test('a field refused before the session, or for another document, changes nothing', async () => {

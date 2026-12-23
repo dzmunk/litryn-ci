@@ -120,6 +120,14 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
+`litryn.selection_matrix.*` (`tests/test_selection_matrix.c`) puts each ordinary construct in a
+paragraph, gives every ordinary command (marks, text properties, paragraph commands, copy, edits)
+every ordinary selection of it, both ways round, and holds each Shift key from each caret place. A
+format must keep the shown text and the selection, then read as set; an edit must leave a caret;
+Undo must give the exact bytes. What a command does not do is listed with its reason in
+`tests/selection_matrix_refusals.txt`: a refusal not listed fails, and so does a listed one that is
+gone. `--table` prints each, `--list` the list's lines, `--bytes` what each command wrote.
+
 The CTest `litryn.random_edits` (label `fuzz`, editor profile) makes random edits of random
 documents (letters, breaks, joins, pastes, notes, lists, tables, Undo, Replace All, malformed text)
 and holds each publication to a new session's: its facts, every editing cell and the PDF. It counts
@@ -190,7 +198,13 @@ control: deliberate errors from each of those sources reach the list in both bro
 and ordinary messages do not, and the journey rule fails on them.
 
 Chrome uses the existing headless driver. Ordinary Firefox uses nested Xwayland
-and requires a graphical session, Xwayland, Python GI and XTEST support. These
+and requires a graphical session, Xwayland, Python GI and XTEST support.
+`LITRYN_EDITOR_HEADLESS=1` runs Firefox through the plain driver instead, headless unless
+`LITRYN_FIREFOX_WINDOWED=1` gives it a window of its own on `$DISPLAY` (an Xvfb one with a window
+manager, which the driver clicks once). Headless Firefox never gives the page focus:
+`document.hasFocus()` stays false and no focus event fires, so a journey that moves the keyboard
+(F6, Find, a paste at the caret) fails there for that reason alone. Run native Firefox journeys
+windowed. These
 ordinary routes do not change desktop keyboard/IBus state. Desktop IME is separate,
 default-off, and requires fresh explicit operator consent. Do not set
 `LITRYN_ALLOW_DESKTOP_IME` automatically. OS Save As and browser UI zoom require
@@ -603,7 +617,7 @@ paragraph's breaks afresh; every push compares the two at 256 words.
 | `dead` | `validate.py dead` |
 | `native` | `validate.py native --lane` gcc-debug, gcc-release and clang-release, one job each |
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
-| `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers, then its CLI alone built with Clang and ThinLTO, every bundled example typeset byte-identical to the GCC tree's CLI |
+| `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers, EPUBCheck among them (Ubuntu packages it), then its CLI alone built with Clang and ThinLTO, every bundled example typeset byte-identical to the GCC tree's CLI |
 | `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers, then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI; `phases.txt` says how each ended |
 | `windows` | Windows x86-64 with the pinned llvm-mingw Clang (its archive's SHA-256 checked): the native profile and its CTest, LuaJIT's configure refusing Windows with its message, then the editor profile with Lua 5.1 and its CTest without browsers (the output tests' commands run in Git for Windows' `sh`, and read PDFs with Poppler from the runner's MSYS2), then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI, then the editor's app built for that worker with the `assets` lane's inspection reader and the native host's sessions driven over HTTP (`tests/editor_host.mjs`, `tests/editor_update_host.mjs`); `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |

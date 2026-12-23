@@ -804,7 +804,9 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
 5. Drag from the middle of one Body paragraph into the next and enter `14pt` for **Size**: Source
    writes `\format(font-size: 14pt){…}` round the selected text of each, one Undo step. Undo. With
    the same selection enter `6pt` for **Space after**: each paragraph touched writes it on its own
-   scope, one Undo step; the style bar's actions wait for one paragraph.
+   scope, one Undo step, and so does a style chosen in the style bar; Update Style and New Style
+   wait for one paragraph. Undo, then choose **Insert → Numbered List**: they become one list. Choose
+   it again and they are paragraphs again.
 6. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
    and the generated one takes no caret.
 
@@ -1561,13 +1563,17 @@ Backward and Isolate. A row's context menu (right-click, or Shift+F10) has Show 
 Bring to Front, Send to Back, Rename…, Move By… and Move Into Group…; the last three each open a
 small form under the list with its field ready to type, and Escape closes it. Rename… is off for
 an object written without an id, such as a group or a drawn shape.
-You need not change tools to reach a shape: in the text, click a shape or picture and it is
-selected; click text over a background box and the caret goes there; hold Alt and click to choose
-the box behind the text. Press Escape in a frame's text to select the frame, and Enter to type in
-it again.
+You need not change tools to reach a shape: with **Text**, point at a shape or picture and a thin
+outline and the move cursor show it; press it and drag in the same movement, and its paint follows
+the pointer, one Undo step. Click it and it is selected, its small grips shown: drag a grip, or
+press the arrows to move it. Press Escape or click in the text and the caret is back. Inside an
+unfilled shape you have not chosen, a click places the caret in the text there. Click text over a
+background box and the caret goes there; hold Alt and click to choose the box behind the text.
+Press Escape in a frame's text to select the frame, and Enter to type in it again.
 
-With **Select**, the page shows text frames' dashed edges but no outline round a shape or
-picture until you point at it; click it and a solid outline and its corner grip mark the choice.
+With **Select**, the page shows text frames' dashed edges but nothing round a shape or picture
+until you point at it; click it and a thin outline and its grips mark the choice. A line shows no
+box: chosen, its end grips alone.
 Click a frame on the page. Use **Bring to Front** on the action bar,
 check its position in Layers and press Undo. The four order buttons and the Object menu
 act on the same selection, even if a different row was selected first.
@@ -1807,7 +1813,10 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    follows the pointer and **X** and **Y** change in both the toolbar and Properties. Escape cancels. Drag again
    within the same line and release to write the position. Drag its bottom right corner and
    watch **W** and **H** change. In the toolbar, enter `90pt` in **W** and press Enter.
-   Check **Width** in Properties, then Undo. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
+   Check **Width** in Properties, then Undo. Choose **Text** and point at the ellipse's edge: a
+   thin outline and the move cursor show; press there and drag, and the ellipse moves in the same
+   press, the **Text** tool still chosen, one Undo step. Press Escape: the caret stands where the
+   ellipse is written, and typing goes on there. Undo. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
    Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
    onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
    written from there, one Undo step, and Undo puts it back. Drag with **Draw line** down and right
@@ -2154,8 +2163,9 @@ source stays unchanged. Escape cancels. Press Delete twice there, then Undo once
    example `pdfinfo -struct-text`): Figure 3's caption is read before its picture, as written, and
    the slipway mark and the fairway buoy, groups with `alt`, are figures too; an object in text
    with no `alt` is decoration.
-10. Artwork uses in text. Click just after the green cone in the second paragraph and press
-   Backspace: the whole `\cone(alt: "Green cone")` goes, one Undo step. Undo. Click in Source
+10. Artwork uses in text. Click the green cone in the second paragraph: it is chosen, a thin
+   outline round it. Press Escape: the caret stands just after it. Press Backspace: the whole
+   `\cone(alt: "Green cone")` goes, one Undo step. Undo. Click in Source
    just before "starboard" and choose **Insert → Artwork in Text**: Source writes `\buoy{}`
    at the caret, the first artwork the document declares, its `{}` ending the name before the
    word, and the page shows it in its line at its natural size, its line as tall as the buoy, one
@@ -2220,7 +2230,8 @@ source stays unchanged. Escape cancels. Press Delete twice there, then Undo once
    `height:` and `fit: stretch`, the can stretched to the box. Drag the post's corner: it writes
    one `width:`, its height following. In **Layers › In text** each is listed; choose the post and set **Anchor** to **Top of its
    column**: it stands at the column's top, its `x:` and `y:` gone, one Undo step. Undo each.   Back on the first page, with **Select objects** press the green cone in its line and drag it
-   right along that line: a blue drop caret shows the place in the text under the pointer, and on
+   right along that line: the text's caret goes at the press, the status bar tells what the cone
+   takes, a blue drop caret shows the place in the text under the pointer, and on
    release `\cone(alt: "Green cone")` is written there, the space it stood between going with it,
    one Undo step. Release it over no text and it stays, the canvas line saying so. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press

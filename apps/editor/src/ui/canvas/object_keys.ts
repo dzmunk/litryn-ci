@@ -20,6 +20,8 @@ export function objectKeydown(h: Handles, o: ObjectHandle, event: KeyboardEvent)
     if (event.key === 'Escape') {
         delete gestures.nudge;
         event.preventDefault();
+        // Chosen from the Text tool and still, it gives the text its caret back.
+        if (h.reach && !gestures.drag) return inst.ports.leaveInText?.();
         gestures.drag = null;
         o.draw();
         o.preview?.end();

@@ -3615,6 +3615,79 @@ static bool artwork_declared(const void *model, const char *name)
     return litryn_publish_artwork_named(model, name) != SIZE_MAX;
 }
 
+/* The stories an index is built from, for its parts. */
+typedef struct index_stories
+{
+    const collector *c;
+    const litryn_semantic_story *order;
+} index_stories;
+
+/* The facts a text's chunks hold (litryn_semantic_request.parts); a text without chunks is read by
+ * the index. */
+static litryn_result story_parts(void *user, size_t story, litryn_vector *parts, bool *held)
+{
+    const index_stories *x = user;
+    const litryn_publishing_text_chunks *t =
+        litryn_publish_text_chunks_of(x->c, x->order[story].body);
+    *held = t != NULL;
+    const size_t had = parts->length;
+    const litryn_result r = t ? litryn_publish_read_parts(t, 0, SIZE_MAX, parts) : LITRYN_OK;
+    for (size_t i = had; i < parts->length; ++i)
+    {
+        litryn_semantic_facts_hold(((const litryn_semantic_part *)parts->data)[i].facts);
+    }
+    return r;
+}
+
+/* The items the stated edits made, over every story. */
+static size_t items_made(const litryn_publishing_derivation *d)
+{
+    size_t made = 0;
+    for (size_t k = 0; d && k < d->splice_count; ++k)
+    {
+        made += d->splices[k].made;
+    }
+    return made;
+}
+
+/* The index of the stories in `order`, from the last graph's where the edits since are stated. */
+static litryn_result build_index(collector *c, const litryn_semantic_story *order, size_t count)
+{
+    litryn_publishing *m = c->model;
+    const litryn_publishing_derivation *d = c->derive;
+    index_stories stories = {.c = c, .order = order};
+    litryn_vector parts;
+    litryn_vector splices;
+    TRY(litryn_vector_init(&parts, m->allocator, sizeof(litryn_semantic_part),
+                           _Alignof(litryn_semantic_part)));
+    TRY(litryn_vector_init(&splices, m->allocator, sizeof(litryn_semantic_splice),
+                           _Alignof(litryn_semantic_splice)));
+    const bool spliced = d && d->semantics;
+    litryn_result r = spliced ? litryn_vector_reserve(&parts, items_made(d)) : LITRYN_OK;
+    for (size_t s = 0; spliced && r == LITRYN_OK && s < count; ++s)
+    {
+        r = litryn_publish_part_splices(c, litryn_publish_text_chunks_of(c, order[s].body), s,
+                                        &parts, &splices);
+    }
+    const litryn_semantic_request q = {
+        .from = {.source = m->source, .id = m->id, .authored = c->authored},
+        .stories = order,
+        .count = count,
+        .artworks = {artwork_declared, m},
+        .elements = {litryn_publishing_element_declared, litryn_publishing_element_names, m},
+        .parts = story_parts,
+        .user = &stories,
+        .last = spliced ? d->semantics : NULL,
+        .spliced = spliced,
+        .splices = splices.data,
+        .splice_count = splices.length,
+        .verify = d && d->verify};
+    r = r == LITRYN_OK ? litryn_semantic_index_build(&m->semantics, &q) : r;
+    litryn_vector_destroy(&splices);
+    litryn_vector_destroy(&parts);
+    return r;
+}
+
 /* Stage 2: logical order is page order, with the stories `\\document(reading-order:)` lists
  * moved to the front in its order. */
 static litryn_result order_semantics(collector *c, litryn_semantic_story *order, bool *placed,
@@ -3723,48 +3796,7 @@ static litryn_result order_semantics(collector *c, litryn_semantic_story *order,
                                        &counter.kind));
         TRY(litryn_vector_append(&m->semantics.styles, &counter, 1));
     }
-    /* Of a text with chunks only the items holding what a reading reads are read. */
-    litryn_vector children;
-    litryn_vector visits;
-    TRY(litryn_vector_init(&children, m->allocator, sizeof(litryn_authored_handle),
-                           _Alignof(litryn_authored_handle)));
-    litryn_result r = litryn_vector_init(&visits, m->allocator, sizeof(litryn_semantic_visit),
-                                         _Alignof(litryn_semantic_visit));
-    for (size_t s = 0; r == LITRYN_OK && s < used; ++s)
-    {
-        const litryn_publishing_text_chunks *chunks =
-            litryn_publish_text_chunks_of(c, order[s].body);
-        /* `children` is the offset of its first until every list is made. */
-        litryn_semantic_visit v = {.all = !chunks, .count = children.length};
-        if (chunks)
-        {
-            r = litryn_publish_read_children(chunks, &children);
-        }
-        r = r == LITRYN_OK ? litryn_vector_append(&visits, &v, 1) : r;
-    }
-    litryn_semantic_visit *v = visits.data;
-    for (size_t s = 0; r == LITRYN_OK && s < used; ++s)
-    {
-        const size_t first = v[s].count;
-        const size_t end = s + 1 < used ? v[s + 1].count : children.length;
-        v[s].children = first < end ? (const litryn_authored_handle *)children.data + first : NULL;
-        v[s].count = end - first;
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_semantic_index_build(
-            &m->semantics, m->source, m->id, c->authored, order, used, v,
-            (litryn_semantic_artworks){artwork_declared, m},
-            (litryn_semantic_elements){litryn_publishing_element_declared, m});
-    }
-    if (r == LITRYN_OK && c->derive && c->derive->last_count && m->semantics.entries.length)
-    {
-        /* Current stories compare this reading and the session retains it. */
-        litryn_semantic_index_prepare_reading(&m->semantics);
-    }
-    litryn_vector_destroy(&children);
-    litryn_vector_destroy(&visits);
-    return r;
+    return build_index(c, order, used);
 }
 
 /* The reading order of every source story, in storage sized to them (DEVELOPMENT "No artificial

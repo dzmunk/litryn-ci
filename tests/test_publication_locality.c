@@ -783,53 +783,7 @@ static bool unrelated_growth(void)
     return true;
 }
 
-/* Long editing keeps memory: once the edited paragraphs have each been edited, 200 more edits to
- * them raise what the session holds by no more than their share of it. A holder of shaped records
- * that pinned a superseded copy of the whole story would raise it by the story's records. */
-static bool long_editing_keeps_memory(void)
-{
-    enum
-    {
-        PARAGRAPHS = 48,
-        EDITED = 6,
-        EDITS = 200
-    };
-
-    size_t n = (size_t)snprintf(source, CAP, "\\paginate(long,margin:0.75in){");
-    for (size_t p = 0; p < PARAGRAPHS; ++p)
-    {
-        n += (size_t)snprintf(source + n, CAP - n,
-                              "Paragraph %02zu has enough words to wrap across several lines of "
-                              "its generated page body, and a few more words besides.\n\n",
-                              p);
-    }
-    n += (size_t)snprintf(source + n, CAP - n, "}\n");
-    session t;
-    CHECK(session_open(&t, source, n, true, 0));
-    size_t before = 0;
-    for (size_t e = 0; e < 2 * EDITED + EDITS; ++e)
-    {
-        if (e == 2 * EDITED)
-        {
-            before = test_allocator_live_bytes(&t.memory);
-        }
-        /* Each edited paragraph takes a letter, then loses it. */
-        char name[32];
-        snprintf(name, sizeof name, "Paragraph %02zu", e / 2 % EDITED * (PARAGRAPHS / EDITED));
-        const size_t at = offset_of(t.s, name) + strlen(name);
-        CHECK(e % 2 ? session_edit(&t, at, at + 1, "") : session_edit(&t, at, at, "x"));
-    }
-    const size_t after = test_allocator_live_bytes(&t.memory);
-    const size_t share = before / PARAGRAPHS * EDITED;
-    if (after > before + share)
-        fprintf(stderr, "long editing: %zu bytes held, then %zu after %d edits (share %zu)\n",
-                before, after, EDITS, share);
-    CHECK(after <= before + share);
-    session_close(&t);
-    printf("PASS %d edits to %d of %d paragraphs hold %zu bytes, from %zu\n", EDITS, EDITED,
-           PARAGRAPHS, after, before);
-    return true;
-}
+#include "session_memory_checks.h"
 
 static const char dependencies[] = "\\style(loud,font-size:14pt)\n"
                                    "\\paginate(a,margin:0.75in){Alpha words.}\n"
@@ -9850,7 +9804,8 @@ int main(int argc, char **argv)
                      : 1;
     else
         result =
-            unrelated_growth() && long_editing_keeps_memory() && dependencies_invalidate() &&
+            unrelated_growth() && long_editing_keeps_memory() &&
+                    left_stories_hold_their_own_words() && dependencies_invalidate() &&
                     margin_text_readers() && side_marks_follow_breaks() &&
                     repeated_text_and_transforms() && retained_problems() &&
                     retained_blank_keeps_marker() && marker_edits(40) && marker_edits(400) &&

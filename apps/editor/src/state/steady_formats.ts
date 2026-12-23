@@ -2,9 +2,11 @@
 // "Formats at a caret"). Between a typed key and the publication of its revision the page has no
 // current selection, so the states read there are unknown, not changed: Strong armed at the caret
 // stays pressed and enabled while the letters land, and greys only when the selection really
-// leaves text. While a new text selection's states are read, the last ones stay shown. A state written while work is in flight replaces the shown one only when it is a
-// reading (`ready`) or the person's own choice; an unknown one is held, and once the work has landed
-// the selection is read again, which shows the state then known.
+// leaves text. While a new text selection's states are read, the last ones stay shown. A state written
+// while work is in flight replaces the shown one only when it is a reading (`ready`) or the person's
+// own choice: none or busy then is not known yet, never "nothing selected", whether what is shown is
+// a reading or one still being read. It is held, and once the work has landed the selection is read
+// again, which shows the state then known.
 import type { EditorState, Formats } from './slices';
 import type { Store } from './store';
 
@@ -38,7 +40,7 @@ export function steadyFormats(
         if (
             !chosen &&
             next.state !== 'ready' &&
-            state.selection.formats.state === 'ready' &&
+            state.selection.formats.state !== 'none' &&
             state.selection.subject.kind === 'text' &&
             (working() || inFlight(state))
         ) {

@@ -539,6 +539,48 @@ static bool literal_joins(void)
     return true;
 }
 
+/* A `\\verb`'s delimiters follow its text: the part an edit keeps, or what is typed into it, reads
+ * back as its bytes. Enter over all of its text breaks the paragraph. */
+static bool code_delimiters(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "See \\verb[[a" GE_FROM "b" GE_TO "]] now.}\n", GENERAL_TYPE, "]",
+         GE_HEAD "See \\verb[=[a]]=] now.}\n"},
+        {GE_HEAD "See \\verb[=[a]" GE_FROM "b" GE_TO "]=] now.}\n", GENERAL_TYPE, "=",
+         GE_HEAD "See \\verb[==[a]=]==] now.}\n"},
+        {GE_HEAD "See \\verb{one {t" GE_FROM "wo} three} n" GE_TO "ow.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "See \\verb[[one {t]]ow.}\n"},
+        {GE_HEAD "S" GE_FROM "ee \\verb{one {t" GE_TO "wo} three} now.}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "S\n\n\\verb[[wo} three]] now.}\n"},
+        {GE_HEAD "See \\verb{one {t" GE_FROM "wo} three} n" GE_TO "ow.}\n", GENERAL_TYPE, "}",
+         GE_HEAD "See \\verb{one {t}}ow.}\n"},
+        {GE_HEAD "See \\verb[[one ]" GE_FROM "two]] n" GE_TO "ow.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "See \\verb[=[one ]]=]ow.}\n"},
+        {GE_HEAD "See \\verb{o" GE_FROM "ne {two}} and \\verb[[th" GE_TO "ree]] now.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "See \\verb{o}\\verb[[ree]] now.}\n"},
+        {GE_HEAD "See \\verb{" GE_FROM "one" GE_TO "} now.}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "See \n\n now.}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "code delimiters"));
+    puts("PASS a \\verb's delimiters follow the text an edit leaves in it");
+    return true;
+}
+
+/* A deletion's caret stands where a caret can: spaces it brings together go but one, and those
+ * ending its line or its cell are after it. */
+static bool caret_beside_spaces(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "One " GE_FROM "\\unknown" GE_TO "   two.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "One two.}\n"},
+        {GE_HEAD "\\table{\n  \\row{High " GE_FROM "one | 06:12}\n}\n\nT" GE_TO "he end.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "\\table{\n  \\row{High  | }\n}\n\nhe end.}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "caret beside spaces"));
+    puts("PASS a deletion beside spaces leaves a caret");
+    return true;
+}
+
 /* A range from a table's cell to text outside the table (EDITING "The general edit"): the cells'
  * text in it is cleared, the text and blocks between go, and no paragraph joins the table. */
 static bool cells_to_text(void)
@@ -699,6 +741,8 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(clearing_cells());
     SESSION_CASE(footnote_selection_typing());
     SESSION_CASE(literal_joins());
+    SESSION_CASE(code_delimiters());
+    SESSION_CASE(caret_beside_spaces());
     SESSION_CASE(cells_to_text());
     SESSION_CASE(escapes_are_atoms());
     SESSION_CASE(malformed_runs_are_atoms());

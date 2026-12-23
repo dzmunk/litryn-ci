@@ -1788,7 +1788,7 @@ static bool native_publication(void)
     CHECK(litryn_native_presentation_create(test_allocator_make(&a), document.result, unrelated,
                                             NULL, NULL, 2, &policy, limits, 16000000, NULL, &next,
                                             &report) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(next.frame == prior.frame && next.source.data == prior.source.data);
+    CHECK(next.frame == prior.frame && next.source == prior.source);
     litryn_source_destroy(unrelated);
     next = (litryn_native_presentation){0};
     size_t before = a.attempts;
@@ -1814,8 +1814,8 @@ static bool native_publication(void)
     CHECK(litryn_native_presentation_create(test_allocator_make(&a), document.result, f.source,
                                             NULL, NULL, 3, &policy, limits, 16000000, NULL, &next,
                                             &report) == LITRYN_OK);
-    CHECK(next.source.length == strlen(source) &&
-          !memcmp(next.source.data, source, strlen(source)));
+    CHECK(next.source->length == strlen(source) &&
+          !memcmp(next.source->bytes, source, strlen(source)));
     litryn_document_destroy(document.result);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
@@ -1831,12 +1831,12 @@ static bool native_publication(void)
                                             (litryn_inspection_scratch){scratch, 16}, regions, 16,
                                             &count, &visits) == LITRYN_OK &&
           count == 2);
-    CHECK(prior.source.length == strlen(source) &&
-          !memcmp(prior.source.data, source, strlen(source)));
+    CHECK(prior.source->length == strlen(source) &&
+          !memcmp(prior.source->bytes, source, strlen(source)));
     CHECK(prior.html.length > 10000 && next.html.length == prior.html.length);
     printf("native publication allocation sites=%zu regions=%zu source=%zu packet=%zu svg=%zu "
            "query=%zu html=%zu\n",
-           attempts, report.regions, prior.source.length, report.packet_bytes, report.svg_bytes,
+           attempts, report.regions, prior.source->length, report.packet_bytes, report.svg_bytes,
            report.query_bytes, prior.html.length);
     litryn_native_presentation_destroy(&prior);
     litryn_native_presentation_destroy(&next);
@@ -2405,8 +2405,8 @@ static bool forwarded_pages(bool several_lines)
     litryn_document_destroy(document.result);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
-    CHECK(frame.source.length == strlen(source) &&
-          !memcmp(frame.source.data, source, strlen(source)) &&
+    CHECK(frame.source->length == strlen(source) &&
+          !memcmp(frame.source->bytes, source, strlen(source)) &&
           litryn_forward_target_count(&frame.edits) == 2);
     litryn_evaluated_snapshot semantic;
     CHECK(litryn_evaluated_get(litryn_render_frame_semantics(frame.frame), &semantic) ==
@@ -2955,6 +2955,11 @@ static bool native_live_retry(void)
     CHECK(litryn_live_apply(session, 73, 1, &edit, 1, &update) == LITRYN_OK && update.committed &&
           update.revision == 2);
     CHECK(litryn_live_trust(session) == LITRYN_OK); /* New Lua: granted again. */
+    /* The first preparation makes the revision's text, which its source keeps for the later ones.
+     */
+    CHECK(litryn_live_prepare_story(session, 73, 2, 2, "s", &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_discard(session);
     size_t before = memory.attempts;
     CHECK(litryn_live_prepare_story(session, 73, 2, 2, "s", &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);

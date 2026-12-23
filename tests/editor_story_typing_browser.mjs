@@ -529,16 +529,18 @@ try {
         );
         await open('picture.litryn', pictured);
         await ready();
-        // End puts the caret after the last picture, so Backspace removes that picture; Home
-        // puts it before the first, so Delete removes that one. Each undone.
-        await clickPage(0, 1.6, 1.1);
+        // A click on "Lead" places the caret in the line (one inside a dot, where no glyph stands,
+        // would choose it, EDITOR_APP "One tool for text and objects"). End puts the caret after the
+        // last picture, so Backspace removes that picture; Home puts it before the first, so Delete
+        // removes that one. Each undone.
+        await clickPage(0, 1.35, 1.1);
         await b.key('End');
         await b.key('Backspace');
         await until(pictured.replace(`Lead ${picture}\\newline`, 'Lead \\newline'));
         await ready();
         await undoTo(pictured);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.35, 1.1);
         await b.key('Home');
         await b.key('Delete');
         await until(pictured.replace(`{${picture} Lead`, '{Lead'));
@@ -547,7 +549,7 @@ try {
         await ready();
         // Shift+Home from after the last picture selects the whole line, both pictures in it (a
         // selection across their targets), and Backspace removes it, the line break kept.
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.35, 1.1);
         await b.key('End');
         await b.key('Home', ['Shift']);
         await b.wait(() =>
@@ -570,14 +572,14 @@ try {
         );
         await open('edged.litryn', edged);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.35, 1.1);
         await b.key('End');
         await b.type('Zed');
         await until(edged.replace(`Lead ${picture}}`, `Lead ${picture}Zed}`));
         await ready();
         await undoTo(edged);
         await ready();
-        await clickPage(0, 1.6, 1.1);
+        await clickPage(0, 1.35, 1.1);
         await b.key('Home');
         await b.type('Ab');
         await until(edged.replace(`{${picture} Lead`, `{Ab${picture} Lead`));

@@ -282,15 +282,21 @@ static int cross_range_oracle(const char *filename, const char *answers)
             const litryn_native_edit_cell *bc = &cells[b / 2];
             if (ac->target == bc->target)
                 continue; /* Existing same-target oracle remains separate. */
-            bool valid = ac->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-                         bc->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !ac->suppressed &&
-                         !bc->suppressed && ac->navigation_group == bc->navigation_group;
+            /* A text's two stops, or an empty line's one. */
+            const bool blanks[2] = {ac->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH,
+                                    bc->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
+            bool valid = (blanks[0] ? a % 2 == 0 : ac->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER) &&
+                         (blanks[1] ? b % 2 == 0 : bc->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER) &&
+                         !ac->suppressed && !bc->suppressed &&
+                         ac->navigation_group == bc->navigation_group;
             size_t lo = ac->start + (((a % 2 != 0) != ac->rtl) ? ac->length : 0);
             size_t hi = bc->start + (((b % 2 != 0) != bc->rtl) ? bc->length : 0);
             size_t first_line = ac->line;
             size_t last_line = bc->line;
-            if (lo > hi)
+            size_t first_cell = a / 2;
+            if (lo > hi || (lo == hi && (blanks[0] || blanks[1]) && first_line > last_line))
             {
+                first_cell = b / 2;
                 size_t t = lo;
                 lo = hi;
                 hi = t;
@@ -298,7 +304,7 @@ static int cross_range_oracle(const char *filename, const char *answers)
                 first_line = last_line;
                 last_line = t;
             }
-            valid = valid && lo < hi;
+            valid = valid && (lo < hi || blanks[0] || blanks[1]);
             size_t expected[32];
             size_t n = 0;
             size_t scratch[32];
@@ -306,7 +312,7 @@ static int cross_range_oracle(const char *filename, const char *answers)
             size_t got = 999;
             size_t visits = 999;
             /* This fixture's producer order is also logical order; ties are distinct blank lines.
-             */
+             * The empty line a range starts at is in it, the one it ends at is not. */
             if (valid)
                 for (size_t i = 0; i < count; ++i)
                 {
@@ -317,7 +323,7 @@ static int cross_range_oracle(const char *filename, const char *answers)
                     if (c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH)
                     {
                         if (c->start < lo || c->start > hi ||
-                            (c->start == lo && c->line <= first_line) ||
+                            (c->start == lo && c->line <= first_line && i != first_cell) ||
                             (c->start == hi && c->line >= last_line))
                             continue;
                     }

@@ -531,8 +531,55 @@ static bool compaction_failures_and_revision_limit(void)
     return true;
 }
 
+/* One text for each revision, shared by reference past its source, made in one allocation that can
+ * fail and be asked again, or the committer's own. */
+static bool shared_text(void)
+{
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    litryn_source *source = NULL;
+    const litryn_source_text *first = NULL;
+    const litryn_source_text *again = NULL;
+    CHECK(litryn_source_create(allocator, "abc", 3, &source) == LITRYN_OK);
+    CHECK(litryn_source_text_of(source, 2, &first) == LITRYN_ERROR_REVISION_MISMATCH && !first);
+    state.fail_on_attempt = state.attempts + 1;
+    CHECK(litryn_source_text_of(source, 1, &first) == LITRYN_ERROR_OUT_OF_MEMORY && !first);
+    state.fail_on_attempt = 0;
+    CHECK(litryn_source_text_of(source, 1, &first) == LITRYN_OK);
+    CHECK(litryn_source_text_of(source, 1, &again) == LITRYN_OK && again == first);
+    CHECK(first->length == 3 && !memcmp(first->bytes, "abc", 4) && first->revision == 1 &&
+          litryn_source_text_is(source, first) && !first->superseded);
+    first = litryn_source_text_hold(first);
+    const litryn_source_edit edit = {1, 1, "XY", 2};
+    CHECK(litryn_source_apply(source, 1, &edit, 1) == LITRYN_OK && !source->text);
+    CHECK(first->superseded && !litryn_source_text_is(source, first));
+
+    litryn_source_text *made = NULL;
+    CHECK(litryn_source_text_make(allocator, 4, 3, &made) == LITRYN_OK);
+    memcpy(made->bytes, "aXYc", 4);
+    litryn_source_text_adopt(source, made); /* Another revision's. */
+    CHECK(!source->text);
+    made->revision = 2;
+    litryn_source_text_adopt(source, made);
+    CHECK(litryn_source_text_of(source, 2, &again) == LITRYN_OK && again == made &&
+          litryn_source_text_is(source, again));
+    made->bytes[1] = 'x';
+    CHECK(!litryn_source_text_is(source, made));
+    CHECK(!made->superseded);
+    CHECK(litryn_source_text_make(allocator, SIZE_MAX, 1, &(litryn_source_text *){NULL}) ==
+          LITRYN_ERROR_OVERFLOW);
+    litryn_source_destroy(source);
+    CHECK(made->superseded);
+    litryn_source_text_drop(made);
+    CHECK(!memcmp(first->bytes, "abc", 4));
+    litryn_source_text_drop(first);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    return true;
+}
+
 bool test_source_internal(void)
 {
+    CHECK(shared_text());
     CHECK(coalescing_and_append_only());
     CHECK(revision_limit());
     CHECK(backing_measurement());

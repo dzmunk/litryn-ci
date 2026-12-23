@@ -1,49 +1,61 @@
-// The select tool's handles over objects written in text that do not stand free (in their line,
-// above, at the top or bottom, or in a margin; EDITOR_APP "Objects in text"): a box over each one's
-// paint, which a click selects and a drag carries to another place in the text, as Word moves a
-// picture in line. While it is dragged the box follows the pointer and the drop caret shows the
-// text position under it (the page's `dropAt`, which leaves the caret and the selection as they
-// are); the release sends that position, a collapsed edit target of the shown publication, and the
-// session moves the object's call there, its anchor kept, one Undo step.
+// The handles over objects written in text that do not stand free (in their line, above, at the
+// top or bottom, or in a margin; EDITOR_APP "Objects in text"), the Select tool's and the Text
+// tool's: a box over each one's paint, shown as quiet_handle.ts says, which a click selects and a
+// drag carries to another place in the text, as Word moves a picture in line. While it is dragged
+// the object's paint follows the pointer and the drop caret shows the text position under it (the
+// page's `dropAt`, which leaves the caret and the selection as they are); the release sends that
+// position, a collapsed edit target of the shown publication, and the session moves the object's
+// call there, its anchor kept, one Undo step.
 import { say } from '../../messages/say';
-import { objectKeys } from './free_handles';
-import type { Installation } from './installation';
-import { focusStroke, pagePoint, paintedBox, setAttributes } from './svg';
+import { dragPaint } from './drag_paint';
+import { objectKeys } from './in_text_keys';
+import type { Carrier, Gestures, Installation } from './installation';
+import { followChosen, paintHits, quietOutline, storyPaint, textOwns, thin } from './quiet_handle';
+import { pagePoint, paintedBox, setAttributes } from './svg';
+import { captured, pressHandle, takeUp } from './waiting_press';
 
 type Drag = { pointer: number; x: number; y: number; target: string[] | null; moved: boolean };
 
 /** A handle over each object in text painted on the installation's pages that stands in its
- * text. */
-export function installInTextHandles(inst: Installation) {
+ * text; with `reach`, the Text tool's, pressed on the object's paint alone until it is chosen.
+ * `gestures` holds the handle to focus again and the drag under way. */
+export function installInTextHandles(inst: Installation, gestures: Gestures, reach = false) {
+    const layers = new Map<string, SVGGElement>();
     for (const page of inst.pages)
         for (const shape of page.querySelectorAll<SVGGElement>('g[data-object]:not([data-free])')) {
-            const named = /^(.+) ([0-9]+)$/.exec(shape.getAttribute('data-object') ?? '');
+            const key = shape.getAttribute('data-object') ?? '';
+            const named = /^(.+) ([0-9]+)$/.exec(key);
             const box = paintedBox(page, shape);
-            if (named && box)
-                handle(
-                    inst,
-                    page,
-                    named[1]!,
-                    Number(named[2]),
-                    box,
-                    shape.hasAttribute('data-figure'),
-                );
+            // A figure's click in the Text tool shows its anchor and alignment (structure.ts).
+            if (reach && shape.hasAttribute('data-figure')) continue;
+            if (!named || !box) continue;
+            layers.set(key, handle(inst, gestures, page, named[1]!, shape, box, reach));
         }
+    followChosen(inst, layers, gestures);
 }
 
 type Box = { x: number; y: number; width: number; height: number };
+type Held = {
+    page: SVGSVGElement;
+    layer: SVGGElement;
+    key: string;
+    owns: (event: PointerEvent) => boolean;
+};
 
 function handle(
     inst: Installation,
+    gestures: Gestures,
     page: SVGSVGElement,
     story: string,
-    figure: number,
+    shape: SVGGElement,
     box: Box,
-    fixed: boolean,
+    reach: boolean,
 ) {
     const layer = inst.svg('g'),
         rect = inst.svg('rect');
-    const key = `${story} ${figure}`;
+    const key = shape.getAttribute('data-object')!;
+    const fixed = shape.hasAttribute('data-figure');
+    const figure = Number(key.slice(story.length + 1));
     layer.dataset.publishingInText = key;
     setAttributes(layer, {
         role: 'button',
@@ -54,44 +66,71 @@ function handle(
         stroke: '#2254a2',
     });
     layer.style.touchAction = 'none';
-    setAttributes(rect, {
-        ...box,
-        fill: 'transparent',
-        'stroke-width': '0.015625',
-        'stroke-dasharray': '.06 .03',
-    });
-    rect.style.cursor = fixed ? 'pointer' : 'move';
+    setAttributes(rect, { ...box, fill: 'transparent' });
+    thin(rect);
+    rect.dataset.outline = '';
+    layer.style.cursor = fixed ? 'pointer' : 'move';
     objectKeys(inst, layer, key);
-    focusStroke(layer, rect);
     layer.append(rect);
     page.append(layer);
     inst.add(layer);
+    const hits = reach ? paintHits(inst, layer, [shape]) : null;
+    if (reach) layer.dataset.reach = hits ? 'paint' : 'box';
+    if (hits) layer.prepend(...hits);
+    const index = inst.pages.indexOf(page);
+    const owns = textOwns(inst, index, layer, storyPaint(inst, index, story));
+    quietOutline(layer, inst.signal, reach ? owns : undefined);
     layer.addEventListener(
         'click',
         (event) => {
             // Select owns this press. The text tool's figure click would move focus to Source.
             event.stopPropagation();
-            if (inst.kept()) inst.ports.selectInText?.(key);
+            if (fixed && inst.kept()) inst.ports.selectInText?.(key);
         },
         { signal: inst.signal },
     );
-    if (fixed) {
-        layer.addEventListener(
-            'pointerdown',
-            (event) => {
-                if (!event.isTrusted || event.button !== 0) return;
-                event.preventDefault();
-                event.stopImmediatePropagation();
-                if (inst.kept()) layer.focus({ preventScroll: true });
-            },
-            { capture: true, signal: inst.signal },
-        );
-        return;
-    }
-    const place = (dx = 0, dy = 0) => setAttributes(rect, { x: box.x + dx, y: box.y + dy });
-    follow(inst, page, layer, place, (target) =>
-        inst.ports.change({ kind: 'text-object-move', story, figure, target }, inst.context),
+    if (fixed) return figurePress(inst, layer, owns);
+    const send = (target: string[]) =>
+        inst.ports.change({ kind: 'text-object-move', story, figure, target }, inst.context);
+    follow(inst, gestures, { page, layer, key, owns }, carry(inst, page, shape, rect, box), send);
+    return layer;
+}
+
+// A figure's press focuses its handle; its click chooses it.
+function figurePress(inst: Installation, layer: SVGGElement, owns: (at: PointerEvent) => boolean) {
+    layer.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (!event.isTrusted || event.button !== 0) return;
+            if (owns(event)) return inst.ports.leaveInText?.();
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (inst.kept()) layer.focus({ preventScroll: true });
+        },
+        { capture: true, signal: inst.signal },
     );
+    return layer;
+}
+
+// What moves the box and the object's own paint by the pointer's travel (dx, dy); the paint stays
+// where a release that `kept` it left it until the page is drawn anew, and goes back at once
+// where nothing is sent.
+function carry(
+    inst: Installation,
+    page: SVGSVGElement,
+    shape: SVGGElement,
+    rect: SVGRectElement,
+    box: Box,
+) {
+    let paint: ReturnType<typeof dragPaint> | null = null;
+    inst.signal.addEventListener('abort', () => paint?.(), { once: true });
+    return (dx = 0, dy = 0, kept = false) => {
+        if (kept) return;
+        setAttributes(rect, { x: box.x + dx, y: box.y + dy });
+        if (!dx && !dy) return paint?.();
+        paint ??= dragPaint(page, shape, box, true);
+        paint({ ...box, x: box.x + dx, y: box.y + dy });
+    };
 }
 
 // The page's drop caret: what answers a point with the text position under it, drawing the caret
@@ -102,30 +141,55 @@ function dropCaret(inst: Installation) {
 }
 
 // A drag of the handle's layer: `place` moves its box by the pointer's travel, and a release on
-// text gives `send` the position the drop caret showed.
+// text gives `send` the position the drop caret showed. The drag is the canvas's carried press
+// (waiting_press.ts `pressHandle`), so a page drawn anew while it runs takes it up where its pointer
+// is; a press made while a publication is on its way waits for it, as a free object's does.
 function follow(
     inst: Installation,
-    page: SVGSVGElement,
-    layer: SVGGElement,
-    place: (dx?: number, dy?: number) => void,
+    gestures: Gestures,
+    held: Held,
+    place: (dx?: number, dy?: number, kept?: boolean) => void,
+    send: (target: string[]) => unknown,
+) {
+    const { layer, key, owns } = held;
+    const name = `in-text/${key}`;
+    const d = inTextDrag(inst, gestures, held, place, send);
+    gestures.starts.set(name, (press) => {
+        d.begin(press.pointer, { clientX: press.x, clientY: press.y }, press.keyboard);
+        takeUp(gestures, layer, press, d.carrier);
+    });
+    layer.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (owns(event)) return inst.ports.leaveInText?.();
+            if (!event.isTrusted || event.button !== 0) return;
+            const started = () => (d.begin(event.pointerId, event, false), d.carrier);
+            pressHandle(gestures, inst, layer, name, event, started);
+        },
+        { capture: true, signal: inst.signal },
+    );
+}
+
+// The drag itself: `begin` starts it from a press, the press choosing the object, and `carrier`
+// moves it with the pointer, ends it at the release and gives it up on a cancel.
+function inTextDrag(
+    inst: Installation,
+    gestures: Gestures,
+    { page, layer, key }: Held,
+    place: (dx?: number, dy?: number, kept?: boolean) => void,
     send: (target: string[]) => unknown,
 ) {
     let drag: Drag | null = null;
-    const end = () => {
+    const end = (kept = false) => {
+        if (drag) gestures.drawing = false;
         drag = null;
-        place();
+        place(0, 0, kept);
         const p = dropCaret(inst);
         p?.at(p.token, null, null);
     };
-    const signal = inst.signal;
-    layer.addEventListener(
-        'pointerdown',
-        (event) => (drag = start(inst, page, layer, event) ?? drag),
-        { capture: true, signal },
-    );
-    layer.addEventListener(
-        'pointermove',
-        (event) => {
+    const carrier: Carrier = {
+        live: () => !!drag,
+        move(event) {
             if (!drag || drag.pointer !== event.pointerId) return;
             event.preventDefault();
             const p = pagePoint(page, event);
@@ -138,23 +202,28 @@ function follow(
             const at = dropCaret(inst);
             drag.target = at ? at.at(at.token, event.clientX, event.clientY) : null;
         },
-        { signal },
-    );
-    layer.addEventListener(
-        'pointerup',
-        (event) => {
+        end(event) {
             const d = drag;
             if (!d || d.pointer !== event.pointerId) return;
             event.preventDefault();
-            end();
+            end(d.moved && !!d.target && inst.kept());
             if (layer.hasPointerCapture(event.pointerId))
                 layer.releasePointerCapture(event.pointerId);
             if (d.moved) release(inst, d.target, send);
         },
-        { signal },
-    );
-    for (const type of ['pointercancel', 'lostpointercapture'])
-        layer.addEventListener(type, () => drag && end(), { signal });
+        cancel: () => end(),
+    };
+    const begin = (pointer: number, at: { clientX: number; clientY: number }, keyboard = true) => {
+        const p = pagePoint(page, at);
+        drag = { pointer, x: p.x, y: p.y, target: null, moved: false };
+        gestures.drawing = true;
+        captured(layer, pointer);
+        if (keyboard) layer.focus({ preventScroll: true });
+        // The press chooses it, as a press on a free object does.
+        inst.ports.selectInText?.(key);
+    };
+    inst.signal.addEventListener('abort', () => void (drag = null), { once: true });
+    return { begin, carrier };
 }
 
 function release(inst: Installation, target: string[] | null, send: (target: string[]) => unknown) {
@@ -162,20 +231,4 @@ function release(inst: Installation, target: string[] | null, send: (target: str
     if (!inst.kept()) return inst.report(say('canvas.select-again'));
     inst.report('');
     void send(target);
-}
-
-// A press on the handle: the drag it begins, the layer holding the pointer, or null where the
-// page is still updating.
-function start(inst: Installation, page: SVGSVGElement, layer: SVGGElement, event: PointerEvent) {
-    if (!event.isTrusted || event.button !== 0) return null;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!inst.kept()) {
-        inst.report(say('editor.still-updating'));
-        return null;
-    }
-    const p = pagePoint(page, event);
-    layer.setPointerCapture(event.pointerId);
-    layer.focus({ preventScroll: true });
-    return { pointer: event.pointerId, x: p.x, y: p.y, target: null, moved: false };
 }

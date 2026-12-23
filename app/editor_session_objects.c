@@ -857,6 +857,17 @@ litryn_result litryn_editor_session_label_rename_command(litryn_editor_session *
     return r;
 }
 
+const litryn_semantic_entry *litryn_editor_figure_at(const litryn_semantic_index *x, size_t ordinal)
+{
+    litryn_semantic_cursor figures = litryn_semantic_from(x, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+    const litryn_semantic_entry *figure = litryn_semantic_next(&figures);
+    for (size_t i = 0; figure && i < ordinal; ++i)
+    {
+        figure = litryn_semantic_next(&figures);
+    }
+    return figure;
+}
+
 /* One checked figure field. The ordinal counts figures in logical order at this
  * exact revision. A first label refuses a name already declared or referenced. */
 litryn_result litryn_editor_session_figure_set_command(litryn_editor_session *s,
@@ -882,17 +893,9 @@ litryn_result litryn_editor_session_figure_set_command(litryn_editor_session *s,
     {
         r = litryn_publishing_get(report.result, &view);
         const litryn_semantic_index *x = litryn_publishing_semantics(report.result);
-        const litryn_semantic_entry *entries = x->entries.data;
-        size_t ordinal = 0;
-        for (size_t i = 0; r == LITRYN_OK && !figure && i < x->entries.length; ++i)
-        {
-            if (entries[i].kind == LITRYN_SEMANTIC_FIGURE && ordinal++ == c->frame_columns)
-            {
-                figure = &entries[i];
-            }
-        }
+        figure = r == LITRYN_OK ? litryn_editor_figure_at(x, c->frame_columns) : NULL;
         /* Another file of the book's figure is edited there. */
-        if (r == LITRYN_OK && (!figure || figure->origin.source_entry ||
+        if (r == LITRYN_OK && (!figure || litryn_semantic_origin(x, figure).source_entry ||
                                c->furniture_field > LITRYN_SEMANTIC_FIGURE_SPAN))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -910,11 +913,12 @@ litryn_result litryn_editor_session_figure_set_command(litryn_editor_session *s,
             if (r == LITRYN_OK)
             {
                 const char *name = bytes.data;
-                const litryn_semantic_reference *refs = x->references.data;
+                litryn_semantic_records_cursor references = {0};
+                const litryn_semantic_reference *ref;
                 bool taken = litryn_semantic_find_label(x, name) != NULL;
-                for (size_t i = 0; !taken && i < x->references.length; ++i)
+                while (!taken && (ref = litryn_semantic_next_reference(x, &references)) != NULL)
                 {
-                    taken = !refs[i].url && !strcmp(refs[i].label, name);
+                    taken = !ref->url && !strcmp(ref->label, name);
                 }
                 r = taken ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
             }
@@ -2610,8 +2614,8 @@ litryn_result litryn_editor_session_frame_fit(litryn_editor_session *s, litryn_u
     {
         const litryn_frame_fit_request q = {.live = s->live,
                                             .graph = report.result,
-                                            .bytes = s->bytes,
-                                            .length = s->length,
+                                            .bytes = s->text->bytes,
+                                            .length = s->text->length,
                                             .revision = revision,
                                             .action = action,
                                             .frame = frame,
@@ -2630,8 +2634,8 @@ static bool fit_plan_current(litryn_editor_session *s, const litryn_frame_fit_pl
     return plan->binding.revision == litryn_live_get(s->live).revision &&
            plan->binding.authorized == litryn_editor_session_authorized(s) &&
            plan->binding.resource_count == litryn_live_resource_count(s->live) &&
-           plan->measured.length == s->length &&
-           (!s->length || !memcmp(plan->measured.data, s->bytes, s->length));
+           plan->measured.length == s->text->length &&
+           (!s->text->length || !memcmp(plan->measured.data, s->text->bytes, s->text->length));
 }
 
 static litryn_result fit_refusal(litryn_frame_fit_outcome outcome)

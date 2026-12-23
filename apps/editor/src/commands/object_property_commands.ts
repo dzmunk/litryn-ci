@@ -1,12 +1,10 @@
-// The command Properties' object fields run (LANGUAGE §5): one field of the selected object, planned
-// against the publication the selection was read on (edits/object_fields.ts for a text frame,
-// edits/leaf_fields.ts for a picture or a drawn shape), as one checked source edit and one Undo
-// step, refused with a reason the field shows under itself. What each runs loads with the first
-// (object_property_runs.ts).
+// The commands Properties' object fields run (LANGUAGE §5): one field of an object (object_fields.ts),
+// a page-tree property, a transform, Fit Frame, Add Frames and a story's thread order, each one
+// checked source edit and one Undo step, refused with a reason the field shows under itself. What
+// each runs loads with the first (object_property_runs.ts).
 import { refusal, say } from '../messages/say';
 import { selectedTransform, transformEdit, type Transform } from '../edits/object_transform';
 import { loadPart } from '../state/code_parts';
-import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 import type { TreeMode } from './object_property_runs';
 
@@ -16,21 +14,15 @@ const runs = () => loadPart(() => import('./object_property_runs'));
 const setTree = (mode: TreeMode) => async (context: CommandContext, arg: unknown) =>
     (await runs()).setTree(mode)(context, arg);
 
-// A field can be the first object edit after opening a document. Keep its selection and
-// source while the code for the field loads, including when a download has to be retried.
+// A field's value is the person's, for the object its field showed: written on that object once
+// what is in flight has landed, as the session's revision has it, whatever was read or chosen
+// meanwhile (object_fields.ts). The graph read when it was pressed tells whether a key that holds
+// for one tree shape only still names that object. Its code loads with the first use, a download
+// retried as needed.
 async function setObject(context: CommandContext, arg: unknown) {
-    const { session } = context.services;
-    const { document, revision, artifact } = session.current ?? {};
-    const subject = context.state().selection.subject;
+    const seen = context.state().model.publishing?.graph ?? null;
     const fields = await loadPart(() => import('./object_fields'));
-    if (
-        session.current?.document !== document ||
-        session.current?.revision !== revision ||
-        session.current?.artifact?.publication !== artifact?.publication ||
-        context.state().selection.subject !== subject
-    )
-        return refused(say('editor.not-current'));
-    return fields.setObject(context, arg);
+    return fields.setObject(context, arg, seen);
 }
 
 function transformCommand(verb: Transform, label: string, spec: { menuTest: string }): CommandSpec {

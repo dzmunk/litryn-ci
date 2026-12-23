@@ -163,3 +163,13 @@ void litryn_live_extend_key(litryn_live_session *s, litryn_live_edit_target id,
         }
     }
 }
+
+const litryn_source *litryn_live_source(const litryn_live_session *s)
+{
+    return s ? s->source : NULL;
+}
+
+void litryn_live_source_adopt(litryn_live_session *s, const litryn_source_text *text)
+{
+    litryn_source_text_adopt(s->source, text);
+}

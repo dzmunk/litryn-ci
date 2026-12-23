@@ -1038,7 +1038,6 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
                        _Alignof(litryn_publishing_text_chunks));
     litryn_vector_init(&s->text_staged, s->allocator, sizeof(litryn_publishing_text_chunks),
                        _Alignof(litryn_publishing_text_chunks));
-    litryn_vector_init(&s->semantic_reading, s->allocator, 1, 1);
     litryn_held_text_init(&s->book_paths, s->allocator);
     litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
@@ -1335,7 +1334,6 @@ void litryn_live_destroy(litryn_live_session *s)
     litryn_vector_destroy(&s->change_nodes);
     litryn_vector_destroy(&s->change_splices);
     litryn_live_text_chunks_drop(s);
-    litryn_vector_destroy(&s->semantic_reading);
     litryn_publication_first_pages_release(&s->settled_pages);
     litryn_held_text_destroy(&s->book_paths);
     litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
@@ -1462,11 +1460,6 @@ litryn_result litryn_live_syntax_problem(const litryn_live_session *s, size_t in
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     return litryn_syntax_tree_diagnostic(s->syntax, index, out);
-}
-
-const litryn_source *litryn_live_source(const litryn_live_session *s)
-{
-    return s ? s->source : NULL;
 }
 
 const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *s,
@@ -3471,16 +3464,17 @@ static void unindexed_unknown(litryn_live_report *report,
             ? produced->unknown_count
             : sizeof(produced->unknown) / sizeof(produced->unknown[0]);
     const size_t room = sizeof(report->semantic_issues) / sizeof(report->semantic_issues[0]);
-    const litryn_semantic_issue *listed = semantics->issues.data;
+    const size_t listed = litryn_semantic_issue_count(semantics);
     for (size_t i = 0; i < met && report->semantic_issue_count < room; ++i)
     {
         const litryn_semantic_issue *issue = &produced->unknown[i];
         bool indexed = false;
-        for (size_t k = 0; k < semantics->issues.length && !indexed; ++k)
+        for (size_t k = 0; k < listed && !indexed; ++k)
         {
-            indexed = listed[k].kind == issue->kind &&
-                      listed[k].origin.source_entry == issue->origin.source_entry &&
-                      listed[k].origin.start == issue->origin.start;
+            const litryn_semantic_issue held = litryn_semantic_issue_at(semantics, k);
+            indexed = held.kind == issue->kind &&
+                      held.origin.source_entry == issue->origin.source_entry &&
+                      held.origin.start == issue->origin.start;
         }
         if (!indexed)
         {
@@ -3603,7 +3597,7 @@ const litryn_publishing_problem *litryn_live_composed_problem(const litryn_live_
 /* Advance the change base with the retained results only once the entire candidate,
  * including its serialized pieces, can be kept. A retry needs the original splices. */
 static void keep_change_base(litryn_live_session *s, litryn_u64 revision, litryn_u64 files,
-                             litryn_publication_compile_report *c, const litryn_publishing *graph)
+                             litryn_publication_compile_report *c)
 {
     s->change = (litryn_document_change){.stated = true, .since = revision, .revision = revision};
     s->change_files = files;
@@ -3621,16 +3615,6 @@ static void keep_change_base(litryn_live_session *s, litryn_u64 revision, litryn
     s->settled_pages = c->settled_pages;
     c->settled_pages = (litryn_publication_first_pages){0};
     s->settled_pages_revision = s->settled_pages.known ? revision : 0;
-    /* What its index's readers read, for the next compile to state what changed: losing it
-     * (no memory) only loses that statement. */
-    litryn_vector_clear(&s->semantic_reading);
-    s->semantic_revision =
-        graph &&
-                litryn_semantic_index_reading(litryn_publishing_semantics(graph),
-                                              &s->semantic_reading) == LITRYN_OK &&
-                s->semantic_reading.length
-            ? revision
-            : 0;
 }
 
 static litryn_result prepare_complete(litryn_live_session *s, litryn_document_request request,
@@ -3668,11 +3652,10 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     const litryn_u64 files = s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
     const litryn_document_change change = litryn_live_change_at(s, request.revision, files);
-    if (s->semantic_revision && change.stated && change.since == s->semantic_revision)
+    if (s->semantic_numbers && change.stated && change.since == s->text_chunks_revision)
     {
-        request.document.semantic_reading = s->semantic_reading.data;
-        request.document.semantic_reading_length = s->semantic_reading.length;
-        request.document.semantic_revision = s->semantic_revision;
+        request.document.semantic_last = s->semantic_numbers;
+        request.document.semantic_revision = s->text_chunks_revision;
     }
     litryn_publication_compile_request q = {
         .document = request,
@@ -3798,8 +3781,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (compiled.graph)
     {
         const litryn_semantic_index *semantics = litryn_publication_semantics(&compiled);
-        const litryn_semantic_issue *issues = semantics->issues.data;
-        report->semantic_issue_count = semantics->issues.length < 8 ? semantics->issues.length : 8;
+        const size_t issues = litryn_semantic_issue_count(semantics);
+        report->semantic_issue_count = issues < 8 ? issues : 8;
         litryn_publishing_view placed;
         if (litryn_publishing_get(compiled.graph, &placed) == LITRYN_OK)
         {
@@ -3814,15 +3797,17 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                        report->warning_count * sizeof(*report->warnings));
             }
             /* The graph warned of authored figures. A generated one belongs to its call. */
-            const litryn_semantic_entry *entries = semantics->entries.data;
-            for (size_t i = 0; semantics->pictureless && i < semantics->entries.length &&
-                               report->warning_count < 16;
-                 ++i)
+            litryn_semantic_cursor figures =
+                litryn_semantic_from(semantics, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+            const litryn_semantic_entry *figure;
+            while (semantics->pictureless && report->warning_count < 16 &&
+                   (figure = litryn_semantic_next(&figures)) != NULL)
             {
-                if (entries[i].generated && entries[i].pictureless)
+                if (figure->generated && figure->pictureless)
                 {
                     report->warnings[report->warning_count++] = (litryn_publishing_warning){
-                        .kind = LITRYN_PUBLISHING_WARNING_NO_PICTURE, .origin = entries[i].origin};
+                        .kind = LITRYN_PUBLISHING_WARNING_NO_PICTURE,
+                        .origin = litryn_semantic_origin(semantics, figure)};
                 }
             }
             /* Pictures placed past what their pixels print sharply, found in the scene; one a
@@ -3916,7 +3901,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         }
         for (size_t i = 0; i < report->semantic_issue_count; ++i)
         {
-            report->semantic_issues[i] = issues[i];
+            report->semantic_issues[i] = litryn_semantic_issue_at(semantics, i);
         }
         unindexed_unknown(report, &c->produced, semantics);
         /* A page number read of a page that has none, found once references settled. */
@@ -4202,7 +4187,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     if (r == LITRYN_OK)
     {
-        keep_change_base(s, request.revision, files, c, compiled.graph);
+        keep_change_base(s, request.revision, files, c);
         /* Only a publication that is really kept may answer for this revision. */
         litryn_document_semantics_release(s->composed);
         s->composed = litryn_document_semantics_retain(
@@ -4676,9 +4661,9 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
                                                  .attempt = report.attempt,
                                                  .publication = report.publication,
                                                  .view = view,
-                                                 .source = p->native.source.data,
+                                                 .source = p->native.source->bytes,
                                                  .html = p->native.html.data,
-                                                 .source_length = p->native.source.length,
+                                                 .source_length = p->native.source->length,
                                                  .html_length = p->native.html.length};
                 p->info.interaction = p->native.interaction.geometry;
                 p->info.inspection = p->native.inspection;
@@ -5114,240 +5099,6 @@ void litryn_live_discard(litryn_live_session *s)
     {
         drop_snapshot(&s->candidate);
     }
-}
-
-/* Shared read-only proof for literal and formatting intentions. No planner may
- * accept private source endpoints before this complete current-frame check. */
-/* Where the command's caret or selection stands (litryn_live_before), by the source places of its
- * two stops, its moving end the second; `anchor` the first's stop. */
-static litryn_result record_before(litryn_live_session *s, const litryn_native_presentation *owner,
-                                   const litryn_evaluated_snapshot *view, size_t anchor,
-                                   const litryn_native_edit_source *from,
-                                   const litryn_native_edit_source *to)
-{
-    litryn_native_edit_cell cell;
-    bool hangs = false;
-    litryn_result r = litryn_native_edit_read_cell(owner->interaction.geometry, anchor / 2, &cell);
-    if (r == LITRYN_OK && anchor % 2)
-    {
-        r = litryn_native_edit_hanging(owner->interaction.geometry, anchor / 2, &hangs);
-    }
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const litryn_forward_target_kind kind =
-        litryn_forward_target_at(&owner->edits, NULL, cell.target).kind;
-    const bool backward = to->position < from->position;
-    const litryn_native_edit_source *first = backward ? to : from;
-    const litryn_native_edit_source *last = backward ? from : to;
-    s->before = (litryn_authored_edit_post_selection){
-        .source_id = view->identity.source_id,
-        .revision = view->identity.revision,
-        .start = first->position,
-        .length = last->position - first->position,
-        .start_affinity = first->affinity,
-        .end_affinity = last->affinity,
-        .kind = kind == LITRYN_FORWARD_TARGET_BLANKLINE ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
-                : kind == LITRYN_FORWARD_TARGET_GAP || kind == LITRYN_FORWARD_TARGET_EMPTY_STORY
-                    ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START
-                    : LITRYN_AUTHORED_EDIT_POST_TEXT,
-        .upstream = hangs,
-        .backward = backward};
-    return LITRYN_OK;
-}
-
-litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
-                                        native_selection *out)
-{
-    if (!s || !out || !s->policy.editable || !s->policy.native || !s->state.derived)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result r = association(s, id.epoch, id.revision);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if (s->state.edit_operations == 1000000)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const litryn_live_snapshot *good = &s->good.info;
-    if (!good->publication || good->epoch != id.epoch || good->generation != id.generation ||
-        good->revision != id.revision || good->attempt != id.attempt ||
-        good->publication != id.publication)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const litryn_native_scene *scene = snapshot_scene(&s->good);
-    const litryn_native_presentation *owner = &s->good.native;
-    if (scene)
-    {
-        litryn_native_scene_view current;
-        r = litryn_native_scene_get(scene, &current);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        if (id.evaluation != current.identity.evaluation ||
-            id.resources != current.identity.resources)
-        {
-            return LITRYN_ERROR_REVISION_MISMATCH;
-        }
-        litryn_native_scene_ref target;
-        litryn_native_scene_ref anchor;
-        litryn_native_scene_ref focus;
-        r = litryn_native_scene_target(scene, current.identity, id.target, &target);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_native_scene_stop(scene, current.identity, id.anchor, &anchor);
-        }
-        if (r == LITRYN_OK)
-        {
-            r = litryn_native_scene_stop(scene, current.identity, id.focus, &focus);
-        }
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        if (target.story != anchor.story || target.story != focus.story)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        size_t count;
-        size_t visits;
-        r = litryn_native_edit_range(current.interaction, current.identity, id.anchor, id.focus,
-                                     (litryn_inspection_scratch){0}, NULL, 0, &count, &visits);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_live_story_current(s, target.story);
-        }
-        if (r == LITRYN_OK)
-        {
-            r = litryn_native_scene_child(scene, target.story, &owner);
-        }
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-#ifdef LITRYN_TEXT_OPTIMIZER
-        s->typed_page = litryn_native_publication_story_page(s->good.complete, target.story);
-#endif
-        id.target = target.local;
-        id.anchor = anchor.local;
-        id.focus = focus.local;
-    }
-    litryn_evaluated_snapshot view;
-    r = litryn_evaluated_get(litryn_render_frame_semantics(owner->frame), &view);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if ((!scene && view.identity.evaluation != id.evaluation) ||
-        litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts)) != id.resources)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const litryn_forward_targets *targets = &owner->edits;
-    if (id.target >= litryn_forward_target_count(targets))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_native_edit_capture *geometry = &owner->interaction;
-    litryn_native_edit_view descriptors;
-    r = litryn_native_edit_get(geometry->geometry, &descriptors);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    litryn_native_edit_stop anchor;
-    litryn_native_edit_stop focus;
-    r = litryn_native_edit_stop_get(geometry->geometry, descriptors.identity, id.anchor, &anchor);
-    if (r == LITRYN_OK)
-    {
-        r = litryn_native_edit_stop_get(geometry->geometry, descriptors.identity, id.focus, &focus);
-    }
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if (anchor.target != id.target || id.anchor >= geometry->stop_count ||
-        id.focus >= geometry->stop_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* In a publication the range was proved on its index above, over these same cells, and
-     * the story keeps only its descriptors; a selected story is its own index. */
-    if (!scene)
-    {
-        size_t count;
-        size_t visits;
-        r = litryn_native_edit_range(geometry->geometry, descriptors.identity, id.anchor, id.focus,
-                                     (litryn_inspection_scratch){0}, NULL, 0, &count, &visits);
-    }
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    litryn_native_edit_source_reader sources = {.capture = geometry};
-    litryn_native_edit_source left;
-    litryn_native_edit_source right;
-    r = litryn_native_edit_source_read(&sources, id.anchor, &left);
-    if (r == LITRYN_OK)
-    {
-        r = litryn_native_edit_source_read(&sources, id.focus, &right);
-    }
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    size_t first_target = anchor.target;
-    size_t last_target = focus.target;
-    if (!s->before.source_id.value && left.position != SIZE_MAX && right.position != SIZE_MAX)
-    {
-        r = record_before(s, owner, &view, id.anchor, &left, &right);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    if (left.position > right.position)
-    {
-        first_target = focus.target;
-        last_target = anchor.target;
-        litryn_native_edit_source t = left;
-        left = right;
-        right = t;
-    }
-    if (left.position == right.position)
-    {
-        /* Coincident source positions may be distinct wrap placements. The
-         * active focus supplies the affinity of a collapsed selection. */
-        left = right;
-    }
-    litryn_authored_edit_selection selection = {left.position, right.position - left.position,
-                                                left.affinity, right.affinity};
-    if (selection.length)
-    {
-        selection.start_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
-        selection.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-    }
-    size_t logical = anchor.logical < focus.logical ? anchor.logical : focus.logical;
-    size_t logical_length = anchor.logical < focus.logical ? focus.logical - anchor.logical
-                                                           : anchor.logical - focus.logical;
-    *out = (native_selection){view,
-                              owner,
-                              id.target,
-                              selection,
-                              first_target,
-                              last_target,
-                              logical,
-                              logical_length,
-                              anchor.target != focus.target,
-                              0,
-                              0};
-    return LITRYN_OK;
 }
 
 static size_t target_paragraph(const litryn_evaluated_snapshot *view,
@@ -5920,93 +5671,6 @@ litryn_result litryn_live_paragraph_caption(litryn_live_session *s, litryn_live_
     return paragraph_owner(s, id, core_caption, source, caption);
 }
 
-litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_target id,
-                                  void *destination, size_t capacity, size_t *length)
-{
-    if (!length || (!destination && capacity))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    native_selection proof;
-    litryn_result result = litryn_live_selection_get(s, id, &proof);
-    if (result != LITRYN_OK)
-    {
-        return result;
-    }
-    if (!proof.source.length && !proof.logical_length)
-    {
-        *length = 0;
-        return LITRYN_OK;
-    }
-    const size_t first = litryn_live_selection_paragraph(&proof, proof.first_target);
-    const size_t last = litryn_live_selection_paragraph(&proof, proof.last_target);
-    const litryn_evaluated_snapshot *view = &proof.view;
-    if (first > last || last >= view->paragraph_count || proof.logical > view->text_length ||
-        proof.logical_length > view->text_length - proof.logical)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t end = proof.logical + proof.logical_length;
-    const litryn_text_paragraph left = view->paragraphs[first];
-    const litryn_text_paragraph right = view->paragraphs[last];
-    if (proof.logical < left.logical_start ||
-        proof.logical - left.logical_start > left.logical_length || end < right.logical_start ||
-        end - right.logical_start > right.logical_length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (last - first > SIZE_MAX - proof.logical_length)
-    {
-        return LITRYN_ERROR_OVERFLOW;
-    }
-    /* An inline object (LANGUAGE §5) is no text: a selection holding one is not copied (its
-     * U+FFFC would paste as a character). Source copies its command. */
-    size_t chunk = 0;
-    size_t probes = 0;
-    for (size_t i = litryn_text_item_search(&view->records, &chunk, LITRYN_TEXT_ITEM_ENDS_PAST,
-                                            proof.logical, 0, &probes);
-         i < view->item_count; ++i)
-    {
-        const litryn_text_item item = litryn_evaluated_item_at(view, &chunk, i);
-        if (item.logical_start >= end)
-        {
-            break;
-        }
-        if (item.kind == LITRYN_TEXT_ITEM_OBJECT)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    const size_t count = proof.logical_length + last - first;
-    if (destination && capacity < count)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    if (destination)
-    {
-        unsigned char *out = destination;
-        size_t at = 0;
-        for (size_t i = first; i <= last; ++i)
-        {
-            const litryn_text_paragraph p = view->paragraphs[i];
-            const size_t begin = i == first ? proof.logical : p.logical_start;
-            const size_t finish = i == last ? end : p.logical_start + p.logical_length;
-            const size_t bytes = finish - begin;
-            if (bytes)
-            {
-                memcpy(out + at, view->text + begin, bytes);
-                at += bytes;
-            }
-            if (i != last)
-            {
-                out[at++] = '\n';
-            }
-        }
-    }
-    *length = count;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_live_reveal_component(litryn_live_session *s, litryn_live_edit_target id,
                                            litryn_authored_edit_selection *out)
 {
@@ -6345,31 +6009,6 @@ static litryn_result empty_story_edit(litryn_live_session *s, const litryn_forwa
     post->end_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     post->kind = LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
     return LITRYN_OK;
-}
-
-/* A closer for this level occurs in the payload, or forms with the payload's last bytes. */
-static bool literal_closes(const unsigned char *payload, size_t length, size_t level)
-{
-    for (size_t i = 0; i < length; ++i)
-    {
-        if (payload[i] != ']')
-        {
-            continue;
-        }
-        size_t k = i + 1;
-        size_t equals = 0;
-        while (k < length && payload[k] == '=' && equals < level)
-        {
-            ++k;
-            ++equals;
-        }
-        /* Reaching the end with a partial closer would join the real one. */
-        if (k == length || (equals == level && payload[k] == ']'))
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* What \\verbatim leaves unshown in a payload (LANGUAGE §12, "Verbatim"; text layout reads the
@@ -6750,13 +6389,17 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     }
     const size_t new_length = body_length - (to - from) + length;
     bool gone = false;
-    if (r == LITRYN_OK && *handled && !new_length)
+    const bool breaks =
+        action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && to > from && new_length == length;
+    if (r == LITRYN_OK && *handled && (!new_length || breaks))
     {
-        /* A payload left empty goes with its command, where the general edit takes it. */
+        /* A payload left empty goes with its command, where the general edit takes it; Enter over
+         * all of a \\verb's breaks the paragraph there. */
         native_selection emptied = *proved;
         emptied.source.start = from;
         emptied.source.length = to - from;
-        r = general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &emptied, "", 0, out, &gone);
+        r = general_edit(s, id, breaks ? action : LITRYN_LIVE_EDIT_REPLACE_RANGE, &emptied, "", 0,
+                         out, &gone);
     }
     unsigned char *payload = NULL;
     if (r == LITRYN_OK && *handled && !gone)
@@ -6786,7 +6429,7 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         balanced = balanced && depth == 0;
         const size_t delimiter = braced ? 1 : level + 2; /* The opener's (and closer's) bytes. */
         size_t next = braced ? 0 : level;
-        while (!balanced && literal_closes(payload, new_length, next))
+        while (!balanced && litryn_literal_closes(payload, new_length, next))
         {
             ++next;
         }
@@ -7772,8 +7415,9 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
             return LITRYN_OK;
         }
         const litryn_forward_target edge = litryn_forward_target_at(targets, &hint, ends[i]);
-        if ((edge.kind != LITRYN_FORWARD_TARGET_TEXT &&
-             edge.kind != LITRYN_FORWARD_TARGET_OBJECT) ||
+        if ((edge.kind != LITRYN_FORWARD_TARGET_TEXT && edge.kind != LITRYN_FORWARD_TARGET_OBJECT &&
+             (edge.kind != LITRYN_FORWARD_TARGET_BLANKLINE ||
+              proved->first_target == proved->last_target)) ||
             litryn_edit_node_whole(document_authored(s), edge.owner, &text) != LITRYN_OK ||
             text.source_entry)
         {
@@ -7782,6 +7426,9 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
         /* A range ending at displayed maths' end stop, past the one line ending its line ends
          * with, ends at the maths: its paragraph stays, as after any other object. */
         const size_t end = text.start + text.length;
+        /* An empty line the range ends at goes with the paragraph break before it, as the start of
+         * any paragraph joins; the plan writes one again where no text is left. */
+        to = i && edge.kind == LITRYN_FORWARD_TARGET_BLANKLINE ? end : to;
         unsigned char ending[2] = {0, 0};
         if (i && edge.kind == LITRYN_FORWARD_TARGET_OBJECT && to > end && to - end <= 2 &&
             litryn_source_copy(s->source, s->state.revision, end, to - end, ending) == LITRYN_OK &&

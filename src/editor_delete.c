@@ -315,6 +315,42 @@ static litryn_result stream_projection(const litryn_source *source, litryn_u64 r
         {
             return status;
         }
+        if (event.kind == LITRYN_AUTHORED_PROFILE_PIECE)
+        {
+            /* A piece is an object of the text, and code its own characters between its header and
+             * its closer. */
+            litryn_authored_profile_piece piece;
+            status = litryn_authored_profile_projection_piece(projection, i, &piece);
+            if (status != LITRYN_OK || piece.start >= scan->visible_end ||
+                piece.end <= scan->visible_start)
+            {
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+                continue;
+            }
+            const size_t text = piece.text_end - piece.text_start;
+            scan->extension = 0;
+            emit_scalar(scan, 0xFFFC, piece.start, text ? piece.text_start : piece.end, false,
+                        false);
+            if (text)
+            {
+                scan->clip_start = piece.text_start;
+                scan->clip_end = piece.text_end;
+                scan->decoder = (litryn_utf8_decoder){.valid = true};
+                scan->position = scan->scalar_start = piece.text_start;
+                status = litryn_source_visit(source, revision, piece.text_start, text, literal_span,
+                                             scan);
+                if (status != LITRYN_OK || !scan->decoder.valid || scan->decoder.have)
+                {
+                    scan->decoder.valid = false;
+                    return status;
+                }
+                emit_scalar(scan, 0xFFFC, piece.text_end, piece.end, false, false);
+            }
+            continue;
+        }
         if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
         {
             continue;

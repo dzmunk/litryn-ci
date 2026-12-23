@@ -49,6 +49,19 @@ const figure: TextObject = {
     figureFields: { ordinal: 2, align: 'end', width: '2in', alt: '"The river"' },
 };
 
+// A line standing free: it runs to its end, and has no width or height of its own.
+const line: TextObject = {
+    ...rect,
+    figure: 3,
+    command: 'line',
+    options: [
+        ['anchor', 'free', 6],
+        ['x', '72pt', 15],
+        ['y', '9pt', 24],
+        ['to', '(x: 144pt, y: 36pt)', 33],
+    ],
+};
+
 function setup(answer: Outcome) {
     const { store, writers } = createStore(initialState());
     const ran: unknown[] = [];
@@ -69,7 +82,7 @@ function setup(answer: Outcome) {
     const values = [{ id: 'rust', spelled: '(r: 180, g: 80, b: 40)' }];
     writers.model.set({
         publishing: { key, graph: { values, pages: [{ id: '@page1' }] } as never },
-        textObjects: { key, objects: [rect, call, plain, figure] },
+        textObjects: { key, objects: [rect, call, plain, figure, line] },
     });
     const select = (o: TextObject) =>
         writers.selection.set({
@@ -240,6 +253,23 @@ test('an object in its line shows only what applies to it', async (root) => {
     assert.ok(field(properties.root, 'in-text.paint').hidden, 'a call has no paints');
     assert.ok(field(properties.root, 'in-text.wrap-section').hidden, 'no wrap in a line');
     properties.destroy();
+});
+
+test('a line shows its place, never a width or height', async (root) => {
+    const { ui, select } = setup({ kind: 'ok' });
+    const properties = createInTextProperties(ui);
+    const bar = inTextToolbar(ui);
+    root.append(properties.root, bar.root);
+    select(line);
+    await settle();
+    assert.equal(control(properties.root, 'in-text.x').value, '72pt', 'its place');
+    assert.ok(field(properties.root, 'in-text.size').hidden, 'no size section');
+    assert.ok(!bar.root.hidden, 'the toolbar shows its place');
+    assert.equal(control(bar.root, 'selection.x').value, '72pt', 'its place in the toolbar');
+    for (const axis of ['width', 'height'])
+        assert.ok(field(bar.root, `selection.${axis}`).hidden, `no ${axis} in the toolbar`);
+    properties.destroy();
+    bar.destroy();
 });
 
 test('a refusal shows under the field that was refused', async (root) => {

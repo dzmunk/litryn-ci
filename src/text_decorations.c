@@ -40,7 +40,6 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
     size_t count[LITRYN_TEXT_STRIKE_KINDS] = {0};
     for (int pass = 0; pass < 2; ++pass)
     {
-        bool open[LITRYN_TEXT_STRIKE_KINDS] = {0};
         size_t end[LITRYN_TEXT_STRIKE_KINDS] = {0};
         for (size_t k = 0; k < LITRYN_TEXT_STRIKE_KINDS; ++k)
         {
@@ -55,10 +54,6 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
             bool closes = false;
             if (passed_over(v, c, wanted, false, &closes))
             {
-                for (size_t k = 0; k < LITRYN_TEXT_STRIKE_KINDS && closes; ++k)
-                {
-                    open[k] = false;
-                }
                 i = chunk_end;
                 continue;
             }
@@ -88,20 +83,14 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
                     for (size_t k = 0; k < LITRYN_TEXT_STRIKE_KINDS; ++k)
                     {
                         if (!(context->values->decoration & decorations[k]) ||
-                            m->logical_start < end[k] ||
                             m->logical_start > SIZE_MAX - m->logical_length)
                         {
-                            open[k] = false;
                             continue;
                         }
-                        if (open[k] && m->logical_start == end[k])
-                        {
-                            if (spans[k])
-                            {
-                                spans[k][count[k] - 1].logical_length += m->logical_length;
-                            }
-                        }
-                        else
+                        /* One interval as long as marked text goes on: a space written on both
+                         * sides of a comment line is mapped twice. */
+                        const size_t stop = m->logical_start + m->logical_length;
+                        if (!count[k] || m->logical_start > end[k])
                         {
                             if (spans[k])
                             {
@@ -109,9 +98,16 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
                                     m->logical_start, m->logical_length};
                             }
                             ++count[k];
+                            end[k] = stop;
                         }
-                        open[k] = true;
-                        end[k] = m->logical_start + m->logical_length;
+                        else if (stop > end[k])
+                        {
+                            if (spans[k])
+                            {
+                                spans[k][count[k] - 1].logical_length += stop - end[k];
+                            }
+                            end[k] = stop;
+                        }
                     }
                 }
             }

@@ -77,6 +77,15 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         run: async (context, arg) => (await choice()).selectInText(context, arg),
     },
     {
+        id: 'object.leave-in-text',
+        label: 'Leave Object in Text',
+        scope: 'application',
+        // Keys typed on the page after Escape wait for the caret it gives back.
+        shows: true,
+        turn: 'waits',
+        run: async (context, arg) => (await choice()).leaveInText(context, arg),
+    },
+    {
         id: 'object.line-in-group',
         label: 'Hold Line in a Group',
         scope: 'application',

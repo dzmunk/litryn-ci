@@ -138,6 +138,90 @@ litryn_edit_format_projection_path(const litryn_authored_profile_projection *pro
     return LITRYN_OK;
 }
 
+litryn_result litryn_edit_format_code_parts(const litryn_authored_paragraph_text_request *r,
+                                            const litryn_authored_profile_piece *code, size_t at,
+                                            bool *out, litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    if (at <= code->text_start || at >= code->text_end || code->text_start <= code->start)
+    {
+        return LITRYN_OK;
+    }
+    unsigned char byte[3];
+    litryn_result status = litryn_edit_source_byte(r->source, r->expected_revision,
+                                                   code->text_start - 1, &byte[0], work);
+    status = status == LITRYN_OK
+                 ? litryn_edit_source_byte(r->source, r->expected_revision, at - 1, &byte[1], work)
+                 : status;
+    status = status == LITRYN_OK
+                 ? litryn_edit_source_byte(r->source, r->expected_revision, at, &byte[2], work)
+                 : status;
+    if (status != LITRYN_OK || byte[1] == '\n' || byte[1] == '\r' || byte[2] == '\n' ||
+        byte[2] == '\r')
+    {
+        return status;
+    }
+    if (byte[0] != '{')
+    {
+        /* A group's closer is `]`, its level's `=` and `]`: text ending in the closer's own start
+         * would close it early. */
+        size_t i = at;
+        unsigned char last = byte[1];
+        while (last == '=' && i > code->text_start + 1 && status == LITRYN_OK)
+        {
+            --i;
+            status = litryn_edit_source_byte(r->source, r->expected_revision, i - 1, &last, work);
+        }
+        *out = status == LITRYN_OK && last != ']';
+        return status;
+    }
+    size_t depth = 0;
+    for (size_t i = code->text_start; status == LITRYN_OK && i < at; ++i)
+    {
+        unsigned char c = 0;
+        status = litryn_edit_source_byte(r->source, r->expected_revision, i, &c, work);
+        if (c == '}' && !depth)
+        {
+            return status;
+        }
+        depth += c == '{' ? 1 : 0;
+        depth -= c == '}' ? 1 : 0;
+    }
+    *out = status == LITRYN_OK && !depth;
+    return status;
+}
+
+litryn_result litryn_edit_format_part_code(const litryn_authored_paragraph_text_request *r,
+                                           const litryn_authored_profile_piece *code,
+                                           unsigned char *payload, size_t *used,
+                                           litryn_authored_plan_edit *edit,
+                                           litryn_authored_edit_measurement *work)
+{
+    if (!code)
+    {
+        return LITRYN_OK;
+    }
+    const size_t closer = code->end - code->text_end;
+    const size_t opener = code->text_start - code->start;
+    unsigned char *const at = payload + *used;
+    litryn_result status =
+        litryn_source_copy(r->source, r->expected_revision, code->text_end, closer, at);
+    if (edit->insert_length)
+    {
+        memmove(at + closer, edit->insert, edit->insert_length);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_source_copy(r->source, r->expected_revision, code->start, opener,
+                                    at + closer + edit->insert_length);
+    }
+    work->source_bytes_copied += closer + opener;
+    edit->insert = at;
+    edit->insert_length += closer + opener;
+    *used += edit->insert_length;
+    return status;
+}
+
 bool litryn_edit_format_effective(litryn_authored_profile_context context,
                                   litryn_authored_wrapper_kind kind)
 {

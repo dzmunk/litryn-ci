@@ -123,10 +123,9 @@ static bool admitted(const litryn_value_row *row, const char *value, bool *out)
      * (LANGUAGE §8). */
     const litryn_semantic_index *index =
         accepted ? litryn_publishing_semantics(graph.result) : NULL;
-    for (size_t k = 0; index && k < index->issues.length; ++k)
+    for (size_t k = 0; index && k < litryn_semantic_issue_count(index); ++k)
     {
-        accepted &= ((const litryn_semantic_issue *)index->issues.data)[k].kind !=
-                    LITRYN_SEMANTIC_LABEL_OPTION;
+        accepted &= litryn_semantic_issue_at(index, k).kind != LITRYN_SEMANTIC_LABEL_OPTION;
     }
     if (accepted && row->stage == LITRYN_VALUE_EVALUATION)
     {
@@ -1882,11 +1881,11 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
 /* The counters' resolved numbers, kinds and titles, never how a counter option was written. */
 static void digest_semantics(litryn_vector *out, const litryn_semantic_index *x)
 {
-    const size_t count = x ? x->entries.length : 0;
+    const size_t count = x ? litryn_semantic_count(x) : 0;
     DIGEST(count);
     for (size_t i = 0; i < count; ++i)
     {
-        const litryn_semantic_entry *e = &((const litryn_semantic_entry *)x->entries.data)[i];
+        const litryn_semantic_entry *e = litryn_semantic_at(x, i);
         DIGEST(e->kind);
         DIGEST(e->level);
         DIGEST(e->numbered);

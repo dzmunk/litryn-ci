@@ -23,6 +23,9 @@ void litryn_live_text_chunks_drop(litryn_live_session *s)
     litryn_driver_sequence_drop(s->page_chunks);
     litryn_driver_sequence_drop(s->page_staged);
     s->page_chunks = s->page_staged = NULL;
+    litryn_semantic_numbers_drop(s->semantic_numbers);
+    litryn_semantic_numbers_drop(s->semantic_staged);
+    s->semantic_numbers = s->semantic_staged = NULL;
     s->text_chunks_revision = 0;
     s->text_staged_set = false;
 }
@@ -33,6 +36,8 @@ litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn
     chunks_release(s, &s->text_staged);
     litryn_driver_sequence_drop(s->page_staged);
     s->page_staged = NULL;
+    litryn_semantic_numbers_drop(s->semantic_staged);
+    s->semantic_staged = NULL;
     s->text_staged_set = true;
     s->text_staged_revision = 0;
     size_t count = 0;
@@ -57,6 +62,8 @@ litryn_result litryn_live_text_chunks_stage(litryn_live_session *s, const litryn
     {
         s->page_staged = litryn_publishing_page_chunks_of(graph);
         litryn_driver_sequence_hold(s->page_staged);
+        s->semantic_staged = litryn_publishing_semantics(graph)->numbers;
+        litryn_semantic_numbers_hold(s->semantic_staged);
         s->text_staged_revision = revision;
     }
     return r;
@@ -73,11 +80,16 @@ void litryn_live_text_chunks_settle(litryn_live_session *s, bool made)
         litryn_driver_sequence_drop(s->page_chunks);
         s->page_chunks = s->page_staged;
         s->page_staged = NULL;
+        litryn_semantic_numbers_drop(s->semantic_numbers);
+        s->semantic_numbers = s->semantic_staged;
+        s->semantic_staged = NULL;
         s->text_chunks_revision = s->text_staged_revision;
     }
     chunks_release(s, &s->text_staged);
     litryn_driver_sequence_drop(s->page_staged);
     s->page_staged = NULL;
+    litryn_semantic_numbers_drop(s->semantic_staged);
+    s->semantic_staged = NULL;
     s->text_staged_set = false;
 }
 
@@ -93,6 +105,7 @@ litryn_publishing_derivation litryn_live_text_derivation(const litryn_live_sessi
         return (litryn_publishing_derivation){.verify = verify};
     }
     return (litryn_publishing_derivation){.pages = s->page_chunks,
+                                          .semantics = s->semantic_numbers,
                                           .last = s->text_chunks.data,
                                           .last_count = s->text_chunks.length,
                                           .root_child = change->root_child,

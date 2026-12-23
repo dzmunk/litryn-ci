@@ -244,6 +244,7 @@ typedef struct litryn_forward_nearby
 {
     const litryn_forward_targets *targets;
     size_t at;
+    const litryn_evaluated_snapshot *view; /* What tells a problem's stand-in, or NULL. */
 } litryn_forward_nearby;
 
 litryn_authored_realized litryn_forward_realized(const litryn_forward_nearby *);

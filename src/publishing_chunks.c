@@ -77,6 +77,33 @@ static litryn_result graph_node(collector *c, pending_node at, const litryn_auth
     return LITRYN_OK;
 }
 
+/* A chunk's record is what its item gives the semantic index, for an item that gives it something:
+ * read from the item alone, so an edit reads again just the items it replaced. */
+static void facts_hold(void *user, const void *record)
+{
+    (void)user;
+    litryn_semantic_facts_hold(record);
+}
+
+static void facts_drop(void *user, const void *record)
+{
+    (void)user;
+    litryn_semantic_facts_drop(record);
+}
+
+static const litryn_driver_records facts_records = {.hold = facts_hold, .drop = facts_drop};
+
+static litryn_result item_facts(collector *c, litryn_authored_handle item, litryn_driver_build *b)
+{
+    const litryn_semantic_reader from = {
+        .source = c->model->source, .id = c->model->id, .authored = c->authored};
+    const litryn_semantic_facts *facts = NULL;
+    TRY(litryn_semantic_facts_make(c->model->allocator, &from, item, &facts));
+    const litryn_result r = litryn_driver_build_record(b, facts);
+    litryn_semantic_facts_drop(facts);
+    return r;
+}
+
 /* Item `item`'s chunk appended to `b`: its counts and, as further identities, the nodes in it a
  * walk of every node reads, in the order the walk meets them. `stack` is scratch. */
 static litryn_result item_chunk(collector *c, litryn_authored_handle item, litryn_driver_build *b,
@@ -121,6 +148,7 @@ static litryn_result item_chunk(collector *c, litryn_authored_handle item, litry
                 simple && (!strcmp(command, "page") || !strcmp(command, "spread"));
         }
     }
+    count[LITRYN_PUBLISH_TEXT_PARTS] = count[LITRYN_PUBLISH_TEXT_READ] != 0;
     TRY(litryn_driver_build_chunk(b, (litryn_u64)item.index + 1, count, NULL));
     litryn_u64 flags = 0;
     for (size_t space = 0; space <= LITRYN_PUBLISH_TEXT_PAGES; ++space)
@@ -136,7 +164,7 @@ static litryn_result item_chunk(collector *c, litryn_authored_handle item, litry
     {
         TRY(litryn_driver_build_identity(b, ids[i]));
     }
-    return LITRYN_OK;
+    return count[LITRYN_PUBLISH_TEXT_READ] ? item_facts(c, item, b) : LITRYN_OK;
 }
 
 /* Scratch for making chunks. */
@@ -165,7 +193,7 @@ static litryn_result whole(collector *c, litryn_authored_handle body, scratch *s
     litryn_authored_node_info n;
     TRY(node(c, body, &n));
     litryn_driver_build b;
-    TRY(litryn_driver_build_init(&b, c->model->allocator, 0, NULL));
+    TRY(litryn_driver_build_init_records(&b, c->model->allocator, 0, NULL, &facts_records, NULL));
     litryn_authored_child_reader children = {0};
     litryn_result r = LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < n.child_count; ++i)
@@ -362,6 +390,7 @@ litryn_publishing_recount(const litryn_publishing *graph, const litryn_source *s
     {
         from.last = litryn_publishing_text_chunks_of(graph, &from.last_count);
         from.pages = graph->page_chunks;
+        from.semantics = graph->semantics.numbers;
     }
     return from;
 }
@@ -403,21 +432,64 @@ size_t litryn_publish_text_next(const litryn_publishing_text_chunks *t, size_t s
 
 /* The item's primary identity is the current handle plus one. The graph's
  * driver has already preserved these in story order through the splices. */
-litryn_result litryn_publish_read_children(const litryn_publishing_text_chunks *t,
-                                           litryn_vector *children)
+litryn_result litryn_publish_read_parts(const litryn_publishing_text_chunks *t, size_t from,
+                                        size_t end, litryn_vector *parts)
 {
-    litryn_driver_reader reader = {0};
-    for (size_t at = litryn_publish_text_next(t, LITRYN_PUBLISH_TEXT_READ, 0); at != SIZE_MAX;
+    litryn_driver_reader names = {0};
+    litryn_driver_reader records = {0};
+    for (size_t at = litryn_publish_text_next(t, LITRYN_PUBLISH_TEXT_READ, from); at < end;
          at = litryn_publish_text_next(t, LITRYN_PUBLISH_TEXT_READ, at + 1))
     {
         litryn_u64 name;
-        TRY(litryn_driver_identity_at(t->items, &reader, at, &name));
-        if (!name || name - 1 >= LITRYN_AUTHORED_INDEX_NONE)
+        TRY(litryn_driver_identity_at(t->items, &names, at, &name));
+        const litryn_semantic_part part = {.facts = litryn_driver_record_at(t->items, &records, at),
+                                           .item = {(litryn_u32)(name - 1)}};
+        if (!name || name - 1 >= LITRYN_AUTHORED_INDEX_NONE || !part.facts)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_authored_handle child = {(litryn_u32)(name - 1)};
-        TRY(litryn_vector_append(children, &child, 1));
+        TRY(litryn_vector_append(parts, &part, 1));
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_part_splices(const collector *c,
+                                          const litryn_publishing_text_chunks *t, size_t story,
+                                          litryn_vector *parts, litryn_vector *splices)
+{
+    const litryn_publishing_derivation *d = c->derive;
+    const litryn_driver_sequence *last = NULL;
+    for (size_t k = 0; t && t->derived && k < d->last_count && !last; ++k)
+    {
+        last = d->last[k].root_child == t->root_child ? d->last[k].items : NULL;
+    }
+    if (!last)
+    {
+        const litryn_semantic_splice whole = {.story = story, .whole = true};
+        return litryn_vector_append(splices, &whole, 1);
+    }
+    size_t shift = 0; /* Of the items after a splice, modulo SIZE_MAX + 1. */
+    for (size_t k = 0; t->root_child == d->root_child && k < d->splice_count; ++k)
+    {
+        const litryn_content_splice *e = d->splices + k;
+        size_t before[LITRYN_DRIVER_SPACES];
+        size_t after[LITRYN_DRIVER_SPACES];
+        (void)litryn_driver_sequence_bases(last, e->first, before);
+        (void)litryn_driver_sequence_bases(last, e->first + e->was, after);
+        const size_t had = parts->length;
+        const size_t first = e->first + shift;
+        TRY(litryn_publish_read_parts(t, first, first + e->made, parts));
+        const litryn_semantic_splice splice = {
+            .story = story,
+            .first = before[LITRYN_PUBLISH_TEXT_PARTS],
+            .was = after[LITRYN_PUBLISH_TEXT_PARTS] - before[LITRYN_PUBLISH_TEXT_PARTS],
+            .count = parts->length - had,
+            .parts = parts->length > had ? (const litryn_semantic_part *)parts->data + had : NULL};
+        shift += e->made - e->was;
+        if (splice.was || splice.count)
+        {
+            TRY(litryn_vector_append(splices, &splice, 1));
+        }
     }
     return LITRYN_OK;
 }
@@ -496,7 +568,14 @@ static litryn_result verify(collector *c, scratch *s)
     {
         litryn_driver_sequence *made = NULL;
         TRY(whole(c, t[k].body, s, &made));
-        const bool same = litryn_driver_sequence_equal(made, t[k].items);
+        bool same = litryn_driver_sequence_equal(made, t[k].items);
+        litryn_driver_reader fresh = {0};
+        litryn_driver_reader held = {0};
+        for (size_t i = 0; same && i < litryn_driver_sequence_count(made); ++i)
+        {
+            same = litryn_semantic_facts_equal(litryn_driver_record_at(made, &fresh, i),
+                                               litryn_driver_record_at(t[k].items, &held, i));
+        }
         litryn_driver_sequence_drop(made);
         if (!same)
         {
@@ -555,6 +634,7 @@ litryn_result litryn_publish_text_chunks(collector *c)
             if (d->last[k].root_child == i && d->last[k].items)
             {
                 r = derived(c, i, body, d->last[k].items, &s, &t.items, &t.made);
+                t.derived = r == LITRYN_OK && t.items;
             }
         }
         if (r == LITRYN_OK && !t.items)

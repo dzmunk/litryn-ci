@@ -879,8 +879,8 @@ static void put_word(unsigned char *at, litryn_u64 value)
 static void output_place(const litryn_editor_session *s, litryn_u64 current,
                          litryn_authored_origin at, size_t *from, size_t *to)
 {
-    if (at.start == SIZE_MAX || at.source_entry || at.start > s->length ||
-        at.length > s->length - at.start ||
+    if (at.start == SIZE_MAX || at.source_entry || at.start > s->text->length ||
+        at.length > s->text->length - at.start ||
         litryn_source_projection_to_utf16(s->projection, current, at.start, from) != LITRYN_OK ||
         litryn_source_projection_to_utf16(s->projection, current, at.start + at.length, to) !=
             LITRYN_OK)

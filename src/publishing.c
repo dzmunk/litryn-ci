@@ -1610,20 +1610,26 @@ static litryn_result collect(collector *c)
         return LITRYN_OK;
     }
     /* Each inline format with nothing in it, which its text's reading found. */
-    const litryn_authored_origin *empty = m->semantics.empty_bodies.data;
-    for (size_t i = 0; i < m->semantics.empty_bodies.length; ++i)
+    litryn_semantic_records_cursor records = {0};
+    litryn_authored_origin empty;
+    bool warned = m->semantics.pictureless;
+    while (litryn_semantic_next_empty(&m->semantics, &records, &empty))
     {
-        TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_EMPTY_BODY, empty[i]));
+        TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_EMPTY_BODY, empty));
+        warned = true;
     }
-    const litryn_semantic_entry *entries = m->semantics.entries.data;
-    for (size_t i = 0; m->semantics.pictureless && i < m->semantics.entries.length; ++i)
+    litryn_semantic_cursor figures =
+        litryn_semantic_from(&m->semantics, 0, 1u << LITRYN_SEMANTIC_FIGURE);
+    const litryn_semantic_entry *figure = NULL;
+    while (m->semantics.pictureless && (figure = litryn_semantic_next(&figures)) != NULL)
     {
-        if (entries[i].pictureless)
+        if (figure->pictureless)
         {
-            TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_NO_PICTURE, entries[i].origin));
+            TRY(litryn_publish_warn(c, LITRYN_PUBLISHING_WARNING_NO_PICTURE,
+                                    litryn_semantic_origin(&m->semantics, figure)));
         }
     }
-    if (m->semantics.empty_bodies.length || m->semantics.pictureless)
+    if (warned)
     {
         litryn_publish_sort_warnings(m);
     }
@@ -2481,7 +2487,8 @@ build(litryn_allocator allocator, const litryn_source *source, litryn_source_id 
     report.work.made = litryn_stage_sum(report.work.made, report.text_items_made);
     report.work.made = litryn_stage_sum(report.work.made, c.budget.records);
     report.work.made = litryn_stage_sum(report.work.made, p->layer_runs.length);
-    report.work.made = litryn_stage_sum(report.work.made, p->semantics.entries.length);
+    report.work.made = litryn_stage_sum(report.work.made, p->semantics.made);
+    report.work.compared = litryn_stage_sum(report.work.compared, p->semantics.compared);
     report.work.made = litryn_stage_sum(report.work.made, p->insertions.length);
     report.work.made = litryn_stage_sum(report.work.made, p->page_boundaries.length);
     report.work.walked = litryn_stage_sum(report.work.walked, c.budget.visits);

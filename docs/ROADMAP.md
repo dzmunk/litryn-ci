@@ -501,7 +501,10 @@ reader still scans an unaffected range.
   changed page, a shifted insertion and the first equal suffix against a full graph.
 - Done. The typography store supplies the presence of marks, nested scripts
   and paint from fresh and retained contexts. Verify checks the full fold.
-- Open. Bound semantic reading, realization and projection. Track readers of generated
+- Done. [The semantic index](PUBLISHING.md#the-semantic-index-by-chunk) is made from the last one: an
+  edit reads the items it replaced and numbers those a counter it moved reaches, in every graph of
+  the settle passes.
+- Open. Bound realization and projection. Track readers of generated
   numbers, notes, heading keeps, wrappers and objects whose counts shift.
 - Open. Replace whole walks for diagnostics, maths, missing values, code fonts and
   unlisted graph nodes with declared reads.

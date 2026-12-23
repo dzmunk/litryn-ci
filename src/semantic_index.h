@@ -1,5 +1,6 @@
 #ifndef LITRYN_SEMANTIC_INDEX_H
 #define LITRYN_SEMANTIC_INDEX_H
+#include "chunk_driver.h"
 #include "counter_format.h"
 #include "held_text.h"
 #include "litryn/authored.h"
@@ -7,12 +8,16 @@
 #include "litryn/vector.h"
 #include "semantic_flow.h"
 
-/* Semantic stage: labels, logical order and counters. The publishing graph holds one recomputed
- * from the authored result, with no layout, evaluation, page number or source edit, in time and
- * storage proportional to authored nodes. After explicit trust, evaluation may build a second one
- * in the same shape holding what reached calls actually produced. A label is an identity; an
- * offset, occurrence or page number never stands in for one. Its names (ids, styles, kinds) are
- * held whole in its text, as long as they are written, and its records point to them there. */
+/* Semantic stage: labels, logical order and counters. The publishing graph holds one read from the
+ * authored result alone, with no layout, evaluation, page number or source edit. After explicit
+ * trust, evaluation may build a second one in the same shape holding what reached calls actually
+ * produced. A label is an identity; an offset, occurrence or page number never stands in for one.
+ *
+ * An index is a persistent sequence of numbered pieces (PUBLISHING "The semantic index by chunk"):
+ * what each item of a text gives it, in the order the texts are read. A piece counts its places
+ * from its item, so an index made after an edit shares every piece the edit does not replace and
+ * no counter it moved reaches. Its records are immutable, and stay while an index or its numbers
+ * holding them do. */
 #define LITRYN_SEMANTIC_MAX_DEPTH 32
 /* Lists nest at most this deep; so deep they compile whole in under 192 KiB of stack (test
  * litryn.stack_list-8; docs/VALIDATION.md "Stack"). */
@@ -52,9 +57,13 @@ typedef struct litryn_semantic_entry
 {
     litryn_semantic_kind kind;
     litryn_authored_handle node;
-    litryn_authored_origin origin;
-    litryn_authored_origin label_origin; /* The label Symbol's own bytes; empty without one. */
-    litryn_authored_origin text_origin;  /* First literal title/caption text; a reveal target. */
+    /* The item of its text it is written in, which its places count from: a start is one past the
+     * distance from the item's, zero for none (litryn_semantic_origin reads one in the source).
+     * Null: they are places in the source. */
+    litryn_authored_handle item;
+    litryn_authored_origin in_item;
+    litryn_authored_origin label_in_item; /* The label Symbol's own bytes; empty without one. */
+    litryn_authored_origin text_in_item;  /* First literal title/caption text; a reveal target. */
     size_t story;
     unsigned level;    /* Heading 1-6, one-based list depth of an item, a note 1 foot, 2 end. */
     bool numbered;     /* Heading/figure counter participation; an item's list is numbered. */
@@ -62,27 +71,29 @@ typedef struct litryn_semantic_entry
     bool listed;       /* A heading \contents lists; false for `contents: false`. */
     bool non_printing; /* In a story on a non-printing layer: no reference target. */
     /* Built by a call: node is null, occurrence is its realization ordinal in this story, and
-     * origin is the calling invocation, the only real source it has. */
+     * its place is the calling invocation, the only real source it has. */
     bool generated;
     bool pictureless; /* A figure with no visual, still numbered and addressable. */
+    bool unmarked;    /* A footnote read with `numbering: none`, numbered all the same. */
     size_t occurrence;
-    /* Its id, `style:` and figure `kind:` (LANGUAGE §8), NUL-ended and held in its index's text
-     * as its title is, "" for none (a NULL reads as ""). */
+    /* Its id, `style:` and figure `kind:` (LANGUAGE §8), NUL-ended and held as its title is, ""
+     * for none (a NULL reads as ""). */
     const char *label;
     /* Its label, "1.2", "Figure 3", an item marker, as long as its format and numbers make it:
-     * NUL-ended, held in its index's text as its title is, "" for none. */
+     * NUL-ended, held as its title is, "" for none. */
     const char *number;
     /* The number itself within that label, without the format's text: from its first placeholder
      * to its last, `2.1` of `Figure {1}.{n}` (LANGUAGE §8, `\ref(show: number)`). */
     size_t number_start, number_end;
     /* Its own `numbering:`, `start:` (zero: none) and `style:`, and an item's value and parent
-     * item (an index into entries, SIZE_MAX at the top). */
+     * item (how many entries stand before it in their piece, or among the records they are read or
+     * collected with; SIZE_MAX at the top). */
     litryn_semantic_numbering numbering;
     unsigned start, value;
     size_t parent;
     const char *style;
-    /* Literal body text, generated use only, as long as it is written: NUL-ended, held in its
-     * index's text (litryn_semantic_index_add copies it into another's). */
+    /* Literal body text, generated use only, as long as it is written: NUL-ended, held with the
+     * entry (litryn_semantic_index_add copies it into another index's). */
     const char *title;
     /* A figure's `kind:` (LANGUAGE §8), "" for the default `figure`: each kind counts apart. */
     const char *figure_kind;
@@ -133,8 +144,8 @@ typedef struct litryn_semantic_issue
 {
     litryn_semantic_issue_kind kind;
     litryn_authored_origin origin;
-    /* The id or name it is about, "" for none: held in its index's text, or by whoever holds
-     * the issue (a report holds its copies' again). */
+    /* The id or name it is about, "" for none: held by whoever holds the issue (an index, or a
+     * report, which holds its copies' again). */
     const char *label;
     unsigned code; /* Its problem code, where it is not 2000 + kind; else 0. */
 } litryn_semantic_issue;
@@ -152,39 +163,88 @@ static inline unsigned litryn_semantic_issue_code(const litryn_semantic_issue *i
 /* One authored \\ref or \\link, in logical order. A url link has no label. */
 typedef struct litryn_semantic_reference
 {
-    litryn_authored_origin origin;
-    litryn_authored_origin target; /* The to: Symbol or url: String value bytes. */
+    litryn_authored_handle item; /* As an entry's, its places too. */
+    litryn_authored_origin in_item;
+    litryn_authored_origin target_in_item; /* The to: Symbol or url: String value bytes. */
     size_t story;
-    bool generated; /* Built by a call: both origins are the calling invocation. */
+    bool generated; /* Built by a call: both places are the calling invocation. */
     bool link, url;
     bool numbered;     /* A `\\ref` showing its target's label or number, which needs one. */
     bool titled;       /* A `\\ref` showing its target's title, which needs one. */
-    const char *label; /* Its target's id, held in its index's text; "" for a url. */
+    const char *label; /* Its target's id, held as an entry's; "" for a url. */
 } litryn_semantic_reference;
+
+/* A \\title's or \\author's plain text, held as an entry's is. */
+typedef struct litryn_semantic_byline
+{
+    const char *text;
+    bool author;
+} litryn_semantic_byline;
+
+/* Records in the order their text is read; a mark is how many of each stand before a place. */
+typedef struct litryn_semantic_records
+{
+    litryn_vector entries, issues, references, empty_bodies, bylines, calls;
+} litryn_semantic_records;
+
+typedef struct litryn_semantic_mark
+{
+    size_t entries, issues, references, empty_bodies, bylines, calls;
+} litryn_semantic_mark;
+
+/* A call to a name that is no command's. What it is written with was read as text, the records
+ * [its own + 1, end); a name that turns out an artwork's is a use of it, with no text and no call,
+ * so an index leaves those out. */
+typedef struct litryn_semantic_call
+{
+    const char *name;
+    litryn_semantic_mark first, end;
+} litryn_semantic_call;
+
+/* A note written in an item: its body's records are [first, end) of its facts' `bodies`. */
+typedef struct litryn_semantic_note
+{
+    litryn_authored_handle node;
+    size_t entry; /* Its own among the item's. */
+    bool footnote, nested;
+    litryn_semantic_mark first, end;
+} litryn_semantic_note;
+
+/* What one item of a text gives an index, read from the item alone: nothing before it, no style,
+ * no declared name and no reading order, and no place in the source but its distance from the
+ * item's (litryn_semantic_entry.item). An entry's story, whether it is read and its number are the
+ * index's to say. A caption is held whether or not its story is read. */
+typedef struct litryn_semantic_facts
+{
+    litryn_allocator allocator;
+    size_t holders;
+    litryn_semantic_records item, bodies;
+    litryn_vector notes;    /* litryn_semantic_note, a nested one after the note holding it. */
+    litryn_vector collects; /* litryn_semantic_mark: after each \\endnotes among the item's. */
+    litryn_held_text text;
+    bool deep; /* It holds text too deep to read, which could hold a call. */
+} litryn_semantic_facts;
+
+/* An index's numbered pieces and what is wrong with them, immutable, held apart from the index by
+ * whoever states later what changed since. */
+typedef struct litryn_semantic_numbers litryn_semantic_numbers;
 
 typedef struct litryn_semantic_index
 {
     litryn_allocator allocator;
-    litryn_vector entries; /* Logical order: reading stories first, then the rest. */
-    litryn_vector issues;
-    litryn_vector reading; /* Optional immutable bytes of the finished index, owned here. */
-    litryn_vector by_node, by_label; /* Sorted size_t indices into entries. */
-    litryn_vector by_occurrence;     /* Generated entries by story, then occurrence. */
-    litryn_vector references;
-    litryn_vector stories;      /* litryn_semantic_story, logical order; empty when evaluated. */
-    litryn_vector styles;       /* litryn_semantic_style: styles' counter options. */
-    litryn_vector figure_kinds; /* Each figure kind's counter, while numbering. */
-    /* litryn_authored_origin: each inline format written with nothing in it, `\\emph{}`,
-     * `\\nobreak{}`, `\\link(…){}` (LANGUAGE "Inline and paragraph scope"), whole, in source
-     * order of the stories read; the graph warns of each. */
-    litryn_vector empty_bodies;
-    /* Its records' titles, labels and names, held whole where they never move. */
-    litryn_held_text text;
+    const litryn_semantic_numbers *numbers; /* Held; NULL until it is built or finished. */
+    const litryn_authored_result *authored; /* What its entries' items are of; borrowed. */
+    /* What evaluation collects, in logical order, until it is finished. */
+    litryn_semantic_records collected;
+    litryn_vector stories; /* litryn_semantic_story, logical order; empty when evaluated. */
+    litryn_vector styles;  /* litryn_semantic_style: styles' counter options. */
+    litryn_held_text text; /* Its styles' names, its title and authors, and what is collected. */
     /* The plain text of the first \\title read, and of every \\author read joined with ", ",
-     * held in its text; "" for none (LANGUAGE "\\title, \\author"). */
+     * "" for none (LANGUAGE "\\title, \\author"). */
     const char *title, *authors;
-    bool calls;       /* Some story may generate entries or targets. */
-    bool pictureless; /* At least one figure without a picture. */
+    bool calls;            /* Some story may generate entries or targets. */
+    bool pictureless;      /* At least one figure without a picture. */
+    size_t made, compared; /* The entries its build numbered, and those it compared. */
 } litryn_semantic_index;
 
 /* One story's Content in logical order. calls says it holds an invocation that could
@@ -269,8 +329,6 @@ litryn_result litryn_semantic_item_marker(bool ordered, unsigned level, size_t n
 litryn_result litryn_semantic_index_init(litryn_semantic_index *, litryn_allocator);
 void litryn_semantic_index_destroy(litryn_semantic_index *);
 
-/* Walk stories in the given logical order, assign counters and check every
- * reference. A refusal is recorded as an issue, never a status. */
 /* The artworks a document declares, by name (`cone`, a library's `house.cone`): a construct
  * naming one is a use of it (LANGUAGE §5), no call. */
 typedef struct litryn_semantic_artworks
@@ -279,12 +337,33 @@ typedef struct litryn_semantic_artworks
     const void *context;
 } litryn_semantic_artworks;
 
+/* What an item is read from. */
+typedef struct litryn_semantic_reader
+{
+    const litryn_source *source;
+    litryn_source_id id;
+    const litryn_authored_result *authored;
+} litryn_semantic_reader;
+
+/* `item`'s facts, held once, made with an allocator outliving every holder. Immutable: every index
+ * of a text holding the item shares them. */
+litryn_result litryn_semantic_facts_make(litryn_allocator, const litryn_semantic_reader *,
+                                         litryn_authored_handle item,
+                                         const litryn_semantic_facts **out);
+void litryn_semantic_facts_hold(const litryn_semantic_facts *);
+void litryn_semantic_facts_drop(const litryn_semantic_facts *);
+/* The oracle: two readings of one item say the same. */
+bool litryn_semantic_facts_equal(const litryn_semantic_facts *, const litryn_semantic_facts *);
+
 /* The element ids the publication graph declares (LANGUAGE §12 "Names"): pages, frames,
  * stories and paginates share one namespace with headings, figures, equations and tables, so a
  * text element's id one of these names is a duplicate. `declared` may be null: none. */
 typedef struct litryn_semantic_elements
 {
     bool (*declared)(const void *context, const char *id);
+    /* Every id `declared` answers for, NUL-ended, appended to `out` (a vector of char): the same
+     * bytes, the same answers. NULL: an index with a label is diagnosed again whenever built. */
+    litryn_result (*names)(const void *context, litryn_vector *out);
     const void *context;
 } litryn_semantic_elements;
 
@@ -315,47 +394,71 @@ static inline bool litryn_semantic_reads_invocation(litryn_authored_core_form fo
     }
 }
 
-/* The children of a story's text a reading reads, ascending: those holding an invocation it
- * reads, an empty inline format or nesting it stops in (the graph's text chunks). Every other
- * child adds nothing to an index and leaves the reading as it was. Every child with `all`. */
-typedef struct litryn_semantic_visit
+/* An item of a text that gives an index something, and what. */
+typedef struct litryn_semantic_part
 {
-    const litryn_authored_handle *children;
-    size_t count;
-    bool all;
-} litryn_semantic_visit;
+    const litryn_semantic_facts *facts;
+    litryn_authored_handle item;
+} litryn_semantic_part;
 
-/* `visits` (NULL: every child of every story) holds one for each story. */
-litryn_result litryn_semantic_index_build(litryn_semantic_index *, const litryn_source *,
-                                          litryn_source_id, const litryn_authored_result *,
-                                          const litryn_semantic_story *, size_t count,
-                                          const litryn_semantic_visit *visits,
-                                          litryn_semantic_artworks, litryn_semantic_elements);
-/* Number entries and references appended in logical order, index them and diagnose duplicate
+/* What an edit did to the parts of one text, in the numbering before every edit stated with it:
+ * parts [first, first + was) became `parts`. `whole`: any of them may differ; what is now is read
+ * (litryn_semantic_request.parts), the other fields unused. */
+typedef struct litryn_semantic_splice
+{
+    size_t story; /* Among the request's. */
+    size_t first, was, count;
+    const litryn_semantic_part *parts;
+    bool whole;
+} litryn_semantic_splice;
+
+/* What a graph's index is built from. */
+typedef struct litryn_semantic_request
+{
+    litryn_semantic_reader from;
+    const litryn_semantic_story *stories; /* In the order they are read. */
+    size_t count;
+    litryn_semantic_artworks artworks;
+    litryn_semantic_elements elements;
+    /* Optional: the parts of story `story`, those of its items holding an invocation a reading
+     * reads, an empty inline format or nesting it stops in, appended to `parts` with their facts
+     * held for the caller. *held false for a story whose every child is to be read here. */
+    litryn_result (*parts)(void *user, size_t story, litryn_vector *parts, bool *held);
+    void *user;
+    /* Optional: the last index's numbers, and with `spliced` what the edits since replaced, by
+     * story and apart: every other part stands. */
+    const litryn_semantic_numbers *last;
+    bool spliced;
+    const litryn_semantic_splice *splices;
+    size_t splice_count;
+    /* The oracle: the pieces are made from nothing too, INVALID_ARGUMENT when they differ. */
+    bool verify;
+} litryn_semantic_request;
+
+/* The index of a request's stories: its counters assigned and every reference checked. A refusal
+ * is recorded as an issue, never a status. Its pieces are made with the index's allocator, which
+ * outlives every holder of its numbers. */
+litryn_result litryn_semantic_index_build(litryn_semantic_index *, const litryn_semantic_request *);
+/* Number the entries and references collected in logical order, index them and diagnose duplicate
  * labels, a label the graph's elements hold among them. Headings and figures take counters from
  * this order alone; items keep the marker they came with. A missing target is reported unless
  * deferred: while an unevaluated call could still generate it, the source alone cannot say it is
  * missing. */
 litryn_result litryn_semantic_index_finish(litryn_semantic_index *, bool defer_missing,
                                            litryn_semantic_elements);
-/* The \\ref or \\link at this node as one reference, its target's id held in `holder`'s text;
- * present false when it has no target. */
+/* The \\ref or \\link at this node as one reference, at its places in the source, its target's id
+ * held in `holder`'s text; present false when it has no target. */
 litryn_result litryn_semantic_read_reference(litryn_semantic_index *holder, const litryn_source *,
                                              litryn_source_id, const litryn_authored_result *,
                                              litryn_authored_handle, size_t story, bool *present,
                                              litryn_semantic_reference *);
-/* Prepare a finished index for all its readers. If storage is unavailable or
- * the index may contain generated entries, readers still use the ordinary path. */
-void litryn_semantic_index_prepare_reading(litryn_semantic_index *);
-/* What readers read of the index, appended to `out` (a vector of bytes) to be held apart from it
- * and stated against later (litryn_semantic_changes_state): of each entry by node, all but where
- * it is written, and of each kind's entries in order what a listing reads. Nothing when the index
- * may hold generated entries. */
-litryn_result litryn_semantic_index_reading(const litryn_semantic_index *, litryn_vector *out);
+void litryn_semantic_numbers_hold(const litryn_semantic_numbers *);
+void litryn_semantic_numbers_drop(const litryn_semantic_numbers *);
 
 /* What changed in an index since one built at revision `since`, when `stated`: the nodes whose
- * entries differ in anything a reader reads of them or in their place among the entries, or that
- * only one of the two has (litryn_u32 handles, ascending), and a bit (1u << kind) for each kind
+ * entries differ in anything a reader reads of them but where they are written, or that only one
+ * of the two has, and those of headings, figures and tables whose place among the entries moved,
+ * which their page is told by (litryn_u32 handles, ascending); and a bit (1u << kind) for each kind
  * whose entries differ in which nodes, their order, levels or what a listing reads of them. */
 typedef struct litryn_semantic_changes
 {
@@ -367,19 +470,26 @@ typedef struct litryn_semantic_changes
 
 litryn_result litryn_semantic_changes_init(litryn_semantic_changes *, litryn_allocator);
 void litryn_semantic_changes_destroy(litryn_semantic_changes *);
-/* States what changed in `index` since an index built at revision `since` whose reading was the
- * `length` bytes `last`: nothing stated when either reading is empty. A pass over both readings. */
+/* States what changed in `index` since the one built at revision `since` whose numbers are `last`:
+ * nothing stated unless it was built from those (litryn_semantic_request.last), or when either may
+ * hold generated entries. */
 litryn_result litryn_semantic_changes_state(litryn_semantic_changes *,
                                             const litryn_semantic_index *index,
-                                            const unsigned char *last, size_t length,
-                                            litryn_u64 since);
+                                            const litryn_semantic_numbers *last, litryn_u64 since);
 /* `length` bytes held in the index's text, NUL-ended, where they never move: *out them, or ""
  * for none. */
 litryn_result litryn_semantic_index_hold(litryn_semantic_index *, const char *bytes, size_t length,
                                          const char **out);
-/* Appends an entry of another index (or one being built), its title, label and names held in
- * this one's text. */
-litryn_result litryn_semantic_index_add(litryn_semantic_index *, const litryn_semantic_entry *);
+/* Collects an entry, a reference or an issue of `from`'s (NULL: one at its places in the source),
+ * its names held in this index's text and its places read in the source. An item's parent is given
+ * as its place among those collected. */
+litryn_result litryn_semantic_index_add(litryn_semantic_index *, const litryn_semantic_index *from,
+                                        const litryn_semantic_entry *);
+litryn_result litryn_semantic_index_add_reference(litryn_semantic_index *,
+                                                  const litryn_semantic_index *from,
+                                                  const litryn_semantic_reference *);
+litryn_result litryn_semantic_index_add_issue(litryn_semantic_index *,
+                                              const litryn_semantic_issue *);
 /* Titles are built in a byte vector (no NUL), as long as their text is. */
 /* Appends the literal body text of an authored node, for generated title references only. */
 litryn_result litryn_semantic_title(const litryn_source *, litryn_source_id,
@@ -391,11 +501,73 @@ void litryn_semantic_title_trim(litryn_vector *title);
 /* Appends a maths notation between the marks, whole or not at all. */
 litryn_result litryn_semantic_title_append_math(litryn_vector *title, const char *notation,
                                                 size_t count);
+/* A bulleted list's marker at `level` (LANGUAGE "Built-in looks"): "•", "–" and "•", repeating. */
+const char *litryn_semantic_list_bullet(unsigned level);
+/* How many of each stand in `r`. */
+litryn_semantic_mark litryn_semantic_mark_of(const litryn_semantic_records *r);
 /* The numbering a generated list's item at `level` takes: the list's own (`own`, zero for none),
  * else a `for: \\list(kind: numbered)` style's, as an authored item's (LANGUAGE §8). */
 litryn_semantic_numbering litryn_semantic_item_numbering(const litryn_semantic_index *,
                                                          litryn_semantic_numbering own,
                                                          unsigned level);
+
+/* The entries in logical order, a story's one stretch: how many, entry `i` of them (NULL past the
+ * last), and where one the index holds stands (SIZE_MAX for none of its), each found in time
+ * logarithmic in them. */
+size_t litryn_semantic_count(const litryn_semantic_index *);
+const litryn_semantic_entry *litryn_semantic_at(const litryn_semantic_index *, size_t i);
+size_t litryn_semantic_place(const litryn_semantic_index *, const litryn_semantic_entry *);
+
+/* The entries from a place on, of the kinds in `kinds` (1u << kind; zero, every kind), in order:
+ * the pieces holding none of them are passed over. `place` is where the entry last given stands. */
+typedef struct litryn_semantic_cursor
+{
+    const litryn_semantic_index *index;
+    unsigned kinds;
+    size_t place;
+    size_t next, piece, first; /* The cursor's. */
+    litryn_driver_reader reader;
+} litryn_semantic_cursor;
+
+litryn_semantic_cursor litryn_semantic_from(const litryn_semantic_index *, size_t place,
+                                            unsigned kinds);
+const litryn_semantic_entry *litryn_semantic_next(litryn_semantic_cursor *);
+/* The entries [*first, *first + *count) of story `story`; false when it has none. */
+bool litryn_semantic_story_entries(const litryn_semantic_index *, size_t story, size_t *first,
+                                   size_t *count);
+/* The item an item stands in, and the figure or table a caption is of; NULL for none. */
+const litryn_semantic_entry *litryn_semantic_owner(const litryn_semantic_index *,
+                                                   const litryn_semantic_entry *);
+
+/* The references, and the inline formats written with nothing in them (`\\emph{}`, `\\nobreak{}`,
+ * `\\link(…){}`, LANGUAGE "Inline and paragraph scope"; each whole, where it is in the source), in
+ * the order they are read. Start a cursor at zero. */
+typedef struct litryn_semantic_records_cursor
+{
+    size_t piece, next;
+    litryn_driver_reader reader;
+} litryn_semantic_records_cursor;
+
+const litryn_semantic_reference *litryn_semantic_next_reference(const litryn_semantic_index *,
+                                                                litryn_semantic_records_cursor *);
+bool litryn_semantic_next_empty(const litryn_semantic_index *, litryn_semantic_records_cursor *,
+                                litryn_authored_origin *);
+
+/* What is wrong with it: how many problems, and each, where it is in the source. */
+size_t litryn_semantic_issue_count(const litryn_semantic_index *);
+litryn_semantic_issue litryn_semantic_issue_at(const litryn_semantic_index *, size_t i);
+
+/* `in_item`, a place counted from `item` (an entry's or a reference's), in the source. */
+litryn_authored_origin litryn_semantic_written(const litryn_semantic_index *,
+                                               litryn_authored_handle item,
+                                               litryn_authored_origin in_item);
+
+static inline litryn_authored_origin litryn_semantic_origin(const litryn_semantic_index *x,
+                                                            const litryn_semantic_entry *e)
+{
+    return litryn_semantic_written(x, e->item, e->in_item);
+}
+
 const litryn_semantic_entry *litryn_semantic_find_generated(const litryn_semantic_index *,
                                                             size_t story, size_t occurrence);
 const litryn_semantic_entry *litryn_semantic_find_node(const litryn_semantic_index *,
