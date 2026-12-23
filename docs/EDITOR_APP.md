@@ -1713,9 +1713,9 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `apps/editor/build.mjs` emits; a lazily loaded part whose rules the first view never shows (the
 Layers panel, Dependencies, Export, recovery's panel) imports its sheet as text (`./x.css?text`, minified)
 and adopts it when its code runs, before it builds anything (`ui/kit/adopt_sheet.ts`), the Layers
-tab staying hidden until then. The shell's shared viewport breakpoints stay in
-`apps/editor/src/style.css`, with pane sizes and offsets in the tokens. The base sheet covers elements and
-the selectors CodeMirror owns. Classes start with the component's name (`.action-bar__verb`, BEM) or
+tab staying hidden until then. The find bars, built when Ctrl+F first opens one, adopt theirs
+then. The shell's shared viewport breakpoints stay in `apps/editor/src/style.css`, with pane sizes
+and offsets in the tokens. The base sheet covers elements and the selectors CodeMirror owns. Classes start with the component's name (`.action-bar__verb`, BEM) or
 `kit-` and the module and are styled only by their own sheet; states are attributes
 (`[aria-pressed]`, `[data-mixed]`, …). No inline styles but computed geometry.
 

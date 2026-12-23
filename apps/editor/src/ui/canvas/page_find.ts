@@ -4,10 +4,11 @@
 // next and previous (one in overset text in Source), Replace writes the selected one and Replace
 // All every one, each one Undo step. Typing goes on in the field; the page keeps its matches
 // current as the document changes.
-import './page_find.css';
+import pageFindCss from './page_find.css?text';
 import type { PageFindResult } from '../../commands/page_find';
 import type { FindQuery } from '../../edits/find_matches';
 import { say } from '../../messages/say';
+import { adoptSheet } from '../kit/adopt_sheet';
 import { type UiContext, runCommand } from '../shell/context';
 import {
     bindFind,
@@ -75,6 +76,7 @@ export function mountPageFind(ui: UiContext, pane: HTMLElement) {
 function createPageFind(ui: UiContext, pane: HTMLElement) {
     const parts = findBarParts('page');
     const root = findBarLayout(parts, 'page');
+    adoptSheet(pageFindCss);
     root.classList.add('page-find');
     root.dataset.test = 'page-find.panel';
     root.hidden = true;

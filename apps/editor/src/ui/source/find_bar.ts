@@ -2,7 +2,7 @@
 // word, the count, previous and next, Replace and Replace All. CodeMirror owns matching and the
 // changes; a replacement goes through the same native source queue and history as typing, and
 // Replace All is one Undo step.
-import './find_bar.css';
+import findBarCss from './find_bar.css?text';
 import {
     closeSearchPanel,
     findNext,
@@ -14,6 +14,7 @@ import {
     setSearchQuery,
 } from '@codemirror/search';
 import type { EditorView, Panel, ViewUpdate } from '@codemirror/view';
+import { adoptSheet } from '../kit/adopt_sheet';
 import { button, type ButtonOptions } from '../kit/button';
 import { make } from '../kit/dom';
 import { say } from '../../messages/say';
@@ -85,6 +86,7 @@ type Parts = ReturnType<typeof findBarParts>;
 /** A find bar's controls laid out: its title and Close, the field with Previous and Next, the
  * options and the count, then the Replace row. */
 export function findBarLayout(parts: Parts, where: FindWhere) {
+    adoptSheet(findBarCss);
     const dom = make('div', 'find-bar');
     if (where === 'source') {
         dom.classList.add('cm-search');
