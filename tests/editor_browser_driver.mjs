@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import {
     browserDiagnostics,
     chromeLogEntry,
+    firefoxLoadLeft,
     redactBrowserText,
 } from './editor_browser_diagnostics.mjs';
 import { throttledCommand, withFirefoxIme } from './ime_platform_driver.mjs';
@@ -638,7 +639,12 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 if (m.error) p.reject(Error(redactBrowserText(JSON.stringify(m))));
                 else p.resolve(m.result);
             } else if (firefox) {
-                if (m.method === 'log.entryAdded' && m.params.level === 'error') errors.push(m);
+                if (
+                    m.method === 'log.entryAdded' &&
+                    m.params.level === 'error' &&
+                    !firefoxLoadLeft(m)
+                )
+                    errors.push(m);
             } else {
                 if (m.method === 'Target.attachedToTarget') watch(m.params, m.sessionId);
                 else if (m.method === 'Target.detachedFromTarget')

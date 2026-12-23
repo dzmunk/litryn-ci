@@ -120,7 +120,10 @@ static void *tracked_allocate(void *user, size_t size, size_t alignment)
     {
         return NULL;
     }
-    fill(memory, size, fills[0]);
+    if (!state->unfilled)
+    {
+        fill(memory, size, fills[0]);
+    }
     place(state->live, state->live_capacity, (test_allocation){memory, size, alignment});
     ++state->allocations;
     ++state->live_count;

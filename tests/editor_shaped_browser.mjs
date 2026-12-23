@@ -68,11 +68,14 @@ try {
         };
         // A choice made with the keyboard, as a person does.
         const choose = (selector, value) => chooseFromMenu(b, selector, value);
-        // A frame's handle in the page, by its id.
-        const handle = (id) =>
+        // Where a handle in the page stands, by its rectangle; null while it is hidden.
+        const standing = (rect) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-object=${JSON.stringify(id)}] rect');if(!o)return null;o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2,height:r.height}})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll(${JSON.stringify(rect)})].find((e)=>e.getClientRects().length);if(!o)return null;o.scrollIntoView({block:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2,height:r.height}})()`,
             );
+        // A frame's, by its id, and the first shown of the groups'.
+        const handle = (id) => standing(`[data-publishing-object="${id}"] rect`);
+        const groupHandle = () => standing('[data-publishing-group] rect');
         // The page's first lines, the oval's, as the worker reports them: narrowed at the top of
         // the ellipse, each its column's width in a rectangle.
         const narrowedFirst = async () => {
@@ -180,16 +183,17 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'the buoy, a shaped frame in a turned group: Shape in one Undo step, and typing';
-        // Its frame selected on the second page: Shape reads Ellipse and Rectangle writes its
-        // width and height, one step. With the text tool a click at its middle places a caret in
-        // its turned lines, and typing writes into its text.
-        await b.wait(async () => (await handle('buoy')) !== null);
+        // A press on it chooses its group, and a double click goes inside to the frame: Shape reads
+        // Ellipse and Rectangle writes its width and height, one step. With the text tool a click at
+        // its middle places a caret in its turned lines, and typing writes into its text.
+        await b.wait(async () => (await groupHandle()) !== null);
         let buoy;
-        // Selected once the inspector names it (the oval, an ellipse too, was selected before). Its
-        // place is measured at each press: Undo scrolls to the oval it restored a frame later.
+        // Its place is measured at each press: Undo scrolls to the oval it restored a frame later.
+        // The group's box is the frame's own, the one thing it holds.
         await b.wait(async () => {
-            buoy = await handle('buoy');
-            await b.click(buoy.x, buoy.y);
+            buoy = await groupHandle();
+            if (!buoy) return false;
+            await b.clicks(buoy.x, buoy.y, { count: 2 });
             await ready();
             return b.evaluate(
                 `!!document.querySelector(${jsHookKey('properties.object', 'buoy', ':not([hidden])')})&&document.querySelector(${jsFieldControl('frame.shape')}).value==='ellipse'`,

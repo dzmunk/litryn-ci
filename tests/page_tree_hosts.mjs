@@ -254,11 +254,12 @@ try {
         assert.equal(done.output, composed);
         assert.equal(done.result.automation.results.at(-1)?.treeRefusal, reason);
     }
-    // Moving an effectful group writes its x and y, and its ungroup refuses with the reason.
+    // Moving an effectful group writes its x and y, spaced as the call is, and its ungroup refuses
+    // with the reason.
     done = await run(composed.replace('\\group{', '\\group(rotation:10deg){'), [
         tree('translate', [g], { dx: whole(1), dy: whole(0) }),
     ]);
-    assert(done.output.includes('\\group(x: 72pt, y: 0pt, rotation:10deg)'), done.output);
+    assert(done.output.includes('\\group(x:72pt,y:0pt,rotation:10deg)'), done.output);
     done = await run(
         composed.replace('\\group{', '\\group(rotation:10deg){'),
         [tree('ungroup', [g])],

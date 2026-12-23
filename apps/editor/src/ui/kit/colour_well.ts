@@ -248,7 +248,7 @@ export function colourWell(options: WellOptions): KitColourWell {
             show();
         },
         setDisabled(disabled: boolean) {
-            close(false);
+            if (disabled) close(false);
             writeDisabled(well, disabled);
             flag(root, 'disabled', disabled);
         },

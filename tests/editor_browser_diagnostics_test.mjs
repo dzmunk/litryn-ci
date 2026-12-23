@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import {
     browserDiagnostics,
     chromeLogEntry,
+    firefoxLoadLeft,
     redactBrowserText,
 } from './editor_browser_diagnostics.mjs';
 
@@ -204,8 +205,20 @@ for (const entry of [
     assert.equal(chromeLogEntry({ method: 'Log.entryAdded', params: { entry } }), undefined);
 for (const method of ['Runtime.executionContextCreated', 'Page.loadEventFired', 'log.entryAdded'])
     assert.equal(chromeLogEntry({ method, params: { level: 'error' } }), undefined, method);
+const font = (status) => ({
+    type: 'event',
+    method: 'log.entryAdded',
+    params: {
+        type: 'javascript',
+        level: 'error',
+        text: `downloadable font: download failed (font-family: "Inter" style:normal weight:400 width:100 src index:0): status=${status} source: http://127.0.0.1:1/inter.woff2`,
+    },
+});
+assert(firefoxLoadLeft(font(2152398850)), 'a font a reload stopped fetching is no failure');
+assert(!firefoxLoadLeft(font(2152398878)), 'one the server refused is');
+assert(!firefoxLoadLeft(logged('status=2152398850 ', {})), 'nor is any other error left out');
 console.log(
-    'PASS Chrome errors as Firefox log entries: console error and failed assert, uncaught exception, browser-logged error; warnings, worker copies and other events left out',
+    'PASS Chrome errors as Firefox log entries: console error and failed assert, uncaught exception, browser-logged error; warnings, worker copies and other events left out, and in Firefox a font whose page was left',
 );
 
 const { navigateChrome } = await import('./editor_browser_driver.mjs');

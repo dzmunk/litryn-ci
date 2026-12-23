@@ -34,7 +34,7 @@ try {
     s = await native.mutate(nextCommand(s), letter);
     assert.equal(s.result.status, 0);
     lettered = Buffer.from(s.source);
-    assert.match(lettered.toString(), /letter-spacing: \(min:-0\.4%\)/);
+    assert.match(lettered.toString(), /letter-spacing: \(min: -0\.4%\)/);
     s = await native.mutate(nextCommand(s), { kind: 'trust' });
     s = await native.compose({ document: s.document, revision: s.revision });
     assert(s.layout.publication);

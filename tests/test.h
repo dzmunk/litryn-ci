@@ -51,6 +51,7 @@ typedef struct test_allocator_state
     size_t live_bytes;
     bool fail;
     size_t fail_on_attempt; /* Zero disables; otherwise fail this 1-based attempt. */
+    bool unfilled;          /* Fresh memory as the system gives it: a cost is the engine's alone. */
     bool metadata_error;
 } test_allocator_state;
 

@@ -78,6 +78,10 @@ test('a well shows mixed and disabled, and Escape closes it', (root) => {
     const pop = w.querySelector<HTMLElement>('[role="dialog"]')!;
     key(document.activeElement!, 'Escape');
     assert.ok(pop.hidden, 'Escape closes');
+    button.click();
+    w.setDisabled(false);
+    assert.ok(!pop.hidden, 'told again that it is enabled, it stays open');
     w.setDisabled(true);
+    assert.ok(pop.hidden, 'disabled, it closes');
     assert.ok(button.disabled && w.hasAttribute('data-disabled'), 'disabled');
 });

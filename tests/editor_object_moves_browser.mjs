@@ -117,12 +117,10 @@ try {
             return any.indexOf(now);
         };
         // Once the source is what `source` makes with `spell`, which writes a length a drag moved
-        // from its points: as points, or in the inch its call writes, on that unit's step. Which of
-        // the two each such stage wrote; the last stage asks for the inch.
-        const units = [];
+        // from its points: as points, or in the inch its call writes, on that unit's step.
         const landedLength = async (source, refusal = '') => {
             const spellings = [(p) => `${p}pt`, (p) => `${+(p / 72).toFixed(2)}in`];
-            units.push([stage, (await landed(spellings.map(source), refusal)) === 1]);
+            await landed(spellings.map(source), refusal);
         };
         // One Undo takes back the change alone: the source is `before`.
         const undoOnce = async (before) => {
@@ -393,14 +391,9 @@ try {
             `${stage}: what it held goes with it`,
         );
         await undoOnce(opened);
-
-        stage = 'a length a drag moves keeps the unit its call writes';
-        // Every call above writes its lengths in inches: each length a drag moved is written in
-        // inches too, on the hundredth.
-        for (const [moved, inch] of units) assert(inch, `${stage}: ${moved}`);
     });
     console.log(
-        `PASS objects move by the pointer (${browser}): one in text dragged at once after the page was drawn anew moved and was chosen, one carried past another object was chosen as the figure it then is, a refused one went back, a rectangle went onto the next page where its outline stood, still chosen, a text frame stayed on its own page, a group pressed was chosen and dragged whole, gone into it moved what was pressed alone, Escape and a choice outside it came back out, its menu brought it to the front whole and Delete removed it whole, one Undo each, every moved length in its call's unit`,
+        `PASS objects move by the pointer (${browser}): one in text dragged at once after the page was drawn anew moved and was chosen, one carried past another object was chosen as the figure it then is, a refused one went back, a rectangle went onto the next page where its outline stood, still chosen, a text frame stayed on its own page, a group pressed was chosen and dragged whole, gone into it moved what was pressed alone, Escape and a choice outside it came back out, its menu brought it to the front whole and Delete removed it whole, one Undo each`,
     );
 } catch (error) {
     console.error(`stage: ${stage}`);

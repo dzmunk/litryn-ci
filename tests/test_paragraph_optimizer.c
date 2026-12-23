@@ -4379,8 +4379,11 @@ static bool footnote_areas(void)
                 litryn_paragraph_optimizer_paragraph_at(w.result, cases[k].cap);
             const litryn_paragraph_optimizer_paragraph *body = &read_body;
             const size_t from = body->first_line - text_lines;
-            for (size_t n = 0; n + 1 < body->line_count && n + 1 < cases[k].depth; ++n)
-                joins[from + n] = 2;
+            const size_t capped =
+                body->line_count < cases[k].depth ? body->line_count : cases[k].depth;
+            for (size_t n = 0; n < 32; ++n)
+                if (n >= from && n + 1 < from + capped)
+                    joins[n] = 2;
             if (body->line_count < cases[k].depth)
                 heights[from + body->line_count - 1] +=
                     20 * (litryn_layout_unit)(cases[k].depth - body->line_count);

@@ -241,7 +241,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         ++file_count;
         name = end ? end + 1 : name + n;
     }
-    test_allocator_state memory = {0};
+    test_allocator_state memory = {.unfilled = true};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, file_count ? files : NULL, file_count,

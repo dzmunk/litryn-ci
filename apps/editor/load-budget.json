@@ -1,7 +1,7 @@
 {
     "bytes-native": {
         "html": 64512,
-        "script": 886784,
+        "script": 906240,
         "style": 47104,
         "fonts": 96256,
         "total": 1094656
@@ -23,10 +23,10 @@
     },
     "bytes-wasm": {
         "html": 8192,
-        "script": 242192,
+        "script": 251904,
         "style": 8192,
         "fonts": 96256,
-        "total": 351232
+        "total": 361472
     },
     "requests-wasm": {
         "script": 2

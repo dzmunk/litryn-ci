@@ -74,6 +74,15 @@ export function chromeLogEntry(message, target = 'page') {
     };
 }
 
+// Whether an entry Firefox logged is a font it was still fetching when the page was left or loaded
+// again (NS_BINDING_ABORTED): the load it belonged to is gone, and nothing on the page failed.
+export function firefoxLoadLeft(message) {
+    return (
+        message.method === 'log.entryAdded' &&
+        /^downloadable font: download failed .*: status=2152398850 /.test(message.params.text)
+    );
+}
+
 export function browserDiagnostics(child, profile) {
     const history = [];
     let stderr = '',
