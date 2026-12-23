@@ -1,6 +1,13 @@
 #include "page_semantic_items.h"
 #include <string.h>
 
+static bool starts_past(const litryn_text_itemization_view *v, litryn_page_item_walk *w, size_t i,
+                        size_t at)
+{
+    return litryn_text_item_reaches(litryn_text_place_of_item(&w->at, v->chunks, i), i,
+                                    LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, at);
+}
+
 void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_item_walk *w,
                              size_t low, size_t high, size_t *first, size_t *end)
 {
@@ -18,7 +25,7 @@ void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_ite
     size_t hi = *first;
     for (size_t step = 1; hi < v->item_count; step *= 2)
     {
-        if (litryn_text_item_reaches(v, &w->at, hi, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        if (starts_past(v, w, hi, high))
         {
             break;
         }
@@ -28,7 +35,7 @@ void litryn_page_items_range(const litryn_evaluated_snapshot *s, litryn_page_ite
     while (below < hi)
     {
         const size_t mid = below + (hi - below) / 2;
-        if (litryn_text_item_reaches(v, &w->at, mid, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        if (starts_past(v, w, mid, high))
         {
             hi = mid;
         }
@@ -153,11 +160,11 @@ static bool occurrence_moved(const litryn_evaluated_snapshot *s, size_t i,
     {
         return false;
     }
-    const litryn_evaluated_occurrence *uo = &s->occurrences[i];
-    const litryn_evaluated_occurrence *vo = &ps->occurrences[j];
-    const size_t fu = uo->forward < s->forward_count ? s->forwards[uo->forward].state + 1u : 0;
-    const size_t fv = vo->forward < ps->forward_count ? ps->forwards[vo->forward].state + 1u : 0;
-    return fu == fv && moved(uo->component, vo->component, d, 0);
+    const litryn_evaluated_placement u = litryn_evaluated_placement_at(s, i);
+    const litryn_evaluated_placement v = litryn_evaluated_placement_at(ps, j);
+    const size_t fu = u.forward < s->forward_count ? s->forwards[u.forward].state + 1u : 0;
+    const size_t fv = v.forward < ps->forward_count ? ps->forwards[v.forward].state + 1u : 0;
+    return fu == fv && moved(u.component, v.component, d, 0);
 }
 
 static bool same_supplier(const litryn_evaluated_snapshot *s, const litryn_text_supplier *u,
@@ -193,9 +200,11 @@ bool litryn_page_markers_equal(const litryn_evaluated_snapshot *s, const litryn_
             break;
         }
         ++*compared;
-        const litryn_text_paragraph *x = &s->paragraphs[i];
-        const litryn_text_paragraph *y = &ps->paragraphs[j];
-        if (x->kind != y->kind || x->transient != y->transient ||
+        const litryn_text_paragraph x_at = litryn_text_paragraph_get(&s->records, i);
+        const litryn_text_paragraph *x = &x_at;
+        const litryn_text_paragraph y_at = litryn_text_paragraph_get(&ps->records, j);
+        const litryn_text_paragraph *y = &y_at;
+        if (x->record->kind != y->record->kind || x->record->transient != y->record->transient ||
             !occurrence_moved(s, x->identity.occurrence, ps, y->identity.occurrence, d) ||
             !target_moved(&current, &previous, litryn_forward_paragraph_target(t, i),
                           litryn_forward_paragraph_target(pt, j), NULL, NULL, d))
@@ -214,9 +223,9 @@ bool litryn_page_markers_equal(const litryn_evaluated_snapshot *s, const litryn_
  * bytes; its target alike. What one held chunk shows by being the same, this shows record by record
  * (an edit in the paragraph's own Text makes it a new chunk). */
 static bool same_item_records(const litryn_evaluated_snapshot *s, item_reader *current,
-                              const litryn_text_chunk_place *a, size_t i, size_t from,
+                              const litryn_text_place *a, size_t i, size_t from,
                               const litryn_evaluated_snapshot *ps, item_reader *last,
-                              const litryn_text_chunk_place *b, size_t j, size_t pfrom,
+                              const litryn_text_place *b, size_t j, size_t pfrom,
                               litryn_page_item_deltas *d)
 {
     const litryn_text_chunk *ka = a->chunk;
@@ -258,10 +267,10 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, item_reader *c
         {
             return false;
         }
-        const litryn_text_supplier *us = &s->records.suppliers[a->supplier + x->supplier];
-        const litryn_text_supplier *vs = &ps->records.suppliers[b->supplier + y->supplier];
-        if (!same_supplier(s, us, ps, vs, d) ||
-            !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
+        const litryn_text_supplier us = litryn_text_place_supplier(a, x->supplier);
+        const litryn_text_supplier vs = litryn_text_place_supplier(b, y->supplier);
+        if (!same_supplier(s, &us, ps, &vs, d) ||
+            !origin_moved(&us, us.origin_base + x->origin_start, vs.origin_base + y->origin_start,
                           d) ||
             !same_target(current, last, a->mapping + u->first_mapping + m,
                          b->mapping + v->first_mapping + m,
@@ -295,12 +304,13 @@ bool litryn_page_items_equal(const litryn_evaluated_snapshot *s, const litryn_fo
     const litryn_text_itemization_view *y = &ps->records;
     item_reader current = {.targets = t};
     item_reader previous = {.targets = pt};
-    size_t cx = 0;
-    size_t cy = 0;
+    litryn_text_cursor own[2] = {0};
+    litryn_text_cursor *cx = litryn_text_view_cursor(x, &own[0]);
+    litryn_text_cursor *cy = litryn_text_view_cursor(y, &own[1]);
     for (size_t i = lo, j = plo; i < hi;)
     {
-        const litryn_text_chunk_place *a = &x->chunks[litryn_text_chunk_of_item(x, &cx, i)];
-        const litryn_text_chunk_place *b = &y->chunks[litryn_text_chunk_of_item(y, &cy, j)];
+        const litryn_text_place *a = litryn_text_place_of_item(cx, x->chunks, i);
+        const litryn_text_place *b = litryn_text_place_of_item(cy, y->chunks, j);
         const litryn_text_chunk *k = a->chunk;
         if (k != b->chunk)
         {
@@ -322,15 +332,15 @@ bool litryn_page_items_equal(const litryn_evaluated_snapshot *s, const litryn_fo
         bool together = true;
         for (size_t q = 0; together && q < k->supplier_count; ++q)
         {
-            const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
-            const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            together =
-                same_supplier(s, u, ps, v, d) && origin_moved(u, u->origin_base, v->origin_base, d);
+            const litryn_text_supplier u = litryn_text_place_supplier(a, q);
+            const litryn_text_supplier v = litryn_text_place_supplier(b, q);
+            together = same_supplier(s, &u, ps, &v, d) &&
+                       origin_moved(&u, u.origin_base, v.origin_base, d);
         }
         /* One record of targets both hold moved whole: its ids, authority and objects' origins
          * by one difference each. */
         litryn_forward_shared shared;
-        if (together && litryn_forward_chunk_shared(t, cx, pt, cy, &shared))
+        if (together && litryn_forward_chunk_shared(t, a->index, pt, b->index, &shared))
         {
             together = (!shared.targets || moved(shared.target, shared.was_target, d, 1)) &&
                        moved(shared.authority, shared.authority, d, 2) &&

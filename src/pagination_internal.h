@@ -13,17 +13,12 @@
         } \
     } while (0)
 
-/* The state placing carries into a paragraph (place_paragraphs): its column, what that column has
- * used and whether it holds lines (where it started and how many it holds), the virtual suffix's
- * extent, the lines before the paragraph and how many of them are placed, and the columns past
- * which the text skips the note areas. Every column after `column` is as the flow made it, unread.
- * `open` when placing carries more than these: a list's marker standing before the paragraph, or
- * a table the paragraph goes on with. */
+/* The state placing carries into a paragraph (place_paragraphs) besides its columns: the column it
+ * is in, the column count in the virtual suffix, and what the suffix has used. */
 typedef struct flow_cursor
 {
-    size_t column, line, placed, column_first, column_lines, text_columns;
-    litryn_layout_unit used, virtual_used;
-    bool open;
+    size_t column;
+    litryn_layout_unit virtual_used;
 } flow_cursor;
 
 /* Current frame inputs for line placement, sizing and alignment. */
@@ -80,11 +75,23 @@ struct litryn_publishing_flow_result
 {
     litryn_allocator allocator;
     litryn_publishing_flow_view view;
-    /* Each paragraph's flow_cursor, as placed or taken; and what placement read of each column's
-     * frame and of the plan: what a later flow compares before it takes from this one. */
-    litryn_vector cursors, column_frames;
+    /* What placement read of each column's frame and of the plan: what a later flow compares
+     * before it takes from this one. */
+    litryn_vector column_frames;
     placement_inputs inputs;
-    litryn_vector columns, lines;
+    litryn_vector columns;
+    /* The lines placed so far, every one's record unless `follows`: then each is read where the
+     * plan put it (litryn_publishing_flow_lines). */
+    litryn_vector lines;
+    size_t line_count;
+    bool follows;
+    litryn_publishing_flow_position (*position_at)(const void *user, size_t line);
+    const void *position_user;
+    /* The paragraphs placed one by one: runs of them, each its first and its end (size_t). */
+    litryn_vector placed;
+    /* Where the text ended, its lines and how many of them are placed; the footnotes' follow. */
+    flow_cursor text_end;
+    size_t text_lines, text_placed;
     litryn_vector rings;  /* Shaped frames' outlines (litryn_publishing_flow_column.outline_*). */
     litryn_vector chords; /* Path frames' paths (litryn_publishing_flow_column.chord_*). */
     litryn_vector wrap_outlines; /* Outline wraps (litryn_publishing_flow_column.wrap_*). */
@@ -101,23 +108,42 @@ struct litryn_publishing_flow_result
     size_t text_columns;
 };
 
+/* The composition block layout's lines are of, once every result between them has as many lines. */
+litryn_result litryn_flow_composition(litryn_block_layout_reader *blocks,
+                                      litryn_line_compose_view *out);
+
 /* What a flow takes from the last one (litryn_publishing_flow_request.previous): the paragraphs
- * [changed, changed + count) are new, every other one has the inputs it had in `was`, those after
- * the range from changed + count_was there on. */
+ * [changed, end) are other than they were or start elsewhere, every other one has the inputs and
+ * the start it had in `was`. */
 typedef struct flow_take
 {
     const litryn_publishing_flow_result *was;
-    size_t changed, count, count_was;
+    const litryn_publishing_flow_plan *plan;
+    size_t changed, end;
+    size_t columns; /* Of the thread, the note areas after them. */
 } flow_take;
 
-/* Whether the flow can take the previous placement up to the change. */
-bool litryn_flow_can_take(const litryn_publishing_flow_result *r, const flow_take *t);
-/* Restore that prefix and the partial column at its end. */
-litryn_result litryn_flow_take_prefix(litryn_publishing_flow_result *r, const flow_take *t);
-/* Whether the remaining placement is identical at this paragraph boundary. */
-bool litryn_flow_converged(const litryn_publishing_flow_result *r, const flow_take *t, size_t pi,
-                           const flow_cursor *here);
-/* Append the corresponding suffix after convergence, shifting line indices. */
+/* Whether the flow can take the last placement of the paragraphs before `from`, which composition
+ * starts at `start`: before the range, of the text. */
+bool litryn_flow_can_take(const litryn_publishing_flow_result *r, const flow_take *t, size_t from,
+                          const litryn_publishing_flow_carry *start);
+/* Those paragraphs' `lines` lines as the last flow placed them, and the partial column at their
+ * end. */
+litryn_result litryn_flow_take_prefix(litryn_publishing_flow_result *r, const flow_take *t,
+                                      const litryn_publishing_flow_carry *start, size_t lines,
+                                      flow_cursor *here);
+/* Whether the rest of the text stands as in the last flow: placing reached a paragraph past the
+ * range, whose lines are to end at `text`, with the state composition starts it from (`start`), and
+ * the thread's columns from there on are the last flow's. */
+bool litryn_flow_converged(const litryn_publishing_flow_result *r, const flow_take *t,
+                           const litryn_publishing_flow_carry *start, const flow_cursor *here,
+                           size_t text);
+/* The rest of the text's lines, up to `text`, as the last flow placed them. */
 litryn_result litryn_flow_take_suffix(litryn_publishing_flow_result *r, const flow_take *t,
-                                      size_t pi, const flow_cursor *here);
+                                      size_t text, flow_cursor *here);
+/* The footnotes' lines, up to `lines`, as the last flow placed them, once the text and the areas'
+ * first column are reached: where every area is the last flow's, which it filled from its top, or
+ * where a line of the text is not placed, and so none of theirs. False where they are to be
+ * placed. */
+bool litryn_flow_take_notes(litryn_publishing_flow_result *r, const flow_take *t, size_t lines);
 #endif

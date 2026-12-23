@@ -9,11 +9,12 @@ typedef struct litryn_page_item_deltas
     size_t by[4];
 } litryn_page_item_deltas;
 
-/* Where a walk forward through a snapshot's items stands (litryn_page_items_range): its chunk and
+/* Where a walk forward through a snapshot's items stands (litryn_page_items_range), and
  * the last range's end. */
 typedef struct litryn_page_item_walk
 {
-    size_t at, last;
+    litryn_text_cursor at;
+    size_t last;
 } litryn_page_item_walk;
 
 /* Which ends of target t a mapping's text holds: 1 its start, 2 its end. */

@@ -9,6 +9,7 @@
  * complete search's. Included by test_paragraph_optimizer.c under LITRYN_TEST_HARFBUZZ. */
 
 #include "optical_kerning_oracle.h"
+#include "text_bytes.h"
 
 static litryn_result whole_line_resolve(void *user, const litryn_typesetting_font_request *q,
                                         litryn_typesetting_font *out)
@@ -29,7 +30,8 @@ static litryn_result whole_line_provide(void *user, const litryn_hyphenation_pro
     for (size_t i = q->logical_start; i < end;)
     {
         size_t j = i;
-        while (j < end && ((q->utf8[j] | 0x20) >= 'a' && (q->utf8[j] | 0x20) <= 'z'))
+        while (j < end && ((q->utf8[j - q->logical_start] | 0x20) >= 'a' &&
+                           (q->utf8[j - q->logical_start] | 0x20) <= 'z'))
             ++j;
         if (j - i >= 6)
             for (size_t k = i + 3; k + 3 <= j; ++k)
@@ -176,8 +178,9 @@ static size_t whole_line_featured_lines;
 static const char *whole_line_format;
 
 static bool whole_line_compare(hb_font_t *parent, const litryn_line_compose_view *cv,
-                               const litryn_line_compose_line *line, const unsigned char *utf8,
-                               size_t paragraph_start, size_t paragraph_end, size_t *glyphs)
+                               const litryn_line_compose_line *line,
+                               const litryn_text_itemization_view *logical, size_t paragraph_start,
+                               size_t paragraph_end, size_t *glyphs)
 {
     unsigned char text[4096];
     const size_t visible = line->logical_start + line->logical_length;
@@ -185,7 +188,7 @@ static bool whole_line_compare(hb_font_t *parent, const litryn_line_compose_view
         line->consumed_boundary > visible ? line->consumed_boundary - visible : 0;
     CHECK(line->display_length + trailing <= sizeof text);
     memcpy(text, cv->display_utf8 + line->display_start, line->display_length);
-    memcpy(text + line->display_length, utf8 + visible, trailing);
+    memcpy(text + line->display_length, text_at(logical, visible), trailing);
     hb_face_t *face = hb_font_get_face(parent);
     const unsigned upem = hb_face_get_upem(face);
     hb_font_t *font = hb_font_create_sub_font(parent);
@@ -442,7 +445,7 @@ static bool whole_line_text(hb_font_t *font, const char *name, const char *text,
     if (resource_first == 0)
     {
         for (size_t i = 0; i < cv.line_count; ++i)
-            CHECK(whole_line_compare(font, &cv, &cv.line_array[i], s.text.utf8, paragraph_start,
+            CHECK(whole_line_compare(font, &cv, &cv.line_array[i], &s.text, paragraph_start,
                                      paragraph_end, &glyphs));
         litryn_paragraph_optimizer_view z;
         CHECK(litryn_paragraph_optimizer_build_interactive(
@@ -792,7 +795,7 @@ static bool whole_line_shaping(shard_selection *selection)
  * the right-to-left whole-line oracle (Tinos kerns no Hebrew pair, so it sees no kerned one). */
 typedef struct extent_marks
 {
-    const char *text;
+    const litryn_text_itemization_view *text;
     size_t every;
     litryn_typesetting_harfbuzz_context *context;
     litryn_typesetting_emit_fn emit;
@@ -805,11 +808,11 @@ static bool extent_marked(const extent_marks *m, size_t at)
 {
     if (m->every == 0 || at == 0)
         return false;
-    if (m->text[at - 1] != ' ')
+    if (*text_at(m->text, at - 1) != ' ')
         return true;
     size_t words = 0;
     for (size_t i = 0; i < at; ++i)
-        words += m->text[i] == ' ';
+        words += *text_at(m->text, i) == ' ';
     return words % m->every != 0;
 }
 
@@ -827,7 +830,8 @@ static litryn_result extent_emit(void *user, const litryn_typesetting_shaper_gly
         if (extent_marked(m, at))
             copy[i].flags |=
                 LITRYN_TYPESETTING_UNSAFE_TO_CONCAT |
-                (m->breaks && m->text[at - 1] == ' ' ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK : 0);
+                (m->breaks && *text_at(m->text, at - 1) == ' ' ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
+                                                               : 0);
     }
     return m->emit(m->sink, copy, count, upem, capabilities);
 }
@@ -871,9 +875,9 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
     /* Source with \format holds runs of several sizes, which whole_line_compare does not set. */
     const bool runs = strchr(text, '\\') != NULL;
     CHECK(itemize(&s.f, s.typography, &s.input, &s.text));
-    CHECK(runs || (s.text.utf8_length == strlen(text) && !memcmp(s.text.utf8, text, strlen(text))));
-    extent_marks marks = {
-        .text = (const char *)s.text.utf8, .every = every, .context = &ctx, .breaks = !ascii};
+    CHECK(runs ||
+          (s.text.utf8_length == strlen(text) && text_reads(&s.text, 0, text, strlen(text))));
+    extent_marks marks = {.text = &s.text, .every = every, .context = &ctx, .breaks = !ascii};
     litryn_typesetting_request tq2 = {.itemization = s.input.result,
                                       .resolve_font = whole_line_resolve,
                                       .font_user = font,
@@ -946,7 +950,7 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
      * (without desired spacing, which a line's natural width holds beside its glyphs'). */
     size_t shaped = 0;
     for (size_t i = 0; !runs && !(resources & 4) && i < cv.line_count; ++i)
-        CHECK(whole_line_compare(font, &cv, &cv.line_array[i], s.text.utf8,
+        CHECK(whole_line_compare(font, &cv, &cv.line_array[i], &s.text,
                                  litryn_linebreak_paragraph_at(&s.bv, 0).logical_start,
                                  litryn_linebreak_paragraph_at(&s.bv, 0).logical_start +
                                      litryn_linebreak_paragraph_at(&s.bv, 0).logical_length,

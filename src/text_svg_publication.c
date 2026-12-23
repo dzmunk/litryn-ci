@@ -1144,8 +1144,9 @@ static litryn_result publication_borrow(publication_paint *p, litryn_text_svg_li
             continue;
         }
         ++page->line_count;
-        page->cluster_count += litryn_text_display_line_placed(v, i)->cluster_count;
-        page->glyph_count += litryn_text_display_line_at(v, i).glyph_count;
+        const litryn_glyph_geometry_line line = litryn_text_display_page_line(v, at, i);
+        page->cluster_count += line.cluster_count;
+        page->glyph_count += line.glyph_count;
         ++i;
     }
     size_t lines = 0;

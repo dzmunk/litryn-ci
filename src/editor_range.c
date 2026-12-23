@@ -31,6 +31,10 @@ litryn_editor_range_certify(const litryn_source *source, litryn_u64 revision,
         {
             goto done;
         }
+        if (!paragraph->projection)
+        {
+            continue; /* A \\verbatim taken whole: no place in its text to prove. */
+        }
         bool valid = false;
         litryn_editor_delete_pass_measurement unicode;
         if (deletion && !document_deletion)

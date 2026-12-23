@@ -44,6 +44,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 #include "paragraph_score.h"
 #include "shaping_records.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
@@ -205,7 +206,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     size_t start = 0;
     litryn_utf8_decoder decoder = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&decoder, litryn_typesetting_shape_text(q)[i]))
         {
             if (n >= 8190)
                 return LITRYN_ERROR_LIMIT;
@@ -240,7 +241,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
                 .flags =
                     !b->patch && ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
                                   (b->unsafe_spaces && q->logical_start + start > 0 &&
-                                   q->utf8[q->logical_start + start - 1] == ' '))
+                                   litryn_typesetting_shape_text(q)[start - 1] == ' '))
                         ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
                         : 0};
             if (!b->patch && b->concat_spaces && cp == 0x20)
@@ -1001,7 +1002,7 @@ static bool automatic(void)
         insertion |= c.mappings[i].origin == LITRYN_LINE_DISCRETIONARY_INSERTION &&
                      c.mappings[i].logical_start == 4 && c.mappings[i].logical_length == 0 &&
                      c.mappings[i].display_length == 3;
-    CHECK(insertion && s.text.utf8_length == 8 && !memcmp(s.text.utf8, "abcdefgh", 8));
+    CHECK(insertion && s.text.utf8_length == 8 && text_reads(&s.text, 0, "abcdefgh", 8));
     printf("optimizer automatic: lines=%zu score=%llu prefix=%zu\n", v.line_count,
            (unsigned long long)litryn_paragraph_optimizer_paragraph_at(v.result, 0).demerits,
            r.work.discretionaries);
@@ -1257,8 +1258,8 @@ static bool exhaustive_from(setup *s, const litryn_paragraph_optimizer_request *
         {
             const bool auto_break = lines[i].source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
             const bool shy = !auto_break && lines[i].consumed_boundary >= 2 &&
-                             s->text.utf8[lines[i].consumed_boundary - 2] == 0xc2 &&
-                             s->text.utf8[lines[i].consumed_boundary - 1] == 0xad;
+                             *text_at(&s->text, lines[i].consumed_boundary - 2) == 0xc2 &&
+                             *text_at(&s->text, lines[i].consumed_boundary - 1) == 0xad;
             const bool hyphened = lines[i].end == LITRYN_LINEFLOW_SOFT_WRAP && (auto_break || shy);
             limited = auto_break && hyphened && run >= q->scoring.hyphenate_limit;
             run = hyphened ? run + 1 : 0;
@@ -1359,16 +1360,16 @@ static bool exhaustive_from(setup *s, const litryn_paragraph_optimizer_request *
             bool ragged = lines[i].end != LITRYN_LINEFLOW_SOFT_WRAP && !justified_end;
             bool auto_break = lines[i].source == LITRYN_LINE_PLAN_AUTOMATIC_HYPHENATION;
             bool shy = !auto_break && lines[i].consumed_boundary >= 2 &&
-                       s->text.utf8[lines[i].consumed_boundary - 2] == 0xc2 &&
-                       s->text.utf8[lines[i].consumed_boundary - 1] == 0xad;
+                       *text_at(&s->text, lines[i].consumed_boundary - 2) == 0xc2 &&
+                       *text_at(&s->text, lines[i].consumed_boundary - 1) == 0xad;
             bool discretionary = !ragged && (auto_break || shy);
             /* A soft break after a hard hyphen or en dash ends its line in a hyphen too. */
             const size_t end = lines[i].consumed_boundary;
-            const unsigned char *u = s->text.utf8;
-            const bool hard =
-                !auto_break && lines[i].end == LITRYN_LINEFLOW_SOFT_WRAP && end >= 1 &&
-                (u[end - 1] == '-' || (end >= 3 && u[end - 3] == 0xe2 && u[end - 2] == 0x80 &&
-                                       (u[end - 1] == 0x90 || u[end - 1] == 0x93)));
+            const bool hard = !auto_break && lines[i].end == LITRYN_LINEFLOW_SOFT_WRAP &&
+                              end >= 1 &&
+                              (text_reads(&s->text, end - 1, "-", 1) ||
+                               (end >= 3 && (text_reads(&s->text, end - 3, "\xe2\x80\x90", 3) ||
+                                             text_reads(&s->text, end - 3, "\xe2\x80\x93", 3))));
             const bool hyphenated = discretionary || hard;
             int64_t target = jv.lines[i].target_advance;
             {
@@ -1953,7 +1954,7 @@ static uint64_t lower_snapshot(const setup *s, const litryn_hyphenation_result *
     if (litryn_hyphenation_get(h, &hv) != LITRYN_OK)
         return 0;
     for (size_t i = 0; i < s->text.utf8_length; ++i)
-        value = hash_value(value, s->text.utf8[i]);
+        value = hash_value(value, *text_at(&s->text, i));
     for (size_t i = 0; i < s->tv.run_count; ++i)
     {
         const litryn_typesetting_run_view run = litryn_typesetting_run_at(&s->tv, i);

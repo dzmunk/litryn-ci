@@ -32,14 +32,8 @@ litryn_result litryn_editor_session_command_schema(litryn_editor_session *s, lit
     litryn_command_manifest_report report = {0};
     if (r == LITRYN_OK)
     {
-        const litryn_command_manifest_limits limits = {.commands = SIZE_MAX,
-                                                       .schema = {.fields = 1024,
-                                                                  .bytes = 1048576,
-                                                                  .visits = 1048576,
-                                                                  .depth = 1024,
-                                                                  .storage_bytes = 4194304}};
         r = litryn_command_manifest_collect(s->allocator, litryn_live_source(s->live), entry.id,
-                                            authored, limits, &report);
+                                            authored, litryn_live_command_limits(), &report);
     }
     if (r == LITRYN_OK)
     {

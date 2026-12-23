@@ -3,11 +3,12 @@
 // story's thread order, each one checked source edit and one Undo step.
 import { refusal, say } from '../messages/say';
 import { appearanceNode, transformTarget, wrapFrame, wrapNode } from '../edits/object_change';
+import { transformEdit, transformHeld, type Transform } from '../edits/object_transform';
+import type { PublishingState, ShadePart, TreeField, TreeValue } from '../protocol';
+import type { ModelKey, ObjectSubject } from '../state/slices';
+import { pressedGraph, seenGraph } from './pressed';
 import { change } from './property_commands';
 import type { CommandContext } from './registry';
-
-import type { ShadePart, TreeField, TreeValue } from '../protocol';
-import type { ModelKey, ObjectSubject } from '../state/slices';
 
 export interface GroupProperty {
     subject: ObjectSubject;
@@ -24,68 +25,76 @@ interface Appearance {
     value: string | null;
 }
 
-export type TreeMode = 'group' | 'appearance' | 'wrap' | 'transform';
-
-/** Recheck the exact selection after admission. Even an identical ordinal may now
- * name another object. A leaf mask can wrap the leaf, a group mask edits the group. */
-function treeTarget(context: CommandContext, mode: TreeMode, property: GroupProperty | Appearance) {
-    const { subject, at, field, value } = property;
-    const { session } = context.services;
-    const live = session.current;
-    const state = context.state();
-    const read = state.model.publishing;
-    if (
-        !live ||
-        live.document !== at.document ||
-        live.revision !== at.revision ||
-        (live.artifact?.publication ?? '') !== at.publication ||
-        read?.key !== at ||
-        read.graph.outcome !== 0 ||
-        state.selection.subject !== subject ||
-        subject.publication !== at.publication
-    )
-        throw refusal('editor.not-current');
-    const { key, decoration } = subject;
-    if (mode === 'wrap') {
-        if (
-            field === 'wrap-ignore'
-                ? decoration !== undefined ||
-                  !wrapFrame(read.graph, key) ||
-                  (value !== true && value !== null)
-                : !['wrap', 'wrap-gap', 'wrap-side'].includes(field) ||
-                  !wrapNode(read.graph, key, decoration)
-        )
-            throw refusal('editor.not-current');
-    } else {
-        const index = key ? appearanceNode(read.graph, key) : null;
-        if (
-            index === null ||
-            decoration !== undefined ||
-            (mode === 'group') !== !!subject.group ||
-            !!subject.group !== (read.graph.nodes[index]?.kind === 'group') ||
-            (mode === 'transform' &&
-                (!['rotation', 'scale', 'opacity', 'blend', 'feather', 'shadow', 'glow'].includes(
-                    field,
-                ) ||
-                    !transformTarget(read.graph, index))) ||
-            (mode === 'appearance' &&
-                ((field === 'alt'
-                    ? read.graph.nodes[index]?.kind !== 'image'
-                    : field !== 'style' && field !== 'mask') ||
-                    (value !== null && typeof value !== 'string')))
-        )
-            throw refusal('editor.not-current');
-    }
-    return [decoration === undefined ? key : '#' + decoration];
+/** An Object menu turn or flip: worked out on the object as the graph at the revision has it. */
+interface Turn {
+    subject: ObjectSubject;
+    at: ModelKey;
+    turn: Transform;
 }
 
+export type TreeMode = 'group' | 'appearance' | 'wrap' | 'transform';
+
+const TRANSFORMS = ['rotation', 'scale', 'opacity', 'blend', 'feather', 'shadow', 'glow'];
+
+/** Whether the object `subject` names takes `field` in `graph`, the graph at the session's
+ * revision: a group field a group, a transform a leaf it can turn, a style or mask a leaf (a leaf
+ * mask can wrap the leaf, a group mask edits the group), alternative text a picture, a wrap the
+ * object or the decoration that has one. */
+function takes(
+    graph: PublishingState,
+    mode: TreeMode,
+    subject: ObjectSubject,
+    field: string,
+    value: unknown,
+) {
+    const { key, decoration } = subject;
+    if (mode === 'wrap')
+        return field === 'wrap-ignore'
+            ? decoration === undefined &&
+                  !!wrapFrame(graph, key) &&
+                  (value === true || value === null)
+            : ['wrap', 'wrap-gap', 'wrap-side'].includes(field) &&
+                  !!wrapNode(graph, key, decoration);
+    const index = key ? appearanceNode(graph, key) : null;
+    if (index === null || decoration !== undefined) return false;
+    const group = graph.nodes[index]?.kind === 'group';
+    if ((mode === 'group') !== !!subject.group || !!subject.group !== group) return false;
+    if (mode === 'transform') return TRANSFORMS.includes(field) && !!transformTarget(graph, index);
+    if (mode === 'appearance')
+        return (
+            (field === 'alt'
+                ? graph.nodes[index]?.kind === 'image'
+                : field === 'style' || field === 'mask') &&
+            (value === null || typeof value === 'string')
+        );
+    return true;
+}
+
+/** The field and value of a turn or flip of the object as `graph` has it; one whose transform is
+ * a matrix takes none. */
+function turned(graph: PublishingState, subject: ObjectSubject, turn: Transform) {
+    const held = transformHeld(graph, subject);
+    if (!held) throw refusal('canvas.select-again');
+    if (held.node.effects.matrix) throw refusal('refusals.tree-effect');
+    return transformEdit(held.values, turn);
+}
+
+/** A page-tree field of the object a field or menu showed, by the one rule (pressed.ts): planned
+ * once what is in flight has landed, on the graph at the session's revision, and written on that
+ * object; refused only when its key may name another, or it no longer takes the field. */
 export function setTree(mode: TreeMode) {
     return (context: CommandContext, arg: unknown) => {
-        const property = arg as GroupProperty | Appearance;
-        const { at, field, value } = property;
+        const property = arg as GroupProperty | Appearance | Turn;
+        const { subject, at } = property;
+        const ids = [subject.decoration === undefined ? subject.key : '#' + subject.decoration];
+        const seen = seenGraph(context, at.document, subject.publication);
         return change(context, async () => {
             const { session } = context.services;
-            const ids = treeTarget(context, mode, property);
+            const graph = await pressedGraph(context, at.document, ids, seen);
+            const { field, value } =
+                'turn' in property ? turned(graph, subject, property.turn) : property;
+            if (!takes(graph, mode, subject, field, value)) throw refusal('canvas.select-again');
+            const live = session.current!;
             const part = 'part' in property ? property.part : undefined;
             if (mode === 'transform') {
                 const intent = {
@@ -98,7 +107,7 @@ export function setTree(mode: TreeMode) {
                 } as const;
                 context.events.emit('object-change', intent);
                 try {
-                    await session.changePublishing(intent, at.document, at.revision);
+                    await session.changePublishing(intent, live.document, live.revision);
                 } catch (error) {
                     context.events.emit('object-change', null);
                     throw error;
@@ -111,8 +120,8 @@ export function setTree(mode: TreeMode) {
                         ? { kind: 'page-tree', action: 'mask', ids, value: null }
                         : { kind: 'page-tree', action: 'mask', ids, name: String(value) }
                     : { kind: 'page-tree', action: 'set', ids, field, part, value },
-                at.document,
-                at.revision,
+                live.document,
+                live.revision,
             );
         });
     };

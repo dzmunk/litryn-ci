@@ -19,13 +19,13 @@ struct litryn_content_realization
 {
     litryn_content_storage storage;
     litryn_typography_result *typography;
-    litryn_text_itemization *items;
-    litryn_vector occurrences;
-    litryn_vector commands;
+    litryn_text_itemization *items; /* Its occurrences in its chunks (content_occurrences.h). */
+    litryn_vector commands;         /* Of command_copy: what its occurrences name by place. */
     litryn_driver_sequence *chunks; /* litryn_content_realization_chunks, held. */
     /* litryn_content_realization_driven: the chunks made again, and what the edit did to every
      * numbering. */
     bool driven;
+    const litryn_text_sequence *from; /* The last realization's text, held. */
     litryn_vector made;
     litryn_edit_map map;
     /* Driven, and no value a chunk read changed (litryn_content_realization_reads_kept). */
@@ -89,17 +89,22 @@ typedef struct builder
      * each of its children is one of its cells. */
     size_t generated_row;
     litryn_vector bodies; /* The open bodies that hold a line when they show nothing. */
-    /* What its chunks are made from (litryn_content_realization_chunks): per occurrence, the
-     * identity of the node its chunk is made from; the numbers generated texts read, with their
-     * bytes; and whether some generated text read what no number declares. */
+    litryn_content_occurrences occurrences;
+    size_t children; /* The story's own children before what comes next. */
+    /* What its chunks are made from (litryn_content_realization_chunks): per occurrence from
+     * `identified` on, the identity of the node its chunk is made from; the numbers generated
+     * texts read, with their bytes; and whether some generated text read what no number declares,
+     * or some occurrence is not an authored node's alone. */
     litryn_vector identities, reads, read_bytes;
-    bool undeclared;
+    size_t identified;
+    bool undeclared, made_by_calls;
     /* What each chunk hands on to the next (resume_state), the first handed into the first chunk;
      * and whether a note's body was entered after the text, which a walk resumed in it would not
      * enter again. */
     litryn_vector handed;
     size_t handed_base; /* The chunk the first handed on value is handed into. */
     bool notes;
+    size_t bodies_from; /* The first chunk of those bodies; SIZE_MAX before them. */
 
     /* A figure whose caption is written first: its object, placed when its picture is reached. */
     struct
@@ -256,25 +261,6 @@ static litryn_result bindings(builder *b)
     return LITRYN_OK;
 }
 
-static litryn_result boundary(builder *b, litryn_authored_handle node, litryn_flow_owner owner)
-{
-    litryn_authored_node_info info;
-    TRY(litryn_authored_result_node(b->type_request.authored, node, &info));
-    litryn_text_boundary event = {.owner = owner};
-    for (size_t i = 0; i < info.origin_count; ++i)
-    {
-        TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-        litryn_authored_origin origin;
-        TRY(litryn_authored_result_origin(b->type_request.authored, node, i, &origin));
-        if (origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-        {
-            event.origin = origin;
-            break;
-        }
-    }
-    return litryn_text_flow_boundary(&b->flow, event);
-}
-
 /* Generated parts of native vocabulary carry generated ownership: no source
  * offset, no text handle and therefore no editing target. */
 static litryn_flow_owner generated_owner(litryn_content_occurrence occurrence)
@@ -306,22 +292,18 @@ static litryn_result whole_origin(builder *b, litryn_authored_handle node,
 static litryn_result occurrence_core(builder *b, size_t occurrence, litryn_authored_core_form *out)
 {
     *out = LITRYN_AUTHORED_CORE_NONE;
-    if (occurrence >= b->result->occurrences.length)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_authored_handle node =
-        ((const litryn_content_occurrence *)b->result->occurrences.data)[occurrence].authored;
-    if (!litryn_authored_handle_is_valid(node))
+    const litryn_content_occurrence *o =
+        litryn_content_occurrences_get(&b->occurrences, occurrence);
+    if (!o || !litryn_authored_handle_is_valid(o->authored))
     {
         return LITRYN_OK;
     }
     litryn_authored_node_info info;
-    TRY(litryn_authored_result_node(b->type_request.authored, node, &info));
+    TRY(litryn_authored_result_node(b->type_request.authored, o->authored, &info));
     if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
         litryn_authored_construct_info construct;
-        TRY(litryn_authored_result_construct(b->type_request.authored, node, &construct));
+        TRY(litryn_authored_result_construct(b->type_request.authored, o->authored, &construct));
         *out = construct.core_form;
     }
     return LITRYN_OK;
@@ -380,18 +362,20 @@ static litryn_result end_bodies(builder *b, size_t depth)
         size_t after = 0;
         if (ended.story && !ended.mark.open)
         {
-            const litryn_text_itemization *r = b->flow.result;
-            const litryn_text_paragraph *ps = r->paragraphs.data;
-            while (ended.mark.paragraphs < r->paragraphs.length)
+            litryn_text_itemization *r = b->flow.result;
+            litryn_text_cursor cursor = {0};
+            while (ended.mark.paragraphs < litryn_text_build_count(&r->chunks))
             {
-                const litryn_text_paragraph *p = &ps[ended.mark.paragraphs];
-                if (!p->object || !(p->object_place & LITRYN_TYPOGRAPHY_OBJECT_FREE) ||
-                    p->identity.domain != LITRYN_FLOW_AUTHORED || !p->marker_origin.length)
+                litryn_text_paragraph p;
+                TRY(litryn_text_itemization_paragraph(r, &cursor, ended.mark.paragraphs, &p, NULL));
+                if (!p.record->object ||
+                    !(p.record->object_place & LITRYN_TYPOGRAPHY_OBJECT_FREE) ||
+                    p.identity.domain != LITRYN_FLOW_AUTHORED || !p.marker_origin.length)
                 {
                     break;
                 }
                 TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-                after = p->marker_origin.start + p->marker_origin.length;
+                after = p.marker_origin.start + p.marker_origin.length;
                 ++ended.mark.paragraphs;
             }
         }
@@ -567,10 +551,11 @@ static litryn_result chunk_read_add(builder *b, size_t bytes_before, litryn_u64 
                                     litryn_u64 reader, size_t value)
 {
     const litryn_text_itemization *items = b->flow.result;
-    const chunk_read read = {.chunk = items->bytes.length != bytes_before
-                                          ? items->paragraphs.length - 1
-                                      : b->flow.paragraph != SIZE_MAX ? b->flow.paragraph
-                                                                      : items->paragraphs.length,
+    const chunk_read read = {.chunk = litryn_text_itemization_length(items) != bytes_before
+                                          ? litryn_text_itemization_paragraphs(items) - 1
+                                      : b->flow.paragraph != SIZE_MAX
+                                          ? b->flow.paragraph
+                                          : litryn_text_itemization_paragraphs(items),
                              .name = name,
                              .reader = reader,
                              .value = value,
@@ -697,7 +682,7 @@ static litryn_result generated_contents(builder *b, const frame *f,
         TRY(litryn_vector_append(text, e->title, n - title));
         const unsigned char *line = (const unsigned char *)text->data + had;
         const size_t before = b->report.work.flow.bytes;
-        const size_t bytes_before = b->flow.result->bytes.length;
+        const size_t bytes_before = litryn_text_itemization_length(b->flow.result);
         const char *page = NULL;
         litryn_result status;
         if (f->shape.contents_page_numbers)
@@ -727,11 +712,12 @@ static litryn_result generated_contents(builder *b, const frame *f,
         listed_any = true;
     }
     return listed_any ? LITRYN_OK
-                      : declare_entry(b, f, index, NULL, NULL, b->flow.result->bytes.length, true);
+                      : declare_entry(b, f, index, NULL, NULL,
+                                      litryn_text_itemization_length(b->flow.result), true);
 }
 
 /* Text paragraph `p`'s block made `block` (interned), the one it had released. */
-static litryn_result set_paragraph(builder *b, litryn_text_paragraph *p,
+static litryn_result set_paragraph(builder *b, litryn_text_paragraph_record *p,
                                    const litryn_publishing_paragraph *block)
 {
     const litryn_publishing_paragraph *made = NULL;
@@ -745,11 +731,18 @@ static litryn_result set_paragraph(builder *b, litryn_text_paragraph *p,
  * with its own space after when `spaced`. */
 static litryn_result keep_with_next(builder *b, size_t back, size_t first, bool spaced)
 {
-    if (b->flow.result->paragraphs.length >= back + first)
+    if (litryn_text_itemization_paragraphs(b->flow.result) >= back + first)
     {
-        litryn_text_paragraph *p =
-            &((litryn_text_paragraph *)
-                  b->flow.result->paragraphs.data)[b->flow.result->paragraphs.length - back];
+        litryn_text_flow_back at = {0};
+        for (size_t i = 0; i < back; ++i)
+        {
+            (void)litryn_text_flow_step_back(b->flow.result, &at);
+        }
+        litryn_text_paragraph_record *p = at.record;
+        if (!p)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Its item's own. */
+        }
         litryn_publishing_paragraph kept = *p->paragraph_defaults;
         kept.keep_with_next = 1;
         kept.specified |= 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT;
@@ -767,11 +760,10 @@ static litryn_result keep_with_next(builder *b, size_t back, size_t first, bool 
 /* The object paragraph just made spans `span` columns (LANGUAGE §5). */
 static void object_spans(builder *b, unsigned span)
 {
-    if (b->flow.result->paragraphs.length)
+    litryn_text_flow_back at = {0};
+    if (litryn_text_flow_step_back(b->flow.result, &at) && at.record)
     {
-        ((litryn_text_paragraph *)
-             b->flow.result->paragraphs.data)[b->flow.result->paragraphs.length - 1]
-            .object_span = span;
+        at.record->object_span = span;
     }
 }
 
@@ -949,6 +941,14 @@ static litryn_result declare_read(builder *b, const frame *f, size_t bytes_befor
     return chunk_read_add(b, bytes_before, name, 0, value);
 }
 
+/* The identity of the node an occurrence's chunk is made from; zero for the story's own, and for
+ * one the walks did not make. */
+static litryn_u64 identity_of(const builder *b, size_t occurrence)
+{
+    const size_t k = occurrence - b->identified; /* Modular: past them all before the first. */
+    return k < b->identities.length ? ((const litryn_u64 *)b->identities.data)[k] : 0;
+}
+
 static litryn_result enter(builder *b, frame *f)
 {
     TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
@@ -962,13 +962,12 @@ static litryn_result enter(builder *b, frame *f)
     {
         b->report.work.depth = f->depth;
     }
-    f->occurrence = b->result->occurrences.length;
+    f->occurrence = litryn_content_occurrences_count(&b->occurrences);
     litryn_content_occurrence occurrence = {
         .owner = {.domain = f->authored ? LITRYN_FLOW_AUTHORED : LITRYN_FLOW_GENERATED,
                   .occurrence = f->occurrence},
         .parent = f->parent,
         .edge = f->edge,
-        .value_identity = f->identity,
         .call = f->call,
         .invocation = f->invocation,
         .authored = f->node,
@@ -1002,6 +1001,7 @@ static litryn_result enter(builder *b, frame *f)
                 TRY(copied);
             }
             occurrence.generator.command = copy->value;
+            occurrence.command = f->value_index + 1;
         }
         occurrence.forward = f->content.kind == LITRYN_CONTENT_FORWARD;
         if (f->content.kind == LITRYN_CONTENT_AUTHORED || occurrence.forward)
@@ -1079,8 +1079,7 @@ static litryn_result enter(builder *b, frame *f)
                                              &cell_blank));
             if (f->edge)
             {
-                TRY(litryn_text_flow_boundary(&b->flow,
-                                              (litryn_text_boundary){.owner = occurrence.owner}));
+                TRY(litryn_text_flow_boundary(&b->flow));
             }
         }
         b->typography.note_collected = f->collected;
@@ -1095,14 +1094,15 @@ static litryn_result enter(builder *b, frame *f)
         }
     }
     occurrence.context = f->context;
-    TRY(litryn_vector_append(&b->result->occurrences, &occurrence, 1));
+    TRY(litryn_content_occurrences_add(&b->occurrences, &occurrence));
+    b->made_by_calls |= !litryn_content_occurrence_plain(&occurrence) ||
+                        (occurrence.parent == SIZE_MAX) != (f->occurrence == 0);
     /* The node its chunk is made from: an item of the story's text, or a note collected after
      * it, whose body is its own; what stands inside either is the item's or the note's. */
-    const litryn_u64 *identities = b->identities.data;
-    const litryn_u64 identity = f->parent == SIZE_MAX || f->parent >= b->identities.length ? 0
+    const litryn_u64 identity = f->parent == SIZE_MAX ? 0
                                 : f->authored && (f->parent == 0 || f->collected)
                                     ? (litryn_u64)f->node.index + 1
-                                    : identities[f->parent];
+                                    : identity_of(b, f->parent);
     TRY(litryn_vector_append(&b->identities, &identity, 1));
     b->flow.flow_context = f->context;
     b->flow.flow_owner = litryn_authored_handle_null();
@@ -1113,7 +1113,7 @@ static litryn_result enter(builder *b, frame *f)
     {
         TRY(blank_line(b, occurrence.owner.occurrence, f->context));
     }
-    const size_t bytes_before = b->flow.result->bytes.length;
+    const size_t bytes_before = litryn_text_itemization_length(b->flow.result);
     if (persistent_empty)
     {
         /* First in an item or a labelled block it is that label's line, where the first letter
@@ -1275,7 +1275,6 @@ static litryn_result enter(builder *b, frame *f)
                 .margin = place & LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE  ? LITRYN_TEXT_EDGE_OUTSIDE
                           : place & LITRYN_TYPOGRAPHY_OBJECT_INSIDE ? LITRYN_TEXT_EDGE_INSIDE
                                                                     : LITRYN_TEXT_EDGE_FREE,
-                .margin_origin = whole_origin,
                 .wrap = f->shape.object_wrap};
             object.resource = f->shape.object_resource;
             memcpy(object.digest, f->shape.object_digest, sizeof(object.digest));
@@ -1291,7 +1290,7 @@ static litryn_result enter(builder *b, frame *f)
             b->late.context = f->context;
             b->late.origin = whole_origin;
             b->late.shape = f->shape;
-            b->late.first = b->flow.result->paragraphs.length;
+            b->late.first = litryn_text_itemization_paragraphs(b->flow.result);
             return LITRYN_OK;
         }
         TRY(litryn_text_flow_object(
@@ -1360,7 +1359,7 @@ static litryn_result enter(builder *b, frame *f)
     }
     else if (f->authored && f->shape.info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
     {
-        TRY(boundary(b, f->node, occurrence.owner));
+        TRY(litryn_text_flow_boundary(&b->flow));
     }
     else if (f->authored && f->shape.info.kind == LITRYN_AUTHORED_TEXT)
     {
@@ -1421,10 +1420,7 @@ static bool within_context(const builder *b, size_t at, size_t context)
     return false;
 }
 
-/* An object's paragraph and its caption's, the paragraphs beside it in its figure's context,
- * whichever comes first: they span its columns as one (a paragraph `span`), and an object at its
- * column's top or bottom, or in a margin, goes there with them (litryn_text_paragraph.edge). */
-static litryn_result span_paragraph(builder *b, litryn_text_paragraph *p, unsigned span)
+static litryn_result span_paragraph(builder *b, litryn_text_paragraph_record *p, unsigned span)
 {
     litryn_publishing_paragraph spanned = *p->paragraph_defaults;
     spanned.span = span;
@@ -1432,91 +1428,102 @@ static litryn_result span_paragraph(builder *b, litryn_text_paragraph *p, unsign
     return set_paragraph(b, p, &spanned);
 }
 
-static void caption_nudge(litryn_text_paragraph *p, const litryn_text_paragraph *object)
+static void caption_nudge(litryn_text_paragraph_record *p,
+                          const litryn_text_paragraph_record *object)
 {
     p->object_nudged = true;
     p->object_nudge[0] = object->object_nudge[0];
     p->object_nudge[1] = object->object_nudge[1];
 }
 
-static litryn_result mark_edges(builder *b)
+/* Of paragraphs [from, to), each object's made here and its caption's, the paragraphs beside it in
+ * its figure's context, whichever comes first: they span its columns as one (a paragraph `span`),
+ * and an object at its column's top or bottom, or in a margin, goes there with them
+ * (litryn_text_paragraph.edge). */
+static litryn_result mark_edges(builder *b, size_t from, size_t to)
 {
-    litryn_text_paragraph *ps = b->flow.result->paragraphs.data;
-    const size_t count = b->flow.result->paragraphs.length;
-    for (size_t i = 0; i < count; ++i)
+    litryn_text_itemization *r = b->flow.result;
+    const size_t count = litryn_text_itemization_paragraphs(r);
+    litryn_text_cursor cursor = {0};
+    for (size_t i = from;; ++i)
     {
-        if (ps[i].object && ps[i].object_span)
+        TRY(litryn_text_build_object(&r->chunks, i, &i));
+        if (i >= to)
         {
-            const unsigned span = ps[i].object_span;
-            TRY(span_paragraph(b, &ps[i], span));
-            for (size_t j = i;
-                 j > 0 && !ps[j - 1].object && within_context(b, ps[j - 1].context, ps[i].context);
-                 --j)
-            {
-                TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-                TRY(span_paragraph(b, &ps[j - 1], span));
-            }
-            for (size_t j = i + 1;
-                 j < count && !ps[j].object && within_context(b, ps[j].context, ps[i].context); ++j)
-            {
-                TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-                TRY(span_paragraph(b, &ps[j], span));
-            }
+            return LITRYN_OK;
         }
-        if (ps[i].object && ps[i].object_nudged &&
-            !(ps[i].object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED))
+        litryn_text_paragraph object;
+        litryn_text_paragraph_record *made = NULL;
+        TRY(litryn_text_itemization_paragraph(r, &cursor, i, &object, &made));
+        if (!made)
         {
-            /* A figure's `x` and `y` move its caption's lines with its picture (LANGUAGE §5):
-             * each paragraph of its caption, written before or after its picture, takes them. */
-            for (size_t j = i;
-                 j > 0 && !ps[j - 1].object && within_context(b, ps[j - 1].context, ps[i].context);
-                 --j)
-            {
-                TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-                caption_nudge(&ps[j - 1], &ps[i]);
-            }
-            for (size_t j = i + 1;
-                 j < count && !ps[j].object && within_context(b, ps[j].context, ps[i].context); ++j)
-            {
-                TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-                caption_nudge(&ps[j], &ps[i]);
-            }
+            continue; /* Taken, marked with its caption when they were made. */
         }
-        const unsigned place = ps[i].object_place;
+        /* Its caption's paragraphs, [first, i) and (i, end). */
+        size_t first = i;
+        size_t end = i + 1;
+        litryn_text_paragraph p;
+        for (bool more = true; more && first > 0; first -= more)
+        {
+            TRY(litryn_text_itemization_paragraph(r, &cursor, first - 1, &p, NULL));
+            more = !p.record->object && within_context(b, p.context, object.context);
+            TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, more));
+        }
+        for (bool more = true; more && end < count; end += more)
+        {
+            TRY(litryn_text_itemization_paragraph(r, &cursor, end, &p, NULL));
+            more = !p.record->object && within_context(b, p.context, object.context);
+            TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, more));
+        }
+        const unsigned place = made->object_place;
+        /* A figure's `x` and `y` move its caption's lines with its picture (LANGUAGE §5): each
+         * paragraph of its caption, written before or after its picture, takes them. */
+        const bool nudged = made->object_nudged && !(place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED);
         /* One at its column's top or bottom with a wrap takes no room in its text: no block of
          * its lines moves there, its box stands there (LANGUAGE "Text wrap"). */
         const bool wrapped =
-            ps[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
+            made->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
             (place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM));
-        if (!ps[i].object || wrapped ||
-            !(place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM |
-                       LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE | LITRYN_TYPOGRAPHY_OBJECT_INSIDE |
-                       LITRYN_TYPOGRAPHY_OBJECT_FREE)))
-        {
-            continue;
-        }
         const unsigned char edge =
-            place & LITRYN_TYPOGRAPHY_OBJECT_TOP       ? LITRYN_TEXT_EDGE_TOP
+            wrapped                                    ? LITRYN_TEXT_EDGE_NONE
+            : place & LITRYN_TYPOGRAPHY_OBJECT_TOP     ? LITRYN_TEXT_EDGE_TOP
             : place & LITRYN_TYPOGRAPHY_OBJECT_BOTTOM  ? LITRYN_TEXT_EDGE_BOTTOM
             : place & LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE ? LITRYN_TEXT_EDGE_OUTSIDE
             : place & LITRYN_TYPOGRAPHY_OBJECT_INSIDE  ? LITRYN_TEXT_EDGE_INSIDE
-                                                       : LITRYN_TEXT_EDGE_FREE;
-        const size_t context = ps[i].context;
-        ps[i].edge = edge;
-        for (size_t j = i;
-             j > 0 && !ps[j - 1].object && within_context(b, ps[j - 1].context, context); --j)
+            : place & LITRYN_TYPOGRAPHY_OBJECT_FREE    ? LITRYN_TEXT_EDGE_FREE
+                                                       : LITRYN_TEXT_EDGE_NONE;
+        for (size_t j = first; j < end; ++j)
         {
-            TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-            ps[j - 1].edge = edge;
-        }
-        for (size_t j = i + 1;
-             j < count && !ps[j].object && within_context(b, ps[j].context, context); ++j)
-        {
-            TRY(charge(b, LITRYN_FLOW_LIMIT_VISITS, 1));
-            ps[j].edge = edge;
+            litryn_text_paragraph_record *q = NULL;
+            TRY(litryn_text_itemization_paragraph(r, &cursor, j, &p, &q));
+            if (!q)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT; /* An object and its caption are one item's.
+                                                       */
+            }
+            if (made->object_span)
+            {
+                TRY(span_paragraph(b, q, made->object_span));
+            }
+            if (nudged && j != i)
+            {
+                caption_nudge(q, made);
+            }
+            if (edge != LITRYN_TEXT_EDGE_NONE)
+            {
+                q->edge = edge;
+            }
         }
     }
-    return LITRYN_OK;
+}
+
+/* The chunks after this name nothing made before it but the story's own. */
+static litryn_result cut_here(builder *b)
+{
+    litryn_text_itemization *r = b->flow.result;
+    return litryn_content_occurrences_cut(&b->occurrences, &r->chunks, r->chunk_allocator,
+                                          b->typography.result->store->contexts.length,
+                                          b->children);
 }
 
 static litryn_result walk(builder *b, size_t initial_context)
@@ -1646,9 +1653,7 @@ static litryn_result walk(builder *b, size_t initial_context)
                 {
                     if (top->paragraph_seen)
                     {
-                        TRY(boundary(b, next.node,
-                                     (litryn_flow_owner){.domain = LITRYN_FLOW_AUTHORED,
-                                                         .occurrence = top->occurrence}));
+                        TRY(litryn_text_flow_boundary(&b->flow));
                     }
                     top->paragraph_seen = true;
                 }
@@ -1668,20 +1673,22 @@ static litryn_result walk(builder *b, size_t initial_context)
         TRY(litryn_vector_append(&b->stack, &next, 1));
     }
     TRY(litryn_text_flow_finish(&b->flow));
-    return mark_edges(b);
+    TRY(cut_here(b));
+    return mark_edges(b, 0, SIZE_MAX);
 }
 
 /* Where a walk of the story's text may resume (litryn_content_realization_chunks' prefix values):
  * before an item of the text or a footnote's body collected after it (`collected`), every chunk
- * before it closed, either before the next gap or after the gap's boundaries.
- * The driver counts contexts and boundaries at each cut. The flow is in the text's own context
- * as that line (or the text's start) leaves it, and only the text's body open (`story_body`). What
- * follows reads of what came before only this: the flow's flags, whether a paragraph beginning
- * next is unindented by the walk back over the paragraphs before (litryn_text_flow_unindents), and
- * how many boxes, tables and gradients the store holds (`numbered`), which what follows numbers its
- * own after. None of its other values is a number an edit before it moves, so the value a chunk
- * hands on is the same wherever the chunk stands unless an edit before it made more or fewer boxes,
- * tables or gradients. Zero bytes, `resumable` among them, where no walk resumes. */
+ * before it closed, either before the next gap or after the gap's paragraph break. The driver
+ * counts contexts at each cut. The flow is in the text's own context as that line (or the text's
+ * start) leaves it, and only the text's body open (`story_body`). What follows reads of what came
+ * before only this: the flow's flags, whether a paragraph beginning next is unindented by the walk
+ * back over the paragraphs before (litryn_text_flow_unindents; never set before a footnote's body,
+ * whose first paragraph is unindented whatever came before it), and how many boxes, tables and
+ * gradients the store holds (`numbered`), which what follows numbers its own after. None of its
+ * other values is a number an edit before it moves, so the value a chunk hands on is the same
+ * wherever the chunk stands unless an edit before it made more or fewer boxes, tables or gradients.
+ * Zero bytes, `resumable` among them, where no walk resumes. */
 typedef struct resume_state
 {
     unsigned char resumable, leading, after_break, after_tab, after_fixed, fixed_space, list_marker,
@@ -1689,16 +1696,13 @@ typedef struct resume_state
         before_gap;
     unsigned generated_lines;
     size_t paragraph_scope;
-    size_t initial_boundaries; /* Only the story's initial prefix, before its first item. */
     litryn_typography_numbered numbered;
 } resume_state;
 
 /* The story's text's occurrence (the first) and context. */
 static const litryn_content_occurrence *story_of(const builder *b)
 {
-    return b->result->occurrences.length
-               ? (const litryn_content_occurrence *)b->result->occurrences.data
-               : NULL;
+    return litryn_content_occurrences_get(&b->occurrences, 0);
 }
 
 /* The state here, before an item of the story's text, as a walk resumes from it (resume_state);
@@ -1728,8 +1732,8 @@ static resume_state resume_here(const builder *b)
         f->paragraph_defaults != text->paragraph_defaults ||
         !litryn_composition_spec_same(&f->paragraph_composition, &text->paragraph_composition) ||
         f->lone_placement != text->lone_placement || r->items.length || r->mappings.length ||
-        r->bytes.length != r->chunk_logical || r->chunks.length != r->paragraphs.length ||
-        b->typography.note_key || b->typography.field_calls.length)
+        r->bytes.length || r->open.record || r->ended || b->typography.note_key ||
+        b->typography.field_calls.length)
     {
         return s;
     }
@@ -1743,7 +1747,7 @@ static resume_state resume_here(const builder *b)
     s.generated_cr = f->generated_cr;
     s.pending_break = f->pending_break;
     s.taken_break = f->taken_break;
-    s.unindent = litryn_text_flow_unindents(f, story->context);
+    s.unindent = !b->notes && litryn_text_flow_unindents(f, story->context);
     s.story_body = story_body;
     s.separated = f->separated;
     s.generated_lines = f->generated_lines;
@@ -1753,36 +1757,17 @@ static resume_state resume_here(const builder *b)
     return s;
 }
 
-/* Counts at a pause belong to the sequence's sums, not the state
- * compared at the join. Several pauses can have the same logical
- * offset, and an item can inherit an earlier context. */
-typedef struct positions
-{
-    size_t contexts, boundaries;
-} positions;
-
-typedef struct pause_point
-{
-    resume_state state;
-    positions at;
-} pause_point;
-
-static positions positions_now(const builder *b)
-{
-    return (positions){.contexts = b->typography.result->store->contexts.length,
-                       .boundaries = b->flow.result->boundaries.length};
-}
-
 /* Before an item of the story's text: what the last chunk closed hands on, the first time a chunk
  * closed is met (each chunk's from the first, those none was met for not resumable). */
 static litryn_result hand_on(builder *b, bool before_gap)
 {
-    const size_t at = b->flow.result->chunks.length - b->handed_base;
+    const size_t chunks = litryn_text_build_count(&b->flow.result->chunks);
+    const size_t at = chunks - b->handed_base;
     if (b->handed.length > at)
     {
         return LITRYN_OK;
     }
-    pause_point none = {0};
+    const resume_state none = {0};
     while (b->handed.length < at)
     {
         TRY(litryn_vector_append(&b->handed, &none, 1));
@@ -1793,8 +1778,11 @@ static litryn_result hand_on(builder *b, bool before_gap)
         return LITRYN_OK;
     }
     here.before_gap = before_gap;
-    const pause_point point = {.state = here, .at = positions_now(b)};
-    return litryn_vector_append(&b->handed, &point, 1);
+    if (here.resumable)
+    {
+        TRY(cut_here(b));
+    }
+    return litryn_vector_append(&b->handed, &here, 1);
 }
 
 /* Before a note's body collected after the text: the paragraph open complete and the text's scope
@@ -1804,8 +1792,15 @@ static litryn_result hand_on(builder *b, bool before_gap)
 static litryn_result before_body(builder *b)
 {
     const litryn_content_occurrence *story = story_of(b);
-    return story ? litryn_text_flow_rescope(&b->flow, story->context)
-                 : LITRYN_ERROR_INVALID_ARGUMENT;
+    if (!story)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    b->notes = true;
+    TRY(litryn_text_flow_rescope(&b->flow, story->context));
+    b->bodies_from = b->bodies_from == SIZE_MAX ? litryn_text_build_count(&b->flow.result->chunks)
+                                                : b->bodies_from;
+    return LITRYN_OK;
 }
 
 /* Assembly events [from, to): each realized in turn. */
@@ -1822,21 +1817,22 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
                               : e.depth + 1));
         if (e.kind == LITRYN_ASSEMBLY_ENTER && e.parent == 0)
         {
-            b->notes |= e.collected;
+            b->children = e.edge;
             TRY(e.collected ? before_body(b) : LITRYN_OK);
             TRY(hand_on(b, false));
+            b->children += !e.collected;
         }
-        else if (e.gap_first && e.parent == 0 && b->flow.result->chunks.length)
+        else if (e.gap_first && e.parent == 0 && litryn_text_build_count(&b->flow.result->chunks))
         {
             TRY(hand_on(b, true));
         }
-        const litryn_content_occurrence *occurrences = b->result->occurrences.data;
-        if (e.parent != SIZE_MAX && e.parent >= b->result->occurrences.length)
+        const litryn_content_occurrence *parent =
+            litryn_content_occurrences_get(&b->occurrences, e.parent);
+        if (e.parent != SIZE_MAX && !parent)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const size_t parent_context =
-            e.parent == SIZE_MAX ? initial : occurrences[e.parent].context;
+        const size_t parent_context = e.parent == SIZE_MAX ? initial : parent->context;
         if (e.kind == LITRYN_ASSEMBLY_HEADING_END)
         {
             TRY(litryn_text_flow_heading(&b->flow, 0));
@@ -1852,8 +1848,7 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
                                              .occurrence = e.parent};
             if (e.kind == LITRYN_ASSEMBLY_SEPARATOR)
             {
-                TRY(litryn_text_flow_boundary(
-                    &b->flow, (litryn_text_boundary){.owner = owner, .origin = e.origin}));
+                TRY(litryn_text_flow_boundary(&b->flow));
             }
             else
             {
@@ -1891,7 +1886,7 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
             f.identity = call.identity;
             f.value_index = e.value + 1;
         }
-        if (e.occurrence != b->result->occurrences.length)
+        if (e.occurrence != litryn_content_occurrences_count(&b->occurrences))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -1900,8 +1895,8 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
         {
             /* The text entered: what its first chunk is handed, a walk from the text's start
              * reading the gap before its first item again (litryn_assembly_request.resume). */
-            pause_point first = {.state = resume_here(b), .at = positions_now(b)};
-            first.state.initial_boundaries = first.at.boundaries;
+            const resume_state first = resume_here(b);
+            TRY(cut_here(b));
             TRY(litryn_vector_append(&b->handed, &first, 1));
         }
     }
@@ -1912,14 +1907,15 @@ static litryn_result walk_events(builder *b, size_t from, size_t to, size_t init
 static litryn_result walk_end(builder *b)
 {
     TRY(end_bodies(b, 0));
-    return litryn_text_flow_finish(&b->flow);
+    TRY(litryn_text_flow_finish(&b->flow));
+    return cut_here(b);
 }
 
 static litryn_result walk_assembly(builder *b, size_t initial)
 {
     TRY(walk_events(b, 0, litryn_content_assembly_event_count(b->request->assembly), initial));
     TRY(walk_end(b));
-    return mark_edges(b);
+    return mark_edges(b, 0, SIZE_MAX);
 }
 
 static litryn_result build(builder *b, litryn_allocator allocator)
@@ -1972,16 +1968,11 @@ static litryn_result build(builder *b, litryn_allocator allocator)
     return b->request->assembly != NULL ? walk_assembly(b, initial) : walk(b, initial);
 }
 
-/* Whether a realization's records lie in its chunks alone: no call made any of it, and no block
- * object's paragraph names its picture in its itemization's names. An inline object's or maths'
- * record lies in its chunk's bytes, its notation and name copied with it. Its
- * tables and gradients are its contexts' (the typography's store), which a chunk made again
- * shares. */
+/* Whether a realization's records lie in its chunks alone: no call made any of it. Its tables and
+ * gradients are its contexts' (the typography's store), which a chunk made again shares. */
 static bool chunked_alone(const builder *b, const litryn_content_realization *r)
 {
-    const litryn_text_itemization *items = r->items;
-    if (b->undeclared || items->chunks.length != items->paragraphs.length + 1 ||
-        b->identities.length != r->occurrences.length)
+    if (b->undeclared || b->made_by_calls || !r->items->ended)
     {
         return false;
     }
@@ -1993,98 +1984,62 @@ static bool chunked_alone(const builder *b, const litryn_content_realization *r)
             return false;
         }
     }
-    const litryn_content_occurrence *o = r->occurrences.data;
-    for (size_t i = 0; i < r->occurrences.length; ++i)
-    {
-        if (o[i].owner.domain != LITRYN_FLOW_AUTHORED || o[i].call != SIZE_MAX || o[i].invocation ||
-            o[i].forward || o[i].has_reference || o[i].note_mark || o[i].generator.command ||
-            (i == 0) != (o[i].parent == SIZE_MAX))
-        {
-            return false;
-        }
-    }
-    const litryn_text_paragraph *p = items->paragraphs.data;
-    for (size_t i = 0; i < items->paragraphs.length; ++i)
-    {
-        /* A block picture's paragraph lies in its chunk too: an artwork's, which names it in the
-         * itemization's names, does not. */
-        if (p[i].object && p[i].object_resource && p[i].object_resource[0])
-        {
-            return false;
-        }
-    }
     return true;
 }
 
 /* An authored paragraph can own a place without any supplied text.
  * Its occurrence names both the node the driver should invalidate
  * and where to resume the walk that replaces it. */
-static size_t paragraph_occurrence(const litryn_text_paragraph *paragraphs, size_t count,
-                                   size_t index)
+static size_t paragraph_occurrence(const litryn_text_place *at)
 {
-    if (index >= count || paragraphs[index].identity.domain != LITRYN_FLOW_AUTHORED)
-    {
-        return SIZE_MAX;
-    }
-    const litryn_text_paragraph *p = &paragraphs[index];
-    return p->transient || p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY
-               ? p->identity.occurrence
+    const litryn_text_paragraph p = litryn_text_place_paragraph(at);
+    return p.record && p.identity.domain == LITRYN_FLOW_AUTHORED &&
+                   (p.record->transient || p.record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+               ? p.identity.occurrence
                : SIZE_MAX;
 }
 
-static litryn_u64 paragraph_flags(const litryn_text_itemization *items, size_t i)
+static litryn_u64 paragraph_flags(const litryn_text_part *part)
 {
-    const litryn_text_paragraph *p = items->paragraphs.data;
-    return i < items->paragraphs.length &&
-                   (p[i].kind != LITRYN_TEXT_PARAGRAPH_TEXT || p[i].transient)
+    const litryn_text_paragraph_record *p = part->paragraph.record;
+    return p && (p->kind != LITRYN_TEXT_PARAGRAPH_TEXT || p->transient)
                ? LITRYN_CONTENT_CHUNK_MARKER
                : 0;
 }
 
-/* Declare the chunk's reads and inputs. Count records from the last
- * cut through this one. Where no cut is available the next one will
- * account for the whole interval. */
-static litryn_result declare_chunk(const builder *b, litryn_driver_build *build, size_t i,
-                                   const pause_point *cut, litryn_vector *met, positions *before,
-                                   size_t *read, bool *declared)
+/* The flags of chunk `i` of those made, `part` its part. */
+static litryn_u64 chunk_flags(const builder *b, const litryn_text_part *part, size_t i)
 {
-    const litryn_text_itemization *items = b->flow.result;
-    const litryn_text_chunk_place *places = items->chunks.data;
-    const litryn_text_supplier *suppliers = items->suppliers.data;
-    const resume_state *prefix = &cut->state;
-    const litryn_u64 *identities = b->identities.data;
+    return paragraph_flags(part) |
+           (i >= b->bodies_from ? (litryn_u64)LITRYN_CONTENT_CHUNK_BODY : 0);
+}
+
+/* Declare the chunk's reads and inputs, and what it hands on. */
+static litryn_result declare_chunk(const builder *b, litryn_driver_build *build,
+                                   const litryn_text_place *at, size_t i,
+                                   const resume_state *prefix, litryn_vector *met, size_t *read,
+                                   bool *declared)
+{
     const chunk_read *reads = b->reads.data;
     const unsigned char *values = b->read_bytes.data;
-    const litryn_text_chunk *c = places[i].chunk;
+    const litryn_text_chunk *c = at->chunk;
     *declared = c->reaches || !c->supplier_count;
     size_t count[LITRYN_DRIVER_SPACES] = {0};
-    if (cut->at.contexts)
-    {
-        if (cut->at.contexts < before->contexts || cut->at.boundaries < before->boundaries)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        count[LITRYN_CONTENT_CHUNK_CONTEXTS] = cut->at.contexts - before->contexts;
-        count[LITRYN_CONTENT_CHUNK_BOUNDARIES] = cut->at.boundaries - before->boundaries;
-        *before = cut->at;
-    }
     count[LITRYN_CONTENT_CHUNK_BYTES] = c->byte_count;
     count[LITRYN_CONTENT_CHUNK_ITEMS] = c->item_count;
     count[LITRYN_CONTENT_CHUNK_MAPPINGS] = c->mapping_count;
-    count[LITRYN_CONTENT_CHUNK_SUPPLIERS] = c->supplier_count;
     /* Made from the items its suppliers are of, in order met (a separator item before its
      * paragraph's): the story's own trivia, between its items, is no item's. */
     litryn_vector_clear(met);
     litryn_result status = LITRYN_OK;
-    const size_t own_occurrence =
-        paragraph_occurrence(items->paragraphs.data, items->paragraphs.length, i);
+    const size_t own_occurrence = paragraph_occurrence(at);
     const size_t inputs = c->supplier_count + (own_occurrence != SIZE_MAX);
     for (size_t k = 0; status == LITRYN_OK && *declared && k < inputs; ++k)
     {
         const size_t o = k == c->supplier_count
                              ? own_occurrence
-                             : suppliers[places[i].supplier + k].owner.occurrence;
-        const litryn_u64 own = o < b->identities.length ? identities[o] : 0;
+                             : litryn_text_place_supplier(at, k).owner.occurrence;
+        const litryn_u64 own = identity_of(b, o);
         bool seen = !own;
         for (size_t j = 0; !seen && j < met->length; ++j)
         {
@@ -2101,7 +2056,7 @@ static litryn_result declare_chunk(const builder *b, litryn_driver_build *build,
     }
     if (status == LITRYN_OK && *declared && build)
     {
-        status = litryn_driver_build_flags(build, paragraph_flags(items, i));
+        status = litryn_driver_build_flags(build, chunk_flags(b, at->part, i));
     }
     for (; status == LITRYN_OK && *declared && *read < b->reads.length && reads[*read].chunk == i;
          ++*read)
@@ -2126,24 +2081,24 @@ static litryn_result record_chunks(const builder *b, litryn_content_realization 
         return LITRYN_OK;
     }
     const litryn_text_itemization *items = r->items;
-    const pause_point *points = b->handed.data;
-    const pause_point none = {0};
-    const pause_point last = {.at = positions_now(b)};
+    const resume_state *handed = b->handed.data;
+    const resume_state none = {0};
     litryn_driver_build build;
     TRY(litryn_driver_build_init(&build, items->chunk_allocator, sizeof(resume_state),
-                                 b->handed.length ? &points[0].state : &none.state));
+                                 b->handed.length ? handed : &none));
     litryn_vector met = {0}; /* The nodes of the chunk being declared. */
     litryn_result status =
         litryn_vector_init(&met, b->identities.allocator, sizeof(litryn_u64), _Alignof(litryn_u64));
     bool declared = true;
-    positions before = {0};
     size_t read = 0;
-    for (size_t i = 0; status == LITRYN_OK && declared && i < items->chunks.length; ++i)
+    const litryn_text_sequence *chunks = litryn_text_itemization_chunks(items);
+    const size_t count = litryn_text_sequence_count(chunks);
+    litryn_text_cursor at = {0};
+    for (size_t i = 0; status == LITRYN_OK && declared && i < count; ++i)
     {
-        const pause_point *cut = i + 1 == items->chunks.length ? &last
-                                 : i + 1 < b->handed.length    ? points + i + 1
-                                                               : &none;
-        status = declare_chunk(b, &build, i, cut, &met, &before, &read, &declared);
+        const resume_state *on = i + 1 < count && i + 1 < b->handed.length ? handed + i + 1 : &none;
+        status = declare_chunk(b, &build, litryn_text_place_at(&at, chunks, i), i, on, &met, &read,
+                               &declared);
     }
     litryn_vector_destroy(&met);
     /* Every read a chunk's, in their order. */
@@ -2170,6 +2125,7 @@ static void release_building(builder *b)
     litryn_held_text_destroy(&b->typography.names);
     litryn_vector_destroy(&b->typography.field_calls);
     litryn_vector_destroy(&b->stack);
+    litryn_content_occurrences_destroy(&b->occurrences);
     litryn_vector_destroy(&b->bodies);
     litryn_vector_destroy(&b->bindings);
     litryn_vector_destroy(&b->flow.log);
@@ -2260,14 +2216,14 @@ static litryn_result realize(litryn_allocator allocator,
         .configuration = litryn_authored_handle_null(),
         .root = litryn_authored_handle_null(),
         .generated_row = SIZE_MAX,
+        .bodies_from = SIZE_MAX,
         .report = {.work = {.flow = {.max_visits = request->limits.visits,
                                      .max_bytes = request->limits.inspected_bytes,
                                      .max_records = request->limits.records,
                                      .max_persistent_empty = request->limits.persistent_empty,
                                      .max_depth = request->limits.depth,
                                      .max_logical = request->limits.logical_bytes}}}};
-    status = litryn_vector_init(&result->occurrences, bounded, sizeof(litryn_content_occurrence),
-                                _Alignof(litryn_content_occurrence));
+    status = litryn_content_occurrences_init(&b.occurrences, bounded);
     if (status == LITRYN_OK)
     {
         status = litryn_vector_init(&result->commands, bounded, sizeof(command_copy),
@@ -2288,7 +2244,8 @@ static litryn_result realize(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_vector_init(&b.handed, bounded, sizeof(pause_point), _Alignof(pause_point));
+        status =
+            litryn_vector_init(&b.handed, bounded, sizeof(resume_state), _Alignof(resume_state));
     }
     if (status == LITRYN_OK)
     {
@@ -2389,7 +2346,7 @@ static litryn_result realize(litryn_allocator allocator,
         }
         else
         {
-            result->work.made = result->items ? result->items->chunks.length : 0;
+            result->work.made = result->items ? litryn_text_build_count(&result->items->chunks) : 0;
             b.report.result = result;
         }
     }
@@ -2408,7 +2365,7 @@ static litryn_result realize(litryn_allocator allocator,
 litryn_sealed_text *litryn_content_realization_hold_text(const litryn_content_realization *r,
                                                          size_t *bytes)
 {
-    if (!r || !litryn_text_itemization_source_index(r->items))
+    if (!r || !litryn_text_itemization_chunks(r->items))
     {
         return NULL;
     }
@@ -2430,10 +2387,10 @@ void litryn_content_realization_destroy(litryn_content_realization *r)
                           _Alignof(max_align_t));
     }
     litryn_vector_destroy(&r->commands);
-    litryn_vector_destroy(&r->occurrences);
     litryn_vector_destroy(&r->made);
     litryn_edit_map_destroy(&r->map);
     litryn_driver_sequence_drop(r->chunks);
+    litryn_text_sequence_drop(r->from);
     litryn_deallocate(r->storage.allocator, r, sizeof(*r), _Alignof(litryn_content_realization));
 }
 
@@ -2457,10 +2414,11 @@ litryn_stage_count litryn_content_realization_work(const litryn_content_realizat
     return r->work;
 }
 
-bool litryn_content_realization_driven(const litryn_content_realization *r, const size_t **made,
+bool litryn_content_realization_driven(const litryn_content_realization *r,
+                                       const litryn_text_sequence *from, const size_t **made,
                                        size_t *count, const litryn_edit_map **map)
 {
-    if (!r || !r->driven)
+    if (!r || !r->driven || r->from != from)
     {
         return false;
     }
@@ -2477,17 +2435,20 @@ const litryn_text_itemization *litryn_content_realization_items(const litryn_con
 
 size_t litryn_content_realization_occurrence_count(const litryn_content_realization *r)
 {
-    return r == NULL ? 0 : r->occurrences.length;
+    return r ? litryn_text_sequence_end(litryn_text_itemization_chunks(r->items)).occurrence : 0;
 }
 
 litryn_result litryn_content_realization_occurrence(const litryn_content_realization *r,
-                                                    size_t index, litryn_content_occurrence *out)
+                                                    litryn_text_cursor *cursor, size_t index,
+                                                    litryn_content_occurrence *out)
 {
-    if (r == NULL || out == NULL || index >= r->occurrences.length)
+    if (!cursor || !out || index >= litryn_content_realization_occurrence_count(r))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = ((const litryn_content_occurrence *)r->occurrences.data)[index];
+    *out = litryn_content_occurrence_at(litryn_text_itemization_chunks(r->items), cursor, index);
+    out->generator.command =
+        out->command ? ((const command_copy *)r->commands.data)[out->command - 1].value : NULL;
     return LITRYN_OK;
 }
 
@@ -2510,7 +2471,8 @@ litryn_result litryn_content_context_validate(litryn_allocator allocator,
 }
 
 /* A paragraph the driver made again (litryn_content_realize_driven): chunk `at`, `one` the
- * itemization of that paragraph alone. */
+ * itemization of that paragraph alone; NULL where the chunk's records stand and only the positions
+ * they come from moved, on both sides of an edit (a paragraph around an edited note). */
 typedef struct made_chunk
 {
     size_t at;
@@ -2542,6 +2504,7 @@ typedef struct drive
     size_t held_count;  /* of how many. */
     litryn_vector made;
     litryn_vector fragments, ends; /* A chunk's, as its flow logged them, read now. */
+    litryn_vector suppliers;       /* A chunk's (suppliers_of). */
     litryn_vector read;            /* A read's value (read_number). */
     /* With the numbers' changes stated (litryn_content_drive_request.changes): the ranges of
      * names whose values may have changed (litryn_driver_stage.changed), else empty. */
@@ -2790,6 +2753,27 @@ static litryn_result read_number(void *user, litryn_u64 name, const unsigned cha
     return LITRYN_OK;
 }
 
+/* A chunk's suppliers with every number the text's, in place of those `out` held. */
+static litryn_result suppliers_of(const litryn_text_place *c, litryn_vector *out)
+{
+    litryn_vector_clear(out);
+    DRIVE_TRY(litryn_vector_reserve(out, c->chunk->supplier_count));
+    for (size_t k = 0; k < c->chunk->supplier_count; ++k)
+    {
+        const litryn_text_supplier s = litryn_text_place_supplier(c, k);
+        DRIVE_TRY(litryn_vector_append(out, &s, 1));
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the positions a chunk's records come from lie on both sides of an edited range. */
+static bool straddles(const drive *d, const litryn_text_place *c)
+{
+    size_t now;
+    return c->part->end && litryn_edit_index_interval(&d->source_index, c->base.source,
+                                                      c->part->end, &now) == LITRYN_EDIT_INSIDE;
+}
+
 /* Whether a chunk's records reach the edited bytes: a supplier of the source's whose origins, from
  * the least start to the greatest end, meet them. */
 static bool touches(const drive *d, const litryn_text_chunk *c,
@@ -2828,9 +2812,12 @@ static litryn_result text_now(drive *d, const litryn_text_supplier *t, bool *edi
 {
     const litryn_content_drive_request *q = d->request;
     litryn_authored_node_info info;
-    if (t->owner.occurrence >= d->last->occurrence_count ||
+    litryn_text_cursor cursor = {0};
+    if (t->owner.occurrence >= litryn_text_sequence_end(d->was->chunks).occurrence ||
         !litryn_authored_handle_equal(
-            litryn_content_previous_occurrence(d->last, t->owner.occurrence)->authored, t->text) ||
+            litryn_content_occurrence_node_at(d->was->chunks, &cursor, t->owner.occurrence)
+                .authored,
+            t->text) ||
         litryn_authored_result_node(q->authored, t->text, &info) != LITRYN_OK ||
         info.kind != LITRYN_AUTHORED_TEXT)
     {
@@ -2977,6 +2964,23 @@ static litryn_result chunk_fragments(drive *d, const litryn_text_chunk *c,
     return LITRYN_OK;
 }
 
+/* The chunk of an itemization of one paragraph (made_chunk), which its build holds. */
+static const litryn_text_chunk *chunk_alone(const litryn_text_itemization *one)
+{
+    return one->chunks.last.part->chunk;
+}
+
+/* Whether that paragraph stands in its chunk as the one it was made in place of did, after as many
+ * records of empty paragraphs before it. */
+static bool stands_as(const litryn_text_itemization *one, const litryn_text_part *was)
+{
+    const litryn_text_paragraph *now = &one->chunks.last.part->paragraph;
+    const litryn_text_paragraph *then = &was->paragraph;
+    return then->record && now->record->kind == then->record->kind &&
+           now->logical_start == then->logical_start && now->first_item == then->first_item &&
+           now->first_mapping == then->first_mapping;
+}
+
 /* Chunk `at`, a contents' entry (declare_entry), made again because a value it read changed: its
  * paragraph made alone from the entry as the index holds it now, in the context and for the
  * occurrence it had, and its reads read now. Refused when it reads anything else, which entries
@@ -3026,16 +3030,17 @@ static litryn_result make_entry(drive *d, litryn_driver_build *build, size_t at,
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
     }
-    const litryn_text_chunk_place *place = &d->was->chunks[at];
-    const litryn_text_paragraph *then = &d->was->paragraphs[at];
+    litryn_text_cursor cursor = {0};
+    const litryn_text_place *place = litryn_text_place_at(&cursor, d->was->chunks, at);
+    const litryn_text_paragraph then = litryn_text_place_paragraph(place);
     if (!place->chunk->supplier_count || place->chunk->item_count == 0)
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
     }
-    const litryn_text_supplier *supplier = &d->was->suppliers[place->supplier];
-    const litryn_typography_fragment fragment = {.owner = supplier->owner,
+    const litryn_text_supplier supplier = litryn_text_place_supplier(place, 0);
+    const litryn_typography_fragment fragment = {.owner = supplier.owner,
                                                  .text = litryn_authored_handle_null(),
-                                                 .context = supplier->context};
+                                                 .context = supplier.context};
     /* Its line, as generated_contents writes it: its number, a space, its title. */
     litryn_vector_clear(&d->read);
     const size_t title = strlen(e->number) + (e->number[0] ? 1 : 0);
@@ -3052,8 +3057,8 @@ static litryn_result make_entry(drive *d, litryn_driver_build *build, size_t at,
     const char *shown = page && page[0] ? page : "?";
     litryn_text_itemization *one = NULL;
     DRIVE_TRY(litryn_text_flow_generated_alone(
-        d->bounded, d->typography, q->source, then->context, &fragment, d->read.data,
-        d->read.length, title, page ? (const unsigned char *)shown : NULL, page ? strlen(shown) : 0,
+        d->bounded, d->typography, q->source, then.context, &fragment, d->read.data, d->read.length,
+        title, page ? (const unsigned char *)shown : NULL, page ? strlen(shown) : 0,
         d->chunk_allocator, &d->budget, &one));
     if (!one)
     {
@@ -3066,13 +3071,9 @@ static litryn_result make_entry(drive *d, litryn_driver_build *build, size_t at,
         litryn_text_itemization_destroy(one);
         return held;
     }
-    const litryn_text_chunk *k = ((const litryn_text_chunk_place *)one->chunks.data)[0].chunk;
-    const litryn_text_paragraph *now = one->paragraphs.data;
-    if (!k->byte_count || one->boundaries.length || one->objects.length || one->math_bytes.length ||
-        now->kind != then->kind || now->logical_start != then->logical_start - place->logical ||
-        now->first_item != then->first_item - place->item ||
-        now->first_mapping != then->first_mapping - place->mapping ||
-        one->suppliers.length != place->chunk->supplier_count)
+    const litryn_text_chunk *k = chunk_alone(one);
+    if (!k->byte_count || one->chunks.last.part->object_count || !stands_as(one, place->part) ||
+        k->supplier_count != place->chunk->supplier_count)
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
     }
@@ -3081,9 +3082,9 @@ static litryn_result make_entry(drive *d, litryn_driver_build *build, size_t at,
     count[LITRYN_CONTENT_CHUNK_BYTES] = k->byte_count;
     count[LITRYN_CONTENT_CHUNK_ITEMS] = k->item_count;
     count[LITRYN_CONTENT_CHUNK_MAPPINGS] = k->mapping_count;
-    count[LITRYN_CONTENT_CHUNK_SUPPLIERS] = one->suppliers.length;
     DRIVE_TRY(litryn_driver_build_chunk(build, was->identity, count, was->prefix));
-    DRIVE_TRY(litryn_driver_build_flags(build, paragraph_flags(one, 0)));
+    DRIVE_TRY(litryn_driver_build_flags(build, paragraph_flags(one->chunks.last.part) |
+                                                   (was->flags & LITRYN_CONTENT_CHUNK_BODY)));
     for (size_t i = 1; i < was->identity_count; ++i)
     {
         DRIVE_TRY(litryn_driver_build_identity(build, was->identities[i - 1]));
@@ -3134,9 +3135,11 @@ static litryn_result make_one(drive *d, litryn_driver_build *build, size_t at, u
             return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
         }
     }
-    const litryn_text_chunk_place *place = &d->was->chunks[at];
+    litryn_text_cursor cursor = {0};
+    const litryn_text_place *place = litryn_text_place_at(&cursor, d->was->chunks, at);
     const litryn_text_chunk *c = place->chunk;
-    const litryn_text_supplier *suppliers = d->was->suppliers + place->supplier;
+    DRIVE_TRY(suppliers_of(place, &d->suppliers));
+    const litryn_text_supplier *suppliers = d->suppliers.data;
     size_t count[LITRYN_DRIVER_SPACES];
     memcpy(count, was.count, sizeof(count));
     litryn_u64 flags = was.flags;
@@ -3167,24 +3170,21 @@ static litryn_result make_one(drive *d, litryn_driver_build *build, size_t at, u
             litryn_text_itemization_destroy(one);
             return held;
         }
-        /* The paragraph made, after the records of the empty paragraphs before it that its chunk
-         * holds (a story's first): as many of them as before. */
-        const litryn_text_chunk *k = ((const litryn_text_chunk_place *)one->chunks.data)[0].chunk;
-        const litryn_text_paragraph *now = one->paragraphs.data;
-        const litryn_text_paragraph *then = &d->was->paragraphs[at];
-        if (!k->reaches || !k->byte_count || one->boundaries.length || one->objects.length ||
-            one->math_bytes.length || now->kind != then->kind ||
-            now->logical_start != then->logical_start - place->logical ||
-            now->first_item != then->first_item - place->item ||
-            now->first_mapping != then->first_mapping - place->mapping)
+        const litryn_text_chunk *k = chunk_alone(one);
+        if (!k->reaches || !k->byte_count || one->chunks.last.part->object_count ||
+            !stands_as(one, place->part))
         {
             return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
         }
         count[LITRYN_CONTENT_CHUNK_BYTES] = k->byte_count;
         count[LITRYN_CONTENT_CHUNK_ITEMS] = k->item_count;
         count[LITRYN_CONTENT_CHUNK_MAPPINGS] = k->mapping_count;
-        count[LITRYN_CONTENT_CHUNK_SUPPLIERS] = one->suppliers.length;
-        flags = paragraph_flags(one, 0);
+        flags = paragraph_flags(one->chunks.last.part) | (was.flags & LITRYN_CONTENT_CHUNK_BODY);
+    }
+    else if (straddles(d, place))
+    {
+        const made_chunk m = {.at = at};
+        DRIVE_TRY(litryn_vector_append(&d->made, &m, 1));
     }
     DRIVE_TRY(litryn_driver_build_chunk(build, was.identity, count, was.prefix));
     DRIVE_TRY(litryn_driver_build_flags(build, flags));
@@ -3251,35 +3251,87 @@ litryn_result litryn_content_item_nodes(const litryn_authored_result *authored,
     return s;
 }
 
-/* The new itemization: chunk by chunk, the last one's records but for the chunks made again, each
- * at the bases the driver derived, its suppliers', boundaries' and paragraphs' numbers moved to
- * them and its source origins past the edit moved by it. */
-/* The bases the driver derived for the chunks of the last itemization, in order: each the last
- * chunk's own, moved by what the chunks made again before it added in each numbering. The
- * sequence's chunk (litryn_driver_sequence_chunk) gives the same in logarithmic time; read in order
- * past every chunk, they cost a sum each. */
+/* What the chunks made again so far added in each numbering, modular. */
 typedef struct shift
 {
-    size_t logical, item, mapping, supplier, next;
+    size_t logical, item, mapping;
 } shift;
 
-/* Past chunk `i`: when it was made again, what it added since. Modular: exact either way. */
-static void move_past(const drive *d, shift *s, size_t i)
+/* The chunk that stood at `was` as `m` made it, after the chunks before it, and the edit stated
+ * in every numbering: a run for each chunk whose records were made. */
+static litryn_result put_chunk(drive *d, litryn_text_itemization *r, const made_chunk *m,
+                               const litryn_text_cursor *at, shift *past)
 {
-    const made_chunk *made = d->made.data;
-    if (s->next < d->made.length && made[s->next].at == i)
+    const litryn_text_place *was = &at->at;
+    const litryn_text_chunk *k = m->one ? chunk_alone(m->one) : was->chunk;
+    const litryn_text_supplier *suppliers = m->one ? m->one->suppliers.data : d->suppliers.data;
+    /* Its paragraph as it was but for the text now in it. */
+    litryn_text_paragraph p = litryn_text_place_paragraph(was);
+    litryn_text_paragraph_record record = p.record ? *p.record : (litryn_text_paragraph_record){0};
+    p.logical_start -= was->logical;
+    p.first_item -= was->item;
+    p.first_mapping -= was->mapping;
+    if (m->one)
     {
-        const litryn_text_chunk *now =
-            ((const litryn_text_chunk_place *)made[s->next].one->chunks.data)[0].chunk;
-        const litryn_text_chunk *was = d->was->chunks[i].chunk;
-        s->logical += now->byte_count - was->byte_count;
-        s->item += now->item_count - was->item_count;
-        s->mapping += now->mapping_count - was->mapping_count;
-        s->supplier += made[s->next].one->suppliers.length - was->supplier_count;
-        ++s->next;
+        const litryn_text_paragraph *one = &m->one->chunks.last.part->paragraph;
+        p.logical_length = one->logical_length;
+        p.item_count = one->item_count;
+        p.mapping_count = one->mapping_count;
+        record.malformed = one->record->malformed;
+        if (m->one->suppliers.length != k->supplier_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
+    else
+    {
+        DRIVE_TRY(suppliers_of(was, &d->suppliers));
+        litryn_text_supplier *moved = d->suppliers.data;
+        suppliers = moved;
+        for (size_t s = 0; s < k->supplier_count; ++s)
+        {
+            if (k->reaches[s].mapped && litryn_text_supplier_positioned(&moved[s]) &&
+                litryn_edit_index_side(&d->source_index, moved[s].origin_base,
+                                       &moved[s].origin_base) == LITRYN_EDIT_INSIDE)
+            {
+                return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
+            }
+        }
+    }
+    if (p.record && !litryn_content_move_marker(&d->source_index, &p))
+    {
+        return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK); /* Made again by the edit. */
+    }
+    p.record = p.record ? &record : NULL;
+    DRIVE_TRY(litryn_text_build_add(&r->chunks, r->chunk_allocator,
+                                    &(litryn_text_made){.chunk = k,
+                                                        .suppliers = suppliers,
+                                                        .paragraph = p.record ? &p : NULL,
+                                                        .typography = r->typography}));
+    litryn_text_build_stand_for(&r->chunks, at);
+    if (!m->one)
+    {
+        return LITRYN_OK;
+    }
+    litryn_edit_map *map = &d->result->map;
+    const litryn_text_chunk *old = was->chunk;
+#define RUN(space, first, count) \
+    DRIVE_TRY( \
+        litryn_edit_map_state(map, LITRYN_EDIT_##space, first, (first) + old->count, k->count))
+    RUN(LOGICAL, was->logical, byte_count);
+    RUN(ITEMS, was->item, item_count);
+    RUN(MAPPINGS, was->mapping, mapping_count);
+#undef RUN
+    /* Modular: exact either way. */
+    past->logical += k->byte_count - old->byte_count;
+    past->item += k->item_count - old->item_count;
+    past->mapping += k->mapping_count - old->mapping_count;
+    return litryn_edit_map_state(map, LITRYN_EDIT_CHUNKS, m->at, m->at + 1, 1);
 }
 
+/* The new itemization: the last one's chunks by reference, their paragraphs in them, but for
+ * those made again, each at the base the driver derived, its source origins past the edit moved by
+ * it. */
 static litryn_result assemble(drive *d, const litryn_driver_sequence *chunks,
                               litryn_text_itemization *r)
 {
@@ -3293,161 +3345,53 @@ static litryn_result assemble(drive *d, const litryn_driver_sequence *chunks,
     const size_t m = d->made.length;
     size_t totals[LITRYN_DRIVER_SPACES];
     litryn_driver_sequence_totals(chunks, totals);
-    shift past = {0};
 #define TOTAL(k) totals[LITRYN_CONTENT_CHUNK_##k]
-    litryn_edit_map *map = &d->result->map;
-    /* Bytes: the last ones in runs between the paragraphs made again. */
-    DRIVE_TRY(litryn_vector_reserve_exact(&r->bytes, TOTAL(BYTES)));
-    size_t from = 0;
+    litryn_text_cursor cursor = {0};
+    shift past = {0};
+    size_t from = 0; /* The first chunk after the last one made. */
     for (size_t j = 0; j <= m; ++j)
     {
         const size_t at = j < m ? made[j].at : n;
-        const size_t end = at < n ? v->chunks[at].logical : v->utf8_length;
-        DRIVE_TRY(litryn_vector_append(&r->bytes, v->utf8 + v->chunks[from].logical,
-                                       end - v->chunks[from].logical));
-        if (j < m)
-        {
-            const litryn_text_chunk *k =
-                ((const litryn_text_chunk_place *)made[j].one->chunks.data)[0].chunk;
-            DRIVE_TRY(litryn_vector_append(&r->bytes, k->bytes, k->byte_count));
-            from = at + 1;
-        }
-    }
-    /* Paragraphs: the same records at their chunks' bases, a made one's counts its own. */
-    DRIVE_TRY(litryn_vector_reserve_exact(&r->paragraphs, v->paragraph_count));
-    DRIVE_TRY(litryn_vector_append(&r->paragraphs, v->paragraphs, v->paragraph_count));
-    litryn_text_paragraph *paragraphs = r->paragraphs.data;
-    for (size_t i = 0; i < v->paragraph_count; move_past(d, &past, i++))
-    {
-        /* A block picture's paragraph names no artwork (chunked_alone): its empty name, held by
-         * the last itemization, is the static one, which no itemization's release can take. */
-        paragraphs[i].object_resource = paragraphs[i].object ? "" : paragraphs[i].object_resource;
-        /* Modular: exact either way. */
-        paragraphs[i].logical_start += past.logical;
-        paragraphs[i].first_item += past.item;
-        paragraphs[i].first_mapping += past.mapping;
-    }
-    for (size_t j = 0; j < m; ++j)
-    {
-        const litryn_text_paragraph *one = made[j].one->paragraphs.data;
-        litryn_text_paragraph *p = &paragraphs[made[j].at];
-        p->logical_length = one->logical_length;
-        p->item_count = one->item_count;
-        p->mapping_count = one->mapping_count;
-        p->malformed = one->malformed;
-    }
-    /* An empty body's marker, a place in the source: through the map. */
-    for (size_t i = 0; i < v->paragraph_count; ++i)
-    {
-        if (!litryn_content_move_marker(&d->source_index, &paragraphs[i]))
-        {
-            return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK); /* Made again by the edit. */
-        }
-    }
-    /* Boundaries, each its chunk's: at its chunk's base, its origin through the map. */
-    DRIVE_TRY(litryn_vector_reserve_exact(&r->boundaries, v->boundary_count));
-    DRIVE_TRY(litryn_vector_append(&r->boundaries, v->boundaries, v->boundary_count));
-    litryn_text_boundary *boundaries = r->boundaries.data;
-    past = (shift){0};
-    size_t b = 0;
-    for (size_t i = 0; i < n; move_past(d, &past, i++))
-    {
-        /* Those its last chunk held, before the next one's start: a made one holds none more. */
-        const size_t end = i + 1 < n ? v->chunks[i + 1].logical : SIZE_MAX;
-        for (; b < v->boundary_count && v->boundaries[b].logical_offset < end; ++b)
-        {
-            litryn_text_boundary *x = &boundaries[b];
-            x->logical_offset += past.logical;
-            if (!litryn_content_move_boundary(&d->source_index, x))
-            {
-                return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK); /* Made again by the edit. */
-            }
-        }
-    }
-    /* Chunks, each held, and suppliers, a taken one's origins through the map. */
-    DRIVE_TRY(litryn_vector_reserve_exact(&r->suppliers, TOTAL(SUPPLIERS)));
-    DRIVE_TRY(litryn_vector_reserve_exact(&r->chunks, n));
-    past = (shift){0};
-    from = 0;
-    for (size_t j = 0; j <= m; ++j)
-    {
-        const size_t at = j < m ? made[j].at : n;
-        const litryn_content_shift delta = {
-            .logical = past.logical, .items = past.item, .mappings = past.mapping};
+        const litryn_text_place *was = at < n ? litryn_text_place_at(&cursor, v->chunks, at) : NULL;
         bool refused = false;
-        DRIVE_TRY(litryn_content_take_places(r, v, from, at, &delta, &d->source_index, &refused));
+        DRIVE_TRY(litryn_text_build_take(&r->chunks, r->chunk_allocator, v->chunks, from, at,
+                                         &d->source_index, &d->result->work.copied, &refused));
         if (refused)
         {
             return refuse_drive(d, LITRYN_CONTENT_DRIVE_CHUNK);
         }
-        if (j == m)
+        if (was && d->outcome == LITRYN_CONTENT_DRIVE_NONE)
         {
-            break;
+            DRIVE_TRY(put_chunk(d, r, &made[j], &cursor, &past));
         }
-        const litryn_text_chunk_place *was = &v->chunks[at];
-        const litryn_text_itemization *one = made[j].one;
-        const litryn_text_chunk *k = ((const litryn_text_chunk_place *)one->chunks.data)[0].chunk;
-        const size_t first = r->suppliers.length;
-        if (first != was->supplier + past.supplier || one->suppliers.length != k->supplier_count)
+        if (d->outcome != LITRYN_CONTENT_DRIVE_NONE)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            return LITRYN_OK;
         }
-        DRIVE_TRY(litryn_vector_append(&r->suppliers, one->suppliers.data, one->suppliers.length));
-        const litryn_text_chunk_place place = {.chunk = k,
-                                               .logical = was->logical + past.logical,
-                                               .item = was->item + past.item,
-                                               .mapping = was->mapping + past.mapping,
-                                               .supplier = first};
-        if (k->bytes_held > SIZE_MAX - r->chunk_bytes)
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        DRIVE_TRY(litryn_vector_append(&r->chunks, &place, 1));
-        litryn_text_chunk_hold(k);
-        r->chunk_bytes += k->bytes_held;
-        move_past(d, &past, at);
         from = at + 1;
     }
     /* The last bases, the driver's sums. */
-    if (b != v->boundary_count || r->bytes.length != TOTAL(BYTES) ||
+    if (v->utf8_length + past.logical != TOTAL(BYTES) ||
         v->item_count + past.item != TOTAL(ITEMS) ||
-        v->mapping_count + past.mapping != TOTAL(MAPPINGS) ||
-        r->suppliers.length != TOTAL(SUPPLIERS))
+        v->mapping_count + past.mapping != TOTAL(MAPPINGS))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     r->item_count = TOTAL(ITEMS);
     r->mapping_count = TOTAL(MAPPINGS);
-    r->chunk_logical = r->bytes.length;
-    for (size_t c = 0; c < m; ++c)
-    {
-        /* Each chunk made, a run in every numbering. */
-        const size_t p = made[c].at;
-        const litryn_text_chunk_place *old = &v->chunks[p];
-        const litryn_text_chunk *k = ((const litryn_text_chunk_place *)r->chunks.data)[p].chunk;
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_LOGICAL, old->logical,
-                                        old->logical + old->chunk->byte_count, k->byte_count));
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_ITEMS, old->item,
-                                        old->item + old->chunk->item_count, k->item_count));
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_MAPPINGS, old->mapping,
-                                        old->mapping + old->chunk->mapping_count,
-                                        k->mapping_count));
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_SUPPLIERS, old->supplier,
-                                        old->supplier + old->chunk->supplier_count,
-                                        k->supplier_count));
-        DRIVE_TRY(litryn_edit_map_state(map, LITRYN_EDIT_CHUNKS, p, p + 1, 1));
-    }
+    r->chunk_logical = TOTAL(BYTES);
+    r->ended = true;
 #undef TOTAL
     return LITRYN_OK;
 }
 
 /* What a run of walks made: the last realization's numbers it replaced, from (`from`, at its
  * chunk `from_chunk`) to its end (`to`, chunk `to_chunk`), and the result's that stand there, from
- * (`now`) to their end (`made`). */
+ * (`now`, `now_chunk`) to their end (`made`, `made_chunk`). */
 typedef struct walk_run
 {
     litryn_content_base from, to, now, made;
-    size_t from_chunk, to_chunk;
+    size_t from_chunk, to_chunk, now_chunk, made_chunk;
 } walk_run;
 
 /* A walk of the story's text resumed where a chunk begins (resume_state), for the realization the
@@ -3465,8 +3409,7 @@ typedef struct resumed
     litryn_semantic_pages quiet;
     litryn_content_assembly *assembly; /* The walk's, paused or done. */
     bool started, walking, refused, before_gap;
-    size_t old; /* The last realization's chunks before it are in the result. */
-    positions declared;
+    size_t old;            /* The last realization's chunks before it are in the result. */
     size_t child;          /* With `walking`: the item of the text the walk paused before. */
     size_t gradients_from; /* The store's gradients where the walk began. */
     /* The text's children now and before the edit: a chunk of the last realization whose item
@@ -3499,93 +3442,31 @@ static litryn_result begin_run(resumed *rd)
     return litryn_vector_append(&rd->runs, &run, 1);
 }
 
-static bool old_base_of(const drive *d, size_t j, litryn_content_base *out)
+/* Where chunk `j` of the last realization starts in each numbering, its own cut's where a walk
+ * resumes before it (resumes_at); past the last chunk, the counts. */
+static litryn_content_base old_base_of(const drive *d, size_t j)
 {
     const litryn_text_itemization_view *v = d->was;
-    size_t contexts = 0;
-    const litryn_typography_context *cs =
-        litryn_typography_store_contexts(d->last->store, &contexts);
     if (j >= v->chunk_count)
     {
-        *out = (litryn_content_base){.logical = v->utf8_length,
+        const litryn_text_base end = litryn_text_sequence_end(v->chunks);
+        return (litryn_content_base){.logical = v->utf8_length,
                                      .item = v->item_count,
                                      .mapping = v->mapping_count,
-                                     .supplier = v->supplier_count,
-                                     .boundary = v->boundary_count,
-                                     .occurrence = d->last->occurrence_count,
-                                     .context = contexts,
-                                     .edge = SIZE_MAX};
-        return true;
+                                     .occurrence = end.occurrence,
+                                     .context = end.context,
+                                     .child = end.child};
     }
-    const litryn_text_chunk_place *p = &v->chunks[j];
-    litryn_driver_chunk chunk;
-    if (litryn_driver_sequence_chunk(d->last->chunks, j, &chunk) != LITRYN_OK)
-    {
-        return false;
-    }
-    *out = (litryn_content_base){.logical = p->logical,
+    litryn_text_cursor cursor = {0};
+    const litryn_text_place *p = litryn_text_place_at(&cursor, v->chunks, j);
+    return (litryn_content_base){.logical = p->logical,
                                  .item = p->item,
                                  .mapping = p->mapping,
-                                 .supplier = p->supplier,
-                                 .boundary = chunk.base[LITRYN_CONTENT_CHUNK_BOUNDARIES]};
-    if (!j)
-    {
-        /* Entering the story can establish a scope boundary. The first
-         * chunk counts it, but a resumed walk starts after that entry. */
-        const void *prefix = litryn_driver_sequence_prefix(d->last->chunks);
-        if (!prefix)
-        {
-            return false;
-        }
-        resume_state initial;
-        memcpy(&initial, prefix, sizeof(initial));
-        out->boundary = initial.initial_boundaries;
-    }
-    size_t o = SIZE_MAX;
-    for (size_t k = 0; o == SIZE_MAX && k < p->chunk->supplier_count; ++k)
-    {
-        const litryn_flow_owner *t = &v->suppliers[p->supplier + k].owner;
-        if ((t->domain == LITRYN_FLOW_AUTHORED || t->domain == LITRYN_FLOW_GENERATED) &&
-            t->occurrence && t->occurrence < d->last->occurrence_count)
-        {
-            o = t->occurrence;
-        }
-    }
-    if (o == SIZE_MAX)
-    {
-        o = paragraph_occurrence(v->paragraphs, v->paragraph_count, j);
-        if (!o || o >= d->last->occurrence_count)
-        {
-            return false;
-        }
-    }
-    /* Each occurrence's parent comes before it. */
-    while (litryn_content_previous_occurrence(d->last, o)->parent != 0)
-    {
-        const size_t parent = litryn_content_previous_occurrence(d->last, o)->parent;
-        if (parent == SIZE_MAX || parent >= o)
-        {
-            return false;
-        }
-        o = parent;
-    }
-    const litryn_content_occurrence *item = litryn_content_previous_occurrence(d->last, o);
-    const size_t c = j ? chunk.base[LITRYN_CONTENT_CHUNK_CONTEXTS]
-                       : litryn_content_previous_occurrence(d->last, 0)->context + 1;
-    if (!c || c > contexts || item->context >= contexts ||
-        (item->context >= c && (item->context != c || cs[c].identity.occurrence != o)) ||
-        (cs[c - 1].identity.occurrence >= o && cs[c - 1].identity.occurrence != SIZE_MAX))
-    {
-        return false;
-    }
-    out->occurrence = o;
-    out->context = c;
-    out->edge = item->edge;
-    return true;
+                                 .occurrence = p->base.occurrence,
+                                 .context = p->base.context,
+                                 .child = p->base.child};
 }
 
-/* What the walks made before a taken run moved: its occurrences from `occurrence` on, its
- * contexts from `context` on, and its items' places among the text's. */
 /* How many boxes, tables and gradients the last realization held before its chunk `j`: what the
  * value the chunk before it handed on states (the sequence's first for the first), the store's
  * counts at the text's end. False where no walk resumes. */
@@ -3623,15 +3504,19 @@ static litryn_result take_to(resumed *rd, size_t at)
     drive *d = rd->d;
     builder *b = &rd->b;
     const litryn_text_itemization_view *v = d->was;
-    litryn_content_base from = {0};
-    litryn_content_base to;
-    if ((rd->old && !old_base_of(d, rd->old, &from)) || !old_base_of(d, at, &to) || at < rd->old ||
-        at > v->chunk_count || to.supplier < from.supplier || to.occurrence < from.occurrence ||
-        to.context < from.context || to.boundary < from.boundary || to.boundary > v->boundary_count)
+    const litryn_content_base from = rd->old ? old_base_of(d, rd->old) : (litryn_content_base){0};
+    const litryn_content_base to = old_base_of(d, at);
+    /* What the walks made before the text's first chunk has no chunk to lie in. */
+    const bool loose = litryn_content_occurrences_uncut(&b->occurrences) &&
+                       !litryn_text_build_count(&b->flow.result->chunks);
+    if (loose || at < rd->old || at > v->chunk_count || to.occurrence < from.occurrence ||
+        to.context < from.context)
     {
         rd->refused = true;
         return LITRYN_OK;
     }
+    /* The base of the first chunk taken. */
+    DRIVE_TRY(cut_here(b));
     litryn_typography_store *store = b->typography.result->store;
     /* The result's numbered records are the last one's before chunk `rd->old`: the root's, or
      * those a walk paused with as many of as the last one had there. */
@@ -3649,22 +3534,22 @@ static litryn_result take_to(resumed *rd, size_t at)
                                         .to = to,
                                         .first = rd->old,
                                         .end = at,
-                                        .child = rd->child,
                                         .items = b->flow.result,
                                         .store = store,
-                                        .occurrences = &d->result->occurrences,
-                                        .identities = &b->identities};
+                                        .restated = &d->result->work.copied};
     DRIVE_TRY(litryn_content_range_take(&range, &rd->refused));
     if (rd->refused)
     {
         return LITRYN_OK;
     }
+    DRIVE_TRY(litryn_content_occurrences_taken(&b->occurrences, &b->flow.result->chunks));
+    b->children = litryn_text_build_next(&b->flow.result->chunks).child;
+    litryn_vector_clear(&b->identities);
+    b->identified = litryn_content_occurrences_count(&b->occurrences);
     const size_t taken = at - rd->old;
     rd->taken_chunks += taken;
-    d->result->work.copied +=
-        taken + (to.occurrence - from.occurrence) + (to.context - from.context);
+    d->result->work.copied += to.context - from.context;
     rd->old = at;
-    rd->declared = at ? positions_now(b) : (positions){0};
     return LITRYN_OK;
 }
 
@@ -3673,7 +3558,7 @@ static bool walk_refused(const builder *b)
 {
     return b->report.outcome != LITRYN_CONTENT_REALIZED ||
            b->typography.resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED ||
-           b->flow.report.outcome != LITRYN_TEXT_ITEMIZED || b->undeclared;
+           b->flow.report.outcome != LITRYN_TEXT_ITEMIZED || b->undeclared || b->made_by_calls;
 }
 
 #define WALK_TRY(expr) \
@@ -3710,15 +3595,17 @@ static litryn_result start(resumed *rd)
         .configuration = litryn_authored_handle_null(),
         .root = litryn_authored_handle_null(),
         .generated_row = SIZE_MAX,
+        .bodies_from = SIZE_MAX,
         .report = {.work = {.flow = d->budget}},
     };
     rd->started = true;
 #define INIT(vector, type) \
     DRIVE_TRY(litryn_vector_init(&b->vector, bounded, sizeof(type), _Alignof(type)))
+    DRIVE_TRY(litryn_content_occurrences_init(&b->occurrences, bounded));
     INIT(identities, litryn_u64);
     INIT(reads, chunk_read);
     INIT(read_bytes, unsigned char);
-    INIT(handed, pause_point);
+    INIT(handed, resume_state);
     INIT(bindings, litryn_content_binding);
     INIT(stack, frame);
     INIT(bodies, open_body);
@@ -3834,7 +3721,8 @@ static litryn_result fresh(resumed *rd, size_t at, const resume_state *s, size_t
     b->typography.note_collected = false;
     b->typography.note_key = 0;
     litryn_vector_clear(&b->handed);
-    b->handed_base = f->result->chunks.length;
+    b->handed_base = litryn_text_build_count(&f->result->chunks);
+    b->bodies_from = s->collected ? b->handed_base : SIZE_MAX;
     litryn_content_assembly_destroy(rd->assembly);
     rd->assembly = NULL;
     rd->events = 0;
@@ -3876,7 +3764,8 @@ static litryn_result walk_on(resumed *rd, size_t pause)
                                             .resume = true,
                                             .resume_gap = rd->before_gap,
                                             .resume_child = rd->child,
-                                            .resume_occurrence = d->result->occurrences.length,
+                                            .resume_occurrence =
+                                                litryn_content_occurrences_count(&b->occurrences),
                                             .pause = pause};
         DRIVE_TRY(litryn_content_assembly_create(d->bounded, &ar, &rd->assembly));
         rd->met_notes = 0;
@@ -3961,14 +3850,12 @@ static litryn_result walk_on(resumed *rd, size_t pause)
 static litryn_content_base new_base(const resumed *rd)
 {
     const litryn_text_itemization *r = rd->b.flow.result;
-    return (litryn_content_base){.logical = r->bytes.length,
+    return (litryn_content_base){.logical = litryn_text_itemization_length(r),
                                  .item = r->item_count,
                                  .mapping = r->mapping_count,
-                                 .supplier = r->suppliers.length,
-                                 .boundary = r->boundaries.length,
-                                 .occurrence = rd->d->result->occurrences.length,
+                                 .occurrence = litryn_content_occurrences_count(&rd->b.occurrences),
                                  .context = rd->b.typography.result->store->contexts.length,
-                                 .edge = r->chunks.length};
+                                 .child = rd->b.children};
 }
 
 /* Whether chunk `at` of the last realization begins where a walk resumes: what the one before it
@@ -3986,10 +3873,21 @@ static bool resumes_at(const drive *d, size_t at)
     return s.resumable;
 }
 
-/* Last chunks [at, *end) made again by walking the text (litryn_driver_stage.make): the items
- * a splice replaced, or one chunk whose read or handed value changed, from the walk paused at
- * its start or one resumed there; on to the next chunk of the last that begins where a walk
- * resumes with an item no splice replaced, its item's, or to the text's end. */
+/* Whether chunk `k` of a run of walks stands as far past the run's start as chunk `was` of the last
+ * realization past what the run replaced. */
+static bool stands_as_far(const drive *d, const walk_run *run, const litryn_text_place *k,
+                          size_t was)
+{
+    const litryn_content_base then = old_base_of(d, was);
+    /* Modular: exact either way. */
+    return k->logical - run->now.logical == then.logical - run->from.logical &&
+           k->item - run->now.item == then.item - run->from.item &&
+           k->mapping - run->now.mapping == then.mapping - run->from.mapping &&
+           k->base.occurrence - run->now.occurrence == then.occurrence - run->from.occurrence &&
+           k->base.context - run->now.context == then.context - run->from.context &&
+           k->base.child - run->now.child == then.child - run->from.child;
+}
+
 /* The walk's chunks from `made_from` on declared to the build, each handing on what was met where
  * the next began, those before `at` (walked again from `from`) the driver's already; it ends
  * before the last realization's chunk `to`, handed `here` (NULL: at the text's end), before the
@@ -4001,43 +3899,34 @@ static litryn_result walked(resumed *rd, litryn_driver_build *build, size_t at, 
     drive *d = rd->d;
     builder *b = &rd->b;
     const litryn_text_itemization *r = b->flow.result;
-    const litryn_text_chunk_place *places = r->chunks.data;
-    const pause_point none = {0};
-    pause_point finish = {.at = positions_now(b)};
-    if (here)
+    const size_t count = litryn_text_build_count(&r->chunks);
+    litryn_text_cursor cursor = {0};
+    const resume_state none = {0};
+    walk_run *run = current_run(rd);
+    for (size_t k = made_from; k < count; ++k)
     {
-        finish.state = *here;
-    }
-    for (size_t k = made_from; k < r->chunks.length; ++k)
-    {
+        litryn_text_place place;
+        DRIVE_TRY(litryn_text_build_place(&b->flow.result->chunks, &cursor, k, &place));
         const size_t h = k + 1 - b->handed_base;
-        const pause_point *cut = k + 1 == r->chunks.length ? &finish
-                                 : h < b->handed.length    ? (const pause_point *)b->handed.data + h
-                                                           : &none;
-        /* One before `at`, made again as it was, is the driver's already. */
-        const bool again = k < made_from + (at - from);
+        const resume_state *on = k + 1 == count         ? (here ? here : &none)
+                                 : h < b->handed.length ? (const resume_state *)b->handed.data + h
+                                                        : &none;
+        /* One before `at`, made again as it was, is the driver's already: it and what follows it
+         * stand where they did. */
+        const size_t old = from + (k - made_from);
+        const bool again = old < at;
         litryn_driver_chunk was;
-        if (again && (litryn_driver_sequence_chunk(d->last->chunks, from + (k - made_from), &was) !=
-                          LITRYN_OK ||
-                      was.flags != paragraph_flags(r, k) ||
-                      was.count[LITRYN_CONTENT_CHUNK_BYTES] != places[k].chunk->byte_count ||
-                      was.count[LITRYN_CONTENT_CHUNK_ITEMS] != places[k].chunk->item_count ||
-                      was.count[LITRYN_CONTENT_CHUNK_MAPPINGS] != places[k].chunk->mapping_count ||
-                      was.count[LITRYN_CONTENT_CHUNK_SUPPLIERS] != places[k].chunk->supplier_count))
+        bool declared = false;
+        if ((again && (litryn_driver_sequence_chunk(d->last->chunks, old, &was) != LITRYN_OK ||
+                       was.flags != chunk_flags(b, place.part, k))) ||
+            (from < at && old <= at && !stands_as_far(d, run, &place, old)))
         {
             rd->refused = true;
             return LITRYN_OK;
         }
-        const positions before = rd->declared;
-        bool declared = false;
-        DRIVE_TRY(declare_chunk(b, again ? NULL : build, k, cut, &rd->met, &rd->declared, &rd->read,
-                                &declared));
-        /* A replayed prefix keeps its old chunk in the driver. Its counts
-         * must still name the same cuts in the records we just rebuilt. */
-        if (!declared || (again && (rd->declared.boundaries - before.boundaries !=
-                                        was.count[LITRYN_CONTENT_CHUNK_BOUNDARIES] ||
-                                    rd->declared.contexts - before.contexts !=
-                                        was.count[LITRYN_CONTENT_CHUNK_CONTEXTS])))
+        DRIVE_TRY(
+            declare_chunk(b, again ? NULL : build, &place, k, on, &rd->met, &rd->read, &declared));
+        if (!declared)
         {
             rd->refused = true;
             return LITRYN_OK;
@@ -4045,14 +3934,10 @@ static litryn_result walked(resumed *rd, litryn_driver_build *build, size_t at, 
         DRIVE_TRY(litryn_vector_append(&d->result->made, &k, 1));
     }
     ++rd->walks;
-    walk_run *run = current_run(rd);
     run->to_chunk = to;
     run->made = new_base(rd);
-    if (!old_base_of(d, to, &run->to))
-    {
-        rd->refused = true;
-        return LITRYN_OK;
-    }
+    run->made_chunk = count;
+    run->to = old_base_of(d, to);
     *end = to;
     rd->old = to;
     rd->walking = here != NULL;
@@ -4064,17 +3949,17 @@ static litryn_result walked(resumed *rd, litryn_driver_build *build, size_t at, 
 /* Whether chunk `j` of the last realization begins with an item of the text a splice replaced. */
 static bool replaced_chunk(const drive *d, size_t j)
 {
-    litryn_content_base ob;
     size_t now;
-    return old_base_of(d, j, &ob) && ob.edge != SIZE_MAX && !item_now(d, ob.edge, &now);
+    return !item_now(d, old_base_of(d, j).child, &now);
 }
 
 /* Whether chunk `j` of the last realization is a footnote's body, collected after the text. */
 static bool body_chunk(const resumed *rd, size_t j)
 {
-    litryn_content_base ob;
-    return j + 1 < rd->d->was->chunk_count && old_base_of(rd->d, j, &ob) &&
-           ob.edge == rd->old_children;
+    litryn_driver_chunk c;
+    return j + 1 < rd->d->was->chunk_count &&
+           litryn_driver_sequence_chunk(rd->d->last->chunks, j, &c) == LITRYN_OK &&
+           (c.flags & LITRYN_CONTENT_CHUNK_BODY);
 }
 
 /* Whether the authored update replaced the node a chunk is made from. */
@@ -4109,7 +3994,8 @@ static litryn_result walk_bodies(resumed *rd, const litryn_authored_handle *note
                                         .limits = q->limits,
                                         .resume = true,
                                         .resume_child = rd->children,
-                                        .resume_occurrence = d->result->occurrences.length,
+                                        .resume_occurrence =
+                                            litryn_content_occurrences_count(&b->occurrences),
                                         .pause = SIZE_MAX,
                                         .footnotes = notes,
                                         .footnote_count = count};
@@ -4269,18 +4155,15 @@ static litryn_result walk_body(resumed *rd, litryn_driver_build *build, size_t a
     {
         DRIVE_TRY(litryn_vector_append(&rd->notes, &waiting[rd->placed++], 1));
     }
-    const size_t made_from = b->flow.result->chunks.length;
+    const size_t made_from = litryn_text_build_count(&b->flow.result->chunks);
     if (!continued)
     {
         DRIVE_TRY(begin_run(rd));
         walk_run *run = current_run(rd);
         run->from_chunk = from;
         run->now = new_base(rd);
-        if (!old_base_of(d, from, &run->from))
-        {
-            rd->refused = true;
-            return LITRYN_OK;
-        }
+        run->now_chunk = made_from;
+        run->from = old_base_of(d, from);
     }
     DRIVE_TRY(walk_bodies(rd, rd->notes.data, rd->notes.length, last));
     if (rd->refused)
@@ -4305,6 +4188,10 @@ static litryn_result walk_body(resumed *rd, litryn_driver_build *build, size_t a
     return walked(rd, build, at, from, to, made_from, last ? NULL : &here, rd->children, end, made);
 }
 
+/* Last chunks [at, *end) made again by walking the text (litryn_driver_stage.make): the items
+ * a splice replaced, or one chunk whose read or handed value changed, from the walk paused at
+ * its start or one resumed there; on to the next chunk of the last that begins where a walk
+ * resumes with an item no splice replaced, its item's, or to the text's end. */
 static litryn_result walk_chunks(void *user, litryn_driver_build *build, size_t at, size_t *end,
                                  unsigned why, const void *prefix, const size_t *bases, bool *made)
 {
@@ -4352,26 +4239,25 @@ static litryn_result walk_chunks(void *user, litryn_driver_build *build, size_t 
             }
             memcpy(&s, handed, sizeof(s));
         }
-        litryn_content_base ob;
         litryn_driver_chunk chunk;
-        if (!s.resumable || !old_base_of(d, from, &ob) ||
+        if (!s.resumable ||
             litryn_driver_sequence_chunk(d->last->chunks, from, &chunk) != LITRYN_OK)
         {
             return LITRYN_OK;
         }
-        /* The item it begins with, now: the first of those a splice made in place of the items
-         * from the named one on, else the same node moved past the items the splices before it
-         * made. */
-        size_t child = ob.edge;
+        /* The first item after its cut, now: the first of those a splice made in place of the
+         * items from it on, else the same node moved past the items the splices before it made. */
+        const size_t then = old_base_of(d, from).child;
         const bool named = why == LITRYN_DRIVER_NAMED && from == at;
-        const size_t splice = named ? splice_from(d, child) : SIZE_MAX;
-        if (named ? splice == SIZE_MAX : !item_now(d, ob.edge, &child))
-        {
-            return LITRYN_OK;
-        }
-        if (named)
+        const size_t splice = named ? splice_from(d, then) : SIZE_MAX;
+        size_t child = 0;
+        if (splice != SIZE_MAX)
         {
             child = ((const splice_now *)d->now.data)[splice].item;
+        }
+        else if (!item_now(d, then, &child))
+        {
+            return LITRYN_OK;
         }
         litryn_authored_handle node;
         if (!named &&
@@ -4407,15 +4293,15 @@ static litryn_result walk_chunks(void *user, litryn_driver_build *build, size_t 
     if (to + 1 < n)
     {
         litryn_driver_chunk next;
-        litryn_content_base kept;
+        const size_t kept = old_base_of(d, to).child;
         litryn_authored_handle node;
         DRIVE_TRY(litryn_driver_sequence_chunk(d->last->chunks, to, &next));
-        if (!old_base_of(d, to, &kept) || !item_now(d, kept.edge, &pause) || pause < rd->child)
+        if (!item_now(d, kept, &pause) || pause < rd->child)
         {
             return LITRYN_OK;
         }
         /* Before an item of the text, or after its last before the footnotes' bodies. */
-        if (kept.edge == rd->old_children
+        if (kept == rd->old_children
                 ? pause != rd->children
                 : litryn_authored_result_child(q->authored, q->text, pause, &node) != LITRYN_OK ||
                       (litryn_u64)node.index + 1 != next.identity)
@@ -4433,18 +4319,15 @@ static litryn_result walk_chunks(void *user, litryn_driver_build *build, size_t 
     {
         to = n;
     }
-    const size_t made_from = r->chunks.length;
+    const size_t made_from = litryn_text_build_count(&r->chunks);
     if (!continued)
     {
         DRIVE_TRY(begin_run(rd));
         walk_run *run = current_run(rd);
         run->from_chunk = from;
         run->now = new_base(rd);
-        if (!old_base_of(d, from, &run->from))
-        {
-            rd->refused = true;
-            return LITRYN_OK;
-        }
+        run->now_chunk = made_from;
+        run->from = old_base_of(d, from);
     }
     DRIVE_TRY(walk_on(rd, pause));
     if (rd->refused)
@@ -4458,7 +4341,6 @@ static litryn_result walk_chunks(void *user, litryn_driver_build *build, size_t 
         /* Paused before the footnotes' bodies, as a full walk is as it enters the first. */
         if (pause == rd->children)
         {
-            b->notes = true;
             WALK_TRY(before_body(b));
         }
         here = resume_here(b);
@@ -4533,18 +4415,19 @@ static litryn_result drive_resumed(drive *d, litryn_content_realization *result)
         status = take_to(&rd, d->was->chunk_count);
     }
     builder *b = &rd.b;
-    if (status == LITRYN_OK && walked.outcome == LITRYN_DRIVER_TAKEN && !rd.refused && rd.walks)
+    for (size_t k = 0; status == LITRYN_OK && walked.outcome == LITRYN_DRIVER_TAKEN &&
+                       !rd.refused && k < rd.runs.length;
+         ++k)
     {
-        status = mark_edges(b);
+        const walk_run *run = (const walk_run *)rd.runs.data + k;
+        status = mark_edges(b, run->now_chunk, run->made_chunk);
     }
     const litryn_text_itemization *r = rd.started ? b->flow.result : NULL;
     if (status == LITRYN_OK &&
         (walked.outcome != LITRYN_DRIVER_TAKEN || rd.refused || !rd.walks || !r ||
          walk_refused(b) || rd.placed != rd.waiting.length || rd.covered != d->splice_count ||
          b->report.work.flow.exceeded != LITRYN_FLOW_LIMIT_NONE ||
-         litryn_driver_sequence_count(chunks) != r->chunks.length ||
-         r->chunks.length != r->paragraphs.length + 1 ||
-         b->identities.length != result->occurrences.length))
+         litryn_driver_sequence_count(chunks) != litryn_text_build_count(&r->chunks) || !r->ended))
     {
         refuse_drive(d, rd.refused || walked.outcome == LITRYN_DRIVER_TAKEN
                             ? LITRYN_CONTENT_DRIVE_ITEM
@@ -4564,13 +4447,12 @@ static litryn_result drive_resumed(drive *d, litryn_content_realization *result)
             RANGE(LOGICAL, logical);
             RANGE(ITEMS, item);
             RANGE(MAPPINGS, mapping);
-            RANGE(SUPPLIERS, supplier);
             RANGE(OCCURRENCES, occurrence);
             RANGE(CONTEXTS, context);
 #undef RANGE
             status = status == LITRYN_OK
                          ? litryn_edit_map_state(map, LITRYN_EDIT_CHUNKS, run->from_chunk,
-                                                 run->to_chunk, run->made.edge - run->now.edge)
+                                                 run->to_chunk, run->made_chunk - run->now_chunk)
                          : status;
         }
     }
@@ -4579,7 +4461,7 @@ static litryn_result drive_resumed(drive *d, litryn_content_realization *result)
         result->chunks = chunks;
         chunks = NULL;
         /* Every chunk not taken was made by a walk; each read asked compared with what was. */
-        result->work.made = r->chunks.length - rd.taken_chunks;
+        result->work.made = litryn_text_build_count(&r->chunks) - rd.taken_chunks;
         result->work.compared = walked.reads;
         result->reads_kept = !walked.read_dirty;
         d->outcome = LITRYN_CONTENT_DRIVE_TAKEN;
@@ -4615,15 +4497,17 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
                                  litryn_allocator bounded)
 {
     const litryn_content_drive_request *q = d->request;
-    if (!d->last->chunks || !d->last->occurrence_count ||
+    if (!d->last->chunks || !litryn_text_sequence_end(d->was->chunks).occurrence ||
         d->was->chunk_count != d->was->paragraph_count + 1 ||
         litryn_authored_result_source_count(q->authored) != 1)
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_STORY);
     }
-    const litryn_content_occurrence *first = litryn_content_previous_occurrence(d->last, 0);
+    litryn_text_cursor cursor = {0};
+    const litryn_content_occurrence first =
+        litryn_content_occurrence_at(d->was->chunks, &cursor, 0);
     if (litryn_driver_sequence_count(d->last->chunks) != d->was->chunk_count ||
-        first->parent != SIZE_MAX)
+        first.parent != SIZE_MAX)
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_ITEM);
     }
@@ -4635,12 +4519,13 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
      * fragment log, and the walk takes each object with its chunk. */
     for (size_t k = 0; k < d->splice_count; ++k)
     {
-        if (!d->splices[k].paired || d->splices[k].made != 1 || d->was->object_count)
+        if (!d->splices[k].paired || d->splices[k].made != 1 ||
+            litryn_text_sequence_has_objects(d->was->chunks))
         {
             return drive_resumed(d, result);
         }
     }
-    if (!litryn_authored_handle_equal(first->authored, q->text))
+    if (!litryn_authored_handle_equal(first.authored, q->text))
     {
         return refuse_drive(d, LITRYN_CONTENT_DRIVE_ITEM);
     }
@@ -4708,29 +4593,14 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
 #define INIT(name, type) \
     DRIVE_TRY(litryn_vector_init(&r->name, retained, sizeof(type), _Alignof(type)))
     INIT(bytes, unsigned char);
-    INIT(paragraphs, litryn_text_paragraph);
     INIT(items, litryn_text_item);
     INIT(mappings, litryn_text_mapping);
-    INIT(boundaries, litryn_text_boundary);
     INIT(objects, litryn_text_object);
-    INIT(math_bytes, unsigned char);
 #undef INIT
-    /* Where the display that holds its source index may keep them (litryn_text_source_index). */
-    DRIVE_TRY(litryn_vector_init(&r->chunks, d->chunk_allocator, sizeof(litryn_text_chunk_place),
-                                 _Alignof(litryn_text_chunk_place)));
-    DRIVE_TRY(litryn_vector_init(&r->suppliers, d->chunk_allocator, sizeof(litryn_text_supplier),
-                                 _Alignof(litryn_text_supplier)));
     DRIVE_TRY(assemble(d, chunks, r));
     if (d->outcome != LITRYN_CONTENT_DRIVE_NONE)
     {
         return LITRYN_OK;
-    }
-    /* Its occurrences: the last ones', the same nodes in the same places. */
-    DRIVE_TRY(litryn_vector_reserve_exact(&result->occurrences, d->last->occurrence_count));
-    for (size_t i = 0; i < d->last->occurrence_count; ++i)
-    {
-        DRIVE_TRY(litryn_vector_append(&result->occurrences,
-                                       litryn_content_previous_occurrence(d->last, i), 1));
     }
     /* The chunks made again, by index. */
     const made_chunk *made = d->made.data;
@@ -4739,10 +4609,8 @@ static litryn_result drive_build(drive *d, litryn_content_realization *result,
     {
         DRIVE_TRY(litryn_vector_append(&result->made, &made[i].at, 1));
     }
-    result->work = (litryn_stage_count){.made = d->made.length,
-                                        .copied = r->chunks.length - d->made.length +
-                                                  d->last->occurrence_count,
-                                        .compared = walked.reads};
+    result->work.made = d->made.length;
+    result->work.compared = walked.reads;
     result->reads_kept = !walked.read_dirty;
     d->outcome = LITRYN_CONTENT_DRIVE_TAKEN;
     return LITRYN_OK;
@@ -4806,9 +4674,7 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
                                             litryn_content_realization **out)
 {
     if (!litryn_allocator_is_valid(allocator) || !request || !request->last || !request->source ||
-        !request->authored || !outcome || !out ||
-        request->last->stride < sizeof(litryn_content_occurrence) ||
-        (request->splice_count && !request->splices) ||
+        !request->authored || !outcome || !out || (request->splice_count && !request->splices) ||
         request->limits.storage_bytes < sizeof(litryn_content_realization))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -4851,13 +4717,8 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
                           .max_logical = l->logical_bytes},
                .splices = request->splices,
                .splice_count = request->splice_count};
-    status = litryn_vector_init(&result->occurrences, bounded, sizeof(litryn_content_occurrence),
-                                _Alignof(litryn_content_occurrence));
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_init(&result->commands, bounded, sizeof(command_copy),
-                                    _Alignof(command_copy));
-    }
+    status = litryn_vector_init(&result->commands, bounded, sizeof(command_copy),
+                                _Alignof(command_copy));
     if (status == LITRYN_OK)
     {
         status = litryn_vector_init(&result->made, bounded, sizeof(size_t), _Alignof(size_t));
@@ -4875,6 +4736,11 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     if (status == LITRYN_OK)
     {
         status = litryn_vector_init(&d.ends, bounded, sizeof(bool), _Alignof(bool));
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_vector_init(&d.suppliers, bounded, sizeof(litryn_text_supplier),
+                                    _Alignof(litryn_text_supplier));
     }
     if (status == LITRYN_OK)
     {
@@ -4910,6 +4776,7 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     litryn_vector_destroy(&d.made);
     litryn_vector_destroy(&d.fragments);
     litryn_vector_destroy(&d.ends);
+    litryn_vector_destroy(&d.suppliers);
     litryn_vector_destroy(&d.read);
     litryn_vector_destroy(&d.changed);
     litryn_vector_destroy(&d.now);
@@ -4960,6 +4827,8 @@ litryn_result litryn_content_realize_driven(litryn_allocator allocator,
     }
     result->typography->authored = NULL;
     result->driven = true;
+    result->from = d.was->chunks;
+    litryn_text_sequence_hold(result->from);
     result->collected = request->last->collected;
     *outcome = LITRYN_CONTENT_DRIVE_TAKEN;
     *out = result;

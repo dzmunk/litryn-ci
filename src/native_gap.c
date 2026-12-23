@@ -132,7 +132,7 @@ static litryn_result edge_components(const litryn_evaluated_snapshot *s, size_t 
                                      litryn_native_gap_placements *v, litryn_native_gap_limits l,
                                      size_t *first, size_t *last)
 {
-    size_t at = 0;
+    litryn_text_cursor at = {0};
     *first = SIZE_MAX;
     *last = 0;
     size_t probes = 0;

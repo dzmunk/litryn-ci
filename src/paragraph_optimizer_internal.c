@@ -666,6 +666,16 @@ static litryn_optimizer_cut widow_cut(const builder *b, size_t pi,
     return (litryn_optimizer_cut){.line = line, .region = active_line(b, at)->flow.region};
 }
 
+/* The region of the last line before the active group: its own, or, where held lines end there,
+ * the walk's (litryn_optimizer_walk). */
+static size_t line_region(const litryn_paragraph_optimizer_result *r, size_t line)
+{
+    size_t slot = line;
+    return litryn_plan_ranges_held(&r->held_lines, line, &slot)
+               ? r->held_region
+               : ((const litryn_paragraph_optimizer_line *)r->lines.data)[slot].flow.region;
+}
+
 litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t first, size_t last,
                                                              size_t *cause,
                                                              litryn_optimizer_cut *cut)
@@ -685,8 +695,7 @@ litryn_paragraph_keep_reason litryn_optimizer_keep_violation(builder *b, size_t 
         {
             const size_t at = ps[pi - b->result->held_paragraphs.held].first_line;
             const size_t region = active_line(b, at)->flow.region;
-            top =
-                !at || litryn_paragraph_optimizer_line_at(b->result, at - 1).flow.region != region;
+            top = !at || line_region(b->result, at - 1) != region;
             if (top && region < f->region_count &&
                 (region + 1 >= f->region_count ||
                  litryn_paragraph_flow_region(f, region + 1).extent <=
@@ -1768,12 +1777,11 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
             return LITRYN_OK;
         }
     }
-    /* A local edit: the driver's walk over the last generation, which takes every paragraph it
-     * does not place; else every paragraph is placed from where it left off. */
+    /* A local edit: a walk over the last generation, which takes every paragraph it does not place;
+     * else every paragraph is placed. */
     placer walker = {.b = b, .segment = segment, .base_request = st.base_request};
-    size_t from = 0;
     bool walked = false;
-    TRY(litryn_optimizer_walk(b, place_from, build_cold, &walker, &from, &st.automatic, &walked));
+    TRY(litryn_optimizer_walk(b, place_from, build_cold, &walker, &st.automatic, &walked));
     if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
     {
         return LITRYN_OK;
@@ -1781,7 +1789,7 @@ static litryn_result build(builder *b, litryn_optimizer_segment_fn segment)
     b->request = st.base_request;
     if (!walked)
     {
-        st.pi = st.group = from;
+        st.pi = st.group = 0;
         TRY(place(b, segment, &st, SIZE_MAX));
         if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
         {
@@ -2598,7 +2606,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     if (status == LITRYN_OK)
     {
-        status = litryn_plan_ranges_init(&b.result->selections, allocator);
+        status = litryn_plan_ranges_init(&b.result->held_lines, allocator);
     }
     if (status == LITRYN_OK && request->tracking_policy)
     {
@@ -2782,7 +2790,7 @@ litryn_result litryn_optimizer_build_common(litryn_allocator allocator,
     }
     else
     {
-        b.report.held_selection_lines = b.result->selections.held;
+        b.report.held_selection_lines = b.result->held_lines.held;
         b.report.result = b.result;
     }
     if (status == LITRYN_OK)
@@ -2807,8 +2815,10 @@ void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *r)
         return;
     }
     litryn_tracking_destroy(r->tracking);
+    litryn_driver_sequence_drop(r->plans);
+    litryn_driver_sequence_drop(r->starts);
     litryn_plan_ranges_destroy(&r->held_paragraphs);
-    litryn_plan_ranges_destroy(&r->selections);
+    litryn_plan_ranges_destroy(&r->held_lines);
     litryn_vector_destroy(&r->tracking_lines);
     litryn_font_expansion_destroy(r->expansion);
     litryn_vector_destroy(&r->expansion_lines);

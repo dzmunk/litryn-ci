@@ -107,6 +107,12 @@ static size_t common(const litryn_optimizer_region_store *a, const litryn_optimi
     return matched;
 }
 
+size_t litryn_optimizer_regions_from(const litryn_optimizer_region_store *a,
+                                     const litryn_optimizer_region_store *b)
+{
+    return a->count != b->count ? SIZE_MAX : a->count - common(a, b, true);
+}
+
 litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *store,
                                              const litryn_paragraph_flow *f,
                                              const litryn_optimizer_region_store *old,

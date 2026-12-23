@@ -1229,7 +1229,7 @@ static bool options_case(const char *text, const char *subject, const litryn_opt
     CHECK(litryn_vector_init(&bytes, a, 1, 1) == LITRYN_OK);
     litryn_source_edit edit;
     const litryn_result r = litryn_options_plan(a, f.source, id, 1, f.authored, call, subject,
-                                                changes, count, &bytes, &edit);
+                                                changes, count, &bytes, &edit, false);
     if (!expected)
     {
         if (r != LITRYN_ERROR_INVALID_ARGUMENT)
@@ -1256,14 +1256,14 @@ static bool options_case(const char *text, const char *subject, const litryn_opt
         test_allocator_state memory = {0};
         litryn_source_edit untouched = {0};
         CHECK(litryn_options_plan(test_allocator_make(&memory), f.source, id, 1, f.authored, call,
-                                  subject, changes, count, &bytes, &untouched) == LITRYN_OK);
+                                  subject, changes, count, &bytes, &untouched, false) == LITRYN_OK);
         const size_t sites = memory.attempts;
         for (size_t fail = 1; fail <= sites; ++fail)
         {
             memory.fail_on_attempt = memory.attempts + fail;
             CHECK(litryn_options_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
-                                      call, subject, changes, count, &bytes,
-                                      &untouched) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                                      call, subject, changes, count, &bytes, &untouched,
+                                      false) == LITRYN_ERROR_OUT_OF_MEMORY &&
                   !memory.live_count);
         }
     }
@@ -1284,7 +1284,7 @@ static bool own_options(void)
                        "\\block(Body){T}"));
     /* A list losing its last entry goes whole; a call with none gains one after its name. */
     CHECK(options_case("\\block(hyphenate:false){T}", NULL, &hyphenate_off, 1, "\\block{T}"));
-    CHECK(options_case("\\block{T}", NULL, &size, 1, "\\block(font-size:12pt){T}"));
+    CHECK(options_case("\\block{T}", NULL, &size, 1, "\\block(font-size: 12pt){T}"));
     CHECK(options_case("\\block{T}", NULL, &hyphenate_off, 1, "\\block{T}"));
     /* The list's spacing is followed. */
     const litryn_option_change both[] = {size, leading_off};
@@ -1357,7 +1357,7 @@ static bool exceptions_case(const char *text, const char *language, const char *
     bool declare = false;
     const litryn_result r =
         litryn_exceptions_plan(a, f.source, id, 1, f.authored, language, strlen(language), words,
-                               strlen(words), &bytes, &edit, &declare);
+                               strlen(words), &bytes, &edit, &declare, false);
     if (!expected)
     {
         CHECK(r == LITRYN_ERROR_INVALID_ARGUMENT && !bytes.length);
@@ -1384,7 +1384,7 @@ static bool exceptions_case(const char *text, const char *language, const char *
         litryn_vector_clear(&bytes);
         CHECK(litryn_exceptions_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
                                      language, strlen(language), words, strlen(words), &bytes,
-                                     &edit, &declare) == LITRYN_OK);
+                                     &edit, &declare, false) == LITRYN_OK);
         const size_t sites = memory.attempts;
         for (size_t fail = 1; fail <= sites; ++fail)
         {
@@ -1392,7 +1392,7 @@ static bool exceptions_case(const char *text, const char *language, const char *
             memory.fail_on_attempt = memory.attempts + fail;
             CHECK(litryn_exceptions_plan(test_allocator_make(&memory), f.source, id, 1, f.authored,
                                          language, strlen(language), words, strlen(words), &bytes,
-                                         &edit, &declare) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                                         &edit, &declare, false) == LITRYN_ERROR_OUT_OF_MEMORY &&
                   !memory.live_count && !bytes.length);
         }
     }

@@ -8,8 +8,7 @@ typedef struct litryn_hyphenation_provider_request
     size_t paragraph, logical_start, logical_length;
     const char *language;
     size_t language_length;
-    const unsigned char *utf8; /* Whole immutable itemization buffer; global byte coordinates. */
-    size_t utf8_length;
+    const unsigned char *utf8; /* The span's bytes, logical_length from logical_start. */
     const litryn_typesetting_view *typesetting; /* Operation-only view; restrict work to span. */
     size_t first_scalar, scalar_count, first_grapheme, grapheme_count;
 } litryn_hyphenation_provider_request;

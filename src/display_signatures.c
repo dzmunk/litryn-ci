@@ -1,9 +1,10 @@
 #include "text_display_internal.h"
 #include <string.h>
 
+/* A page's block's bytes: none for a page not signed. */
 static size_t block_size(const litryn_display_signatures *s)
 {
-    return sizeof(*s) + s->count * sizeof(size_t) + s->line_bytes + s->page_bytes;
+    return !s ? 0 : sizeof(*s) + s->count * sizeof(size_t) + s->line_bytes + s->page_bytes;
 }
 
 litryn_result litryn_signatures_pack(litryn_allocator a, const size_t *ends, size_t count,
@@ -41,7 +42,7 @@ litryn_result litryn_signatures_pack(litryn_allocator a, const size_t *ends, siz
     return LITRYN_OK;
 }
 
-void litryn_signatures_drop(litryn_display_signatures *s)
+static void signatures_drop(litryn_display_signatures *s)
 {
     if (s && !--s->references)
     {
@@ -56,7 +57,7 @@ void litryn_signatures_clear(litryn_allocator a, litryn_display_signatures *cons
     {
         for (size_t i = 0; i < count; ++i)
         {
-            litryn_signatures_drop(pages[i]);
+            signatures_drop(pages[i]);
         }
         litryn_deallocate(a, (void *)pages, count * sizeof(*pages),
                           _Alignof(litryn_display_signatures *));
@@ -85,7 +86,8 @@ litryn_result litryn_signatures_hold(litryn_allocator a, litryn_display_signatur
 }
 
 /* The signer may decide pending pages later. Capture its current references and
- * match numbers together, charging every held block at its full allocation. */
+ * match numbers together, charging every held block at its full allocation; a page left undecided
+ * has none. */
 litryn_result litryn_signatures_adopt(litryn_allocator a, litryn_allocator records,
                                       litryn_text_display_view *d,
                                       const litryn_text_display_signer *g, size_t limit)
@@ -118,7 +120,10 @@ litryn_result litryn_signatures_adopt(litryn_allocator a, litryn_allocator recor
             return LITRYN_ERROR_LIMIT;
         }
         d->storage_bytes += bytes;
-        TRY(litryn_signatures_hold(records, g->signatures[p], &pages[p], &d->counted));
+        REQUIRE(g->signatures[p] || g->deferred[p]);
+        TRY(g->signatures[p]
+                ? litryn_signatures_hold(records, g->signatures[p], &pages[p], &d->counted)
+                : LITRYN_OK);
         d->undecided_pages += g->deferred[p];
     }
     return LITRYN_OK;
@@ -146,10 +151,16 @@ bool litryn_text_display_same_page_lines(const litryn_text_display_view *a, size
            (b->matches && b->matches[p] == q && x->chunk->id && x->chunk->id == y->chunk->id);
 }
 
+/* Line `line`'s signature, empty on a page not signed. */
 static const unsigned char *line_at(const litryn_text_display_view *d, size_t line, size_t *length)
 {
     const size_t p = litryn_text_display_line_page(d, line);
     const litryn_display_signatures *s = d->signatures[p];
+    *length = 0;
+    if (!s)
+    {
+        return NULL;
+    }
     const size_t i = line - litryn_text_display_page_at(d, p).first_line;
     const size_t at = i ? s->ends[i - 1] : 0;
     *length = s->ends[i] - at;
@@ -167,5 +178,5 @@ bool litryn_text_display_same_signature(const litryn_text_display_view *d, size_
     size_t m;
     const unsigned char *x = line_at(d, li, &n);
     const unsigned char *y = line_at(o, ml, &m);
-    return n && n == m && !memcmp(x, y, n);
+    return x && y && n && n == m && !memcmp(x, y, n);
 }

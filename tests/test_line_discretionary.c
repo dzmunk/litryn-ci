@@ -4,6 +4,7 @@
 #include "litryn/syntax.h"
 #include "shaping_records.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
@@ -263,7 +264,7 @@ static litryn_result shape_fn(void *user, const litryn_typesetting_shape_request
             for (size_t c = 0; c < q->post_context_count; ++c)
                 b->calls[i].post += q->post_context[c].length;
             if (q->logical_length <= 128)
-                memcpy(b->calls[i].text, q->utf8 + q->logical_start, q->logical_length);
+                memcpy(b->calls[i].text, litryn_typesetting_shape_text(q), q->logical_length);
         }
         ++b->shapes;
         if (b->shape_failure == 1)
@@ -283,7 +284,7 @@ static litryn_result shape_fn(void *user, const litryn_typesetting_shape_request
     size_t start = 0;
     litryn_utf8_decoder d = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
-        if (litryn_utf8_decode_byte(&d, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&d, litryn_typesetting_shape_text(q)[i]))
         {
             if (n >= 8190)
                 return LITRYN_ERROR_LIMIT;
@@ -526,7 +527,7 @@ static bool policies(void)
         backend b = {.policy_kind = k};
         CHECK(prepare(&s, "ab­cd", &b, k % 3));
         unsigned char original[6];
-        memcpy(original, s.iv.utf8, 6);
+        memcpy(original, text_at(&s.iv, 0), 6);
         litryn_typesetting_glyph old[16];
         const size_t old_bytes = shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, sizeof old);
         CHECK(old_bytes != SIZE_MAX);
@@ -561,7 +562,7 @@ static bool policies(void)
         if (k == 2)
             CHECK(v.mappings[2].origin == LITRYN_LINE_DISCRETIONARY_INSERTION &&
                   v.mappings[2].logical_start == 4 && v.mappings[2].logical_length == 0);
-        CHECK(memcmp(original, s.iv.utf8, 6) == 0 &&
+        CHECK(text_reads(&s.iv, 0, original, 6) &&
               shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, old_bytes));
         CHECK(b.policies == 1 && b.calls[0].bot && b.calls[0].eot && b.calls[b.shapes - 1].bot &&
               b.calls[b.shapes - 1].eot);

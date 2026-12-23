@@ -14,9 +14,10 @@ typedef struct litryn_paragraph_number
  * (litryn_paragraph_number) in order: each a generated mapping of ASCII digits that is one whole
  * shaping run, no object, tab, drop cap or maths and joined to no neighbour, in a paragraph
  * without a styled first line. Every digit has the same break, grapheme, bidirectional, script
- * and joining classes, and a run's text is only context to the shaping of its neighbours. */
+ * and joining classes, and a run's text is only context to the shaping of its neighbours. `at`,
+ * the caller's place in the text, is left at the paragraph. */
 litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *, size_t pi,
-                                       litryn_vector *out);
+                                       litryn_text_cursor *at, litryn_vector *out);
 
 /* Exact normalized current input values, appended while the vector stays within `cap` bytes, each
  * distinct style of the paragraph written once and then named. No source handles, padding, owner

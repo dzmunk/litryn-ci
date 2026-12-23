@@ -1,5 +1,6 @@
-/* The changes the evaluated view reads from the realization and passes to its consumers. */
-#include "evaluated_ranges.h"
+/* The changes the evaluated view reads passes to its consumers. */
+#include "evaluated_view.h"
+#include <litryn/vector.h>
 
 #define TRY(expression) \
     do \
@@ -8,89 +9,6 @@
         if (status_ != LITRYN_OK) \
             return status_; \
     } while (0)
-
-/* A last number of space `s` a kept record names, moved by the runs that end at or before it. */
-static size_t moved_past(const litryn_edit_map *map, litryn_edit_space s, size_t at)
-{
-    return at == SIZE_MAX ? at : litryn_edit_map_past(map, s, at);
-}
-
-/* The realization already moved each supplier. Its displacement applies to both
- * source bases only when every positioned supplier moved by the same amount.
- * This handles edits on both sides of a note and multiple disjoint replacements. */
-static bool moved_sources(const litryn_text_supplier *was, const litryn_text_supplier *now,
-                          const litryn_text_chunk *chunk, litryn_evaluated_chunk_bases *b)
-{
-    size_t delta = 0;
-    bool found = false;
-    for (size_t i = 0; i < chunk->supplier_count; ++i)
-    {
-        if ((chunk->reaches && !chunk->reaches[i].mapped) ||
-            !litryn_text_supplier_positioned(&was[i]))
-        {
-            continue;
-        }
-        const size_t shift = now[i].origin_base - was[i].origin_base;
-        if (found && shift != delta)
-        {
-            return false;
-        }
-        delta = shift;
-        found = true;
-    }
-    /* Modular size_t arithmetic also covers deletion in a 32-bit build. */
-    if (b->source != UINT64_MAX)
-    {
-        b->source = (size_t)b->source + delta;
-    }
-    if (b->empty_source != UINT64_MAX)
-    {
-        b->empty_source = (size_t)b->empty_source + delta;
-    }
-    return true;
-}
-
-litryn_result litryn_evaluated_rebase(const litryn_evaluated_snapshot *before,
-                                      const litryn_text_itemization_view *text,
-                                      const litryn_edit_map *runs, const size_t *made, size_t count,
-                                      litryn_vector *again, litryn_vector *bases, bool *held)
-{
-    *held = false;
-    TRY(litryn_vector_reserve_exact(bases, text->chunk_count));
-    litryn_evaluated_chunk_bases *out = bases->data;
-    size_t k = 0;
-    for (size_t i = 0; i < text->chunk_count; ++i)
-    {
-        if (k < count && made[k] == i)
-        {
-            ++k;
-        }
-        else
-        {
-            const size_t j = litryn_edit_map_last(runs, LITRYN_EDIT_CHUNKS, i);
-            const litryn_text_chunk_place *now = &text->chunks[i];
-            if (j >= before->records.chunk_count || !now->chunk ||
-                now->chunk != before->records.chunks[j].chunk)
-            {
-                return LITRYN_OK;
-            }
-            const litryn_text_chunk_place *was = &before->records.chunks[j];
-            litryn_evaluated_chunk_bases b = before->bases[j];
-            if (!now->chunk->supplier_count ||
-                moved_sources(before->records.suppliers + was->supplier,
-                              text->suppliers + now->supplier, now->chunk, &b))
-            {
-                b.occurrence = moved_past(runs, LITRYN_EDIT_OCCURRENCES, b.occurrence);
-                b.context = moved_past(runs, LITRYN_EDIT_CONTEXTS, b.context);
-                out[i] = b;
-                continue;
-            }
-        }
-        TRY(litryn_vector_append(again, &i, 1));
-    }
-    *held = k == count;
-    return LITRYN_OK;
-}
 
 /* The gaps before, between and after the replacements correspond exactly. */
 bool litryn_evaluated_ranges_fit(const litryn_evaluated_taken *taken, size_t was, size_t now)

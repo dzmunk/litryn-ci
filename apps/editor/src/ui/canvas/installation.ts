@@ -40,8 +40,8 @@ export interface CanvasPorts {
     toggleChosen?: (object: CanvasObject) => void;
     layerBlocked?: (id: string) => boolean;
     /** The Text tool's press on an object, or Escape in a frame's text: chooses it in the
-     * Select tool; false where the session refuses (typed input still landing). */
-    pick?: (object: CanvasObject) => boolean;
+     * Select tool, at once or (a promise of whether it did) once typed input has landed. */
+    pick?: (object: CanvasObject) => boolean | Promise<boolean>;
     /** Enters a frame's text from its handle, standing on `context` (perhaps no longer current). */
     edit?: (object: CanvasObject, context: CanvasContext) => void;
     change: (intention: PublishingChange, context: CanvasContext) => Promise<void>;

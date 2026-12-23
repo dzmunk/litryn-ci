@@ -355,7 +355,6 @@ static litryn_result policy_request(builder *b, litryn_line_discretionary_policy
         .trigger_length = b->report.boundary - b->shy,
         .left_transform_floor = b->floor,
         .text = &b->text,
-        .logical_utf8 = b->input.utf8,
         .logical_length = b->input.utf8_length,
         .left_run = l_at,
         .right_run = right};
@@ -788,6 +787,14 @@ static litryn_result finish_run(builder *b, bool side, const litryn_typesetting_
     return publish_run(b, side, old, q, keep, advance);
 }
 
+/* The bytes [at, at + length) of the text, of one paragraph. */
+static litryn_typesetting_text_slice text_of(const builder *b, size_t at, size_t length)
+{
+    litryn_text_cursor c = {0};
+    const unsigned char *bytes = litryn_text_bytes_at(&b->input, &c, at, length);
+    return (litryn_typesetting_text_slice){bytes, bytes ? length : 0};
+}
+
 static litryn_result shape_side(builder *b, bool side, const litryn_typesetting_run_view *old,
                                 size_t start, size_t probe, size_t keep, bool interior, bool *safe,
                                 litryn_layout_unit *advance)
@@ -799,20 +806,16 @@ static litryn_result shape_side(builder *b, bool side, const litryn_typesetting_
     size_t sn = 0;
     if (side == 0)
     {
-        pre[pn++] = (litryn_typesetting_text_slice){b->input.utf8 + old->context_start,
-                                                    start - old->context_start};
+        pre[pn++] = text_of(b, old->context_start, start - old->context_start);
         post[sn++] = (litryn_typesetting_text_slice){t->right.utf8, t->right.length};
         size_t re = t->right.logical_start + t->right.logical_length;
-        post[sn++] = (litryn_typesetting_text_slice){
-            b->input.utf8 + re, old->context_start + old->record->context_length - re};
+        post[sn++] = text_of(b, re, old->context_start + old->record->context_length - re);
     }
     else
     {
-        pre[pn++] = (litryn_typesetting_text_slice){b->input.utf8 + old->context_start,
-                                                    t->left.logical_start - old->context_start};
+        pre[pn++] = text_of(b, old->context_start, t->left.logical_start - old->context_start);
         pre[pn++] = (litryn_typesetting_text_slice){t->left.utf8, t->left.length};
-        post[sn++] = (litryn_typesetting_text_slice){
-            b->input.utf8 + probe, old->context_start + old->record->context_length - probe};
+        post[sn++] = text_of(b, probe, old->context_start + old->record->context_length - probe);
     }
     const char *family;
     const char *language;
@@ -912,7 +915,7 @@ static litryn_result attempt(builder *b, bool side, size_t run_index, size_t sta
     b->from = start;
     if (side == 0)
     {
-        TRY(litryn_vector_append(&b->bytes, b->input.utf8 + start, original));
+        TRY(litryn_vector_append(&b->bytes, text_of(b, start, original).bytes, original));
         /* Read back across the margin notes before its run, as typesetting shaped them. */
         for (size_t j = run_lower(b, start); start < old->logical_start && j < run_index; ++j)
         {
@@ -934,7 +937,7 @@ static litryn_result attempt(builder *b, bool side, size_t run_index, size_t sta
     TRY(litryn_vector_append(&b->bytes, t->utf8, t->length));
     if (side == 1)
     {
-        TRY(litryn_vector_append(&b->bytes, b->input.utf8 + consumed_end, original));
+        TRY(litryn_vector_append(&b->bytes, text_of(b, consumed_end, original).bytes, original));
         const litryn_typesetting_run_view run_at = litryn_typesetting_run_at(&b->text, run_index);
         const litryn_typesetting_run_view *run = &run_at;
         const size_t own = run->logical_start + run->record->logical_length;

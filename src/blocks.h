@@ -6,7 +6,11 @@
 /* Private fixed-capacity immutable AoS payload blocks. Persistent index leaves
  * own dense ranges of these descriptors; internal nodes own only child nodes. */
 #define LITRYN_BLOCK_CAPACITY 128u
-#define LITRYN_BLOCK_METRICS 6u
+/* An entry's measured amounts: the sums, which never wrap (an entry that would make one is
+ * refused), and after them one displacement, which adds modulo its width. */
+#define LITRYN_BLOCK_SUMS 7u
+#define LITRYN_BLOCK_DISPLACEMENT LITRYN_BLOCK_SUMS
+#define LITRYN_BLOCK_METRICS (LITRYN_BLOCK_SUMS + 1u)
 #define LITRYN_BLOCK_VIEW_LEAF_CAPACITY 16u
 #define LITRYN_BLOCK_CURSOR_DEPTH 128u
 /* A prefix inside a block measures fewer than this many entries on each side of its view's start
@@ -15,9 +19,11 @@
  * bytes; smaller entries take a longer stride. */
 #define LITRYN_BLOCK_MARK_STRIDE 8u
 
-/* An entry's measure, summed over a range: up to six counts the sequence chooses (the syntax
- * records': byte widths, syntax nodes or tokens, diagnostics), the least of one more, and flags
- * folded by OR, so a range's summary tells whether some entry in it has one. */
+/* An entry's measure, summed over a range: up to seven counts the sequence chooses (the syntax
+ * records': byte widths, syntax nodes or tokens, diagnostics), a displacement (how far the next
+ * entry stands past this one where the order may turn back: the sum before an entry is where it
+ * stands, and no entry is found by it), the least of one more number, and flags folded by OR, so a
+ * range's summary tells whether some entry in it has one. */
 typedef struct litryn_block_metric
 {
     size_t sum[LITRYN_BLOCK_METRICS];
@@ -92,7 +98,7 @@ litryn_result litryn_blocks_finish(litryn_blocks *blocks);
 litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry);
 litryn_result litryn_blocks_copy(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
                                  size_t count);
-/* Appended and shared counts have the same limits. If any sum would
+/* Appended and shared counts have the same limits. If any sum but the displacement would
  * overflow, sharing returns LITRYN_ERROR_OVERFLOW and leaves both
  * sequences' logical contents intact. */
 litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
@@ -103,6 +109,8 @@ bool litryn_blocks_can_share(const litryn_blocks *blocks, const litryn_blocks *o
 size_t litryn_blocks_range_views(const litryn_blocks *blocks, size_t first, size_t count);
 size_t litryn_blocks_view_count(const litryn_blocks *blocks);
 const void *litryn_blocks_get(const litryn_blocks *blocks, size_t index);
+/* The same of a sequence not finished yet, the last entries in time the nearer. */
+const void *litryn_blocks_made(const litryn_blocks *blocks, size_t index);
 const void *litryn_blocks_get_counted(const litryn_blocks *blocks, size_t index,
                                       litryn_blocks_work *work);
 /* The contiguous view containing index, its first entry and the totals preceding that
@@ -113,7 +121,21 @@ void litryn_blocks_prefix(const litryn_blocks *blocks, size_t index,
                           size_t prefix[LITRYN_BLOCK_METRICS]);
 void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
                                   size_t prefix[LITRYN_BLOCK_METRICS], litryn_blocks_work *work);
-/* Entry containing a metric unit, or count if unit == total. */
+
+/* An entry with the entries lying together with it, `run` holding [first, first + count), and the
+ * totals preceding the entry itself: by its index, or by a unit of a sum it contains (below that
+ * sum's total). One descent finds them all. */
+typedef struct litryn_blocks_place
+{
+    const void *run;
+    size_t first, count, index;
+    size_t prefix[LITRYN_BLOCK_METRICS];
+} litryn_blocks_place;
+
+void litryn_blocks_place_at(const litryn_blocks *blocks, size_t index, litryn_blocks_place *out);
+void litryn_blocks_place_of(const litryn_blocks *blocks, size_t metric, size_t unit,
+                            litryn_blocks_place *out);
+/* Entry containing a unit of a sum, or count if unit == total. */
 size_t litryn_blocks_find(const litryn_blocks *blocks, size_t metric, size_t unit);
 size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric, size_t unit,
                                   litryn_blocks_work *work);

@@ -204,7 +204,9 @@ and requires a graphical session, Xwayland, Python GI and XTEST support.
 manager, which the driver clicks once). Headless Firefox never gives the page focus:
 `document.hasFocus()` stays false and no focus event fires, so a journey that moves the keyboard
 (F6, Find, a paste at the caret) fails there for that reason alone. Run native Firefox journeys
-windowed. These
+windowed, except `tests/editor_navigation_browser.mjs`: it checks the ordinary driver's own
+navigation diagnostics and command observer, and under `LITRYN_EDITOR_HEADLESS=1` says so and
+fails before it starts a browser. These
 ordinary routes do not change desktop keyboard/IBus state. Desktop IME is separate,
 default-off, and requires fresh explicit operator consent. Do not set
 `LITRYN_ALLOW_DESKTOP_IME` automatically. OS Save As and browser UI zoom require

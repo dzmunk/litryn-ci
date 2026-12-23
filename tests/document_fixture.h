@@ -3,6 +3,7 @@
 #include "command_fixture.h"
 #include "document_policy.h"
 #include "realization_checks.h"
+#include "text_bytes.h"
 
 static litryn_document_request document_request(const fixture *f)
 {
@@ -20,14 +21,15 @@ static bool document_text(const litryn_document_result *r, const char *const *ex
     CHECK(v.paragraph_count == count);
     for (size_t i = 0; i < count; ++i)
     {
-        const litryn_text_paragraph *p = &v.paragraphs[i];
+        const litryn_text_paragraph p_at = litryn_text_paragraph_get(&v, i);
+        const litryn_text_paragraph *p = &p_at;
         /* An empty document may have no text storage at all. */
         const bool same = p->logical_length == strlen(expected[i]) &&
                           (!p->logical_length ||
-                           !memcmp(v.utf8 + p->logical_start, expected[i], p->logical_length));
+                           !memcmp(text_at(&v, p->logical_start), expected[i], p->logical_length));
         if (!same)
             fprintf(stderr, "paragraph %zu: [%.*s] expected [%s]\n", i, (int)p->logical_length,
-                    v.utf8 + p->logical_start, expected[i]);
+                    text_at(&v, p->logical_start), expected[i]);
         CHECK(same);
     }
     return true;

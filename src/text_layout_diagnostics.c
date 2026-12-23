@@ -14,7 +14,7 @@
 litryn_authored_origin litryn_layout_text_origin(const litryn_text_itemization_view *v,
                                                  size_t start, size_t end)
 {
-    size_t at = 0;
+    litryn_text_cursor at = {0};
     size_t low = 0;
     size_t high = v->mapping_count;
     while (low < high)
@@ -47,6 +47,7 @@ litryn_authored_origin litryn_layout_text_origin(const litryn_text_itemization_v
     for (size_t k = i, fallback = SIZE_MAX; k < v->mapping_count; ++k)
     {
         const litryn_text_mapping next = k == i ? m : litryn_text_mapping_at(v, &at, k);
+        const unsigned char first = litryn_text_byte_at(v, &at, next.logical_start);
         if (k > i && next.logical_start >= end)
         {
             if (fallback != SIZE_MAX && !m.origin.length)
@@ -58,8 +59,7 @@ litryn_authored_origin litryn_layout_text_origin(const litryn_text_itemization_v
             break;
         }
         if (next.logical_length && next.origin.length == next.logical_length &&
-            !(next.logical_start < v->utf8_length && v->utf8[next.logical_start] &&
-              strchr(" \t\r\n", v->utf8[next.logical_start])))
+            !(first && strchr(" \t\r\n", first)))
         {
             if (k > i)
             {

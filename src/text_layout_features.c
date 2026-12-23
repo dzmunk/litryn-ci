@@ -2,7 +2,7 @@
 
 /* Fold only facts about a paragraph's own settings. The story defaults
  * and the page side belong to the particular layout reading this fold. */
-litryn_u32 litryn_text_layout_features(const litryn_text_paragraph *paragraph)
+litryn_u32 litryn_text_layout_features(const litryn_text_paragraph_record *paragraph)
 {
     const litryn_publishing_paragraph *d = paragraph->paragraph_defaults;
     const litryn_composition_spec *p = &paragraph->paragraph_composition;

@@ -222,6 +222,98 @@ litryn_result litryn_edit_format_part_code(const litryn_authored_paragraph_text_
     return status;
 }
 
+/* Whether `length` bytes at `a` and at `b` are the same. */
+static litryn_result same_bytes(const litryn_authored_paragraph_text_request *r, size_t a, size_t b,
+                                size_t length, bool *same, litryn_authored_edit_measurement *work)
+{
+    litryn_result status = LITRYN_OK;
+    for (size_t i = 0; status == LITRYN_OK && *same && i < length; ++i)
+    {
+        unsigned char byte[2];
+        status = litryn_edit_source_byte(r->source, r->expected_revision, a + i, &byte[0], work);
+        if (status == LITRYN_OK)
+        {
+            status =
+                litryn_edit_source_byte(r->source, r->expected_revision, b + i, &byte[1], work);
+        }
+        *same = status == LITRYN_OK && byte[0] == byte[1];
+    }
+    return status;
+}
+
+litryn_result litryn_edit_format_rejoin_code(const litryn_authored_paragraph_text_request *r,
+                                             const litryn_authored_profile_projection *projection,
+                                             litryn_authored_plan_edit *edit,
+                                             litryn_authored_edit_measurement *work)
+{
+    if (edit->insert_length || !edit->delete_length)
+    {
+        return LITRYN_OK;
+    }
+    const size_t from = edit->start, to = from + edit->delete_length;
+    litryn_authored_profile_piece code[2];
+    bool found[2] = {false, false};
+    for (size_t i = 0; i < litryn_authored_profile_projection_event_count(projection); ++i)
+    {
+        litryn_authored_profile_event event;
+        litryn_authored_profile_piece piece = {0};
+        litryn_result status = litryn_authored_profile_projection_event(projection, i, &event);
+        ++work->profile_events_inspected;
+        if (status == LITRYN_OK && event.kind == LITRYN_AUTHORED_PROFILE_PIECE)
+        {
+            status = litryn_authored_profile_projection_piece(projection, i, &piece);
+            ++work->authored_records_inspected;
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        for (size_t side = 0; side < 2 && piece.text_start < piece.text_end; ++side)
+        {
+            if (side ? piece.start == to : piece.end == from)
+            {
+                code[side] = piece;
+                found[side] = true;
+            }
+        }
+    }
+    if (!found[0] || !found[1])
+    {
+        return LITRYN_OK;
+    }
+    const size_t opener = code[1].text_start - code[1].start;
+    const size_t closer = code[1].end - code[1].text_end;
+    bool same =
+        code[0].text_start - code[0].start == opener && code[0].end - code[0].text_end == closer;
+    litryn_result status = same_bytes(r, code[0].start, code[1].start, opener, &same, work);
+    if (status == LITRYN_OK)
+    {
+        status = same_bytes(r, code[0].text_end, code[1].text_end, closer, &same, work);
+    }
+    unsigned char delimiter = 0, last = 0;
+    if (status == LITRYN_OK)
+    {
+        status = litryn_edit_source_byte(r->source, r->expected_revision, code[1].text_start - 1,
+                                         &delimiter, work);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_edit_source_byte(r->source, r->expected_revision, code[0].text_end - 1,
+                                         &last, work);
+    }
+    const size_t ends[2] = {r->selection.start, r->selection.start + r->selection.length};
+    for (size_t side = 0; side < 2; ++side)
+    {
+        same &= ends[side] <= code[0].text_end || ends[side] >= code[1].text_start;
+    }
+    if (status == LITRYN_OK && same && (delimiter == '{' || (last != ']' && last != '=')))
+    {
+        *edit = (litryn_authored_plan_edit){.start = code[0].text_end,
+                                            .delete_length = code[1].text_start - code[0].text_end};
+    }
+    return status;
+}
+
 bool litryn_edit_format_effective(litryn_authored_profile_context context,
                                   litryn_authored_wrapper_kind kind)
 {

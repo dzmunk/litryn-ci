@@ -12,7 +12,7 @@
  * stage that knows the edit, and read by every stage that takes its last records: a record's
  * number outside the runs moves so, and one inside a run belongs to what the edit made again.
  * Numbers are source bytes of the document itself (source entry zero), logical bytes of a story's
- * text, its items, mappings, suppliers and chunks, and its realization's occurrences and
+ * text, its items, mappings and chunks, and its realization's occurrences and
  * typography contexts. A space holds as many runs as the edit made. */
 typedef enum litryn_edit_space
 {
@@ -20,7 +20,6 @@ typedef enum litryn_edit_space
     LITRYN_EDIT_LOGICAL,
     LITRYN_EDIT_ITEMS,
     LITRYN_EDIT_MAPPINGS,
-    LITRYN_EDIT_SUPPLIERS,
     LITRYN_EDIT_CHUNKS,
     LITRYN_EDIT_OCCURRENCES,
     LITRYN_EDIT_CONTEXTS,
@@ -205,12 +204,6 @@ static inline size_t litryn_edit_map_moved(const litryn_edit_map *m, litryn_edit
     const litryn_edit_index index = litryn_edit_map_index(m, s);
     return litryn_edit_index_moved(&index, k);
 }
-
-/* Last number `at` of space `s` moved by the runs that end at or before it (a number inside a
- * run is moved by those before the run alone). */
-size_t litryn_edit_map_past(const litryn_edit_map *m, litryn_edit_space s, size_t at);
-/* The last number of space `s` that stands at `now`, SIZE_MAX for one a run made. */
-size_t litryn_edit_map_last(const litryn_edit_map *m, litryn_edit_space s, size_t now);
 
 /* A walk over the numbers now, in increasing order, against runs in order and apart as a map's
  * (litryn_edit_range, as many as a stage states): the last number each was. */

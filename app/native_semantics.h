@@ -18,7 +18,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
                                               const litryn_native_presentation *was, bool *taken,
                                               litryn_stage_count *counted);
 
-/* One walk over labels in source order. A page may interleave several such walks. */
+/* One walk over labels in source order. */
 typedef struct litryn_native_label_reader
 {
     litryn_driver_cursor cursor;
@@ -84,7 +84,6 @@ litryn_result litryn_native_semantics_link_labels(const litryn_native_presentati
     X(headings); \
     X(placed_tables); \
     X(placed_figures); \
-    X(placed_pages); \
     X(placed_items); \
     X(semantic_bytes); \
     X(paragraph_tags)

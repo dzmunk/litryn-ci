@@ -93,7 +93,7 @@ typedef struct litryn_live_native_policy
      * shared. Their bytes are not charged to a story result. */
     litryn_allocator records_allocator;
     /* The allocator of the story's itemization chunks, when known to outlive the display.
-     * Composition lines and the source index made with it can be held even when page records
+     * Composition lines and the text they were made from can be held even when page records
      * cannot be shared. */
     litryn_allocator source_records;
     /* The session's authored lineage (litryn_visual_admission.lineage); zero keeps no answers. */
@@ -466,24 +466,25 @@ typedef struct litryn_native_presentation
     litryn_vector headings;       /* litryn_native_heading of each placed heading, in order. */
     litryn_vector placed_tables;  /* litryn_native_heading of each table: its first placed line. */
     litryn_vector placed_figures; /* And of each figure, for lists of figures (LANGUAGE §8). */
-    /* What each page of its display places, the lists above put together from them, and the
-     * paragraphs past its last page's (native_page_targets.c): kept so a later capture's page
-     * whose lines are one of these pages' takes its places. Empty where they were read whole. */
-    litryn_vector placed_pages, placed_items;
+    /* What each paragraph places, in paragraph order (native_page_targets.c), which the lists
+     * above are put together from and a later capture keeps for the paragraphs it does not make
+     * again; and the kinds they were read for. */
+    litryn_vector placed_items;
+    unsigned placed_forms;
     size_t semantic_paragraphs; /* How many paragraphs those lists were read from, not taken. */
     /* Paragraph boxes: the boxes its runs draw (litryn_paragraph_box), the runs
-     * (litryn_native_box_run) and, per display line, one more than its run or zero. Empty when
-     * no paragraph has a box. A line standing apart from the boxes (an object at its column's top
-     * or bottom, a margin note) is true in line_apart: a run's part passes over it. */
+     * (litryn_native_box_run) and, per display line, one more than its run or zero (also on a page
+     * whose lines are not placed, litryn_text_display_page_held: only the runs with a line on
+     * another are kept). Empty when no paragraph has a box. A line standing apart from the boxes
+     * (an object at its column's top or bottom, a margin note) is true in line_apart: a run's part
+     * passes over it. */
     litryn_vector boxes, box_runs, line_runs, line_apart;
-    /* Whether a line outside a footnote area stands in a box run: such a run can span pages,
-     * where a footnote area's is its page's own. */
-    bool text_boxed;
     /* The lists its boxes name (litryn_paragraph_box_translate), its own, so a retained
      * presentation's boxes outlive the typography that read them. */
     litryn_stop_table stops;
     /* Tables: their parts' paint (litryn_native_table_paint) and, per display line, one more than
-     * the first record of the table it is the first placed line of, or zero. Empty without one. */
+     * the first record of the table it is the first placed line of, or zero. Empty without one. A
+     * table with a line on a page whose lines are not placed has none. */
     litryn_vector table_paints, line_tables;
     litryn_vector table_repeats; /* litryn_native_table_repeat, by part and line. */
     /* Set when this capture, asked to stop, cannot: it is then made again whole. */

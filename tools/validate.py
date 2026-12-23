@@ -799,6 +799,7 @@ GLYPH_ORDER = {"glyph_order.c", "glyph_order.h"}
 GLYPH_ORIGINS = {"glyph_origins.c", "glyph_origins.h"}
 PAGINATION_SOURCES = {
     "pagination.c",
+    "pagination_lines.c",
     "pagination_reuse.c",
     "pagination_wrap.c",
     "pagination_internal.h",
@@ -920,6 +921,7 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.h",
     "font_catalogue_faces.h",
     "live_session.c",
+    "live_session_calls.c",
     "live_session_chunks.c",
     "live_session_format.c",
     "live_session_local.c",
@@ -1144,6 +1146,7 @@ def module_check() -> None:
                 "forward_range.h",
                 "lua_runtime.h",
                 "paragraph_optimizer.h",
+                "paragraph_starts.h",
                 "typesetting.h",
                 "typesetting_harfbuzz.h",
                 "linebreak.h",
@@ -1240,6 +1243,14 @@ def module_check() -> None:
         ROOT / "src/typography_build.h",
     }:
         raise SystemExit("Content range placement acquired an upward dependency")
+    if dependencies(ROOT / "src/content_occurrences.h") != {
+        content_header,
+        ROOT / "include/litryn/vector.h",
+        ROOT / "src/text_sequence.h",
+    }:
+        raise SystemExit("a text's occurrences acquired an upward dependency")
+    if dependencies(ROOT / "src/content_occurrences.c") != {ROOT / "src/content_occurrences.h"}:
+        raise SystemExit("a text's occurrences read more than its chunks")
     if dependencies(ROOT / "src/content_storage.h") != {ROOT / "src/content_realize.h"}:
         raise SystemExit("Content storage acquired a dependency")
     if dependencies(ROOT / "src/content_storage.c") != {ROOT / "src/content_storage.h"}:
@@ -1328,10 +1339,19 @@ def module_check() -> None:
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }
-    if dependencies(itemize_header) - {typography_header}:
+    if dependencies(itemize_header) - {typography_header, ROOT / "src/text_sequence.h"}:
         raise SystemExit("itemization interface acquired an upward dependency")
-    if dependencies(ROOT / "src/text_source_index.c") != {ROOT / "src/text_flow.h"}:
-        raise SystemExit("source index acquired a dependency outside the text flow")
+    chunk_header = ROOT / "src/text_chunk.h"
+    paragraph_header = ROOT / "src/text_paragraph.h"
+    if dependencies(paragraph_header) != {chunk_header, typography_header}:
+        raise SystemExit("a text's paragraph record acquired an upward dependency")
+    if dependencies(ROOT / "src/text_sequence.h") != {paragraph_header, ROOT / "src/edit_map.h"}:
+        raise SystemExit("a text's chunk sequence acquired an upward dependency")
+    if dependencies(ROOT / "src/text_sequence.c") != {
+        ROOT / "src/text_sequence.h",
+        ROOT / "src/blocks.h",
+    }:
+        raise SystemExit("a text's chunk sequence reads more than its chunks")
     if dependencies(ROOT / "src/text_itemize.c") - allowed_itemize:
         raise SystemExit("itemization acquired an editing/host/storage dependency")
     for path in (ROOT / "src").glob("*.c"):
@@ -1340,10 +1360,10 @@ def module_check() -> None:
             "paragraph_key.h",
             "evaluated_view.c",
             "evaluated_ranges.c",
-            "evaluated_ranges.h",
             "document_preview.c",
             "content_realize.c",
             "content_storage.c",
+            "content_occurrences.c",
             "content_range.c",
             "content_assembly.c",
             "document_evaluate.c",
@@ -1379,7 +1399,7 @@ def module_check() -> None:
             "hyphenation.c",
             "hyphenation_records.c",
             "text_itemize.c",
-            "text_source_index.c",
+            "text_sequence.c",
             "typesetting.c",
             "typesetting_harfbuzz.c",
             "linebreak.c",
@@ -1400,6 +1420,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -1412,11 +1433,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -1438,13 +1462,14 @@ def module_check() -> None:
         ROOT / "src/stage_work.h",
     }:
         raise SystemExit("evaluated view acquired execution/editing authority")
-    ranges = ROOT / "src/evaluated_ranges.h"
-    if dependencies(ranges) != {ROOT / "src/evaluated_view.h", ROOT / "include/litryn/vector.h"}:
-        raise SystemExit("evaluated ranges acquired a dependency")
-    if dependencies(ROOT / "src/evaluated_ranges.c") != {ranges}:
+    projection = ROOT / "src/evaluated_view.h"
+    if dependencies(ROOT / "src/evaluated_ranges.c") != {
+        projection,
+        ROOT / "include/litryn/vector.h",
+    }:
         raise SystemExit("evaluated ranges must read the projection alone")
     if dependencies(ROOT / "src/evaluated_view.c") - {
-        ranges,
+        projection,
         ROOT / "src/utf8.h",
         ROOT / "include/litryn/vector.h",
     }:
@@ -1561,6 +1586,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -1573,11 +1599,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -1734,6 +1763,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -1746,11 +1776,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -1848,6 +1881,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -1860,11 +1894,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "paragraph_record.h",
             "line_plan.h",
             "line_compose_internal.c",
@@ -1952,6 +1989,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -1964,11 +2002,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -2037,6 +2078,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2049,11 +2091,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -2128,6 +2173,7 @@ def module_check() -> None:
             "line_compose.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2140,11 +2186,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "line_plan.h",
             "line_compose_internal.c",
             "line_compose_internal.h",
@@ -2175,6 +2224,8 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
         }:
             raise SystemExit(f"private flow engine exposed outside its owners: {path}")
@@ -2231,6 +2282,7 @@ def module_check() -> None:
             "justification_internal.h",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2243,11 +2295,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
         }:
             raise SystemExit(f"lower layer depends on justification: {path}")
         if ratio in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -2335,8 +2390,10 @@ def module_check() -> None:
             "margin_protrusion.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2349,6 +2406,8 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
@@ -2466,8 +2525,10 @@ def module_check() -> None:
             "font_expansion_internal.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2480,6 +2541,8 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
@@ -2532,6 +2595,7 @@ def module_check() -> None:
             "hyphenation_records.c",
             "paragraph_optimizer_internal.c",
             "paragraph_optimizer_internal.h",
+            "paragraph_reuse_internal.h",
             "paragraph_optimizer_fast.c",
             "paragraph_balance.c",
             "paragraph_replay.c",
@@ -2544,11 +2608,14 @@ def module_check() -> None:
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_starts.c",
+            "paragraph_walk.c",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
             "paragraph_optimizer.h",
+            "paragraph_starts.h",
         }:
             raise SystemExit(f"lower/sibling layer depends on automatic hyphenation: {path}")
     # Explicit whitelist also excludes host filesystem/network and unrecognized backends.
@@ -2673,11 +2740,13 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_note_measurements.c",
             "paragraph_anchors.c",
-            "paragraph_reuse.c",
+            "paragraph_reuse_internal.h",
             "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
         },
+        "paragraph_reuse_internal.h": {"paragraph_reuse.c", "paragraph_walk.c"},
+        "paragraph_starts.h": {"paragraph_optimizer.h", "paragraph_starts.c"},
         "paragraph_score.h": {
             "paragraph_optimizer.c",
             "paragraph_optimizer_internal.c",
@@ -3252,9 +3321,15 @@ def module_check() -> None:
             "fragment_measure.h",
             "turn_map.h",
         },
-        "pagination.h": {"block_layout.h", "page_geometry.h", "paragraph_record.h"},
+        "pagination.h": {
+            "block_layout.h",
+            "line_compose.h",
+            "page_geometry.h",
+            "paragraph_record.h",
+        },
         "pagination_internal.h": {"pagination.h", "litryn/vector.h"},
         "pagination.c": {"pagination_internal.h"},
+        "pagination_lines.c": {"pagination_internal.h"},
         "pagination_wrap.c": {"pagination_internal.h"},
         "pagination_reuse.c": {"pagination_internal.h"},
         # A block layout's paragraphs are a driver sequence keyed by line geometry's paragraphs.
@@ -3336,6 +3411,7 @@ def module_check() -> None:
             "tracking.h",
             "discretionary_certificate.h",
             "paragraph_record.h",
+            "paragraph_starts.h",
         },
         "paragraph_optimizer.c": {"paragraph_optimizer_internal.h", "paragraph_score.h"},
         "paragraph_optimizer_internal.h": {
@@ -3366,14 +3442,12 @@ def module_check() -> None:
             "integer_ratio.h",
         },
         "paragraph_plan_stage.c": {"paragraph_plan_stage.h"},
-        "paragraph_plan_stage.h": {"chunk_driver.h"},
-        "paragraph_reuse.c": {
-            "paragraph_plan_stage.h",
-            "paragraph_optimizer_internal.h",
-            "paragraph_key.h",
-            "hash_slot.h",
-            "chunk_driver.h",
-        },
+        "paragraph_plan_stage.h": {"litryn/vector.h"},
+        "paragraph_starts.h": {"chunk_driver.h", "layout_unit.h", "litryn/vector.h"},
+        "paragraph_starts.c": {"paragraph_starts.h"},
+        "paragraph_reuse_internal.h": {"paragraph_optimizer_internal.h"},
+        "paragraph_reuse.c": {"paragraph_reuse_internal.h", "paragraph_key.h", "hash_slot.h"},
+        "paragraph_walk.c": {"paragraph_reuse_internal.h"},
         "paragraph_balance.c": {"paragraph_optimizer_internal.h"},
         "paragraph_replay.c": {"paragraph_optimizer_internal.h"},
         "paragraph_plan_output.c": {"paragraph_optimizer_internal.h"},
@@ -3423,6 +3497,12 @@ def module_check() -> None:
         for header, owners in helper_owners.items():
             if ROOT / "src" / header in direct and path.name not in owners:
                 raise SystemExit(f"private candidate helper leaked into {path}")
+    standard = {
+        "paragraph_note_measurements.c": {"string.h"},
+        "paragraph_plan_stage.c": {"stdint.h"},
+        "paragraph_reuse.c": {"string.h"},
+        "paragraph_starts.c": {"string.h"},
+    }
     for name in (
         "paragraph_optimizer.c",
         "paragraph_optimizer_internal.c",
@@ -3434,6 +3514,8 @@ def module_check() -> None:
         "paragraph_plan_read.c",
         "paragraph_plan_stage.c",
         "paragraph_plan_stage.h",
+        "paragraph_reuse_internal.h",
+        "paragraph_starts.h",
         "paragraph_regions.c",
         "paragraph_region_store.c",
         "paragraph_bands.c",
@@ -3441,17 +3523,15 @@ def module_check() -> None:
         "paragraph_note_measurements.c",
         "paragraph_anchors.c",
         "paragraph_reuse.c",
+        "paragraph_starts.c",
+        "paragraph_walk.c",
         "paragraph_score.c",
         "paragraph_score.h",
     ):
         includes = set(
             re.findall(r'^\s*#include\s*[<"]([^">]+)[">]', (ROOT / "src" / name).read_text(), re.M)
         )
-        if includes != exact[name] | (
-            {"string.h"}
-            if name in {"paragraph_reuse.c", "paragraph_note_measurements.c"}
-            else set()
-        ):
+        if includes != exact[name] | standard.get(name, set()):
             raise SystemExit(f"optimizer acquired external/runtime authority: {name}")
     for path in (ROOT / "src").glob("*.c"):
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)

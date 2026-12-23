@@ -224,8 +224,8 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
     }
     size_t generated = 0;
     for (size_t i = 0; i < view.mapping_count; ++i)
-        if (litryn_evaluated_mapping_at(&view, &(size_t){0}, i).component != SIZE_MAX &&
-            litryn_evaluated_mapping_at(&view, &(size_t){0}, i).forward == SIZE_MAX)
+        if (litryn_evaluated_mapping_at(&view, &(litryn_text_cursor){0}, i).component != SIZE_MAX &&
+            litryn_evaluated_mapping_at(&view, &(litryn_text_cursor){0}, i).forward == SIZE_MAX)
         {
             CHECK(litryn_forward_mapping_target(&targets, NULL, i) == SIZE_MAX);
             ++generated;
@@ -1175,7 +1175,7 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
           paragraphs.paragraph_count == frames.input_count);
     for (size_t i = 0; i < paragraphs.paragraph_count; ++i)
     {
-        frames.features |= litryn_text_layout_features(&paragraphs.paragraphs[i]);
+        frames.features |= litryn_text_layout_features(litryn_text_paragraph_of(&paragraphs, i));
     }
     litryn_text_layout_report report;
     CHECK(frames.features != 0);

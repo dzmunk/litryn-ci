@@ -184,7 +184,7 @@ litryn_result litryn_editor_session_exceptions_command(litryn_editor_session *s,
     {
         r = litryn_exceptions_plan(s->allocator, source, entry.id, c->revision,
                                    litryn_live_authored(s->live), text, tag, gap + 1,
-                                   c->length - tag - 1, &bytes, &edit, &declare);
+                                   c->length - tag - 1, &bytes, &edit, &declare, c->compact_source);
     }
     /* No \\document: one declared, placed as the identity's are. */
     char *declared = NULL;
@@ -744,7 +744,7 @@ litryn_result litryn_editor_session_box_edit_command(litryn_editor_session *s,
         r = r == LITRYN_OK && change.name
                 ? litryn_options_plan(s->allocator, litryn_live_source(s->live), view.source_id,
                                       c->revision, litryn_live_authored(s->live), style->call, NULL,
-                                      &change, 1, &planned, &edit)
+                                      &change, 1, &planned, &edit, c->compact_source)
                 : r;
         /* Its bytes in `planned`, kept until it is applied. */
         plan.edits[0] = edit;
@@ -1128,7 +1128,8 @@ static litryn_result written_length(litryn_editor_session *s, litryn_source_id i
 static litryn_result free_options_move(litryn_editor_session *s, litryn_u64 revision,
                                        litryn_source_id id, const litryn_live_text_object *o,
                                        const char *name, const litryn_quantity_length delta[2],
-                                       size_t grip, litryn_vector *bytes, litryn_source_edit *edit)
+                                       size_t grip, litryn_vector *bytes, litryn_source_edit *edit,
+                                       bool compact)
 {
     const bool group = !strncmp(name, "\\group", 6);
     if (grip && !o->sized)
@@ -1189,7 +1190,7 @@ static litryn_result free_options_move(litryn_editor_session *s, litryn_u64 revi
     }
     return r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
                                                 revision, litryn_live_authored(s->live), o->command,
-                                                NULL, changes, count, bytes, edit)
+                                                NULL, changes, count, bytes, edit, compact)
                           : r;
 }
 
@@ -1258,13 +1259,12 @@ static litryn_result call_taken(litryn_editor_session *s, litryn_u64 revision, s
  * move from `was` (not NULL) where the line is in its anchor paragraph or is the line nearest
  * `was`: a nudge along the line it stands by keeps its anchor, a move to another line of another
  * paragraph anchors it there. */
-static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision,
-                                   litryn_source_id id, const litryn_publishing *graph,
-                                   const litryn_live_text_object *o, bool apart,
-                                   const litryn_quantity_length point[2],
-                                   const litryn_quantity_length *was,
-                                   const litryn_option_change *changes, size_t count,
-                                   litryn_vector *bytes, litryn_source_edit edits[2], size_t *parts)
+static litryn_result
+free_reanchor(litryn_editor_session *s, litryn_u64 revision, litryn_source_id id,
+              const litryn_publishing *graph, const litryn_live_text_object *o, bool apart,
+              const litryn_quantity_length point[2], const litryn_quantity_length *was,
+              const litryn_option_change *changes, size_t count, litryn_vector *bytes,
+              litryn_source_edit edits[2], size_t *parts, bool compact)
 {
     *parts = 0;
     litryn_publishing_view view;
@@ -1309,7 +1309,7 @@ static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision
     r = r == LITRYN_OK ? litryn_vector_init(&planned, s->allocator, 1, 1) : r;
     r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
                                              revision, litryn_live_authored(s->live), o->command,
-                                             NULL, all, count + 2, &planned, &edit)
+                                             NULL, all, count + 2, &planned, &edit, compact)
                        : r;
     r = r == LITRYN_OK ? call_taken(s, revision, o->at, o->at + o->length, apart, &from, &until)
                        : r;
@@ -1425,7 +1425,7 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
     {
         r = litryn_vector_init(&spelled, s->allocator, 1, 1);
         r = r == LITRYN_OK ? free_options_move(s, c->revision, view.source_id, &o, name, delta,
-                                               c->to, &spelled, &edit)
+                                               c->to, &spelled, &edit, c->compact_source)
                            : r;
     }
     /* Moved out of its anchor's paragraph, it anchors at the line nearest its top left there. */
@@ -1447,9 +1447,10 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
             r = r == LITRYN_OK && outcome != LITRYN_QUANTITY_EVALUATED ? LITRYN_ERROR_LIMIT : r;
             point[k] = sum.as.length;
         }
-        r = r == LITRYN_OK ? free_reanchor(s, c->revision, view.source_id, report.result, &o, false,
-                                           point, o.top_left, NULL, 0, &carried, edits, &parts)
-                           : r;
+        r = r == LITRYN_OK
+                ? free_reanchor(s, c->revision, view.source_id, report.result, &o, false, point,
+                                o.top_left, NULL, 0, &carried, edits, &parts, c->compact_source)
+                : r;
     }
     litryn_publishing_report_destroy(&report);
     if (r == LITRYN_OK)
@@ -1588,7 +1589,7 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
         r = r == LITRYN_OK ? litryn_vector_init(&carried, s->allocator, 1, 1) : r;
         r = r == LITRYN_OK
                 ? free_reanchor(s, c->revision, id, report.result, &o, apart_now, o.top_left, NULL,
-                                changes, count, &carried, edits, &parts)
+                                changes, count, &carried, edits, &parts, c->compact_source)
                 : r;
     }
     litryn_publishing_report_destroy(&report);
@@ -1599,7 +1600,7 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
     r = r == LITRYN_OK && !moved
             ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id, c->revision,
                                   litryn_live_authored(s->live), o.command, NULL, changes, count,
-                                  &bytes, &edit)
+                                  &bytes, &edit, c->compact_source)
             : r;
     /* On lines of its own: a blank line before it after what its paragraph holds before it, and
      * after it before what its line or the next holds after it. */

@@ -69,6 +69,28 @@ typedef struct inputs_context
     litryn_native_report *report;
 } inputs_context;
 
+/* Whose lines' places a presentation reads on pages left pending (litryn_text_layout_request.
+ * places): the rest of a paragraph box or a table reaching an exact page, and wherever they stand
+ * a figure, a paragraph with malformed bytes and one a stand-in is marked at. */
+typedef struct input_places
+{
+    const litryn_text_itemization_view *iv;
+    const layout_inputs *inputs; /* NULL: every paragraph is looked at. */
+    const litryn_vector *stood;  /* litryn_text_layout_stand_in, those found so far. */
+    litryn_vector marked; /* Their paragraphs (size_t), ascending, from `next` still to name. */
+    size_t next;
+} input_places;
+
+litryn_result litryn_input_places_init(input_places *p, litryn_allocator a,
+                                       const litryn_text_itemization_view *iv,
+                                       const layout_inputs *inputs, const litryn_vector *stood);
+void litryn_input_places_destroy(input_places *p);
+litryn_glyph_geometry_places litryn_input_places_of(input_places *p);
+/* Extends paragraphs [*first, *end) over those sharing a box or a table with its first and last
+ * (never through a footnote's body, whose area is a box of its page's alone). `inputs` as above. */
+litryn_result litryn_input_together(const litryn_text_itemization_view *iv,
+                                    const layout_inputs *inputs, size_t *first, size_t *end);
+
 litryn_result litryn_input_paragraph_length(const litryn_text_itemization_view *iv,
                                             size_t paragraph, litryn_quantity_length q,
                                             litryn_layout_unit *out);

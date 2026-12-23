@@ -38,6 +38,14 @@ typedef struct line_items
     bool verify, mismatch;
 } line_items;
 
+/* Whether paragraph i is one of the view's with text of its own, no caret's place alone. */
+static bool holds_text(const litryn_evaluated_snapshot *s, size_t i)
+{
+    const litryn_text_paragraph_record *p =
+        i < s->paragraph_count ? litryn_text_paragraph_of(&s->records, i) : NULL;
+    return p && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !p->transient;
+}
+
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
 static litryn_line_move
 prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
@@ -53,11 +61,8 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
     litryn_i64 dy = 0;
     if (!line->cluster_count || line->cluster_count != was->cluster_count ||
         line->logical_length != was->logical_length || !block_moved(line, was, &dy) ||
-        !top_moved(d, li, o, ml, dy) || line->paragraph >= s->paragraph_count ||
-        was->paragraph >= ps->paragraph_count ||
-        s->paragraphs[line->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-        ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-        s->paragraphs[line->paragraph].transient || ps->paragraphs[was->paragraph].transient)
+        !top_moved(d, li, o, ml, dy) || !holds_text(s, line->paragraph) ||
+        !holds_text(ps, was->paragraph))
     {
         return m;
     }
@@ -126,6 +131,10 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
+    litryn_text_cursor near = {0};
+    litryn_text_cursor near_was = {0};
+    s.records.near = &near; /* Both are read line after line. */
+    ps.records.near = &near_was;
     if (targets->view != litryn_render_frame_semantics(frame) ||
         previous_targets->view != litryn_render_frame_semantics(previous) ||
         targets->mapping_count != s.mapping_count ||
@@ -232,6 +241,10 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
     TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
+    litryn_text_cursor near = {0};
+    litryn_text_cursor near_was = {0};
+    s.records.near = &near; /* Both are read line after line. */
+    ps.records.near = &near_was;
     if (targets->view != litryn_render_frame_semantics(frame) ||
         previous_targets->view != litryn_render_frame_semantics(previous) ||
         targets->mapping_count != s.mapping_count ||

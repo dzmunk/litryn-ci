@@ -51,9 +51,9 @@ static litryn_result check_spacing(litryn_optimizer_builder *b, litryn_justifica
     return LITRYN_OK;
 }
 
-/* The next run [*from, *end) of lines a build checks against their plans, from paragraph *at on
- * (litryn_optimizer_build's checks): every line at once, or with a local edit taken the lines of
- * each run of paragraphs from the edited one that this build composed rather than restored. */
+/* The next run [*from, *end) of lines a build checks against their plans, from fresh paragraph *at
+ * on (litryn_optimizer_build's checks): every line at once, or with a local edit taken the lines of
+ * each run of paragraphs that this build composed rather than held or restored. */
 static bool checked_run(const litryn_optimizer_builder *b, bool local, size_t line_count,
                         size_t *at, size_t *from, size_t *end)
 {
@@ -63,32 +63,21 @@ static bool checked_run(const litryn_optimizer_builder *b, bool local, size_t li
         *end = line_count;
         return (*at)++ == 0;
     }
-    const size_t first = b->request->local_paragraph;
-    const size_t last = first + b->splice_paragraphs[0];
-    size_t i = *at > first ? *at : first;
-    while (i < last && i < litryn_optimizer_paragraph_count(b->result) &&
-           litryn_paragraph_optimizer_paragraph_at(b->result, i).mode ==
-               LITRYN_PARAGRAPH_REUSED_PLAN)
+    const litryn_paragraph_optimizer_paragraph *ps = b->result->paragraphs.data;
+    const size_t count = b->result->paragraphs.length;
+    size_t i = *at;
+    while (i < count && ps[i].mode == LITRYN_PARAGRAPH_REUSED_PLAN)
     {
         ++i;
     }
-    if (i >= last || i >= litryn_optimizer_paragraph_count(b->result))
+    *from = *end = i < count ? ps[i].first_line : line_count;
+    const bool found = i < count;
+    for (; i < count && ps[i].mode != LITRYN_PARAGRAPH_REUSED_PLAN && ps[i].first_line == *end; ++i)
     {
-        *at = last;
-        return false;
+        *end += ps[i].line_count;
     }
-    *from = litryn_paragraph_optimizer_paragraph_at(b->result, i).first_line;
-    while (i < last && i < litryn_optimizer_paragraph_count(b->result) &&
-           litryn_paragraph_optimizer_paragraph_at(b->result, i).mode !=
-               LITRYN_PARAGRAPH_REUSED_PLAN)
-    {
-        ++i;
-    }
-    *end = i < litryn_optimizer_paragraph_count(b->result)
-               ? litryn_paragraph_optimizer_paragraph_at(b->result, i).first_line
-               : line_count;
     *at = i;
-    return *end <= line_count && *from <= *end;
+    return found && *end <= line_count;
 }
 
 static litryn_line_selection read_selection(const void *user, size_t i)
@@ -117,28 +106,8 @@ litryn_result litryn_optimizer_replay(litryn_optimizer_builder *b)
     compose.stamp = litryn_optimizer_reuse_stamp(b);
     /* The search measured this story at this measure: the composition reuses that engine. */
     compose.engine = litryn_compose_evaluator_flow(b->evaluator, compose.max_inline_advance);
-    /* The plan lines of the paragraphs the composition reads them for. */
-    litryn_line_plan read = plan;
-    if (compose.reuse && earlier.plan_to)
-    {
-        const size_t n = litryn_optimizer_paragraph_count(b->result);
-        const size_t first =
-            earlier.plan_from < n
-                ? litryn_paragraph_optimizer_paragraph_at(b->result, earlier.plan_from).first_line
-                : plan.line_count;
-        const size_t past =
-            earlier.plan_to < n
-                ? litryn_paragraph_optimizer_paragraph_at(b->result, earlier.plan_to).first_line
-                : plan.line_count;
-        if (first > past || past > plan.line_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        read.line_count = past - first;
-        read.first = first;
-    }
     const litryn_result built = litryn_line_compose_build_plan(litryn_optimizer_reuse_allocator(b),
-                                                               &compose, &read, &composed);
+                                                               &compose, &plan, &composed);
     TRY(built);
     if (compose.reuse && b->request->reuse_verify && composed.work.copied_paragraphs &&
         composed.outcome == LITRYN_LINE_COMPOSE_READY)

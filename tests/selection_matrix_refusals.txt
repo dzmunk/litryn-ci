@@ -10,8 +10,16 @@ artwork-use | size | refused | target | whole, backward whole
 artwork-use | colour | refused | target | whole, backward whole
 artwork-use | text-style | refused | target | whole, backward whole
 artwork-use | copy | refused | invalid argument | whole, backward whole
-command-body | enter | wrong | does not lay out | inside, backward inside
+command-alone | delete | nothing | - | caret
+command-alone | backspace | nothing | - | caret
+command-alone | - | unselectable | - | starts-in, ends-in
+command-blocks | delete | nothing | - | caret
+command-blocks | backspace | nothing | - | caret
+command-blocks | - | unselectable | - | starts-in, ends-in
 command-body | - | unselectable | - | starts-in, ends-in
+command-in-block | backspace | nothing | - | caret
+command-in-block | delete | nothing | - | caret
+command-in-block | - | unselectable | - | starts-in, ends-in
 comment-line | strong | unavailable | trivia | whole, backward whole
 comment-line | emphasis | unavailable | trivia | whole, backward whole
 comment-line | strike | unavailable | trivia | whole, backward whole
@@ -23,6 +31,9 @@ comment-line | size | refused | trivia | whole, backward whole
 comment-line | colour | refused | trivia | whole, backward whole
 comment-line | text-style | refused | trivia | whole, backward whole
 comment-line-between | - | unselectable | - | from-it, to-it
+figure | delete | nothing | - | caret
+figure | backspace | nothing | - | caret
+figure | enter | refused | caption | caret
 figure | heading | refused | boundary | inside, backward inside, whole, backward whole
 figure | list | refused | boundary | inside, backward inside, whole, backward whole
 figure | numbered | refused | boundary | inside, backward inside, whole, backward whole
@@ -57,6 +68,8 @@ object | size | refused | target | whole, backward whole
 object | colour | refused | target | whole, backward whole
 object | text-style | refused | target | whole, backward whole
 object | copy | refused | invalid argument | whole, backward whole
+problem-name | delete | nothing | - | caret
+problem-name | backspace | nothing | - | caret
 problem-name | strong | unavailable | target | whole, backward whole
 problem-name | emphasis | unavailable | target | whole, backward whole
 problem-name | strike | unavailable | target | whole, backward whole
@@ -77,6 +90,8 @@ problem-word | font | refused | target | whole, backward whole
 problem-word | size | refused | target | whole, backward whole
 problem-word | colour | refused | target | whole, backward whole
 problem-word | text-style | refused | target | whole, backward whole
+table-cell | delete | nothing | - | caret
+table-cell | backspace | nothing | - | caret
 table-cell | heading | refused | boundary | inside, backward inside, whole, backward whole
 table-cell | list | refused | selection | inside, backward inside, whole, backward whole
 table-cell | numbered | refused | selection | inside, backward inside, whole, backward whole
@@ -91,10 +106,19 @@ verbatim | font | refused | profile | inside, backward inside, whole, backward w
 verbatim | size | refused | profile | inside, backward inside, whole, backward whole
 verbatim | colour | refused | profile | inside, backward inside, whole, backward whole
 verbatim | text-style | refused | profile | inside, backward inside, whole, backward whole
-verbatim | paragraph-style | refused | body | inside, backward inside, whole, backward whole
-verbatim | align | refused | body | inside, backward inside, whole, backward whole
-verbatim | keep | refused | body | inside, backward inside, whole, backward whole
-verbatim | heading | refused | body | inside, backward inside, whole, backward whole
-verbatim | list | refused | body | inside, backward inside, whole, backward whole
-verbatim | numbered | refused | body | inside, backward inside, whole, backward whole
-verbatim | quote | refused | body | inside, backward inside, whole, backward whole
+verbatim | align | refused | profile | inside, backward inside, whole, backward whole
+verbatim | keep | refused | profile | inside, backward inside, whole, backward whole
+verbatim | heading | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | strong | unavailable | profile | inside, backward inside
+verbatim-line | emphasis | unavailable | profile | inside, backward inside
+verbatim-line | strike | unavailable | profile | inside, backward inside
+verbatim-line | superscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim-line | subscript | unavailable | profile | inside, backward inside, whole, backward whole
+verbatim-line | underline | unavailable | profile | inside, backward inside
+verbatim-line | font | refused | profile | inside, backward inside
+verbatim-line | size | refused | profile | inside, backward inside
+verbatim-line | colour | refused | profile | inside, backward inside
+verbatim-line | text-style | refused | profile | inside, backward inside
+verbatim-line | align | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | keep | refused | profile | inside, backward inside, whole, backward whole
+verbatim-line | heading | refused | profile | inside, backward inside, whole, backward whole

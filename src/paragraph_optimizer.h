@@ -5,6 +5,7 @@
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
 #include "paragraph_record.h"
+#include "paragraph_starts.h"
 #include "record_ids.h"
 #include "shaped_fragment.h"
 #include "stage_work.h"
@@ -1512,6 +1513,7 @@ litryn_paragraph_optimizer_paragraph_at(const litryn_paragraph_optimizer_result 
 typedef struct litryn_paragraph_selection
 {
     const struct litryn_optimizer_plan *plan;
+    const litryn_optimizer_cursor *start; /* Where its plan stands; NULL without one. */
     size_t input_paragraph, first_line, line_count;
     size_t start_region_floor, floor_cause;
     litryn_paragraph_keep_reason floor_reason;
@@ -1527,6 +1529,7 @@ typedef struct litryn_paragraph_line_reader
     bool current;
     litryn_paragraph_selection selection;
     litryn_driver_reader plans;
+    litryn_paragraph_start_reader starts;
     litryn_linebreak_reader breaks;
 } litryn_paragraph_line_reader;
 
@@ -1541,6 +1544,15 @@ typedef struct litryn_paragraph_line_position
 
 litryn_paragraph_line_position litryn_paragraph_position_read(litryn_paragraph_line_reader *,
                                                               size_t);
+/* That position's place in the flow alone. */
+litryn_paragraph_flow_line litryn_paragraph_flow_read(litryn_paragraph_line_reader *, size_t);
+
+/* Of a local edit's build (litryn_paragraph_optimizer_report.splice), where paragraph `paragraph`
+ * starts (*from), and the end, at most `limit`, of the paragraphs from it on that keep their plans
+ * and stand whole in the region it starts in, where the last of them leaves the cursor (*to);
+ * `paragraph` itself where it was placed or goes on into another region. */
+size_t litryn_paragraph_held_read(litryn_paragraph_line_reader *, size_t paragraph, size_t limit,
+                                  litryn_optimizer_cursor *from, litryn_optimizer_cursor *to);
 
 /* A selected line in this result's story coordinates, within line_count. */
 litryn_paragraph_optimizer_line

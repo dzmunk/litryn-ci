@@ -1,9 +1,12 @@
 // The Object and Page menus (docs/EDITOR_APP.md): each verb is a command whose state the menu
-// shows; Layers acts on the selected objects and Pages on the page the selection is about, as
-// their own buttons do, and say why when nothing changed.
+// shows; a Layers verb acts on the selected objects by the one rule (object_actions.ts), which
+// Layers' own buttons run too, and Pages on the page the selection is about; each says why when
+// nothing changed.
+import { type ObjectPick, pickRead } from './object_pick';
 import { say } from '../messages/say';
-import type { ObjectAction, PageAction } from '../state/events';
+import type { ObjectAction, PageAction, Pressed } from '../state/events';
 import type { EditorState, Outcome } from '../state/slices';
+import { type KeyedChange, pressObjects, type PressedRows, writeKeyed } from './object_actions';
 import { refused } from './property_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 
@@ -35,12 +38,20 @@ function hand(
         };
         const heard =
             owner === 'object-action'
-                ? context.events.emit(owner, { action: action as ObjectAction | 'duplicate', done })
+                ? context.events.emit(owner, { action: 'isolate', done })
                 : context.events.emit(owner, { action: action as PageAction, done });
         if (!heard) done(say('editor.no-document'));
     });
 }
 
+/** A press on the selected objects, or on the rows Layers' own buttons give, which say why under
+ * the list; the menu says it. */
+async function press(context: CommandContext, action: Pressed, arg: unknown) {
+    const rows = arg as PressedRows | undefined;
+    const outcome = await pressObjects(context, action, rows);
+    if (outcome.kind === 'refused' && !rows) context.notify(outcome.reason);
+    return outcome;
+}
 /** A verb Layers acts on; its id is its menu item's hook. */
 const objectVerb = (
     spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows' | 'keys'>,
@@ -50,7 +61,8 @@ const objectVerb = (
     ...spec,
     scope: 'object',
     enabled,
-    run: (context) => hand(context, 'object-action', action),
+    run: (context, arg) =>
+        action === 'isolate' ? hand(context, 'object-action', action) : press(context, action, arg),
 });
 /** A verb Pages acts on; its id is its menu item's hook. */
 const pageVerb = (
@@ -63,6 +75,22 @@ const pageVerb = (
     run: (context) => hand(context, 'page-action', action),
 });
 export const objectSpecs: readonly CommandSpec[] = [
+    // What Layers writes by the keys it shows: its forms, a drag, Convert to Path, a use's inputs.
+    {
+        id: 'object.change',
+        label: 'Change Objects',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => writeKeyed(context, arg as KeyedChange),
+    },
+    // A choice on the page, or Review's Select Frame, once what it names is read.
+    {
+        id: 'object.pick',
+        label: 'Select Object',
+        scope: 'application',
+        shows: false,
+        run: (context, arg) => pickRead(context, arg as ObjectPick),
+    },
     {
         id: 'object.duplicate',
         label: 'Duplicate',
@@ -73,7 +101,7 @@ export const objectSpecs: readonly CommandSpec[] = [
         hidden: ({ selection: { subject } }) =>
             subject.kind !== 'object' || !subject.key || !!subject.group || !!subject.artworkUse,
         enabled: objectSelected,
-        run: (context) => hand(context, 'object-action', 'duplicate'),
+        run: (context) => press(context, 'duplicate', undefined),
     },
     objectVerb(
         {

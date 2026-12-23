@@ -3,7 +3,8 @@
 // typing and Enter at the view's bottom edge, with caret keys pressed while those edits land, each
 // leave the caret inside the view, across pages; a wheel scroll and no key leaves the view where
 // the wheel put it, and the next caret key brings the caret back into view. Undo and Redo of an
-// edit pages away from the view put the caret where the change was and bring it into view.
+// edit pages away from the view put the caret where the change was and bring it into view. On the
+// story's last line PageDown goes to its end and on its first PageUp to its start, Shift extending.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -49,10 +50,11 @@ try {
                     return false;
                 }
             });
-        // The page window's scroll and height, and the caret line's top and bottom in it.
+        // The page window's scroll and height, the caret's stop and its place in the text (`at`, the same
+        // in any publication of it), and the caret line's top and bottom in the window.
         const view = () =>
             b.evaluate(
-                `(()=>{const f=${frame},w=f.contentWindow,s=w.litrynPreview.selectionState().nativeSelection,c=f.contentDocument.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();return{scroll:w.scrollY,height:w.document.documentElement.clientHeight,end:w.document.documentElement.scrollHeight-w.document.documentElement.clientHeight,focus:s?.focus??null,collapsed:s?.collapsed??null,top:c?c.top:null,bottom:c?c.bottom:null}})()`,
+                `(()=>{const f=${frame},w=f.contentWindow,s=w.litrynPreview.selectionState().nativeSelection,c=f.contentDocument.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();return{scroll:w.scrollY,height:w.document.documentElement.clientHeight,end:w.document.documentElement.scrollHeight-w.document.documentElement.clientHeight,focus:s?.focus??null,at:(([,f]=[])=>f?f.target+':'+f.logical:null)(w.litrynPreview.selectionState().places??[]),collapsed:s?.collapsed??null,top:c?c.top:null,bottom:c?c.bottom:null}})()`,
             );
         const inside = (v) => v.top !== null && v.top >= -0.5 && v.bottom <= v.height + 0.5;
         // After a key: the caret moved from `before` and stands inside the view.
@@ -144,6 +146,30 @@ try {
         assert.equal(v.collapsed, false, `${stage}: Shift+PageDown extends the selection`);
         v = await key('PageUp', [], 'PageUp');
         assert.equal(v.collapsed, true);
+
+        stage = 'PageDown on the last line and PageUp on the first';
+        // On the story's last line PageDown goes to its end, on its first line PageUp to its
+        // start, Shift extending the selection there.
+        const storyEnd = await key('End', [ctrl], 'Ctrl+End');
+        await key('Home', [], 'Home on the last line');
+        v = await key('PageDown', [], 'PageDown on the last line');
+        assert.equal(v.at, storyEnd.at, `${stage}: PageDown goes to the story's end`);
+        await key('Home', [], 'Home on the last line');
+        v = await key('PageDown', ['Shift'], 'Shift+PageDown on the last line');
+        assert(
+            v.collapsed === false && v.at === storyEnd.at,
+            `${stage}: Shift+PageDown selects to the story's end`,
+        );
+        const storyStart = await key('Home', [ctrl], 'Ctrl+Home');
+        await key('End', [], 'End on the first line');
+        v = await key('PageUp', [], 'PageUp on the first line');
+        assert.equal(v.at, storyStart.at, `${stage}: PageUp goes to the story's start`);
+        await key('End', [], 'End on the first line');
+        v = await key('PageUp', ['Shift'], 'Shift+PageUp on the first line');
+        assert(
+            v.collapsed === false && v.at === storyStart.at,
+            `${stage}: Shift+PageUp selects to the story's start`,
+        );
 
         stage = 'a wheel scroll and no key';
         const wheelAt = await b.evaluate(

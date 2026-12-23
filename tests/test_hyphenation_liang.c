@@ -9,6 +9,7 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 
 #include <stdint.h>
@@ -133,11 +134,12 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     size_t count = 0;
     if (q->logical_length <= 256)
         for (size_t i = 0; i < q->logical_length; ++i)
-            if ((q->utf8[q->logical_start + i] & 0xc0) != 0x80)
+            if ((litryn_typesetting_shape_text(q)[i] & 0xc0) != 0x80)
                 glyphs[count++] = (litryn_typesetting_shaper_glyph){
-                    .glyph = q->utf8[q->logical_start + i],
+                    .glyph = litryn_typesetting_shape_text(q)[i],
                     .cluster_start = i,
-                    .x_advance = b->heavy_y && q->utf8[q->logical_start + i] == 'y' ? 100 : 10};
+                    .x_advance =
+                        b->heavy_y && litryn_typesetting_shape_text(q)[i] == 'y' ? 100 : 10};
     *accepted = true;
     return emit(sink, glyphs, count, 1, LITRYN_TYPESETTING_CONCAT_SAFETY_VALID);
 }
@@ -274,7 +276,7 @@ static uint64_t snapshot(const setup *s)
 {
     uint64_t h = 0;
     for (size_t i = 0; i < s->text.utf8_length; ++i)
-        h = hash(h, s->text.utf8[i]);
+        h = hash(h, *text_at(&s->text, i));
     for (size_t i = 0; i < s->tv.run_count; ++i)
     {
         const litryn_typesetting_run_view run = litryn_typesetting_run_at(&s->tv, i);
@@ -417,7 +419,7 @@ static bool logical_words(void)
               r.result);
         CHECK(litryn_hyphenation_get(r.result, &v) == LITRYN_OK);
         CHECK(snapshot(&s) == before && s.text.utf8_length == strlen(c->text) &&
-              !memcmp(s.text.utf8, c->text, s.text.utf8_length));
+              text_reads(&s.text, 0, c->text, s.text.utf8_length));
         CHECK(p.count == c->count && r.work.base_duplicates == c->duplicates);
         CHECK(p.context.work.words == c->words && p.context.work.symbols == c->symbols &&
               p.context.work.exception_hits == c->exception_hits &&
@@ -579,7 +581,7 @@ static bool optimize(setup *s, litryn_hyphenation_result *h, backend *b, uint64_
         if (cv.mappings[i].origin == LITRYN_LINE_DISCRETIONARY_INSERTION)
             insertion = true;
     CHECK(insertion && cv.display_length == 14 && !memcmp(cv.display_utf8, "hyphen‐ation", 14));
-    CHECK(s->text.utf8_length == 11 && !memcmp(s->text.utf8, "hyphenation", 11));
+    CHECK(s->text.utf8_length == 11 && text_reads(&s->text, 0, "hyphenation", 11));
     litryn_justification_view jv;
     CHECK(litryn_justification_get(v.justification, &jv) == LITRYN_OK && jv.line_count == 2);
     uint64_t f = 0;
@@ -968,8 +970,7 @@ static bool callback_errors(void)
     litryn_hyphenation_provider_request q = {.language = "en-us",
                                              .language_length = 5,
                                              .logical_length = 11,
-                                             .utf8 = s.text.utf8,
-                                             .utf8_length = 11,
+                                             .utf8 = text_at(&s.text, 0),
                                              .typesetting = &s.tv,
                                              .scalar_count = s.tv.scalar_count,
                                              .grapheme_count = s.tv.grapheme_count};

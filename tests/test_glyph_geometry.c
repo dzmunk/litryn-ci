@@ -9,6 +9,8 @@
 #include "text_display_checks.h"
 #endif
 static uint64_t suite = UINT64_C(14695981039346656037);
+/* Pages a stopped build left without placed lines. */
+static size_t unplaced_seen;
 /* Clusters seen with fixed letter spacing (LANGUAGE §6), and of those right-to-left. */
 static size_t fixed_seen, fixed_rtl_seen;
 
@@ -154,10 +156,114 @@ static bool built_as_whole(const litryn_glyph_geometry_view *v,
     return true;
 }
 
+/* A reuse and a take naming no earlier page. */
+static litryn_result naming_nothing(void *user, size_t page, const litryn_glyph_geometry_page *p,
+                                    const litryn_glyph_geometry_line *lines, size_t *previous_page,
+                                    const litryn_glyph_geometry_line **previous)
+{
+    (void)user;
+    (void)page;
+    (void)p;
+    (void)lines;
+    *previous_page = SIZE_MAX;
+    *previous = NULL;
+    return LITRYN_OK;
+}
+
+static litryn_result taking_nothing(void *user, size_t page, const litryn_glyph_geometry_page *p,
+                                    const size_t (*ranges)[2], size_t count, size_t *previous_page,
+                                    const litryn_glyph_geometry_line **previous)
+{
+    (void)ranges;
+    (void)count;
+    return naming_nothing(user, page, p, NULL, previous_page, previous);
+}
+
+/* What a lazy build reads on pages it leaves pending (litryn_glyph_geometry_places): around each
+ * paragraph of a built page those within `reach` of it, none when zero, and wherever it stands
+ * paragraph `read` (SIZE_MAX: none). `deferred` counts the pages told as left pending. */
+typedef struct lazy_reads
+{
+    size_t paragraphs, reach, read, deferred;
+    bool lineless; /* Each was told without its lines. */
+} lazy_reads;
+
+static litryn_result left_pending(void *user, size_t page, const litryn_glyph_geometry_page *p,
+                                  const litryn_glyph_geometry_line *lines)
+{
+    lazy_reads *l = user;
+    (void)page;
+    (void)p;
+    ++l->deferred;
+    l->lineless &= !lines;
+    return LITRYN_OK;
+}
+
+static litryn_result read_together(void *user, size_t paragraph, size_t *first, size_t *end)
+{
+    const lazy_reads *l = user;
+    *first = paragraph - (paragraph < l->reach ? paragraph : l->reach);
+    *end = l->reach ? paragraph + l->reach + 1 : paragraph;
+    *first = l->reach ? *first : *end;
+    *end = *end < l->paragraphs ? *end : l->paragraphs;
+    return LITRYN_OK;
+}
+
+static litryn_result read_anywhere(void *user, size_t from, size_t *paragraph)
+{
+    const lazy_reads *l = user;
+    *paragraph = l->read != SIZE_MAX && from <= l->read ? l->read : SIZE_MAX;
+    return LITRYN_OK;
+}
+
+/* Every placed line of a view is the whole build's but for its glyphs' numbers; every built page,
+ * and every page holding a line the lazy build reads, is placed. */
+static bool placed_as_whole(const litryn_glyph_geometry_view *v,
+                            const litryn_glyph_geometry_view *whole, const lazy_reads *l)
+{
+    static bool wanted[512];
+    CHECK(whole->line_count <= 512);
+    memset(wanted, 0, sizeof(wanted));
+    for (size_t li = 0; li < whole->line_count; ++li)
+    {
+        if (litryn_glyph_geometry_built(v, whole->lines[li].page))
+        {
+            const size_t paragraph = whole->lines[li].paragraph;
+            for (size_t k = 0; l->reach && k < whole->line_count; ++k)
+            {
+                wanted[k] |= whole->lines[k].paragraph + l->reach >= paragraph &&
+                             whole->lines[k].paragraph <= paragraph + l->reach;
+            }
+        }
+        wanted[li] |= whole->lines[li].paragraph == l->read;
+    }
+    for (size_t p = 0; p < v->page_count; ++p)
+    {
+        const litryn_glyph_geometry_page *page = &v->pages[p];
+        const bool placed = litryn_glyph_geometry_page_placed(v, p);
+        CHECK(placed || !litryn_glyph_geometry_built(v, p));
+        CHECK(page->first_line == whole->pages[p].first_line &&
+              page->line_count == whole->pages[p].line_count);
+        for (size_t li = page->first_line; li < page->first_line + page->line_count; ++li)
+        {
+            CHECK(placed || !wanted[li]);
+            if (placed)
+            {
+                litryn_glyph_geometry_line line = v->lines[li];
+                line.first_glyph = whole->lines[li].first_glyph;
+                line.glyph_count = whole->lines[li].glyph_count;
+                CHECK(litryn_glyph_geometry_line_equal(&line, &whole->lines[li]));
+            }
+        }
+    }
+    return true;
+}
+
 /* Pending pages (litryn_glyph_geometry_view.built_pages, pending): a build stopped at any page,
  * with or without a pending page before the stop, numbers every cluster as the whole build does
  * and builds its pages' records as it does; completed in two steps, the first keeping that page
- * pending, it is the whole build; a step's allocation failure leaves it as it was. */
+ * pending, it is the whole build; a step's allocation failure leaves it as it was. Told of the
+ * pages left pending, it places no line of theirs but those read (lazy_reads). */
 static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
                                  const litryn_glyph_geometry_view *whole)
 {
@@ -165,17 +271,39 @@ static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
     const uint64_t expected = geometry_fingerprint(whole, &none);
     for (size_t stop = 0; stop <= whole->page_count; ++stop)
     {
-        for (size_t holed = 0; holed < 2; ++holed)
+        for (size_t mode = 0; mode < 8; ++mode)
         {
+            const size_t holed = mode % 2;
+            const size_t lazy = mode / 2; /* Lines placed: all, built, those near, one's. */
             if (holed && stop < 2)
             {
                 continue;
             }
+            size_t paragraphs = 0;
+            for (size_t li = 0; li < whole->line_count; ++li)
+            {
+                paragraphs = whole->lines[li].paragraph >= paragraphs
+                                 ? whole->lines[li].paragraph + 1
+                                 : paragraphs;
+            }
+            lazy_reads reads = {.paragraphs = paragraphs,
+                                .reach = lazy == 2 ? 2 : 0,
+                                .read = lazy == 3 && paragraphs ? paragraphs / 2 : SIZE_MAX,
+                                .lineless = true};
             stop_rule rule = {
                 .stop = stop, .hole = holed ? stop / 3 : 0, .hole_end = holed ? stop / 3 + 1 : 0};
             litryn_glyph_geometry_request q = *whole_q;
             q.stop = stop_at;
             q.stop_user = &rule;
+            if (lazy)
+            {
+                q.reuse = q.late = naming_nothing;
+                q.take = taking_nothing;
+                q.defer = left_pending;
+                q.reuse_user = &reads;
+                q.places = (litryn_glyph_geometry_places){
+                    .together = read_together, .anywhere = read_anywhere, .user = &reads};
+            }
             test_allocator_state a = {0};
             litryn_glyph_geometry_report r;
             CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r) == LITRYN_OK);
@@ -183,19 +311,26 @@ static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
             CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
             CHECK(v.built_pages == stop && !v.pending == !holed &&
                   v.page_count == whole->page_count && v.line_count == whole->line_count);
+            size_t left = 0;
+            size_t unplaced = 0;
             for (size_t p = 0; p < v.page_count; ++p)
             {
                 CHECK(litryn_glyph_geometry_built(&v, p) ==
                       (p < stop && (p < rule.hole || p >= rule.hole_end)));
+                left += !litryn_glyph_geometry_built(&v, p);
+                unplaced += !litryn_glyph_geometry_page_placed(&v, p);
             }
-            CHECK(built_as_whole(&v, whole));
+            CHECK(built_as_whole(&v, whole) && placed_as_whole(&v, whole, &reads));
+            CHECK(!lazy || (reads.deferred == left && reads.lineless == !(left && whole->turned)));
+            CHECK(!v.unplaced == !(lazy && !whole->turned && v.page_count) && (lazy || !unplaced));
+            unplaced_seen += unplaced;
             /* Finding missing records and assigning runs each seek once per uninterrupted
              * range of built lines, even for a run spanning several pages. */
             size_t ranges = 0;
             bool previous = false;
             for (size_t li = 0; li < v.line_count; ++li)
             {
-                const bool built = litryn_glyph_geometry_built(&v, v.lines[li].page);
+                const bool built = litryn_glyph_geometry_built(&v, whole->lines[li].page);
                 ranges += built && !previous;
                 previous = built;
             }
@@ -224,7 +359,7 @@ static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
                     }
                     CHECK(done == LITRYN_ERROR_OUT_OF_MEMORY && built_fingerprint(&v) == before);
                 }
-                CHECK(built_as_whole(&v, whole));
+                CHECK(built_as_whole(&v, whole) && placed_as_whole(&v, whole, &reads));
                 CHECK(v.built_pages == (steps[step] < v.page_count ? steps[step] : v.page_count));
                 CHECK(!v.pending == (step || !holed));
             }
@@ -1189,19 +1324,6 @@ static litryn_result taking_page(void *user, size_t page, const litryn_glyph_geo
     return LITRYN_OK;
 }
 
-static litryn_result naming_nothing(void *user, size_t page, const litryn_glyph_geometry_page *p,
-                                    const litryn_glyph_geometry_line *lines, size_t *previous_page,
-                                    const litryn_glyph_geometry_line **previous)
-{
-    (void)user;
-    (void)page;
-    (void)p;
-    (void)lines;
-    *previous_page = SIZE_MAX;
-    *previous = NULL;
-    return LITRYN_OK;
-}
-
 /* Pages taken before they are placed (litryn_glyph_geometry_request.take): a page taking the lines
  * placing it would give is the page placed, unplaced, its records built or taken as named; under
  * verify_take it is placed too and a taken line placed elsewhere refuses, while without it the
@@ -1736,8 +1858,9 @@ static bool frame_paint(void)
     return true;
 }
 
-/* One plan line continues across a page. Neither side alone can supply the run,
- * even when page order puts an unrelated line beside it. */
+/* The composition's runs, read in its order wherever their lines stand: a line continued across a
+ * break belongs to its run, a turned line or the end of the placed lines within a run leaves it
+ * anonymous, and each line is found where its range places it. */
 static bool whole_origins(void)
 {
     const litryn_line_compose_line lines[] = {
@@ -1747,26 +1870,46 @@ static bool whole_origins(void)
         {.origin = {.making = 5, .lines = 2, .index = 1}},
     };
     const litryn_line_compose_view c = {.line_array = lines, .line_count = 4};
+    /* Lines 0 and 2 on the first page, then 1 and 3 on the second, line 3 before line 1. */
     litryn_glyph_geometry_line placed[] = {
         {.composition_line = 0},
-        {.composition_line = 1, .page = 1},
-        {.composition_line = 2, .page = 1},
+        {.composition_line = 2},
         {.composition_line = 3, .page = 1},
+        {.composition_line = 1, .page = 1},
     };
-    litryn_glyph_geometry_view v = {.lines = placed, .line_count = 4};
+    const litryn_glyph_placed_range ranges[] = {
+        {.composition = 0, .line = 0, .count = 1},
+        {.composition = 2, .line = 1, .count = 1},
+        {.composition = 3, .line = 2, .count = 1, .page = 1},
+        {.composition = 1, .line = 3, .count = 1, .page = 1},
+    };
+    const size_t order[] = {0, 3, 1, 2};
+    litryn_glyph_geometry_view v = {.lines = placed,
+                                    .line_count = 4,
+                                    .turned = true,
+                                    .placed = ranges,
+                                    .placed_order = order,
+                                    .placed_count = 4};
+    for (size_t li = 0; li < 4; ++li)
+    {
+        const litryn_glyph_placed_range *r =
+            litryn_glyph_geometry_placed(&v, placed[li].composition_line);
+        CHECK(r && r->page == placed[li].page &&
+              r == litryn_glyph_placed_find(ranges, order, 4, li, true) &&
+              litryn_glyph_geometry_composed_line(&v, placed[li].composition_line) == li);
+    }
+    CHECK(litryn_glyph_geometry_composed_line(&v, 4) == SIZE_MAX);
     size_t count = 0;
     CHECK(litryn_glyph_chunk_at(&c, &v, 0, &count) == 4 && count == 2);
-    CHECK(!litryn_glyph_run_start(&c, &v, 1));
+    CHECK(!litryn_glyph_run_start(&c, 1) && litryn_glyph_run_start(&c, 2) == 5);
     CHECK(litryn_glyph_chunk_at(&c, &v, 2, &count) == 5 && count == 2);
-    placed[3].turned = true;
+    placed[2].turned = true;
     CHECK(!litryn_glyph_whole_run(&c, &v, 2, &count));
-    placed[3].turned = false;
-    placed[1] = placed[2];
-    placed[2] = placed[3];
-    placed[3] = (litryn_glyph_geometry_line){.composition_line = 1, .page = 1};
-    CHECK(!litryn_glyph_chunk_at(&c, &v, 0, &count) && count == 1);
-    CHECK(litryn_glyph_chunk_at(&c, &v, 1, &count) == 5 && count == 2);
-    CHECK(!litryn_glyph_whole_run(&c, &v, 3, &count));
+    placed[2].turned = false;
+    /* The last line overset: its run is whole no more, and no chunk crosses the end. */
+    v.line_count = 3;
+    CHECK(!litryn_glyph_chunk_at(&c, &v, 2, &count) && count == 1);
+    CHECK(litryn_glyph_chunk_at(&c, &v, 0, &count) == 4 && count == 2);
     return true;
 }
 
@@ -1778,7 +1921,7 @@ int main(void)
     }
     if (!persistent_empty_layout() || !signed_ratio() || !fixtures() || !signed_fixtures() ||
         !long_and_locality() || !generated_geometry() || !fragment_adjustments() ||
-        !coordinate_overflow() || !glyph_runs_round_trip())
+        !coordinate_overflow() || !glyph_runs_round_trip() || !unplaced_seen)
         return 1;
 #ifdef LITRYN_TEST_HARFBUZZ
     if (!harfbuzz_geometry())

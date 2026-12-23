@@ -2,6 +2,7 @@
 // order, each acknowledged before the next; a render runs only when no source waits
 // (EDITOR_APP "Source queue").
 import { ChangeSet, Text } from '@codemirror/state';
+import { outdated } from '../messages/outdated';
 import { fault, refusal, say, shown } from '../messages/say';
 import type { Exchange } from '../transport';
 import { awaitQuiet } from './session_completion';
@@ -267,7 +268,7 @@ export async function completePages(
         if (!state.busy)
             throw refusal(
                 state.current.preview !== 'current'
-                    ? 'editor.not-current'
+                    ? outdated(state.current)
                     : 'editor.still-updating',
             );
     }

@@ -6,6 +6,7 @@
 #include "test_live_native.h"
 #include "test_output_whole.h"
 #include "test_png_fixture.h"
+#include "text_bytes.h"
 #include <string.h>
 
 /* One paginate, s, with the default pages. */
@@ -36,7 +37,7 @@ static bool text_is(const litryn_live_snapshot *s, const char *expected)
     litryn_evaluated_snapshot v;
     CHECK(litryn_evaluated_get(s->view, &v) == LITRYN_OK);
     CHECK(v.text_length == strlen(expected));
-    CHECK(v.text_length == 0 || memcmp(v.text, expected, v.text_length) == 0);
+    CHECK(text_reads(&v.records, 0, expected, v.text_length));
     return true;
 }
 

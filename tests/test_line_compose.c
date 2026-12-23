@@ -6,6 +6,7 @@
 #include "publishing.h"
 #include "shaping_records.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
@@ -159,7 +160,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     size_t start = 0;
     litryn_utf8_decoder decoder = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&decoder, litryn_typesetting_shape_text(q)[i]))
         {
             if (n >= 8190)
                 return LITRYN_ERROR_LIMIT;
@@ -189,7 +190,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
                 .flags =
                     !b->patch && ((b->unsafe_at != 0 && q->logical_start + start == b->unsafe_at) ||
                                   (b->unsafe_spaces && q->logical_start + start > 0 &&
-                                   q->utf8[q->logical_start + start - 1] == ' '))
+                                   litryn_typesetting_shape_text(q)[start - 1] == ' '))
                         ? LITRYN_TYPESETTING_UNSAFE_TO_BREAK
                         : 0};
             if (b->patch && b->bad_concat && b->shapes >= 3)
@@ -551,16 +552,15 @@ static bool measured_plan(void)
     }
     memory.fail_on_attempt = 0;
 
-    litryn_line_selection records[4] = {0};
+    litryn_line_selection records[3] = {0};
     for (size_t i = 0; i < 3; ++i)
     {
-        records[i + 1] = (litryn_line_selection){
+        records[i] = (litryn_line_selection){
             .line = lines[i], .origin = {.making = 4, .index = (litryn_u32)i, .lines = 3}};
     }
     plan.lines = NULL;
     plan.read = selected_at;
     plan.user = records;
-    plan.first = 1;
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
               LITRYN_OK &&
           r.result);
@@ -568,7 +568,7 @@ static bool measured_plan(void)
     for (size_t i = 0; i < 3; ++i)
     {
         const litryn_line_compose_line l = litryn_line_compose_line_at(&v, i);
-        CHECK(litryn_line_origin_equal(l.origin, records[i + 1].origin) &&
+        CHECK(litryn_line_origin_equal(l.origin, records[i].origin) &&
               l.natural_advance == natural[i]);
     }
     litryn_line_compose_destroy(r.result);
@@ -577,10 +577,6 @@ static bool measured_plan(void)
           LITRYN_ERROR_INVALID_ARGUMENT);
     plan.lines = NULL;
     plan.user = NULL;
-    CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    plan.user = records;
-    plan.first = SIZE_MAX - 2;
     CHECK(litryn_line_compose_build_plan(test_allocator_make(&memory), &q, &plan, &r) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     plan = (litryn_line_plan){
@@ -620,8 +616,8 @@ static bool patched(void)
         litryn_line_compose_report r;
         litryn_line_compose_view v;
         CHECK(compose(&s, &b, 25, &r, &v));
-        CHECK(litryn_line_compose_line_at(&v, 0).consumed_boundary == 4 && s.text.utf8[2] == 0xc2 &&
-              s.text.utf8[3] == 0xad);
+        CHECK(litryn_line_compose_line_at(&v, 0).consumed_boundary == 4 &&
+              *text_at(&s.text, 2) == 0xc2 && *text_at(&s.text, 3) == 0xad);
         CHECK(r.work.discretionaries == 1 && b.policies == 1 && coverage(&v));
         bool transformed = false;
         for (size_t i = 0; i < v.mapping_count; ++i)
@@ -803,7 +799,7 @@ static bool display_controls(void)
     CHECK(compose(&bilateral, &spelling, 15, &br, &bv));
     CHECK(bv.display_length == 7 && memcmp(bv.display_utf8, "aB‐Cd", 7) == 0);
     CHECK(coverage(&bv));
-    CHECK(memcmp(bilateral.text.utf8, "ab­cd", 6) == 0);
+    CHECK(text_reads(&bilateral.text, 0, "ab­cd", 6));
     litryn_line_compose_destroy(br.result);
     cleanup(&bilateral);
     setup refusal;

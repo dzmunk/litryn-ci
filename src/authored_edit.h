@@ -3,6 +3,7 @@
 
 #include "authored_plan.h"
 #include "authored_profile.h"
+#include "litryn/vector.h"
 
 /* Private authored-edit command contract. Handles are valid only in request.result;
  * the returned caret is a current/new source coordinate, never a persistent
@@ -461,6 +462,25 @@ litryn_result litryn_authored_cell_boundary(const litryn_authored_result *result
 litryn_result litryn_authored_same_cell(const litryn_authored_result *result,
                                         litryn_authored_handle content, size_t start, size_t end,
                                         bool *out_same);
+
+/* A call and the body of its a source position stands in. */
+typedef struct litryn_authored_held_body
+{
+    litryn_authored_handle call, body;
+} litryn_authored_held_body;
+
+/* The calls in whose bodies source position `at` of `content` stands, outermost first, appended to
+ * `out` (litryn_authored_held_body). */
+litryn_result litryn_authored_held_bodies(const litryn_authored_result *result,
+                                          litryn_authored_handle content, size_t at,
+                                          litryn_vector *out);
+
+/* The call of no built-in form in whose body the paragraph at source position `at` of `content`
+ * stands, looking through the inline forms round it (a mark, a \\format, a \\link); null when it
+ * stands in other text. `held` receives the bodies round it. */
+litryn_result litryn_authored_command_body(const litryn_authored_result *result,
+                                           litryn_authored_handle content, size_t at,
+                                           litryn_vector *held, litryn_authored_handle *out_call);
 
 litryn_result litryn_authored_content_format_range_create(
     litryn_allocator, const litryn_authored_text_edit_request *, litryn_authored_handle last_text,

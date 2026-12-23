@@ -1105,6 +1105,45 @@ litryn_result litryn_authored_container_delete_plan(
     return status;
 }
 
+/* The bytes between the braces of call `node`'s body, in `step`'s interior; *ok false for none
+ * written so. */
+static litryn_result call_interior(const litryn_authored_text_edit_request *r,
+                                   litryn_authored_content_scope scope, litryn_authored_handle node,
+                                   break_step *step, bool *ok,
+                                   litryn_authored_edit_measurement *work)
+{
+    *ok = false;
+    const size_t start = step->whole.start;
+    const size_t end = start + step->whole.length;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(r->result, node, &info);
+    ++work->authored_records_inspected;
+    litryn_authored_handle content = litryn_authored_handle_null();
+    for (size_t e = 0; status == LITRYN_OK && e < info.entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        status = litryn_authored_result_entry(r->result, node, e, &entry);
+        ++work->authored_records_inspected;
+        if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            content = entry.target;
+        }
+    }
+    if (status != LITRYN_OK || !litryn_authored_handle_is_valid(content))
+    {
+        return status;
+    }
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    const litryn_authored_content_scope body = {
+        .content = content, .records = scope.records, .bytes = scope.bytes};
+    status = litryn_edit_content_interior(r, body, &step->interior_start, &step->interior_end, work,
+                                          &capability);
+    *ok = status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+          step->interior_start >= start && step->interior_end <= end &&
+          step->interior_start <= step->interior_end;
+    return status;
+}
+
 /* A wrapper's or container's body between its braces: a call's Content argument, or a fixed
  * scope's canonical `\\strong{`, `\\emph{`, `\\strike{` or `\\underline{`, whose closing brace
  * ends it. */
@@ -1145,33 +1184,7 @@ litryn_result litryn_edit_range_break_interior(const litryn_authored_text_edit_r
         *ok = true;
         return LITRYN_OK;
     }
-    litryn_authored_node_info info;
-    litryn_result status = litryn_authored_result_node(r->result, node, &info);
-    ++work->authored_records_inspected;
-    litryn_authored_handle content = litryn_authored_handle_null();
-    for (size_t e = 0; status == LITRYN_OK && e < info.entry_count; ++e)
-    {
-        litryn_authored_entry entry;
-        status = litryn_authored_result_entry(r->result, node, e, &entry);
-        ++work->authored_records_inspected;
-        if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
-        {
-            content = entry.target;
-        }
-    }
-    if (status != LITRYN_OK || !litryn_authored_handle_is_valid(content))
-    {
-        return status;
-    }
-    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-    const litryn_authored_content_scope body = {
-        .content = content, .records = scope.records, .bytes = scope.bytes};
-    status = litryn_edit_content_interior(r, body, &step->interior_start, &step->interior_end, work,
-                                          &capability);
-    *ok = status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
-          step->interior_start >= start && step->interior_end <= end &&
-          step->interior_start <= step->interior_end;
-    return status;
+    return call_interior(r, scope, node, step, ok, work);
 }
 
 litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_request *r,
@@ -1192,11 +1205,10 @@ litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_reques
     {
         return status;
     }
-    step.core = construct.core_form;
     bool own = false;
-    status = litryn_edit_range_break_interior(
-        r, (litryn_authored_content_scope){.records = SIZE_MAX, .bytes = SIZE_MAX}, call, &step,
-        &own, &work);
+    status =
+        call_interior(r, (litryn_authored_content_scope){.records = SIZE_MAX, .bytes = SIZE_MAX},
+                      call, &step, &own, &work);
     if (status == LITRYN_OK && own)
     {
         whole[0] = step.whole.start;

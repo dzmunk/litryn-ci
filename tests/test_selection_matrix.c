@@ -37,6 +37,7 @@ static const construct constructs[] = {
     {"verb-braces", "\\verb{kone {ktwo} kthree}", false, true, NULL},
     {"verb-bracket", "\\verb[[kone ]ktwo kthree]]", false, true, NULL},
     {"verbatim", "\\verbatim{\nkone ktwo kthree\nkfour\n}", true, true, NULL},
+    {"verbatim-line", "\\verbatim{\nkone ktwo kthree\n}", true, true, NULL},
     {"ref", "\\ref(place)", false, false, NULL},
     {"maths", "\\(a + b\\)", false, false, NULL},
     {"footnote", "\\footnote{A note.}", false, false, NULL},
@@ -61,10 +62,17 @@ static const construct constructs[] = {
      NULL},
     {"quote", "\\quote{kone ktwo kthree}", true, true, NULL},
     {"block", "\\block(space-after: 6pt){kone ktwo kthree}", true, true, NULL},
+    {"block-shared", "\\block(space-after: 6pt){kone ktwo kthree\n\nkfour}", true, true, NULL},
     {"equation", "\\equation{a + b}", true, false, NULL},
     {"command", "\\saying ", false, false, "\\command(saying){ return \"Many words said\" }\n"},
     {"command-body", "\\marking{kone ktwo kthree}", false, true,
      "\\command(marking, takes: inline){ return doc.forward(body) }\n"},
+    {"command-alone", "\\marking{kone ktwo kthree}", true, true,
+     "\\command(marking, takes: inline){ return doc.forward(body) }\n"},
+    {"command-in-block", "\\block(space-after: 6pt){\\marking{kone ktwo kthree}}", true, true,
+     "\\command(marking, takes: inline){ return doc.forward(body) }\n"},
+    {"command-blocks", "\\boxed{kone ktwo kthree}", true, true,
+     "\\command(boxed, takes: blocks, returns: blocks){ return doc.forward(body) }\n"},
     {"artwork-use", "\\stamp ", false, false,
      "\\artwork(stamp){\\rectangle(width: 0.3in, height: 0.1in, fill: accent)}\n"},
     {"problem-word", "\\unknown ", false, false, NULL},
@@ -191,7 +199,11 @@ static bool say(const char *what, const construct *k, const char *where, const c
         findings[i].places[0] = 0;
     }
     char *const places = findings[i].places;
-    const size_t used = strlen(places);
+    const size_t used = strlen(places), name = strlen(where);
+    if (used >= name && !strcmp(places + used - name, where))
+    {
+        return true; /* Another caret of the same place. */
+    }
     const int n =
         snprintf(places + used, sizeof(findings[i].places) - used, "%s%s", used ? ", " : "", where);
     CHECK(n > 0 && (size_t)n < sizeof(findings[i].places) - used);
@@ -579,6 +591,7 @@ typedef struct trial
     size_t length;
     litryn_u64 *sequence;
     size_t ends[2];
+    size_t caret; /* A caret's stop in place of a selection's ends, SIZE_MAX for none. */
     bool backward;
     char *text, *after;
     size_t shown;
@@ -650,11 +663,20 @@ static const char *kept(trial *t, command c, const char *selected, size_t select
     return NULL;
 }
 
+static bool unchanged(const trial *t)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(t->session, &length);
+    return length == t->length && !memcmp(bytes, t->source, length);
+}
+
 /* One command over the trial's selection; the bytes are as they were after it. */
 static bool try_command(trial *t, const char *where, command c)
 {
     litryn_live_edit_target target;
-    CHECK(ready(t->session) && select_trial(t->session, t->ends, t->backward, &target));
+    CHECK(ready(t->session) &&
+          (t->caret != SIZE_MAX ? target_of(t->session, t->caret, t->caret, &target)
+                                : select_trial(t->session, t->ends, t->backward, &target)));
     char selected[SHOWN_ROOM];
     size_t selected_length = 0;
     const litryn_result copied = litryn_editor_session_extract(t->session, target, selected,
@@ -675,6 +697,7 @@ static bool try_command(trial *t, const char *where, command c)
     q.target = target;
     unsigned states[2] = {LITRYN_AUTHORED_EDIT_WRAPPER_ON, LITRYN_AUTHORED_EDIT_WRAPPER_OFF};
     size_t steps = 1, undos = 0;
+    bool plain = false; /* None of the selected text shows the mark. */
     if (c < WRAPPERS)
     {
         q.revision = litryn_editor_session_state(t->session).revision;
@@ -699,6 +722,7 @@ static bool try_command(trial *t, const char *where, command c)
             states[0] = LITRYN_AUTHORED_EDIT_WRAPPER_OFF;
             states[1] = LITRYN_AUTHORED_EDIT_WRAPPER_ON;
         }
+        plain = info.state == LITRYN_LIVE_FORMAT_OFF;
         steps = 2;
     }
     for (size_t step = 0; step < steps; ++step)
@@ -730,6 +754,12 @@ static bool try_command(trial *t, const char *where, command c)
             if (c < TEXT_COMMANDS)
             {
                 why = kept(t, c, selected, copied == LITRYN_OK ? selected_length : SIZE_MAX, on);
+                /* A mark put on text showing none of it, and taken off, leaves the bytes as
+                 * written. */
+                if (!why && step && plain && !unchanged(t))
+                {
+                    why = "the source is not as before the mark";
+                }
                 o = why ? WRONG : APPLIED;
             }
             else if (!ready(t->session))
@@ -743,8 +773,10 @@ static bool try_command(trial *t, const char *where, command c)
                 o = WRONG;
             }
         }
-        ++totals[o];
-        if (o != APPLIED)
+        /* The first key beside an object standing apart selects it. */
+        const bool chosen = o == NOTHING && receipt.has_selection;
+        ++totals[chosen ? APPLIED : o];
+        if (o != APPLIED && !chosen)
         {
             (void)say(outcome_names[o], t->k, where, name, why);
         }
@@ -910,6 +942,36 @@ static bool carets(litryn_editor_session *session, const construct *k)
     return true;
 }
 
+/* Typing, a paste, Enter, Backspace and Delete at each caret in and beside the construct leave a
+ * document that lays out and a caret in it, one Undo step each. */
+static bool caret_edits(trial *t)
+{
+    static const command edits[] = {BACKSPACE, DELETE, TYPE, PASTE, ENTER};
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(ready(t->session) && litryn_editor_session_snapshot(t->session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    litryn_live_edit_target from, to;
+    CHECK(byte_stop(t->session, find(t->source, "beta"), &from) &&
+          byte_stop(t->session, find(t->source, "gamma") + 5, &to));
+    for (size_t at = from.anchor; at <= to.anchor; ++at)
+    {
+        litryn_live_edit_target target;
+        CHECK(ready(t->session));
+        if (!target_of(t->session, at, at, &target))
+        {
+            continue;
+        }
+        t->caret = at;
+        for (size_t c = 0; c < sizeof(edits) / sizeof(*edits); ++c)
+        {
+            CHECK(try_command(t, "caret", edits[c]));
+        }
+    }
+    t->caret = SIZE_MAX;
+    return true;
+}
+
 static bool matrix_of(const construct *k, const char *listed)
 {
     finding_count = 0;
@@ -942,10 +1004,11 @@ static bool matrix_of(const construct *k, const char *listed)
                .source = source,
                .length = strlen(source),
                .sequence = &sequence,
+               .caret = SIZE_MAX,
                .text = text,
                .after = after,
                .shown = shown(session, text, sizeof(text))};
-    CHECK(shift_keys(session, k) && carets(session, k));
+    CHECK(shift_keys(session, k) && carets(session, k) && caret_edits(&t));
     for (unsigned at = 0; at < PLACES; ++at)
     {
         litryn_live_edit_target target;

@@ -36,7 +36,7 @@ typedef struct style_rule
     const char *selector;
     const litryn_typography_context *context;
     size_t story;
-    const litryn_text_paragraph *paragraph;
+    litryn_text_paragraph paragraph;
 } style_rule;
 
 /* A story's text as its evaluated view holds it: the itemization (its paragraphs, mappings and
@@ -504,11 +504,11 @@ static litryn_result put_class(litryn_vector *out, const char *name)
 
 /* The rule a paragraph's element takes its look from: its named style's class, or its element
  * kind's. Its class attribute's value, NULL for none, valid until the next rule is made. */
-static litryn_result style_for(build *b, size_t story, const litryn_text_paragraph *q,
+static litryn_result style_for(build *b, size_t story, litryn_text_paragraph q,
                                const char *selector, const char **class_name)
 {
     *class_name = NULL;
-    const litryn_typography_context *c = context_of(b, story, q->context);
+    const litryn_typography_context *c = context_of(b, story, q.context);
     if (!c)
     {
         return LITRYN_OK;
@@ -768,8 +768,8 @@ static litryn_result rule_css(const build *b, const style_rule *rule, litryn_vec
             B_TRY(put(out, v->decoration & LITRYN_TYPOGRAPHY_STRIKE ? "line-through;" : ";"));
         }
     }
-    const litryn_text_paragraph *q = rule->paragraph;
-    const litryn_publishing_paragraph *p = q->paragraph_defaults;
+    const litryn_text_paragraph *q = &rule->paragraph;
+    const litryn_publishing_paragraph *p = q->record->paragraph_defaults;
     if (p)
     {
         static const struct
@@ -818,7 +818,7 @@ static litryn_result rule_css(const build *b, const style_rule *rule, litryn_vec
             B_TRY(put(out, ";"));
         }
     }
-    const litryn_composition_spec *c = &q->paragraph_composition;
+    const litryn_composition_spec *c = &q->record->paragraph_composition;
     if (c->present)
     {
         B_TRY(property(out, "text-align"));
@@ -1107,6 +1107,10 @@ static litryn_result sync(build *b, inline_state *st, size_t link, size_t span, 
 /* Text, each line separator a line break. */
 static litryn_result text_run(build *b, const unsigned char *bytes, size_t length)
 {
+    if (!bytes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     size_t from = 0;
     for (size_t i = 0; i + 3 <= length; ++i)
     {
@@ -1126,6 +1130,10 @@ static litryn_result text_run(build *b, const unsigned char *bytes, size_t lengt
 static litryn_result equation_text(build *b, const unsigned char *bytes, size_t length,
                                    bool numbered)
 {
+    if (!bytes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     for (size_t from = 0; from < length;)
     {
         size_t to = from;
@@ -1152,6 +1160,14 @@ static litryn_result equation_text(build *b, const unsigned char *bytes, size_t 
 
 static litryn_result write_picture(build *b, size_t figure, bool captioned);
 
+/* The bytes [start, start + length) of a story's text, of one paragraph; NULL otherwise. */
+static const unsigned char *bytes_of(const litryn_text_itemization_view *items, size_t start,
+                                     size_t length)
+{
+    litryn_text_cursor at = {0};
+    return litryn_text_bytes_at(items, &at, start, length);
+}
+
 /* A note's mark: a link to its body, which waits to be written after the block it is in. */
 static litryn_result note_mark(build *b, size_t note, size_t story, size_t start, size_t length)
 {
@@ -1166,7 +1182,7 @@ static litryn_result note_mark(build *b, size_t note, size_t story, size_t start
         {"id", (const unsigned char *)numbered(id, "_r", number), SIZE_MAX},
         {"href", (const unsigned char *)numbered(href, "#_n", number), SIZE_MAX}};
     B_TRY(litryn_xhtml_open(&b->w, "a", a, 5, false));
-    B_TRY(litryn_xhtml_text(&b->w, items->utf8 + start, length));
+    B_TRY(text_run(b, bytes_of(items, start, length), length));
     B_TRY(litryn_xhtml_close(&b->w));
     const pending_note waiting = {note, number, story, start, length};
     return litryn_vector_push(&b->notes, &waiting, sizeof(waiting));
@@ -1191,7 +1207,7 @@ static litryn_result write_prefix(build *b)
                 {"role", (const unsigned char *)"doc-backlink", SIZE_MAX}};
             B_TRY(litryn_xhtml_open(&b->w, "a", back, 2, false));
         }
-        B_TRY(text_run(b, items->utf8 + p.start, p.length));
+        B_TRY(text_run(b, bytes_of(items, p.start, p.length), p.length));
         B_TRY(litryn_xhtml_close(&b->w));
         if (p.endnote)
         {
@@ -1207,7 +1223,7 @@ static litryn_result write_prefix(build *b)
             {"href", (const unsigned char *)numbered(href, "#_r", p.number), SIZE_MAX},
             {"role", (const unsigned char *)"doc-backlink", SIZE_MAX}};
         B_TRY(litryn_xhtml_open(&b->w, "a", a, 2, false));
-        B_TRY(litryn_xhtml_text(&b->w, items->utf8 + p.start, p.length));
+        B_TRY(text_run(b, bytes_of(items, p.start, p.length), p.length));
         B_TRY(litryn_xhtml_close(&b->w));
         return litryn_xhtml_literal(&b->w, " ");
     }
@@ -1293,7 +1309,8 @@ static litryn_result entry_elements(build *b)
             continue;
         }
         const size_t story = b->info[p].story;
-        size_t context = items_of(b, story)->paragraphs[b->info[p].paragraph].context;
+        size_t context =
+            litryn_text_paragraph_get(items_of(b, story), b->info[p].paragraph).context;
         for (size_t depth = 0; depth < b->texts[story].context_count; ++depth)
         {
             const litryn_typography_context *c = context_of(b, story, context);
@@ -1330,32 +1347,32 @@ static bool entry_line(const litryn_text_itemization_view *items, size_t start, 
     /* Between them a space, which a number ending in its own space or tab (a numbering's {tab})
      * leaves out. */
     const bool spaced = n && number[n - 1] != ' ' && number[n - 1] != '\t';
-    if (n && (end - start < n + spaced || memcmp(items->utf8 + start, number, n) ||
-              (spaced && items->utf8[start + n] != ' ')))
+    const unsigned char *text = bytes_of(items, start, end - start);
+    if (!text || (n && (end - start < n + spaced || memcmp(text, number, n) != 0 ||
+                        (spaced && text[n] != ' '))))
     {
         return false;
     }
     size_t at = start + n + spaced;
-    size_t object = litryn_text_object_from(items, at);
+    litryn_text_object_cursor object = litryn_text_sequence_object(items->chunks, at);
     for (const char *title = e->title ? e->title : ""; *title;)
     {
         if (*title == LITRYN_SEMANTIC_MATH_OPEN)
         {
             const char *close = strchr(title, LITRYN_SEMANTIC_MATH_CLOSE);
-            while (object < items->object_count && items->objects[object].logical_start < at)
+            while (object.object && object.logical_start < at)
             {
-                ++object;
+                litryn_text_object_next(&object);
             }
-            if (!close || object == items->object_count ||
-                items->objects[object].logical_start != at)
+            if (!close || !object.object || object.logical_start != at)
             {
                 return false;
             }
-            at += litryn_text_object_length(&items->objects[object]);
+            at += litryn_text_object_length(object.object);
             title = close + 1;
             continue;
         }
-        if (at >= end || items->utf8[at] != (unsigned char)*title)
+        if (at >= end || text[at - start] != (unsigned char)*title)
         {
             return false;
         }
@@ -1405,9 +1422,10 @@ static litryn_result put_element_id(const build *b, size_t t, litryn_vector *out
 static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
 {
     const litryn_text_itemization_view *items = items_of(b, story);
-    const litryn_text_paragraph *q = &items->paragraphs[paragraph];
+    const litryn_text_paragraph q_at = litryn_text_paragraph_get(items, paragraph);
+    const litryn_text_paragraph *q = &q_at;
     B_TRY(write_prefix(b));
-    if (q->transient || q->logical_start >= items->utf8_length)
+    if (q->record->transient || q->logical_start >= items->utf8_length)
     {
         return LITRYN_OK;
     }
@@ -1417,9 +1435,10 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
     const size_t outer = litryn_xhtml_depth(&b->w);
     if (within(b, story, q->context, LITRYN_AUTHORED_CORE_CONTENTS))
     {
-        for (size_t i = cut; i-- > q->logical_start;)
+        const unsigned char *text = bytes_of(items, q->logical_start, cut - q->logical_start);
+        for (size_t i = cut; text && i-- > q->logical_start;)
         {
-            if (items->utf8[i] == '\t')
+            if (text[i - q->logical_start] == '\t')
             {
                 cut = i;
                 break;
@@ -1448,10 +1467,10 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
     FIRST_RECORD(s->formulas, s->formula_count, story, q->logical_start, formula);
     size_t span = first_span;
     size_t mark = first_span;
-    size_t object = litryn_text_object_from(items, q->logical_start);
+    litryn_text_object_cursor object = litryn_text_sequence_object(items->chunks, q->logical_start);
     inline_state st = {.base = litryn_xhtml_depth(&b->w), .link = SIZE_MAX, .span = SIZE_MAX};
     st.link_depth = st.span_depth = st.base;
-    size_t mapping_at = paragraph;
+    litryn_text_cursor mapping_at = {0};
     /* A note's own text is no mark; a mark's later runs carry no id of their own. */
     const bool in_note = note_of(b, story, q->context) != 0;
     const bool equation = within(b, story, q->context, LITRYN_AUTHORED_CORE_EQUATION);
@@ -1483,12 +1502,10 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
             {
                 ++formula;
             }
-            while (object < items->object_count &&
-                   items->objects[object].logical_start +
-                           litryn_text_object_length(&items->objects[object]) <=
-                       at)
+            while (object.object &&
+                   object.logical_start + litryn_text_object_length(object.object) <= at)
             {
-                ++object;
+                litryn_text_object_next(&object);
             }
             const bool in_link = link < s->link_count && s->links[link].display == story &&
                                  s->links[link].logical_start <= at;
@@ -1547,10 +1564,9 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
                 continue;
             }
             /* Any other object (a picture without text to say what it shows) reads as nothing. */
-            if (object < items->object_count && items->objects[object].logical_start <= at)
+            if (object.object && object.logical_start <= at)
             {
-                const size_t past = items->objects[object].logical_start +
-                                    litryn_text_object_length(&items->objects[object]);
+                const size_t past = object.logical_start + litryn_text_object_length(object.object);
                 at = past < end ? past : end;
                 continue;
             }
@@ -1570,7 +1586,7 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
                 formula < s->formula_count && s->formulas[formula].display == story
                     ? s->formulas[formula].logical_start
                     : SIZE_MAX,
-                object < items->object_count ? items->objects[object].logical_start : SIZE_MAX};
+                object.object ? object.logical_start : SIZE_MAX};
             for (size_t k = 0; k < sizeof(bounds) / sizeof(bounds[0]); ++k)
             {
                 next = bounds[k] > at && bounds[k] < next ? bounds[k] : next;
@@ -1587,14 +1603,15 @@ static litryn_result paragraph_text(build *b, size_t story, size_t paragraph)
                 B_TRY(sync(b, &st, SIZE_MAX, want_span, format));
                 B_TRY(litryn_xhtml_open(&b->w, "a", a, marked == endnote ? 3 : 4, false));
                 marked = endnote;
-                B_TRY(text_run(b, items->utf8 + at, next - at));
+                B_TRY(text_run(b, bytes_of(items, at, next - at), next - at));
                 B_TRY(litryn_xhtml_close(&b->w));
                 at = next;
                 continue;
             }
             B_TRY(sync(b, &st, want_link, want_span, format));
-            B_TRY(equation ? equation_text(b, items->utf8 + at, next - at, formula_written)
-                           : text_run(b, items->utf8 + at, next - at));
+            B_TRY(equation
+                      ? equation_text(b, bytes_of(items, at, next - at), next - at, formula_written)
+                      : text_run(b, bytes_of(items, at, next - at), next - at));
             at = next;
         }
     }
@@ -1641,7 +1658,8 @@ static litryn_result element(build *b, size_t t, const char *name, const char *k
     {
         const litryn_text_itemization_view *items = items_of(b, info->story);
         const char *styled = NULL;
-        B_TRY(style_for(b, info->story, &items->paragraphs[info->paragraph], kind, &styled));
+        B_TRY(style_for(b, info->story, litryn_text_paragraph_get(items, info->paragraph), kind,
+                        &styled));
         class_name = styled ? styled : class_name;
     }
     litryn_vector id = {0};
@@ -1732,7 +1750,8 @@ static litryn_result write_listing(build *b, size_t t, size_t *last)
     if (info->paragraph != SIZE_MAX)
     {
         const litryn_text_itemization_view *items = items_of(b, info->story);
-        B_TRY(style_for(b, info->story, &items->paragraphs[info->paragraph], "pre", &class_name));
+        B_TRY(style_for(b, info->story, litryn_text_paragraph_get(items, info->paragraph), "pre",
+                        &class_name));
     }
     litryn_vector id = {0};
     B_TRY(litryn_vector_init(&id, b->a, 1, 1));
@@ -1795,7 +1814,8 @@ static bool ordered_list(const build *b, size_t list)
     }
     const tag_info *info = &b->info[t];
     /* Endnotes, which count. */
-    if (note_of(b, info->story, items_of(b, info->story)->paragraphs[info->paragraph].context))
+    size_t context = litryn_text_paragraph_get(items_of(b, info->story), info->paragraph).context;
+    if (note_of(b, info->story, context))
     {
         return true;
     }
@@ -1803,7 +1823,6 @@ static bool ordered_list(const build *b, size_t list)
     {
         return false;
     }
-    size_t context = items_of(b, info->story)->paragraphs[info->paragraph].context;
     for (size_t depth = 0; depth < b->texts[info->story].context_count; ++depth)
     {
         const litryn_typography_context *c = context_of(b, info->story, context);
@@ -1984,13 +2003,13 @@ static litryn_result write_block(build *b, size_t t)
             }
             if (info->paragraph != SIZE_MAX && role_of(b, parent) == LITRYN_TEXT_SVG_ROLE_LI)
             {
-                const litryn_text_paragraph *q =
-                    &items_of(b, info->story)->paragraphs[info->paragraph];
+                const litryn_text_paragraph q =
+                    litryn_text_paragraph_get(items_of(b, info->story), info->paragraph);
                 b->pending = (prefix){.kind = 1,
                                       .owner = parent,
                                       .story = info->story,
-                                      .start = q->logical_start,
-                                      .length = q->logical_length,
+                                      .start = q.logical_start,
+                                      .length = q.logical_length,
                                       .endnote = b->current_endnote};
                 return LITRYN_OK;
             }
@@ -2005,12 +2024,13 @@ static litryn_result write_block(build *b, size_t t)
         {
             /* An endnote where \\endnotes sets it: the place its mark links to. */
             const size_t first = first_paragraph(b, t);
-            const size_t endnote = first == SIZE_MAX
-                                       ? 0
-                                       : note_of(b, b->info[first].story,
-                                                 items_of(b, b->info[first].story)
-                                                     ->paragraphs[b->info[first].paragraph]
-                                                     .context);
+            const size_t endnote =
+                first == SIZE_MAX
+                    ? 0
+                    : note_of(b, b->info[first].story,
+                              litryn_text_paragraph_get(items_of(b, b->info[first].story),
+                                                        b->info[first].paragraph)
+                                  .context);
             char id[32];
             const litryn_xhtml_attribute a[] = {
                 {"id", (const unsigned char *)numbered(id, "_en", endnote), SIZE_MAX},
@@ -2259,8 +2279,6 @@ static litryn_result build_html(build *b, const char *name)
             B_TRY(litryn_evaluated_get(view, &snapshot));
             story_text *t = &b->texts[i];
             t->items = snapshot.records;
-            t->items.paragraphs = snapshot.paragraphs;
-            t->items.paragraph_count = snapshot.paragraph_count;
             t->contexts = snapshot.contexts;
             t->context_count = snapshot.context_count;
             t->pool = snapshot.context_text;

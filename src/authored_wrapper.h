@@ -19,4 +19,9 @@ bool litryn_authored_wrapper_description(litryn_authored_wrapper_kind kind,
  * "Formatting"), closed by `}`; NULL for a prose script, which is its wrapper's alone. */
 const char *litryn_authored_wrapper_cleared(litryn_authored_wrapper_kind kind);
 
+/* The text property that shows the mark of `kind`, with its values, where no wrapper can be
+ * written (a \\verbatim's own options); false for a prose script, which no property sets. */
+bool litryn_authored_wrapper_property(litryn_authored_wrapper_kind kind, const char **name,
+                                      const char **on, const char **off);
+
 #endif

@@ -1,6 +1,7 @@
 #ifndef LITRYN_TEST_NATIVE_WORD_CAPTURE_H
 #define LITRYN_TEST_NATIVE_WORD_CAPTURE_H
 #include "test_inspection_read.h"
+#include "text_bytes.h"
 #include "unicode_word.h"
 #include <inttypes.h>
 
@@ -53,8 +54,8 @@ static litryn_native_edit_hit capture_word_expected(const litryn_native_edit *in
         for (unsigned end = 0; end < 2; ++end)
         {
             size_t logical = c->start + (end ? c->length : 0);
-            unsigned flags = capture_word_edge(s->text + t->logical_start, t->logical_length,
-                                               logical - t->logical_start);
+            unsigned flags = capture_word_edge(text_at(&s->records, t->logical_start),
+                                               t->logical_length, logical - t->logical_start);
             if (!(flags & (forward ? LITRYN_NATIVE_WORD_END : LITRYN_NATIVE_WORD_START)) ||
                 (forward ? logical <= from.logical : logical >= from.logical))
                 continue;
@@ -104,15 +105,16 @@ static bool capture_word_beyond(const litryn_native_edit *index, size_t count,
     *beyond = false;
     size_t p = 0;
     while (p < s->paragraph_count &&
-           (own.start < s->paragraphs[p].logical_start ||
-            own.start - s->paragraphs[p].logical_start >= s->paragraphs[p].logical_length))
+           (own.start < litryn_text_paragraph_get(&s->records, p).logical_start ||
+            own.start - litryn_text_paragraph_get(&s->records, p).logical_start >=
+                litryn_text_paragraph_get(&s->records, p).logical_length))
         ++p;
     for (size_t at = from.logical; p < s->paragraph_count; at = SIZE_MAX)
     {
-        const size_t start = s->paragraphs[p].logical_start;
-        const size_t end = start + s->paragraphs[p].logical_length;
+        const size_t start = litryn_text_paragraph_get(&s->records, p).logical_start;
+        const size_t end = start + litryn_text_paragraph_get(&s->records, p).logical_length;
         size_t best = SIZE_MAX, edge = SIZE_MAX;
-        if (!s->paragraphs[p].logical_length)
+        if (!litryn_text_paragraph_get(&s->records, p).logical_length)
             return false;
         for (size_t i = 0; i < count; ++i)
         {
@@ -131,7 +133,7 @@ static bool capture_word_beyond(const litryn_native_edit *index, size_t count,
             if (edge == SIZE_MAX || (forward ? place > edge : place < edge))
                 edge = place;
             if ((at == SIZE_MAX || (forward ? place > at : place < at)) &&
-                (capture_word_edge(s->text + t->logical_start, t->logical_length,
+                (capture_word_edge(text_at(&s->records, t->logical_start), t->logical_length,
                                    place - t->logical_start) &
                  (forward ? LITRYN_NATIVE_WORD_END : LITRYN_NATIVE_WORD_START)) &&
                 (best == SIZE_MAX || (forward ? place < best : place > best)))
@@ -186,7 +188,7 @@ static bool capture_unit_checks(const litryn_native_edit *index, size_t count,
         for (unsigned e = 0; e < 2; ++e)
         {
             const size_t at = c.start + (e ? c.length : 0);
-            if (!capture_word_edge(s->text + t->logical_start, t->logical_length,
+            if (!capture_word_edge(text_at(&s->records, t->logical_start), t->logical_length,
                                    at - t->logical_start))
                 continue;
             if (at <= own.start && at > start)
@@ -215,20 +217,24 @@ static bool capture_unit_checks(const litryn_native_edit *index, size_t count,
      * own conformance corpus): a sentence runs from the last cell start at or before the cell's
      * on a boundary (or the paragraph's first) to the first cell end at or after its end on one
      * (or the paragraph's last). */
-    const litryn_text_paragraph *g = NULL;
+    litryn_text_paragraph g_at = {0};
     for (size_t i = 0; i < s->paragraph_count; ++i)
-        if (s->paragraphs[i].logical_start <= own.start &&
-            own.start + own.length <=
-                s->paragraphs[i].logical_start + s->paragraphs[i].logical_length)
-            g = &s->paragraphs[i];
-    CHECK(g);
+    {
+        const litryn_text_paragraph p = litryn_text_paragraph_get(&s->records, i);
+        if (p.logical_start <= own.start &&
+            own.start + own.length <= p.logical_start + p.logical_length)
+            g_at = p;
+    }
+    const litryn_text_paragraph *g = &g_at;
+    CHECK(g->record);
     static unsigned char edges[4097];
     if (g->logical_length >= sizeof(edges))
         return true;
     memset(edges, 0, g->logical_length + 1);
     litryn_unicode_word_work work;
-    if (litryn_unicode_sentence_classify(s->text + g->logical_start, g->logical_length, edges,
-                                         sizeof(edges), SIZE_MAX, SIZE_MAX, &work) != LITRYN_OK)
+    if (litryn_unicode_sentence_classify(text_at(&s->records, g->logical_start), g->logical_length,
+                                         edges, sizeof(edges), SIZE_MAX, SIZE_MAX,
+                                         &work) != LITRYN_OK)
         return true;
     low = SIZE_MAX;
     high = 0;
@@ -664,8 +670,9 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
         {
             unsigned expected = 0;
             if (!c.suppressed && c.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
-                expected = capture_word_edge(sem.text + t->logical_start, t->logical_length,
-                                             c.start + (edge ? c.length : 0) - t->logical_start);
+                expected =
+                    capture_word_edge(text_at(&sem.records, t->logical_start), t->logical_length,
+                                      c.start + (edge ? c.length : 0) - t->logical_start);
             CHECK((unsigned)(edge ? c.logical_after_word : c.logical_before_word) == expected);
             litryn_native_edit_stop from;
             if (litryn_native_edit_stop_get(frame.interaction.geometry, d.identity, 2 * i + edge,

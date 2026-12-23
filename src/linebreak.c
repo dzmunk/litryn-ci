@@ -29,6 +29,7 @@ typedef struct builder
     /* The paragraph's records, relative to its start, before they become its chunk. */
     litryn_vector records, scalars, breaks, run, starts, marks;
     size_t cluster, start;
+    litryn_text_cursor items; /* Near the last item read. */
 } builder;
 
 /* The block takes a reference on successful append. Drop the builder's on either outcome. */
@@ -156,7 +157,7 @@ static bool breaking_space(litryn_u32 c)
 
 /* Whether the text of items `item` and `next` is inside one \\nobreak body, whose edges are free
  * (LANGUAGE "its edges stay as they are"). */
-static bool nobreak_at(const builder *b, size_t item, size_t next)
+static bool nobreak_at(builder *b, size_t item, size_t next)
 {
     litryn_text_itemization_view view;
     if (!b->input.itemization ||
@@ -165,15 +166,15 @@ static bool nobreak_at(const builder *b, size_t item, size_t next)
     {
         return false;
     }
-    return litryn_typography_nobreak_joins(view.typography,
-                                           litryn_text_item_get(&view, item).context,
-                                           litryn_text_item_get(&view, next).context);
+    const size_t before = litryn_text_item_at(&view, &b->items, item).context;
+    return litryn_typography_nobreak_joins(view.typography, before,
+                                           litryn_text_item_at(&view, &b->items, next).context);
 }
 
 /* Inside one OBJECT item, inline maths with breaks (math_parse.h): a U+FFFC per piece and per
  * space between two. After a piece no break; after a space its formula's break, whatever UAX #14
  * says between two objects. -1 inside no such item, else 0 or 1. */
-static int math_inside(const builder *b, const litryn_typesetting_scalar *s,
+static int math_inside(builder *b, const litryn_typesetting_scalar *s,
                        const litryn_typesetting_scalar *next)
 {
     litryn_text_itemization_view view;
@@ -183,7 +184,7 @@ static int math_inside(const builder *b, const litryn_typesetting_scalar *s,
     {
         return -1;
     }
-    const litryn_text_item item = litryn_text_item_get(&view, s->item);
+    const litryn_text_item item = litryn_text_item_at(&view, &b->items, s->item);
     if (item.kind != LITRYN_TEXT_ITEM_OBJECT)
     {
         return -1;
@@ -333,7 +334,7 @@ static litryn_result paragraph(builder *b, size_t index)
     litryn_text_itemization_view view = {0};
     const bool objects = b->input.itemization &&
                          litryn_text_itemization_get(b->input.itemization, &view) == LITRYN_OK &&
-                         view.object_count;
+                         litryn_text_sequence_has_objects(view.chunks);
     for (size_t i = 0; i < p->scalar_count; ++i)
     {
         const litryn_typesetting_scalar s_value =

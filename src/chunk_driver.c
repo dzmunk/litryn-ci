@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(LITRYN_DRIVER_SPACES == LITRYN_BLOCK_METRICS,
+_Static_assert(LITRYN_DRIVER_SPACES <= LITRYN_BLOCK_SUMS,
                "a chunk's counts are its entry's measure");
 
 #define TRY(expression) \
@@ -34,7 +34,7 @@ static litryn_block_metric measure(const void *at)
 {
     const entry *e = at;
     litryn_block_metric m = {.minimum = e->label, .flags = e->flags};
-    memcpy(m.sum, e->count, sizeof(m.sum));
+    memcpy(m.sum, e->count, sizeof(e->count));
     return m;
 }
 
@@ -532,7 +532,9 @@ size_t litryn_driver_sequence_find_flagged(const litryn_driver_sequence *s, size
 size_t litryn_driver_sequence_bases(const litryn_driver_sequence *s, size_t index,
                                     size_t bases[LITRYN_DRIVER_SPACES])
 {
-    litryn_blocks_prefix(&s->chunks, index, bases);
+    size_t before[LITRYN_BLOCK_METRICS];
+    litryn_blocks_prefix(&s->chunks, index, before);
+    memcpy(bases, before, LITRYN_DRIVER_SPACES * sizeof(*bases)); /* No displacement. */
     if (!charged(s->records))
     {
         return 0;
@@ -666,6 +668,17 @@ const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driv
 {
     const entry *e = entry_at(s, reader, i);
     return e && e->extra ? e->extra->record : NULL;
+}
+
+const void *litryn_driver_handed_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                                    size_t i)
+{
+    if (!s || !s->prefix_size || !i)
+    {
+        return s && s->prefix_size ? s->prefix : NULL;
+    }
+    const entry *e = entry_at(s, reader, i - 1);
+    return e && e->extra ? extra_base(e->extra) + e->extra->prefix_at : NULL;
 }
 
 litryn_result litryn_driver_cursor_begin(const litryn_driver_sequence *s, size_t index,
@@ -903,13 +916,12 @@ static litryn_result verify(walk *w, size_t first, size_t end)
         litryn_driver_build_destroy(&scratch);
         TRY(s);
         /* What cannot be made alone is checked by the whole sequence made cold beside the walk
-         * (cold_compare): the check never changes what the walk does, so a walk under verify takes
-         * what one without it takes. */
+         * (cold_compare), as every made chunk is: the check never changes what the walk does, so a
+         * walk under verify takes what one without it takes. */
         if (!made && !stage->cold)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Nothing could check it. */
         }
-        w->cold |= !made;
         w->report->verified += made;
         for (size_t k = 0; k < LITRYN_DRIVER_SPACES; ++k)
         {
@@ -1179,9 +1191,9 @@ static litryn_result run(walk *w, const dirty *d, size_t m)
     return LITRYN_OK;
 }
 
-/* The oracle for what verify could not make alone: the sequence the stage makes cold
- * (litryn_driver_stage.cold), compared with the walk's `made` chunk for chunk, each record by
- * `equal`; a difference refuses the walk. */
+/* The oracle for the chunks made and for what verify could not make alone: the sequence the stage
+ * makes cold (litryn_driver_stage.cold), compared with the walk's `made` chunk for chunk, each
+ * record by `equal`; a difference refuses the walk. */
 static litryn_result cold_compare(litryn_allocator allocator, const litryn_driver_stage *stage,
                                   const litryn_driver_sequence *made, litryn_driver_report *report)
 {
@@ -1335,7 +1347,7 @@ litryn_result litryn_driver_walk(litryn_allocator allocator, const litryn_driver
             *out = NULL;
         }
     }
-    if (s == LITRYN_OK && *out && w.cold)
+    if (s == LITRYN_OK && *out && stage->verify && stage->cold)
     {
         s = cold_compare(allocator, stage, *out, report);
         if (s != LITRYN_OK)

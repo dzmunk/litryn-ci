@@ -491,9 +491,9 @@ static bool story_page(const child *children, const litryn_native_scene_line *li
     {
         return false;
     }
-    const litryn_text_display_page_lines *at =
-        &d->page_lines[litryn_text_display_line_page(d, local)];
-    const litryn_page_line_boxes *chunk = at->chunk ? at->chunk->box_chunk : NULL;
+    const size_t page = litryn_text_display_line_page(d, local);
+    const litryn_text_display_page_lines *at = &d->page_lines[page];
+    const litryn_page_line_boxes *chunk = litryn_text_display_page_box_chunk(d, page);
     if (!chunk || at->first_line != local || litryn_page_line_boxes_count(chunk) != end - i)
     {
         return false;
@@ -906,7 +906,7 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
     {
         TRY(charge(s, 1));
         lines[i].first_cluster = first;
-        first += litryn_text_display_line_placed(&children[0].display, i)->cluster_count;
+        first += litryn_text_display_line_at(&children[0].display, i).cluster_count;
     }
     if (borrow)
     {
@@ -994,7 +994,7 @@ static litryn_result assemble(litryn_native_scene *s, const litryn_source *sourc
         lines[i].first_cluster = cluster;
         TRY(take_regions(s, c, i, local, cluster, regions, contributors));
         TRY(take_cells(s, c, lines[i].owner.story, i, local, cluster, cells));
-        cluster += litryn_text_display_line_placed(&c->display, local)->cluster_count;
+        cluster += litryn_text_display_line_at(&c->display, local).cluster_count;
     }
     if (!paged)
     {

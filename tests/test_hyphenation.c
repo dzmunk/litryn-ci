@@ -7,6 +7,7 @@
 #include "realization_checks.h"
 #include "shaping_records.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 
 #include <stdint.h>
@@ -209,8 +210,7 @@ static litryn_result provide(void *user, const litryn_hyphenation_provider_reque
 {
     provider *p = user;
     size_t call = p->calls++;
-    if (q->grapheme_count == 0 || q->scalar_count == 0 || q->logical_length == 0 ||
-        q->logical_start > q->utf8_length || q->logical_length > q->utf8_length - q->logical_start)
+    if (q->grapheme_count == 0 || q->scalar_count == 0 || q->logical_length == 0 || !q->utf8)
         return LITRYN_ERROR_INVALID_ARGUMENT;
     if (call < 32)
     {
@@ -576,7 +576,9 @@ static uint64_t bytes(uint64_t h, const void *data, size_t length)
 
 static uint64_t snapshot(const setup *s)
 {
-    uint64_t h = bytes(0, s->text.utf8, s->text.utf8_length);
+    uint64_t h = 0;
+    for (size_t i = 0; i < s->text.utf8_length; ++i)
+        h = hash(h, *text_at(&s->text, i));
     /* Each paragraph's scalars and graphemes, in its piece. */
     for (size_t i = 0; i < s->tv.piece_count; ++i)
     {

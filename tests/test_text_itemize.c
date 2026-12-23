@@ -5,6 +5,7 @@
 #include "litryn/syntax.h"
 #include "test.h"
 #include "test_profile_check.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
@@ -105,14 +106,15 @@ static bool itemize(fixture *f, const litryn_typography_result *typography,
 
 static bool logical(const litryn_text_itemization_view *v, const char *expected)
 {
-    if (v->utf8_length != strlen(expected) ||
-        (v->utf8_length && memcmp(v->utf8, expected, v->utf8_length)))
+    const bool same =
+        v->utf8_length == strlen(expected) && text_reads(v, 0, expected, v->utf8_length);
+    char shown[256];
+    if (!same)
     {
-        fprintf(stderr, "logical wanted [%s], got [%.*s]\n", expected, (int)v->utf8_length,
-                v->utf8);
+        fprintf(stderr, "logical wanted [%s], got [%s]\n", expected,
+                text_copy(v, shown, sizeof(shown)));
     }
-    CHECK(v->utf8_length == strlen(expected));
-    CHECK(v->utf8_length == 0 || memcmp(v->utf8, expected, v->utf8_length) == 0);
+    CHECK(same);
     return true;
 }
 
@@ -165,7 +167,7 @@ static bool oracle(fixture *f, const litryn_text_itemization_view *v)
                 CHECK(test_profile_fragment_text(f->source, &event, &fragment, bytes, sizeof(bytes),
                                                  &length));
                 CHECK(used <= v->utf8_length && length <= v->utf8_length - used);
-                CHECK(length == 0 || memcmp(v->utf8 + used, bytes, length) == 0);
+                CHECK(text_reads(v, used, bytes, length));
                 used += length;
             }
             shown += used != before;
@@ -259,9 +261,10 @@ static bool coverage(const litryn_text_itemization_view *v)
         position += item->logical_length;
     }
     CHECK(position == v->utf8_length && map_index == v->mapping_count);
+    litryn_text_cursor chunks = {0};
     for (size_t i = 0; i < v->chunk_count; ++i)
     {
-        CHECK(supplier_starts(v->chunks[i].chunk));
+        CHECK(supplier_starts(litryn_text_place_at(&chunks, v->chunks, i)->chunk));
     }
     return true;
 }
@@ -270,11 +273,13 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
 {
     CHECK(a->utf8_length == b->utf8_length && a->paragraph_count == b->paragraph_count &&
           a->item_count == b->item_count && a->mapping_count == b->mapping_count);
-    CHECK(a->utf8_length == 0 || memcmp(a->utf8, b->utf8, a->utf8_length) == 0);
+    CHECK(same_text(a, b));
     for (size_t i = 0; i < a->paragraph_count; ++i)
     {
-        const litryn_text_paragraph *x = &a->paragraphs[i];
-        const litryn_text_paragraph *y = &b->paragraphs[i];
+        const litryn_text_paragraph x_at = litryn_text_paragraph_get(a, i);
+        const litryn_text_paragraph *x = &x_at;
+        const litryn_text_paragraph y_at = litryn_text_paragraph_get(b, i);
+        const litryn_text_paragraph *y = &y_at;
         CHECK(litryn_authored_handle_equal(x->owner, y->owner) && x->context == y->context);
         CHECK(x->logical_start == y->logical_start && x->logical_length == y->logical_length);
         CHECK(x->first_item == y->first_item && x->item_count == y->item_count);
@@ -306,13 +311,22 @@ static bool same_view(const litryn_text_itemization_view *a, const litryn_text_i
     return true;
 }
 
-/* Each source byte's place in the text, and past the last one's, against every mapping read, by
- * the spans and without them. */
+/* Each source byte's place in the text, and past the last one's, against every mapping read. */
 static bool source_positions(const litryn_text_itemization_view *v)
 {
-    litryn_text_itemization_view without = *v;
-    without.spans = NULL;
-    without.span_count = 0;
+    /* Each run of chunks standing in the document's order is halved. */
+    size_t runs = 1;
+    litryn_text_cursor chunk = {0};
+    for (size_t c = 1; c < v->chunk_count; ++c)
+    {
+        const size_t last = litryn_text_place_at(&chunk, v->chunks, c - 1)->base.source;
+        runs += litryn_text_place_at(&chunk, v->chunks, c)->base.source < last;
+    }
+    size_t halvings = runs;
+    for (size_t n = v->chunk_count; n; n /= 2)
+    {
+        halvings += runs;
+    }
     size_t end = 0;
     for (size_t i = 0; i < v->mapping_count; ++i)
     {
@@ -353,28 +367,19 @@ static bool source_positions(const litryn_text_itemization_view *v)
         }
         size_t position = 0;
         size_t visited = 0;
-        const bool found = litryn_text_source_position(v, at, &position, &visited);
-        size_t halvings = 1;
-        for (size_t n = v->span_count; n; n /= 2)
-        {
-            ++halvings;
-        }
+        const bool found = litryn_text_source_position(v->chunks, at, &position, &visited);
         CHECK(found == (starts && ends) && (!found || position == expected) &&
               visited <= v->mapping_count + halvings);
         size_t read = 0;
-        CHECK(litryn_text_source_position_read_all(v, at, &read) == found &&
-              (!found || read == position));
-        CHECK(litryn_text_source_position(&without, at, &read, NULL) == found &&
+        CHECK(litryn_text_source_position_read_all(v->chunks, at, &read) == found &&
               (!found || read == position));
         /* Before: the mapping starting last, whether or not one ends past `at`, and whether it
          * holds `at`. */
         visited = 0;
         bool held = false;
-        CHECK(litryn_text_source_before(v, at, &read, &held, &visited) == starts &&
+        CHECK(litryn_text_source_before(v->chunks, at, &read, &held, &visited) == starts &&
               (!starts || (read == expected && held == holds)) &&
               visited <= v->mapping_count + halvings);
-        CHECK(litryn_text_source_before(&without, at, &read, &held, NULL) == starts &&
-              (!starts || (read == expected && held == holds)));
         /* After: the mapping starting first at or after `at`. */
         bool later = false;
         size_t first = 0;
@@ -396,17 +401,13 @@ static bool source_positions(const litryn_text_itemization_view *v)
         }
         /* Around: before's, and after's where no mapping holds `at`, from one halving. */
         later = later && !(starts && holds);
-        for (size_t w = 0; w < 2; ++w)
-        {
-            size_t near = 0;
-            bool next = false;
-            visited = 0;
-            CHECK(litryn_text_source_around(w ? &without : v, at, &read, &held, &near, &next,
-                                            w ? NULL : &visited) == starts &&
-                  (!starts || (read == expected && held == holds)) && next == later &&
-                  (!later || near == first_place) &&
-                  (w || visited <= 2 * v->mapping_count + halvings));
-        }
+        size_t near = 0;
+        bool next = false;
+        visited = 0;
+        CHECK(litryn_text_source_around(v->chunks, at, &read, &held, &near, &next, &visited) ==
+                  starts &&
+              (!starts || (read == expected && held == holds)) && next == later &&
+              (!later || near == first_place) && visited <= v->mapping_count + halvings);
     }
     return true;
 }
@@ -417,11 +418,6 @@ static bool source_positions(const litryn_text_itemization_view *v)
 static bool searches(const litryn_text_itemization_view *v)
 {
     CHECK(source_positions(v));
-    /* A search must also work on the chunks alone. Resolve the oracle
-     * against complete, independently expanded items. */
-    litryn_text_itemization_view positions = *v;
-    positions.suppliers = NULL;
-    positions.supplier_count = 0;
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};
@@ -445,10 +441,10 @@ static bool searches(const litryn_text_itemization_view *v)
                 const size_t hint = h == v->item_count + 1 ? SIZE_MAX : h;
                 for (size_t start = 0; start < v->chunk_count; ++start)
                 {
-                    size_t at = start;
+                    litryn_text_cursor at = {0};
+                    (void)litryn_text_cursor_seek(&at, v->chunks, start);
                     size_t probes = 0;
-                    CHECK(litryn_text_item_search(&positions, &at, bounds[b], x, hint, &probes) ==
-                          expected);
+                    CHECK(litryn_text_item_search(v, &at, bounds[b], x, hint, &probes) == expected);
                 }
             }
         }
@@ -708,8 +704,8 @@ static bool invalid_utf8(void)
         litryn_text_itemization_view v;
         CHECK(litryn_text_itemization_get(report.result, &v) == LITRYN_OK);
         CHECK(v.utf8_length == strlen(cases[i].text) &&
-              !memcmp(v.utf8, cases[i].text, v.utf8_length));
-        CHECK(v.paragraph_count == 1 && v.paragraphs[0].malformed);
+              text_reads(&v, 0, cases[i].text, v.utf8_length));
+        CHECK(v.paragraph_count == 1 && litryn_text_paragraph_of(&v, 0)->malformed);
         size_t runs = 0, mapped = 0;
         for (size_t m = 0; m < v.mapping_count; ++m)
         {
@@ -720,13 +716,13 @@ static bool invalid_utf8(void)
             {
                 CHECK(map.role == LITRYN_TEXT_ITEM_TEXT &&
                       map.logical_length == map.origin.length &&
-                      !memcmp(v.utf8 + map.logical_start, cases[i].bytes + map.origin.start,
+                      !memcmp(text_at(&v, map.logical_start), cases[i].bytes + map.origin.start,
                               map.origin.length));
                 continue;
             }
             CHECK(runs < 2 && map.origin.start == cases[i].runs[runs][0] &&
                   map.origin.length == cases[i].runs[runs][1] && map.logical_length == 3 &&
-                  !memcmp(v.utf8 + map.logical_start, "\xef\xbf\xbd", 3));
+                  !memcmp(text_at(&v, map.logical_start), "\xef\xbf\xbd", 3));
             ++runs;
         }
         CHECK(mapped == 4 && (runs == 2 || !cases[i].runs[runs][1]));
@@ -833,7 +829,7 @@ static bool presentation_flow(void)
                             c, v.paragraph_count);
                 CHECK(v.paragraph_count == cases[c].paragraphs && logical(&v, cases[c].text));
                 CHECK(v.paragraph_count == 0 ||
-                      v.paragraphs[0].logical_length == cases[c].first_length);
+                      litryn_text_paragraph_get(&v, 0).logical_length == cases[c].first_length);
                 CHECK(coverage(&v));
                 if (c == 2)
                 {
@@ -880,11 +876,11 @@ static bool block_style_paragraphs(void)
         CHECK(v.paragraph_count == 4 && logical(&v, "Before.First.Second.After."));
         for (size_t i = 0; i < 4; ++i)
         {
-            CHECK(v.paragraphs[i].logical_start == starts[i] &&
-                  v.paragraphs[i].logical_length == lengths[i]);
+            CHECK(litryn_text_paragraph_get(&v, i).logical_start == starts[i] &&
+                  litryn_text_paragraph_get(&v, i).logical_length == lengths[i]);
             litryn_authored_node_info info;
-            CHECK(litryn_authored_result_node(f.authored, v.paragraphs[i].owner, &info) ==
-                  LITRYN_OK);
+            CHECK(litryn_authored_result_node(f.authored, litryn_text_paragraph_get(&v, i).owner,
+                                              &info) == LITRYN_OK);
             CHECK(info.kind == LITRYN_AUTHORED_PARAGRAPH);
         }
         CHECK(coverage(&v));
@@ -934,9 +930,67 @@ static bool suppliers(void)
     return true;
 }
 
-/* A held source index outlives its itemization: it reads every position as the itemization did,
- * and its last holder frees it and the chunks it places. */
-static bool source_index_outlives(void)
+/* Held chunks outlive their itemization: they read every position as the itemization did,
+ * and their last holder frees them. */
+/* The text's bytes are its chunks': a range lies together exactly where one paragraph holds it,
+ * and a cursor finds it from wherever it stood; a soft hyphen is one chunk's and so the text's. */
+static bool byte_ranges(void)
+{
+    static const struct
+    {
+        const char *source, *text;
+        size_t soft; /* The paragraph with a soft hyphen: SIZE_MAX none. */
+    } table[] = {{"abc\n\nde\n\nf\xc2\xadg", "abcdef\xc2\xadg", 2},
+                 {"\xc3\xad\xc3\xad\n\nab",
+                  "\xc3\xad\xc3\xad"
+                  "ab",
+                  SIZE_MAX}};
+
+    for (size_t k = 0; k < sizeof(table) / sizeof(*table); ++k)
+    {
+        fixture f;
+        CHECK(create(&f, table[k].source, 0));
+        litryn_typography_result *typography;
+        CHECK(resolve(&f, &typography));
+        litryn_text_itemize_report report;
+        litryn_text_itemization_view v;
+        CHECK(itemize(&f, typography, &report, &v) && logical(&v, table[k].text));
+        for (size_t from = 0; from <= v.utf8_length + 1; ++from)
+        {
+            for (size_t to = from; to <= v.utf8_length + 1; ++to)
+            {
+                bool together = false;
+                for (size_t i = 0; i < v.paragraph_count; ++i)
+                {
+                    const litryn_text_paragraph p = litryn_text_paragraph_get(&v, i);
+                    together = together || (from >= p.logical_start &&
+                                            to <= p.logical_start + p.logical_length);
+                }
+                for (size_t start = 0; start < v.chunk_count; ++start)
+                {
+                    litryn_text_cursor at = {0};
+                    (void)litryn_text_cursor_seek(&at, v.chunks, start);
+                    const unsigned char *bytes = litryn_text_bytes_at(&v, &at, from, to - from);
+                    CHECK((bytes != NULL) == together);
+                    CHECK(!bytes || !memcmp(bytes, table[k].text + from, to - from));
+                }
+            }
+        }
+        CHECK(litryn_text_sequence_has_soft_hyphens(v.chunks) == (table[k].soft != SIZE_MAX));
+        for (size_t i = 0; i < v.paragraph_count; ++i)
+        {
+            litryn_text_cursor at = {0};
+            CHECK(litryn_text_place_at(&at, v.chunks, i)->chunk->soft_hyphen ==
+                  (i == table[k].soft));
+        }
+        litryn_text_itemization_destroy(report.result);
+        litryn_typography_destroy(typography);
+        destroy(&f);
+    }
+    return true;
+}
+
+static bool chunks_outlive(void)
 {
     fixture f;
     CHECK(create(&f, "  a \\strong{ b\\space()é} \\newline() c\n\nd e  ", 2));
@@ -949,8 +1003,8 @@ static bool source_index_outlives(void)
           report.outcome == LITRYN_TEXT_ITEMIZED);
     litryn_text_itemization_view v;
     CHECK(litryn_text_itemization_get(report.result, &v) == LITRYN_OK);
-    const litryn_text_source_index *index = litryn_text_itemization_source_index(report.result);
-    CHECK(index && litryn_text_source_index_made_with(index, test_allocator_make(&state)));
+    const litryn_text_sequence *chunks = litryn_text_itemization_chunks(report.result);
+    CHECK(chunks && litryn_text_sequence_made_with(chunks, test_allocator_make(&state)));
 
     enum
     {
@@ -962,19 +1016,18 @@ static bool source_index_outlives(void)
     for (size_t at = 0; at < AT; ++at)
     {
         positions[at] = 0;
-        found[at] = litryn_text_source_position(&v, at, &positions[at], NULL);
+        found[at] = litryn_text_source_position(v.chunks, at, &positions[at], NULL);
     }
-    litryn_text_source_index_hold(index);
+    litryn_text_sequence_hold(chunks);
     litryn_text_itemization_destroy(report.result);
     CHECK(state.live_count);
-    const litryn_text_itemization_view held = litryn_text_source_index_view(index);
     for (size_t at = 0; at < AT; ++at)
     {
         size_t position = 0;
-        CHECK(litryn_text_source_position(&held, at, &position, NULL) == found[at] &&
+        CHECK(litryn_text_source_position(chunks, at, &position, NULL) == found[at] &&
               (!found[at] || position == positions[at]));
     }
-    litryn_text_source_index_drop(index);
+    litryn_text_sequence_drop(chunks);
     CHECK(state.live_count == 0 && !state.metadata_error);
     litryn_typography_destroy(typography);
     destroy(&f);
@@ -1150,9 +1203,11 @@ static bool full_body_failures(void)
     CHECK(v.paragraph_count == 32 && coverage(&v) && oracle(&f, &v));
     for (size_t i = 0; i < 32; ++i)
     {
-        CHECK(v.paragraphs[i].logical_start == i * 6 && v.paragraphs[i].logical_length == 6);
-        CHECK(memcmp(v.utf8 + i * 6, "a b é", 6) == 0);
-        CHECK(v.paragraphs[i].item_count == 6 && v.paragraphs[i].mapping_count == 7);
+        CHECK(litryn_text_paragraph_get(&v, i).logical_start == i * 6 &&
+              litryn_text_paragraph_get(&v, i).logical_length == 6);
+        CHECK(memcmp(text_at(&v, i * 6), "a b é", 6) == 0);
+        CHECK(litryn_text_paragraph_get(&v, i).item_count == 6 &&
+              litryn_text_paragraph_get(&v, i).mapping_count == 7);
     }
     litryn_text_itemization_destroy(report.result);
     CHECK(state.live_count == 0 && !state.metadata_error);
@@ -1280,7 +1335,8 @@ static bool document_defaults(void)
             litryn_text_itemization_view v;
             CHECK(itemize(&f, typography, &report, &v));
             CHECK(v.paragraph_count == 2 && logical(&v, "Before A.B. after."));
-            CHECK(v.paragraphs[0].logical_length == 9 && v.paragraphs[1].logical_length == 9);
+            CHECK(litryn_text_paragraph_get(&v, 0).logical_length == 9 &&
+                  litryn_text_paragraph_get(&v, 1).logical_length == 9);
             CHECK(coverage(&v) && oracle(&f, &v));
             const size_t declaration_start =
                 (size_t)(strstr(sources[position], "\\style(basic") - sources[position]);
@@ -1646,6 +1702,7 @@ static bool edit_maps(void)
         const litryn_edit_range *run = litryn_edit_map_runs(&m, LITRYN_EDIT_CHUNKS, &runs);
         CHECK(runs == count);
         litryn_edit_walk walk = litryn_edit_walk_of(run, runs);
+        const litryn_edit_index index = litryn_edit_map_index(&m, LITRYN_EDIT_CHUNKS);
         size_t grown = 0;
         size_t k = 0;
         for (size_t old = 0; old < 10 * count + 20; ++old)
@@ -1659,16 +1716,15 @@ static bool edit_maps(void)
             CHECK(inside ? side == LITRYN_EDIT_INSIDE
                          : (side == (k ? LITRYN_EDIT_AFTER : LITRYN_EDIT_BEFORE) &&
                             now == old + grown));
-            CHECK(litryn_edit_map_past(&m, LITRYN_EDIT_CHUNKS, old) == old + grown);
             if (!inside)
             {
-                CHECK(litryn_edit_map_last(&m, LITRYN_EDIT_CHUNKS, now) == old);
+                CHECK(litryn_edit_index_last(&index, now, NULL) == old);
                 CHECK(litryn_edit_walk_from(&walk, now) == old);
             }
         }
         CHECK(litryn_edit_map_growth(&m, LITRYN_EDIT_CHUNKS) == grown);
         /* What the runs made is no last number. */
-        CHECK(litryn_edit_map_last(&m, LITRYN_EDIT_CHUNKS, run[1].start + 2) == SIZE_MAX);
+        CHECK(litryn_edit_index_last(&index, run[1].start + 2, NULL) == SIZE_MAX);
         break;
     }
     litryn_edit_map_destroy(&m);
@@ -1680,8 +1736,9 @@ int main(void)
 {
     if (!hash_slots() || !presentation_flow() || !block_style_paragraphs() || !cases() ||
         !exact_maps() || !invalid_utf8() || !suppliers() || !lifetime_failures() ||
-        !source_index_outlives() || !work() || !full_body_failures() || !depth_and_partial() ||
-        !document_defaults() || !packed_records() || !edit_indices() || !edit_maps())
+        !chunks_outlive() || !byte_ranges() || !work() || !full_body_failures() ||
+        !depth_and_partial() || !document_defaults() || !packed_records() || !edit_indices() ||
+        !edit_maps())
     {
         return 1;
     }

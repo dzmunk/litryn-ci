@@ -967,21 +967,24 @@ static bool native_paragraph_reference(void)
         const char *body;
         bool admitted;
         const char *nested;
-    } cases[] = {{"\\block(accent){Hello world.}", true, NULL},
-                 {"\\echo{\\block(accent){Hello world.}}", true, NULL},
-                 {"\\block(accent){\\echo{Hello world.}}", false, NULL},
-                 {"\\block(accent){Hello world.\n\nSecond.}", true,
-                  "\\block(accent){\\block(body){Hello world.}\n\nSecond.}"},
-                 {"\\block(accent){First.\n\nHello world.\n\nSecond.}", true,
-                  "\\block(accent){First.\n\n\\block(body){Hello world.}\n\nSecond.}"},
-                 {"\\block(accent){First.\n\nHello world.}", true,
-                  "\\block(accent){First.\n\n\\block(body){Hello world.}}"},
-                 /* A sibling overset past the frame keeps its bytes and style. */
-                 {"\\block(accent){Hello world.\n\n" OVERSET_SIBLING "}", true,
-                  "\\block(accent){\\block(body){Hello world.}\n\n" OVERSET_SIBLING "}"},
-                 {"\\block(accent){Hello world.\\blankline()}", false, NULL},
-                 /* A document command's use beside the text is the paragraph's too. */
-                 {"\\block(accent){Hello world.\\empty}", true, NULL}};
+    } cases[] = {
+        {"\\block(accent){Hello world.}", true, NULL},
+        {"\\echo{\\block(accent){Hello world.}}", true, NULL},
+        /* The scope round the call is not its body's: the new one is written in the body. */
+        {"\\block(accent){\\echo{Hello world.}}", true,
+         "\\block(accent){\\echo{\\block(body){Hello world.}}}"},
+        {"\\block(accent){Hello world.\n\nSecond.}", true,
+         "\\block(accent){\\block(body){Hello world.}\n\nSecond.}"},
+        {"\\block(accent){First.\n\nHello world.\n\nSecond.}", true,
+         "\\block(accent){First.\n\n\\block(body){Hello world.}\n\nSecond.}"},
+        {"\\block(accent){First.\n\nHello world.}", true,
+         "\\block(accent){First.\n\n\\block(body){Hello world.}}"},
+        /* A sibling overset past the frame keeps its bytes and style. */
+        {"\\block(accent){Hello world.\n\n" OVERSET_SIBLING "}", true,
+         "\\block(accent){\\block(body){Hello world.}\n\n" OVERSET_SIBLING "}"},
+        {"\\block(accent){Hello world.\\blankline()}", false, NULL},
+        /* A document command's use beside the text is the paragraph's too. */
+        {"\\block(accent){Hello world.\\empty}", true, NULL}};
 
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
@@ -1081,7 +1084,7 @@ static bool native_paragraph_reference(void)
     litryn_font_opentype_destroy(fonts);
     CHECK(!fm.live_count && !fm.metadata_error);
     puts("PASS paragraph reference: exact symbol/no-op, current native authority, inner "
-         "forwarding, own scope inside a shared one, outer/empty/generated refusal");
+         "forwarding, own scope inside a shared one or a call's body, empty/generated refusal");
     return true;
 }
 

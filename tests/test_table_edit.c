@@ -97,12 +97,14 @@ static bool joins(void)
     CHECK(join_case(grid, "Ee", "Aa", false,
                     OPEN "\\row{\\cell(span: 2, row-span: 2){Aa\n\nBb\n\nDd\n\nEe} | Cc}\n  "
                          "\\row{Ff}\n  \\row{Gg | Hh | Ii}" CLOSE));
-    /* A written cell keeps its options and takes the spans in its list's spacing (a new list
-     * compact, as any); an empty cell adds nothing. */
+    /* A written cell keeps its options and takes the spans in its list's spacing (a new
+     * list as the format setting writes one); an empty cell adds nothing. */
     CHECK(join_case(
         OPEN "\\row{\\cell(fill: sand){Aa} | | Cc}\n  \\row{Dd | Ee | Ff}" CLOSE, "Aa", "| Cc",
         false, OPEN "\\row{\\cell(fill: sand, span: 2){Aa} | Cc}\n  \\row{Dd | Ee | Ff}" CLOSE));
     CHECK(join_case(OPEN "\\row{\\cell{} | Bb}\n  \\row{Dd | Ee}" CLOSE, "\\cell", "Bb", false,
+                    OPEN "\\row{\\cell(span: 2){Bb}}\n  \\row{Dd | Ee}" CLOSE));
+    CHECK(join_case(OPEN "\\row{\\cell{} | Bb}\n  \\row{Dd | Ee}" CLOSE, "\\cell", "Bb", true,
                     OPEN "\\row{\\cell(span:2){Bb}}\n  \\row{Dd | Ee}" CLOSE));
     /* A cell spanning into the rectangle widens it. */
     CHECK(join_case(OPEN "\\row{Aa | Bb | Cc}\n  \\row{\\cell(span: 2){Dd} | Ff}" CLOSE, "Bb", "Bb",

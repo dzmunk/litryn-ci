@@ -127,7 +127,7 @@ format are remembered in this browser.
 | Shift+Enter | Line break (`\newline`) |
 | Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
 | Ctrl+Backspace, Ctrl+Delete | Delete to the word's edge |
-| Ctrl+Home, Ctrl+End; PageUp, PageDown | The caret to the story's start or end; a view up or down, the view going with it |
+| Ctrl+Home, Ctrl+End; PageUp, PageDown | The caret to the story's start or end; a view up or down, the view going with it, and from the story's first or last line to its start or end |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
 | Ctrl+wheel, Ctrl+0, Ctrl+Alt+0 | Zoom, fit the page, show at 100% |
@@ -426,8 +426,8 @@ Open **Technical article**.
 6. With the caret in a heading, change its id in **Properties** and press **Rename id**: the
    heading and every reference to it change, one Undo step.
 7. In **Design**, place a PNG with **Place PNG image**, put the Source caret on an empty line in
-   the text and choose **Insert → Figure**: a `\figure` with the picture and `\caption{Caption}`
-   stands there. Type above it: the figure moves with the text, while a placed image stays on its
+   the text and choose **Insert → Figure**: a `\figure` with the picture and `\caption{Caption}`,
+   each on a line of its own two spaces deeper, stands there. Type above it: the figure moves with the text, while a placed image stays on its
    page.
 8. The article opens with `\contents(depth: 2)`. Change it to `depth: 1`: the contents lists only
    level 1. **Insert Contents**, the third icon under the Outline, writes one at an empty Source line;
@@ -458,6 +458,9 @@ Open **Code and literal text**.
    does not change. Undo.
 4. Text inside a listing is edited in Source; text before and after it in its paragraph is typed
    on the page.
+5. On the page select from the paragraph before the listing to the one after it and press
+   **Ctrl+B**: all of it is bold, the listing by its own option, `\verbatim(font-weight: 700)`.
+   Press **Ctrl+B** again: Source is as it was. **Insert → List** makes the listing an item too.
 
 Rules: [\verb, \verbatim](LANGUAGE.md#literal-text).
 
@@ -584,7 +587,7 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    In both directions the caret lies across the text. Type a letter, check that it appears
    where the caret stood and Undo.
 7. Click in “High water at the outer wall” and choose **Center** for **Properties › Paragraph ›
-   Alignment**: Source writes `\cell(align:center){…}`, the cell's own option.
+   Alignment**: Source writes `\cell(align: center){…}`, the cell's own option.
 8. Click after `outer wall.` in Table 1's caption, below its rows, and press Enter: an empty
    paragraph follows the table, as after a figure. Undo. In Table 2's caption, `Boats at the
    quay.`, above its rows, press Enter: nothing changes, and the status bar says why: no paragraph
@@ -971,7 +974,7 @@ Open **Writing direction**: an English and Hebrew harbour sign.
    Hebrew welcome at the right. The ferry notice is Latin text whose style writes
    `direction: rtl`, so it starts at the right.
 2. Click in the paragraph under the heading and choose **Right to left** for **Properties ›
-   Paragraph › Direction**: Source writes `\block(direction:rtl){…}`, and the lines move to the
+   Paragraph › Direction**: Source writes `\block(direction: rtl){…}`, and the lines move to the
    right edge. **Reset** in the field's mark menu removes it.
 3. Choose **Type → Edit Style…**, pick **gloss** and choose **Right to left** in **Paragraph ›
    Direction**: the gloss moves to the right edge. Undo.
@@ -2179,7 +2182,7 @@ source stays unchanged. Escape cancels. Press Delete twice there, then Undo once
    paragraph. Undo. Drag across that whole paragraph, right-click a style in the Styles dock and
    choose **Apply to Paragraph**: Source writes `\block(…){…}` round that paragraph alone, its
    objects inside, one Undo step. Undo. With the caret in it choose hyphenation Off in the
-   inspector: Source writes the paragraph's own `\block(hyphenate:false){…}`. Undo. In a table's
+   inspector: Source writes the paragraph's own `\block(hyphenate: false){…}`. Undo. In a table's
    cell or a list's item holding an object the style is the cell's or the item's own `style:`
    option, as in any cell or item.
 12. Shapes in text. The last paragraph of the first page ends with a perch,

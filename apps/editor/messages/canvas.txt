@@ -1,6 +1,7 @@
 # The page's tools and handles: selecting, drawing, moving, resizing and cropping objects.
 
 canvas.select-again The document changed meanwhile: select the object again.
+canvas.object-gone That object is no longer in the document.
 canvas.finish-gesture Finish moving or resizing the object first.
 canvas.drag-interrupted The drag was interrupted. Drag again.
 canvas.draw-too-small Drag a rectangle at least 1/16 inch wide and high.

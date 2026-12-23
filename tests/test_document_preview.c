@@ -2,6 +2,7 @@
 #include "document_preview.h"
 #include "forward_targets.h"
 #include "story_document.h"
+#include "text_bytes.h"
 #include <stdlib.h>
 
 static litryn_evaluated_limits preview_limits(void)
@@ -34,14 +35,15 @@ static bool check_preview(const char *text, unsigned mode, const char *const *ex
           v.call_count == calls && v.component_count == components &&
           v.identity.publication == UINT64_MAX);
     for (size_t i = 0; i < paragraphs; ++i)
-        CHECK(v.paragraphs[i].logical_length == strlen(expected[i]) &&
-              memcmp(v.text + v.paragraphs[i].logical_start, expected[i], strlen(expected[i])) ==
-                  0);
+        CHECK(litryn_text_paragraph_get(&v.records, i).logical_length == strlen(expected[i]) &&
+              memcmp(text_at(&v.records, litryn_text_paragraph_get(&v.records, i).logical_start),
+                     expected[i], strlen(expected[i])) == 0);
     if (calls == 5 && components == 6)
     {
         CHECK(v.components[3].call == v.components[4].call && v.components[3].parent == 2 &&
               v.components[4].parent == 2);
-        const litryn_content_occurrence nested = v.occurrences[v.components[3].occurrence].source;
+        const litryn_content_occurrence nested = litryn_evaluated_occurrence_at(
+            &v, &(litryn_text_cursor){0}, v.components[3].occurrence);
         CHECK(nested.invocation && nested.has_reference && nested.call == 3 &&
               nested.reference_call == 2);
         CHECK(v.calls[0].field_count == 2 &&
@@ -167,7 +169,7 @@ static bool failures(void)
               trial.outcome == LITRYN_EVALUATED_PROJECTED);
         litryn_evaluated_snapshot v;
         CHECK(litryn_evaluated_get(trial.view, &v) == LITRYN_OK && v.text_length == 10 &&
-              memcmp(v.text, "prefixBody", 10) == 0);
+              text_reads(&v.records, 0, "prefixBody", 10));
         litryn_evaluated_destroy(trial.view);
         CHECK(bad.live_count == 0 && !bad.metadata_error);
     }
@@ -387,7 +389,7 @@ static bool forwarding(void)
             CHECK(v.forwards[j].state == (cases[i].placements == 1
                                               ? LITRYN_EVALUATED_FORWARD_UNIQUE
                                               : LITRYN_EVALUATED_FORWARD_REPEATED));
-        size_t at = 0;
+        litryn_text_cursor at = {0};
         for (size_t j = 0; j < v.mapping_count; ++j)
         {
             const litryn_evaluated_mapping m = litryn_evaluated_mapping_at(&v, &at, j);

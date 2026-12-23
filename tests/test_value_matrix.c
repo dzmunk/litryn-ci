@@ -12,6 +12,7 @@
 #include "preview_policy.h"
 #include "scope_names.h"
 #include "semantic_index.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "typography.h"
 #include "value_matrix.h"
@@ -1802,40 +1803,45 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
     {
         abort();
     }
-    digest_text(out, (const char *)v.utf8, v.utf8_length);
+    DIGEST(v.utf8_length);
+    for (size_t i = 0; i < v.utf8_length; ++i)
+    {
+        digest_bytes(out, text_at(&v, i), 1);
+    }
     DIGEST(v.paragraph_count);
     for (size_t i = 0; i < v.paragraph_count; ++i)
     {
-        const litryn_text_paragraph *p = &v.paragraphs[i];
-        DIGEST(p->kind);
+        const litryn_text_paragraph p_at = litryn_text_paragraph_get(&v, i);
+        const litryn_text_paragraph *p = &p_at;
+        DIGEST(p->record->kind);
         DIGEST(p->context);
         DIGEST(p->logical_start);
         DIGEST(p->logical_length);
         DIGEST(p->item_count);
-        digest_paragraph(out, p->paragraph_defaults);
-        digest_box_at(out, v.typography, p->paragraph_defaults->box);
-        digest_composition(out, &p->paragraph_composition, document_composition);
-        DIGEST(p->heading_level);
-        DIGEST(p->list_marker);
-        DIGEST(p->object);
-        DIGEST(p->continues);
-        DIGEST(p->continues_lead);
-        DIGEST(p->separated_before);
-        digest_length(out, p->object_width);
-        digest_length(out, p->object_height);
-        digest_name(out, p->object_resource);
-        digest_bytes(out, p->object_digest, sizeof(p->object_digest));
-        DIGEST(p->object_artwork);
-        DIGEST(p->object_fit);
-        DIGEST(p->object_align);
-        DIGEST(p->object_clip);
-        DIGEST(p->object_place);
-        DIGEST(p->edge);
-        DIGEST(p->object_span);
-        DIGEST(p->object_nudged);
-        digest_wrap(out, &p->object_wrap);
+        digest_paragraph(out, p->record->paragraph_defaults);
+        digest_box_at(out, v.typography, p->record->paragraph_defaults->box);
+        digest_composition(out, &p->record->paragraph_composition, document_composition);
+        DIGEST(p->record->heading_level);
+        DIGEST(p->record->list_marker);
+        DIGEST(p->record->object);
+        DIGEST(p->record->continues);
+        DIGEST(p->record->continues_lead);
+        DIGEST(p->record->separated_before);
+        digest_length(out, p->record->object_width);
+        digest_length(out, p->record->object_height);
+        digest_name(out, p->record->object_resource);
+        digest_bytes(out, p->record->object_digest, sizeof(p->record->object_digest));
+        DIGEST(p->record->object_artwork);
+        DIGEST(p->record->object_fit);
+        DIGEST(p->record->object_align);
+        DIGEST(p->record->object_clip);
+        DIGEST(p->record->object_place);
+        DIGEST(p->record->edge);
+        DIGEST(p->record->object_span);
+        DIGEST(p->record->object_nudged);
+        digest_wrap(out, &p->record->object_wrap);
     }
-    size_t at = 0;
+    litryn_text_cursor at = {0};
     DIGEST(v.item_count);
     for (size_t i = 0; i < v.item_count; ++i)
     {
@@ -1846,11 +1852,13 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
         DIGEST(s.logical_length);
         DIGEST(s.context);
     }
-    DIGEST(v.object_count);
-    for (size_t i = 0; i < v.object_count; ++i)
+    size_t objects = 0;
+    for (litryn_text_object_cursor object = litryn_text_sequence_object(v.chunks, 0); object.object;
+         litryn_text_object_next(&object))
     {
-        const litryn_text_object *o = &v.objects[i];
-        DIGEST(o->logical_start);
+        const litryn_text_object *o = object.object;
+        ++objects;
+        DIGEST(object.logical_start);
         digest_length(out, o->width);
         digest_length(out, o->height);
         digest_name(out, o->resource);
@@ -1864,9 +1872,9 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
         digest_wrap(out, &o->wrap);
         DIGEST(o->math);
         DIGEST(o->display);
-        digest_text(out, (const char *)v.math_bytes + o->math_start,
-                    o->math_length + o->math_family_length);
+        digest_text(out, (const char *)o->notation, o->math_length + o->math_family_length);
     }
+    DIGEST(objects);
     const size_t contexts = litryn_typography_context_count(v.typography);
     DIGEST(contexts);
     for (size_t i = 0; i < contexts; ++i)

@@ -602,14 +602,14 @@ try {
         await clickLine('item');
         let was = await state();
         await align(2);
-        await changed(was, source.replace('\\item{Listed', '\\item(align:center){Listed'));
+        await changed(was, source.replace('\\item{Listed', '\\item(align: center){Listed'));
         assert.equal(await origin('align'), 'Written on this paragraph');
         was = await state();
         await reset('align');
         await changed(was, source);
         was = await state();
         await choose(fieldControl('style-bar.paragraph'), 'Body');
-        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
+        await changed(was, source.replace('\\item{Listed', '\\item(style: Body){Listed'));
         assert.equal(await origin('hyphenate'), 'From the style Body');
         // None removes the style the item names itself; Undo gives it back. Each Undo keeps the
         // caret where it stood at its step (EDITING "Undo and Redo"), so Properties still shows
@@ -619,7 +619,7 @@ try {
         await changed(was, source);
         was = await state();
         await click(hook('edit.undo'));
-        await changed(was, source.replace('\\item{Listed', '\\item(style:Body){Listed'));
+        await changed(was, source.replace('\\item{Listed', '\\item(style: Body){Listed'));
         was = await state();
         await click(hook('edit.undo'));
         await changed(was, source);
@@ -642,7 +642,7 @@ try {
             `(()=>{const e=document.querySelector(${JSON.stringify(listField('marker'))});e.focus();e.value='–'})()`,
         );
         await b.key('Enter');
-        await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
+        await changed(was, source.replace('\\list{', '\\list(marker: "–"){'));
         assert.equal(await origin('list.marker'), 'Written on this list');
         // Undo and Redo of the list's option keep the caret in the item, so Properties keeps
         // showing its list rather than the page.
@@ -653,7 +653,7 @@ try {
         was = await state();
         await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.redo')}).disabled`));
         await click(hook('edit.redo'));
-        await changed(was, source.replace('\\list{', '\\list(marker:"–"){'));
+        await changed(was, source.replace('\\list{', '\\list(marker: "–"){'));
         assert.equal(await origin('list.marker'), 'Written on this list');
         was = await state();
         await reset('list.marker');
@@ -663,7 +663,7 @@ try {
         was = await state();
         // The caption takes its style's hyphenation off: the switch turns it on here.
         await flip(hook('paragraph.hyphenation'));
-        await changed(was, source.replace('\\caption{', '\\caption(hyphenate:true){'));
+        await changed(was, source.replace('\\caption{', '\\caption(hyphenate: true){'));
         assert.equal(await origin('hyphenate'), 'Written on this paragraph');
         was = await state();
         await reset('hyphenate');
@@ -711,7 +711,7 @@ try {
         await changed(was, source);
         was = await state();
         await typeInto(countedField('start'), '3');
-        await changed(was, source.replace('\\figure{', '\\figure(start:3){'));
+        await changed(was, source.replace('\\figure{', '\\figure(start: 3){'));
         assert.equal(await origin('counted.start'), 'Written on this one');
         was = await state();
         await click(hook('edit.undo'));
@@ -736,7 +736,7 @@ try {
         assert.equal(await origin('align'), 'From an enclosing block');
         was = await state();
         await align(2);
-        const celled = source.replace('| Celled}', '| \\cell(align:center){Celled}}');
+        const celled = source.replace('| Celled}', '| \\cell(align: center){Celled}}');
         await changed(was, celled);
         assert.equal(await origin('align'), 'Written on this paragraph');
         was = await state();
@@ -876,7 +876,10 @@ try {
         assert.equal(
             boundSource,
             shared
-                .replace('\nThe column width', '\n\\block(space-after:gutter * 2){The column width')
+                .replace(
+                    '\nThe column width',
+                    '\n\\block(space-after: gutter * 2){The column width',
+                )
                 .replace('to decide it.\n}', 'to decide it.}\n}'),
         );
         const bound = boundSource.indexOf('The column width') + 4;

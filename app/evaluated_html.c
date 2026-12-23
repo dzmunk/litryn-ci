@@ -309,9 +309,8 @@ static void index_value(writer *w, size_t n)
     }
 }
 
-static void hex(writer *w, const unsigned char *p, size_t n)
+static void hex_digits(writer *w, const unsigned char *p, size_t n)
 {
-    raw(w, "\"");
     static const char digits[] = "0123456789abcdef";
     char block[512];
     size_t used = 0;
@@ -326,6 +325,12 @@ static void hex(writer *w, const unsigned char *p, size_t n)
         }
     }
     append(w, block, used);
+}
+
+static void hex(writer *w, const unsigned char *p, size_t n)
+{
+    raw(w, "\"");
+    hex_digits(w, p, n);
     raw(w, "\"");
 }
 
@@ -929,12 +934,18 @@ static void calls_data(writer *w, const litryn_evaluated_snapshot *v)
 
 static litryn_result semantic_data(writer *w, const litryn_evaluated_snapshot *v)
 {
-    raw(w, "\"text\":");
-    hex(w, v->text, v->text_length);
+    raw(w, "\"text\":\"");
+    litryn_text_cursor chunk = {0};
+    for (size_t i = 0; i < v->records.chunk_count; ++i)
+    {
+        const litryn_text_chunk *c = litryn_text_place_at(&chunk, v->records.chunks, i)->chunk;
+        hex_digits(w, c->bytes, c->byte_count);
+    }
+    raw(w, "\"");
     raw(w, ",\"paragraphs\":[");
     for (size_t i = 0; i < v->paragraph_count; ++i)
     {
-        const litryn_text_paragraph p = v->paragraphs[i];
+        const litryn_text_paragraph p = litryn_text_paragraph_get(&v->records, i);
         if (i)
         {
             raw(w, ",");
@@ -954,7 +965,7 @@ static litryn_result semantic_data(writer *w, const litryn_evaluated_snapshot *v
         raw(w, "]");
     }
     raw(w, "],\"items\":[");
-    size_t item_at = 0;
+    litryn_text_cursor item_at = {0};
     for (size_t i = 0; i < v->item_count; ++i)
     {
         const litryn_text_item t = litryn_evaluated_item_at(v, &item_at, i);
@@ -981,7 +992,7 @@ static litryn_result semantic_data(writer *w, const litryn_evaluated_snapshot *v
     raw(w, "],\"components\":[");
     components_data(w, v);
     raw(w, "],\"mappings\":[");
-    size_t mapping_at = 0;
+    litryn_text_cursor mapping_at = {0};
     for (size_t i = 0; i < v->mapping_count; ++i)
     {
         const litryn_evaluated_mapping m = litryn_evaluated_mapping_at(v, &mapping_at, i);
@@ -1000,7 +1011,7 @@ static litryn_result semantic_data(writer *w, const litryn_evaluated_snapshot *v
         raw(w, ",\"occurrence\":");
         number(w, m.source.owner.occurrence);
         raw(w, ",\"referenceCall\":");
-        index_value(w, v->occurrences[m.source.owner.occurrence].source.reference_call);
+        index_value(w, m.reference_call);
         raw(w, ",\"construction\":");
         number(w, m.source.owner.construction);
         raw(w, ",\"context\":");
@@ -1090,13 +1101,13 @@ static void relative(writer *w, size_t value, size_t base)
 }
 
 static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
-                       const litryn_text_paragraph *p, size_t text_start, size_t text_end,
-                       size_t first_item, size_t item_end, size_t first_mapping, size_t mapping_end,
-                       const chunk_bases *b)
+                       const litryn_text_paragraph *p, const unsigned char *bytes,
+                       size_t text_start, size_t text_end, size_t first_item, size_t item_end,
+                       size_t first_mapping, size_t mapping_end, const chunk_bases *b)
 {
     unit_begin(w);
     raw(w, "{\"t\":");
-    hex(w, v->text + text_start, text_end - text_start);
+    hex(w, bytes, text_end - text_start);
     raw(w, ",\"p\":");
     if (p)
     {
@@ -1119,7 +1130,7 @@ static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, "null");
     }
     raw(w, ",\"i\":[");
-    size_t at = 0;
+    litryn_text_cursor at = {0};
     for (size_t i = first_item; i < item_end; ++i)
     {
         const litryn_text_item t = litryn_evaluated_item_at(v, &at, i);
@@ -1148,7 +1159,7 @@ static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, ",");
         relative(w, m.source.owner.occurrence, b->occurrence);
         raw(w, ",");
-        index_value(w, v->occurrences[m.source.owner.occurrence].source.reference_call);
+        index_value(w, m.reference_call);
         raw(w, ",");
         relative(w, m.source.owner.construction, b->construction);
         raw(w, ",");
@@ -1177,30 +1188,24 @@ static void chunk_data(writer *w, const litryn_evaluated_snapshot *v,
  * empty origin stays put and a generated origin is written absolutely. Keep
  * the unit only when each position moves with the base and no absolute origin
  * moves. The supplier reaches prove this without reading the mappings. */
-static bool chunk_translates(const litryn_evaluated_snapshot *v, size_t i, chunk_range at,
-                             chunk_range end)
+static bool chunk_translates(const litryn_evaluated_snapshot *v, litryn_text_cursor *chunks,
+                             size_t i)
 {
-    if (i >= v->records.chunk_count)
-    {
-        return false;
-    }
-    const litryn_text_chunk_place *place = &v->records.chunks[i];
+    const litryn_text_place *place = litryn_text_place_at(chunks, v->records.chunks, i);
     const litryn_text_chunk *chunk = place->chunk;
-    if (!chunk->reaches || place->mapping != at.mapping ||
-        chunk->mapping_count != end.mapping - at.mapping || place->item != at.item ||
-        chunk->item_count != end.item - at.item)
+    if (!chunk->reaches)
     {
         return false;
     }
-    const litryn_evaluated_chunk_bases *bases = &v->bases[i];
-    if (bases->source != UINT64_MAX && bases->empty_source != UINT64_MAX)
+    const litryn_evaluated_chunk_bases bases = litryn_evaluated_chunk_bases_of(place);
+    if (bases.source != UINT64_MAX && bases.empty_source != UINT64_MAX)
     {
         return false;
     }
     for (size_t j = 0; j < chunk->supplier_count; ++j)
     {
         if (chunk->reaches[j].start != INT64_MAX &&
-            !positioned(v->records.suppliers[place->supplier + j].owner.domain))
+            !positioned(place->part->suppliers[j].owner.domain))
         {
             return false;
         }
@@ -1307,13 +1312,14 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
     raw(w, "null"); /* Then "],\"chunks\":[" */
     raw(w, "],\"chunks\":[");
     const bool kept = story && story->chunk_units && story->chunk_count == count;
+    litryn_text_cursor placed = {0};
     for (size_t i = 0; i < count; ++i)
     {
         /* Known chunks that are a last segment's units in order: that segment, unread. */
         litryn_section_segment *run = kept ? run_find(w, story->chunk_units + i, count - i) : NULL;
         for (size_t k = 0; run && w->shift && k < run->count; ++k)
         {
-            run = chunk_translates(v, i + k, o[i + k].at, o[i + k + 1].at) ? run : NULL;
+            run = chunk_translates(v, &placed, i + k) ? run : NULL;
         }
         if (run)
         {
@@ -1321,12 +1327,13 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
             i += run->count - 1;
             continue;
         }
-        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
+        const litryn_text_paragraph p_at = litryn_text_paragraph_at(&v->records, &placed, i);
+        const litryn_text_paragraph *p = p_at.record ? &p_at : NULL;
         const chunk_range at = o[i].at;
         const chunk_range end = o[i + 1].at;
         const size_t start = w->bytes.length + w->external;
         litryn_section_unit *known = kept ? story->chunk_units[i] : NULL;
-        if (known && (!w->shift || chunk_translates(v, i, at, end)))
+        if (known && (!w->shift || chunk_translates(v, &placed, i)))
         {
             /* Written before for this view, or for one whose chunk is equal: sections refer to its
              * unit, unread. */
@@ -1343,8 +1350,8 @@ static litryn_result story_chunks(writer *w, const litryn_evaluated_snapshot *v,
         }
         else
         {
-            chunk_data(w, v, p, at.text, end.text, at.item, end.item, at.mapping, end.mapping,
-                       &o[i].bases);
+            chunk_data(w, v, p, litryn_text_place_at(&placed, v->records.chunks, i)->chunk->bytes,
+                       at.text, end.text, at.item, end.item, at.mapping, end.mapping, &o[i].bases);
         }
         if (story && story->chunk_ranges && w->status == LITRYN_OK)
         {

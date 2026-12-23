@@ -1,5 +1,6 @@
 /* Formatting and paragraph styles applied to a visual selection (EDITING "Formatting"). */
 #include "authored_plan.h"
+#include "authored_wrapper.h"
 #include "command_names.h"
 #include "editor_range.h"
 #include "live_session_internal.h"
@@ -89,7 +90,7 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
     const size_t start = litryn_forward_target_at(targets, NULL, first).logical_start;
     const litryn_forward_target closing = litryn_forward_target_at(targets, NULL, last);
     const size_t end = closing.logical_start + closing.logical_length;
-    size_t at = 0;
+    litryn_text_cursor at = {0};
     size_t probes = 0;
     const size_t low = litryn_text_item_search(&view->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST,
                                                start, SIZE_MAX, &probes);
@@ -97,7 +98,7 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
     *external = false;
     *all_on = true;
     *any_on = false;
-    size_t mapped = 0;
+    litryn_text_cursor mapped = {0};
     if (kind == LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT || kind == LITRYN_AUTHORED_WRAPPER_SUBSCRIPT)
     {
         *all_on = false;
@@ -365,7 +366,8 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_text_paragraph *p = &proof->view.paragraphs[index];
+    const litryn_text_paragraph p_at = litryn_text_paragraph_get(&proof->view.records, index);
+    const litryn_text_paragraph *p = &p_at;
     const litryn_native_edit_capture *capture = &proof->owner->interaction;
     litryn_native_edit_view descriptors;
     litryn_result status = litryn_native_edit_get(capture->geometry, &descriptors);
@@ -472,7 +474,7 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
     if (left_logical != p->logical_start)
     {
         const size_t scope = proof->view.contexts[p->context].paragraph_scope;
-        size_t cursor = 0;
+        litryn_text_cursor cursor = {0};
         for (size_t j = p->first_mapping; j < p->first_mapping + p->mapping_count; ++j)
         {
             const litryn_text_mapping m = litryn_text_mapping_at(&proof->view.records, &cursor, j);
@@ -504,8 +506,8 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
 }
 
 /* A paragraph's composition change: among its own scope's options, or a new scope round it
- * holding the one field, `\\block(field:value){…}`, or for a bare table cell's paragraph the
- * \\cell holding its text, `\\cell(field:value){…}` (`cell`, LANGUAGE §8: a cell that is
+ * holding the one field, `\\block(field: value){…}`, or for a bare table cell's paragraph the
+ * \\cell holding its text, `\\cell(field: value){…}` (`cell`, LANGUAGE §8: a cell that is
  * exactly one \\cell(…){…} takes options). */
 static litryn_result paragraph_composition_plan(
     litryn_live_session *s, const litryn_authored_format_range *range, litryn_source_id source_id,
@@ -522,7 +524,8 @@ static litryn_result paragraph_composition_plan(
         litryn_publishing_style_plan plan;
         r = litryn_composition_scope_plan(s->allocator, s->source, source_id, document_authored(s),
                                           s->state.revision, scope, change->field, change->value,
-                                          change->inherit, bytes, sizeof(bytes), &plan);
+                                          change->inherit, change->compact, bytes, sizeof(bytes),
+                                          &plan);
         if (r != LITRYN_OK)
         {
             return r;
@@ -539,14 +542,14 @@ static litryn_result paragraph_composition_plan(
         }
         char record[192];
         size_t length;
-        r = litryn_composition_field_record(change->field, change->value, record, sizeof(record),
-                                            &length);
+        r = litryn_composition_field_record(change->field, change->value, change->compact, record,
+                                            sizeof(record), &length);
         if (r != LITRYN_OK)
         {
             return r;
         }
-        /* `(field:value)` becomes the block's own flat option:
-         * `\\block(field:value){`, or the cell's. */
+        /* `(field: value)` becomes the block's own flat option:
+         * `\\block(field: value){`, or the cell's. */
         const char *prefix = cell ? "\\cell" : "\\block";
         const size_t prefix_length = strlen(prefix);
         memcpy(bytes, prefix, prefix_length);
@@ -560,7 +563,7 @@ static litryn_result paragraph_composition_plan(
 }
 
 /* A bare table cell's paragraph style: the \\cell holding its text, with the style its own
- * `style:` option, `\\cell(style:name){…}` (LANGUAGE §6, §8). */
+ * `style:` option, `\\cell(style: name){…}` (LANGUAGE §6, §8). */
 static litryn_result cell_style_plan(litryn_live_session *s,
                                      const litryn_authored_format_range *range, const char *named,
                                      litryn_authored_text_edit_plan **out,
@@ -570,7 +573,7 @@ static litryn_result cell_style_plan(litryn_live_session *s,
 {
     litryn_spelling opening;
     litryn_spelling_init(&opening, s->allocator);
-    litryn_result r = litryn_spelling_add(&opening, "\\cell(style:");
+    litryn_result r = litryn_spelling_add(&opening, "\\cell(style: ");
     r = r == LITRYN_OK ? litryn_spelling_add(&opening, named) : r;
     r = r == LITRYN_OK ? litryn_spelling_add(&opening, "){") : r;
     const litryn_authored_paragraph_header header = {
@@ -781,7 +784,7 @@ static litryn_result new_style_declaration(litryn_live_session *s, litryn_source
 /* The paragraph's style declaration with its own fields written into it, merged by name. */
 static litryn_result style_update(litryn_live_session *s, litryn_source_id id, const char *named,
                                   const litryn_option_change *fields, size_t count,
-                                  litryn_vector *out, litryn_source_edit *edit)
+                                  litryn_vector *out, litryn_source_edit *edit, bool compact)
 {
     litryn_publishing_report graph = {0};
     litryn_result r = litryn_live_graph_build(s, id, &graph);
@@ -805,7 +808,8 @@ static litryn_result style_update(litryn_live_session *s, litryn_source_id id, c
     if (r == LITRYN_OK)
     {
         r = litryn_options_plan(s->allocator, s->source, id, s->state.revision,
-                                document_authored(s), style->call, NULL, fields, count, out, edit);
+                                document_authored(s), style->call, NULL, fields, count, out, edit,
+                                compact);
     }
     litryn_publishing_report_destroy(&graph);
     return r;
@@ -971,7 +975,8 @@ static litryn_result style_is_subject(litryn_live_session *s, litryn_source_id s
 /* A paragraph with no scope takes a new one. The changes here are whole options,
  * including the two paints a box switch sets together. */
 static litryn_result paragraph_opening(litryn_vector *bytes, bool cell, const char *style,
-                                       const litryn_option_change *changes, size_t count)
+                                       const litryn_option_change *changes, size_t count,
+                                       bool compact)
 {
     const char *prefix = cell ? "\\cell(" : "\\block(";
     litryn_result r = litryn_vector_append(bytes, prefix, strlen(prefix));
@@ -983,7 +988,7 @@ static litryn_result paragraph_opening(litryn_vector *bytes, bool cell, const ch
     {
         if (i)
         {
-            r = litryn_vector_append(bytes, ",", 1);
+            r = litryn_vector_append(bytes, compact ? "," : ", ", compact ? 1 : 2);
         }
         if (r == LITRYN_OK)
         {
@@ -991,7 +996,7 @@ static litryn_result paragraph_opening(litryn_vector *bytes, bool cell, const ch
         }
         if (r == LITRYN_OK)
         {
-            r = litryn_vector_append(bytes, ":", 1);
+            r = litryn_vector_append(bytes, compact ? ":" : ": ", compact ? 1 : 2);
         }
         if (r == LITRYN_OK)
         {
@@ -1002,7 +1007,7 @@ static litryn_result paragraph_opening(litryn_vector *bytes, bool cell, const ch
 }
 
 /* A paragraph's own fields changed (litryn_live_paragraph_fields): among its own scope's options,
- * or in a new scope round it, `\block(field:value){…}` (`\cell(…){…}` for a bare cell's); and,
+ * or in a new scope round it, `\block(field: value){…}` (`\cell(…){…}` for a bare cell's); and,
  * moving them, its style's declaration as `extra`, its bytes in *extra_bytes. */
 static litryn_result paragraph_fields_plan(
     litryn_live_session *s, const litryn_authored_format_range *range, litryn_source_id source_id,
@@ -1155,7 +1160,7 @@ static litryn_result paragraph_fields_plan(
     if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE)
     {
         r = *scope_style ? style_update(s, source_id, scope_style, styled.data, styled.length,
-                                        extra_bytes, extra)
+                                        extra_bytes, extra, f->compact)
                          : LITRYN_ERROR_INVALID_ARGUMENT; /* No style of its own to update. */
     }
     else if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE)
@@ -1189,7 +1194,7 @@ static litryn_result paragraph_fields_plan(
         r = litryn_options_plan(s->allocator, s->source, source_id, s->state.revision,
                                 document_authored(s), scope,
                                 subject ? (unstyled ? "" : f->style) : NULL, removed.data,
-                                removed.length, &header_bytes, &edit);
+                                removed.length, &header_bytes, &edit, f->compact);
         header.edits[0] = edit;
         header.count = edit.delete_length || edit.insert_length;
     }
@@ -1199,7 +1204,7 @@ static litryn_result paragraph_fields_plan(
                      ((const litryn_option_change *)removed.data)[removed.length - 1].spelling)))
     {
         r = paragraph_opening(&header_bytes, cell, subject ? f->style : NULL, removed.data,
-                              removed.length);
+                              removed.length, f->compact);
         header.opening = header_bytes.data;
         header.opening_length = header_bytes.length;
     }
@@ -1240,7 +1245,8 @@ typedef struct format_collect
     size_t paragraph;
     size_t extent[2];
     bool comment;
-    bool apart; /* A paragraph passed over stands between it and the one before. */
+    bool apart;  /* A paragraph passed over stands between it and the one before. */
+    bool parted; /* It stands in another flow than the one before (kind_flows). */
     litryn_authored_core_form core;
 } format_collect;
 
@@ -1342,10 +1348,10 @@ static litryn_result heading_plan(litryn_live_session *s, const litryn_authored_
                                              level == 1 ? 0 : 1};
         litryn_source_edit edit = {0};
         r = litryn_vector_init(&bytes, s->allocator, 1, 1);
-        r = r == LITRYN_OK
-                ? litryn_options_plan(s->allocator, s->source, source_id, s->state.revision,
-                                      document_authored(s), scope, NULL, &change, 1, &bytes, &edit)
-                : r;
+        r = r == LITRYN_OK ? litryn_options_plan(s->allocator, s->source, source_id,
+                                                 s->state.revision, document_authored(s), scope,
+                                                 NULL, &change, 1, &bytes, &edit, compact)
+                           : r;
         header.edits[0] = edit;
         header.count = edit.delete_length || edit.insert_length;
     }
@@ -1420,6 +1426,138 @@ static litryn_result options_format_plan(litryn_live_session *s,
                        : r;
     litryn_spelling_destroy(&options);
     return r;
+}
+
+/* The \\verbatim whose whole text a selection from `first` to `last` takes, in *out; null where it
+ * takes a part of one, or other text. */
+static litryn_result whole_listing(litryn_live_session *s, const litryn_native_presentation *owner,
+                                   const litryn_evaluated_snapshot *view, size_t first, size_t last,
+                                   litryn_authored_edit_selection selection,
+                                   litryn_authored_handle *out)
+{
+    *out = litryn_authored_handle_null();
+    native_selection proof = {.owner = owner, .view = *view};
+    const size_t index = litryn_live_selection_paragraph(&proof, first);
+    if (index == SIZE_MAX || litryn_live_selection_paragraph(&proof, last) != index)
+    {
+        return LITRYN_OK;
+    }
+    const size_t context = litryn_text_paragraph_get(&view->records, index).context;
+    const size_t scope =
+        context < view->context_count ? view->contexts[context].paragraph_scope : 0;
+    if (!scope || scope >= view->context_count ||
+        view->contexts[scope].identity.domain != LITRYN_FLOW_AUTHORED ||
+        !litryn_authored_handle_is_valid(view->contexts[scope].owner))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_construct_info construct;
+    litryn_authored_node_info node;
+    litryn_result r =
+        litryn_authored_result_node(document_authored(s), view->contexts[scope].owner, &node);
+    if (r != LITRYN_OK || node.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return r;
+    }
+    r = litryn_authored_result_construct(document_authored(s), view->contexts[scope].owner,
+                                         &construct);
+    if (r != LITRYN_OK || construct.core_form != LITRYN_AUTHORED_CORE_LISTING)
+    {
+        return r;
+    }
+    r = paragraph_selection(&proof, index);
+    if (r == LITRYN_OK && selection.start <= proof.source.start &&
+        selection.start + selection.length >= proof.source.start + proof.source.length)
+    {
+        *out = view->contexts[scope].owner;
+    }
+    return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
+}
+
+/* A format of a \\verbatim's whole text, among its own options: a mark by its property (taken off
+ * by taking the option away, or by its other value where a style sets it), a text style as its
+ * `style:`, a text property as itself. `shown`: the mark shows on all of its text, on any. */
+static litryn_result listing_format_plan(
+    litryn_live_session *s, const litryn_authored_format_range *range, litryn_source_id source_id,
+    litryn_authored_wrapper_kind kind, bool on, const bool shown[2], const char *named,
+    const litryn_live_paragraph_fields *fields, litryn_authored_text_edit_plan **out,
+    litryn_authored_edit_disposition *disposition, litryn_authored_edit_capability *capability,
+    litryn_authored_edit_measurement *work, bool compact)
+{
+    const litryn_authored_handle scope = litryn_authored_paragraph_scope(range);
+    litryn_option_change change = {"style", NULL, (const unsigned char *)named,
+                                   named ? strlen(named) : 0};
+    litryn_vector options = {0};
+    litryn_vector bytes = {0};
+    litryn_result r = LITRYN_OK;
+    if (fields)
+    {
+        change = (litryn_option_change){fields->name, NULL, fields->spelling, fields->length};
+    }
+    else if (!named)
+    {
+        const char *values[2];
+        if (!litryn_authored_wrapper_property(kind, &change.name, &values[1], &values[0]))
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
+            return LITRYN_OK;
+        }
+        if (on ? shown[0] : !shown[1])
+        {
+            *disposition = LITRYN_AUTHORED_EDIT_NOOP;
+            return LITRYN_OK;
+        }
+        change.spelling = (const unsigned char *)values[on];
+        change.length = strlen(values[on]);
+        r = litryn_vector_init(&options, s->allocator, sizeof(litryn_option_written),
+                               _Alignof(litryn_option_written));
+        r = r == LITRYN_OK
+                ? litryn_options_read(s->source, source_id, document_authored(s), scope, &options)
+                : r;
+        const litryn_option_written *own = options.data;
+        for (size_t i = 0; r == LITRYN_OK && !on && i < options.length; ++i)
+        {
+            if (!strcmp(own[i].name, change.name))
+            {
+                change.spelling = NULL;
+                change.length = 0;
+            }
+        }
+    }
+    litryn_authored_paragraph_header header = {0};
+    r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? litryn_options_plan(s->allocator, s->source, source_id, s->state.revision,
+                                             document_authored(s), scope, NULL, &change, 1, &bytes,
+                                             &header.edits[0], compact)
+                       : r;
+    header.count = header.edits[0].delete_length || header.edits[0].insert_length;
+    if (r == LITRYN_OK && !header.count)
+    {
+        *disposition = LITRYN_AUTHORED_EDIT_NOOP;
+    }
+    else if (r == LITRYN_OK)
+    {
+        r = litryn_authored_paragraph_header_range_plan(s->allocator, range, &header, out,
+                                                        disposition, capability, work);
+    }
+    litryn_vector_destroy(&options);
+    litryn_vector_destroy(&bytes);
+    return r;
+}
+
+/* Whether a paragraph command changes a \\verbatim: its style and its text properties are its own
+ * options (LANGUAGE "\\verb, \\verbatim"), and a list or a quote is written round it; it is no
+ * heading, and its place in the column is its style's. */
+static bool listing_takes(const paragraph_header *header)
+{
+    const litryn_live_paragraph_fields *f = header ? header->fields : NULL;
+    return !header || header->extent ||
+           (f && f->action != LITRYN_LIVE_PARAGRAPH_BOX_ON &&
+            f->action != LITRYN_LIVE_PARAGRAPH_BOX_OFF &&
+            (f->action != LITRYN_LIVE_PARAGRAPH_SET ||
+             (!f->box && !f->side &&
+              litryn_property_class_of((const unsigned char *)f->name, strlen(f->name)) ==
+                  LITRYN_PROPERTY_TEXT)));
 }
 
 static litryn_result format_planned(litryn_live_session *s, litryn_live_format_selection selected,
@@ -1509,7 +1647,7 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
             last = proof.last_target;
             paragraph_start = proof.paragraph_start;
             paragraph_end = proof.paragraph_end;
-            const size_t context = proof.view.paragraphs[index].context;
+            const size_t context = litryn_text_paragraph_get(&proof.view.records, index).context;
             if (context >= proof.view.context_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1529,14 +1667,13 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 /* A scope holding other paragraphs too (a text's starting \block(style), say) is
-                 * not this paragraph's own. A named style inserts a new scope round this paragraph
-                 * inside that body, as where there is none, and the siblings keep their style; the
-                 * scope's own style is a no-op, as an equal reference is. A local composition
-                 * change there refuses. A list item's generated marker, which hangs in its first
-                 * paragraph's indent and places nothing of its own, is no other paragraph. A bare
-                 * cell's paragraph stands in its row's scope (LANGUAGE §8: the row's text
-                 * between `|`s): its own scope is the \cell written round it, so only a paragraph
-                 * of the same cell shares it, and it refuses then. */
+                 * not this paragraph's own. A change inserts a new scope round this paragraph
+                 * inside that body, as where there is none, and the siblings keep theirs; the
+                 * scope's own style is a no-op, as an equal reference is. A list item's generated
+                 * marker, which hangs in its first paragraph's indent and places nothing of its
+                 * own, is no other paragraph. A bare cell's paragraph stands in its row's scope
+                 * (LANGUAGE §8: the row's text between `|`s): its own scope is the \cell written
+                 * round it, so only a paragraph of the same cell shares it, and it refuses then. */
                 if (proof.view.contexts[scope_context].table_kind == 2)
                 {
                     litryn_authored_construct_info construct;
@@ -1549,28 +1686,22 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
                     bare_cell = construct.core_form == LITRYN_AUTHORED_CORE_ROW;
                 }
                 bool shared = false;
+                litryn_text_cursor placed = {0};
                 for (size_t i = 0; i < proof.view.paragraph_count && !shared; ++i)
                 {
-                    const size_t other = proof.view.paragraphs[i].context;
+                    const litryn_text_paragraph p =
+                        litryn_text_paragraph_at(&proof.view.records, &placed, i);
+                    const size_t other = p.context;
                     if (other >= proof.view.context_count)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
-                    shared = i != index && !proof.view.paragraphs[i].list_marker &&
+                    shared = i != index && !p.record->list_marker &&
                              proof.view.contexts[other].paragraph_scope == scope_context &&
                              (!bare_cell || proof.view.contexts[other].table_ordinal ==
                                                 proof.view.contexts[context].table_ordinal);
                 }
                 if (bare_cell && shared)
-                {
-                    *out_info = info;
-                    *out_update = update;
-                    *out_post = post;
-                    return LITRYN_OK;
-                }
-                /* A heading, or a scope round several paragraphs, is written round this one
-                 * inside that body, as a named style is. */
-                if (shared && !named && !(header && (header->heading || header->extent)))
                 {
                     *out_info = info;
                     *out_update = update;
@@ -1676,6 +1807,22 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
     r = litryn_forward_range_authority_get(targets, litryn_render_frame_semantics(owner->frame),
                                            s->source, document_authored(s), first, last,
                                            &authority);
+    if (r == LITRYN_OK && paragraph && litryn_authored_handle_is_valid(paragraph_style))
+    {
+        /* A scope round the call in whose body the text is written is not one of that body's: the
+         * change is written inside the body, where the text's authority reaches. */
+        litryn_authored_origin own, body;
+        r = litryn_edit_node_whole(document_authored(s), paragraph_style, &own);
+        r = r == LITRYN_OK ? litryn_edit_node_whole(document_authored(s), authority.content, &body)
+                           : r;
+        if (r == LITRYN_OK && !own.source_entry && !body.source_entry && own.start < body.start)
+        {
+            same_style = named && !strcmp(scope_style, named);
+            paragraph_style = litryn_authored_handle_null();
+            scope_style = "";
+            bare_cell = false;
+        }
+    }
     if (r != LITRYN_OK)
     {
         return r;
@@ -1717,6 +1864,14 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
         return r;
     }
     const litryn_forward_nearby near = {.targets = targets, .at = first, .view = &near_view};
+    /* A \\verbatim taken whole, whose own options hold what other text has written round it. */
+    litryn_authored_handle listing;
+    r = whole_listing(s, owner, &near_view, first, last, selection, &listing);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const bool listed = litryn_authored_handle_is_valid(listing);
     /* Wrappers and named formats are written in a cell's, an item's or a caption's own text, a
      * container looked through to its own Paragraph; a paragraph style or composition change
      * reaches such an element's paragraph through its own scope (paragraph_scope_range_create),
@@ -1724,7 +1879,7 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
     const litryn_authored_content_scope scope = {.content = authority.content,
                                                  .records = SIZE_MAX,
                                                  .bytes = SIZE_MAX,
-                                                 .containers = !paragraph,
+                                                 .containers = !paragraph && !listed,
                                                  .realized = litryn_forward_realized(&near)};
     litryn_authored_format_range *range = NULL;
     litryn_authored_text_edit_plan *plans[2] = {NULL, NULL};
@@ -1747,12 +1902,12 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
     r = litryn_edit_content_interior(&request, scope, &body_start, &body_end, &work, &capability);
     if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        r = paragraph ? litryn_authored_paragraph_style_range_create(
-                            s->allocator, &request, authority.text[1], scope, paragraph_style,
-                            &range, &capability, &work)
-                      : litryn_authored_content_format_range_create(s->allocator, &request,
-                                                                    authority.text[1], scope,
-                                                                    &range, &capability, &work);
+        r = paragraph || listed
+                ? litryn_authored_paragraph_style_range_create(
+                      s->allocator, &request, authority.text[1], scope,
+                      listed ? listing : paragraph_style, &range, &capability, &work)
+                : litryn_authored_content_format_range_create(
+                      s->allocator, &request, authority.text[1], scope, &range, &capability, &work);
         if (r == LITRYN_OK && (scope.containers || paragraph) &&
             capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE)
         {
@@ -1829,6 +1984,10 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
          * writes the property itself where the shown mark differs (EDITING "Formatting"). */
         override = r == LITRYN_OK && external;
     }
+    if (listed && paragraph && !listing_takes(header))
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
+    }
     info.reason = capability;
     litryn_authored_edit_disposition dispositions[2] = {LITRYN_AUTHORED_EDIT_UNSUPPORTED,
                                                         LITRYN_AUTHORED_EDIT_UNSUPPORTED};
@@ -1848,6 +2007,14 @@ static litryn_result format_planned(litryn_live_session *s, litryn_live_format_s
                 r = heading_plan(s, range, targets->identity.source_id, header->heading,
                                  header->compact, bare_cell, &plans[i], &dispositions[i],
                                  &capability, &work);
+            }
+            else if (listed && !paragraph)
+            {
+                r = listing_format_plan(s, range, targets->identity.source_id, kind, i != 0,
+                                        (const bool[]){all_on, any_on}, named,
+                                        header ? header->fields : NULL, &plans[i], &dispositions[i],
+                                        &capability, &work,
+                                        header && header->fields && header->fields->compact);
             }
             else if (header && header->format)
             {
@@ -2583,7 +2750,7 @@ static litryn_result kind_item_of(litryn_live_session *s, litryn_source_id id,
                                   kind_item *out)
 {
     *out = (kind_item){litryn_authored_handle_null(), litryn_authored_handle_null(), false};
-    const size_t context = view->paragraphs[index].context;
+    const size_t context = litryn_text_paragraph_get(&view->records, index).context;
     size_t scope = context < view->context_count ? view->contexts[context].paragraph_scope : 0;
     litryn_result r = litryn_live_written_scope(s, view, &scope);
     if (r != LITRYN_OK || !scope || scope >= view->context_count)
@@ -2932,21 +3099,11 @@ static litryn_result kind_list_unit(litryn_live_session *s, litryn_source_id id,
     litryn_vector written = {0};
     litryn_source_edit edit = {.start = body[0]};
     r = r == LITRYN_OK ? litryn_vector_init(&written, s->allocator, 1, 1) : r;
-    litryn_authored_origin options = {0};
-    r = r == LITRYN_OK && change ? scope_list(s, list, &options) : r;
-    if (r == LITRYN_OK && change && numbered && !options.length)
-    {
-        /* Its first option, spelled as a new list's is. */
-        static const char *const spelled[] = {"\\list", "(kind: numbered)"};
-        edit.start = unit->whole[0] + strlen(spelled[0]);
-        edit.insert = (const unsigned char *)spelled[1];
-        edit.insert_length = strlen(spelled[1]);
-    }
-    else if (r == LITRYN_OK && change)
+    if (r == LITRYN_OK && change)
     {
         r = litryn_options_plan(
             s->allocator, s->source, id, s->state.revision, document_authored(s), list, NULL,
-            numbered ? to_numbered : to_bulleted, numbered ? 2 : 3, &written, &edit);
+            numbered ? to_numbered : to_bulleted, numbered ? 2 : 3, &written, &edit, false);
         edit.start = edit.delete_length || edit.insert_length ? edit.start : body[0];
     }
     litryn_spelling header;
@@ -3065,10 +3222,46 @@ static litryn_result kind_lists(litryn_live_session *s, kind_unit *units, size_t
     return r;
 }
 
+/* The outermost list of the asked kind that paragraph `index` stands in and `edge` does not: one
+ * ending before it, or with `after` one starting past it. */
+static litryn_result kind_list_beside(litryn_live_session *s, litryn_source_id id,
+                                      const litryn_evaluated_snapshot *view, size_t index,
+                                      size_t edge, bool after, bool numbered,
+                                      litryn_authored_handle *out)
+{
+    *out = litryn_authored_handle_null();
+    litryn_result r = LITRYN_OK;
+    for (size_t up = litryn_text_paragraph_get(&view->records, index).context;
+         r == LITRYN_OK && up && up < view->context_count; up = view->contexts[up].parent)
+    {
+        const litryn_typography_context *c = &view->contexts[up];
+        litryn_authored_core_form core = LITRYN_AUTHORED_CORE_NONE;
+        if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(c->owner))
+        {
+            r = kind_core(s, c->owner, &core);
+        }
+        if (r == LITRYN_OK && core == LITRYN_AUTHORED_CORE_LIST)
+        {
+            size_t whole[2], body[2];
+            bool own = false, ordered = false;
+            r = kind_call(s, id, c->owner, whole, body, &own);
+            r = r == LITRYN_OK && own ? kind_numbered(s, id, c->owner, &ordered) : r;
+            if (r == LITRYN_OK && own && ordered == numbered &&
+                (after ? whole[0] >= edge : whole[1] <= edge))
+            {
+                *out = c->owner;
+            }
+        }
+    }
+    return r;
+}
+
 /* List over a selection (EDITING "Paragraph kinds"): with `leave`, every paragraph an item of the
  * asked kind, the items leave their lists; else the paragraphs of `extents` and the lists of
- * `items` become lists of that kind. *own false where a list is not written so. */
+ * `items` become lists of that kind, a list of it standing beside the first of paragraphs
+ * [reached[0], reached[1]] or the last among them. *own false where a list is not written so. */
 static litryn_result kind_list_edits(litryn_live_session *s, litryn_source_id id,
+                                     const litryn_evaluated_snapshot *view, const size_t reached[2],
                                      const litryn_vector *items, const litryn_vector *extents,
                                      bool leave, bool numbered, const char *eol,
                                      litryn_vector *edits, litryn_vector *bytes,
@@ -3108,6 +3301,29 @@ static litryn_result kind_list_edits(litryn_live_session *s, litryn_source_id id
                                 .next = SIZE_MAX};
         r = litryn_vector_append(&units, &unit, 1);
     }
+    for (unsigned side = 0; r == LITRYN_OK && side < 2 && extents->length; ++side)
+    {
+        const size_t index = side ? reached[1] + 1 : reached[0] - 1; /* Wraps past the count. */
+        litryn_authored_handle beside = litryn_authored_handle_null();
+        if (index < view->paragraph_count)
+        {
+            r = kind_list_beside(s, id, view, index,
+                                 side ? e[extents->length - 1].extent[1] : e[0].extent[0], side,
+                                 numbered, &beside);
+        }
+        bool taken = !litryn_authored_handle_is_valid(beside);
+        for (size_t i = 0; i < items->length && !taken; ++i)
+        {
+            taken = litryn_authored_handle_equal(item[i].list, beside);
+        }
+        kind_unit unit;
+        bool written = false;
+        if (r == LITRYN_OK && !taken)
+        {
+            r = kind_list_unit(s, id, beside, false, numbered, &headers, &unit, &written);
+        }
+        r = r == LITRYN_OK && written ? litryn_vector_append(&units, &unit, 1) : r;
+    }
     kind_unit *u = units.data;
     for (size_t i = 1; r == LITRYN_OK && i < units.length; ++i)
     {
@@ -3142,6 +3358,77 @@ static litryn_result kind_list_edits(litryn_live_session *s, litryn_source_id id
     }
     litryn_vector_destroy(&headers);
     litryn_vector_destroy(&units);
+    return r;
+}
+
+/* The bytes a list or a quote is written round, each paragraph of `e` as one of the flow all of
+ * them share: one that is all a call's body holds, the call standing apart in its own flow, is the
+ * call's bytes. Two left in different flows stand `parted`. */
+static litryn_result kind_flows(litryn_live_session *s, litryn_source_id id, format_collect *e,
+                                size_t count)
+{
+    litryn_authored_handle root;
+    litryn_result r = litryn_authored_result_root_content(document_authored(s), &root);
+    litryn_vector held = {0}, first = {0};
+    r = r == LITRYN_OK ? litryn_vector_init(&held, s->allocator, sizeof(litryn_authored_held_body),
+                                            _Alignof(litryn_authored_held_body))
+                       : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&first, s->allocator, sizeof(litryn_authored_held_body),
+                                            _Alignof(litryn_authored_held_body))
+                       : r;
+    /* The flow they share: as many bodies as the first one's and each other's have in common. */
+    size_t shared = SIZE_MAX;
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        litryn_vector *const into = i ? &held : &first;
+        into->length = 0;
+        r = litryn_authored_held_bodies(document_authored(s), root, e[i].extent[0], into);
+        const litryn_authored_held_body *a = first.data, *b = into->data;
+        size_t same = 0;
+        while (same < first.length && same < into->length && same < shared &&
+               litryn_authored_handle_equal(a[same].body, b[same].body))
+        {
+            ++same;
+        }
+        shared = same;
+    }
+    litryn_authored_handle before = litryn_authored_handle_null();
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        held.length = 0;
+        r = litryn_authored_held_bodies(document_authored(s), root, e[i].extent[0], &held);
+        const litryn_authored_held_body *b = held.data;
+        size_t depth = held.length;
+        for (; r == LITRYN_OK && depth > shared; --depth)
+        {
+            size_t whole[2], body[2], ends[2];
+            unsigned endings, room[2];
+            bool own = false;
+            r = kind_call(s, id, b[depth - 1].call, whole, body, &own);
+            if (r != LITRYN_OK || !own)
+            {
+                break;
+            }
+            r = kind_spaces(s, body[0], 1, body[1], &ends[0], &endings);
+            r = r == LITRYN_OK ? kind_spaces(s, body[1], -1, body[0], &ends[1], &endings) : r;
+            r = r == LITRYN_OK ? kind_apart(s, whole[0], -1, &room[0]) : r;
+            r = r == LITRYN_OK ? kind_apart(s, whole[1], 1, &room[1]) : r;
+            if (r != LITRYN_OK || ends[0] != e[i].extent[0] || ends[1] != e[i].extent[1] ||
+                room[0] || room[1])
+            {
+                break;
+            }
+            e[i].extent[0] = whole[0];
+            e[i].extent[1] = whole[1];
+            e[i].comment = false;
+        }
+        const litryn_authored_handle flow = depth ? b[depth - 1].body : root;
+        e[i].parted = i && !litryn_authored_handle_equal(flow, before);
+        e[i].apart |= e[i].parted;
+        before = flow;
+    }
+    litryn_vector_destroy(&first);
+    litryn_vector_destroy(&held);
     return r;
 }
 
@@ -3313,11 +3600,12 @@ static litryn_result paragraph_kind(litryn_live_session *s, litryn_live_format_s
             r = each ? LITRYN_OK : litryn_vector_append(&extents, &collect, 1);
         }
     }
-    const format_collect *e = extents.data;
+    format_collect *e = extents.data;
     const size_t count = extents.length;
     const char *eol = s->policy.line_ending == LITRYN_AUTHORED_EDIT_LINE_CRLF ? "\r\n" : "\n";
     if (r == LITRYN_OK && !each && planned)
     {
+        r = kind_flows(s, proof.owner->edits.identity.source_id, e, count);
         for (size_t i = 1; i < count && !refused; ++i)
         {
             refused = e[i].extent[0] < e[i - 1].extent[1];
@@ -3325,17 +3613,24 @@ static litryn_result paragraph_kind(litryn_live_session *s, litryn_live_format_s
         info.reason = refused ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY : info.reason;
         if (r == LITRYN_OK && !refused && count && !list)
         {
-            const char *open[] = {"\\quote{"};
-            const char *close[] = {e[count - 1].comment ? eol : "", "}"};
-            r = kind_edit(e[0].extent[0], 0, open, 1, &edits, &bytes, &offsets);
-            r = r == LITRYN_OK
-                    ? kind_edit(e[count - 1].extent[1], 0, close, 2, &edits, &bytes, &offsets)
-                    : r;
+            for (size_t i = 0, last; r == LITRYN_OK && i < count; i = last + 1)
+            {
+                for (last = i; last + 1 < count && !e[last + 1].parted; ++last)
+                {
+                }
+                const char *open[] = {"\\quote{"};
+                const char *close[] = {e[last].comment ? eol : "", "}"};
+                r = kind_edit(e[i].extent[0], 0, open, 1, &edits, &bytes, &offsets);
+                r = r == LITRYN_OK
+                        ? kind_edit(e[last].extent[1], 0, close, 2, &edits, &bytes, &offsets)
+                        : r;
+            }
         }
         else if (r == LITRYN_OK && !refused && list)
         {
             bool own = true;
-            r = kind_list_edits(s, proof.owner->edits.identity.source_id, &items, &extents, all,
+            r = kind_list_edits(s, proof.owner->edits.identity.source_id, &proof.view,
+                                (const size_t[]){from, to}, &items, &extents, all,
                                 kind == LITRYN_LIVE_KIND_NUMBERED, eol, &edits, &bytes, &offsets,
                                 &own);
             refused = !own;

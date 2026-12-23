@@ -62,10 +62,11 @@ static bool binding_suppliers(const litryn_content_realization *r,
                               const litryn_content_binding *expected, size_t count)
 {
     size_t found = 0;
+    litryn_text_cursor at = {0};
     for (size_t i = 0; i < litryn_content_realization_occurrence_count(r); ++i)
     {
         litryn_content_occurrence occurrence;
-        CHECK(litryn_content_realization_occurrence(r, i, &occurrence) == LITRYN_OK);
+        CHECK(litryn_content_realization_occurrence(r, &at, i, &occurrence) == LITRYN_OK);
         if (!occurrence.has_reference || occurrence.owner.domain != LITRYN_FLOW_GENERATED)
             continue;
         CHECK(found < count);

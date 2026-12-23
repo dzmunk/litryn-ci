@@ -621,7 +621,7 @@ static litryn_result join(table_reading *t, litryn_allocator allocator, const li
              height > 1 ? strlen(rows) : 0}};
         litryn_source_edit list;
         TRY(litryn_options_plan(allocator, source, id, revision, t->authored, top->call, NULL,
-                                spans, 2, options, &list));
+                                spans, 2, options, &list, compact));
         if (!list.delete_length && !list.insert_length)
         {
             list.start = top->held_end; /* Its spans already as joined. */

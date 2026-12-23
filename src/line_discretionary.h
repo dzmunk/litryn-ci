@@ -56,7 +56,6 @@ typedef struct litryn_line_discretionary_policy_request
     litryn_line_discretionary_trigger trigger;
     size_t left_transform_floor;         /* Earliest admissible consumed logical byte. */
     const litryn_typesetting_view *text; /* Borrowed logical scalar/EGC/run facts. */
-    const unsigned char *logical_utf8;
     size_t logical_length;
     litryn_typesetting_run_view left_run, right_run; /* Right record is NULL at context end. */
     const char *left_language, *right_language;      /* Lengths in corresponding key. */

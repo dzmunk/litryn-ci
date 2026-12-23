@@ -3,154 +3,101 @@
 #include <stdint.h>
 #include <string.h>
 
-/* The bases of the records [first_item, item_end) and [first_mapping, mapping_end): chunk c's,
- * found when the view built it, when they are exactly its records (a story's origins all lie in
- * its source once shifted, so the least shifted is the least shifted by as much). */
-chunk_bases litryn_snapshot_bases(const litryn_evaluated_snapshot *v, size_t c, size_t first_item,
-                                  size_t item_end, size_t first_mapping, size_t mapping_end,
-                                  litryn_i64 shift)
+/* The bases of the records of the chunk at `p`, found when it was made: a story's origins all lie
+ * in its source once shifted, so the least shifted is the least shifted by as much. */
+static chunk_bases bases_of(const litryn_text_place *p, litryn_i64 shift)
 {
-    chunk_bases b = {UINT64_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
-    const litryn_text_chunk_place *places = v->records.chunks;
-    const size_t n = v->records.chunk_count;
-    /* A view's places partition its records in order (evaluated_view checks it), so a chunk's
-     * records end where the next one's begin, or with the view's: its chunk is not read. */
-    if (c < n && places[c].item == first_item && places[c].mapping == first_mapping &&
-        (c + 1 < n ? places[c + 1].item : v->item_count) == item_end &&
-        (c + 1 < n ? places[c + 1].mapping : v->mapping_count) == mapping_end)
-    {
-        const litryn_evaluated_chunk_bases *k = &v->bases[c];
-        const litryn_u64 moved =
-            k->source == UINT64_MAX ? UINT64_MAX : k->source + (litryn_u64)shift;
-        b = (chunk_bases){moved < k->empty_source ? moved : k->empty_source, k->occurrence,
-                          k->construction, k->context};
-    }
-    else
-    {
-        size_t at = 0;
-        for (size_t i = first_item; i < item_end; ++i)
-        {
-            const size_t context = litryn_evaluated_item_at(v, &at, i).context;
-            b.context = context < b.context ? context : b.context;
-        }
-        at = 0;
-        for (size_t i = first_mapping; i < mapping_end; ++i)
-        {
-            const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &at, i);
-            const litryn_u64 start =
-                (litryn_u64)m.origin.start + (litryn_u64)(m.origin.length ? shift : 0);
-            b.source = start < b.source && !m.origin.source_entry && positioned(m.owner.domain)
-                           ? start
-                           : b.source;
-            b.occurrence = m.owner.occurrence < b.occurrence ? m.owner.occurrence : b.occurrence;
-            b.construction =
-                m.owner.construction < b.construction ? m.owner.construction : b.construction;
-            b.context = m.context < b.context ? m.context : b.context;
-        }
-    }
+    const litryn_evaluated_chunk_bases k = litryn_evaluated_chunk_bases_of(p);
+    const litryn_u64 moved = k.source == UINT64_MAX ? UINT64_MAX : k.source + (litryn_u64)shift;
+    const litryn_u64 source = moved < k.empty_source ? moved : k.empty_source;
     return (chunk_bases){
-        b.source == UINT64_MAX ? 0 : b.source, b.occurrence == SIZE_MAX ? 0 : b.occurrence,
-        b.construction == SIZE_MAX ? 0 : b.construction, b.context == SIZE_MAX ? 0 : b.context};
+        source == UINT64_MAX ? 0 : source, k.occurrence == SIZE_MAX ? 0 : k.occurrence,
+        k.construction == SIZE_MAX ? 0 : k.construction, k.context == SIZE_MAX ? 0 : k.context};
 }
 
-/* Whether chunk_data writes the same bytes for chunk i of x and chunk j of y: its values compared,
- * not written. Fresh views only (no shift). */
-static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *xs, size_t i,
-                        const litryn_evaluated_snapshot *y, const chunk_range *ys, size_t j,
-                        bool held)
+/* Whether the suppliers of the chunk at p, of x, and at q, of y, write the same values: what a
+ * mapping of the one chunk both hold writes beyond its record is its supplier's, relative to the
+ * bases, and an item's context is its first mapping's supplier's. */
+static bool suppliers_equal(const litryn_evaluated_snapshot *x, const litryn_text_place *p,
+                            const chunk_bases *xb, const litryn_evaluated_snapshot *y,
+                            const litryn_text_place *q, const chunk_bases *yb)
 {
-    const chunk_range xa = xs[0];
-    const chunk_range xe = xs[1];
-    const chunk_range ya = ys[0];
-    const chunk_range ye = ys[1];
-    const litryn_text_paragraph *xp = i < x->paragraph_count ? &x->paragraphs[i] : NULL;
-    const litryn_text_paragraph *yp = j < y->paragraph_count ? &y->paragraphs[j] : NULL;
-    /* Both views hold the same chunk as these records: the text is its own, the same bytes. */
-    const bool both = held && i < x->records.chunk_count && j < y->records.chunk_count &&
-                      x->records.chunks[i].chunk == y->records.chunks[j].chunk &&
-                      x->records.chunks[i].logical == xa.text &&
-                      y->records.chunks[j].logical == ya.text;
-    if (!xp != !yp || xe.text - xa.text != ye.text - ya.text ||
-        xe.item - xa.item != ye.item - ya.item ||
-        xe.mapping - xa.mapping != ye.mapping - ya.mapping ||
-        /* An empty story's text has no storage, which memcmp may not be given. */
-        (!both && xe.text > xa.text &&
-         memcmp(x->text + xa.text, y->text + ya.text, xe.text - xa.text)))
+    for (size_t k = 0; k < p->part->supplier_count; ++k)
     {
-        return false;
-    }
-    if (xp &&
-        (xp->logical_start - xa.text != yp->logical_start - ya.text ||
-         xp->logical_length != yp->logical_length ||
-         xp->first_item - xa.item != yp->first_item - ya.item || xp->item_count != yp->item_count ||
-         xp->first_mapping - xa.mapping != yp->first_mapping - ya.mapping ||
-         xp->mapping_count != yp->mapping_count))
-    {
-        return false;
-    }
-    const chunk_bases xb = litryn_snapshot_bases(x, i, xa.item, xe.item, xa.mapping, xe.mapping, 0);
-    const chunk_bases yb = litryn_snapshot_bases(y, j, ya.item, ye.item, ya.mapping, ye.mapping, 0);
-    if (held && i < x->records.chunk_count && j < y->records.chunk_count &&
-        x->records.chunks[i].chunk == y->records.chunks[j].chunk &&
-        x->records.chunks[i].item == xa.item && y->records.chunks[j].item == ya.item &&
-        x->records.chunks[i].mapping == xa.mapping && y->records.chunks[j].mapping == ya.mapping &&
-        x->records.chunks[i].chunk->item_count == xe.item - xa.item &&
-        x->records.chunks[i].chunk->mapping_count == xe.mapping - xa.mapping)
-    {
-        /* The same chunk, held by both views: the same records. What a mapping writes beyond its
-         * record is its supplier's, relative to the bases; an item's context is its first
-         * mapping's supplier's. */
-        const litryn_text_chunk *c = x->records.chunks[i].chunk;
-        const litryn_text_supplier *ss = x->records.suppliers + x->records.chunks[i].supplier;
-        const litryn_text_supplier *ts = y->records.suppliers + y->records.chunks[j].supplier;
-        for (size_t k = 0; k < c->supplier_count; ++k)
+        const litryn_text_supplier s = litryn_text_place_supplier(p, k);
+        const litryn_text_supplier t = litryn_text_place_supplier(q, k);
+        const litryn_evaluated_placement so = litryn_evaluated_placement_at(x, s.owner.occurrence);
+        const litryn_evaluated_placement to = litryn_evaluated_placement_at(y, t.owner.occurrence);
+        if (s.owner.domain != t.owner.domain ||
+            s.owner.occurrence - xb->occurrence != t.owner.occurrence - yb->occurrence ||
+            so.component != to.component || so.reference_call != to.reference_call ||
+            s.owner.construction - xb->construction != t.owner.construction - yb->construction ||
+            s.context - xb->context != t.context - yb->context ||
+            (positioned(s.owner.domain)
+                 ? (litryn_u64)s.origin_base - xb->source != (litryn_u64)t.origin_base - yb->source
+                 : s.origin_base != t.origin_base))
         {
-            const litryn_text_supplier *s = &ss[k];
-            const litryn_text_supplier *t = &ts[k];
-            const litryn_evaluated_occurrence *so = &x->occurrences[s->owner.occurrence];
-            const litryn_evaluated_occurrence *to = &y->occurrences[t->owner.occurrence];
-            if (s->owner.domain != t->owner.domain ||
-                s->owner.occurrence - xb.occurrence != t->owner.occurrence - yb.occurrence ||
-                so->component != to->component ||
-                so->source.reference_call != to->source.reference_call ||
-                s->owner.construction - xb.construction !=
-                    t->owner.construction - yb.construction ||
-                s->context - xb.context != t->context - yb.context ||
-                (positioned(s->owner.domain) ? (litryn_u64)s->origin_base - xb.source !=
-                                                   (litryn_u64)t->origin_base - yb.source
-                                             : s->origin_base != t->origin_base))
-            {
-                return false;
-            }
+            return false;
         }
-        return true;
     }
-    size_t xi = 0;
-    size_t yi = 0;
-    for (size_t k = 0; k < xe.item - xa.item; ++k)
+    return true;
+}
+
+/* Whether chunk_data writes the same bytes for the chunk at p, of x, and at q, of y: its values
+ * compared, not written; with `held`, a chunk both views hold by what is theirs beside it alone.
+ * Fresh views only (no shift). */
+static bool chunk_equal(const litryn_evaluated_snapshot *x, const litryn_text_place *p,
+                        const litryn_evaluated_snapshot *y, const litryn_text_place *q, bool held)
+{
+    const litryn_text_paragraph *xp = &p->part->paragraph;
+    const litryn_text_paragraph *yp = &q->part->paragraph;
+    const chunk_bases xb = bases_of(p, 0);
+    const chunk_bases yb = bases_of(q, 0);
+    if (!xp->record != !yp->record || xp->logical_start != yp->logical_start ||
+        xp->logical_length != yp->logical_length || xp->first_item != yp->first_item ||
+        xp->item_count != yp->item_count || xp->first_mapping != yp->first_mapping ||
+        xp->mapping_count != yp->mapping_count)
     {
-        const litryn_text_item s = litryn_evaluated_item_at(x, &xi, xa.item + k);
-        const litryn_text_item t = litryn_evaluated_item_at(y, &yi, ya.item + k);
-        if (s.logical_start - xa.text != t.logical_start - ya.text ||
+        return false;
+    }
+    if (held && p->chunk == q->chunk)
+    {
+        return suppliers_equal(x, p, &xb, y, q, &yb);
+    }
+    if (p->chunk->byte_count != q->chunk->byte_count ||
+        p->chunk->item_count != q->chunk->item_count ||
+        p->chunk->mapping_count != q->chunk->mapping_count ||
+        /* An empty story's text has no storage, which memcmp may not be given. */
+        (p->chunk->byte_count &&
+         memcmp(p->chunk->bytes, q->chunk->bytes, p->chunk->byte_count) != 0))
+    {
+        return false;
+    }
+    litryn_text_cursor xi = {0};
+    litryn_text_cursor yi = {0};
+    for (size_t k = 0; k < p->chunk->item_count; ++k)
+    {
+        const litryn_text_item s = litryn_evaluated_item_at(x, &xi, p->item + k);
+        const litryn_text_item t = litryn_evaluated_item_at(y, &yi, q->item + k);
+        if (s.logical_start - p->logical != t.logical_start - q->logical ||
             s.logical_length != t.logical_length ||
             s.context - xb.context != t.context - yb.context || s.kind != t.kind)
         {
             return false;
         }
     }
-    for (size_t k = 0; k < xe.mapping - xa.mapping; ++k)
+    for (size_t k = 0; k < p->chunk->mapping_count; ++k)
     {
-        const litryn_evaluated_mapping mx = litryn_evaluated_mapping_at(x, &xi, xa.mapping + k);
-        const litryn_evaluated_mapping my = litryn_evaluated_mapping_at(y, &yi, ya.mapping + k);
+        const litryn_evaluated_mapping mx = litryn_evaluated_mapping_at(x, &xi, p->mapping + k);
+        const litryn_evaluated_mapping my = litryn_evaluated_mapping_at(y, &yi, q->mapping + k);
         const litryn_evaluated_mapping *m = &mx;
         const litryn_evaluated_mapping *n = &my;
-        if (m->source.logical_start - xa.text != n->source.logical_start - ya.text ||
+        if (m->source.logical_start - p->logical != n->source.logical_start - q->logical ||
             m->source.logical_length != n->source.logical_length || m->component != n->component ||
             m->source.owner.domain != n->source.owner.domain ||
             m->source.owner.occurrence - xb.occurrence !=
                 n->source.owner.occurrence - yb.occurrence ||
-            x->occurrences[m->source.owner.occurrence].source.reference_call !=
-                y->occurrences[n->source.owner.occurrence].source.reference_call ||
+            m->reference_call != n->reference_call ||
             m->source.owner.construction - xb.construction !=
                 n->source.owner.construction - yb.construction ||
             m->source.context - xb.context != n->source.context - yb.context ||
@@ -166,15 +113,6 @@ static bool chunk_equal(const litryn_evaluated_snapshot *x, const chunk_range *x
         }
     }
     return true;
-}
-
-/* The next chunk's half-open bounds are the last end and the
- * paragraph's ends. Each cursor advances once, including across a
- * replacement or the trailing chunk with no paragraph. */
-static void next_bounds(const litryn_evaluated_snapshot *v, size_t i, chunk_range bounds[2])
-{
-    bounds[0] = bounds[1];
-    bounds[1] = chunk_end(v, i < v->paragraph_count ? &v->paragraphs[i] : NULL, bounds[0]);
 }
 
 litryn_result litryn_snapshot_chunks_take(const litryn_evaluated_view *last,
@@ -206,40 +144,31 @@ litryn_result litryn_snapshot_chunks_take(const litryn_evaluated_view *last,
     litryn_section_unit *const *old = available ? previous->data : NULL;
     litryn_section_unit **out = units->data;
     litryn_evaluated_cursor cursor = {.taken = taken};
-    chunk_range xs[2] = {{0}};
-    chunk_range ys[2] = {{0}};
-    size_t before = 0;
+    litryn_text_cursor xs = {0};
+    litryn_text_cursor ys = {0};
     for (size_t i = 0; i < count;)
     {
         litryn_evaluated_seek(&cursor, i);
         const size_t end = cursor.end < count ? cursor.end : count;
-        if (cursor.was_first == SIZE_MAX)
+        for (; i < end && cursor.was_first == SIZE_MAX; ++i)
         {
-            for (; i < end; ++i)
-            {
-                next_bounds(&y, i, ys);
-                out[i] = NULL;
-            }
-            units->length = end;
-            continue;
-        }
-        /* The shared cursor pairs intervals. Advance the old paragraph
-         * boundaries over skipped or deleted records only when needed. */
-        const size_t first = cursor.was_first + (i - cursor.first);
-        while (before < first)
-        {
-            next_bounds(&x, before++, xs);
+            out[i] = NULL;
+            units->length = i + 1;
         }
         for (; i < end; ++i)
         {
-            const size_t j = before++;
-            next_bounds(&y, i, ys);
-            next_bounds(&x, j, xs);
-            const bool equal =
-                (cursor.kept && !taken->moved) || chunk_equal(&y, ys, i, &x, xs, j, true);
-            if (verify && equal != chunk_equal(&y, ys, i, &x, xs, j, false))
+            const size_t j = cursor.was_first + (i - cursor.first);
+            const bool as_was = cursor.kept && !taken->moved;
+            bool equal = as_was;
+            if (!as_was || verify)
             {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
+                const litryn_text_place *now_at = litryn_text_place_at(&ys, y.records.chunks, i);
+                const litryn_text_place *was_at = litryn_text_place_at(&xs, x.records.chunks, j);
+                equal = equal || chunk_equal(&y, now_at, &x, was_at, true);
+                if (verify && equal != chunk_equal(&y, now_at, &x, was_at, false))
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
             }
             litryn_section_unit *u = equal && j < available ? old[j] : NULL;
             if (u)
@@ -260,18 +189,17 @@ litryn_result litryn_snapshot_chunks_take(const litryn_evaluated_view *last,
 
 /* A cut after the paragraph depends on its first 16 bytes or the unit
  * reaching its paragraph limit. The final chunk always closes the unit. */
-static bool unit_cut(const litryn_evaluated_snapshot *v, size_t text_start, size_t text_end,
-                     size_t held)
+static bool unit_cut(const litryn_text_place *p, size_t held)
 {
     if (held >= UNIT_PARAGRAPHS)
     {
         return true;
     }
     litryn_u64 h = 0xcbf29ce484222325u;
-    const size_t end = text_end - text_start > 16 ? text_start + 16 : text_end;
-    for (size_t i = text_start; i < end; ++i)
+    const size_t read = p->chunk->byte_count > 16 ? 16 : p->chunk->byte_count;
+    for (size_t i = 0; i < read; ++i)
     {
-        h = (h ^ v->text[i]) * 0x100000001b3u;
+        h = (h ^ p->chunk->bytes[i]) * 0x100000001b3u;
     }
     return (h >> 59 & 31) == 31;
 }
@@ -285,34 +213,29 @@ typedef struct
 /* Walk one bindings unit. The writer needs each chunk's bases, but the
  * comparison of context units reads only the first. Both use the same cuts. */
 static binding_span binding_unit(const litryn_evaluated_snapshot *v, size_t first,
-                                 chunk_range *cursor, litryn_i64 shift, outline_chunk *out)
+                                 litryn_text_cursor *chunks, litryn_i64 shift, outline_chunk *out)
 {
     binding_span span = {0};
-    chunk_range at = *cursor;
     for (size_t i = first;; ++i)
     {
-        const litryn_text_paragraph *p = i < v->paragraph_count ? &v->paragraphs[i] : NULL;
-        const chunk_range end = chunk_end(v, p, at);
+        const litryn_text_place *p = litryn_text_place_at(chunks, v->records.chunks, i);
         if (out || i == first)
         {
-            const chunk_bases bases =
-                litryn_snapshot_bases(v, i, at.item, end.item, at.mapping, end.mapping, shift);
+            const chunk_bases bases = bases_of(p, shift);
             if (out)
             {
-                out[i] = (outline_chunk){at, bases, 0};
+                out[i] = (outline_chunk){{p->logical, p->item, p->mapping}, bases, 0};
             }
             if (i == first)
             {
                 span.context = bases.context;
             }
         }
-        if (!p || unit_cut(v, at.text, end.text, i + 1 - first))
+        if (i == v->paragraph_count || unit_cut(p, i + 1 - first))
         {
-            *cursor = end;
             span.limit = i + 1;
             return span;
         }
-        at = end;
     }
 }
 
@@ -327,11 +250,11 @@ litryn_result litryn_snapshot_context_starts(const litryn_evaluated_snapshot *v,
     const size_t zero = 0;
     litryn_result r = litryn_vector_append(firsts, &zero, 1);
     size_t cut = 0;
-    chunk_range cursor = {0};
+    litryn_text_cursor chunks = {0};
     for (size_t i = 0; r == LITRYN_OK && i <= v->paragraph_count;)
     {
         const binding_span span = o ? (binding_span){o[i].limit, o[i].bases.context}
-                                    : binding_unit(v, i, &cursor, 0, NULL);
+                                    : binding_unit(v, i, &chunks, 0, NULL);
         const size_t context = span.context;
         i = span.limit;
         if (cut < context)
@@ -364,14 +287,14 @@ litryn_result litryn_snapshot_outline_make(litryn_allocator a, const litryn_eval
     {
         return r;
     }
-    chunk_range at = {0};
+    litryn_text_cursor chunks = {0};
     for (size_t first = 0; first < count;)
     {
-        const size_t next = binding_unit(v, first, &at, shift, o).limit;
+        const size_t next = binding_unit(v, first, &chunks, shift, o).limit;
         o[first].limit = next;
         first = next;
     }
-    o[count] = (outline_chunk){.at = at};
+    o[count] = (outline_chunk){.at = {v->text_length, v->item_count, v->mapping_count}};
     *out = o;
     return LITRYN_OK;
 }

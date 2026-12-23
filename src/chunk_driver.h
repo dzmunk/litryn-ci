@@ -211,6 +211,10 @@ typedef struct litryn_driver_reader
 
 const void *litryn_driver_record_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
                                     size_t i);
+/* The prefix value handed into chunk i, or past the last chunk at the count. NULL without prefix
+ * values. It is the sequence's own, valid while the sequence is held. */
+const void *litryn_driver_handed_at(const litryn_driver_sequence *s, litryn_driver_reader *reader,
+                                    size_t i);
 
 /* The primary identity alone, including zero for an anonymous chunk.
  * An invalid index leaves the output unchanged. */

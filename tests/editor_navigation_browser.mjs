@@ -1,10 +1,17 @@
-// Real navigation controls: HTTP refusal differs from browser/network rejection.
+// Real navigation controls: HTTP refusal differs from browser/network rejection. They check the
+// ordinary Firefox driver (ime_platform_driver.mjs, nested Xwayland): its navigation diagnostics and
+// its command observer. The plain driver LITRYN_EDITOR_HEADLESS=1 selects has neither, so there
+// the journey says so before it starts a browser.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
 const browser = process.argv[2] || 'firefox',
     secret = randomBytes(24).toString('hex');
+if (process.env.LITRYN_EDITOR_HEADLESS === '1')
+    throw Error(
+        'editor_navigation_browser checks the ordinary Firefox driver: run it without LITRYN_EDITOR_HEADLESS',
+    );
 const statuses = [];
 const server = http.createServer((req, res) => {
     const status = req.url === `/${secret}/` ? 200 : 403;

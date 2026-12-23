@@ -2750,7 +2750,7 @@ litryn_result litryn_composition_scope_plan(litryn_allocator allocator, const li
                                             const litryn_authored_result *authored,
                                             litryn_u64 revision, litryn_authored_handle scope,
                                             litryn_composition_field key, long value, bool inherit,
-                                            char *bytes, size_t capacity,
+                                            bool compact, char *bytes, size_t capacity,
                                             litryn_publishing_style_plan *out)
 {
     if (!source || !authored || !bytes || !out || !litryn_allocator_is_valid(allocator) ||
@@ -2788,7 +2788,7 @@ litryn_result litryn_composition_scope_plan(litryn_allocator allocator, const li
     if (!arguments.length)
     {
         /* An option-less `\\block{…}`: setting a field writes its list after the name, as
-         * `\\block(hyphenate:false){…}`; resetting one changes nothing. */
+         * `\\block(hyphenate: false){…}`; resetting one changes nothing. */
         if ((size_t)key >= LITRYN_COMPOSITION_FIELD_COUNT)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2808,22 +2808,16 @@ litryn_result litryn_composition_scope_plan(litryn_allocator allocator, const li
                 name = at;
             }
         }
-        char spelling[64];
-        TRY(litryn_composition_value_text(key, value, spelling));
-        const size_t parent = composition_parent((size_t)key);
-        const int length =
-            parent == LITRYN_COMPOSITION_FIELD_COUNT
-                ? snprintf(bytes, capacity, "(%s:%s)", composition_names[key], spelling)
-                : snprintf(bytes, capacity, "(%s:(%s:%s))", composition_names[parent],
-                           composition_names[key], spelling);
-        if (!name.length || name.source_entry || length < 0 || (size_t)length >= capacity)
+        size_t length;
+        TRY(litryn_composition_field_record(key, value, compact, bytes, capacity, &length));
+        if (!name.length || name.source_entry)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         *out = (litryn_publishing_style_plan){0};
         out->edits[0] = (litryn_source_edit){.start = name.start + name.length,
                                              .insert = (const unsigned char *)bytes,
-                                             .insert_length = (size_t)length};
+                                             .insert_length = length};
         out->count = 1;
         return LITRYN_OK;
     }
@@ -2860,8 +2854,9 @@ litryn_result litryn_composition_scope_plan(litryn_allocator allocator, const li
                                value, inherit, true, bytes, capacity, out);
 }
 
-litryn_result litryn_composition_field_record(litryn_composition_field key, long value, char *bytes,
-                                              size_t capacity, size_t *length)
+litryn_result litryn_composition_field_record(litryn_composition_field key, long value,
+                                              bool compact, char *bytes, size_t capacity,
+                                              size_t *length)
 {
     if (!bytes || !capacity || !length)
     {
@@ -2870,16 +2865,18 @@ litryn_result litryn_composition_field_record(litryn_composition_field key, long
     char value_text[64];
     TRY(litryn_composition_value_text(key, value, value_text));
     const size_t parent = composition_parent((size_t)key);
+    const char *const colon = compact ? ":" : ": ";
     char encoded[192];
     int count;
     if (parent == LITRYN_COMPOSITION_FIELD_COUNT)
     {
-        count = snprintf(encoded, sizeof(encoded), "(%s:%s)", composition_names[key], value_text);
+        count = snprintf(encoded, sizeof(encoded), "(%s%s%s)", composition_names[key], colon,
+                         value_text);
     }
     else
     {
-        count = snprintf(encoded, sizeof(encoded), "(%s:(%s:%s))", composition_names[parent],
-                         composition_names[key], value_text);
+        count = snprintf(encoded, sizeof(encoded), "(%s%s(%s%s%s))", composition_names[parent],
+                         colon, composition_names[key], colon, value_text);
     }
     if (count < 0 || (size_t)count >= sizeof(encoded) || (size_t)count >= capacity)
     {
@@ -3493,7 +3490,7 @@ litryn_result litryn_options_plan(litryn_allocator allocator, const litryn_sourc
                                   const litryn_authored_result *authored,
                                   litryn_authored_handle call, const char *subject,
                                   const litryn_option_change *changes, size_t count,
-                                  litryn_vector *bytes, litryn_source_edit *out)
+                                  litryn_vector *bytes, litryn_source_edit *out, bool compact)
 {
     if (!litryn_allocator_is_valid(allocator) || !source || !authored || !bytes || !out ||
         (count && !changes) || bytes->element_size != 1 ||
@@ -3549,7 +3546,8 @@ litryn_result litryn_options_plan(litryn_allocator allocator, const litryn_sourc
         }
         if (r == LITRYN_OK)
         {
-            r = additions(NULL, 0, NULL, changes, count, ",", ":", &text, &any);
+            r = additions(NULL, 0, NULL, changes, count, compact ? "," : ", ", compact ? ":" : ": ",
+                          &text, &any);
         }
         if (r == LITRYN_OK && any)
         {
@@ -3748,7 +3746,8 @@ litryn_result litryn_exceptions_plan(litryn_allocator allocator, const litryn_so
                                      litryn_source_id id, litryn_u64 revision,
                                      const litryn_authored_result *authored, const char *language,
                                      size_t language_length, const char *words, size_t length,
-                                     litryn_vector *bytes, litryn_source_edit *out, bool *declare)
+                                     litryn_vector *bytes, litryn_source_edit *out, bool *declare,
+                                     bool compact)
 {
     char tag[64];
     bool name = language && language_length && language_length < sizeof(tag) &&
@@ -3794,7 +3793,7 @@ litryn_result litryn_exceptions_plan(litryn_allocator allocator, const litryn_so
                                              .spelling = list.length ? list.data : NULL,
                                              .length = list.length};
         r = litryn_options_plan(allocator, source, id, revision, authored, document.target, NULL,
-                                &change, 1, bytes, out);
+                                &change, 1, bytes, out, compact);
     }
     else if (r == LITRYN_OK && list.length)
     {

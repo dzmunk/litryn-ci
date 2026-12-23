@@ -2,6 +2,7 @@
 #define LITRYN_REALIZATION_CHECKS_H
 #include "content_realize.h"
 #include "test.h"
+#include "text_bytes.h"
 #include <string.h>
 
 static litryn_content_realize_request realization_request(const litryn_content_value *value)
@@ -35,9 +36,9 @@ static bool realization_text(const litryn_content_realization *r, const char *fi
     CHECK(v.paragraph_count == (second != NULL ? 2u : first[0] != '\0' ? 1u : 0u));
     const char *expected[] = {first, second};
     for (size_t i = 0; i < v.paragraph_count; ++i)
-        CHECK(v.paragraphs[i].logical_length == strlen(expected[i]) &&
-              memcmp(v.utf8 + v.paragraphs[i].logical_start, expected[i], strlen(expected[i])) ==
-                  0);
+        CHECK(litryn_text_paragraph_get(&v, i).logical_length == strlen(expected[i]) &&
+              memcmp(text_at(&v, litryn_text_paragraph_get(&v, i).logical_start), expected[i],
+                     strlen(expected[i])) == 0);
     return true;
 }
 #endif

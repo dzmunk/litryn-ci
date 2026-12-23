@@ -1,5 +1,6 @@
 // The session's publication work: proof export of the current complete publication, a typed
 // publication change as one native command, and the story the preview shows.
+import { outdated } from '../messages/outdated';
 import { Refusal, refusal, say } from '../messages/say';
 import type { ProofRequest, PublishingChange, Snapshot } from '../protocol';
 import { command } from './session_command';
@@ -143,7 +144,7 @@ async function renderStory(s: Session, story: string | null, document: string, r
     )
         throw Error('Story response belongs to a different source.');
     adopt(s, next);
-    if (next.status || next.preview !== 'current') throw refusal('editor.not-current');
+    if (next.status || next.preview !== 'current') throw refusal(outdated(next));
 }
 
 export async function selectStory(

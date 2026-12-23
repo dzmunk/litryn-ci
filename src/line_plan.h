@@ -35,28 +35,25 @@ typedef struct litryn_line_selection
 typedef struct litryn_line_plan
 {
     const litryn_linebreak_result *linebreak;
-    /* Plain plans supply a packed array. An optimizer supplies a borrowed
-     * reader over [first,first+line_count) in its current result. */
+    /* Plain plans supply a packed array, an optimizer a borrowed reader of its result. */
     const litryn_line_plan_line *lines;
     size_t line_count;
     litryn_line_selection (*read)(const void *, size_t);
     const void *user;
-    size_t first;
 } litryn_line_plan;
 
 static inline bool litryn_line_plan_valid(const litryn_line_plan *plan)
 {
     if (plan->read)
     {
-        return !plan->lines && plan->user && plan->line_count <= SIZE_MAX - plan->first;
+        return !plan->lines && plan->user;
     }
-    return !plan->user && !plan->first && (!plan->line_count || plan->lines) &&
+    return !plan->user && (!plan->line_count || plan->lines) &&
            plan->line_count <= SIZE_MAX / sizeof(*plan->lines);
 }
 
 static inline litryn_line_selection litryn_line_plan_at(const litryn_line_plan *plan, size_t k)
 {
-    return plan->read ? plan->read(plan->user, plan->first + k)
-                      : (litryn_line_selection){.line = plan->lines[k]};
+    return plan->read ? plan->read(plan->user, k) : (litryn_line_selection){.line = plan->lines[k]};
 }
 #endif

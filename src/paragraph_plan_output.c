@@ -11,38 +11,36 @@
     } while (0)
 
 /* Only overflowing plans require a wide sum with carries. Take the other
- * counts from prefix differences and visit at most the reported diagnostics. */
-void litryn_optimizer_held_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *s,
-                                  size_t first, size_t from, size_t count, size_t automatic,
-                                  size_t beyond)
+ * counts from the sums and visit at most the reported diagnostics. */
+void litryn_optimizer_plan_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *plans)
 {
-    t->automatic_hyphens += automatic;
-    const size_t end = from + count;
-    const litryn_u64 mask = LITRYN_PLAN_HAS_OVERFLOW |
-                            (beyond && t->beyond_tolerance < LITRYN_COMPOSITION_DIAGNOSTIC_LINES
-                                 ? LITRYN_PLAN_HAS_BEYOND
-                                 : 0);
-    size_t written = t->beyond_tolerance;
-    t->beyond_tolerance += beyond;
+    size_t sums[LITRYN_DRIVER_SPACES];
+    litryn_driver_sequence_totals(plans, sums);
+    t->automatic_hyphens = sums[LITRYN_PLAN_HYPHENS];
+    t->beyond_tolerance = sums[LITRYN_PLAN_BEYOND];
+    t->overflow = 0;
+    t->overflow_carries = 0;
+    const size_t end = litryn_driver_sequence_count(plans);
+    size_t written = 0;
     litryn_driver_reader reader = {0};
-    for (size_t at = from; at < end;)
+    for (size_t at = 0; at < end; ++at)
     {
-        const litryn_u64 wanted =
-            written < LITRYN_COMPOSITION_DIAGNOSTIC_LINES ? mask : LITRYN_PLAN_HAS_OVERFLOW;
-        at = litryn_driver_sequence_find_flagged(s, at, wanted);
+        at = litryn_driver_sequence_find_flagged(
+            plans, at,
+            LITRYN_PLAN_HAS_OVERFLOW |
+                (written < LITRYN_COMPOSITION_DIAGNOSTIC_LINES ? LITRYN_PLAN_HAS_BEYOND : 0));
         if (at >= end)
         {
             break;
         }
-        const struct litryn_optimizer_plan *e = litryn_driver_record_at(s, &reader, at);
+        const struct litryn_optimizer_plan *e = litryn_driver_record_at(plans, &reader, at);
         const litryn_paragraph_optimizer_paragraph *p = litryn_optimizer_plan_summary(e, NULL);
         t->overflow_carries += p->overflow > UINT64_MAX - t->overflow;
         t->overflow += p->overflow;
         if (p->beyond_tolerance && written < LITRYN_COMPOSITION_DIAGNOSTIC_LINES)
         {
-            t->first_beyond[written++] = first + (at - from);
+            t->first_beyond[written++] = at;
         }
-        ++at;
     }
 }
 
@@ -92,9 +90,9 @@ void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *out, 
  * rollback can trim a held range as well as remove fresh lines. */
 void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *r, size_t lines)
 {
-    litryn_plan_ranges_rewind(&r->selections, lines);
+    litryn_plan_ranges_rewind(&r->held_lines, lines);
     r->line_count = lines;
-    const size_t fresh = lines - r->selections.held;
+    const size_t fresh = lines - r->held_lines.held;
     r->lines.length = fresh;
     if (r->expansion_lines.element_size)
     {
@@ -106,9 +104,16 @@ void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *r, size_t 
     }
 }
 
+void litryn_optimizer_result_clear(litryn_paragraph_optimizer_result *r)
+{
+    litryn_plan_ranges_rewind(&r->held_paragraphs, 0);
+    r->paragraphs.length = 0;
+    r->totals = (litryn_paragraph_totals){0};
+    litryn_optimizer_rewind_lines(r, 0);
+}
+
 /* Room in the result for `lines` more lines and `paragraphs` more paragraphs. */
-litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *b, size_t lines,
-                                              size_t paragraphs)
+static litryn_result reserve_result(litryn_optimizer_builder *b, size_t lines, size_t paragraphs)
 {
     litryn_paragraph_optimizer_result *out = b->result;
     if (lines > SIZE_MAX - out->line_count)
@@ -223,7 +228,7 @@ litryn_result litryn_optimizer_output_lines(litryn_optimizer_builder *b, size_t 
 {
     litryn_paragraph_optimizer_result *out = b->result;
     const size_t first = out->line_count;
-    TRY(litryn_optimizer_result_reserve(b, count, placed ? 0 : 1));
+    TRY(reserve_result(b, count, placed ? 0 : 1));
     if (!count)
     {
         if (placed)

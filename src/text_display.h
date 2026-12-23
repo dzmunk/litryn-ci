@@ -334,8 +334,8 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
                                             const litryn_glyph_geometry_line **previous_lines);
 /* The geometry request's take, with the same signer: with the request's `local`, a page holding no
  * line of the edited paragraphs, with the counts and box of the plan generation's page at its
- * index, is that page (exact or pending there, signed or left unsigned): its lines are taken from
- * there, its records named as reuse would name them, and its signatures held unsigned in page
+ * index, exact there, is that page: its lines are taken from
+ * there, its records named as reuse would name them, and its signatures held in page
  * order (litryn_text_display_took_page). With `verify` its lines and the page it would take are
  * named, for geometry to compare with those it places and for the stop, and it is signed as any
  * page. Asked ahead of the pages signed. */
@@ -354,9 +354,9 @@ bool litryn_text_display_signer_defers(const litryn_text_display_signer *);
 litryn_result litryn_text_display_took_page(void *user, size_t page,
                                             const litryn_glyph_geometry_page *,
                                             const litryn_glyph_geometry_line *);
-/* The geometry request's defer: a page left pending has its lines signed and is itself left
- * unsigned (an empty signature, matching nothing), until litryn_text_display_sign_deferred, the
- * geometry request's late, signs it as it is built and names a previous page as sign_page does. */
+/* The geometry request's defer: a page left pending is not signed, nor any line of it, and matches
+ * nothing, until litryn_text_display_sign_deferred, the geometry request's late, signs it as it is
+ * built and names a previous page as sign_page does. */
 litryn_result litryn_text_display_defer_page(void *user, size_t page,
                                              const litryn_glyph_geometry_page *,
                                              const litryn_glyph_geometry_line *);
@@ -365,11 +365,6 @@ litryn_result litryn_text_display_sign_deferred(void *user, size_t page,
                                                 const litryn_glyph_geometry_line *,
                                                 size_t *previous_page,
                                                 const litryn_glyph_geometry_line **previous_lines);
-/* Signs each page `geometry` has built that the signer holds unsigned: one taken from a page the
- * display it reads left unsigned, which is unsigned too until it is built (a page the geometry left
- * undecided is signed by sign_deferred as it is built). Before a capture with the signer. */
-litryn_result litryn_text_display_sign_built(litryn_text_display_signer *,
-                                             const litryn_glyph_geometry_result *geometry);
 
 /* Records in chunks (PUBLISHING "Display runs"): immutable once built, freed with their last
  * reference. A run chunk holds the clusters, draws and styles of the lines of one glyph run (or of
@@ -520,8 +515,6 @@ typedef struct litryn_text_display_line_chunk
     /* Each line's input and composition line, and its box's order, are its first line's plus its
      * index. */
     bool in_order;
-    /* Within each flow run, logical starts relative to the page never decrease. */
-    bool ordered_starts;
     /* Its lines' paragraphs lie from `paragraph_below` before its first line's to
      * `paragraph_above` after it. */
     size_t paragraph_below, paragraph_above;
@@ -532,8 +525,7 @@ typedef struct litryn_text_display_line_chunk
      * NULL). */
     const litryn_line_box *boxes, *columns;
     const litryn_page_line_boxes *box_chunk;
-    /* Its lines' runs by flow (src/page_view.h), relative to its first line: what a search by
-     * composition line finds the page's lines from. */
+    /* Its lines' runs by flow (src/page_view.h), relative to its first line. */
     const litryn_page_flow_view *flows;
     size_t flow_count;
 } litryn_text_display_line_chunk;
@@ -541,16 +533,17 @@ typedef struct litryn_text_display_line_chunk
 /* A page's lines: its line chunk (NULL for a page of none) and what makes its numbers global; a
  * line box's order adds `order`, its first line's input line, or the difference ranking gave its
  * lines in a stopped display (litryn_text_display_view.ranked_orders). A pending page's lines have
- * no glyphs: each its page's first glyph and a glyph count of zero. */
+ * no glyphs: each its page's first glyph and a glyph count of zero. A pending page whose lines
+ * geometry left unplaced has no chunk either: which lines it holds is known, not where they stand
+ * (litryn_text_display_page_held); framed and before the last exact page, its lines' boxes, their
+ * columns', are its `unheld_boxes` (else NULL), the previous display's while its ranges and columns
+ * stand. `range` is its first line's range (`placed`). */
 typedef struct litryn_text_display_page_lines
 {
     const litryn_text_display_line_chunk *chunk;
+    const litryn_page_line_boxes *unheld_boxes;
     size_t first_line, input_line, composition_line, paragraph, logical, cluster, glyph, order;
-    /* Where each flow (src/page_view.h) stands at the page's start: the end of the furthest of its
-     * composition lines set on an earlier page. Not decreasing from page to page, so the page
-     * holding a flow's composition line is found by halving (litryn_text_display_composition_page).
-     */
-    size_t flow_at[LITRYN_PAGE_FLOWS];
+    size_t range;
     bool pending;
 } litryn_text_display_page_lines;
 
@@ -591,20 +584,28 @@ typedef struct litryn_text_display_view
     const litryn_gradient *gradients;
     size_t gradient_count;
     const litryn_stop_table *stops;
-    /* The composition the display was captured from, which it holds: its mappings, each on its
-     * composition line, and its text are the display's (litryn_text_display_mapping,
-     * litryn_text_display_text). A merged view's holds only its text. */
+    /* The composition the display was captured from, which it holds, or its own copy of that one's
+     * text, mappings, lines and paragraphs: its mappings, each on its composition line, and its
+     * text are the display's (litryn_text_display_mapping, litryn_text_display_text). A merged
+     * view's holds only its text. */
     const litryn_line_compose_view *composition;
-    /* The source index of the itemization that composition was made from, held by the display
+    /* The chunks of the text that composition was made from (litryn_text_itemization_chunks), where
+     * a source position is found in it (litryn_text_source_position), held by the display
      * with the composition lines when their allocators outlive the display (records or
-     * source_records). NULL for a copy with only mappings and text. */
-    const struct litryn_text_source_index *source_index;
+     * source_records). NULL with a copy. */
+    const litryn_text_sequence *chunks;
     size_t mapping_count;
     size_t display_length;
     size_t storage_bytes;
-    /* Frame geometry is already paper-local. Source-order -> paint-line index; NULL where the two
-     * orders are identical, as in uniform pagination. */
-    const size_t *flat_source_lines;
+    /* Where the composition's lines stand, as geometry placed them
+     * (litryn_glyph_geometry_view.placed, placed_order): the page and line of each. NULL in a
+     * merged view, whose lines are their own. */
+    const litryn_glyph_placed_range *placed;
+    const size_t *placed_order;
+    size_t placed_count;
+    /* Framed, when some page's lines are not held: the box of each range's column, its page and
+     * frame set (else NULL). */
+    const litryn_line_box *placed_columns;
     /* In a stopped display whose exact lines' reading orders are not [0, exact lines) (PUBLISHING
      * "Pending pages") and are not their lines' numbers, each such line's rank among them, which is
      * its line box's order; else NULL (litryn_text_display_page_lines.order). */
@@ -630,9 +631,6 @@ typedef struct litryn_text_display_view
     /* Lines built on pages that matched no previous page, whose records
      * equal taking the line glyph geometry took their glyph run from. */
     size_t matched_lines;
-    /* Some flow's lines are not placed in its composition order from page to page: a search by
-     * composition line reads every page (litryn_text_display_composition_page). */
-    bool flows_unordered;
     /* With matched lines: for each line, the previous display's line whose records it was built
      * with exactly as taking that line would give them, or SIZE_MAX. NULL when none was. */
     const size_t *line_matches;
@@ -648,9 +646,9 @@ typedef struct litryn_text_display_view
     litryn_stage_count counted;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
      * draws [0, exact_draws) have records, but those of a page `pending` marks (NULL: none); a
-     * later or marked page is pending: placed (its page, line and line boxes are exact) but
-     * holding no records or rules (litryn_text_display_page_exact). A whole display's are its
-     * counts. */
+     * later or marked page is pending: it holds no records or rules, its lines are numbered and
+     * their text known, and they are placed only where something reads their places
+     * (litryn_text_display_page_exact, _page_held). A whole display's are its counts. */
     size_t exact_pages, exact_lines, exact_clusters, exact_draws;
     const bool *pending;
     /* With exact sources (litryn_text_display_request): one past the furthest page holding a line
@@ -697,7 +695,7 @@ static inline litryn_text_rule litryn_text_display_rule_at(const litryn_text_dis
 
 /* The composition line of a unique empty paragraph marker at the given source byte,
  * SIZE_MAX when absent. A generated label's stop stands on its last line. */
-size_t litryn_text_display_marker_line(const litryn_text_source_index *index,
+size_t litryn_text_display_marker_line(const litryn_text_sequence *chunks,
                                        const litryn_line_compose_view *c, size_t at,
                                        size_t *visited);
 
@@ -724,11 +722,52 @@ static inline size_t litryn_text_display_line_page(const litryn_text_display_vie
     return litryn_text_display_find_page(d, li);
 }
 
+/* Whether page p's lines are placed, or it has none: every exact page's are, and those of a pending
+ * page something reads the places of (litryn_text_layout_request.places). Another page's lines
+ * have only what the composition and the page's ranges say (litryn_text_display_unheld_line): their
+ * numbers, paragraph, text range and cluster count, with every place, extent and advance zero, and
+ * their box is their column's. */
+static inline bool litryn_text_display_page_held(const litryn_text_display_view *d, size_t p)
+{
+    return d->page_lines[p].chunk || !d->page_store[p].line_count;
+}
+
+/* The chunk of page p's lines' boxes, their orders less its first line's input line: NULL for a
+ * page of none, in an unframed display, and past the last exact page for one whose lines are not
+ * placed. */
+static inline const litryn_page_line_boxes *
+litryn_text_display_page_box_chunk(const litryn_text_display_view *d, size_t p)
+{
+    const litryn_text_display_page_lines *e = &d->page_lines[p];
+    return e->chunk ? e->chunk->box_chunk : e->unheld_boxes;
+}
+
+/* The first line at or after li, below `end`, on a page whose lines are placed; `end` for none. A
+ * loop reading places steps past the pages without them with it. */
+size_t litryn_text_display_next_held(const litryn_text_display_view *d, size_t li, size_t end);
+
+/* The composition line set as line li of page p, a page whose lines are not placed, and in *range
+ * (optional) the index of its range. */
+size_t litryn_text_display_unheld_composition_line(const litryn_text_display_view *d, size_t p,
+                                                   size_t li, size_t *range);
+/* Line li of such a page, and its box (its column's). */
+litryn_glyph_geometry_line litryn_text_display_unheld_line(const litryn_text_display_view *d,
+                                                           size_t p, size_t li);
+litryn_line_box litryn_text_display_unheld_box(const litryn_text_display_view *d, size_t p,
+                                               size_t li);
+/* The least and greatest paragraph of such a page's lines. */
+void litryn_text_display_unheld_paragraphs(const litryn_text_display_view *d, size_t p,
+                                           size_t *first, size_t *last);
+
 /* Line li of page p of a display (the page holding it), every number global. */
 static inline litryn_glyph_geometry_line
 litryn_text_display_page_line(const litryn_text_display_view *d, size_t p, size_t li)
 {
     const litryn_text_display_page_lines *e = &d->page_lines[p];
+    if (!e->chunk)
+    {
+        return litryn_text_display_unheld_line(d, p, li);
+    }
     litryn_glyph_geometry_line l = e->chunk->lines[li - e->first_line];
     l.input_line += e->input_line;
     l.composition_line += e->composition_line;
@@ -751,6 +790,10 @@ static inline void litryn_text_display_page_paragraphs(const litryn_text_display
     {
         *first = 1;
         *last = 0;
+        if (!litryn_text_display_page_held(d, p))
+        {
+            litryn_text_display_unheld_paragraphs(d, p, first, last);
+        }
         return;
     }
     const size_t at = e->paragraph + k->lines[0].paragraph;
@@ -765,9 +808,10 @@ litryn_text_display_line_at(const litryn_text_display_view *d, size_t li)
     return litryn_text_display_page_line(d, litryn_text_display_line_page(d, li), li);
 }
 
-/* Line li of page p of a display as it is held: its place, extents, advances, protrusions, cluster
- * count and flags are the line's (litryn_text_display_line_at), its numbers (lines, page,
- * paragraph, logical start, first cluster and glyph, glyph count) relative to its page's. */
+/* Line li of page p of a display, a page whose lines are placed (_page_held), as it is held: its
+ * place, extents, advances, protrusions, cluster count and flags are the line's
+ * (litryn_text_display_line_at), its numbers (lines, page, paragraph, logical start, first cluster
+ * and glyph, glyph count) relative to its page's. */
 static inline const litryn_glyph_geometry_line *
 litryn_text_display_page_placed(const litryn_text_display_view *d, size_t p, size_t li)
 {
@@ -786,27 +830,31 @@ litryn_text_display_line_placed(const litryn_text_display_view *d, size_t li)
 static inline size_t litryn_text_display_page_paragraph(const litryn_text_display_view *d, size_t p,
                                                         size_t li)
 {
-    return litryn_text_display_page_placed(d, p, li)->paragraph + d->page_lines[p].paragraph;
+    return d->page_lines[p].chunk
+               ? litryn_text_display_page_placed(d, p, li)->paragraph + d->page_lines[p].paragraph
+               : litryn_text_display_unheld_line(d, p, li).paragraph;
 }
 
 static inline size_t litryn_text_display_page_logical_start(const litryn_text_display_view *d,
                                                             size_t p, size_t li)
 {
-    return litryn_text_display_page_placed(d, p, li)->logical_start + d->page_lines[p].logical;
+    return d->page_lines[p].chunk
+               ? litryn_text_display_page_placed(d, p, li)->logical_start + d->page_lines[p].logical
+               : litryn_text_display_unheld_line(d, p, li).logical_start;
 }
 
 static inline size_t litryn_text_display_page_composition_line(const litryn_text_display_view *d,
                                                                size_t p, size_t li)
 {
-    return litryn_text_display_page_placed(d, p, li)->composition_line +
-           d->page_lines[p].composition_line;
+    return d->page_lines[p].chunk ? litryn_text_display_page_placed(d, p, li)->composition_line +
+                                        d->page_lines[p].composition_line
+                                  : litryn_text_display_unheld_composition_line(d, p, li, NULL);
 }
 
-/* The page and display line holding composition line k of flow `flow` (src/page_view.h), found by
- * halving over the pages' flow_at and reading the runs of the page found; false when no page sets
- * it (an overset line). *visited (optional) adds the pages read. */
-bool litryn_text_display_composition_page(const litryn_text_display_view *d, unsigned flow,
-                                          size_t k, size_t *page, size_t *line, size_t *visited);
+/* The page and display line holding composition line k, found by halving over the ranges placed;
+ * false when no page sets it (an overset line). *visited (optional) adds the ranges read. */
+bool litryn_text_display_composition_page(const litryn_text_display_view *d, size_t k, size_t *page,
+                                          size_t *line, size_t *visited);
 
 static inline size_t litryn_text_display_line_paragraph(const litryn_text_display_view *d,
                                                         size_t li)
@@ -833,8 +881,9 @@ static inline litryn_line_box litryn_text_display_page_box(const litryn_text_dis
 {
     const litryn_text_display_page_lines *e = &d->page_lines[p];
     const litryn_text_display_line_chunk *k = e->chunk;
-    litryn_line_box b =
-        column && k->columns ? k->columns[li - e->first_line] : k->boxes[li - e->first_line];
+    litryn_line_box b = !k                     ? litryn_text_display_unheld_box(d, p, li)
+                        : column && k->columns ? k->columns[li - e->first_line]
+                                               : k->boxes[li - e->first_line];
     b.page = p;
     b.order = d->ranked_orders && li < d->exact_lines ? d->ranked_orders[li] : b.order + e->order;
     return b;
@@ -870,7 +919,8 @@ typedef struct litryn_text_display_reader
      */
     const litryn_text_display_page_lines *entry;
     size_t page, first, count;
-    const litryn_line_compose_piece *piece; /* The mapping read last's. */
+    const litryn_line_compose_piece *piece; /* The mapping read last's, and its line's range. */
+    const litryn_glyph_placed_range *placed;
 } litryn_text_display_reader;
 
 static inline litryn_text_display_reader litryn_text_display_read(const litryn_text_display_view *d)
@@ -916,10 +966,11 @@ static inline litryn_line_box litryn_text_display_read_box(litryn_text_display_r
 static inline size_t litryn_text_display_read_frame(litryn_text_display_reader *r, size_t li)
 {
     const litryn_text_display_page_lines *e = litryn_text_display_reader_at(r, li);
-    return e->chunk->boxes[li - r->first].frame;
+    return e->chunk ? e->chunk->boxes[li - r->first].frame
+                    : litryn_text_display_unheld_box(r->view, r->page, li).frame;
 }
 
-/* Line li as it is held (litryn_text_display_page_placed). */
+/* Line li, on a page whose lines are placed, as it is held (litryn_text_display_page_placed). */
 static inline const litryn_glyph_geometry_line *
 litryn_text_display_read_placed(litryn_text_display_reader *r, size_t li)
 {
@@ -929,29 +980,53 @@ litryn_text_display_read_placed(litryn_text_display_reader *r, size_t li)
 
 static inline size_t litryn_text_display_read_paragraph(litryn_text_display_reader *r, size_t li)
 {
-    const litryn_text_display_page_lines *e = litryn_text_display_reader_at(r, li);
-    return e->chunk->lines[li - r->first].paragraph + e->paragraph;
+    litryn_text_display_reader_at(r, li);
+    return litryn_text_display_page_paragraph(r->view, r->page, li);
 }
 
 static inline size_t litryn_text_display_read_logical_start(litryn_text_display_reader *r,
                                                             size_t li)
 {
-    const litryn_text_display_page_lines *e = litryn_text_display_reader_at(r, li);
-    return e->chunk->lines[li - r->first].logical_start + e->logical;
+    litryn_text_display_reader_at(r, li);
+    return litryn_text_display_page_logical_start(r->view, r->page, li);
 }
 
 static inline size_t litryn_text_display_read_composition_line(litryn_text_display_reader *r,
                                                                size_t li)
 {
-    const litryn_text_display_page_lines *e = litryn_text_display_reader_at(r, li);
-    return e->chunk->lines[li - r->first].composition_line + e->composition_line;
+    litryn_text_display_reader_at(r, li);
+    return litryn_text_display_page_composition_line(r->view, r->page, li);
 }
 
-/* The display line placed from composition line k: k itself in uniform pagination, else SIZE_MAX
- * for a line placed nowhere (overset). */
+/* The display line placed from composition line k, SIZE_MAX for one placed nowhere (overset); k
+ * itself in a merged view. */
 static inline size_t litryn_text_display_source_line(const litryn_text_display_view *d, size_t k)
 {
-    return d->flat_source_lines ? d->flat_source_lines[k] : k;
+    if (!d->placed) /* Merged, or no line of it placed. */
+    {
+        return k < d->line_count ? k : SIZE_MAX;
+    }
+    const litryn_glyph_placed_range *r =
+        litryn_glyph_placed_find(d->placed, d->placed_order, d->placed_count, k, false);
+    return r ? r->line + (k - r->composition) : SIZE_MAX;
+}
+
+/* That line read in order: its range the last one's while it holds it. */
+static inline size_t litryn_text_display_read_source_line(litryn_text_display_reader *r, size_t k)
+{
+    const litryn_text_display_view *d = r->view;
+    if (d->placed && (!r->placed || k - r->placed->composition >= r->placed->count))
+    {
+        const litryn_glyph_placed_range *at =
+            litryn_glyph_placed_find(d->placed, d->placed_order, d->placed_count, k, false);
+        if (!at)
+        {
+            return SIZE_MAX;
+        }
+        r->placed = at;
+    }
+    return d->placed ? r->placed->line + (k - r->placed->composition)
+                     : litryn_text_display_source_line(d, k);
 }
 
 /* Mapping i of a display, its line the display line it stands on. */
@@ -979,7 +1054,7 @@ litryn_text_display_read_mapping(litryn_text_display_reader *r, size_t i)
         p = r->piece = litryn_line_compose_seek(c, LITRYN_LINE_COMPOSE_MAPPINGS, i);
     }
     litryn_line_compose_mapping m = p->mappings[i - p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]];
-    m.line = litryn_text_display_source_line(r->view, m.line + p->delta[LITRYN_LINE_COMPOSE_LINES]);
+    m.line = litryn_text_display_read_source_line(r, m.line + p->delta[LITRYN_LINE_COMPOSE_LINES]);
     m.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
     m.logical_start += p->logical;
     return m;

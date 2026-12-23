@@ -1998,13 +1998,19 @@ panelPorts.upToDate = () => false;
 panel.refreshPublishing();
 await drain();
 assert.match(element('publishing-capacity').textContent, /still composing/);
+// The rows stand while the page composes, so a press on one lands; each is marked as being read.
 assert.deepEqual(
     element('capacity-problems').children.map((row) => row.dataset.testKey),
-    [],
+    ['a'],
 );
 assert(
-    element('publishing-story-status').children.every(
-        (li) => !li.children[0].textContent.includes('fits'),
+    [
+        ...element('capacity-problems').children,
+        ...element('publishing-story-status').children,
+    ].every(
+        (li) =>
+            li.getAttribute('aria-busy') === 'true' &&
+            !/fits|overset/.test(li.children[0].textContent),
     ),
     'stale native results cannot claim capacity',
 );
@@ -2023,7 +2029,7 @@ assert.equal(
     'capacity result navigates real existing story controls',
 );
 console.log(
-    'PASS story capacity panel: current overset, stale results unavailable, recovery and story controls',
+    'PASS story capacity panel: current overset, stale results being read and claiming nothing, recovery and story controls',
 );
 
 // Page › Move Page Earlier or Later on the page chosen in Pages: what it said, '' when it moved.

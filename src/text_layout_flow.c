@@ -8,49 +8,71 @@
             return status_; \
     } while (0)
 
-/* Footnote areas follow thread columns. A virtual suffix follows both.
- * Positions include the area's gap exactly once. */
+/* Footnote areas follow thread columns. A virtual suffix follows both. */
+static size_t column_of(const litryn_frame_selection *s, size_t region, size_t area)
+{
+    return !s->notes            ? region
+           : area               ? s->thread + area - 1
+           : region < s->thread ? region
+                                : s->thread + s->areas;
+}
+
+/* Whether line `i` is a list's marker, which stands with the line after it. */
+static bool marker_at(const litryn_frame_selection *s, size_t i)
+{
+    (void)litryn_paragraph_flow_read(s->lines, i);
+    return litryn_frame_record_at(s->frames, s->lines->paragraph)->hanging_end != 0;
+}
+
+/* Positions include the area's gap exactly once. */
 static litryn_publishing_flow_position position_at(const void *user, size_t i)
 {
     const litryn_frame_selection *s = user;
-    const litryn_paragraph_flow_line flow = litryn_paragraph_optimizer_line_at(s->result, i).flow;
-    const litryn_paragraph_flow_line *line = &flow;
-    size_t column = line->region;
-    if (s->notes)
+    while (s->frames && marker_at(s, i) && i + 1 < s->line_count)
     {
-        if (line->area)
-        {
-            column = s->thread + line->area - 1;
-        }
-        else if (line->region >= s->thread)
-        {
-            column = s->thread + s->areas;
-        }
+        ++i;
     }
-    return (litryn_publishing_flow_position){.column = column,
+    const litryn_paragraph_flow_line line = litryn_paragraph_flow_read(s->lines, i);
+    return (litryn_publishing_flow_position){.column = column_of(s, line.region, line.area),
                                              .block_start =
-                                                 line->block_start + (line->area ? s->note_gap : 0),
-                                             .lane = line->lane};
+                                                 line.block_start + (line.area ? s->note_gap : 0),
+                                             .lane = line.lane};
+}
+
+static litryn_publishing_flow_carry carried_at(const void *user, size_t paragraph, size_t limit)
+{
+    const litryn_frame_selection *s = user;
+    litryn_optimizer_cursor from;
+    litryn_optimizer_cursor to;
+    const size_t end = litryn_paragraph_held_read(s->lines, paragraph, limit, &from, &to);
+    return (litryn_publishing_flow_carry){
+        .end = end, .column = column_of(s, from.region, 0), .from = from.used, .to = to.used};
 }
 
 static size_t start_region_at(const void *user, size_t i)
 {
-    return litryn_paragraph_optimizer_paragraph_at(user, i).start_region_floor;
+    const litryn_frame_selection *s = user;
+    return litryn_paragraph_selection_read(s->lines, i)->start_region_floor;
 }
 
-litryn_result litryn_layout_flow_plan(frame_composition *frames,
-                                      const litryn_text_layout_request *q,
-                                      const litryn_paragraph_optimizer_view *selected,
-                                      litryn_text_layout_report *report,
-                                      litryn_frame_selection *selection,
-                                      litryn_publishing_flow_plan *plan)
+litryn_result
+litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_request *q,
+                        const litryn_paragraph_optimizer_view *selected,
+                        litryn_text_layout_report *report, litryn_paragraph_line_reader *lines,
+                        litryn_frame_selection *selection, litryn_publishing_flow_plan *plan)
 {
-    *selection = (litryn_frame_selection){.result = selected->result,
-                                          .thread = selected->bands ? selected->region_count
-                                                                    : frames->flow.region_count,
-                                          .areas = selected->area_count,
-                                          .note_gap = frames->flow.note_gap,
-                                          .notes = frames->flow.note_count != 0};
+    *lines = (litryn_paragraph_line_reader){.result = selected->result};
+    *selection = (litryn_frame_selection){
+        .lines = lines,
+        .thread = selected->bands ? selected->region_count : frames->flow.region_count,
+        .areas = selected->area_count,
+        .note_gap = frames->flow.note_gap,
+        .notes = frames->flow.note_count != 0,
+        .line_count = selected->line_count,
+        /* Only an indented paragraph has a marker. */
+        .frames = frames->set.rows.sequence && (frames->record_has & LITRYN_PARAGRAPH_HAS_INDENTS)
+                      ? frames
+                      : NULL};
     if (frames->flow.note_count)
     {
         TRY(litryn_frame_notes_plan(frames, selected));
@@ -155,13 +177,16 @@ litryn_result litryn_layout_flow_plan(frame_composition *frames,
         .position_at = position_at,
         .position_user = selection,
         .line_count = selected->line_count,
+        .plain = !frames->flow.cell_count && !frames->flow.split_count &&
+                 !frames->flow.anchor_count && !frames->flow.wrap_count && !frames->rooms,
+        .carried_at = carried_at,
         .record_at = frames->set.rows.sequence ? litryn_frame_record_at : NULL,
         .record_user = frames,
         /* Spans with the regions composition made. */
         .record_has = frames->regions ? frames->record_has
                                       : frames->record_has & ~(unsigned)LITRYN_PARAGRAPH_HAS_SPANS,
         .start_region_at = frames->flow.keep_count ? start_region_at : NULL,
-        .start_region_user = selected->result,
+        .start_region_user = selection,
         .start_region_count = frames->flow.keep_count ? frames->paragraphs : 0,
         .opens_page = q->frames->opens_page,
         .balance = {.first_column = selected->balance.first_region,

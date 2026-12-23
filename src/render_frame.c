@@ -18,19 +18,25 @@ static bool mapping_valid(const litryn_text_display_view *d, litryn_text_display
     {
         return false;
     }
-    const litryn_text_paragraph *p =
-        &s->paragraphs[litryn_text_display_read_paragraph(read, m.line)];
+    const litryn_text_paragraph p_at =
+        litryn_text_paragraph_get(&s->records, litryn_text_display_read_paragraph(read, m.line));
+    const litryn_text_paragraph *p = &p_at;
     if (m.logical_start < p->logical_start ||
         m.logical_start - p->logical_start > p->logical_length ||
         m.logical_length > p->logical_length - (m.logical_start - p->logical_start))
     {
         return false;
     }
-    return m.origin != LITRYN_LINE_DISCRETIONARY_ORIGINAL ||
-           (m.display_length == m.logical_length &&
-            (!m.logical_length ||
-             litryn_text_display_text_is(d, m.display_start, s->text + m.logical_start,
-                                         m.logical_length)));
+    if (m.origin != LITRYN_LINE_DISCRETIONARY_ORIGINAL)
+    {
+        return true;
+    }
+    litryn_text_cursor at = {0};
+    const unsigned char *text = litryn_text_bytes_at(
+        &s->records, litryn_text_view_cursor(&s->records, &at), m.logical_start, m.logical_length);
+    return text && m.display_length == m.logical_length &&
+           (!m.logical_length ||
+            litryn_text_display_text_is(d, m.display_start, text, m.logical_length));
 }
 
 litryn_result litryn_render_frame_create(litryn_allocator a, litryn_text_display *display,
@@ -56,6 +62,8 @@ litryn_result litryn_render_frame_create(litryn_allocator a, litryn_text_display
     {
         return status;
     }
+    litryn_text_cursor near = {0};
+    s.records.near = &near; /* Its lines read their paragraphs in order. */
     if (d.publication != s.identity.publication)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;

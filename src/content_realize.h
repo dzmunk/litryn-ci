@@ -1,6 +1,7 @@
 #ifndef LITRYN_CONTENT_REALIZE_H
 #define LITRYN_CONTENT_REALIZE_H
 #include "chunk_driver.h"
+#include "content_occurrences.h"
 #include "content_value.h"
 #include "edit_map.h"
 #include "publishing.h"
@@ -75,25 +76,6 @@ typedef struct litryn_content_realize_request
     litryn_text_reuse text; /* Optional: keep the previous itemization's paragraphs. */
 } litryn_content_realize_request;
 
-typedef struct litryn_content_occurrence
-{
-    litryn_flow_owner owner;
-    size_t parent, edge;
-    bool invocation; /* Explicit authored call-placement boundary, including empty output. */
-    bool forward;    /* Explicit permission declaration, never inferred from a reference. */
-    size_t call;     /* Assembly-local call; SIZE_MAX outside a call or standalone realization. */
-    litryn_u64 value_identity;
-    litryn_content_generator generator;
-    bool has_reference;
-    size_t reference_call; /* Assembly-local supplier namespace; SIZE_MAX for standalone. */
-    litryn_content_reference reference;
-    litryn_authored_handle authored; /* AUTHORED only, no retained snapshot. */
-    size_t context;
-    /* A generated note's body, entered again after its text or under an \\endnotes: 1 + its
-     * mark's occurrence, whose call it belongs to; zero otherwise. */
-    size_t note_mark;
-} litryn_content_occurrence;
-
 typedef enum litryn_content_realize_outcome
 {
     LITRYN_CONTENT_REALIZED,
@@ -159,17 +141,17 @@ enum
 {
     LITRYN_CONTENT_CHUNK_BYTES,
     LITRYN_CONTENT_CHUNK_ITEMS,
-    LITRYN_CONTENT_CHUNK_MAPPINGS,
-    LITRYN_CONTENT_CHUNK_SUPPLIERS,
-    LITRYN_CONTENT_CHUNK_BOUNDARIES,
-    LITRYN_CONTENT_CHUNK_CONTEXTS
+    LITRYN_CONTENT_CHUNK_MAPPINGS
 };
 
-/* Folded by the driver. A line in this paragraph needs its marker
- * and target signed even when all text items are held. */
+/* Folded by the driver. */
 enum
 {
-    LITRYN_CONTENT_CHUNK_MARKER = 1u
+    /* A line in this paragraph needs its marker and target signed even when all text items are
+     * held. */
+    LITRYN_CONTENT_CHUNK_MARKER = 1u,
+    /* Of a note's body, collected after the text. */
+    LITRYN_CONTENT_CHUNK_BODY = 2u
 };
 
 /* The story's last realization as the view made from it holds it (litryn_evaluated_snapshot), for
@@ -177,12 +159,10 @@ enum
  * call. */
 typedef struct litryn_content_realized
 {
-    /* Its itemization: bytes, paragraphs, boundaries, chunks and suppliers; no typography. */
+    /* Its itemization: bytes, chunks with their paragraphs, suppliers and occurrences; no
+     * typography. */
     litryn_text_itemization_view records;
     const litryn_typography_store *store; /* Its contexts. */
-    /* Its occurrences, each `stride` bytes after the one before. */
-    const unsigned char *occurrences;
-    size_t occurrence_count, stride;
     /* Its chunks as the driver walks them (litryn_content_realization_chunks); NULL when it
      * declares none. */
     const litryn_driver_sequence *chunks;
@@ -256,26 +236,27 @@ const litryn_driver_sequence *
 litryn_content_realization_chunks(const litryn_content_realization *result);
 /* Whether its text's notes are collected after it (a footnote's body stands after the text). */
 bool litryn_content_realization_collected(const litryn_content_realization *result);
-/* For a realization the driver made (litryn_content_realize_driven): the chunks it made again,
- * ascending, every other chunk the last one's at its index; and the edit in every numbering
- * (litryn_edit_map, held by the realization: a run of its source for each splice, and one of its
- * text, items, mappings, suppliers and chunks for each chunk made in place or run of walks). False
- * for a realization made in full. */
+/* For a realization the driver made (litryn_content_realize_driven) from the text whose chunks are
+ * `from`: the chunks it made again, ascending, every other chunk the last one's where the edit
+ * moved it, by reference (a chunk whose records stand and whose source positions moved unalike is
+ * among those made); and the edit in every numbering (litryn_edit_map, held by the realization: a
+ * run of its source for each splice, and one of its text, items, mappings and chunks for each
+ * chunk made in place or run of walks). False for a realization made in full, or from another. */
 bool litryn_content_realization_driven(const litryn_content_realization *result,
-                                       const size_t **made, size_t *count,
-                                       const litryn_edit_map **map);
+                                       const litryn_text_sequence *from, const size_t **made,
+                                       size_t *count, const litryn_edit_map **map);
 /* Whether the driver made it and found every value its chunks read (a generated number, an
  * entry's page, a listing) as the last one's: what the text shows of others is as it was. */
 bool litryn_content_realization_reads_kept(const litryn_content_realization *result);
 /* What making it did, per chunk: chunks made, and records taken from the last realization's
- * (chunks, occurrences, contexts) copied into its own. */
+ * (chunks, contexts) copied into its own. */
 litryn_stage_count litryn_content_realization_work(const litryn_content_realization *result);
 /* The identities of an item's nodes (1 + each handle), its own and every node it holds, its
  * notes among them, appended to `out` (of litryn_u64): what a change replacing the item names
  * (litryn_driver_change). */
 litryn_result litryn_content_item_nodes(const litryn_authored_result *authored,
                                         litryn_authored_handle item, litryn_vector *out);
-/* Hold sealed text, including its source index, while a projection uses its records.
+/* Hold sealed text while a projection uses its records.
  * Only itemization data is retained. The source and typography are construction inputs.
  * The chunk allocator must outlive every holder. Returns NULL for unsealed text. */
 typedef struct litryn_sealed_text litryn_sealed_text;
@@ -287,6 +268,9 @@ void litryn_content_realization_destroy(litryn_content_realization *result);
 const litryn_text_itemization *
 litryn_content_realization_items(const litryn_content_realization *result);
 size_t litryn_content_realization_occurrence_count(const litryn_content_realization *result);
+/* Its occurrence `index` with its command, which the realization holds. The cursor is the
+ * reader's (litryn_content_occurrence_at). */
 litryn_result litryn_content_realization_occurrence(const litryn_content_realization *result,
-                                                    size_t index, litryn_content_occurrence *out);
+                                                    litryn_text_cursor *cursor, size_t index,
+                                                    litryn_content_occurrence *out);
 #endif

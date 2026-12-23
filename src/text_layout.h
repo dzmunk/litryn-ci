@@ -54,7 +54,7 @@ typedef struct litryn_text_layout_placement
 
 /* Fold these values by bitwise OR over the input paragraphs to supply
  * frames.features. The bits are private to the layout implementation. */
-litryn_u32 litryn_text_layout_features(const litryn_text_paragraph *paragraph);
+litryn_u32 litryn_text_layout_features(const litryn_text_paragraph_record *);
 
 typedef struct litryn_text_layout_frames
 {
@@ -315,6 +315,10 @@ typedef struct litryn_text_layout_request
      * stand-in litryn_text_layout_stand_in names. Without it the first such refusal is
      * returned. */
     litryn_vector *stand_ins;
+    /* Optional: whose lines' places are read on pages left pending (litryn_glyph_geometry_request.
+     * places), by input paragraph. Read once the stand-ins above are appended. A pending page none
+     * is read on holds no lines (litryn_text_display_page_held). */
+    litryn_glyph_geometry_places places;
     bool reference_search; /* Oracle control only: complete traversal, same selected lines. */
     /* Oracle control: what reuse kept is computed again cold and compared (the shaping a plan
      * store retains: a difference refuses the layout). */

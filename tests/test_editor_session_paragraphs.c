@@ -952,8 +952,8 @@ static bool bound_fields_editing(const litryn_live_policy *policy, test_allocato
     "\\let(gutter: 6pt)\n\\let(accent: (r: 200, g: 0, b: 0))\n\\let(tagline: \"x\")\n" \
     "\\paginate(t,width:3in,height:4in,margin:0.5in){"
     static const char source[] = HEAD "First.\n\nSecond.}\n";
-    static const char bound[] = HEAD "\\block(space-after:gutter){First.}\n\nSecond.}\n";
-    static const char twice[] = HEAD "\\block(space-after:gutter * 2){First.}\n\nSecond.}\n";
+    static const char bound[] = HEAD "\\block(space-after: gutter){First.}\n\nSecond.}\n";
+    static const char twice[] = HEAD "\\block(space-after: gutter * 2){First.}\n\nSecond.}\n";
 #undef HEAD
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
@@ -1224,7 +1224,7 @@ static bool long_fields_editing(const litryn_live_policy *policy, test_allocator
     /* A text property from a caret is the paragraph's; on selected text it would be a \format. */
     unsigned problem = 0;
     CHECK(fields_at(session, &sequence, 0, true, c, &committed, &problem) && committed);
-    snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
+    snprintf(expected, sizeof(expected), "%s\\block(color: %s){First.}\n\nSecond.}\n", head, paint);
     CHECK(bytes_are(session, expected));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
@@ -1236,7 +1236,7 @@ static bool long_fields_editing(const litryn_live_policy *policy, test_allocator
                                 .text = bound,
                                 .length = strlen(bound)};
     CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
-    snprintf(expected, sizeof(expected), "%s\\block(space-after:%s){First.}\n\nSecond.}\n", head,
+    snprintf(expected, sizeof(expected), "%s\\block(space-after: %s){First.}\n\nSecond.}\n", head,
              length);
     CHECK(bytes_are(session, expected));
     CHECK(proof_of(session, &page));
@@ -1258,7 +1258,7 @@ static bool first_line_own_editing(const litryn_live_policy *policy, test_alloca
     "\\style(lead,caps:small)\n\\style(note,space-after:6pt)\n" \
     "\\paginate(t,width:3in,height:4in,margin:0.5in){"
     static const char source[] = HEAD "First.\n\nSecond.}\n";
-    static const char led[] = HEAD "\\block(first-line-style:lead){First.}\n\nSecond.}\n";
+    static const char led[] = HEAD "\\block(first-line-style: lead){First.}\n\nSecond.}\n";
     static const char bare[] = HEAD "\\block{First.}\n\nSecond.}\n";
 #undef HEAD
     litryn_editor_session *session;
@@ -1503,7 +1503,7 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     "\\paginate(t,width:3in,height:4in,margin:0.5in){"
 #define TAIL "\n\n\\block(callout){Second.}\n\n\\block(space-after: 6pt){Third.}}\n"
     static const char source[] = HEAD "First." TAIL;
-    static const char ruled[] = HEAD "\\block(stroke:(bottom: rust)){First.}" TAIL;
+    static const char ruled[] = HEAD "\\block(stroke: (bottom: rust)){First.}" TAIL;
     static const char copied[] = HEAD "First.\n\n\\block(callout, stroke: (bottom: rust)){Second.}"
                                       "\n\n\\block(space-after: 6pt){Third.}}\n";
     static const char thick[] =
@@ -1519,7 +1519,7 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
                                       "\n\n\\block(space-after: 6pt){Third.}}\n";
     static const char disabled[] = HEAD "First.\n\n\\block(callout,stroke:none,fill:none){Second.}"
                                         "\n\n\\block(space-after: 6pt){Third.}}\n";
-    static const char enabled[] = HEAD "\\block(stroke:black){First.}" TAIL;
+    static const char enabled[] = HEAD "\\block(stroke: black){First.}" TAIL;
 #undef HEAD
 #undef TAIL
     litryn_editor_session *session;
@@ -1655,7 +1655,7 @@ static bool inset_side_editing(const litryn_live_policy *policy, test_allocator_
 #define TAIL "\n\n\\block(fill: sand, inset: pad){Third.}}\n"
     static const char source[] = HEAD "First.\n\n\\block(callout, inset: 4pt){Second.}" TAIL;
     static const char topped[] =
-        HEAD "\\block(inset:(top: 2pt)){First.}\n\n\\block(callout, inset: 4pt){Second.}" TAIL;
+        HEAD "\\block(inset: (top: 2pt)){First.}\n\n\\block(callout, inset: 4pt){Second.}" TAIL;
     static const char four[] = HEAD "First.\n\n\\block(callout, inset: (top: 4pt, right: 4pt, "
                                     "bottom: 4pt, left: 0pt)){Second.}" TAIL;
     static const char three[] = HEAD "First.\n\n\\block(callout, inset: (right: 4pt, bottom: 4pt, "
@@ -1848,7 +1848,7 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
                                   "\\style(for:\\heading(level:1),numbering:upper-roman)\n"
                                   "\\document(style: basic)\n"
                                   "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
-                                  "\\heading(start:4){Tides}\n\nHigh water.}\n";
+                                  "\\heading(start: 4){Tides}\n\nHigh water.}\n";
     static const char roman[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
                                 "\\style(for:\\heading(level:1),numbering:roman)\n"
                                 "\\document(style: basic)\n"
@@ -1911,7 +1911,7 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
     CHECK(own_fields(session, &sequence, heading, styled, &committed) && committed);
     size_t styled_length = 0;
     CHECK(strstr((const char *)litryn_editor_session_bytes(session, &styled_length),
-                 "\\heading(style:basic){Tides}"));
+                 "\\heading(style: basic){Tides}"));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
     CHECK(undo_once(session, &sequence) && bytes_are(session, source));
@@ -2105,7 +2105,7 @@ static bool counted_long_value_editing(const litryn_live_policy *policy,
                  name, name) < (int)sizeof(labelled));
     CHECK(snprintf(owned, sizeof(owned),
                    STYLES
-                   "\\style(for:\\heading(level:1),numbering:upper-roman)\n" BODY("(style:%s)"),
+                   "\\style(for:\\heading(level:1),numbering:upper-roman)\n" BODY("(style: %s)"),
                    name, name) < (int)sizeof(owned));
 #undef BODY
 #undef STYLES
@@ -2184,7 +2184,7 @@ static bool paragraph_fields_editing(void)
         "\\style(Body,base:basic,space-after:6pt)\n"
         "\\document(style: basic)\n"
         "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Body){First paragraph.}\n\n"
-        "\\block(keep-together:true){Second paragraph.}}\n";
+        "\\block(keep-together: true){Second paragraph.}}\n";
     const litryn_live_native_policy saved = session_native;
     for (unsigned reuse = 0; reuse < 2; ++reuse)
     {
@@ -2471,7 +2471,7 @@ static bool direction_editing(void)
         }
         size_t length = 0;
         CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
-                     "direction:rtl){Right to left"));
+                     "direction: rtl){Right to left"));
         litryn_vector turned;
         CHECK(proof_of(session, &turned));
         CHECK(!same_proof(&turned, &plain));
@@ -2614,7 +2614,7 @@ static bool composer_editing(void)
         }
         size_t length = 0;
         CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
-                     "composer:line){Composition"));
+                     "composer: line){Composition"));
         litryn_vector lined;
         CHECK(proof_of(session, &lined));
         CHECK(!same_proof(&lined, &plain));
@@ -2903,18 +2903,18 @@ static bool story_composition_editing(void)
         /* Line by line: a new wrapper; then justified beside it. */
         CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER,
                                      LITRYN_COMPOSER_LINE, false, true,
-                                     "{\\block(composer:line){Composition decides"));
+                                     "{\\block(composer: line){Composition decides"));
         CHECK(story_settings_match(session, "s", &state));
         CHECK(state.spec.composer == LITRYN_COMPOSER_LINE && state.specified == composer);
         CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_ALIGNMENT, 1,
                                      false, true,
-                                     "{\\block(align:justify,composer:line){Composition"));
+                                     "{\\block(align: justify, composer: line){Composition"));
         CHECK(story_settings_match(session, "s", &state));
         CHECK(state.spec.justify &&
               state.specified == (composer | 1u << LITRYN_COMPOSITION_ALIGNMENT));
         /* Each reset in turn; the last takes the wrapper. */
         CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER, 0, true,
-                                     true, "{\\block(align:justify){Composition"));
+                                     true, "{\\block(align: justify){Composition"));
         CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_ALIGNMENT, 0,
                                      true, true, NULL));
         CHECK(bytes_are(session, source));
@@ -2927,7 +2927,7 @@ static bool story_composition_editing(void)
         CHECK(
             story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER,
                                    LITRYN_COMPOSER_LINE, false, true,
-                                   "\\story(s,text-style:body,through:[f]){\\block(composer:line){"
+                                   "\\story(s,text-style:body,through:[f]){\\block(composer: line){"
                                    "Composition"));
         CHECK(story_settings_match(session, "s", &state));
         CHECK(state.style && state.specified == composer);
@@ -3070,7 +3070,7 @@ static bool lua_block_composition_editing(void)
                   receipt.status == LITRYN_OK && receipt.update.committed);
             size_t length = 0;
             CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
-                         "margin:0.4in){\\block(align:center){Intro."));
+                         "margin:0.4in){\\block(align: center){Intro."));
         }
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK);

@@ -10,6 +10,7 @@ export const MESSAGES = Object.freeze({
     "canvas.free-no-extent": "That leaves the object no width or height, or a line its two ends at one point: drag less far, or past the opposite side.",
     "canvas.in-text-no-drop": "Drop the object on text: it moves to the place the drop caret shows.",
     "canvas.line-turned": "A line written in text runs right of and below its start: drag its end there, or hold the line in a group sized to it.",
+    "canvas.object-gone": "That object is no longer in the document.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
     "commands.cmyk-file": "A CMYK profile is an ICC file (.icc or .icm) of colour space CMYK.",
     "commands.exceptions-format": "Hyphenation exceptions are words with a hyphen where each may break, separated by commas or spaces, such as tide-way, harbour-master.",
@@ -215,7 +216,7 @@ export const MESSAGES = Object.freeze({
     "format.refused.1": "Nothing selected here takes this format: a picture, a line break, text the document fills in and text with a problem keep their own look, and a formula takes only a size, a font and a colour.",
     "format.refused.10": "The selection starts or ends at a comment or line break: select only the words.",
     "format.refused.11": "Select whole words to format them.",
-    "format.refused.12": "A block of code keeps the look its style gives it: change that style, or its options in Source.",
+    "format.refused.12": "A block of code takes a style, a font, a colour, bold and italic for all of it at once: select the whole block. Its alignment and spacing come from its style.",
     "format.refused.13": "A format cannot start or end exactly here: select a little more or less.",
     "format.refused.2": "This text is part of a setting, not of the text, so it cannot be formatted here.",
     "format.refused.3": "Select some text to format it.",
@@ -543,6 +544,7 @@ export interface MessageValues {
     "canvas.free-no-extent": {};
     "canvas.in-text-no-drop": {};
     "canvas.line-turned": {};
+    "canvas.object-gone": {};
     "canvas.select-again": {};
     "commands.cmyk-file": {};
     "commands.exceptions-format": {};

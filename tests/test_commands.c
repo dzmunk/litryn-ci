@@ -428,7 +428,8 @@ static bool constructor_values(void)
     litryn_text_itemization_view items;
     CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized), &items) ==
           LITRYN_OK);
-    CHECK(items.paragraphs[0].heading_level == 2 && items.paragraphs[1].heading_level == 3);
+    CHECK(litryn_text_paragraph_of(&items, 0)->heading_level == 2 &&
+          litryn_text_paragraph_of(&items, 1)->heading_level == 3);
     litryn_content_realization_destroy(realized);
     puts("PASS constructors take a Lua number option and a string body");
     return true;
@@ -457,10 +458,11 @@ static bool captures_provenance(void)
         litryn_luajit_destroy(result);
         CHECK(realization_text(realized, "PXB", NULL));
         bool setup = false, callback = false;
+        litryn_text_cursor at = {0};
         for (size_t i = 0; i < litryn_content_realization_occurrence_count(realized); ++i)
         {
             litryn_content_occurrence o;
-            CHECK(litryn_content_realization_occurrence(realized, i, &o) == LITRYN_OK);
+            CHECK(litryn_content_realization_occurrence(realized, &at, i, &o) == LITRYN_OK);
             if (o.generator.command != NULL)
             {
                 const litryn_content_command *c = o.generator.command;

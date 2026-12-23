@@ -2,8 +2,8 @@
 // consumer decides whether to act. Emitting is synchronous, so a request lands before the
 // emitter's next step, as the direct calls it replaces did.
 
-import type { PublishingChange } from '../protocol';
-import type { LeftTab, ObjectSubject } from './slices';
+import type { PublishingChange, PublishingState } from '../protocol';
+import type { LeftTab } from './slices';
 
 export type DialogName =
     | 'about'
@@ -26,6 +26,15 @@ export type ObjectAction =
     | 'group'
     | 'ungroup'
     | 'isolate';
+/** A Layers verb that changes the source: arranging and grouping. */
+export type LayersVerb = 'delete' | Exclude<ObjectAction, 'isolate'>;
+/** What a press on objects asks: Delete, Duplicate or a Layers verb (commands/object_actions.ts). */
+export type Pressed = LayersVerb | 'duplicate';
+/** A change planned on a graph read at the session's revision, with what follows it once written;
+ * or why there is none ('': nothing to do). */
+export type ObjectPlan = { change: PublishingChange; after?: () => void } | string;
+/** Plans a press on the objects `keys` names in `graph`. */
+export type ObjectPlanner = (graph: PublishingState, keys: readonly string[]) => ObjectPlan;
 /** A verb of the Page menu: Pages acts on the page the selection is about. */
 export type PageAction = 'add' | 'delete' | 'earlier' | 'later' | 'decorations';
 /** One target the Reference dialog lists: its kind, what names it, and what a reference to it
@@ -110,8 +119,12 @@ type EditorEvents = {
     'object-change': PublishingChange | null;
     /** Properties' Replace: the picture `key` takes `file`, kept in place (one Undo step). */
     'image-replace': { key: string; document: string; file: File };
-    'object-action': Verb<ObjectAction | 'duplicate'>;
-    'delete-objects': Verb<ObjectSubject>;
+    /** Layers' Isolate, on the rows selected. */
+    'object-action': Verb<'isolate'>;
+    /** What plans a press on objects (`rows`: Layers rows, else one object). */
+    'object-plan': { action: Pressed; rows: boolean; done(planner: ObjectPlanner | string): void };
+    /** Chooses on the page the object `key` names at the session's revision: why not, or ''. */
+    'object-pick': { key: string; done(why: string): void };
     'page-action': Verb<PageAction>;
     /** Find on the page (Ctrl+F while the page holds the keyboard); true opens its Replace row. */
     'open-page-find': boolean;

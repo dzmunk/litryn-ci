@@ -9765,10 +9765,10 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--exact-set"))
     {
         result = side_marks_follow_breaks() && stopped_object_read() && exact_pages_are_a_set() &&
-                         captured_stop_intervals() && relocation_reads_its_page(8) &&
-                         relocation_reads_its_page(64) && a_selection_makes_its_ends_exact() &&
-                         last_lines_take_the_next_page() && source_pages_by_reach() &&
-                         an_asked_page_of_several_stories_is_exact() &&
+                         broken_boxes_reach_their_other_pages() && captured_stop_intervals() &&
+                         relocation_reads_its_page(8) && relocation_reads_its_page(64) &&
+                         a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
+                         source_pages_by_reach() && an_asked_page_of_several_stories_is_exact() &&
                          a_reveal_at_a_story_end_asks_its_page() &&
                          a_reveal_of_a_structural_place_finds_its_page()
                      ? 0
@@ -9790,7 +9790,11 @@ int main(int argc, char **argv)
     else if (argc == 2 &&
              (!strcmp(argv[1], "--counted-work") || !strcmp(argv[1], "--counted-work-table")))
     {
-        result = counted_work(!strcmp(argv[1], "--counted-work-table")) ? 0 : 1;
+        result = counted_work(!strcmp(argv[1], "--counted-work-table"), NULL) ? 0 : 1;
+    }
+    else if (argc == 3 && !strcmp(argv[1], "--counted-work-table"))
+    {
+        result = counted_work(true, argv[2]) ? 0 : 1;
     }
     else if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
     {
@@ -9819,7 +9823,7 @@ int main(int argc, char **argv)
                     letters_by_maths_take_the_realization() &&
                     letters_by_contents_take_the_realization() &&
                     letters_by_pictures_take_the_realization() &&
-                    page_places_follow_their_pages(false) && page_places_follow_their_pages(true) &&
+                    places_follow_their_paragraphs(false) && places_follow_their_paragraphs(true) &&
                     letters_beside_contents_are_one_paragraphs() &&
                     edits_between_publications_agree() && commands_in_several_paragraphs_agree() &&
                     joins_near_the_start_are_taken_at_any_length() &&
@@ -9843,11 +9847,11 @@ int main(int argc, char **argv)
                     a_reveal_at_a_story_end_asks_its_page() &&
                     a_reveal_of_a_structural_place_finds_its_page() &&
                     find_counts_matches_and_rounds_them_outward() && stopped_object_read() &&
-                    exact_pages_are_a_set() && captured_stop_intervals() &&
-                    relocation_reads_its_page(8) && relocation_reads_its_page(64) &&
-                    a_selection_makes_its_ends_exact() && last_lines_take_the_next_page() &&
-                    source_pages_by_reach() && taken_pages_stay_exact() &&
-                    a_new_last_page_takes_the_splice() &&
+                    exact_pages_are_a_set() && broken_boxes_reach_their_other_pages() &&
+                    captured_stop_intervals() && relocation_reads_its_page(8) &&
+                    relocation_reads_its_page(64) && a_selection_makes_its_ends_exact() &&
+                    last_lines_take_the_next_page() && source_pages_by_reach() &&
+                    taken_pages_stay_exact() && a_new_last_page_takes_the_splice() &&
                     pages_taken_unsigned_are_signed_when_built() &&
                     repeated_paragraphs_find_their_plan() && repeated_plans_have_bounded_probes() &&
                     plans_found_elsewhere_are_placed_without_their_search(false) &&

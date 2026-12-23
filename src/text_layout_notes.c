@@ -21,6 +21,7 @@ static bool same_note(const litryn_typography_context *a, const litryn_typograph
 typedef struct mark_cursor
 {
     size_t chunk, entry;
+    litryn_text_cursor at;
     const litryn_typography_context *previous;
 } mark_cursor;
 
@@ -29,7 +30,8 @@ static const litryn_typography_context *next_mark(const litryn_text_itemization_
 {
     while (cursor->chunk < v->chunk_count)
     {
-        const litryn_text_chunk_place *place = &v->chunks[cursor->chunk];
+        const litryn_text_place *place =
+            litryn_text_place_at(&cursor->at, v->chunks, cursor->chunk);
         const litryn_text_chunk *chunk = place->chunk;
         const bool ordered = chunk->reaches && chunk->ordered_suppliers;
         const size_t count = ordered ? chunk->supplier_count : chunk->mapping_count;
@@ -56,13 +58,12 @@ static const litryn_typography_context *next_mark(const litryn_text_itemization_
                 supplier = m.supplier;
                 logical = m.logical_start;
             }
-            const litryn_text_supplier *s = &v->suppliers[place->supplier + supplier];
-            if (s->owner.domain != LITRYN_FLOW_GENERATED)
+            if (place->part->suppliers[supplier].owner.domain != LITRYN_FLOW_GENERATED)
             {
                 continue;
             }
-            const litryn_typography_context *c =
-                litryn_typography_context_at(v->typography, s->context);
+            const litryn_typography_context *c = litryn_typography_context_at(
+                v->typography, litryn_text_place_context(place, supplier));
             if (c && c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK &&
                 !same_note(cursor->previous, c))
             {
@@ -81,7 +82,7 @@ static const litryn_typography_context *next_mark(const litryn_text_itemization_
 /* Independent flat oracle, including each mark's current binding. */
 static bool marks_match(const litryn_text_itemization_view *v)
 {
-    size_t cursor = 0;
+    litryn_text_cursor cursor = {0};
     size_t at;
     mark_cursor marks = {0};
     const litryn_typography_context *previous = NULL;
@@ -194,9 +195,11 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
     const litryn_typography_context *open = NULL;
     bool paired = true;
     size_t first_body = f->paragraphs;
+    litryn_text_cursor placed = {0};
     for (size_t i = 0; i < f->paragraphs; ++i)
     {
-        const litryn_typography_context *owner = note_body(iv.typography, iv.paragraphs[i].context);
+        const litryn_typography_context *owner =
+            note_body(iv.typography, litryn_text_paragraph_at(&iv, &placed, i).context);
         bodies[i] = 0;
         if (!owner)
         {

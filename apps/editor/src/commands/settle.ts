@@ -1,6 +1,7 @@
 // A command acts at the revision typed input lands on: it waits for that input, never refuses
 // because of it (EDITOR_APP "Typing and Undo"). The wait ends when the page shows the current
 // revision, or says why it cannot.
+import { outdated } from '../messages/outdated';
 import { say, shown } from '../messages/say';
 import type { CommandServices } from './services';
 
@@ -50,7 +51,7 @@ export async function settle(services: CommandServices, wait: Wait): Promise<str
                 }
             }
             if ((wait !== 'page' && wait !== 'whole') || publication.upToDate()) return null;
-            if (session.current!.preview !== 'current') return say('editor.not-current');
+            if (session.current!.preview !== 'current') return say(outdated(session.current!));
         }
         if (performance.now() > until) return say('editor.still-updating');
         await pause(LOOK);

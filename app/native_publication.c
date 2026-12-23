@@ -470,16 +470,6 @@ void litryn_native_publication_take_change(litryn_document_request *request,
     }
 }
 
-static bool same_occurrence(const litryn_content_occurrence *x, const litryn_content_occurrence *y)
-{
-    return x->owner.domain == y->owner.domain && x->owner.occurrence == y->owner.occurrence &&
-           x->owner.construction == y->owner.construction && x->parent == y->parent &&
-           x->edge == y->edge && x->invocation == y->invocation && x->forward == y->forward &&
-           x->call == y->call && x->has_reference == y->has_reference &&
-           x->note_mark == y->note_mark && x->context == y->context &&
-           litryn_authored_handle_equal(x->authored, y->authored);
-}
-
 /* A realization that took the last one's occurrences and contexts names the same ones a full
  * realization makes: each occurrence's node, place and context, and each context's place, owner
  * and paragraph style. */
@@ -490,13 +480,15 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
     {
         return false;
     }
+    litryn_text_cursor at = {0};
+    litryn_text_cursor bt = {0};
     for (size_t i = 0; i < count; ++i)
     {
         litryn_content_occurrence a;
         litryn_content_occurrence b;
-        if (litryn_content_realization_occurrence(x, i, &a) != LITRYN_OK ||
-            litryn_content_realization_occurrence(y, i, &b) != LITRYN_OK ||
-            !same_occurrence(&a, &b))
+        if (litryn_content_realization_occurrence(x, &at, i, &a) != LITRYN_OK ||
+            litryn_content_realization_occurrence(y, &bt, i, &b) != LITRYN_OK ||
+            !litryn_content_occurrence_same(&a, &b))
         {
             return false;
         }
@@ -877,7 +869,7 @@ static litryn_result place_fields(const litryn_vector *reads,
             ordinal = ordinal * 10 + (size_t)(*d - '0');
         }
         size_t logical = SIZE_MAX;
-        size_t at = 0;
+        litryn_text_cursor at = {0};
         for (size_t m = 0; m < items->mapping_count && logical == SIZE_MAX; ++m)
         {
             const litryn_text_mapping mapping = litryn_text_mapping_at(items, &at, m);
@@ -908,9 +900,8 @@ static litryn_result place_fields(const litryn_vector *reads,
         }
         for (size_t line = 0; logical != SIZE_MAX && line < display.line_count; ++line)
         {
-            const size_t start = litryn_text_display_line_logical_start(&display, line);
-            if (logical >= start &&
-                logical - start < litryn_text_display_line_placed(&display, line)->logical_length)
+            const litryn_glyph_geometry_line on = litryn_text_display_line_at(&display, line);
+            if (logical >= on.logical_start && logical - on.logical_start < on.logical_length)
             {
                 const page_field field = {.story = story, .line = line, .key = read[k].label};
                 TRY(litryn_vector_append(out, &field, 1));

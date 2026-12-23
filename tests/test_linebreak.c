@@ -6,6 +6,7 @@
 #include "litryn/syntax.h"
 #include "resource_digest.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
@@ -143,7 +144,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     size_t start = 0;
     litryn_utf8_decoder decoder = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&decoder, litryn_typesetting_shape_text(q)[i]))
         {
             if (count == 4096)
                 return LITRYN_ERROR_LIMIT;
@@ -247,7 +248,7 @@ static bool semantics(void)
             CHECK(prepare(&s, cases[k].source, mode, &b));
             CHECK(s.text.utf8_length == strlen(cases[k].logical));
             CHECK(!s.text.utf8_length ||
-                  memcmp(s.text.utf8, cases[k].logical, s.text.utf8_length) == 0);
+                  text_reads(&s.text, 0, cases[k].logical, s.text.utf8_length));
             size_t fonts = b.fonts;
             size_t shapes = b.shapes;
             litryn_linebreak_report r;

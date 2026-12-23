@@ -2,7 +2,7 @@
 #define LITRYN_PARAGRAPH_PLAN_REUSE_CHECKS_H
 #ifdef LITRYN_TEXT_OPTIMIZER
 #include "edit_fixture.h"
-#include "paragraph_plan_stage.h"
+#include "paragraph_reuse_internal.h"
 
 /* Multiple prior paragraphs can feed a single plan. A retry releases all
  * of that plan's claims while preserving the claims of its prefix. */
@@ -26,69 +26,197 @@ static bool staged_origin_claims(void)
     return true;
 }
 
-/* Rewinding from a fresh paragraph, the middle of a borrowed run, and its
- * first paragraph must leave exactly the same fresh indices as a flat build. */
+/* Rewinding from a fresh record, the middle of a held run, and its first record must leave
+ * exactly the same places among the fresh records as a flat build. */
 static bool staged_plan_ranges(void)
 {
     test_allocator_state a = {0};
-    litryn_allocator allocator = test_allocator_make(&a);
-    litryn_driver_build b;
-    CHECK(litryn_driver_build_init(&b, allocator, 0, NULL) == LITRYN_OK);
-    const size_t count[LITRYN_DRIVER_SPACES] = {1, 3};
-    for (size_t i = 0; i < 10; ++i)
-    {
-        CHECK(litryn_driver_build_chunk(&b, i + 1, count, NULL) == LITRYN_OK);
-    }
-    litryn_driver_sequence *s = NULL;
-    CHECK(litryn_driver_build_commit(&b, &s) == LITRYN_OK);
-    litryn_driver_build_destroy(&b);
-    const litryn_plan_bases other = {.first = 7, .from = 11};
     litryn_plan_ranges r;
-    CHECK(litryn_plan_ranges_init(&r, allocator) == LITRYN_OK);
+    CHECK(litryn_plan_ranges_init(&r, test_allocator_make(&a)) == LITRYN_OK);
     a.fail_on_attempt = a.attempts + 1;
-    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3, other) == LITRYN_ERROR_OUT_OF_MEMORY);
+    CHECK(litryn_plan_ranges_take(&r, 1, 3) == LITRYN_ERROR_OUT_OF_MEMORY);
     a.fail_on_attempt = 0;
-    CHECK(!r.source && !r.held && !r.runs.length);
-    CHECK(litryn_plan_ranges_take(&r, s, 1, 0, 3, other) == LITRYN_OK);
-    CHECK(litryn_plan_ranges_take(&r, s, 3, 0, 2, other) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, SIZE_MAX, 0, 1, other) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, 6, 8, 3, other) == LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take(&r, s, 6, 7, 3, other) == LITRYN_OK);
-    litryn_plan_ranges lines;
-    CHECK(litryn_plan_ranges_init(&lines, allocator) == LITRYN_OK);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, LITRYN_DRIVER_SPACES, 0, 0, 1, other) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 8, other) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(!lines.source && !lines.held);
-    CHECK(litryn_plan_ranges_take_lines(&lines, s, 1, 1, 23, 7, other) == LITRYN_OK);
-    litryn_driver_sequence_drop(s);
-    CHECK(litryn_driver_sequence_count(r.source) == 10);
-    const size_t old[] = {SIZE_MAX, 0, 1, 2, SIZE_MAX, SIZE_MAX, 7, 8, 9, SIZE_MAX};
+    CHECK(!r.held && !r.runs.length);
+    CHECK(litryn_plan_ranges_take(&r, 1, 1) == LITRYN_OK);
+    /* A run that goes on is one run. */
+    CHECK(litryn_plan_ranges_take(&r, 2, 2) == LITRYN_OK && r.runs.length == 1 && r.held == 3);
+    CHECK(litryn_plan_ranges_take(&r, 3, 2) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, 6, 0) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, SIZE_MAX, 1) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_plan_ranges_take(&r, 6, 3) == LITRYN_OK && r.runs.length == 2 && r.held == 6);
+    const bool was_held[] = {false, true, true, true, false, false, true, true, true, false};
     for (size_t end = 10; end; --end)
     {
         litryn_plan_ranges_rewind(&r, end);
         size_t made = 0;
         for (size_t i = 0; i <= 10; ++i)
         {
-            size_t index = SIZE_MAX;
-            bool held = litryn_plan_ranges_index(&r, i, &index);
-            CHECK(held == (i < end && old[i] != SIZE_MAX));
-            CHECK(index == (held ? old[i] : made));
+            size_t slot = SIZE_MAX;
+            const bool held = litryn_plan_ranges_held(&r, i, &slot);
+            CHECK(held == (i < end && was_held[i]));
+            CHECK(slot == (held ? SIZE_MAX : made));
             made += !held;
         }
-        CHECK(r.held == 11 - made && !!r.source == !!r.held);
+        CHECK(r.held == 11 - made);
     }
     litryn_plan_ranges_destroy(&r);
-    CHECK(litryn_driver_sequence_count(lines.source) == 10);
-    size_t slot;
-    CHECK(litryn_plan_ranges_index(&lines, 7, &slot) && slot == 29);
-    const litryn_plan_bases *bases = litryn_plan_ranges_read(&lines, 7, &slot);
-    CHECK(bases && bases->first == 7 && bases->from == 11 && slot == 29);
-    litryn_plan_ranges_rewind(&lines, 4);
-    CHECK(lines.held == 3 && litryn_plan_ranges_index(&lines, 3, &slot) && slot == 25);
-    CHECK(!litryn_plan_ranges_index(&lines, 4, &slot) && slot == 1);
-    litryn_plan_ranges_destroy(&lines);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
+/* Paragraphs as the starts read them: the plans say only what each adds to its start. */
+#define STARTS_PARAGRAPHS ((size_t)90)
+
+static void starts_record_keep(void *user, const void *record)
+{
+    (void)user;
+    (void)record;
+}
+
+/* One start each and the end of the last, a region holding heights up to 100: every paragraph
+ * goes on from the one before it, but a break starts one in the next region. */
+static void starts_of(reuse_plan *const *plans, const bool *breaks, size_t count,
+                      litryn_optimizer_cursor *at)
+{
+    litryn_optimizer_cursor c = {0};
+    for (size_t i = 0; i < count; ++i)
+    {
+        c = breaks[i] ? (litryn_optimizer_cursor){.region = c.region + 1} : c;
+        at[i] = c;
+        c = litryn_optimizer_cursor_after(&c, &plans[i]->step);
+    }
+    at[count] = c;
+}
+
+static bool starts_noted(litryn_paragraph_start_runs *runs, reuse_plan *const *plans,
+                         const litryn_optimizer_cursor *at, size_t first, size_t end)
+{
+    for (size_t i = first; i < end; ++i)
+    {
+        const litryn_optimizer_cursor past = litryn_optimizer_cursor_after(&at[i], &plans[i]->step);
+        CHECK(litryn_paragraph_start_note(runs, i, &at[i], &past) == LITRYN_OK);
+    }
+    return true;
+}
+
+static litryn_result starts_plans(litryn_allocator allocator, reuse_plan *const *plans,
+                                  size_t count, litryn_driver_sequence **out)
+{
+    static const litryn_driver_records records = {.hold = starts_record_keep,
+                                                  .drop = starts_record_keep};
+    litryn_driver_build b;
+    litryn_result s = litryn_driver_build_init_records(&b, allocator, 0, NULL, &records, NULL);
+    const size_t none[LITRYN_DRIVER_SPACES] = {0};
+    for (size_t i = 0; s == LITRYN_OK && i < count; ++i)
+    {
+        s = litryn_driver_build_chunk(&b, 0, none, NULL);
+        s = s == LITRYN_OK ? litryn_driver_build_record(&b, plans[i]) : s;
+    }
+    s = s == LITRYN_OK ? litryn_driver_build_commit(&b, out) : s;
+    litryn_driver_build_destroy(&b);
+    return s;
+}
+
+/* A generation's starts, built whole and spliced after a change to some paragraphs, read in any
+ * order as they were placed; the splice refuses to stand for other starts, and every allocation
+ * failure leaves the generation before it as it was. */
+static bool paragraph_starts(void)
+{
+    test_allocator_state a = {0};
+    litryn_allocator allocator = test_allocator_make(&a);
+    litryn_u32 random = 7;
+    for (size_t round = 0; round < 200; ++round)
+    {
+        reuse_plan *plans[STARTS_PARAGRAPHS] = {NULL};
+        bool breaks[STARTS_PARAGRAPHS] = {false};
+        litryn_optimizer_cursor at[STARTS_PARAGRAPHS + 1];
+        const size_t count = 1 + (random = random * 1664525u + 1013904223u) % STARTS_PARAGRAPHS;
+        for (size_t i = 0; i < count; ++i)
+        {
+            random = random * 1664525u + 1013904223u;
+            const bool on = (random >> 8) % 6 == 0;
+            const size_t notes = (random >> 11) % 4 == 0;
+            void *plan = NULL;
+            CHECK(litryn_allocate(allocator, sizeof(reuse_plan), _Alignof(reuse_plan), &plan) ==
+                  LITRYN_OK);
+            plans[i] = plan;
+            memset(plans[i], 0, sizeof(reuse_plan));
+            plans[i]->step = (litryn_optimizer_cursor){.region = on ? 1 + (random >> 13) % 2 : 0,
+                                                       .used = (random >> 16) % 30,
+                                                       .area = notes ? (random >> 20) % 5 : 0,
+                                                       .pending = notes,
+                                                       .due = notes};
+            breaks[i] = i && (random >> 24) % 11 == 0;
+        }
+        starts_of(plans, breaks, count, at);
+        litryn_paragraph_start_runs runs;
+        litryn_driver_sequence *starts = NULL;
+        litryn_driver_sequence *held = NULL;
+        CHECK(litryn_paragraph_start_runs_init(&runs, allocator) == LITRYN_OK);
+        CHECK(starts_noted(&runs, plans, at, 0, count));
+        CHECK(litryn_paragraph_starts_build(allocator, &runs, count, &starts) == LITRYN_OK);
+        CHECK(starts_plans(allocator, plans, count, &held) == LITRYN_OK);
+        litryn_paragraph_start_reader reader = {0};
+        for (size_t k = 0; k < 3 * count; ++k)
+        {
+            random = random * 1664525u + 1013904223u;
+            const size_t i = k <= count ? k : (random >> 8) % (count + 1);
+            CHECK(litryn_optimizer_same_cursor(
+                litryn_paragraph_start_read(&reader, starts, held, i), &at[i]));
+        }
+        /* Another height from one paragraph on: every run from the one holding it is found again.
+         */
+        const size_t changed = (random >> 9) % count;
+        plans[changed]->step.used += 3;
+        plans[changed]->step.region += (random >> 20) % 2;
+        starts_of(plans, breaks, count, at);
+        const size_t first = litryn_driver_sequence_find(starts, LITRYN_STARTS_PARAGRAPHS, changed);
+        litryn_driver_chunk run;
+        CHECK(litryn_driver_sequence_chunk(starts, first, &run) == LITRYN_OK);
+        litryn_paragraph_start_runs whole;
+        litryn_driver_sequence *cold = NULL;
+        litryn_driver_sequence *spliced = NULL;
+        CHECK(litryn_paragraph_start_runs_init(&whole, allocator) == LITRYN_OK);
+        CHECK(starts_noted(&whole, plans, at, 0, count));
+        CHECK(litryn_paragraph_starts_build(allocator, &whole, count, &cold) == LITRYN_OK);
+        runs.runs.length = 0;
+        CHECK(starts_noted(&runs, plans, at, run.base[LITRYN_STARTS_PARAGRAPHS], count));
+        const size_t end = litryn_driver_sequence_count(starts);
+        const size_t before = a.live_count;
+        for (size_t fail = 1; !spliced; ++fail)
+        {
+            a.fail_on_attempt = a.attempts + fail;
+            const litryn_result s = litryn_paragraph_starts_splice(allocator, starts, first, end,
+                                                                   &runs, count, cold, &spliced);
+            CHECK(s == LITRYN_OK
+                      ? spliced != NULL
+                      : s == LITRYN_ERROR_OUT_OF_MEMORY && !spliced && a.live_count == before);
+        }
+        a.fail_on_attempt = 0;
+        for (size_t i = count + 1; i-- > 0;)
+        {
+            CHECK(litryn_optimizer_same_cursor(
+                litryn_paragraph_start_read(&reader, spliced, held, i), &at[i]));
+        }
+        /* Starts found where the generation built whole has others. */
+        litryn_driver_sequence *wrong = NULL;
+        ((litryn_paragraph_start *)runs.runs.data)[runs.runs.length - 1].at.used += 1;
+        CHECK(litryn_paragraph_starts_splice(allocator, starts, first, end, &runs, count, cold,
+                                             &wrong) != LITRYN_OK &&
+              !wrong);
+        CHECK(litryn_paragraph_starts_splice(allocator, starts, end, end, &runs, count, NULL,
+                                             &wrong) == LITRYN_ERROR_INVALID_ARGUMENT);
+        litryn_driver_sequence_drop(spliced);
+        litryn_driver_sequence_drop(cold);
+        litryn_driver_sequence_drop(held);
+        litryn_driver_sequence_drop(starts);
+        for (size_t i = 0; i < count; ++i)
+        {
+            litryn_deallocate(allocator, plans[i], sizeof(reuse_plan), _Alignof(reuse_plan));
+        }
+        litryn_vector_destroy(&whole.runs);
+        litryn_vector_destroy(&runs.runs);
+    }
     CHECK(!a.live_count && !a.metadata_error);
     return true;
 }
@@ -1330,7 +1458,7 @@ static bool plan_reuse_flow(void)
         {FLOW_HEAD FLOW_FIRST FLOW_NOTED "A middle paragraph that is typed into, and then a "
                                          "whole clause more for lines of its own.\n\n" FLOW_LAST
                                          "}",
-         true, 2, 3},
+         true, 2, 4},
     };
 
 #undef FLOW_NOTED
@@ -1466,9 +1594,9 @@ static bool plan_reuse_flow(void)
     return true;
 }
 
-/* A paragraph placed again after an edit, moved inside its region, holds a placement of its own
- * and the last plan's lines, relative to where it starts, shared rather than copied: a line more
- * in the first of eight short paragraphs in one tall frame moves every later one by a line. */
+/* A paragraph an edit moves inside its region keeps its plan, which says how it is set and not
+ * where it stands: a line more in the first of eight short paragraphs in one tall frame moves every
+ * later one by a line. */
 static bool plan_reuse_moved_lines(unsigned flags)
 {
     const bool scaling = (flags & 1u) != 0;
@@ -1565,7 +1693,7 @@ static bool plan_reuse_moved_lines(unsigned flags)
             {
                 size_t references = 0;
                 const void *now = litryn_paragraph_reuse_plan(store, i, &references);
-                CHECK(now && now != plans[i] && references == 1);
+                CHECK(now && now == plans[i] && references == 1);
                 CHECK(litryn_paragraph_reuse_body(store, i, &references) == bodies[i] &&
                       references == 1);
                 ++moved;
@@ -1587,8 +1715,8 @@ static bool plan_reuse_moved_lines(unsigned flags)
     litryn_paragraph_reuse_destroy(store);
     litryn_font_opentype_destroy(fonts);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
-    printf("PASS moved lines: %zu paragraphs moved by a line inside their frame each hold a "
-           "placement of their own and the last plan's lines, shared, equal to a cold layout\n",
+    printf("PASS moved lines: %zu paragraphs moved by a line inside their frame each hold the "
+           "plan they had, equal to a cold layout\n",
            moved);
     return true;
 }

@@ -166,7 +166,6 @@ typedef struct walk
     litryn_u64 label;      /* The label of the build's last chunk, placed or waiting; 0 for none. */
     litryn_vector crowded; /* The first chunks of made runs given no free label (relabel). */
     litryn_driver_report *report;
-    bool cold; /* Verify met a taken chunk the stage could not make alone (cold_compare). */
 } walk;
 
 /* Old occurrences left unmatched, ascending by index. An id of zero marks

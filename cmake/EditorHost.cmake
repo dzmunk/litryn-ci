@@ -55,7 +55,7 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
     litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
-    add_library(litryn_live_session STATIC app/live_session.c app/live_session_chunks.c
+    add_library(litryn_live_session STATIC app/live_session.c app/live_session_calls.c app/live_session_chunks.c
         app/live_session_format.c app/live_session_local.c app/live_session_objects.c app/live_session_reveal.c
         app/live_session_keys.c app/live_session_selection.c app/live_session_typing.c
         app/preview_policy.c app/evaluated_html.c app/snapshot_chunks.c app/snapshot_contexts.c app/snapshot_units.c app/snapshot_source.c app/section_units.c app/scope_names.c)

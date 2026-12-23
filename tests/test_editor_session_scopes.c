@@ -42,8 +42,8 @@ static bool heading_composition_editing(void)
             const char *both; /* And after alignment beside it. */
         } headings[] = {{0, 13, "\\heading(composer: line, level: 1){A top",
                          "\\heading(align: center, composer: line, level: 1){A top"},
-                        {18, 34, "\\heading(composer:paragraph){A nested",
-                         "\\heading(align:center,composer:paragraph){A nested"},
+                        {18, 34, "\\heading(composer: paragraph){A nested",
+                         "\\heading(align: center, composer: paragraph){A nested"},
                         {40, 47, "\\block(composer: line, space-before: 6pt){Spaced",
                          "\\block(align: center, composer: line, space-before: 6pt){Spaced"},
                         {47, 53, "\\heading(method, composer: line, level: 2){Method",
@@ -175,26 +175,26 @@ static bool item_caption_composition_editing(void)
     } elements[] = {
         {3, "\\heading(composer: line, level: 1){Numbered",
          "\\heading(align: center, composer: line, level: 1){Numbered", NULL},
-        {14, "\\item(composer:line){One}", "\\item(align:center,composer:line){One}",
-         "\\item(style:lead){One}"},
-        {20, "\\item(composer:line){Outer", "\\item(align:center,composer:line){Outer", NULL},
+        {14, "\\item(composer: line){One}", "\\item(align: center, composer: line){One}",
+         "\\item(style: lead){One}"},
+        {20, "\\item(composer: line){Outer", "\\item(align: center, composer: line){Outer", NULL},
         {28, "\\item(composer: line, space-before: 2pt){Inner}",
          "\\item(align: center, composer: line, space-before: 2pt){Inner}",
          "\\item(style: lead, space-before: 2pt){Inner}"},
         {36, "\\item(composer: line, style: note){Blocked}",
          "\\item(align: center, composer: line, style: note){Blocked}",
          "\\item(style: lead){Blocked}"},
-        {53, "\\caption(composer:line){Below}", "\\caption(align:center,composer:line){Below}",
-         "\\caption(style:lead){Below}"},
+        {53, "\\caption(composer: line){Below}", "\\caption(align: center, composer: line){Below}",
+         "\\caption(style: lead){Below}"},
         {68, "\\caption(composer: line, space-before: 2pt){Above}",
          "\\caption(align: center, composer: line, space-before: 2pt){Above}",
          "\\caption(style: lead, space-before: 2pt){Above}"},
-        {82, "\\caption(composer:line){Tabled}", "\\caption(align:center,composer:line){Tabled}",
-         NULL},
-        {93, "\\item(composer:line){Forwarded}", "\\item(align:center,composer:line){Forwarded}",
-         "\\item(style:lead){Forwarded}"},
-        {COUNTED, "\\item(composer:line){Counted}", "\\item(align:center,composer:line){Counted}",
-         "\\item(style:lead){Counted}"}};
+        {82, "\\caption(composer: line){Tabled}",
+         "\\caption(align: center, composer: line){Tabled}", NULL},
+        {93, "\\item(composer: line){Forwarded}",
+         "\\item(align: center, composer: line){Forwarded}", "\\item(style: lead){Forwarded}"},
+        {COUNTED, "\\item(composer: line){Counted}",
+         "\\item(align: center, composer: line){Counted}", "\\item(style: lead){Counted}"}};
 
     const litryn_live_native_policy saved = session_native;
     for (unsigned reuse = 0; reuse < 2; ++reuse)
@@ -403,7 +403,7 @@ static bool item_caption_composition_editing(void)
                     continue;
                 }
                 CHECK(session_holds(session, styled ? "\\block(lead){After.}"
-                                                    : "\\block(composer:line){After.}"));
+                                                    : "\\block(composer: line){After.}"));
                 CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                       report.status == LITRYN_OK);
                 CHECK(same_as_cold(session, true, &report));
@@ -461,8 +461,8 @@ static bool cell_composition_editing(void)
         const char *both;   /* And after alignment beside it. */
         const char *reset;  /* After both are reset. */
         const char *styled; /* After the paragraph style `lead`. */
-    } elements[] = {{2, "\\cell(composer:line){Bb}", "\\cell(align:center,composer:line){Bb}",
-                     "\\cell{Bb}", "\\cell(style:lead){Bb}"},
+    } elements[] = {{2, "\\cell(composer: line){Bb}", "\\cell(align: center, composer: line){Bb}",
+                     "\\cell{Bb}", "\\cell(style: lead){Bb}"},
                     {4, "\\cell(composer: line, span: 2){Cc}",
                      "\\cell(align: center, composer: line, span: 2){Cc}", "\\cell(span: 2){Cc}",
                      "\\cell(style: lead, span: 2){Cc}"},
@@ -475,14 +475,14 @@ static bool cell_composition_editing(void)
                      "\\cell(style: lead, fill: (r: 1, g: 2, b: 3)){Gg}"},
                     /* Bare cells: at the header row's start, in a \\block, in a Lua-made block,
                      * beside a written cell of two paragraphs. */
-                    {0, "\\cell(composer:line){Aa}", "\\cell(align:center,composer:line){Aa}",
-                     "\\cell{Aa}", "\\cell(style:lead){Aa}"},
-                    {8, "\\cell(composer:line){Ee}", "\\cell(align:center,composer:line){Ee}",
-                     "\\cell{Ee}", "\\cell(style:lead){Ee}"},
-                    {10, "\\cell(composer:line){Ff}", "\\cell(align:center,composer:line){Ff}",
-                     "\\cell{Ff}", "\\cell(style:lead){Ff}"},
-                    {18, "\\cell(composer:line){Jj}", "\\cell(align:center,composer:line){Jj}",
-                     "\\cell{Jj}", "\\cell(style:lead){Jj}"}};
+                    {0, "\\cell(composer: line){Aa}", "\\cell(align: center, composer: line){Aa}",
+                     "\\cell{Aa}", "\\cell(style: lead){Aa}"},
+                    {8, "\\cell(composer: line){Ee}", "\\cell(align: center, composer: line){Ee}",
+                     "\\cell{Ee}", "\\cell(style: lead){Ee}"},
+                    {10, "\\cell(composer: line){Ff}", "\\cell(align: center, composer: line){Ff}",
+                     "\\cell{Ff}", "\\cell(style: lead){Ff}"},
+                    {18, "\\cell(composer: line){Jj}", "\\cell(align: center, composer: line){Jj}",
+                     "\\cell{Jj}", "\\cell(style: lead){Jj}"}};
 
     const litryn_live_native_policy saved = session_native;
     for (unsigned reuse = 0; reuse < 2; ++reuse)
@@ -605,8 +605,8 @@ static bool cell_composition_editing(void)
                 size_t at;
                 bool styled;
                 const char *expected;
-            } bare[] = {{20, true, "\\row{\\cell(style:lead){Kk} | Ll}"},
-                        {22, false, "\\row{Kk | \\cell(composer:line){Ll}}"}};
+            } bare[] = {{20, true, "\\row{\\cell(style: lead){Kk} | Ll}"},
+                        {22, false, "\\row{Kk | \\cell(composer: line){Ll}}"}};
 
             for (size_t k = 0; k < sizeof(bare) / sizeof(*bare); ++k)
             {
@@ -764,7 +764,7 @@ static bool bare_cell_forms(void)
                 const char *at = strchr(rows[row].expected, '@');
                 CHECK(at);
                 snprintf(expected, sizeof(expected), "%.*s%s%s", (int)(at - rows[row].expected),
-                         rows[row].expected, styled ? "style:lead" : "composer:line", at + 1);
+                         rows[row].expected, styled ? "style: lead" : "composer: line", at + 1);
             }
             test_allocator_state memory = {0};
             litryn_live_policy policy = session_policy();
@@ -897,7 +897,7 @@ static bool tables_example_cell_controls(void)
         const char *expected, *reset;
     } edits[] = {
         {LITRYN_COMPOSITION_ALIGNMENT, 2,
-         "| 2.4 m | \\cell(align:center){High water at the outer wall}}",
+         "| 2.4 m | \\cell(align: center){High water at the outer wall}}",
          "| 2.4 m | \\cell{High water at the outer wall}}"},
         {LITRYN_COMPOSITION_HYPHENATION, 0,
          "{\\cell(hyphenate: false, span: 2){Calm all morning} | 0.3 m at", NULL},
@@ -1224,12 +1224,12 @@ static bool cell_edges_and_formats(void)
         {0, NAMED, 7, false, 8, true, "\\cell{\\format(accent){g}h}"},
         {3, NAMED, 3, false, 5, true, "\\item{\\format(accent){ab} cd}"},
         {4, NAMED, 10, false, 12, true, "\\caption{\\format(accent){ab} cd}"},
-        {0, PARAGRAPH_STYLE, 0, false, 5, true, "{\\cell(style:accent){ab cd} | ef}"},
-        {0, PARAGRAPH_STYLE, 7, false, 9, true, "\\cell(style:accent){gh}"},
+        {0, PARAGRAPH_STYLE, 0, false, 5, true, "{\\cell(style: accent){ab cd} | ef}"},
+        {0, PARAGRAPH_STYLE, 7, false, 9, true, "\\cell(style: accent){gh}"},
         {0, PARAGRAPH_STYLE, 13, false, 14, true, NULL},
         {2, PARAGRAPH_STYLE, 0, false, 5, true, "\\cell(style:accent,rotation:90deg){ab cd}"},
-        {3, PARAGRAPH_STYLE, 3, false, 8, true, "\\item(style:accent){ab cd}"},
-        {4, PARAGRAPH_STYLE, 10, false, 15, true, "\\caption(style:accent){ab cd}"},
+        {3, PARAGRAPH_STYLE, 3, false, 8, true, "\\item(style: accent){ab cd}"},
+        {4, PARAGRAPH_STYLE, 10, false, 15, true, "\\caption(style: accent){ab cd}"},
         {5, STRONG, 0, false, 5, true, "{\\strong{Hello} \\format(italic: true){world} there.}"},
     };
 

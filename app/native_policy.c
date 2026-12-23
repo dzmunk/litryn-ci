@@ -98,7 +98,7 @@ litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_r
         {
             return s != LITRYN_OK ? s : LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        heading = view.paragraphs[q->input_paragraph].heading_level;
+        heading = litryn_text_paragraph_of(&view, q->input_paragraph)->heading_level;
     }
     litryn_block_layout_spacing spacing;
     if (!default_measure(LITRYN_PUBLISHING_SPACE_BEFORE, heading, &spacing.before) ||

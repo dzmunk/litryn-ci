@@ -21,35 +21,50 @@ static bool persistent_empty_layout(void)
         s.breaks.result = NULL;
         litryn_typesetting_destroy(s.shaped.result);
         s.shaped.result = NULL;
-        litryn_text_paragraph original[2];
-        memcpy(original, s.text.paragraphs, s.text.paragraph_count * sizeof(*original));
+        /* The same chunks, each empty paragraph's with no records among them. */
         litryn_text_itemization *items = s.input.result;
-        items->paragraphs.length = 0;
+        litryn_text_build original = items->chunks;
+        items->chunks = (litryn_text_build){0};
         if (!texts)
-            items->bytes.length = items->items.length = items->mappings.length =
-                items->boundaries.length = 0;
+            items->bytes.length = items->item_count = items->mapping_count = 0;
+        litryn_text_chunk empty = {.references = 1, .bytes = (const unsigned char *)""};
+        litryn_text_cursor at = {0};
+        const litryn_text_paragraph first =
+            litryn_text_place_paragraph(litryn_text_place_at(&at, original.made, 0));
         size_t next = 0;
-        for (size_t i = 0; i < count; ++i)
+        for (size_t i = 0; i <= count; ++i)
         {
-            litryn_text_paragraph p;
+            const litryn_text_chunk *chunk = &empty;
+            litryn_text_supplier suppliers[8];
+            const litryn_text_paragraph_record none = {
+                .kind = LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY,
+                .paragraph_defaults = &litryn_typography_no_paragraph};
+            litryn_text_paragraph p = {
+                .record = &none,
+                .context = first.context,
+                .owner = first.owner,
+                .identity = first.identity,
+                .marker_origin = {.role = LITRYN_AUTHORED_ORIGIN_WHOLE, .length = 1}};
             if (pattern[i] == 'T')
-                p = original[next++];
-            else
             {
-                p = (litryn_text_paragraph){
-                    .kind = LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY,
-                    .paragraph_defaults = &litryn_typography_no_paragraph,
-                    .context = original[0].context,
-                    .owner = original[0].owner,
-                    .identity = original[0].identity,
-                    .logical_start = next,
-                    .first_item = next < texts ? original[next].first_item : items->items.length,
-                    .first_mapping =
-                        next < texts ? original[next].first_mapping : items->mappings.length,
-                    .marker_origin = {.role = LITRYN_AUTHORED_ORIGIN_WHOLE, .length = 1}};
+                const litryn_text_place *was = litryn_text_place_at(&at, original.made, next++);
+                chunk = was->chunk;
+                CHECK(chunk->supplier_count <= sizeof(suppliers) / sizeof(suppliers[0]));
+                for (size_t k = 0; k < chunk->supplier_count; ++k)
+                    suppliers[k] = litryn_text_place_supplier(was, k);
+                p = litryn_text_place_paragraph(was);
+                p.logical_start -= was->logical;
+                p.first_item -= was->item;
+                p.first_mapping -= was->mapping;
             }
-            CHECK(litryn_vector_append(&items->paragraphs, &p, 1) == LITRYN_OK);
+            const litryn_text_made one = {.chunk = chunk,
+                                          .suppliers = suppliers,
+                                          .paragraph = i < count ? &p : NULL,
+                                          .typography = items->typography};
+            CHECK(litryn_text_build_add(&items->chunks, items->chunk_allocator, &one) == LITRYN_OK);
         }
+        CHECK(litryn_text_build_finish(&items->chunks) == LITRYN_OK);
+        litryn_text_build_destroy(&original);
         CHECK(litryn_text_itemization_get(items, &s.text) == LITRYN_OK);
         b.fonts = b.shapes = 0;
         const litryn_typesetting_request tq = {.itemization = items,

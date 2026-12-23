@@ -95,7 +95,7 @@ size_t litryn_native_edit_skipped_end(const litryn_text_display_view *d,
 /* Only a cluster immediately after LF can require a second cell for a
  * hard break. The immutable run line gives the entire range of starts,
  * including RTL lines. The preceding byte may belong to another chunk. */
-static bool no_break_cells(const litryn_evaluated_snapshot *s,
+static bool no_break_cells(const litryn_evaluated_snapshot *s, litryn_text_cursor *chunks,
                            const litryn_text_display_page_records *page,
                            const litryn_glyph_geometry_line *line, size_t li, size_t first)
 {
@@ -103,8 +103,9 @@ static bool no_break_cells(const litryn_evaluated_snapshot *s,
     {
         return false;
     }
-    const litryn_text_chunk_place *place = &s->records.chunks[line->paragraph];
-    if (!place->chunk || place->chunk->line_feed)
+    const litryn_text_place *place =
+        litryn_text_place_at(chunks, s->records.chunks, line->paragraph);
+    if (place->chunk->line_feed)
     {
         return false;
     }
@@ -127,10 +128,10 @@ static bool no_break_cells(const litryn_evaluated_snapshot *s,
     const size_t high = base + r->last_logical;
     return low >= place->logical && low <= high && high <= s->text_length &&
            high - place->logical <= place->chunk->byte_count &&
-           (low > place->logical || !low || s->text[low - 1] != '\n');
+           (low > place->logical || litryn_text_byte_at(&s->records, chunks, low - 1) != '\n');
 }
 
-static litryn_result break_cells(const litryn_evaluated_snapshot *s,
+static litryn_result break_cells(const litryn_evaluated_snapshot *s, litryn_text_cursor *chunks,
                                  const litryn_text_display_page_records *page,
                                  const litryn_glyph_geometry_line *line, size_t li, bool held,
                                  size_t *bound, size_t *visited)
@@ -140,7 +141,7 @@ static litryn_result break_cells(const litryn_evaluated_snapshot *s,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (held && no_break_cells(s, page, line, li, first))
+    if (held && no_break_cells(s, chunks, page, line, li, first))
     {
         return LITRYN_OK;
     }
@@ -153,7 +154,7 @@ static litryn_result break_cells(const litryn_evaluated_snapshot *s,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         if (!c.geometry.suppressed && !c.geometry.display_empty && c.logical_start &&
-            s->text[c.logical_start - 1] == '\n')
+            litryn_text_byte_at(&s->records, chunks, c.logical_start - 1) == '\n')
         {
             if (*bound == SIZE_MAX)
             {
@@ -209,6 +210,7 @@ litryn_result litryn_native_edit_cell_bound(const litryn_text_display_view *d,
     {
         return LITRYN_ERROR_LIMIT;
     }
+    litryn_text_cursor chunks = {0};
     for (size_t i = 0, page = 0; i < d->line_count; ++i)
     {
         /* A pending page's lines get no cells, a passed page's are its chunk's, counted above. */
@@ -226,13 +228,14 @@ litryn_result litryn_native_edit_cell_bound(const litryn_text_display_view *d,
         }
         if (line.cluster_count)
         {
-            TRY(break_cells(s, litryn_text_display_records_at(d, page), &line, i, reuse != NULL,
-                            &cell_bound, visited));
+            TRY(break_cells(s, &chunks, litryn_text_display_records_at(d, page), &line, i,
+                            reuse != NULL, &cell_bound, visited));
         }
-        const litryn_text_paragraph *p = &s->paragraphs[line.paragraph];
+        const litryn_text_paragraph p_at = litryn_text_paragraph_get(&s->records, line.paragraph);
+        const litryn_text_paragraph *p = &p_at;
         /* Only these lines can add a paragraph caret. Passed pages
          * already supplied their cells, pending pages have none. */
-        if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+        if (p->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
             (line.cluster_count &&
              litryn_text_paragraph_caret_line(p, line.logical_start, line.logical_length)))
         {
@@ -249,7 +252,8 @@ litryn_result litryn_native_edit_cell_bound(const litryn_text_display_view *d,
                 return LITRYN_ERROR_LIMIT;
             }
             ++cell_bound;
-            if (line.logical_start && s->text[line.logical_start - 1] == '\n')
+            if (line.logical_start &&
+                litryn_text_byte_at(&s->records, &chunks, line.logical_start - 1) == '\n')
             {
                 ++cell_bound;
             }

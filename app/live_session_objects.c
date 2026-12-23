@@ -98,11 +98,14 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
         const litryn_glyph_geometry_line line = litryn_text_display_line_at(&d, l);
         const size_t frame = litryn_text_display_line_frame(&d, l);
         size_t written = 0;
-        if (frame >= model.frame_count || line.paragraph >= v.paragraph_count || line.turned ||
-            v.paragraphs[line.paragraph].object || v.paragraphs[line.paragraph].list_marker ||
-            v.paragraphs[line.paragraph].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
-            !free_source(&v, &v.paragraphs[line.paragraph], line.logical_start,
-                         s->state.source_length, &written))
+        const litryn_text_paragraph paragraph =
+            line.paragraph < v.paragraph_count
+                ? litryn_text_paragraph_get(&v.records, line.paragraph)
+                : (litryn_text_paragraph){0};
+        if (frame >= model.frame_count || !paragraph.record || line.turned ||
+            paragraph.record->object || paragraph.record->list_marker ||
+            paragraph.record->kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
+            !free_source(&v, &paragraph, line.logical_start, s->state.source_length, &written))
         {
             continue;
         }
@@ -198,11 +201,9 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
  * entries, including any text drawn from a different owner, give no authority.
  * The occurrence's position after this story's figures is a publication-local key. */
 static bool list_command(const litryn_authored_result *authored,
-                         const litryn_evaluated_occurrence *item, litryn_authored_origin *whole)
+                         const litryn_content_occurrence_node *o, litryn_authored_origin *whole)
 {
-    const litryn_content_occurrence *o = &item->source;
-    if (item->component != SIZE_MAX || item->forward != SIZE_MAX ||
-        o->owner.domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(o->authored))
+    if (o->domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(o->authored))
     {
         return false;
     }
@@ -238,7 +239,8 @@ static bool list_command(const litryn_authored_result *authored,
 static void list_place(const litryn_evaluated_snapshot *v, const litryn_text_display_view *display,
                        size_t occurrence, size_t *line, litryn_live_text_object *out)
 {
-    size_t chunk = 0;
+    litryn_text_cursor chunk = {0};
+    litryn_text_cursor made = {0};
     for (; display->framed && *line < display->exact_lines; ++*line)
     {
         if (!litryn_text_display_line_exact(display, *line))
@@ -246,12 +248,12 @@ static void list_place(const litryn_evaluated_snapshot *v, const litryn_text_dis
             continue;
         }
         const size_t p = litryn_text_display_line_paragraph(display, *line);
-        if (p >= v->paragraph_count || !v->paragraphs[p].mapping_count)
+        if (p >= v->paragraph_count || !litryn_text_paragraph_get(&v->records, p).mapping_count)
         {
             continue;
         }
-        const litryn_text_mapping m =
-            litryn_text_mapping_at(&v->records, &chunk, v->paragraphs[p].first_mapping);
+        const litryn_text_mapping m = litryn_text_mapping_at(
+            &v->records, &chunk, litryn_text_paragraph_get(&v->records, p).first_mapping);
         size_t owner = m.owner.occurrence;
         if (owner < occurrence || owner >= v->occurrence_count)
         {
@@ -259,7 +261,7 @@ static void list_place(const litryn_evaluated_snapshot *v, const litryn_text_dis
         }
         while (owner > occurrence && owner < v->occurrence_count)
         {
-            owner = v->occurrences[owner].source.parent;
+            owner = litryn_content_occurrence_parent(v->records.chunks, &made, owner);
         }
         if (owner == occurrence)
         {
@@ -284,11 +286,15 @@ list_object(litryn_live_session *s, size_t story, const litryn_native_presentati
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_text_cursor made = {0};
     for (size_t i = cursor->index - child->figures.length; i < v->occurrence_count; ++i)
     {
-        const litryn_evaluated_occurrence *item = &v->occurrences[i];
+        const litryn_content_occurrence_node item =
+            litryn_content_occurrence_node_at(v->records.chunks, &made, i);
+        const litryn_evaluated_placement placed = litryn_evaluated_placement_at(v, i);
         litryn_authored_origin origin;
-        if (list_command(v->story_authored, item, &origin) &&
+        if (placed.component == SIZE_MAX && placed.forward == SIZE_MAX &&
+            list_command(v->story_authored, &item, &origin) &&
             origin.start <= s->state.source_length &&
             origin.length <= s->state.source_length - origin.start)
         {
@@ -299,7 +305,7 @@ list_object(litryn_live_session *s, size_t story, const litryn_native_presentati
             cursor->index = child->figures.length + i;
             *out = (litryn_live_text_object){.at = origin.start,
                                              .length = origin.length,
-                                             .command = item->source.authored,
+                                             .command = item.authored,
                                              .list = true,
                                              .story = story,
                                              .frame = SIZE_MAX,
@@ -356,12 +362,13 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
     litryn_authored_handle owner = {0};
     litryn_authored_origin origin = {0};
     const size_t paragraph = litryn_text_display_line_paragraph(&display, f->line);
-    if (!f->in_text && paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
+    if (!f->in_text && paragraph < v.paragraph_count &&
+        litryn_text_paragraph_of(&v.records, paragraph)->object)
     {
-        owner = v.paragraphs[paragraph].owner;
-        origin = v.paragraphs[paragraph].marker_origin;
+        owner = litryn_text_paragraph_get(&v.records, paragraph).owner;
+        origin = litryn_text_paragraph_get(&v.records, paragraph).marker_origin;
     }
-    size_t chunk = 0;
+    litryn_text_cursor chunk = {0};
     for (size_t i = 0; f->in_text && i < v.mapping_count; ++i)
     {
         const litryn_text_mapping m = litryn_text_mapping_at(&v.records, &chunk, i);
@@ -385,7 +392,7 @@ static litryn_result read_object(litryn_live_session *s, litryn_u64 revision, si
     size_t anchored = paragraph;
     for (size_t q = paragraph + 1; f->free && !f->in_text && q < v.paragraph_count; ++q)
     {
-        if (!v.paragraphs[q].object)
+        if (!litryn_text_paragraph_of(&v.records, q)->object)
         {
             anchored = q;
             break;

@@ -263,8 +263,8 @@ grapheme endpoints (`litryn_editor_range_certify`).
 **A format applies to every part of the selection that can take it.** What cannot is passed over,
 its bytes kept, and never a reason to refuse; the state is on, off or mixed by the parts that can.
 A direction is unavailable only when no part can take it, with the reason. This holds between
-paragraphs (a `\verbatim` among them keeps its bytes) and inside one, where each construct of the
-line is one piece of it (`litryn_authored_profile_projection_piece`):
+paragraphs and inside one, where each construct of the line is one piece of it
+(`litryn_authored_profile_projection_piece`):
 
 | Piece | A mark | A style or property |
 | --- | --- | --- |
@@ -285,7 +285,15 @@ A selection ending inside a `\verb` parts it there, each part with its own heade
 no mark can be written in it, and formatting all of it would change text that was not selected.
 Where the parts would not read as their bytes (`{` and `}` parted from each other, a literal group's
 closer made early, a line ending at the parting), the whole `\verb` takes the format
-(`litryn_edit_format_code_parts`).
+(`litryn_edit_format_code_parts`). Taking the mark off again brings the parts back together: two
+`\verb` of the same header and closer left with nothing between them by the edit are one
+(`litryn_edit_format_rejoin_code`), so on and off leaves the bytes as they were.
+
+A `\verbatim` is a paragraph whose body is literal, so a format is one of its own options, for all
+of it: Bold on `\verbatim{…}` gives `\verbatim(font-weight: 700){…}`, a colour or a size its own
+property, a text style its `style:`; off removes the option, or writes the property over what its
+style sets. It takes one where the selection holds all of its text, alone or among other
+paragraphs; a script, or a part of its text, is refused (UNSUPPORTED_PROFILE).
 
 Text inside a `\format` or `\block` takes the wrapper inside its body
 (`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a
@@ -361,10 +369,21 @@ its text in a `\block`, and a nested item becomes a paragraph of the item round 
 writes one `\quote{…}` round all of the paragraphs, what lies between kept. Line endings follow the
 source's, and a closer after a comment goes on a line of its own.
 
+Paragraphs made into a list right beside one of the same kind, only spaces and line endings
+between, become items of it under its header, and one between two such lists of the same header
+joins them, as in Word (`kind_list_beside`).
+
+A list or a quote is written round paragraphs of one flow. A paragraph that is all a document
+command's body holds counts, with others selected beside the command, as the command: `\list{…}`
+over `One.`, `\note{Two.}` and `Three.` gives three items, the second `\item{\note{Two.}}`; alone,
+it takes its kind inside the body, where its text is written, and so does a paragraph style
+(`\block(plain){\note{Two.}}` gives `\block(plain){\note{\block(lead){Two.}}}`): the scope round a
+call is not its text's own (`kind_flows`). A `\verbatim` is held whole by an item or a quote.
+
 A paragraph that cannot take the kind is passed over and the others take it, a list closing before
-it and opening again after it: a paragraph in a table cell or a caption, a `\verbatim`, and for a
-heading or a quote a list item. The command refuses only where no paragraph can
-(UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_BODY), or where the result would not parse as cleanly
+it and opening again after it: a paragraph in a table cell or a caption, for a heading a
+`\verbatim`, and for a heading or a quote a list item. The command refuses only where no paragraph can
+(UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_PROFILE), or where the result would not parse as cleanly
 as the source (a heading inside a `\emph` across paragraphs), nothing written. A caret on an empty line
 or in an empty paragraph makes it an [empty one](#empty-blocks), the caret in it (`emptyKind` in
 `vocabulary_source.ts`).
@@ -383,8 +402,11 @@ parse as cleanly as the source and a bound value must be of the field's kind, el
 written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
 touched; on a box it takes away only the part the paragraph writes (a line's paint or width, an
 edge, a corner), its record with its last part, leaving what the style gives, while `none` and `0`
-are written as values that stand over the style's. A paragraph that cannot take the change (a `\verbatim`) is passed over, and it refuses only where
-none can. The style bar's style, Clear Overrides and the removal of a style act on every paragraph
+are written as values that stand over the style's. A paragraph that cannot take the change is
+passed over, and it refuses only where none can: a `\verbatim` takes a text property and a style
+among its options, a paragraph field through its style alone (LANGUAGE "\verb, \verbatim"). A new
+option list is spelled `(name: value)`, `(name:value)` in compact source, and an option added to a
+list follows that list's spacing. The style bar's style, Clear Overrides and the removal of a style act on every paragraph
 touched alike; a style is a `\block`'s subject and an element's `style:` option (`\quote(style:
 lead)`, `\heading(place, style: lead)`), or a new `\block(style)` round a paragraph with no scope of
 its own. Update Style from Selection and New Style from Selection read one paragraph, and refuse a
@@ -542,6 +564,10 @@ with no blank line between is one source paragraph with it; Enter at that text's
 block writes an empty paragraph between them, as at a paragraph's end. The caret Enter leaves before the
 next paragraph's text, where that text starts inside a scope's header (`⏎⏎\strong{|ryn}`) whose
 place has no stop, stands at the first stop after it.
+
+In the body of a command declared `takes: inline`, as in a table cell, Enter writes `\newline`: that
+body holds no paragraphs, and a blank line in it would not lay out (`litryn_authored_command_body`,
+`litryn_live_call_declared`).
 
 | Target                                                                          | Source effect                                                                                                                             | Caret                         |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |

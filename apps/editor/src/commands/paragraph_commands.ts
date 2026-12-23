@@ -242,19 +242,25 @@ function resetParagraph(context: CommandContext, arg: unknown): Promise<Outcome>
 function styleParagraph(context: CommandContext, arg: unknown): Promise<Outcome> | Outcome {
     const { style, document } = arg as ParagraphStyle;
     if (style)
-        return write(context, document, (target) => ({ kind: 'paragraph-style', style, target }));
-    // None removes the style the paragraph's own scope names; one taken from round it stays.
+        return writeEach(context, document, (target) => ({
+            kind: 'paragraph-style',
+            style,
+            target,
+        }));
+    // None removes the style each paragraph's own scope names; one taken from round it stays.
+    // Refused before the session only where no paragraph selected names one.
     return write(
         context,
         document,
         (target) => ({ kind: 'paragraph-fields', target, action: 'remove-style' }),
-        (state) => (state.styleMixed || !state.style ? say('paragraph.no-style') : null),
+        (state) => (!state.styleMixed && !state.style ? say('paragraph.no-style') : null),
         say('paragraph.style-round-it'),
+        true,
     );
 }
 
-/** Every field the caret's paragraph writes itself: removed (`clear`), or moved into its style or
- * into a new style named `style`, which it then takes. */
+/** Every field the caret's paragraph writes itself: removed (`clear`, from every paragraph
+ * selected), or moved into its style or into a new style named `style`, which it then takes. */
 function ownFields(action: 'clear' | 'update-style' | 'new-style') {
     return (context: CommandContext, arg: unknown): Promise<Outcome> | Outcome => {
         const { document, style } = (arg ?? {}) as ParagraphAction & { style?: string };
@@ -271,6 +277,8 @@ function ownFields(action: 'clear' | 'update-style' | 'new-style') {
                 action === 'update-style' && (state.styleMixed || !state.style)
                     ? say('paragraph.no-own-style')
                     : null,
+            undefined,
+            action === 'clear',
         );
     };
 }

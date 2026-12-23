@@ -4,6 +4,7 @@
 #include "litryn/syntax.h"
 #include "realization_checks.h"
 #include "test.h"
+#include "text_bytes.h"
 #include "text_itemize.h"
 #include "typesetting.h"
 #include "typesetting_marks.h"
@@ -159,7 +160,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     litryn_utf8_decoder decoder = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
     {
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&decoder, litryn_typesetting_shape_text(q)[i]))
         {
             if (n == 4096)
                 return LITRYN_ERROR_LIMIT;
@@ -171,7 +172,8 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             start = i + 1;
         }
     }
-    if (b->ligature && q->logical_length == 2 && memcmp(q->utf8 + q->logical_start, "fi", 2) == 0)
+    if (b->ligature && q->logical_length == 2 &&
+        memcmp(litryn_typesetting_shape_text(q), "fi", 2) == 0)
     {
         n = 1;
         g[0].glyph = 999;
@@ -421,7 +423,8 @@ static bool bidi_scripts(void)
                     {
                         ++breaks;
                         CHECK(litryn_typesetting_scalar_at(&v, j).value == 10 &&
-                              s.text.utf8[litryn_typesetting_scalar_at(&v, j).logical_start] == 10);
+                              *text_at(&s.text,
+                                       litryn_typesetting_scalar_at(&v, j).logical_start) == 10);
                     }
                 CHECK(b.fonts + breaks == v.grapheme_count);
                 for (size_t j = 0; j < b.shapes; ++j)
@@ -1117,7 +1120,8 @@ static bool registered_shaping(void)
           litryn_text_mapping_get(&items, items.mapping_count - 1).owner.domain ==
               LITRYN_FLOW_AUTHORED);
     litryn_content_occurrence occurrence;
-    CHECK(litryn_content_realization_occurrence(realized.result, 0, &occurrence) == LITRYN_OK);
+    CHECK(litryn_content_realization_occurrence(realized.result, &(litryn_text_cursor){0}, 0,
+                                                &occurrence) == LITRYN_OK);
     CHECK(occurrence.generator.command != NULL && occurrence.generator.command->identity == 991);
     litryn_typesetting_destroy(shaped.result);
     litryn_content_realization_destroy(realized.result);
@@ -1741,12 +1745,17 @@ static bool shape_realized(const realized *r, backend *b, litryn_allocator a,
     return true;
 }
 
+static const litryn_text_chunk *chunk_at(const litryn_text_itemization_view *v, size_t i)
+{
+    return litryn_text_place_at(&(litryn_text_cursor){0}, v->chunks, i)->chunk;
+}
+
 /* Each chunk of `r` held `kept` times besides its itemization's hold when keepable. */
 static bool held(const realized *r, size_t extra, size_t kept)
 {
     for (size_t i = 0; i < r->text.paragraph_count; ++i)
     {
-        const litryn_text_chunk *c = r->text.chunks[i].chunk;
+        const litryn_text_chunk *c = chunk_at(&r->text, i);
         CHECK(c->keepable && c->references == extra + kept);
     }
     return true;
@@ -1775,8 +1784,8 @@ static bool kept_chunks(void)
     CHECK(realize(&f, set, &taken) && realize(&f, NULL, &other));
     litryn_text_chunk_set_destroy(set);
     for (size_t i = 0; i < paragraphs; ++i)
-        CHECK(taken.text.chunks[i].chunk == first.text.chunks[i].chunk &&
-              other.text.chunks[i].chunk != first.text.chunks[i].chunk);
+        CHECK(chunk_at(&taken.text, i) == chunk_at(&first.text, i) &&
+              chunk_at(&other.text, i) != chunk_at(&first.text, i));
     CHECK(held(&first, 2, 0) && held(&other, 1, 0));
 
     backend b = {0};
@@ -1823,7 +1832,7 @@ static bool kept_chunks(void)
      * for them, equal to those signed again from the kept chunks. */
     setup plain;
     CHECK(prepare(&plain, "one alpha\n\ntwo b\\format{e}ta\n\nthree gamma\n\nfour delta", 1));
-    CHECK(!plain.text.chunks[0].chunk->keepable);
+    CHECK(!chunk_at(&plain.text, 0)->keepable);
     litryn_typesetting_report bytes;
     CHECK(shape_retained(&plain, &b, a, patched.result, &bytes));
     CHECK(bytes.result == patched.result && bytes.work.kept_paragraphs == paragraphs &&
@@ -1851,7 +1860,7 @@ static bool kept_chunks(void)
 static bool chunks_held(const litryn_text_itemization_view *view, size_t count)
 {
     for (size_t i = 0; i < view->paragraph_count; ++i)
-        CHECK(view->chunks[i].chunk->references == count);
+        CHECK(chunk_at(view, i)->references == count);
     return true;
 }
 
@@ -1871,7 +1880,7 @@ static bool same_store(void)
     litryn_text_itemization_view other_text;
     CHECK(itemize(&s.f, s.typography, &other, &other_text));
     const size_t paragraphs = s.text.paragraph_count;
-    CHECK(paragraphs == 5 && other_text.chunks[0].chunk != s.text.chunks[0].chunk);
+    CHECK(paragraphs == 5 && chunk_at(&other_text, 0) != chunk_at(&s.text, 0));
     CHECK(chunks_held(&s.text, 1) && chunks_held(&other_text, 1));
     backend b = {0};
     litryn_typesetting_report cold;

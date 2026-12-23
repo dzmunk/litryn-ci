@@ -1286,7 +1286,7 @@ static bool maths_editing(void)
                   receipt.status == LITRYN_OK && receipt.update.committed);
             size_t length = 0;
             const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-            CHECK(strstr(bytes, "hyphenate:false){Lead " MA_MATHS " tail.}"));
+            CHECK(strstr(bytes, "hyphenate: false){Lead " MA_MATHS " tail.}"));
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
             MA_UNDO();

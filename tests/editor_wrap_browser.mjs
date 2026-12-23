@@ -415,11 +415,16 @@ try {
         await press('Home');
         const selected = await press('End', ['Shift']);
         assert(Math.abs(selected.x - fullEnd.x) < 0.02, 'Shift+End moves the focus to the end');
+        // The highlight, in the page's millimetres, covers the line from Home's place to End's.
+        const highlight = await b.evaluate(
+            `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return[...d.querySelectorAll('rect[data-native-edit=range]')].map(e=>{const p=e.closest('svg.page').getBoundingClientRect(),u=p.width/148,r=e.getBoundingClientRect();return{left:(r.left-p.left)/u,right:(r.right-p.left)/u,top:(r.top-p.top)/u,bottom:(r.bottom-p.top)/u}})})()`,
+        );
+        const onLine = highlight.filter((r) => r.top <= full.y && r.bottom >= full.y);
         assert(
-            await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-native-edit=range]').length>3`,
-            ),
-            'Shift+End selects the line',
+            onLine.length > 0 &&
+                Math.min(...onLine.map((r) => r.left)) < fullHome.x + 0.5 &&
+                Math.max(...onLine.map((r) => r.right)) > fullEnd.x - 0.5,
+            `Shift+End selects the line: ${JSON.stringify(onLine)}`,
         );
         assert.equal(await source(), example, 'navigation writes nothing');
         assert.deepEqual(b.errors, []);

@@ -276,14 +276,15 @@ typedef litryn_result (*litryn_typesetting_resolve_font_fn)(
 
 typedef struct litryn_typesetting_shape_request
 {
-    const unsigned char *utf8; /* Buffer in domain; never raw source spelling. */
+    /* The text from context_start, context_length bytes of it; never raw source spelling. */
+    const unsigned char *utf8;
     litryn_typesetting_text_domain domain;
     size_t logical_start, logical_length; /* Run byte range in domain. */
-    /* Contiguous available text in utf8. A provider reads context outside the run only as the
-     * joining types of its characters (TYPESETTING "A run's context"): never as input to a
-     * substitution or positioning lookup, so a run's glyphs follow from its own text, those types
-     * and the request's other fields. On each side only the sequence through
-     * the first nontransparent neighbour can matter. */
+    /* The text at hand around the run, which it lies in. A provider reads context outside the run
+     * only as the joining types of its characters (TYPESETTING "A run's context"): never as input
+     * to a substitution or positioning lookup, so a run's glyphs follow from its own text, those
+     * types and the request's other fields. On each side only the sequence through the first
+     * nontransparent neighbour can matter. */
     size_t context_start, context_length;
     /* Additional context outside context_start/length, in text order. Borrowed
      * valid UTF-8 slices let transformed input preserve context without flattening it. */
@@ -299,6 +300,13 @@ typedef struct litryn_typesetting_shape_request
     litryn_typesetting_direction direction;
     litryn_typesetting_script script;
 } litryn_typesetting_shape_request;
+
+/* The run's own bytes, logical_length of them. */
+static inline const unsigned char *
+litryn_typesetting_shape_text(const litryn_typesetting_shape_request *q)
+{
+    return q->utf8 + (q->logical_start - q->context_start);
+}
 
 /* Callback wire values are wider than stored glyphs so out-of-domain metrics/IDs
  * can be rejected without narrowing. Cluster starts are run-relative UTF-8 bytes.

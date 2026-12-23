@@ -1,5 +1,5 @@
-// The style bar at the top of Properties for text (the workspace design's Style): the caret
-// paragraph's style, chosen to give it another; `+n`, the fields written on the paragraph itself;
+// The style bar at the top of Properties for text (the workspace design's Style): the style of the
+// paragraphs selected, chosen to give each another; `+n`, the fields written on the paragraph itself;
 // and its menu, which gives the same style to the story or the selected text, moves the
 // paragraph's own fields into its style or into a new one, removes them, and opens Edit Style or
 // New Style from Preset. Each is one command and one Undo step; a refusal shows on the bar's
@@ -19,9 +19,13 @@ import { adoptSheet } from '../kit/adopt_sheet';
 // Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
 adoptSheet(styleBarCss);
 
-/** Why the style bar cannot act: its style and own fields belong to one paragraph at a time. */
+/** Why the style bar cannot act on what is selected: Update Style and New Style read one
+ * paragraph's own fields; a style, None and Clear Overrides act on every paragraph. */
 const single = (facts: ParagraphFacts | null) =>
     facts?.blocked || (facts && facts.paragraphs !== 1 ? say('paragraph.select-one') : '');
+/** Several paragraphs may write fields of their own though the first shown writes none. */
+const clearable = (facts: ParagraphFacts | null) =>
+    !!facts && !facts.blocked && (facts.paragraphs !== 1 || overrides(facts) > 0);
 
 /** How many of the paragraph's fields it writes itself rather than takes from a style. */
 const overrides = (facts: ParagraphFacts | null) => facts?.own.length ?? 0;
@@ -43,8 +47,8 @@ function ownItems(facts: ParagraphFacts | null, run: (id: string) => void): Menu
         {
             label: 'Clear Overrides',
             test: 'style-bar.clear-overrides',
-            disabled: !own || !!single(facts),
-            reason: ownReason,
+            disabled: !clearable(facts),
+            reason: facts?.blocked || say('properties.no-overrides'),
             onSelect: () => run('paragraph.clear-overrides'),
         },
         {
@@ -111,7 +115,7 @@ function showStyles(field: StyleField, facts: ParagraphFacts | null) {
     field.setChoices(options);
     if (!typingIn(select)) select.value = facts?.style ?? '';
     field.setMixed(!!facts && facts.style === null);
-    field.setDisabled(!facts || !!single(facts));
+    field.setDisabled(!facts || !!facts.blocked);
 }
 
 /** `+n`, hidden when the paragraph writes nothing itself. */

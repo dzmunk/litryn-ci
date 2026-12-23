@@ -2420,7 +2420,8 @@ static bool realize_generated(void)
                                    : i == 1 ? "B. after."
                                             : "Second."));
             litryn_content_occurrence first;
-            CHECK(litryn_content_realization_occurrence(report.result, 0, &first) == LITRYN_OK &&
+            CHECK(litryn_content_realization_occurrence(report.result, &(litryn_text_cursor){0}, 0,
+                                                        &first) == LITRYN_OK &&
                   first.generator.lua && first.generator.source_id.value == source_id.value);
             litryn_content_realization_destroy(report.result);
         }

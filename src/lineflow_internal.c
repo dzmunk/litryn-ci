@@ -1783,14 +1783,16 @@ bool litryn_flow_serves(const litryn_flow_engine *b, const litryn_linebreak_resu
  * tells (litryn_fixed_tracking_line): not a word space, a tab or a drop cap, not ending inside a
  * grapheme cluster, and some glyph advance in its unit (it and the JOINED clusters of its run
  * before it). Shaped text is original, so its logical bytes are the ones composition displays. */
-static bool tracked_cluster(const builder *b, const unsigned char *utf8, size_t i)
+static bool tracked_cluster(const builder *b, const litryn_text_itemization_view *items,
+                            litryn_text_cursor *text, size_t i)
 {
     const litryn_typesetting_cluster c_value = litryn_typesetting_cluster_at(&b->text, i);
     const litryn_typesetting_cluster *c = &c_value;
     const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(&b->text, c->run);
     const litryn_typesetting_run_view *r = &r_at;
     if ((c->flags & (LITRYN_TYPESETTING_CLUSTER_TAB | LITRYN_TYPESETTING_CLUSTER_JOINED)) ||
-        r->record->drop_cap || (c->logical_length == 1 && utf8[c->logical_start] == 0x20))
+        r->record->drop_cap ||
+        (c->logical_length == 1 && litryn_text_byte_at(items, text, c->logical_start) == 0x20))
     {
         return false;
     }
@@ -1820,6 +1822,7 @@ static litryn_result tracking_points(builder *b)
         return LITRYN_ERROR_LIMIT;
     }
     TRY(litryn_vector_reserve_exact(&b->tracking, b->text.cluster_count + 1));
+    litryn_text_cursor text = {0};
     tracking_point at = {0};
     TRY(litryn_vector_append(&b->tracking, &at, 1));
     size_t run = SIZE_MAX;
@@ -1839,7 +1842,7 @@ static litryn_result tracking_points(builder *b)
                 TRY(litryn_fixed_tracking_amount(&r->record->key, &amount));
             }
         }
-        if (tracked_cluster(b, items.utf8, i))
+        if (tracked_cluster(b, &items, &text, i))
         {
             b->tracking_floor = amount < b->tracking_floor ? amount : b->tracking_floor;
             TRY(add_signed(at.sum, amount, &at.sum));
@@ -1908,8 +1911,9 @@ litryn_result litryn_flow_desired_change(const litryn_flow_engine *b, size_t wor
 
 /* A shaped cluster's desired letter spacing class (litryn_desired_letter_eligible); its run's
  * amount is the request's. Shaped text is original, so its logical bytes are the displayed ones. */
-static litryn_result desired_class(const builder *b, const unsigned char *utf8, size_t i,
-                                   litryn_layout_unit letter, litryn_desired_class *out)
+static litryn_result desired_class(const builder *b, const litryn_text_itemization_view *items,
+                                   litryn_text_cursor *text, size_t i, litryn_layout_unit letter,
+                                   litryn_desired_class *out)
 {
     const litryn_typesetting_cluster c_value = litryn_typesetting_cluster_at(&b->text, i);
     const litryn_typesetting_cluster *c = &c_value;
@@ -1928,8 +1932,9 @@ static litryn_result desired_class(const builder *b, const unsigned char *utf8, 
     bool eligible = false;
     TRY(litryn_desired_letter_eligible(
         &r->record->key, r->record->units_per_em, design,
-        c->logical_length && !(c->logical_length == 1 && utf8[c->logical_start] == 0x20), true,
-        &eligible));
+        c->logical_length &&
+            !(c->logical_length == 1 && litryn_text_byte_at(items, text, c->logical_start) == 0x20),
+        true, &eligible));
     if (eligible)
     {
         *out = (litryn_desired_class){.face = r->record->face,
@@ -1990,6 +1995,7 @@ litryn_result litryn_flow_desired_index(litryn_flow_engine *b, litryn_desired_fn
     {
         status = litryn_vector_append(&b->desired, &at, 1);
     }
+    litryn_text_cursor text = {0};
     litryn_desired_class next = {0};
     for (size_t i = 0; status == LITRYN_OK && any && i < b->text.cluster_count; ++i)
     {
@@ -2000,7 +2006,7 @@ litryn_result litryn_flow_desired_index(litryn_flow_engine *b, litryn_desired_fn
         const litryn_desired_spacing d = runs[c->run];
         litryn_layout_unit word = 0;
         if (d.word && !(c->flags & LITRYN_TYPESETTING_CLUSTER_TAB) && c->logical_length == 1 &&
-            items.utf8[c->logical_start] == 0x20)
+            litryn_text_byte_at(&items, &text, c->logical_start) == 0x20)
         {
             int64_t design = 0;
             for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
@@ -2013,7 +2019,7 @@ litryn_result litryn_flow_desired_index(litryn_flow_engine *b, litryn_desired_fn
         litryn_desired_class here = next;
         if (status == LITRYN_OK && !i)
         {
-            status = desired_class(b, items.utf8, i, d.letter, &here);
+            status = desired_class(b, &items, &text, i, d.letter, &here);
         }
         litryn_layout_unit letter = 0;
         if (status == LITRYN_OK && i + 1 < b->text.cluster_count)
@@ -2021,7 +2027,7 @@ litryn_result litryn_flow_desired_index(litryn_flow_engine *b, litryn_desired_fn
             const litryn_typesetting_cluster z_value =
                 litryn_typesetting_cluster_at(&b->text, i + 1);
             const litryn_typesetting_cluster *z = &z_value;
-            status = desired_class(b, items.utf8, i + 1, runs[z->run].letter, &next);
+            status = desired_class(b, &items, &text, i + 1, runs[z->run].letter, &next);
             if (status == LITRYN_OK &&
                 litryn_typesetting_run_at(&b->text, z->run).paragraph == r->paragraph)
             {
@@ -2064,7 +2070,8 @@ litryn_result litryn_flow_desired_class(const litryn_flow_engine *b, size_t clus
     litryn_text_itemization_view items;
     TRY(litryn_text_itemization_get(b->text.itemization, &items));
     const litryn_desired_spacing *runs = b->desired_runs.data;
-    return desired_class(b, items.utf8, cluster,
+    litryn_text_cursor text = {0};
+    return desired_class(b, &items, &text, cluster,
                          runs[litryn_typesetting_cluster_at(&b->text, cluster).run].letter, out);
 }
 

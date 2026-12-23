@@ -32,34 +32,20 @@ typedef struct litryn_native_remade
 } litryn_native_remade;
 
 /* The story's labels with each one's first placed line, and the first placed line of each of its
- * headings, figures and tables (p's labels, headings, placed_figures and placed_tables), read page
- * by page: each page's in placed_pages and placed_items, its lines relative to its first. A page
- * whose lines are a page of the last capture `was` (its line chunk's id), with the paragraphs it
- * starts the semantic lists took from that page's unmade (none in a run of `remade`, ascending;
- * NULL: every chunk made anew), takes that page's; every other page is read from its lines. Then
- * the lists are put together from the pages, in time linear in the pages and what they place;
- * with `verify` they are compared with the walk of every line (litryn_native_places_whole), a
- * difference refused. *by_page false, nothing made, where the display's lines do not stand in
- * their paragraphs' order page after page: the caller walks every line. `counted` gains the pages
- * read (made), the places taken (copied), and the lines read and runs of pages taken (walked). */
-/* p's placed_pages and placed_items made empty. */
-litryn_result litryn_native_page_places_init(litryn_native_presentation *p, litryn_allocator a);
-litryn_result litryn_native_page_places(
+ * headings, figures and tables (p's labels, headings, placed_figures and placed_tables). What each
+ * paragraph places is kept (p's placed_items): with the last capture `was` and the runs its
+ * semantic lists made again (`remade`, ascending; NULL: every chunk made anew), the paragraphs
+ * outside those runs keep its items and only the others are read. Then the lists are put together
+ * from the items, each one's line found through the composition the display holds: no line of the
+ * display is read, but under `verify`, where every one is and a difference refused. `counted`
+ * gains the paragraphs read (made) and the items kept (copied). */
+litryn_result litryn_native_places(
     litryn_allocator a, litryn_native_presentation *p, const litryn_text_itemization_view *items,
     const litryn_text_display_view *display, const litryn_authored_result *authored,
     const litryn_live_native_policy *policy, const litryn_native_presentation *was,
-    const litryn_vector *remade, bool verify, litryn_stage_count *counted, bool *by_page);
-
-/* The same lists made by walking every line of `p`'s display, appended to `out`'s (p itself, or
- * an oracle's): each paragraph's labels (read from p's semantic lists) on its first placed line,
- * then each margin figure's on the line holding its object; each heading's, figure's and table's
- * first placed line. */
-litryn_result litryn_native_places_whole(const litryn_native_presentation *p,
-                                         litryn_native_presentation *out,
-                                         const litryn_text_itemization_view *items,
-                                         const litryn_text_display_view *display,
-                                         const litryn_authored_result *authored,
-                                         const litryn_live_native_policy *policy);
+    const litryn_vector *remade, bool verify, litryn_stage_count *counted);
+/* p's placed_items made empty. */
+litryn_result litryn_native_places_init(litryn_native_presentation *p, litryn_allocator a);
 
 /* How many of taken->made the composer must check to hold the first pass.
  * Zero refuses the hold, including a target in any of those paragraphs. */

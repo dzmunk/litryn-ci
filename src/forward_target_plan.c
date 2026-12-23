@@ -540,9 +540,9 @@ litryn_result litryn_forward_text_piece(const litryn_evaluated_snapshot *s,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     size_t hint = 0;
-    size_t item_at = 0;
+    litryn_text_cursor item_at = {0};
     size_t probes = 0;
-    size_t mapped = 0;
+    litryn_text_cursor mapped = {0};
     size_t covered = at;
     size_t held = SIZE_MAX;
     const size_t first = litryn_text_item_search(&s->records, &item_at, LITRYN_TEXT_ITEM_ENDS_PAST,

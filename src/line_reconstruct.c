@@ -286,6 +286,13 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
     }
     TRY(litryn_typesetting_scalars_read(&b->text, first, last - first, &b->scalars));
     const litryn_typesetting_scalar *scalars = (const litryn_typesetting_scalar *)b->scalars.data;
+    litryn_text_cursor held = {0};
+    const unsigned char *text =
+        litryn_text_bytes_at(&b->input, &held, run->context_start, run->record->context_length);
+    if (!text)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     void *token = NULL;
     for (size_t i = first; i < last;)
     {
@@ -303,15 +310,16 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
         blank.value = ' ';
         blank.kind = LITRYN_TEXT_ITEM_TEXT;
         blank.logical_length = 1;
-        litryn_typesetting_font_request q = {.key = run->record->key,
-                                             .family = family,
-                                             .language = language,
-                                             .utf8 = note ? (const unsigned char *)" "
-                                                          : b->input.utf8 + g->logical_start,
-                                             .logical_start = g->logical_start,
-                                             .logical_length = note ? 1 : g->logical_length,
-                                             .scalars = note ? &blank : scalars + (i - first),
-                                             .scalar_count = g->scalar_count};
+        litryn_typesetting_font_request q = {
+            .key = run->record->key,
+            .family = family,
+            .language = language,
+            .utf8 =
+                note ? (const unsigned char *)" " : text + (g->logical_start - run->context_start),
+            .logical_start = g->logical_start,
+            .logical_length = note ? 1 : g->logical_length,
+            .scalars = note ? &blank : scalars + (i - first),
+            .scalar_count = g->scalar_count};
         litryn_typesetting_font font = {0};
         ++b->report.work.egcs;
         ++b->report.work.resolver_calls;
@@ -332,7 +340,7 @@ static litryn_result shape(builder *b, size_t run_index, size_t start, size_t en
         }
         i += g->scalar_count;
     }
-    litryn_typesetting_shape_request q = {.utf8 = b->input.utf8,
+    litryn_typesetting_shape_request q = {.utf8 = text,
                                           .logical_start = start,
                                           .logical_length = end - start,
                                           .context_start = run->context_start,

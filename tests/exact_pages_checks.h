@@ -95,6 +95,85 @@ static bool exact_pages_are_a_set(void)
     return true;
 }
 
+/* A box or a table broken across pages is open where it breaks (LANGUAGE §6, §8): a page in the
+ * middle of it, alone asked for among pages whose lines a letter typed far before it left unplaced
+ * (litryn_text_layout_request.places), paints as the whole session's does: a box of one paragraph
+ * longer than any glyph run, one of paragraphs of one line, so that it breaks between two that
+ * share no run, and a table of such rows. */
+static bool broken_boxes_reach_their_other_pages(void)
+{
+    static const struct
+    {
+        const char *head, *apart, *tail;
+        size_t each, words; /* `apart` after each of so many words. */
+    } kinds[] = {{"\\block(boxed){", "", "}", 900, 900},
+                 {"\\block(boxed){", "\n\n", "}", 1, 240},
+                 {"\\table(stroke:1pt,column-widths:[1fr],cell-inset:4pt){\\row{", "}\n\\row{",
+                  "}}", 1, 240}};
+
+    for (size_t kind = 0; kind < sizeof(kinds) / sizeof(kinds[0]); ++kind)
+    {
+        size_t n = (size_t)snprintf(
+            source, CAP,
+            "\\style(basic,font-size:12pt,leading:18pt,space-before:0pt,space-after:0pt)\n"
+            "\\style(boxed,base:basic,stroke:black,inset:4pt)\n\\document(style:basic)\n"
+            "\\paginate(a,width:3in,height:2.5in,margin:0.25in){Typed here.\n\n");
+        for (size_t k = 0; k < 24; ++k)
+        {
+            n += (size_t)snprintf(source + n, CAP - n, "Before %zu.\n\n", k);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "%s", kinds[kind].head);
+        for (size_t k = 0; k < kinds[kind].words; ++k)
+        {
+            n += (size_t)snprintf(source + n, CAP - n, "Word%zu %s", k,
+                                  k % kinds[kind].each == kinds[kind].each - 1 ? kinds[kind].apart
+                                                                               : "");
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "End.%s\n\n", kinds[kind].tail);
+        for (size_t k = 0; k < 24; ++k)
+        {
+            n += (size_t)snprintf(source + n, CAP - n, "After %zu.\n\n", k);
+        }
+        n += (size_t)snprintf(source + n, CAP - n, "Last.}\n");
+        session t[2];
+        CHECK(open_stopping(t, source, n, 1));
+        t[1].native.exact_set = true;
+        litryn_vector whole[2] = {0};
+        CHECK(stopping_edit(t, 1, "Typed here.", "Typed Z here.", whole));
+        const size_t pages = sections_pages(&whole[0]);
+        litryn_vector_destroy(&whole[0]);
+        litryn_vector_destroy(&whole[1]);
+        CHECK(pages > 24);
+        const size_t middle = pages / 2;
+        const char *const typed[] = {"Typed Z here.", "Typed ZZ here.", "Typed ZZZ here."};
+        for (size_t k = 0; k < 2; ++k)
+        {
+            t[1].native.exact_from = middle + k;
+            CHECK(stopping_edit(t, middle + k + 1, typed[k], typed[k + 1], whole));
+            t[1].native.exact_from = 0;
+            unsigned char states[512];
+            CHECK(pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
+                  page_states(&whole[1], pages, states) && (states[middle + k] & 1) &&
+                  !(states[middle - 2] & 1) && !(states[middle + 3] & 1));
+            const char *from[2] = {0};
+            for (size_t p = 0; p < pages; ++p)
+            {
+                const unsigned char *x, *y;
+                size_t xn, yn;
+                CHECK(page_paint_from(&whole[0], &from[0], p, &x, &xn) &&
+                      page_paint_from(&whole[1], &from[1], p, &y, &yn));
+                CHECK(!(states[p] & 1) || (xn == yn && !memcmp(x, y, xn)));
+            }
+            litryn_vector_destroy(&whole[0]);
+            litryn_vector_destroy(&whole[1]);
+        }
+        session_close(&t[0]);
+        session_close(&t[1]);
+    }
+    puts("PASS a box and a table broken across pages are open there, their other pages pending");
+    return true;
+}
+
 /* A source boundary can occur in two segments. A moved slice can start before
  * the chunk's old first position, even through zero. Check all closed ranges
  * against the absolute positions in capture order, including a stop with no source. */

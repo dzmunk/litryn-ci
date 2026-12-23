@@ -431,7 +431,7 @@ try {
         await b.evaluate(answerAsks('walk'));
         await click(hook('insert.figure'));
         await b.wait(() =>
-            app.snapshot().projection.includes('\\figure(walk){\\caption{Caption}}'),
+            app.snapshot().projection.includes('\\figure(walk){\n  \\caption{Caption}\n}'),
         );
         await current();
         await b.wait(async () => !!(await outline('Figure 1 · Caption · No picture')));

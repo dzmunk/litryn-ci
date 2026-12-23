@@ -87,26 +87,38 @@ test("Source's caret writes the paragraph its reading maps it to on the page", a
     assert.deepEqual((changes[0]!.change as { target: string[] }).target, ['m']);
 });
 
-test('a field over several paragraphs is one change; their style is chosen one at a time', async () => {
-    const { context, changes } = setup({ paragraphs: 2 });
-    const set = { field: 'hyphenate', value: '0', document: '1' };
-    assert.deepEqual(await run('paragraph.set', context, set), { kind: 'ok' });
-    assert.equal(changes.length, 1);
-    const style = await run('paragraph.set-style', context, { style: 'Body', document: '1' });
-    assert.match((style as { reason: string }).reason, /one paragraph/);
-    assert.equal(changes.length, 1);
+test('a field, a style, None and Clear Overrides over several paragraphs are each one change', async () => {
+    const { context, changes } = setup({ paragraphs: 2, style: 3 });
+    for (const [id, arg] of [
+        ['paragraph.set', { field: 'hyphenate', value: '0', document: '1' }],
+        ['paragraph.set-style', { style: 'Body', document: '1' }],
+        ['paragraph.set-style', { style: '', document: '1' }],
+        ['paragraph.clear-overrides', { document: '1' }],
+    ] as const)
+        assert.deepEqual(await run(id, context, arg), { kind: 'ok' }, id);
+    assert.deepEqual(
+        changes.map(({ change }) => {
+            const made = change as { action?: string; kind: string };
+            return made.action ?? made.kind;
+        }),
+        ['paragraph-composition', 'paragraph-style', 'remove-style', 'clear'],
+    );
+    // Negative control: Update Style from Selection reads one paragraph's own fields.
+    const update = await run('paragraph.update-style', context, { document: '1' });
+    assert.match((update as { reason: string }).reason, /one paragraph/);
+    assert.equal(changes.length, 4);
 });
 
-test('no mapped caret, several paragraphs given a style or a bad value refuse with no change', async () => {
+test('no mapped caret, paragraphs with no style given None, or a bad value refuse with no change', async () => {
     const reason = async (context: CommandContext, arg: object, id = 'paragraph.set') =>
         ((await run(id, context, arg)) as { reason: string }).reason;
     const hyphenate = { field: 'hyphenate', value: '0', document: '1' };
     const source = setup({ onPage: false });
     assert.match(await reason(source.context, hyphenate), /could not be read/);
-    const several = setup({ paragraphs: 2 });
+    const several = setup({ paragraphs: 2, style: 0 });
     assert.match(
-        await reason(several.context, { style: 'Body', document: '1' }, 'paragraph.set-style'),
-        /one paragraph/,
+        await reason(several.context, { style: '', document: '1' }, 'paragraph.set-style'),
+        /takes no style/,
     );
     const values = setup();
     assert.match(

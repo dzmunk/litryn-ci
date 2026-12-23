@@ -7,7 +7,14 @@ import { say } from './messages/say';
 export function placeForm(
     graph: PublishingState,
     artwork: string,
-    ports: { page: () => string; change: (change: PublishingChange) => Promise<boolean> },
+    ports: {
+        page: () => string;
+        change: (
+            change: PublishingChange,
+            seen: PublishingState,
+            refused: string,
+        ) => Promise<string>;
+    },
     report: (text: string) => void,
 ) {
     const form = document.createElement('form');
@@ -34,12 +41,11 @@ export function placeForm(
         const inputs = required
             .map((input, k): [string, string] => [input.id, fields[k]!.value.trim()])
             .filter(([, value]) => value);
-        void ports
-            .change({ kind: 'use-place', artwork, pageId: ports.page(), inputs })
-            .then((placed) => {
-                if (!placed) report(say('layers.place-refused', { artwork }));
-                else for (const field of fields) field.value = '';
-            });
+        const asked = { kind: 'use-place' as const, artwork, pageId: ports.page(), inputs };
+        void ports.change(asked, graph, say('layers.place-refused', { artwork })).then((said) => {
+            report(said);
+            if (!said) for (const field of fields) field.value = '';
+        });
     });
     return form;
 }

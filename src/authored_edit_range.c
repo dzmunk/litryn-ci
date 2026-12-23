@@ -733,6 +733,52 @@ static bool strictly_inside(litryn_authored_origin o, size_t at)
     return !o.source_entry && o.start < at && at - o.start < o.length;
 }
 
+/* The body of call `node` holding source position `at`, null for none. */
+static litryn_result body_holding(const litryn_authored_result *result, litryn_authored_handle node,
+                                  const litryn_authored_node_info *info, size_t at,
+                                  litryn_authored_handle *body)
+{
+    *body = litryn_authored_handle_null();
+    litryn_result status = LITRYN_OK;
+    for (size_t e = 0; status == LITRYN_OK && e < info->entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        litryn_authored_origin whole;
+        status = litryn_authored_result_entry(result, node, e, &entry);
+        if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            status = litryn_edit_node_whole(result, entry.target, &whole);
+            if (status == LITRYN_OK && strictly_inside(whole, at))
+            {
+                *body = entry.target;
+            }
+        }
+    }
+    return status;
+}
+
+/* The child of `node` holding source position `at`, null for none. */
+static litryn_result child_holding(const litryn_authored_result *result,
+                                   litryn_authored_handle node, size_t children, size_t at,
+                                   litryn_authored_handle *child,
+                                   litryn_authored_edit_measurement *work)
+{
+    *child = litryn_authored_handle_null();
+    size_t low = 0;
+    litryn_result status = litryn_edit_range_child_before(result, node, children, at, &low, work);
+    litryn_authored_handle found;
+    litryn_authored_origin whole;
+    if (status == LITRYN_OK && low)
+    {
+        status = litryn_edit_range_format_child(result, node, low - 1, &found, &whole, work);
+        if (status == LITRYN_OK && strictly_inside(whole, at))
+        {
+            *child = found;
+        }
+    }
+    return status;
+}
+
 static litryn_result cell_at(const litryn_authored_result *result, litryn_authored_handle content,
                              size_t at, cell_place *out)
 {
@@ -755,21 +801,8 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
             {
                 return status;
             }
-            litryn_authored_handle body = litryn_authored_handle_null();
-            for (size_t e = 0; status == LITRYN_OK && e < info.entry_count; ++e)
-            {
-                litryn_authored_entry entry;
-                litryn_authored_origin whole;
-                status = litryn_authored_result_entry(result, node, e, &entry);
-                if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
-                {
-                    status = litryn_edit_node_whole(result, entry.target, &whole);
-                    if (status == LITRYN_OK && strictly_inside(whole, at))
-                    {
-                        body = entry.target;
-                    }
-                }
-            }
+            litryn_authored_handle body;
+            status = body_holding(result, node, &info, at, &body);
             if (status != LITRYN_OK || !litryn_authored_handle_is_valid(body))
             {
                 return status;
@@ -821,22 +854,79 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
                 out->part += kind.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
             }
         }
-        size_t low = 0;
-        status = litryn_edit_range_child_before(result, node, info.child_count, at, &low, &work);
         litryn_authored_handle child;
-        litryn_authored_origin whole;
-        if (status != LITRYN_OK || !low)
-        {
-            return status;
-        }
-        status = litryn_edit_range_format_child(result, node, low - 1, &child, &whole, &work);
-        if (status != LITRYN_OK || !strictly_inside(whole, at))
+        status = child_holding(result, node, info.child_count, at, &child, &work);
+        if (status != LITRYN_OK || !litryn_authored_handle_is_valid(child))
         {
             return status;
         }
         node = child;
     }
     return LITRYN_OK;
+}
+
+litryn_result litryn_authored_held_bodies(const litryn_authored_result *result,
+                                          litryn_authored_handle content, size_t at,
+                                          litryn_vector *out)
+{
+    if (!result || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_handle node = content;
+    while (litryn_authored_handle_is_valid(node))
+    {
+        litryn_authored_node_info info;
+        litryn_authored_handle inner = litryn_authored_handle_null();
+        litryn_result status = litryn_authored_result_node(result, node, &info);
+        const bool call = info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION;
+        if (status == LITRYN_OK)
+        {
+            status = call ? body_holding(result, node, &info, at, &inner)
+                          : child_holding(result, node, info.child_count, at, &inner, &work);
+        }
+        if (status == LITRYN_OK && call && litryn_authored_handle_is_valid(inner))
+        {
+            const litryn_authored_held_body held = {node, inner};
+            status = litryn_vector_append(out, &held, 1);
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        node = inner;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_command_body(const litryn_authored_result *result,
+                                           litryn_authored_handle content, size_t at,
+                                           litryn_vector *held, litryn_authored_handle *out_call)
+{
+    if (!out_call)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_call = litryn_authored_handle_null();
+    litryn_result status = litryn_authored_held_bodies(result, content, at, held);
+    const litryn_authored_held_body *bodies = held->data;
+    for (size_t i = held->length; status == LITRYN_OK && i-- > 0;)
+    {
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(result, bodies[i].call, &construct);
+        if (status == LITRYN_OK && construct.core_form != LITRYN_AUTHORED_CORE_STYLE &&
+            construct.core_form != LITRYN_AUTHORED_CORE_LINK &&
+            construct.core_form != LITRYN_AUTHORED_CORE_CODE)
+        {
+            /* A built-in's body has paragraphs of its own. */
+            *out_call = construct.core_form == LITRYN_AUTHORED_CORE_NONE
+                            ? bodies[i].call
+                            : litryn_authored_handle_null();
+            break;
+        }
+    }
+    return status;
 }
 
 litryn_result litryn_authored_cell_boundary(const litryn_authored_result *result,
@@ -1286,7 +1376,8 @@ static litryn_result paragraph_scope_range_create(
     const bool element = construct.core_form == LITRYN_AUTHORED_CORE_HEADING;
     style_option = construct.core_form == LITRYN_AUTHORED_CORE_ITEM ||
                    construct.core_form == LITRYN_AUTHORED_CORE_CAPTION ||
-                   construct.core_form == LITRYN_AUTHORED_CORE_CELL || element;
+                   construct.core_form == LITRYN_AUTHORED_CORE_CELL || element ||
+                   construct.core_form == LITRYN_AUTHORED_CORE_LISTING;
     if (construct.core_form == LITRYN_AUTHORED_CORE_BLOCK && construct.has_name)
     {
         /* A \\quote, \\title or \\author is a block too, its style an option as an element's. */
@@ -1520,6 +1611,23 @@ static litryn_result paragraph_scope_range_create(
     *p = (format_paragraph){.owner = style,
                             .start = request->selection.start,
                             .end = request->selection.start + request->selection.length};
+    if (construct.core_form == LITRYN_AUTHORED_CORE_LISTING)
+    {
+        /* A \\verbatim's text is literal and nothing is written in it: its own options alone
+         * change, for all of it. */
+        litryn_authored_origin text;
+        status = litryn_edit_node_whole(request->result, body, &text);
+        ++work.authored_records_inspected;
+        if (status == LITRYN_OK &&
+            (text.source_entry || p->start < text.start || p->end > text.start + text.length))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        }
+        p->current.paragraph = whole;
+        p->current.visible_start = p->current.leaf_start = p->start;
+        p->current.visible_end = p->current.leaf_end = p->end;
+        goto done;
+    }
     litryn_authored_profile_context root;
     /* A windowed caller's window and realized objects hold in the scope's body too. A list
      * item's or a table cell's body is block text, its paragraph a Paragraph of its own: the one
@@ -2782,6 +2890,22 @@ static litryn_result format_range_plan(
         }
     }
     count = normalized;
+    for (size_t i = 0; i < count; ++i)
+    {
+        for (size_t p = 0; status == LITRYN_OK && p < range->count; ++p)
+        {
+            const litryn_authored_formatted_text *text = &range->paragraphs[p].current;
+            if (edits[i].start >= text->paragraph.start &&
+                edits[i].start - text->paragraph.start <= text->paragraph.length)
+            {
+                status = litryn_edit_format_rejoin_code(r, text->projection, &edits[i], &work);
+            }
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
     bool end_shield = false;
     for (size_t i = 0; i < count; ++i)
     {
@@ -3290,8 +3414,7 @@ static litryn_result options_spaced(const litryn_authored_paragraph_text_request
 /* An element's new paragraph style: its own `style:` option (LANGUAGE §6), written first in its
  * options, spaced as they are (`\\item(style: lead, align: end)`), after a heading's id
  * (`\\heading(place, style: lead)`), or as its one option after its name
- * (`\\caption(style:lead)`). An existing one is replaced in place
- * by the caller. */
+ * (`\\caption(style: lead)`). An existing one is replaced in place by the caller. */
 static litryn_result style_option_plan(litryn_allocator allocator,
                                        const litryn_authored_format_range *range,
                                        const unsigned char *name, size_t length,
@@ -3357,7 +3480,7 @@ static litryn_result style_option_plan(litryn_allocator allocator,
     }
     else
     {
-        status = litryn_spelling_add(&opening, "(style:");
+        status = litryn_spelling_add(&opening, "(style: ");
         status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
         status = status == LITRYN_OK ? litryn_spelling_add(&opening, ")") : status;
         at = call.start + call.length;

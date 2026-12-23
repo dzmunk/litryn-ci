@@ -745,18 +745,21 @@ litryn_result litryn_native_scene_frame_unit(litryn_quantity_length v, litryn_la
 }
 
 /* The column of display line `local` that a paragraph box spans, where layout placed it: a nudged
- * line's box stands moved with it (litryn_glyph_geometry_line.nudge), its box does not. */
+ * line's box stands moved with it (litryn_glyph_geometry_line.nudge), its box does not. A line not
+ * placed (litryn_text_display_page_held) has its column's. */
 static litryn_line_box box_column(const litryn_text_display_view *d, size_t local)
 {
-    if (d->lanes)
+    const size_t page = litryn_text_display_line_page(d, local);
+    if (d->lanes || !litryn_text_display_page_held(d, page))
     {
-        return litryn_text_display_line_column(d, local);
+        return litryn_text_display_page_box(d, page, local, true);
     }
-    litryn_line_box box = litryn_text_display_line_box(d, local);
-    box.left -= litryn_text_display_line_placed(d, local)->nudge[0];
-    box.right -= litryn_text_display_line_placed(d, local)->nudge[0];
-    box.top -= litryn_text_display_line_placed(d, local)->nudge[1];
-    box.bottom -= litryn_text_display_line_placed(d, local)->nudge[1];
+    litryn_line_box box = litryn_text_display_page_box(d, page, local, false);
+    const litryn_layout_unit *nudge = litryn_text_display_page_placed(d, page, local)->nudge;
+    box.left -= nudge[0];
+    box.right -= nudge[0];
+    box.top -= nudge[1];
+    box.bottom -= nudge[1];
     return box;
 }
 
@@ -838,7 +841,8 @@ static litryn_result paint_frame_rules(paint_stream *t, litryn_publishing_frame_
         {
             break;
         }
-        if (at.definition != holder.definition || !d->framed)
+        if (at.definition != holder.definition || !d->framed ||
+            !litryn_text_display_page_held(d, litryn_text_display_line_page(d, ref.local)))
         {
             continue;
         }

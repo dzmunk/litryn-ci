@@ -41,11 +41,14 @@ litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model,
  * a nudged line (litryn_glyph_geometry_line.nudge) so its regions stand in it; with `column`, its
  * column's, which stays. */
 litryn_result litryn_text_display_frame_line_box(const litryn_publishing_flow_view *flow,
+                                                 litryn_publishing_flow_lines *lines,
                                                  const litryn_glyph_geometry_line *line,
                                                  litryn_line_box *out, litryn_line_box *column_out)
 {
     REQUIRE(line->input_line < flow->placed_lines);
-    const litryn_publishing_flow_line *placed = &flow->lines[line->input_line];
+    const litryn_publishing_flow_line placed_at =
+        litryn_publishing_flow_line_at(lines, line->input_line);
+    const litryn_publishing_flow_line *placed = &placed_at;
     const size_t column = placed->column;
     REQUIRE(column < flow->column_count);
     const litryn_publishing_column_box *box = &flow->columns[column].box;
@@ -444,6 +447,7 @@ litryn_result litryn_text_display_signer_rebind(litryn_text_display_signer *g,
     if (flow && g->framed)
     {
         TRY(litryn_publishing_flow_get(flow, &g->flow));
+        TRY(litryn_publishing_flow_read(flow, &g->flow_lines));
         TRY(litryn_publishing_get(g->flow.publishing, &g->model));
     }
     return LITRYN_OK;
@@ -489,6 +493,7 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
     if (s == LITRYN_OK && flow)
     {
         s = litryn_publishing_flow_get(flow, &g->flow);
+        s = s == LITRYN_OK ? litryn_publishing_flow_read(flow, &g->flow_lines) : s;
         if (s == LITRYN_OK)
         {
             s = litryn_publishing_get(g->flow.publishing, &g->model);
@@ -547,8 +552,7 @@ litryn_result litryn_text_display_signer_create(litryn_allocator a,
         for (size_t i = 0; s == LITRYN_OK && i < o->exact_pages; ++i)
         {
             const litryn_display_signatures *block = o->signatures[i];
-            const size_t n = block->page_bytes;
-            if (!n || !litryn_text_display_page_exact(o, i))
+            if (!block || !block->page_bytes || !litryn_text_display_page_exact(o, i))
             {
                 continue;
             }
@@ -639,8 +643,8 @@ static const litryn_text_display_view *signature_source(const litryn_text_displa
     return g->indexed ? litryn_text_display_view_of(g->q->previous) : NULL;
 }
 
-/* Whether the plan generation's page at the same index has the same counts and box, its lines
- * from `first` on. */
+/* Whether the plan generation's page at the same index is signed, with the same counts and box, its
+ * lines from `first` on. */
 static bool same_head(const litryn_text_display_view *o, size_t page,
                       const litryn_glyph_geometry_page *record, const litryn_page_box *box,
                       size_t first)
@@ -654,15 +658,7 @@ static bool same_head(const litryn_text_display_view *o, size_t page,
     signature_writer w = {.data = head, .room = sizeof(head)};
     sign_page_box(&w, record, box);
     const litryn_display_signatures *block = o->signatures[page];
-    if (!block->page_bytes && block->complete)
-    {
-        /* Left unsigned: its head from its record and box. */
-        unsigned char was[128];
-        signature_writer x = {.data = was, .room = sizeof(was)};
-        sign_page_box(&x, &o->page_store[page], &o->page_boxes[page]);
-        return w.length <= w.room && x.length == w.length && !memcmp(was, head, w.length);
-    }
-    return w.length <= w.room && block->page_bytes > w.length &&
+    return block && w.length <= w.room && block->page_bytes > w.length &&
            !memcmp(litryn_signature_page(block), head, w.length);
 }
 
@@ -708,17 +704,17 @@ static litryn_result take_signatures(litryn_text_display_signer *g, size_t page,
     litryn_display_signatures *block = o->signatures[page];
     REQUIRE(g->signed_lines == record->first_line && record->line_count == block->count);
     TRY(litryn_signatures_hold(g->records, block, &g->signatures[g->signed_pages], &g->counted));
-    g->deferred[g->signed_pages++] = !block->page_bytes && block->complete;
+    ++g->signed_pages;
     g->signed_lines += block->count;
     return LITRYN_OK;
 }
 
 /* Compare freshly signed bytes with the independently retained page under
- * verify. An undecided page has line signatures alone. */
+ * verify. */
 static bool signed_as(const litryn_text_display_signer *g, const litryn_display_signatures *s)
 {
-    return (!s->page_bytes || (s->page_bytes == g->length &&
-                               !memcmp(litryn_signature_page(s), g->bytes, g->length))) &&
+    return s->page_bytes == g->length &&
+           (!g->length || !memcmp(litryn_signature_page(s), g->bytes, g->length)) &&
            s->count == g->line_ends.length && s->line_bytes == g->line_bytes.length &&
            (!s->count || !memcmp(s->ends, g->line_ends.data, s->count * sizeof(size_t))) &&
            (!s->line_bytes ||
@@ -773,7 +769,8 @@ static litryn_result write_page(litryn_text_display_signer *g,
         litryn_result s = LITRYN_OK;
         for (size_t l = 0; s == LITRYN_OK && l < record->line_count; ++l)
         {
-            s = litryn_text_display_frame_line_box(&g->flow, &lines[l], &boxes[l], NULL);
+            s = litryn_text_display_frame_line_box(&g->flow, &g->flow_lines, &lines[l], &boxes[l],
+                                                   NULL);
         }
         if (s != LITRYN_OK)
         {
@@ -808,14 +805,17 @@ static litryn_result write_page(litryn_text_display_signer *g,
     return s;
 }
 
-/* An empty line signature matches nothing. Seal the page together with
- * its lines once all comparisons have succeeded. */
-static litryn_result sign_lines(litryn_text_display_signer *g,
+/* A page signed with its lines, as g->signatures[page]; under verify the page it must sign as. An
+ * empty line signature matches nothing, and a page with one has an empty page signature. The page
+ * is sealed together with its lines once all comparisons have succeeded: a failure leaves it as it
+ * was, to be signed again. */
+static litryn_result sign_whole(litryn_text_display_signer *g, size_t page,
                                 const litryn_glyph_geometry_page *record,
-                                const litryn_glyph_geometry_line *lines,
-                                const litryn_display_signatures *verify)
+                                const litryn_glyph_geometry_line *lines, bool signable,
+                                const litryn_page_box *box, const litryn_display_signatures *verify)
 {
-    REQUIRE(g->signed_lines == record->first_line);
+    g->length = 0;
+    TRY(signable ? write_page(g, record, lines, box) : LITRYN_OK);
     g->line_bytes.length = 0;
     g->line_ends.length = 0;
     bool complete = true;
@@ -845,16 +845,9 @@ static litryn_result sign_lines(litryn_text_display_signer *g,
         TRY(litryn_vector_append(&g->line_ends, &g->line_bytes.length, 1));
     }
     REQUIRE(!verify || signed_as(g, verify));
-    if (verify && !verify->page_bytes)
-    {
-        g->length = 0;
-        g->deferred[g->signed_pages] = true;
-    }
     TRY(litryn_signatures_pack(g->records, g->line_ends.data, record->line_count,
                                g->line_bytes.data, g->line_bytes.length, complete, g->bytes,
-                               g->length, &g->signatures[g->signed_pages]));
-    ++g->signed_pages;
-    g->signed_lines += record->line_count;
+                               g->length, &g->signatures[page]));
     g->counted.copied += record->line_count;
     return LITRYN_OK;
 }
@@ -866,7 +859,7 @@ static litryn_result match_signed_page(litryn_text_display_signer *g, size_t pag
                                        const litryn_glyph_geometry_line **previous_lines)
 {
     const litryn_display_signatures *block = g->signatures[page];
-    if (!block->page_bytes || !g->comparable)
+    if (!block || !block->page_bytes || !g->comparable)
     {
         return LITRYN_OK;
     }
@@ -875,7 +868,7 @@ static litryn_result match_signed_page(litryn_text_display_signer *g, size_t pag
     if (!g->slots)
     {
         if (page >= o->page_count || !litryn_text_display_page_exact(o, page) ||
-            !page_equal(o->signatures[page], block))
+            !o->signatures[page] || !page_equal(o->signatures[page], block))
         {
             return LITRYN_OK;
         }
@@ -912,7 +905,6 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
     bool signable = true;
     litryn_page_box box = {0};
     TRY(page_box_of(g, page, record, lines, &signable, &box));
-    g->length = 0;
     /* With no lines, sign_placement writes only sign_page_box. Compare every input
      * of that box against the first exact empty page, even on mixed paper.
      * Verification builds the ordinary index and signs each page afresh. */
@@ -948,11 +940,11 @@ litryn_result litryn_text_display_sign_page(void *user, size_t page,
     }
     else
     {
-        if (signable)
-        {
-            TRY(write_page(g, record, lines, &box));
-        }
-        TRY(sign_lines(g, record, lines, local ? source->signatures[page] : NULL));
+        REQUIRE(g->signed_lines == record->first_line);
+        TRY(sign_whole(g, page, record, lines, signable, &box,
+                       local ? source->signatures[page] : NULL));
+        ++g->signed_pages;
+        g->signed_lines += record->line_count;
     }
     if (local)
     {
@@ -1026,7 +1018,8 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     const litryn_text_display_request *q = g->q;
     const litryn_text_display_local *local = q->local;
     const litryn_text_display_view *source = signature_source(g);
-    if (!source)
+    /* A pending page has no records, no signature and perhaps no lines to take. */
+    if (!source || page >= source->page_count || !litryn_text_display_page_exact(source, page))
     {
         return LITRYN_OK;
     }
@@ -1052,15 +1045,12 @@ litryn_result litryn_text_display_take_page(void *user, size_t page,
     /* Under verify, placed and signed as any page, then compared with what is taken here: only the
      * page it would take is named, for the stop. Otherwise its signatures are taken in page order
      * (litryn_text_display_took_page). */
-    if (litryn_text_display_page_exact(source, page))
+    *previous_page = page;
+    if (!q->verify)
     {
-        *previous_page = page;
-        if (!q->verify)
-        {
-            g->matches[page] = page;
-            ++g->matched;
-            ++g->taken;
-        }
+        g->matches[page] = page;
+        ++g->matched;
+        ++g->taken;
     }
     return LITRYN_OK;
 }
@@ -1081,54 +1071,33 @@ litryn_result litryn_text_display_defer_page(void *user, size_t page,
                                              const litryn_glyph_geometry_page *record,
                                              const litryn_glyph_geometry_line *lines)
 {
+    (void)lines;
     litryn_text_display_signer *g = user;
     REQUIRE(g && record && page == g->signed_pages && page < g->pages &&
-            (!record->line_count || lines));
-    g->length = 0;
+            g->signed_lines == record->first_line);
     g->deferred[page] = true;
-    return sign_lines(g, record, lines, NULL);
+    if (g->matches[page] != SIZE_MAX)
+    {
+        /* Named by take_page: a pending page takes no records. */
+        g->matches[page] = SIZE_MAX;
+        --g->matched;
+        --g->taken;
+    }
+    ++g->signed_pages;
+    g->signed_lines += record->line_count;
+    return LITRYN_OK;
 }
 
-/* Decide only this page. Published displays keep their own references
- * to its unsigned block. A failed allocation leaves it retryable. */
+/* Decide only this page. A failed allocation leaves it retryable. */
 static litryn_result sign_late(litryn_text_display_signer *g, size_t page,
                                const litryn_glyph_geometry_page *record,
                                const litryn_glyph_geometry_line *lines)
 {
-    g->length = 0;
     bool signable = true;
     litryn_page_box box = {0};
     TRY(page_box_of(g, page, record, lines, &signable, &box));
-    if (signable)
-    {
-        TRY(write_page(g, record, lines, &box));
-    }
-    if (g->length)
-    {
-        litryn_display_signatures *old = g->signatures[page];
-        TRY(litryn_signatures_pack(g->records, old->ends, old->count, litryn_signature_lines(old),
-                                   old->line_bytes, old->complete, g->bytes, g->length,
-                                   &g->signatures[page]));
-        g->counted.copied += old->count;
-        litryn_signatures_drop(old);
-    }
+    TRY(sign_whole(g, page, record, lines, signable, &box, NULL));
     g->deferred[page] = false;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_text_display_sign_built(litryn_text_display_signer *g,
-                                             const litryn_glyph_geometry_result *geometry)
-{
-    litryn_glyph_geometry_view v;
-    TRY(litryn_glyph_geometry_get(geometry, &v));
-    REQUIRE(g && v.page_count == g->signed_pages);
-    for (size_t p = 0; p < v.page_count; ++p)
-    {
-        if (g->deferred[p] && litryn_glyph_geometry_built(&v, p))
-        {
-            TRY(sign_late(g, p, &v.pages[p], v.lines + v.pages[p].first_line));
-        }
-    }
     return LITRYN_OK;
 }
 

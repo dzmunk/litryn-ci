@@ -303,7 +303,7 @@ try {
             const opening = 'column-rule: hairline){';
             assert(example.includes(`${opening}\n`));
             await b
-                .wait(async () => (await source()).includes(`${opening}\\block(composer:line){\n`))
+                .wait(async () => (await source()).includes(`${opening}\\block(composer: line){\n`))
                 .catch(async (error) => {
                     const at = (await source()).indexOf(opening);
                     throw Error(

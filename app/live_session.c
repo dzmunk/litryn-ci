@@ -5131,17 +5131,14 @@ static size_t target_paragraph(const litryn_evaluated_snapshot *view,
     /* Text targets own one authored Text occurrence, an inline object's its cells. Their
      * paragraph field is deliberately unused; resolve the nonempty logical interval in the real
      * semantic paragraphs, including persistent empty paragraphs at ties. */
-    for (size_t i = 0; i < view->paragraph_count; ++i)
+    const size_t i = litryn_text_paragraph_holding(&view->records, t->logical_start, false);
+    if (i == SIZE_MAX)
     {
-        const litryn_text_paragraph p = view->paragraphs[i];
-        if (t->logical_start >= p.logical_start &&
-            t->logical_start - p.logical_start < p.logical_length &&
-            t->logical_length <= p.logical_length - (t->logical_start - p.logical_start))
-        {
-            return i;
-        }
+        return SIZE_MAX;
     }
-    return SIZE_MAX;
+    const litryn_text_paragraph p = litryn_text_paragraph_get(&view->records, i);
+    return t->logical_length <= p.logical_length - (t->logical_start - p.logical_start) ? i
+                                                                                        : SIZE_MAX;
 }
 
 /* Compare the closed semantic values, never padding or borrowed identities. */
@@ -5307,7 +5304,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
     }
     for (size_t i = first; r == LITRYN_OK && i <= last; ++i)
     {
-        const size_t context = proof.view.paragraphs[i].context;
+        const size_t context = litryn_text_paragraph_get(&proof.view.records, i).context;
         if (context >= proof.view.context_count)
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -5360,7 +5357,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
         {
             chain->resolution = resolved;
             chain->story = story;
-            chain->heading_level = proof.view.paragraphs[i].heading_level;
+            chain->heading_level = litryn_text_paragraph_of(&proof.view.records, i)->heading_level;
             if (c->paragraph_scope)
             {
                 chain->named = c->paragraph_style;
@@ -5468,8 +5465,9 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
     }
     const litryn_typography_context *contexts = proof.view.contexts;
     const size_t count = proof.view.context_count;
-    const size_t context =
-        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    const size_t context = index < proof.view.paragraph_count
+                               ? litryn_text_paragraph_get(&proof.view.records, index).context
+                               : SIZE_MAX;
     if (context >= count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -5510,11 +5508,13 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
         /* The nearest scope is the paragraph's own unless it holds another paragraph; a bare
          * cell's scope is its row's (format_selection). */
         bool shared = depth != 0 || construct.core_form == LITRYN_AUTHORED_CORE_ROW;
+        litryn_text_cursor placed = {0};
         for (size_t i = 0; r == LITRYN_OK && !shared && i < proof.view.paragraph_count; ++i)
         {
-            const size_t other = proof.view.paragraphs[i].context;
-            shared = i != index && !proof.view.paragraphs[i].list_marker && other < count &&
-                     contexts[other].paragraph_scope == at;
+            const litryn_text_paragraph other =
+                litryn_text_paragraph_at(&proof.view.records, &placed, i);
+            shared = i != index && !other.record->list_marker && other.context < count &&
+                     contexts[other.context].paragraph_scope == at;
         }
         litryn_live_paragraph_scope scope = {
             .call = c->owner,
@@ -5559,8 +5559,8 @@ static litryn_result paragraph_owner(litryn_live_session *s, litryn_live_edit_ta
     const litryn_typography_context *contexts = proof.view.contexts;
     const size_t count = proof.view.context_count;
     /* Each context's parent stands nearer the root; the root is its own parent. */
-    for (size_t at = proof.view.paragraphs[index].context, steps = 0; at < count && steps < count;
-         at = contexts[at].parent, ++steps)
+    for (size_t at = litryn_text_paragraph_get(&proof.view.records, index).context, steps = 0;
+         at < count && steps < count; at = contexts[at].parent, ++steps)
     {
         const litryn_typography_context *c = &contexts[at];
         if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(c->owner))
@@ -5615,8 +5615,9 @@ litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_
     {
         return LITRYN_OK;
     }
-    const size_t context =
-        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    const size_t context = index < proof.view.paragraph_count
+                               ? litryn_text_paragraph_get(&proof.view.records, index).context
+                               : SIZE_MAX;
     if (context >= proof.view.context_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -6605,27 +6606,6 @@ litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *s, 
     return s->refusal;
 }
 
-/* The displayed paragraph holding logical `at`: the last whose text reaches it from before
- * (`before`), else the first whose text starts at or holds it. SIZE_MAX for none. */
-static size_t displayed_paragraph(const litryn_evaluated_snapshot *v, size_t at, bool before)
-{
-    size_t found = SIZE_MAX;
-    for (size_t i = 0; i < v->paragraph_count; ++i)
-    {
-        const size_t start = v->paragraphs[i].logical_start;
-        const size_t end = start + v->paragraphs[i].logical_length;
-        if (before ? start < at && at <= end : start <= at && at < end)
-        {
-            found = i;
-            if (!before)
-            {
-                break;
-            }
-        }
-    }
-    return found;
-}
-
 /* An edit's Unicode seam into the kept text after it as its result shows it (EDITING
  * "Displayed seams"): the kept text before it from its paragraph's start, the typed text, and the
  * kept text after it, streamed as one. Where the seam joins the kept text after to the grapheme
@@ -6650,20 +6630,22 @@ static litryn_result displayed_seam(const native_selection *proved, litryn_live_
         size_t q = litryn_live_selection_paragraph(proved, proved->last_target);
         if (p == SIZE_MAX)
         {
-            p = displayed_paragraph(v, proved->logical, false);
+            p = litryn_text_paragraph_holding(&v->records, proved->logical, false);
         }
         if (q == SIZE_MAX)
         {
-            q = displayed_paragraph(v, proved->logical + proved->logical_length, true);
+            q = litryn_text_paragraph_holding(&v->records, proved->logical + proved->logical_length,
+                                              true);
         }
         if (p == SIZE_MAX || q == SIZE_MAX)
         {
             return LITRYN_OK;
         }
-        left_start = v->paragraphs[p].logical_start;
+        left_start = litryn_text_paragraph_get(&v->records, p).logical_start;
         left_end = proved->logical;
         right_start = proved->logical + proved->logical_length;
-        right_end = v->paragraphs[q].logical_start + v->paragraphs[q].logical_length;
+        const litryn_text_paragraph last = litryn_text_paragraph_get(&v->records, q);
+        right_end = last.logical_start + last.logical_length;
         right_paragraph = q;
     }
     else if ((action == LITRYN_LIVE_EDIT_DELETE_BACKWARD ||
@@ -6675,7 +6657,8 @@ static litryn_result displayed_seam(const native_selection *proved, litryn_live_
         {
             return LITRYN_OK;
         }
-        const litryn_text_paragraph *at = &v->paragraphs[p];
+        const litryn_text_paragraph at_at = litryn_text_paragraph_get(&v->records, p);
+        const litryn_text_paragraph *at = &at_at;
         const bool backward = action == LITRYN_LIVE_EDIT_DELETE_BACKWARD;
         if (backward ? proved->logical != at->logical_start || !p
                      : proved->logical != at->logical_start + at->logical_length ||
@@ -6683,8 +6666,10 @@ static litryn_result displayed_seam(const native_selection *proved, litryn_live_
         {
             return LITRYN_OK;
         }
-        const litryn_text_paragraph *left = backward ? &v->paragraphs[p - 1] : at;
-        const litryn_text_paragraph *right = backward ? at : &v->paragraphs[p + 1];
+        const litryn_text_paragraph beside =
+            litryn_text_paragraph_get(&v->records, backward ? p - 1 : p + 1);
+        const litryn_text_paragraph *left = backward ? &beside : at;
+        const litryn_text_paragraph *right = backward ? at : &beside;
         left_start = left->logical_start;
         left_end = left->logical_start + left->logical_length;
         right_start = right->logical_start;
@@ -6700,13 +6685,24 @@ static litryn_result displayed_seam(const native_selection *proved, litryn_live_
     {
         return LITRYN_OK; /* Not one stream here: nothing joins across it. */
     }
+    litryn_text_cursor before = {0};
+    litryn_text_cursor after = {0};
+    const unsigned char *left_text =
+        litryn_text_bytes_at(&v->records, &before, left_start, left_end - left_start);
+    const unsigned char *right_text =
+        litryn_text_bytes_at(&v->records, &after, right_start, right_end - right_start);
+    if (!left_text || !right_text)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_editor_delete_pass_measurement measured;
     bool valid = true;
     size_t joining = 0;
     litryn_result r = litryn_editor_delete_validate_text_seam(
-        v->text + left_start, left_end - left_start, bytes, length, v->text + right_start,
-        right_end - right_start, &valid, &joining, &measured);
-    const litryn_text_paragraph *q = &v->paragraphs[right_paragraph];
+        left_text, left_end - left_start, bytes, length, right_text, right_end - right_start,
+        &valid, &joining, &measured);
+    const litryn_text_paragraph q_at = litryn_text_paragraph_get(&v->records, right_paragraph);
+    const litryn_text_paragraph *q = &q_at;
     const size_t n = v->identity.source_length;
     size_t first = 0;
     size_t last = 0;
@@ -7255,8 +7251,10 @@ static litryn_result empty_line_left(litryn_live_session *s, const native_select
         return LITRYN_OK;
     }
     /* Nor text written with no caret of its own, a problem's bytes. */
-    const litryn_text_paragraph *shown = &proved->view.paragraphs[paragraph];
-    size_t chunk = 0;
+    const litryn_text_paragraph shown_at =
+        litryn_text_paragraph_get(&proved->view.records, paragraph);
+    const litryn_text_paragraph *shown = &shown_at;
+    litryn_text_cursor chunk = {0};
     for (size_t i = shown->first_mapping; i < shown->first_mapping + shown->mapping_count; ++i)
     {
         const litryn_text_mapping m = litryn_text_mapping_at(&proved->view.records, &chunk, i);
@@ -7424,7 +7422,8 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
             return LITRYN_OK;
         }
         /* A range ending at displayed maths' end stop, past the one line ending its line ends
-         * with, ends at the maths: its paragraph stays, as after any other object. */
+         * with, ends at the maths: its paragraph stays, as after any other object. So does a
+         * caret there. */
         const size_t end = text.start + text.length;
         /* An empty line the range ends at goes with the paragraph break before it, as the start of
          * any paragraph joins; the plan writes one again where no text is left. */
@@ -7435,6 +7434,7 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
             (to - end == 1 ? ending[0] == '\n' || ending[0] == '\r'
                            : ending[0] == '\r' && ending[1] == '\n'))
         {
+            from = from == to ? end : from;
             to = end;
         }
     }
@@ -7903,7 +7903,8 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     {
         /* Enter in a table's cell writes a line break, `\newline`, as one typed there: a bare
          * cell holds no blank line, and a cell's paragraphs are written in Source (LANGUAGE
-         * "Tables"). An Enter from a cell's text to another's stays a range's, and refuses. */
+         * "Tables"). An Enter from a cell's text to another's stays a range's, and refuses.
+         * The body of a command that `takes: inline` holds no second paragraph either. */
         litryn_authored_handle root;
         bool same = false;
         r = litryn_authored_result_root_content(document_authored(s), &root);
@@ -7911,6 +7912,23 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         {
             r = litryn_authored_same_cell(document_authored(s), root, proved.source.start,
                                           proved.source.start + proved.source.length, &same);
+        }
+        litryn_authored_handle call = litryn_authored_handle_null();
+        litryn_live_call_facts facts = {0};
+        litryn_vector held = {0};
+        if (r == LITRYN_OK && !same)
+        {
+            r = litryn_vector_init(&held, s->allocator, sizeof(litryn_authored_held_body),
+                                   _Alignof(litryn_authored_held_body));
+            r = r == LITRYN_OK ? litryn_authored_command_body(document_authored(s), root,
+                                                              proved.source.start, &held, &call)
+                               : r;
+            litryn_vector_destroy(&held);
+        }
+        if (r == LITRYN_OK && litryn_authored_handle_is_valid(call))
+        {
+            r = litryn_live_call_declared(s, call, &facts);
+            same = facts.declared && facts.takes == LITRYN_COMMAND_TAKES_INLINE;
         }
         if (r != LITRYN_OK)
         {
@@ -8212,10 +8230,12 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         }
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    litryn_text_cursor chunk = {0};
+    const unsigned char *shown = litryn_text_bytes_at(&view.records, &chunk, logical, length);
     /* Visible no-op preserves intentional source spelling, including escapes
      * and collapsed spaces. Permission and payload were validated above. */
     if ((!proved.cross_target && action == LITRYN_LIVE_EDIT_REPLACE_RANGE &&
-         length == logical_length && (!length || !memcmp(bytes, view.text + logical, length))) ||
+         length == logical_length && (!length || (shown && !memcmp(bytes, shown, length)))) ||
         disposition == LITRYN_AUTHORED_EDIT_NOOP)
     {
         litryn_authored_text_edit_plan_destroy(plan);
@@ -8439,6 +8459,16 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     if (r == LITRYN_OK && upstream && out->committed && !s->post.length)
     {
         s->post.upstream = true;
+    }
+    const bool broke = action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK ||
+                       (action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length &&
+                        ((const char *)bytes)[length - 1] == '\n');
+    if (r == LITRYN_OK && broke && out->committed && !s->post.length &&
+        s->post.kind == LITRYN_AUTHORED_EDIT_POST_TEXT)
+    {
+        /* Past a line break the caret stands before the text it moved down, whose call may start
+         * after the one that ends with the break. */
+        s->post.start_affinity = s->post.end_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     }
     return r;
 }

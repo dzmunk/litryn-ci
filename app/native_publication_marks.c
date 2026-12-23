@@ -85,7 +85,8 @@ static litryn_result flow_anchors(const litryn_publishing_view *view, size_t seq
          * reaching its logical start. A page call always ends a text fragment, so a mapping
          * lies wholly before or after the page. A generated number or marker has no source
          * position. */
-        const litryn_text_paragraph *record = &text.paragraphs[paragraph];
+        const litryn_text_paragraph record_at = litryn_text_paragraph_get(&text, paragraph);
+        const litryn_text_paragraph *record = &record_at;
         const size_t from = litryn_text_display_read_logical_start(&d_read, paint);
         size_t start = SIZE_MAX;
         for (size_t m = 0; m < record->mapping_count && start == SIZE_MAX; ++m)

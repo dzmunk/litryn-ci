@@ -31,6 +31,8 @@ const VK = {
     0: 48,
     F6: 117,
     Escape: 27,
+    PageUp: 33,
+    PageDown: 34,
 };
 const codeOf = (key) =>
     /^[a-z]$/i.test(key)
@@ -163,7 +165,7 @@ try {
                 await b.wait(
                     () =>
                         projection() ===
-                        source.replace('Hello world', '\\block(align:' + name + '){Hello world}'),
+                        source.replace('Hello world', '\\block(align: ' + name + '){Hello world}'),
                 );
                 await undo();
             }
@@ -320,6 +322,37 @@ try {
             await taken('F6', []);
             await b.wait(inSource);
             await select(hello);
+
+            stage = 'PageDown and PageUp on the one line';
+            // On the story's last line PageDown takes the caret to its end and on its first PageUp
+            // to its start, Shift extending the selection there: what is typed next lands there.
+            // The page caret's place in the text, while it is a caret.
+            const caretPlace = () =>
+                b.evaluate(
+                    `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.selectionState();return s?.nativeSelection?.collapsed?JSON.stringify(s.places[1]):null})()`,
+                );
+            // Where Show on Page puts the caret for `hello + 2`, as it first did.
+            let shown = null;
+            const typedAfter = async (keys, text, written) => {
+                await settled();
+                // In a narrow window Show on Page closed Source; it opens again to show the next.
+                await openSourcePane(b);
+                await select(hello + 2);
+                await b.clickElement(hook('selection.reveal-document'));
+                await b.wait(async () => {
+                    const at = await caretPlace();
+                    return at !== null && (shown === null || at === shown);
+                });
+                shown ??= await caretPlace();
+                for (const [key, modifiers] of keys) await taken(key, modifiers);
+                await b.type(text);
+                await b.wait(() => projection() === storySource('', written));
+                await undo();
+            };
+            await typedAfter([['PageDown', []]], 'X', 'Hello worldX');
+            await typedAfter([['PageUp', []]], 'Y', 'YHello world');
+            await typedAfter([['PageDown', ['Shift']]], 'Z', 'HeZ');
+            await typedAfter([['PageUp', ['Shift']]], 'W', 'Wllo world');
 
             stage = 'source pane';
             // Ctrl+` toggles the source pane twice, back to where F6 left it. The keyboard stays

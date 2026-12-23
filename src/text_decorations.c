@@ -3,18 +3,17 @@
 #include <string.h>
 
 /* Whether a scan for decoration bits `decorations` (or, with `color`, for any color or overprint)
- * can pass chunk c over: none of its suppliers' contexts has any, so each of its mappings with
- * bytes closes an open interval and none opens one (*closes: it has such a mapping). False, to scan
- * it, when a supplier's context is missing: the scan decides whether that refuses. */
-static bool passed_over(const litryn_text_itemization_view *v, size_t c, litryn_u32 decorations,
-                        bool color, bool *closes)
+ * can pass the chunk at `c` over: none of its suppliers' contexts has any, so each of its mappings
+ * with bytes closes an open interval and none opens one (*closes: it has such a mapping). False, to
+ * scan it, when a supplier's context is missing: the scan decides whether that refuses. */
+static bool passed_over(const litryn_text_itemization_view *v, const litryn_text_place *c,
+                        litryn_u32 decorations, bool color, bool *closes)
 {
-    const litryn_text_chunk_place *place = &v->chunks[c];
-    const litryn_text_chunk *k = place->chunk;
+    const litryn_text_chunk *k = c->chunk;
     for (size_t j = 0; j < k->supplier_count; ++j)
     {
         const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, v->suppliers[place->supplier + j].context);
+            litryn_typography_context_at(v->typography, litryn_text_place_context(c, j));
         if (!context || (context->values->decoration & decorations) ||
             (color && (context->values->color || context->values->overprint)))
         {
@@ -45,14 +44,16 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
         {
             count[k] = 0;
         }
-        size_t item_at = 0;
-        size_t mapping_at = 0;
+        litryn_text_cursor chunk_at = {0};
+        litryn_text_cursor item_at = {0};
+        litryn_text_cursor mapping_at = {0};
         const litryn_u32 wanted = decorations[0] | decorations[1] | decorations[2];
         for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
         {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
+            const litryn_text_place *place = litryn_text_place_at(&chunk_at, v->chunks, c);
+            const size_t chunk_end = place->item + place->chunk->item_count;
             bool closes = false;
-            if (passed_over(v, c, wanted, false, &closes))
+            if (passed_over(v, place, wanted, false, &closes))
             {
                 i = chunk_end;
                 continue;
@@ -212,14 +213,16 @@ litryn_result litryn_text_color_intervals(litryn_allocator a, const litryn_text_
     for (int pass = 0; pass < 2; ++pass)
     {
         s = (color_spans){.spans = s.spans};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
+        litryn_text_cursor chunk_at = {0};
+        litryn_text_cursor item_at = {0};
+        litryn_text_cursor mapping_at = {0};
         size_t cap = 0;
         for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
         {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
+            const litryn_text_place *place = litryn_text_place_at(&chunk_at, v->chunks, c);
+            const size_t chunk_end = place->item + place->chunk->item_count;
             bool closes = false;
-            if (!cap_count && passed_over(v, c, 0, true, &closes))
+            if (!cap_count && passed_over(v, place, 0, true, &closes))
             {
                 s.open = closes ? 0 : s.open;
                 i = chunk_end;
@@ -335,8 +338,8 @@ litryn_result litryn_text_cap_colors(litryn_allocator a, const litryn_text_itemi
             {
                 continue;
             }
-            const size_t cap_style =
-                v->paragraphs[tp->input_paragraph].paragraph_defaults->drop_cap_context;
+            const size_t cap_style = litryn_text_paragraph_of(v, tp->input_paragraph)
+                                         ->paragraph_defaults->drop_cap_context;
             size_t start = SIZE_MAX;
             size_t end = 0;
             for (size_t r = tp->first_run; cap_style && r < tp->first_run + tp->run_count; ++r)
@@ -438,13 +441,15 @@ litryn_result litryn_text_line_intervals(litryn_allocator a, const litryn_text_i
         size_t end = 0;
         bool open = false;
         litryn_text_display_line last = {0};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
+        litryn_text_cursor chunk_at = {0};
+        litryn_text_cursor item_at = {0};
+        litryn_text_cursor mapping_at = {0};
         for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
         {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
+            const litryn_text_place *place = litryn_text_place_at(&chunk_at, v->chunks, c);
+            const size_t chunk_end = place->item + place->chunk->item_count;
             bool closes = false;
-            if (passed_over(v, c, bit, false, &closes))
+            if (passed_over(v, place, bit, false, &closes))
             {
                 open = closes ? false : open;
                 i = chunk_end;
@@ -527,15 +532,16 @@ litryn_result litryn_text_line_intervals(litryn_allocator a, const litryn_text_i
     return LITRYN_OK;
 }
 
-/* Whether a scan for text-strokes can pass chunk c over, as passed_over does for decorations. */
-static bool stroke_passed_over(const litryn_text_itemization_view *v, size_t c, bool *closes)
+/* Whether a scan for text-strokes can pass the chunk at `c` over, as passed_over does for
+ * decorations. */
+static bool stroke_passed_over(const litryn_text_itemization_view *v, const litryn_text_place *c,
+                               bool *closes)
 {
-    const litryn_text_chunk_place *place = &v->chunks[c];
-    const litryn_text_chunk *k = place->chunk;
+    const litryn_text_chunk *k = c->chunk;
     for (size_t j = 0; j < k->supplier_count; ++j)
     {
         const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, v->suppliers[place->supplier + j].context);
+            litryn_typography_context_at(v->typography, litryn_text_place_context(c, j));
         if (!context || context->values->stroked)
         {
             return false;
@@ -561,13 +567,15 @@ litryn_result litryn_text_stroke_intervals(litryn_allocator a,
         size_t end = 0;
         bool open = false;
         litryn_text_display_line last = {0};
-        size_t item_at = 0;
-        size_t mapping_at = 0;
+        litryn_text_cursor chunk_at = {0};
+        litryn_text_cursor item_at = {0};
+        litryn_text_cursor mapping_at = {0};
         for (size_t c = 0, i = 0; c < v->chunk_count; ++c)
         {
-            const size_t chunk_end = v->chunks[c].item + v->chunks[c].chunk->item_count;
+            const litryn_text_place *place = litryn_text_place_at(&chunk_at, v->chunks, c);
+            const size_t chunk_end = place->item + place->chunk->item_count;
             bool closes = false;
-            if (stroke_passed_over(v, c, &closes))
+            if (stroke_passed_over(v, place, &closes))
             {
                 open = closes ? false : open;
                 i = chunk_end;

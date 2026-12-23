@@ -4,6 +4,7 @@
 import { generatedList } from '../core/text_objects_reading';
 import { say, shown } from '../messages/say';
 import type { EditorState, Outcome, TextObject } from '../state/slices';
+import { pressObjects } from './object_actions';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 import { loadPart } from '../state/code_parts';
@@ -114,14 +115,8 @@ export const textObjectSpecs: readonly CommandSpec[] = [
         },
         run: async (context, arg) => {
             const subject = context.state().selection.subject;
-            if (arg === undefined && subject.kind === 'object') {
-                return new Promise<Outcome>((resolve) => {
-                    const done = (reason: string) =>
-                        resolve(reason ? refused(reason) : { kind: 'ok' });
-                    if (!context.events.emit('delete-objects', { action: subject, done }))
-                        done(say('editor.no-document'));
-                });
-            }
+            if (arg === undefined && subject.kind === 'object')
+                return pressObjects(context, 'delete');
             const key =
                 typeof arg === 'string' ? arg : subject.kind === 'in-text' ? subject.key : null;
             const live = context.services.session.current;

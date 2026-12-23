@@ -73,7 +73,9 @@ static inline litryn_result litryn_forward_charge(size_t *value, size_t n, size_
     return LITRYN_OK;
 }
 
+/* `made` is a cursor to occurrences. */
 litryn_result litryn_forward_note_scope(const litryn_evaluated_snapshot *v,
+                                        litryn_text_cursor *made,
                                         const litryn_authored_result *authored, size_t occurrence,
                                         size_t *visits, size_t cap, litryn_authored_handle *out);
 

@@ -4848,6 +4848,26 @@ void litryn_typography_paragraph_release(const litryn_typography_result *result,
     }
 }
 
+litryn_typography_records *litryn_typography_records_hold(const litryn_typography_result *result)
+{
+    litryn_typography_records *r = result && result->store ? result->store->records : NULL;
+    if (r)
+    {
+        ++r->references;
+    }
+    return r;
+}
+
+void litryn_typography_records_drop(litryn_typography_records *records,
+                                    const litryn_publishing_paragraph *block)
+{
+    if (block != &litryn_typography_no_paragraph)
+    {
+        pool_release(&records->paragraphs, block);
+    }
+    records_drop(records);
+}
+
 size_t litryn_typography_store_holders(const void *record)
 {
     return record && record != &litryn_typography_no_paragraph ? head_of(record)->refs : 0;

@@ -3,7 +3,7 @@
 /* Included by test_publication_locality.c after its sessions and sources: a reveal's stop found
  * through its page (EDITOR_APP "Exact source reveal"). */
 
-/* Every byte of `source` (`n` bytes) revealed through the source index (its page's cells)
+/* Every byte of `source` (`n` bytes) revealed through the held text (its page's cells)
  * answers as the control reading every stop does, a whole publication and one with pages left
  * pending alike (a refusal naming the pending page, then, that page asked for, the same answer),
  * and under verify, which reads every stop beside it; *found counts those revealed. */
@@ -283,7 +283,7 @@ static bool an_asked_page_of_several_stories_is_exact(void)
 
 /* Find (EDITOR_APP "Find"): each match of the source text whose ends the text holds is counted,
  * the same whether every page is exact or pages are left pending and the same as the control
- * reading every stop (no source index) counts; its highlight's ends are its ends rounded outward to
+ * reading every stop (no held text) counts; its highlight's ends are its ends rounded outward to
  * the nearest stops (a match inside a ligature takes the cluster), the same as the control's once
  * its pending pages are asked for, and under verify as every stop read beside it finds them. A
  * match in a command's name or across a command's start is not counted. */

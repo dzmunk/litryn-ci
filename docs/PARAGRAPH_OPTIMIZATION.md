@@ -489,16 +489,21 @@ identity. Those values are deliberately reacquired by ordinary current-owner rep
 In uniform flow (every region and the virtual suffix one measure, the interactive fast
 index), both paragraph-wide and line-oriented composition can select breaks independently
 of placement. The key names the composer, the measure, the paragraph's transition, spacing
-and environment words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. Each
-entry also keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the
-region count, the remaining regions' widths, heights and starts, its floor and its cut; a keep that
-moves it finds its plan, replayed at the move. Equal ones restore the
-outgoing cursor and every line's placement as before. A paragraph whose kept placement stayed
+and environment words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. A plan
+says how its paragraph is set and what it adds to the cursor it starts from
+(`litryn_optimizer_cursor_step`), never where it stands: its start is derived from its generation's
+starts (`src/paragraph_starts.h`). Beside the key it keeps what its placement reads that is its own (its first line's
+metrics and floor, its notes), its floor and its cut; a keep that moves it finds its plan, replayed at
+the move. A paragraph that starts at the cursor it started from, with those equal, the regions from
+there on equal and any carried note lines as high, stands as it stood (`stands` in
+`paragraph_reuse.c`): its generation's one, or the one at its place from the front or the back in the
+store's last generation or its partner's. A paragraph whose kept placement stayed
 inside its start region, with no break before it, no start floor that moves it, both starts
 region tops or neither (a top drops the before-space), and its whole extent (spacing included)
 ending strictly inside a region of the same width and height from the current cursor too, is
 restored moved: each line by the difference of the two starts, the
-outgoing cursor likewise (`shifts` in `paragraph_reuse.c`). Every placement decision compares a
+outgoing cursor likewise (`shifts` in `paragraph_reuse.c`; `moved` in `paragraph_walk.c` holds whole
+runs of them unread). Every placement decision compares a
 used height with its region's (spacing cut at a region's end, a full region skipped, a line
 that does not fit), so from both starts each decision is to stay, and the breaks' vertical metrics do not
 depend on the cursor. Otherwise the stored breaks become the forced path (candidate indices and
@@ -589,12 +594,11 @@ its 11 plans, against 5 when a split paragraph keyed its cursor.
 
 With footnotes (LANGUAGE §8) the breaks are still the measure's, so a footnoted paragraph in a
 uniform flow is position-free: its key holds its content and measure, a body's the notes' measure,
-and its placement key adds what places its notes, the area and carry it starts with, the carried
-lines' heights, and its own notes' mark offsets and line heights. Marks are checked in ascending
-order once. The placement key and the line search find the first mark at or after their start
+and its plan keeps its own notes' mark offsets and line heights beside it. Marks are checked in ascending
+order once. A plan's own notes and the line search find the first mark at or after their start
 by binary search, then visit only marks strictly before their end. A plan placed elsewhere replays
-there through the exact placement, notes and all; one is kept in place only when that whole
-placement is equal, and never shifted. Under span bands a band closes at the notes placed in its
+there through the exact placement, notes and all; one is kept in place only when the area and carry
+it starts with, the carried lines' heights and its own notes are equal, and never shifted. Under span bands a band closes at the notes placed in its
 columns, which the cursor does not hold, so a footnoted paragraph there keys its cursor. The bodies,
 first composed alone, take and give plans through a scratch store whose entries start at their
 first paragraph, each body from the virtual suffix's top, keyed as when they are composed again
@@ -604,21 +608,25 @@ compose again. `footnote_areas` (optimizer: warm plans, the misses of an edit ou
 note, every allocation failure through a warm store) and `footnoted_pages_follow_edits` (session)
 hold this to cold.
 
-One previous successful search and one replacement generation are kept. A generation is the
-driver's sequence (`src/chunk_driver.h`) of one chunk per paragraph, its record the paragraph's
-plan and its value handed on the cursor the next paragraph is placed from; a plan is an immutable reference-counted record of where the
-paragraph was placed (placement inputs, incoming and outgoing cursors, floor and cut) holding its
+One previous successful search and one replacement generation are kept. A generation is two of the
+driver's sequences (`src/chunk_driver.h`). The plans have one chunk per paragraph, its record the
+paragraph's plan, and hand nothing on. The starts (`src/paragraph_starts.h`) have one chunk per run
+of paragraphs that start in one region one after another, handed the cursor its first paragraph
+starts from. Any start is its run's and the steps of the plans before it there, so an edit that moves
+every later paragraph writes a start a region and no plan. A plan is an immutable reference-counted record
+of how the paragraph is set (what it adds to its start, its own placement inputs, floor and cut, its
+lines' origins and its numbers' digits) holding its
 body, an immutable reference-counted record of its key bytes and its lines, positions relative to
 the paragraph and places relative to the cursor it started from (a line's region counted from the
-start's and, in the start's region, its block start from the start's). Every plan restored from a
-body holds it: one kept in place, one moved inside a region (an edit that adds a line moves every
-later paragraph by a line) and one an equal key found elsewhere each make a placement record alone;
-a body is made only by the search, or the exact placement replay, of its paragraph. A paragraph-local edit (PUBLISHING "The paragraph-local edit") is the driver's walk over the last
-generation: it searches the edited paragraphs alone, and the replacement generation takes the last
-one's chunks before and after them by reference, so where a plan's lines start in the story is the
-sum of the line counts before it, never stored. The edit is taken only when the
-last generation holds a plan for every paragraph, and a later paragraph's plan only when the edited
-ones leave it the cursor it was placed from (`litryn_optimizer_same_cursor`). The default store has no
+start's and, in the start's region, its block start from the start's). A paragraph kept in place and
+one moved inside a region (an edit that adds a line moves every later paragraph by a line) hold the
+plan they had; one whose digits or origins changed, and one an equal key found elsewhere, take a
+plan of their own that shares the body;
+a body is made only by the search, or the exact placement replay, of its paragraph. A paragraph-local edit (PUBLISHING "The paragraph-local edit") is a walk over the last
+generation (`src/paragraph_walk.c`): it searches the edited paragraphs alone, and the replacement
+generation takes every plan it does not replace by reference, so where a plan's lines start in the
+story is the sum of the line counts before it, never stored. The edit is taken only when the
+last generation holds a plan for every paragraph. The default store has no
 entry, line or key-byte bound (DEVELOPMENT "No artificial limits"): a fixed bound saturated, and every later paragraph then
 searched again on each keystroke (a 440-page story's 15,800 lines exceeded the former 16,384-entry
 and 32 MiB bounds). A store may still carry explicit bounds
@@ -635,13 +643,11 @@ both ends of the replaced run to find the previous searches it can resume. Looki
 an old paragraph takes at most a binary search of the changes, even for Replace All.
 
 The [driver's sequence](PUBLISHING.md#realization-by-chunk) indexes each ready plan
-with a nonempty key by its input hash and, where placement matters, by a second hash of
-the input and placement together. A splice updates both entries of replaced or relabelled
-plans. An exact-placement lookup therefore skips equal paragraphs at other positions.
-If neither generation supplies the same placement, an input match can still supply the
-selected lines for replay. Each lookup tries the previous occurrence first on a local
+with a nonempty key by its input hash. The paragraph at the same place from the front or the
+back is tried first, for one that stands as it stood. Otherwise an input match supplies the
+selected lines for replay: the previous occurrence first on a local
 walk, then other candidates in paragraph order. The composer compares complete inputs
-and, for in-place restoration, complete placement bytes even when hashes agree.
+even when hashes agree.
 There is no historical document or VM per entry and no process-global cache. Search
 failure destroys staging and preserves the prior valid store. Downstream failure
 may retain a valid value-only search result but never interaction authority.
@@ -659,17 +665,15 @@ piece holds its chunk from the moment the builder appends it, so discarding a pa
 result releases every acquired reference. A reader uses the raw rows up to the end of
 the piece, searching by stream position when it crosses a boundary or seeks elsewhere.
 
-The optimizer result and the plan store use the same range index. The store
-indexes paragraphs and the result indexes both paragraphs and lines. Each index
-holds its source sequence once. A range records the two bases in the other coordinate.
-Prefix differences give its line, automatic hyphen and tolerance counts and the
+The optimizer result and the plan store name what a walk holds by the same ranges
+(`src/paragraph_plan_stage.h`): which paragraphs, and in the result which lines, are the last
+generation's and which are fresh, dense in arrays of their own. Once the walk has made its generation
+the result holds that generation's two sequences and reads a held paragraph or line there by its own
+number. Their sums give its line, automatic hyphen and tolerance counts and the
 storage charge for the held keys. Flags find the first tolerance diagnostics and
-every overflowing plan for the wide sum including carries. A retained paragraph
-borrows its plan from that sequence and supplies current bases
-for bytes, break opportunities and automatic candidates. Fresh selections, expansion
-and tracking scores occupy dense arrays. A rewind truncates all three arrays and
-the ranges together. The preceding line of a keep group can fall in a retained range,
-so the region check reads it through the result.
+every overflowing plan for the wide sum including carries. A rewind truncates the fresh
+selections, expansion and tracking scores and the ranges together. While the walk places, the
+region of the last held line is kept beside the ranges for the keep group after it.
 
 The result reader (`src/paragraph_plan_read.c`) projects a retained break and origin
 together. It takes placement relative to the paragraph's starting cursor, with final

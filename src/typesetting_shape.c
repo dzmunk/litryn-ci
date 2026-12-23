@@ -350,7 +350,7 @@ litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
     }
     litryn_vector_clear(&joined->bytes);
     litryn_vector_clear(&joined->starts);
-    TRY(litryn_vector_append(&joined->bytes, q->utf8 + lo, hi - lo));
+    TRY(litryn_vector_append(&joined->bytes, q->utf8 + (lo - q->context_start), hi - lo));
     unsigned char *bytes = joined->bytes.data;
     size_t covered = lo;
     for (size_t i = 0; i < scalar_count; ++i)
@@ -379,10 +379,9 @@ litryn_result litryn_shape_joined_request(litryn_shape_joined *joined,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    joined->pre =
-        (litryn_typesetting_text_slice){q->utf8 + q->context_start, lo - q->context_start};
-    joined->post =
-        (litryn_typesetting_text_slice){q->utf8 + hi, q->context_start + q->context_length - hi};
+    joined->pre = (litryn_typesetting_text_slice){q->utf8, lo - q->context_start};
+    joined->post = (litryn_typesetting_text_slice){q->utf8 + (hi - q->context_start),
+                                                   q->context_start + q->context_length - hi};
     q->utf8 = bytes;
     q->logical_start = start - lo;
     q->context_start = 0;

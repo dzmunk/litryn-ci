@@ -1,4 +1,5 @@
 #include "line_composition_fixture.h"
+#include "text_bytes.h"
 
 static uint64_t fingerprint(const litryn_justification_view *v, const litryn_justification_work *w);
 static uint64_t hash_value(uint64_t h, uint64_t value);
@@ -709,7 +710,9 @@ static bool failures(void)
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 65, &c, &cv));
     uint64_t before = snapshot(&cv);
-    uint64_t logical = bytes_hash(0, s.text.utf8, s.text.utf8_length);
+    char text[256];
+    CHECK(s.text.utf8_length < sizeof(text));
+    uint64_t logical = bytes_hash(0, text_copy(&s.text, text, sizeof(text)), s.text.utf8_length);
     size_t fonts = b.fonts;
     size_t shapes = b.shapes;
     /* The borrowed semantic chain suffices after source/CST/token destruction. */
@@ -768,7 +771,8 @@ static bool failures(void)
         }
         CHECK(!a.live_count && !a.metadata_error);
     }
-    CHECK(snapshot(&cv) == before && bytes_hash(0, s.text.utf8, s.text.utf8_length) == logical);
+    CHECK(snapshot(&cv) == before &&
+          bytes_hash(0, text_copy(&s.text, text, sizeof(text)), s.text.utf8_length) == logical);
     CHECK(b.fonts == fonts && b.shapes == shapes);
     printf("justification allocation attempts=%zu; all failures/retries clean\n", attempts);
     litryn_line_compose_destroy(c.result);

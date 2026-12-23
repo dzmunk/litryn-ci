@@ -16,7 +16,7 @@ import { $, attribute, hide } from './dom';
 import { whenShown } from './ui/kit/dom';
 import { storyComposerControl } from './ui/properties/story_composer';
 import { sharedPanel } from './ui/properties/shared_values';
-import { clearDrafts, formFields } from './ui/kit/form_draft';
+import { clearDraftsOnApply } from './ui/kit/form_draft';
 import type { EditorPorts } from './editor_ports';
 import { objectSubject } from './core/selection';
 import { currentTextObjects } from './core/text_objects_reading';
@@ -43,7 +43,9 @@ import {
 import { storyName } from './protocol';
 import { pageUnit, pageUnits } from './edits/pages';
 import { decorationsOf } from './edits/decorations';
+import { outdated } from './messages/outdated';
 import { refusal, say, shown } from './messages/say';
+import { objectPicks } from './ui/canvas/object_picks';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { loadPart } from './state/code_parts';
 
@@ -125,7 +127,8 @@ export function createPublishing(
                         ports.events.emit('show-dock', 'properties');
                     }
                 },
-                change: (change) => workspaceChange(change),
+                commands: ports.commands,
+                pageSays: (why) => text('publishing-canvas-error', why),
                 reveal(start, length) {
                     ports.showSource(true);
                     ports.view.dispatch({
@@ -436,7 +439,7 @@ export function createPublishing(
             void composer.request();
             choice.focus();
         },
-        show: (story: string) => void (graph && pickObject(lastFrame(graph, story))),
+        show: (story: string) => void picks.later({ find: (read) => lastFrame(read, story) }),
     };
     function capacity() {
         // While a key lands the reports stand until the graph is read again; a page not yet
@@ -453,14 +456,7 @@ export function createPublishing(
         capacityKey = signature;
         showCapacity(capacityLists, reports, !!currentGraph, text);
     }
-    // A form's Apply ends its drafts: the next render writes what the publication then holds.
-    document.addEventListener(
-        'submit',
-        (event) => {
-            if (event.target instanceof HTMLFormElement) clearDrafts(formFields(event.target));
-        },
-        true,
-    );
+    clearDraftsOnApply(document);
     // View › Baseline Grid: screen-only lines, redrawn with every publication while shown.
     onChange(ports.store, (s) => s.workspace.baselineGrid, sync);
     // A reading of the objects in text draws their handles: the canvas alone takes it.
@@ -558,7 +554,7 @@ export function createPublishing(
                 leaveStory = ordinalKey(ports.current?.selectedStory ?? '');
             }
             selectedOrdinals = numbered;
-            if (result.status || !graph) throw refusal('editor.not-current');
+            if (result.status || !graph) throw refusal(outdated(result));
             keepOptions(
                 choice,
                 graph.outcome === 0
@@ -668,17 +664,21 @@ export function createPublishing(
     }
     // A click on an object selects it and opens Properties on it; Undo selects it (`open` false)
     // and leaves the panels as they are.
-    // The Select tool with `object` chosen, the caret dropped.
-    function pickObject(object: CanvasObject | undefined) {
-        if (pendingInput()) return (text('publishing-canvas-error', busy().message), false);
-        if (!object) return false;
-        frameMode = true;
-        tool = 'select';
-        ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
-        selectOnCanvas(object);
-        refreshPublishing();
-        return true;
-    }
+    const picks = objectPicks({
+        ...ports,
+        pending: pendingInput,
+        graph: () => graph,
+        read: () => graphOf(sourceKey()),
+        // The Select tool with `object` chosen, the caret dropped.
+        choose(object) {
+            frameMode = true;
+            tool = 'select';
+            ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
+            selectOnCanvas(object);
+            refreshPublishing();
+        },
+        say: (why) => text('publishing-canvas-error', why),
+    });
     function selectOnCanvas(frame: CanvasObject, open = true) {
         if (!graph) return;
         selectedRows = null;
@@ -717,7 +717,7 @@ export function createPublishing(
         toggleChosen: (object) => void loadLayers().then(() => layers?.toggle(objectKey(object))),
         // The Text tool's press on a shape or picture, or Escape in a frame's text: the Select
         // tool with it chosen, the caret dropped (EDITOR_APP "One tool for text and objects").
-        pick: pickObject,
+        pick: picks.pick,
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context, handed, settled) =>
             void createObject(page, bounds, context, handed)
@@ -1348,18 +1348,13 @@ export function createPublishing(
     }
     listenToPageObjects(ports.events, {
         subject: () => ports.store.get().selection.subject,
-        graph: () => (key === sourceKey() && readPublication === publicationKey() ? graph : null),
-        publication: publicationKey,
-        page: () => selectedPage,
-        object: (id) => (id === selectedObject && !layers?.blocked(id) ? selected() : undefined),
-        change: workspaceChange,
+        blocked: (id) => !!layers?.blocked(id),
         clear() {
             selectedObject = '';
             selectedRows = null;
             ports.showObject(null);
             workspace();
         },
-        remove: (rows) => layers?.remove(rows),
         layers: async () => {
             await loadLayers();
             return layers!;

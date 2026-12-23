@@ -35,6 +35,10 @@ litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *,
                                              const litryn_paragraph_flow *,
                                              const litryn_optimizer_region_store *old,
                                              size_t *prefix, size_t *suffix);
+/* From which region on two stores' regions are equal; SIZE_MAX for as many in one as in the other
+ * not. */
+size_t litryn_optimizer_regions_from(const litryn_optimizer_region_store *,
+                                     const litryn_optimizer_region_store *);
 const litryn_optimizer_region_sample *
 litryn_optimizer_region_at(const litryn_optimizer_region_store *, size_t position);
 litryn_result litryn_optimizer_region_key(const litryn_optimizer_region_store *,
@@ -56,9 +60,12 @@ struct litryn_paragraph_optimizer_result
     const litryn_hyphenation_result *hyphenation;
     litryn_vector paragraphs, lines, expansion_lines;
     size_t line_count; /* Current numbering, including the held ranges. */
-    litryn_plan_ranges held_paragraphs;
+    /* After a local edit's walk, its generation's plans and where each stands
+     * (paragraph_starts.h): the paragraphs and lines these ranges name are read there. */
+    const litryn_driver_sequence *plans, *starts;
+    litryn_plan_ranges held_paragraphs, held_lines;
+    size_t held_region; /* The region of the last held line, while the walk places after it. */
     bool keep_floors;
-    litryn_plan_ranges selections; /* Selected lines and scores held by plan ranges. */
     litryn_paragraph_totals totals;
     litryn_line_compose_result *composition;
     litryn_justification_result *justification;
@@ -83,9 +90,8 @@ enum
     LITRYN_PLAN_HAS_BEYOND = 2
 };
 
-void litryn_optimizer_held_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *s,
-                                  size_t first, size_t from, size_t count, size_t automatic,
-                                  size_t beyond);
+/* What a whole generation's plans add up to. */
+void litryn_optimizer_plan_totals(litryn_paragraph_totals *t, const litryn_driver_sequence *plans);
 
 const litryn_paragraph_optimizer_paragraph *
 litryn_optimizer_plan_summary(const struct litryn_optimizer_plan *, litryn_u64 *identity);
@@ -100,7 +106,7 @@ litryn_optimizer_plan_paragraph(const struct litryn_optimizer_plan *, size_t ind
 static inline size_t litryn_optimizer_active_index(const litryn_paragraph_optimizer_result *r,
                                                    size_t line)
 {
-    return line - r->selections.held;
+    return line - r->held_lines.held;
 }
 
 typedef struct litryn_optimizer_candidate
@@ -120,33 +126,6 @@ typedef struct litryn_optimizer_candidate
     bool preparation_checked;
     litryn_compose_prepared_boundary *prepared;
 } litryn_optimizer_candidate;
-
-typedef struct litryn_optimizer_cursor
-{
-    size_t region;
-    litryn_layout_unit used;
-    /* Footnotes (litryn_paragraph_flow.note_bodies): the height the region's area takes, its gap
-     * included (zero when empty), the next note line to place, and the end of the note lines owed
-     * (those of every note whose mark is placed); pending < due is a carry. */
-    litryn_layout_unit area;
-    size_t pending, due;
-    /* Text on both sides of a wrap: an open row, the band [row_top, row_top +
-     * row_above + row_below) of the line of its paragraph that opened it in its first stretch,
-     * whose stretch row_next (from one) the paragraph's next line may take at its baseline; `used`
-     * is the row's bottom. row_next zero: none open (always so between paragraphs). */
-    litryn_layout_unit row_top, row_above, row_below;
-    size_t row_next;
-} litryn_optimizer_cursor;
-
-/* Two cursors place what follows alike. */
-static inline bool litryn_optimizer_same_cursor(const litryn_optimizer_cursor *a,
-                                                const litryn_optimizer_cursor *b)
-{
-    return a->region == b->region && a->used == b->used && a->area == b->area &&
-           a->pending == b->pending && a->due == b->due && a->row_next == b->row_next &&
-           (!a->row_next || (a->row_top == b->row_top && a->row_above == b->row_above &&
-                             a->row_below == b->row_below));
-}
 
 /* Where a keep group started (litryn_optimizer_build's loop): its first paragraph, the result's
  * line count, the automatic hyphenation candidates collected and the fast selection then, and
@@ -262,6 +241,7 @@ typedef struct litryn_optimizer_builder
      * regions as it had or not, the first reuse_regions_same of both are equal. */
     litryn_edit_index reuse_changes;
     size_t reuse_was, reuse_regions_from, reuse_regions_same;
+    size_t reuse_partner_from; /* As reuse_regions_from, of the store's partner. */
     /* One offset for each changed run. A single splice needs no allocation. */
     size_t reuse_offset;
     litryn_vector reuse_offsets;
@@ -271,8 +251,11 @@ typedef struct litryn_optimizer_builder
     bool candidates_ready;
     /* A reader per store for the last generation's plans. */
     litryn_driver_reader reuse_reader[2];
-    /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits. */
+    litryn_paragraph_start_reader reuse_starts[2];
+    /* The paragraph being keyed's numbers (litryn_paragraph_numbers), and their digits; and the
+     * keying's place in the text. */
     litryn_vector reuse_numbers, reuse_digits;
+    litryn_text_cursor reuse_text;
     /* The head of every key this build makes, its first reuse_request_common bytes the request's
      * and the rest what a position-free key reads of the flow (key_head in paragraph_reuse.c). */
     litryn_vector reuse_request;
@@ -768,19 +751,18 @@ const litryn_paragraph_optimizer_line *
 litryn_optimizer_read_line(const litryn_paragraph_optimizer_result *, size_t,
                            litryn_paragraph_optimizer_line *);
 const litryn_optimizer_plan_line *litryn_optimizer_plan_record(const struct litryn_optimizer_plan *,
-                                                               size_t,
-                                                               const litryn_optimizer_cursor **);
+                                                               size_t);
 litryn_line_origin litryn_optimizer_plan_origin(const struct litryn_optimizer_plan *, size_t);
 litryn_paragraph_flow_line litryn_optimizer_line_position(litryn_paragraph_flow_line,
                                                           const litryn_optimizer_cursor *);
 
 litryn_result litryn_optimizer_output_paragraph(litryn_paragraph_optimizer_result *,
                                                 const litryn_paragraph_optimizer_paragraph *);
+/* Drops every selected paragraph and line, the held ones too. */
+void litryn_optimizer_result_clear(litryn_paragraph_optimizer_result *r);
 void litryn_optimizer_rewind_lines(litryn_paragraph_optimizer_result *, size_t lines);
 void litryn_optimizer_rewind_paragraphs(litryn_paragraph_optimizer_result *, size_t keep);
 
-litryn_result litryn_optimizer_result_reserve(litryn_optimizer_builder *, size_t lines,
-                                              size_t paragraphs);
 /* A position-free plan becomes the forced path for the exact placement check. */
 litryn_result litryn_optimizer_force_plan(litryn_optimizer_builder *, size_t paragraph,
                                           const litryn_optimizer_plan_line *, size_t count);
@@ -853,19 +835,15 @@ void litryn_optimizer_reuse_rewind(litryn_optimizer_builder *, size_t paragraph)
 typedef litryn_result (*litryn_optimizer_place_fn)(void *user, size_t from, size_t automatic,
                                                    size_t stop, size_t *reached, size_t *after);
 /* The paragraph-local edit (litryn_paragraph_optimizer_request.local_edit, PUBLISHING "The
- * paragraph-local edit") as the driver's walk over the store's last generation: the chunks of
- * the edited paragraphs named, each made by placing from the cursor handed into it, and every
- * other paragraph taken where it stood once placing hands on the cursor the last generation's
- * did. Walked (*walked), every paragraph is placed and staged and the generation's sequence
- * made; else placing goes on from paragraph *from (*automatic its first automatic candidate)
- * with the builder's cursor. Under verify every taken chunk is checked by the sequence `cold`
- * makes. */
+ * paragraph-local edit"): the store's last generation taken but for what the edit changes. Walked
+ * (*walked), every paragraph is placed, moved or stands, and the store's generation is made; else
+ * nothing is placed yet. Under verify the generation is compared with the one `cold` makes. */
 /* Builds the request whole, from nothing, staging its plans in `store` (an empty one), as the
  * walk's cold sequence under verify (litryn_paragraph_optimizer_request.reuse_verify). */
 typedef litryn_result (*litryn_optimizer_cold_fn)(void *user, litryn_paragraph_reuse *store);
 litryn_result litryn_optimizer_walk(litryn_optimizer_builder *, litryn_optimizer_place_fn place,
-                                    litryn_optimizer_cold_fn cold, void *user, size_t *from,
-                                    size_t *automatic, bool *walked);
+                                    litryn_optimizer_cold_fn cold, void *user, size_t *automatic,
+                                    bool *walked);
 /* See litryn_paragraph_optimizer_request.hold: once the generation is complete, before it is
  * adopted. */
 bool litryn_optimizer_lines_held(const litryn_optimizer_builder *);

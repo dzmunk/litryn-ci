@@ -51,17 +51,31 @@ static bool context_cuts(void)
         count = UNIT_PARAGRAPHS * 2
     };
 
-    static const litryn_text_paragraph paragraphs[count] = {0};
-    static const litryn_text_chunk_place places[count + 1] = {0};
-    static const litryn_evaluated_chunk_bases bases[count + 1] = {
-        [UNIT_PARAGRAPHS] = {.context = 9}, [count] = {.context = 17}};
-    const litryn_evaluated_snapshot v = {.paragraphs = paragraphs,
-                                         .paragraph_count = count,
-                                         .records = {.chunks = places, .chunk_count = count + 1},
-                                         .bases = bases,
-                                         .context_count = 18};
+    const litryn_text_paragraph_record record = {.paragraph_defaults =
+                                                     &litryn_typography_no_paragraph};
+    const litryn_text_paragraph paragraph = {.record = &record};
     test_allocator_state a = {0};
     const litryn_allocator allocator = test_allocator_make(&a);
+    /* The same chunk again and again, its one supplier's context another at each unit's start. */
+    const litryn_text_chunk_reach reach = {
+        .start = INT64_MAX, .empty_start = INT64_MAX, .end = INT64_MIN, .mapped = true};
+    litryn_text_chunk chunk = {.references = 1, .supplier_count = 1, .reaches = &reach};
+    litryn_text_build chunks = {0};
+    for (size_t i = 0; i <= count; ++i)
+    {
+        const litryn_text_supplier supplier = {.owner.domain = LITRYN_FLOW_GENERATED,
+                                               .context = i == UNIT_PARAGRAPHS ? 9u
+                                                          : i == count         ? 17u
+                                                                               : 0u};
+        const litryn_text_made one = {
+            .chunk = &chunk, .suppliers = &supplier, .paragraph = i < count ? &paragraph : NULL};
+        CHECK(litryn_text_build_add(&chunks, allocator, &one) == LITRYN_OK);
+    }
+    CHECK(litryn_text_build_finish(&chunks) == LITRYN_OK);
+    const litryn_evaluated_snapshot v = {
+        .paragraph_count = count,
+        .records = {.chunks = chunks.made, .chunk_count = count + 1},
+        .context_count = 18};
     litryn_vector firsts;
     CHECK(litryn_vector_init(&firsts, allocator, sizeof(size_t), _Alignof(size_t)) == LITRYN_OK);
     CHECK(litryn_vector_reserve(&firsts, 3) == LITRYN_OK);
@@ -76,7 +90,8 @@ static bool context_cuts(void)
           !memcmp(firsts.data, expected, sizeof(expected)));
     litryn_snapshot_outline_free(allocator, &v, outline);
     litryn_vector_destroy(&firsts);
-    CHECK(!a.live_count && !a.metadata_error);
+    litryn_text_build_destroy(&chunks);
+    CHECK(chunk.references == 1 && !a.live_count && !a.metadata_error);
     return true;
 }
 

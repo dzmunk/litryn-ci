@@ -1,7 +1,10 @@
 // Whether each story's text fits its frames (PUBLISHING "Canvas, capacity and order"), and whether
 // each paginate's text has its pages: the status bar names each overset or unplaced story in every
 // workspace, and Advanced publication lists every story with a button choosing its controls. A
-// story's overset comes from the page's composition; until it answers, the story is composing. Repeated text from artworks (`@page/use/item`) is read-only.
+// story's overset comes from the page's composition; until it answers, the story is composing.
+// Repeated text from artworks (`@page/use/item`) is read-only.
+import './story_capacity.css';
+import { objectKey } from '../../edits/geometry';
 import { repeatedTextStatus } from '../../edits/header_footer_facts';
 import { say } from '../../messages/say';
 import type { PublishingState } from '../../protocol';
@@ -54,14 +57,23 @@ export function showCapacity(
     current: boolean,
     text: (id: string, value: string) => void,
 ) {
-    at.stories.replaceChildren();
     // Problems' list stands beside the engine's problems (index.html `capacity-problems`).
-    at.stories.ownerDocument
-        .getElementById('capacity-problems')
-        ?.replaceChildren(
-            ...reports
-                .filter((r) => !r.readonly && (r.unplaced || r.overset))
-                .map((r) => problem(r, at.show)),
+    const problems = at.stories.ownerDocument.getElementById('capacity-problems');
+    if (problems)
+        keepRows(
+            problems,
+            reports,
+            (r) => !r.readonly && (r.unplaced || !!r.overset),
+            (r) => problem(r, at.show),
+            (r) =>
+                say(
+                    r.unplaced
+                        ? 'publishing.story-unplaced'
+                        : r.overset
+                          ? 'publishing.story-overset'
+                          : 'publishing.story-composing',
+                    { story: r.id },
+                ),
         );
     text(
         'capacity-status',
@@ -81,7 +93,50 @@ export function showCapacity(
             ? say(composing ? 'publishing.capacity-composing' : 'publishing.capacity', counts)
             : '',
     );
-    for (const report of reports) at.stories.append(storyRow(report, at.pick));
+    keepRows(
+        at.stories,
+        reports,
+        () => true,
+        (r) => storyRow(r, at.pick),
+        storyWords,
+    );
+}
+
+/** The rows of the `reports` that `listed` takes, in `list`: each made once by `make`, its label
+ * (the row's first child) saying what `words` says of its report. A story's row stays the same
+ * element while it is listed, so a press on its button never lands on a row rebuilt or gone under
+ * it. A story composed again, its overset not yet known, keeps its row where it stood, marked as
+ * being read (`aria-busy`, muted) and claiming neither fits nor overset until the page answers. */
+function keepRows(
+    list: HTMLElement,
+    reports: readonly StoryCapacity[],
+    listed: (report: StoryCapacity) => boolean,
+    make: (report: StoryCapacity) => HTMLElement,
+    words: (report: StoryCapacity) => string,
+) {
+    const held = new Map(
+        [...list.children].map((row) => [(row as HTMLElement).dataset.story, row as HTMLElement]),
+    );
+    const wanted = reports.flatMap((r) => {
+        // What the row holds: a button or none (an unplaced story, a repeated text).
+        const shape = `${r.readonly}:${r.unplaced}`;
+        const reading = r.overset === null && !r.unplaced;
+        let row = held.get(r.id);
+        if (!listed(r) && !(row && reading)) return [];
+        if (row?.dataset.shape !== shape) {
+            row = make(r);
+            Object.assign(row.dataset, { story: r.id, shape });
+        }
+        (row.children[0] as HTMLElement).textContent = words(r);
+        if (reading) row.setAttribute('aria-busy', 'true');
+        else row.removeAttribute('aria-busy');
+        return [row];
+    });
+    if (
+        wanted.length !== list.children.length ||
+        wanted.some((row, at) => list.children[at] !== row)
+    )
+        list.replaceChildren(...wanted);
 }
 
 /** A story that does not fit, as Problems lists it (Review): its frame shown and selected, where
@@ -89,12 +144,7 @@ export function showCapacity(
 function problem(report: StoryCapacity, show: (story: string) => void) {
     const li = document.createElement('li');
     li.dataset.testKey = report.id;
-    const label = document.createElement('span');
-    label.textContent = say(
-        report.unplaced ? 'publishing.story-unplaced' : 'publishing.story-overset',
-        { story: report.id },
-    );
-    li.append(label);
+    li.append(document.createElement('span'));
     if (report.unplaced) return li;
     const select = document.createElement('button');
     select.type = 'button';
@@ -105,14 +155,23 @@ function problem(report: StoryCapacity, show: (story: string) => void) {
     return li;
 }
 
+/** A story's row in Advanced publication: its label, and a button choosing its controls (none for
+ * a repeated text). */
 function storyRow(report: StoryCapacity, pick: (story: string) => void) {
     const li = document.createElement('li');
     const label = document.createElement('span');
-    if (report.readonly) {
-        label.textContent = repeatedTextStatus(report);
-        li.append(label);
-        return li;
-    }
+    li.append(label);
+    if (report.readonly) return li;
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.textContent = `Select ${report.id} controls`;
+    select.addEventListener('click', () => pick(report.id));
+    li.append(select);
+    return li;
+}
+
+function storyWords(report: StoryCapacity) {
+    if (report.readonly) return repeatedTextStatus(report);
     const message = report.unplaced
         ? 'publishing.story-unplaced'
         : report.overset === true
@@ -120,13 +179,7 @@ function storyRow(report: StoryCapacity, pick: (story: string) => void) {
           : report.overset === false
             ? 'publishing.story-fits'
             : 'publishing.story-composing';
-    label.textContent = say(message, { story: report.id }) + ' ';
-    const select = document.createElement('button');
-    select.type = 'button';
-    select.textContent = `Select ${report.id} controls`;
-    select.addEventListener('click', () => pick(report.id));
-    li.append(label, select);
-    return li;
+    return say(message, { story: report.id }) + ' ';
 }
 
 /** What keeps a paginate's text from its pages, from the session's `flow` (none while it is placed
@@ -151,8 +204,9 @@ export function flowStatus(
     });
 }
 
-/** The frame `story`'s text runs out of in `graph`: its thread's last. */
+/** The key of the frame `story`'s text runs out of in `graph`: its thread's last. */
 export function lastFrame(graph: PublishingState, story: string) {
     const at = graph.stories.findIndex((s) => s.id === story);
-    return graph.frames.filter((f) => f.story === at && f.next === null).at(-1);
+    const frame = graph.frames.filter((f) => f.story === at && f.next === null).at(-1);
+    return frame && objectKey(frame);
 }

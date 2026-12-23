@@ -22,7 +22,7 @@ format.refused.7 Type some text first, then format it.
 format.refused.9 Select some text, not only the space between words.
 format.refused.10 The selection starts or ends at a comment or line break: select only the words.
 format.refused.11 Select whole words to format them.
-format.refused.12 A block of code keeps the look its style gives it: change that style, or its options in Source.
+format.refused.12 A block of code takes a style, a font, a colour, bold and italic for all of it at once: select the whole block. Its alignment and spacing come from its style.
 format.refused.13 A format cannot start or end exactly here: select a little more or less.
 text.figure-image-path Choose a PNG, JPEG, TIFF, PDF or SVG in this project for the figure.
 text.inline-needs-image Place a PNG, JPEG, PDF or SVG with the image tool first, then show it in text.

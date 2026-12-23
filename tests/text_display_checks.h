@@ -193,8 +193,9 @@ static litryn_text_display_plan test_plan_at(void *user, size_t paragraph)
     return ((const litryn_text_display_plan *)user)[paragraph];
 }
 
-/* An allocation failure while deciding a pending page must leave the
- * signer retryable, including when earlier pages are already decided. */
+/* Pages left pending, then each signed as it is built (litryn_text_display_sign_deferred), give the
+ * signatures of a display signed at once. An allocation failure while one is signed leaves the
+ * signer retryable, also when earlier pages are signed. */
 static bool retry_page_signatures(litryn_text_display_request q,
                                   const litryn_text_display_view *direct)
 {
@@ -210,17 +211,28 @@ static bool retry_page_signatures(litryn_text_display_request q,
         q.signer = signer;
         for (size_t p = 0; p < g.page_count; ++p)
         {
-            CHECK(litryn_text_display_defer_page(signer, p, &g.pages[p],
-                                                 g.lines + g.pages[p].first_line) == LITRYN_OK);
+            CHECK(litryn_text_display_defer_page(signer, p, &g.pages[p], NULL) == LITRYN_OK);
         }
         const size_t before = memory.attempts;
-        if (fail)
+        memory.fail_on_attempt = fail ? before + fail : 0;
+        size_t refused = 0;
+        for (size_t p = 0; p < g.page_count; ++p)
         {
-            memory.fail_on_attempt = before + fail;
-            CHECK(litryn_text_display_sign_built(signer, q.geometry) == LITRYN_ERROR_OUT_OF_MEMORY);
-            memory.fail_on_attempt = 0;
+            size_t match = SIZE_MAX;
+            const litryn_glyph_geometry_line *lines = NULL;
+            litryn_result r = litryn_text_display_sign_deferred(
+                signer, p, &g.pages[p], g.lines + g.pages[p].first_line, &match, &lines);
+            if (r == LITRYN_ERROR_OUT_OF_MEMORY)
+            {
+                ++refused;
+                memory.fail_on_attempt = 0;
+                r = litryn_text_display_sign_deferred(
+                    signer, p, &g.pages[p], g.lines + g.pages[p].first_line, &match, &lines);
+            }
+            CHECK(r == LITRYN_OK && match == SIZE_MAX);
         }
-        CHECK(litryn_text_display_sign_built(signer, q.geometry) == LITRYN_OK);
+        CHECK(refused == (fail ? 1u : 0u));
+        memory.fail_on_attempt = 0;
         if (!fail)
         {
             attempts = memory.attempts - before;

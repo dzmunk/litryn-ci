@@ -523,7 +523,7 @@ try {
         await click(hook('menu.artwork-figure'));
         await until(
             example.slice(0, end) +
-                '\n\n\\figure(fig-buoy){\\buoy(alt: "")\n\\caption{Caption}}\n' +
+                '\n\n\\figure(fig-buoy){\n  \\buoy(alt: "")\n  \\caption{Caption}\n}\n' +
                 example.slice(end),
         );
         assert.equal((await state()).cursor, history + 1, 'one history step');

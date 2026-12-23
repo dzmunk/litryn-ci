@@ -104,7 +104,9 @@ static litryn_result caret_context(const native_selection *p, size_t *out)
     {
         const size_t last = t->logical_start + t->logical_length - 1;
         const size_t logical = p->logical > last ? last : p->logical;
-        size_t at = 0, mapped = 0, probes = 0;
+        litryn_text_cursor at = {0};
+        litryn_text_cursor mapped = {0};
+        size_t probes = 0;
         const size_t i = litryn_text_item_search(&v->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST,
                                                  logical, SIZE_MAX, &probes);
         if (i < v->item_count)
@@ -125,7 +127,7 @@ static litryn_result caret_context(const native_selection *p, size_t *out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = v->paragraphs[t->paragraph].context;
+    *out = litryn_text_paragraph_get(&v->records, t->paragraph).context;
     return *out < v->context_count ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 

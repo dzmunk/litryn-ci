@@ -2464,8 +2464,9 @@ static bool flow_counts_with(litryn_publication_reuse reuse)
               (reuse == LITRYN_PUBLICATION_REUSE_OFF ? 2 : 1) * report.text_items_made);
         if (reuse != LITRYN_PUBLICATION_REUSE_OFF)
         {
-            /* The 70 original paragraphs include an unchanged prefix in both passes. */
-            CHECK(work.stage[LITRYN_STAGE_PAGINATION].copied >= 70);
+            /* Neither pass places the 70 original paragraphs again: the 30 added in each, and
+             * those around them. */
+            CHECK(work.stage[LITRYN_STAGE_PAGINATION].made < 80);
         }
         if (reuse == LITRYN_PUBLICATION_REUSE_ON)
         {

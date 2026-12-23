@@ -258,8 +258,8 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t end = proof.logical + proof.logical_length;
-    const litryn_text_paragraph left = view->paragraphs[first];
-    const litryn_text_paragraph right = view->paragraphs[last];
+    const litryn_text_paragraph left = litryn_text_paragraph_get(&view->records, first);
+    const litryn_text_paragraph right = litryn_text_paragraph_get(&view->records, last);
     if (proof.logical < left.logical_start ||
         proof.logical - left.logical_start > left.logical_length || end < right.logical_start ||
         end - right.logical_start > right.logical_length)
@@ -273,7 +273,8 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
     /* An inline object (LANGUAGE §5) is no text (its U+FFFC would paste as a character), so the
      * text round it is copied; one with none round it is not. Source copies its command. */
     unsigned char *out = destination;
-    size_t chunk = 0;
+    litryn_text_cursor chunk = {0};
+    litryn_text_cursor placed = {0};
     size_t probes = 0;
     size_t count = 0;
     bool text = false;
@@ -282,7 +283,7 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
                                           proof.logical, 0, &probes);
     for (size_t i = first; i <= last; ++i)
     {
-        const litryn_text_paragraph p = view->paragraphs[i];
+        const litryn_text_paragraph p = litryn_text_paragraph_at(&view->records, &placed, i);
         const size_t finish = i == last ? end : p.logical_start + p.logical_length;
         size_t at = i == first ? proof.logical : p.logical_start;
         while (at < finish)
@@ -313,7 +314,14 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
                 }
                 if (out)
                 {
-                    memcpy(out + count, view->text + at, stop - at);
+                    litryn_text_cursor held = {0};
+                    const unsigned char *shown =
+                        litryn_text_bytes_at(&view->records, &held, at, stop - at);
+                    if (!shown)
+                    {
+                        return LITRYN_ERROR_INVALID_ARGUMENT;
+                    }
+                    memcpy(out + count, shown, stop - at);
                 }
                 count += stop - at;
                 text = true;

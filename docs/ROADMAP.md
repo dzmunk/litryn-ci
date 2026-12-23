@@ -357,13 +357,12 @@ unchanged.
 
 The counts are the five fields added within each growing row at 264 pages, viewport
 publication. They describe the work to remove, with no weighting for the cost of a record.
-The graph is flat on this input. Semantic entries still grow for notes, lists and contents.
+The graph, the realization, the evaluated view and the paragraphs placed are flat on this input. The
+frame flow still makes one record a column. Semantic entries still grow for notes, lists and contents,
+and Enter and Backspace still copy every context of the text.
 
 | Step | Reader | Records | End state |
 | --- | --- | ---: | --- |
-| 2 | Realization | 11,867 | Hold places, occurrences and contexts in relative chunks. Derive bases from sums. |
-| 2 | Evaluated view | 7,911 | Take held ranges and the source index directly. Project only changed or requested positions. |
-| 4 | Pagination | 3,955 | Share placement runs after cursor convergence. Charge genuinely shifted breaks per affected page. |
 | 6 | Targets | 3,957 | Keep target ranges under their real owner's chunk. Rebind moved bases and recheck affected parents. |
 | 7 | HTML | 2,094 | Keep contiguous snapshot units and directory segments from the same ranges. Re-encode changed boundary deltas. |
 
@@ -399,16 +398,16 @@ measure cost or progress when coverage changes. Browser timings on both routes r
   are a page's alone (its frames, generated content, running heads, page number) are made again
   only when what they read changed.
 - *Relative numbers.* No record holds an absolute number. Source positions count from the chunk's
-  own authored node, which the authored rope already places by relative widths, so a note's body,
-  wherever it is collected, keeps its source when an edit before it moves its mark. Logical
+  own base, so a note's body, wherever it is collected, keeps its source when an edit before it
+  moves its mark. Logical
   offsets, items, mappings, occurrences, glyphs, clusters, lines and targets count from the
   chunk's start; page geometry from its page, as it already does. An absolute number is its
   chunk's base plus its own. The story's text is its chunks' bytes, never one copied buffer.
 - *Descriptors.* Each stage has one descriptor per chunk: the chunk, its counts, and its bases in
   every space, the absolute numbers of its first records. Bases are derived, never stored in a
   record: logical, item, glyph and line bases are the counts before the chunk, summed again from
-  the edit on; a source base is the position of the chunk's own node, which the authored rope
-  gives, not a sum in reading order. The descriptors are entries of the persistent `src/blocks.h`
+  the edit on; a source base is the modular sum of the distances from each chunk's place to the
+  next one's, which turns back where collected notes begin. The descriptors are entries of the persistent `src/blocks.h`
   sequence, whose sums give the bases in logarithmic time, so a walk takes every unchanged run by
   reference and touches no untouched chunk. A chunk is known by its authored node's identity, not
   its index, so which chunks an edit replaced is read from the authored update, not proved.
@@ -453,7 +452,7 @@ reader still scans an unaffected range.
 **1. Persistent sequences**
 
 - Done for the current measures. The driver shares ranges through `src/blocks.h`.
-  Six checked sums, minimum and flag union agree with flat records across regrouped
+  Seven checked sums, minimum and flag union agree with flat records across regrouped
   slices and empty intervals. `litryn.blocks` checks overflow, lifetime, failed
   allocations and locality at 1,000, 8,000 and 32,000 records. The driver tests
   exercise lookup, flags and prefix convergence with actual replacements.
@@ -464,7 +463,7 @@ reader still scans an unaffected range.
 
 - Done. The [graph](PUBLISHING.md#the-graphs-text-chunks) and
   [realization](PUBLISHING.md#realization-by-chunk) read one ordered edit list.
-  The view shares sealed text and takes positions from the same source index.
+  The view shares sealed text and its [sequence of chunks](PUBLISHING.md#realization-by-chunk).
 - Done. Style warnings and nested setup use listed graph nodes when available.
 - Done. Insertions and break changes split occurrence ranges. Page generation,
   body layout and random access share their boundaries.
@@ -522,8 +521,18 @@ reader still scans an unaffected range.
 
 **4. Composition and pagination**
 
-- Done. The driver retains relative plans past an equal region, extent and note cursor
-  at a keep boundary. Failure restores the plan generation with its story.
+- Done. A plan says how its paragraph is set and nothing about where it stands, so a moved
+  paragraph keeps the plan it had. The driver retains plans past an equal region, extent and
+  note cursor at a keep boundary. Failure restores the plan generation with its story.
+- Done. A run of paragraphs that moves inside its region keeps its plans unread. A generation
+  stores one start a run and derives the rest. Placing is left at a region's end and top.
+- Done. Pagination takes the same runs, checking each once against its column, and makes a line
+  where it is read. A split places the few paragraphs at each page's end.
+- Open. Place the notes by area: a split that moves a mark to another page still places every
+  note, and the composer still derives every note's place. Take unchanged columns by reference.
+  Flows with tables, lanes, wraps, anchored objects or aligned frames are placed whole.
+- Open. Glyph geometry and the display still read every line of a page whose lines moved
+  (step 5), each now made on reading. For footnotes that costs more than the lines held before.
 - Open. Carry multiple ranges through placement, keep each sizing pass's inputs with its
   plans and reject mixed generations. Retain note measurements across region changes.
 - Done. Sizing and the estimated retry use body progress while notes are deferred.

@@ -85,12 +85,13 @@ typedef struct litryn_evaluated_component
     size_t call, occurrence, parent, outermost, end; /* Preorder subtree [self,end). */
 } litryn_evaluated_component;
 
-typedef struct litryn_evaluated_occurrence
+/* Where an occurrence stands among the calls, each SIZE_MAX for none, as in ordinary prose: its
+ * nearest enclosing placement, its explicit enclosing declaration (not inferred provenance), and
+ * the call its content came through (litryn_content_occurrence.reference_call). */
+typedef struct litryn_evaluated_placement
 {
-    litryn_content_occurrence
-        source; /* Generator command pointer NULL; call indexes own metadata. */
-    size_t component, depth, forward;
-} litryn_evaluated_occurrence;
+    size_t component, forward, reference_call;
+} litryn_evaluated_placement;
 
 typedef enum litryn_evaluated_forward_state
 {
@@ -108,8 +109,7 @@ typedef struct litryn_evaluated_forward
 typedef struct litryn_evaluated_mapping
 {
     litryn_text_mapping source;
-    size_t component; /* Nearest enclosing placement; SIZE_MAX for ordinary prose. */
-    size_t forward;   /* Explicit enclosing declaration, not inferred provenance. */
+    size_t component, forward, reference_call; /* Its occurrence's (litryn_evaluated_placement). */
 } litryn_evaluated_mapping;
 
 typedef struct litryn_evaluated_work
@@ -126,15 +126,27 @@ typedef struct litryn_evaluated_chunk_bases
     size_t occurrence, construction, context;
 } litryn_evaluated_chunk_bases;
 
+static inline litryn_evaluated_chunk_bases
+litryn_evaluated_chunk_bases_of(const litryn_text_place *c)
+{
+    const litryn_text_part *p = c->part;
+    return (litryn_evaluated_chunk_bases){
+        .source = p->start == SIZE_MAX ? UINT64_MAX : c->base.source + p->start,
+        .empty_source = p->empty_start == SIZE_MAX ? UINT64_MAX : c->base.source + p->empty_start,
+        .occurrence = litryn_text_number(p->occurrence, c->base.occurrence),
+        .construction = p->construction,
+        .context = litryn_text_number(p->context, c->base.context)};
+}
+
 typedef struct litryn_evaluated_snapshot
 {
     litryn_evaluated_identity identity;
     const litryn_source *story_source; /* Comparison-only, never dereferenced by this snapshot. */
     const litryn_authored_result *story_authored;
     litryn_authored_handle story_content; /* Null with no selected story. */
-    const unsigned char *bytes, *text;
-    size_t byte_count, text_length;
-    const litryn_text_paragraph *paragraphs;
+    const unsigned char *bytes;
+    size_t byte_count;
+    size_t text_length; /* Read through litryn_text_bytes_at with `records`. */
     size_t paragraph_count;
     /* Items and mappings are the itemization's chunks, held by the view, not copies: read them
      * through litryn_evaluated_item_at and litryn_evaluated_mapping_at. Unit i of the snapshot is
@@ -142,16 +154,15 @@ typedef struct litryn_evaluated_snapshot
      * holding the same chunk hold the same records; only their suppliers can differ. */
     litryn_text_itemization_view records; /* No typography: the view's contexts are its own. */
     size_t item_count, mapping_count;
-    const litryn_evaluated_chunk_bases *bases; /* Per chunk. */
-    const litryn_text_boundary *boundaries;
-    size_t boundary_count;
     /* The typography's contexts, which the view holds (litryn_typography_store): their text
      * values (font family, language, maths font) address context_text. */
     const litryn_typography_context *contexts;
     size_t context_count;
     const unsigned char *context_text;
     size_t context_text_length;
-    const litryn_evaluated_occurrence *occurrences;
+    /* Occurrences are the text's as well (litryn_evaluated_occurrence_at); each one's placement
+     * is here, NULL for a story of no calls (litryn_evaluated_placement_at). */
+    const litryn_evaluated_placement *placements;
     size_t occurrence_count;
     const litryn_evaluated_forward *forwards;
     size_t forward_count;
@@ -180,13 +191,11 @@ typedef struct litryn_evaluated_report
     /* Its records taken from the request's last view but for the chunks its realization made
      * again. */
     bool taken;
-    /* Per chunk: those made, or taken from the last view's with their records copied and their
-     * identities compared. */
-    litryn_stage_count stage;
+    litryn_stage_count stage; /* The chunks made. */
 } litryn_evaluated_report;
 
 /* Borrow everything only during creation. Own all exported records/bytes afterward. Hold the
- * sealed text and its source index (the chunk allocator must outlive the view).
+ * sealed text and its chunks (the chunk allocator must outlive the view).
  * Publication must be a nonreused host token, not an address/revision. Source
  * handles/origins are metadata only. Caller allocator remains alive. Invalid
  * descriptors and operational failures preserve *out; limits publish no view. */
@@ -220,7 +229,7 @@ typedef struct litryn_evaluated_run
  * every chunk made again, those of the runs among them and any other in place of the one at its
  * index (one whose sources stand on both sides of the edit). Every other chunk is the one `last`
  * held where it moved, at the bases the realization derived. `moved` when its store or its
- * chunks', occurrences' or boundaries' count is not `last`'s: numbers a kept chunk's records name
+ * chunks' or occurrences' count is not `last`'s: numbers a kept chunk's records name
  * past what it made may then have moved; without it there are no runs. */
 typedef struct litryn_evaluated_taken
 {
@@ -284,18 +293,34 @@ litryn_result litryn_evaluated_validate_input(const litryn_evaluated_view *,
                                               const litryn_text_itemization *);
 
 static inline litryn_text_item litryn_evaluated_item_at(const litryn_evaluated_snapshot *s,
-                                                        size_t *at, size_t i)
+                                                        litryn_text_cursor *at, size_t i)
 {
     return litryn_text_item_at(&s->records, at, i);
 }
 
+/* Occurrence i, less than the count, its generator's command NULL: its call owns the metadata. */
+static inline litryn_content_occurrence
+litryn_evaluated_occurrence_at(const litryn_evaluated_snapshot *s, litryn_text_cursor *at, size_t i)
+{
+    return litryn_content_occurrence_at(s->records.chunks, at, i);
+}
+
+static inline litryn_evaluated_placement
+litryn_evaluated_placement_at(const litryn_evaluated_snapshot *s, size_t occurrence)
+{
+    return s->placements ? s->placements[occurrence]
+                         : (litryn_evaluated_placement){SIZE_MAX, SIZE_MAX, SIZE_MAX};
+}
+
 /* Mapping i, its placement and declaration its occurrence's. `at` is a chunk cursor. */
 static inline litryn_evaluated_mapping
-litryn_evaluated_mapping_at(const litryn_evaluated_snapshot *s, size_t *at, size_t i)
+litryn_evaluated_mapping_at(const litryn_evaluated_snapshot *s, litryn_text_cursor *at, size_t i)
 {
     const litryn_text_mapping m = litryn_text_mapping_at(&s->records, at, i);
-    const litryn_evaluated_occurrence *o = &s->occurrences[m.owner.occurrence];
-    return (litryn_evaluated_mapping){
-        .source = m, .component = o->component, .forward = o->forward};
+    const litryn_evaluated_placement placed = litryn_evaluated_placement_at(s, m.owner.occurrence);
+    return (litryn_evaluated_mapping){.source = m,
+                                      .component = placed.component,
+                                      .forward = placed.forward,
+                                      .reference_call = placed.reference_call};
 }
 #endif

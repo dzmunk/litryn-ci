@@ -1,6 +1,7 @@
 #ifndef LITRYN_LIVE_SESSION_H
 #define LITRYN_LIVE_SESSION_H
 #include "authored_edit.h"
+#include "command_manifest.h"
 #include "composition_diagnostics.h"
 #include "document_preview.h"
 #include "litryn/source.h"
@@ -714,8 +715,8 @@ typedef struct litryn_live_found
 } litryn_live_found;
 
 /* The places of `count` matches, each [ranges[2k], ranges[2k + 1]) of source bytes, non-empty, in
- * order and not overlapping, from the shown publication's source index and the cells of the lines
- * its ends stand on; where no display holds a source index (the control without plan stores),
+ * order and not overlapping, from the shown publication's text and the cells of the lines
+ * its ends stand on; where no display holds one (the control without plan stores),
  * and beside it under verify, from every stop (a cell's source span holding an end places it).
  * *publication is the shown publication's identity; its reveal row's work counts the records read
  * and the pages whose cells were searched. */
@@ -898,6 +899,7 @@ typedef struct litryn_live_composition_change
     litryn_composition_field field;
     long value; /* In the units of litryn_composition_value_text. */
     bool inherit;
+    bool compact; /* A new list's option spelled `name:value`, else `name: value`. */
 } litryn_live_composition_change;
 
 litryn_result litryn_live_paragraph_composition(litryn_live_session *, litryn_live_format_selection,
@@ -964,7 +966,7 @@ typedef struct litryn_live_paragraph_fields
     unsigned side;
     /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
     const char *style;
-    bool compact; /* NEW_STYLE's declaration, or a text property's \\format, without spaces. */
+    bool compact; /* A new declaration or option list written without spaces. */
     /* When given, whether the planned edits, in order and not overlapping, may commit: asked
      * after they parse and before they apply, so a refusal leaves nothing. */
     litryn_result (*admits)(void *context, const litryn_source_edit *edits, size_t count,
@@ -976,6 +978,9 @@ typedef struct litryn_live_paragraph_fields
  * paragraph, composition or box property, never its style, an identifying or an element-only
  * option; a cell's `span` and its paint are the cell's own. */
 bool litryn_live_paragraph_field(const char *name, bool cell);
+
+/* The bounds the session reads \\command declarations within. */
+litryn_command_manifest_limits litryn_live_command_limits(void);
 
 /* A native paragraph's own fields changed, one checked edit and one Undo step: among its own
  * scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and, for

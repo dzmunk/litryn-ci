@@ -263,7 +263,11 @@ test('what reads every page completes them all first, then goes on', async () =>
     await done;
     assert.deepEqual(asked, [0]);
     shown.upToDate = false;
-    s.state.current = { ...s.state.current!, preview: 'outdated' } as never;
+    // Pages not made say so; only a problem that stops the whole document says it does.
+    const outdated = { ...s.state.current!, preview: 'outdated' };
+    s.state.current = { ...outdated, diagnostic: '' } as never;
+    await assert.rejects(completePages(s), /pages could not be made/);
+    s.state.current = { ...outdated, diagnostic: 'Problem 2001' } as never;
     await assert.rejects(completePages(s), /a problem stops the whole document/);
     s.state.current = null;
 });

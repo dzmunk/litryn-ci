@@ -289,21 +289,23 @@ typedef struct frame_composition
     litryn_paragraph_flow composed;
 } frame_composition;
 
-/* Selected positions are borrowed only during flow placement and its oracle. */
+/* Where the composer put the selected lines, in the flow's columns: what a flow that holds no lines
+ * reads them by, so it lives as long as they are read (litryn_publishing_flow_rebind). */
 typedef struct litryn_frame_selection
 {
-    const litryn_paragraph_optimizer_result *result;
+    litryn_paragraph_line_reader *lines; /* Of the selected result, read mostly in order. */
     size_t thread, areas;
     litryn_layout_unit note_gap;
     bool notes;
+    size_t line_count;
+    frame_composition *frames; /* Whose records say which lines are markers; NULL for none. */
 } litryn_frame_selection;
 
-litryn_result litryn_layout_flow_plan(frame_composition *frames,
-                                      const litryn_text_layout_request *q,
-                                      const litryn_paragraph_optimizer_view *selected,
-                                      litryn_text_layout_report *report,
-                                      litryn_frame_selection *selection,
-                                      litryn_publishing_flow_plan *plan);
+litryn_result
+litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_request *q,
+                        const litryn_paragraph_optimizer_view *selected,
+                        litryn_text_layout_report *report, litryn_paragraph_line_reader *lines,
+                        litryn_frame_selection *selection, litryn_publishing_flow_plan *plan);
 
 /* What text set without what it cannot take leaves of the request (LANGUAGE "Problems and their
  * stand-ins"): the request with its frames' paragraph inputs copied (count of them), in storage

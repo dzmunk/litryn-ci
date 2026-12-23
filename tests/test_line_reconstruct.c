@@ -153,7 +153,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
     size_t start = 0;
     litryn_utf8_decoder d = {.valid = true};
     for (size_t i = 0; i < q->logical_length; ++i)
-        if (litryn_utf8_decode_byte(&d, q->utf8[q->logical_start + i]))
+        if (litryn_utf8_decode_byte(&d, litryn_typesetting_shape_text(q)[i]))
         {
             if (n == 8192)
                 return LITRYN_ERROR_LIMIT;

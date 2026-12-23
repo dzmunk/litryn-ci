@@ -13,31 +13,32 @@
 /* The body Content of the collected note whose text an occurrence is in, else null. A mark has
  * no descendants, so a note among the ancestors is a collected one. */
 litryn_result litryn_forward_note_scope(const litryn_evaluated_snapshot *v,
+                                        litryn_text_cursor *made,
                                         const litryn_authored_result *authored, size_t occurrence,
                                         size_t *visits, size_t cap, litryn_authored_handle *out)
 {
     *out = litryn_authored_handle_null();
-    for (size_t at = occurrence; at < v->occurrence_count; at = v->occurrences[at].source.parent)
+    litryn_content_occurrence_node o;
+    for (size_t at = occurrence; at < v->occurrence_count; at = o.parent)
     {
         TRY(litryn_forward_charge(visits, 1, cap));
-        const litryn_content_occurrence *o = &v->occurrences[at].source;
-        if (o->parent != SIZE_MAX && o->parent >= at)
+        o = litryn_content_occurrence_node_at(v->records.chunks, made, at);
+        if (o.parent != SIZE_MAX && o.parent >= at)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* Parents precede their children. */
         }
-        if (o->owner.domain != LITRYN_FLOW_AUTHORED ||
-            !litryn_authored_handle_is_valid(o->authored))
+        if (o.domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(o.authored))
         {
             continue;
         }
         litryn_authored_node_info info;
-        TRY(litryn_authored_result_node(authored, o->authored, &info));
+        TRY(litryn_authored_result_node(authored, o.authored, &info));
         if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
         {
             continue;
         }
         litryn_authored_construct_info construct;
-        TRY(litryn_authored_result_construct(authored, o->authored, &construct));
+        TRY(litryn_authored_result_construct(authored, o.authored, &construct));
         if (!litryn_authored_core_note(construct.core_form))
         {
             continue;
@@ -45,7 +46,7 @@ litryn_result litryn_forward_note_scope(const litryn_evaluated_snapshot *v,
         for (size_t i = 0; i < info.entry_count; ++i)
         {
             litryn_authored_entry entry;
-            TRY(litryn_authored_result_entry(authored, o->authored, i, &entry));
+            TRY(litryn_authored_result_entry(authored, o.authored, i, &entry));
             if (entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
             {
                 *out = entry.target;
@@ -66,13 +67,15 @@ static litryn_result marker_identity(litryn_forward_answering *c, litryn_forward
                                      litryn_authored_handle content, litryn_u64 *token)
 {
     const litryn_visual_admission *a = c->admission;
-    const litryn_content_occurrence *item = &c->v->occurrences[p->identity.occurrence].source;
+    litryn_text_cursor made = {0};
+    const litryn_content_occurrence item =
+        litryn_evaluated_occurrence_at(c->v, &made, p->identity.occurrence);
     const litryn_visual_authority *origins = t->authorities.data;
     const void *domain = NULL;
-    if (!a->answers || !a->locate || !a->lineage || item->parent != 0 ||
-        origins[authority].kind != LITRYN_VISUAL_DIRECT_STORY || p->transient ||
-        item->owner.domain != LITRYN_FLOW_AUTHORED || item->call != SIZE_MAX ||
-        !litryn_authored_handle_equal(item->authored, p->owner) ||
+    if (!a->answers || !a->locate || !a->lineage || item.parent != 0 ||
+        origins[authority].kind != LITRYN_VISUAL_DIRECT_STORY || p->record->transient ||
+        item.owner.domain != LITRYN_FLOW_AUTHORED || item.call != SIZE_MAX ||
+        !litryn_authored_handle_equal(item.authored, p->owner) ||
         !a->locate(a->locate_user, p->owner, &domain, token) || !*token || !domain ||
         (*c->answers_domain && *c->answers_domain != domain))
     {
@@ -82,7 +85,7 @@ static litryn_result marker_identity(litryn_forward_answering *c, litryn_forward
     TRY(litryn_forward_charge(&t->visits, 1, c->limits.visits));
     ++t->work.walked;
     litryn_authored_handle child;
-    TRY(litryn_authored_read_child(c->authored, content, item->edge, &c->children, &child));
+    TRY(litryn_authored_read_child(c->authored, content, item.edge, &c->children, &child));
     if (!litryn_authored_handle_equal(child, p->owner))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -122,7 +125,8 @@ litryn_result litryn_forward_capture_paragraph(litryn_forward_answering *c,
                                                litryn_forward_markers *markers)
 {
     const litryn_evaluated_snapshot *v = c->v;
-    const litryn_text_paragraph *p = &v->paragraphs[i];
+    const litryn_text_paragraph p_at = litryn_text_paragraph_get(&v->records, i);
+    const litryn_text_paragraph *p = &p_at;
     const litryn_source *source = c->source;
     const litryn_syntax_tree *syntax = c->syntax;
     const litryn_authored_result *authored = c->authored;
@@ -133,16 +137,17 @@ litryn_result litryn_forward_capture_paragraph(litryn_forward_answering *c,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t forward = v->occurrences[p->identity.occurrence].forward;
-    const bool root = direct_source && forward == SIZE_MAX &&
-                      v->occurrences[p->identity.occurrence].component == SIZE_MAX;
+    const litryn_evaluated_placement placed =
+        litryn_evaluated_placement_at(v, p->identity.occurrence);
+    const size_t forward = placed.forward;
+    const bool root = direct_source && forward == SIZE_MAX && placed.component == SIZE_MAX;
     if (!root &&
         (forward == SIZE_MAX || v->forwards[forward].state != LITRYN_EVALUATED_FORWARD_UNIQUE))
     {
         return LITRYN_OK;
     }
     const size_t authority = root ? v->forward_count : forward;
-    if (p->transient && !p->marker_origin.length)
+    if (p->record->transient && !p->marker_origin.length)
     {
         /* The empty body itself is the target: a gap, not a source marker. */
         if (held >= capacity || t->extras.length >= capacity - held ||
@@ -234,7 +239,8 @@ litryn_result litryn_forward_capture_paragraph(litryn_forward_answering *c,
     {
         /* A blank line in a note's text is its note's, planned on its own, and one inside the
          * \\block wrapping a story's text is its block's. */
-        TRY(litryn_forward_note_scope(v, authored, p->identity.occurrence, &t->visits,
+        litryn_text_cursor made = {0};
+        TRY(litryn_forward_note_scope(v, &made, authored, p->identity.occurrence, &t->visits,
                                       limits.visits, &noted));
         const bool scoped = litryn_authored_handle_is_valid(noted);
         content = scoped ? noted : content;

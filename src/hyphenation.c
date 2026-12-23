@@ -216,18 +216,24 @@ static litryn_result publish_span(builder *b)
     b->previous = false;
     b->emissions = 0;
     b->emit_status = LITRYN_OK;
-    litryn_hyphenation_provider_request q = {.paragraph = b->span.paragraph,
-                                             .logical_start = b->span.logical_start,
-                                             .logical_length = b->span.logical_length,
-                                             .language = b->language,
-                                             .language_length = b->span_language.length,
-                                             .utf8 = b->items.utf8,
-                                             .utf8_length = b->items.utf8_length,
-                                             .typesetting = &b->text,
-                                             .first_scalar = b->span.first_scalar,
-                                             .scalar_count = b->span.scalar_count,
-                                             .first_grapheme = b->span.first_grapheme,
-                                             .grapheme_count = b->span.grapheme_count};
+    litryn_text_cursor text = {0};
+    litryn_hyphenation_provider_request q = {
+        .paragraph = b->span.paragraph,
+        .logical_start = b->span.logical_start,
+        .logical_length = b->span.logical_length,
+        .language = b->language,
+        .language_length = b->span_language.length,
+        .utf8 =
+            litryn_text_bytes_at(&b->items, &text, b->span.logical_start, b->span.logical_length),
+        .typesetting = &b->text,
+        .first_scalar = b->span.first_scalar,
+        .scalar_count = b->span.scalar_count,
+        .first_grapheme = b->span.first_grapheme,
+        .grapheme_count = b->span.grapheme_count};
+    if (!q.utf8)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     bool available = false;
     ++b->report.work.provider_calls;
     litryn_result status = b->request->provider(b->request->provider_user, &q, emit, b, &available);
@@ -628,6 +634,8 @@ litryn_result litryn_hyphenation_discover(litryn_allocator allocator,
     TRY(litryn_linebreak_get(request->linebreak, &b.breaks));
     TRY(litryn_typesetting_get(b.breaks.typesetting, &b.text));
     TRY(litryn_text_itemization_get(b.text.itemization, &b.items));
+    litryn_text_cursor near = {0};
+    b.items.near = &near; /* Its graphemes read their items in order. */
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_hyphenation_result),
                         (void **)&b.result));
     *b.result = (litryn_hyphenation_result){

@@ -5,7 +5,6 @@ import { adoptSheet } from './ui/kit/adopt_sheet';
 import { clearDrafts, writeField } from './ui/kit/form_draft';
 import {
     declaredArtwork,
-    deletedKey,
     objectKey,
     ordinalKey,
     ordinalShape,
@@ -14,13 +13,15 @@ import {
     worldOf,
 } from './edits/geometry';
 import type { PublishingChange, PublishingState, SignedInches, TreeAction } from './protocol';
-import { siblings, stepTarget } from './edits/layer_order';
+import { siblings } from './edits/layer_order';
 import { placeForm } from './layers_place';
 import { frontFirst, eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
 import { badgeLine } from './ui/pages/layer_badges';
 import { layerForms } from './ui/pages/layer_forms';
-import { type Grouping, grouping, madeGroup } from './ui/pages/group_follow';
-import type { ObjectAction } from './state/events';
+import { type Grouping, madeGroup } from './ui/pages/group_follow';
+import { layerChange, nodeKey } from './ui/pages/layer_plan';
+import type { LayersVerb, ObjectAction, ObjectPlan } from './state/events';
+import { type LayerWritePorts, layerWrites } from './ui/pages/layer_writes';
 import { say, shown } from './messages/say';
 
 // The panel's stylesheet comes with it; the tab shows once it is adopted (style.css).
@@ -28,26 +29,28 @@ adoptSheet(layersCss);
 $('layers').dataset.styled = '';
 
 type Layer = PublishingState['layers'][number];
+type Seen = PublishingState | null;
 type Box = { page: number; left: number; top: number; right: number; bottom: number };
 
 /* The Layers panel reads the graph the workspace already holds, so it adds no round trip of
  * its own: rows change when the publication does. Order, groups and names are source, through
  * the checked page-tree action. Hide, isolate and lock are this workspace's state, keyed to
  * stable identity: nothing here is saved, exported, or an input to composition. */
-export function createLayersPanel(ports: {
-    graph: () => PublishingState | null;
-    page: () => string;
-    selectObject: (id: string, rows?: readonly string[]) => void;
-    remove: () => void;
-    selectedObject: () => string;
-    change: (change: PublishingChange) => Promise<boolean>;
-    reveal: (start: number, length: number) => void;
-    root: () => Document | null;
-    retireEditing: (stories: Set<string>) => void;
-    length: (text: string) => SignedInches;
-    // The source bytes [start, start + length) of the revision the graph describes.
-    source: (start: number, length: number) => string;
-}) {
+export function createLayersPanel(
+    ports: LayerWritePorts & {
+        graph: () => PublishingState | null;
+        page: () => string;
+        selectObject: (id: string, rows?: readonly string[]) => void;
+        remove: () => void;
+        selectedObject: () => string;
+        reveal: (start: number, length: number) => void;
+        root: () => Document | null;
+        retireEditing: (stories: Set<string>) => void;
+        length: (text: string) => SignedInches;
+        // The source bytes [start, start + length) of the revision the graph describes.
+        source: (start: number, length: number) => string;
+    },
+) {
     const list = $('layers-list'),
         status = $('layers-status'),
         name = $<HTMLInputElement>('layers-name'),
@@ -62,6 +65,9 @@ export function createLayersPanel(ports: {
     let isolated: { page: string; keys: Set<string> } | null = null;
     let renderKey = '';
     let grouped: Grouping | null = null;
+    /* The graph the rows shown were drawn from, what a press on them is read on: a reading in
+     * flight never takes them away from a press. */
+    let drawn: Seen = null;
     const forms = layerForms(document);
     let lifetime: AbortController | null = null;
     /* The one pointer gesture in progress: a row or a declared shape or artwork. */
@@ -78,11 +84,11 @@ export function createLayersPanel(ports: {
     let dragged: { source: Dragged; pointer: number; x: number; y: number; moved: boolean } | null =
         null;
     let drop: Drop | null = null;
+    let dragGraph: Seen = null;
     let lastRoot: Document | null = null;
     /* A hide or isolate was just turned off: the page still has to be cleared once. */
     let paintDirty = false;
 
-    const nodeKey = (graph: PublishingState, node: number) => graph.nodes[node].id || `#${node}`;
     /* A row's name: its id, or what it is when it has none (a group and an image have none, a
      * graphic needs none): `Group`, `Image river.png`, `Rectangle`. */
     function nodeName(graph: PublishingState, at: number) {
@@ -403,20 +409,20 @@ export function createLayersPanel(ports: {
         const object = ports.selectedObject();
         if (object && blocked(object)) ports.selectObject('');
     }
-    function selectionLayers(graph: PublishingState, page: number) {
-        return rowsOf(graph, page).filter((layer) => chosen.has(layerKey(graph, layer)));
+    function selectionLayers(graph: PublishingState, page: number, keys: Set<string> = chosen) {
+        return rowsOf(graph, page).filter((layer) => keys.has(layerKey(graph, layer)));
     }
     function subjects(graph: PublishingState, page: number) {
         return selectionLayers(graph, page)
             .filter(editable)
             .map((layer) => nodeKey(graph, layer.node!));
     }
-    /* A selection lock covers a whole operation: a locked member refuses all of it. */
-    function anyLockedMember(graph: PublishingState, page: number) {
-        return selectionLayers(graph, page).some((layer) => {
+    /* A selection lock covers a whole operation: a locked member of `rows` refuses all of it. */
+    function anyLockedMember(graph: PublishingState, rows: Layer[]) {
+        return rows.some((layer) => {
             if (layer.node === null) return isLocked(graph, layer);
             const end = graph.nodes[layer.node].end;
-            return rowsOf(graph, page).some(
+            return rowsOf(graph, layer.page).some(
                 (row) =>
                     row.node !== null &&
                     row.node >= layer.node! &&
@@ -431,15 +437,15 @@ export function createLayersPanel(ports: {
         said = text;
         if (status.textContent !== text) status.textContent = text;
     }
+    const { write, change } = layerWrites(ports);
     async function act(
         action: TreeAction,
         ids: string[],
         extra: Partial<Extract<PublishingChange, { kind: 'page-tree' }>> = {},
     ) {
-        const graph = ports.graph();
-        if (!graph) return false;
-        const page = pageIndex(graph);
-        if (anyLockedMember(graph, page)) {
+        const at = page();
+        if (!at) return false;
+        if (anyLockedMember(at.graph, selectionLayers(at.graph, at.page))) {
             report(say('layers.locked'));
             return false;
         }
@@ -448,25 +454,40 @@ export function createLayersPanel(ports: {
             return false;
         }
         report('');
-        const changed = await ports.change({ kind: 'page-tree', action, ids, ...extra });
-        if (!changed) report(say('editor.not-current'));
+        const why = await change({ kind: 'page-tree', action, ids, ...extra }, at.graph);
         // A restack can keep the tree's shape and still renumber it: `#N` and `@frameN` follow
         // nothing.
-        if (changed && !['set', 'translate', 'rename'].includes(action))
+        if (!why && !['set', 'translate', 'rename'].includes(action))
             dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
-        return changed;
+        return !why;
     }
-    async function arrange(action: 'forward' | 'backward' | 'front' | 'back' | 'ungroup') {
-        const at = page();
-        if (!at) return;
-        const { graph, page: index } = at;
-        const rows = selectionLayers(graph, index);
-        if (rows.length !== 1 || !editable(rows[0])) return report(say('layers.select-one'));
-        const node = rows[0].node!;
-        const ids = [nodeKey(graph, node)];
-        if (action !== 'forward' && action !== 'backward') return act(action, ids);
-        const move = stepTarget(graph, node, action === 'forward');
-        if (move) return act('move', ids, move);
+    /* Delete or a verb pressed on the rows `keys`, planned on `graph` read at the session's
+     * revision: the change and what follows it once written, or why there is none. */
+    function plan(action: LayersVerb, keys: readonly string[], graph: PublishingState): ObjectPlan {
+        const planned = rowsPlan(action, keys, graph);
+        // What this panel decides it says under its list; the session's refusals, on the page.
+        if (typeof planned === 'string') report(planned);
+        return planned;
+    }
+    function rowsPlan(
+        action: LayersVerb,
+        keys: readonly string[],
+        graph: PublishingState,
+    ): ObjectPlan {
+        const held = new Set(keys);
+        const first = graph.layers.find((layer) => held.has(layerKey(graph, layer)));
+        const rows = first ? selectionLayers(graph, first.page, held) : [];
+        if (rows.length !== held.size) return say('canvas.object-gone');
+        if (anyLockedMember(graph, rows)) return say('layers.locked');
+        const own = rows.filter((layer) => layer.node !== null && !decoration(graph, layer));
+        const planned = layerChange(graph, action, rows, own);
+        if (typeof planned === 'string') return planned;
+        const after = () => {
+            dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
+            if (action === 'delete' && matches(keys)) chosen.clear();
+            if (planned.wanted) ((grouped = planned.wanted), render());
+        };
+        return { change: planned.change, after };
     }
     function grip(graph: PublishingState, layer: Layer, key: string) {
         const handle = document.createElement('span');
@@ -511,7 +532,7 @@ export function createLayersPanel(ports: {
         if (!dragged.moved && Math.hypot(event.clientX - dragged.x, event.clientY - dragged.y) < 4)
             return;
         dragged.moved = true;
-        const graph = ports.graph();
+        const graph = (dragGraph = page()?.graph ?? null);
         const element = document
             .elementFromPoint(event.clientX, event.clientY)
             ?.closest<HTMLElement>('#layers-list li');
@@ -658,13 +679,13 @@ export function createLayersPanel(ports: {
             report(finished.label);
             return;
         }
-        const graph = ports.graph();
-        if (graph && anyLockedMember(graph, pageIndex(graph))) {
+        const graph = dragGraph;
+        if (graph && anyLockedMember(graph, selectionLayers(graph, pageIndex(graph)))) {
             report(say('layers.locked'));
             return;
         }
         report('');
-        void ports.change(finished.change);
+        void change(finished.change, graph);
     }
     /** A row chosen, alone or (`adding`) added to the rows chosen, or taken from them. */
     function chooseRow(graph: PublishingState, layer: Layer, adding: boolean) {
@@ -737,7 +758,7 @@ export function createLayersPanel(ports: {
         return li;
     }
     function render(force = false) {
-        const graph = ports.graph();
+        const graph = (drawn = ports.graph());
         if (!graph) {
             list.replaceChildren();
             renderKey = '';
@@ -807,7 +828,7 @@ export function createLayersPanel(ports: {
     const onClick = (id: string, action: () => void | Promise<unknown>) =>
         $(id).addEventListener('click', () => void action());
     const page = () => {
-        const graph = ports.graph();
+        const graph = drawn ?? ports.graph();
         return graph ? { graph, page: pageIndex(graph) } : null;
     };
     const revealLayer = () => {
@@ -823,34 +844,31 @@ export function createLayersPanel(ports: {
                 : at.graph.nodes[layer.node].reveal;
         ports.reveal(span.start, span.length);
     };
-    // The arrange, group and isolate verbs: this panel's buttons and the Object menu.
-    const subjectsHere =
-        (act: (at: { graph: PublishingState; page: number }) => void | Promise<unknown>) => () => {
-            const at = page();
-            return at ? act(at) : undefined;
-        };
+    /* The arrange and group verbs of this panel's buttons: on the rows chosen, by the command
+     * the Object menu runs, which says on the page's line why it did nothing. */
+    const press = (action: LayersVerb) => async () => {
+        const at = page();
+        const keys = at ? selectionLayers(at.graph, at.page).map((l) => layerKey(at.graph, l)) : [];
+        report('');
+        await write(`object-menu.${action}`, { keys, seen: at?.graph ?? null });
+    };
     const verbs: Record<ObjectAction, () => void | Promise<unknown>> = {
-        forward: () => arrange('forward'),
-        backward: () => arrange('backward'),
-        front: () => arrange('front'),
-        back: () => arrange('back'),
-        group: subjectsHere(async (at) => {
-            const rows = selectionLayers(at.graph, at.page).filter(editable);
-            const wanted = grouping(
-                at.graph,
-                rows.map((layer) => layer.node!),
-            );
-            if (await act('group', subjects(at.graph, at.page))) ((grouped = wanted), render());
-        }),
-        ungroup: () => arrange('ungroup'),
-        isolate: subjectsHere((at) => {
+        forward: press('forward'),
+        backward: press('backward'),
+        front: press('front'),
+        back: press('back'),
+        group: press('group'),
+        ungroup: press('ungroup'),
+        isolate: () => {
+            const at = page();
+            if (!at) return;
             paintDirty = true;
             if (isolated) isolated = null;
             else if (chosen.size)
                 isolated = { page: at.graph.pages[at.page].id, keys: new Set(chosen) };
             else report(say('layers.isolate-needs-layer'));
             render(true);
-        }),
+        },
     };
     const rowVerbs = {
         ...verbs,
@@ -867,10 +885,9 @@ export function createLayersPanel(ports: {
         ['layers-isolate', 'isolate'],
     ] as const)
         onClick(id, verbs[verb]);
-    async function perform(action: ObjectAction, keys: readonly string[]) {
-        if (action === 'isolate' && !keys.length && !isolated)
-            return say('layers.isolate-needs-layer');
-        if (keys.length && !matches(keys)) return say('editor.not-current');
+    async function perform(action: 'isolate', keys: readonly string[]) {
+        if (!keys.length && !isolated) return say('layers.isolate-needs-layer');
+        if (keys.length && !matches(keys)) return say('canvas.select-again');
         said = '';
         await verbs[action]();
         return said;
@@ -885,21 +902,6 @@ export function createLayersPanel(ports: {
         if (key) chosen.add(key);
         name.value = key.startsWith('#') ? '' : key;
         renderKey = '';
-    }
-    async function remove(keys: readonly string[]) {
-        const at = page();
-        if (!at) return false;
-        const { graph, page: index } = at;
-        const rows = selectionLayers(graph, index);
-        if (!matches(keys)) return false;
-        const ids = rows.map((r, i) =>
-            r.kind === 'image' && r.object !== null
-                ? deletedKey(graph, graph.images[r.object])
-                : keys[i],
-        );
-        if (!(await act('delete', ids))) return false;
-        if (matches(keys)) chosen.clear();
-        return true;
     }
     function subject(keys: readonly string[], key: string, publication: string) {
         const at = page();
@@ -1063,7 +1065,8 @@ export function createLayersPanel(ports: {
                 convert.dataset.test = 'layers.source-convert';
                 convert.addEventListener('click', () => {
                     report('');
-                    void ports.change({ kind: 'page-tree', action: 'materialize', ids: [id] });
+                    const asked = { kind: 'page-tree' as const, action: 'materialize' as const };
+                    void change({ ...asked, ids: [id] }, graph);
                 });
                 // A declared outline's name, with where it is drawn, joins a boolean and clips,
                 // changes together: one Undo step.
@@ -1082,15 +1085,11 @@ export function createLayersPanel(ports: {
                     const wanted = field.value.trim();
                     if (!wanted || wanted === id) return;
                     report('');
-                    void ports.change({
-                        kind: 'page-tree',
-                        action: 'rename',
-                        ids: [id],
-                        name: wanted,
-                    });
+                    const asked = { kind: 'page-tree' as const, action: 'rename' as const };
+                    void change({ ...asked, ids: [id], name: wanted }, graph);
                 });
                 li.append(convert, rename);
-            } else li.append(placeForm(graph, id, ports, report));
+            } else li.append(placeForm(graph, id, { page: ports.page, change }, report));
             return li;
         };
         list.replaceChildren(
@@ -1195,11 +1194,8 @@ export function createLayersPanel(ports: {
         if (!use || !input) return;
         clearDrafts([field]);
         report('');
-        void ports
-            .change({ kind: 'use-input', use, input, expression: field.value.trim() })
-            .then((changed) => {
-                if (!changed) report(say('layers.input-refused', { input }));
-            });
+        const asked = { kind: 'use-input' as const, use, input, expression: field.value.trim() };
+        void change(asked, drawn, say('layers.input-refused', { input })).then(report);
     });
     $('layers-instance-size').addEventListener('submit', (event) => event.preventDefault());
     $('layers-instance-size').addEventListener('change', (event) => {
@@ -1209,11 +1205,13 @@ export function createLayersPanel(ports: {
         if (!use || !side) return;
         clearDrafts([field]);
         report('');
-        void ports
-            .change({ kind: 'use-input', use, input: side, expression: field.value.trim() })
-            .then((changed) => {
-                if (!changed) report(say('layers.size-refused'));
-            });
+        const asked = {
+            kind: 'use-input' as const,
+            use,
+            input: side,
+            expression: field.value.trim(),
+        };
+        void change(asked, drawn, say('layers.size-refused')).then(report);
     });
     /* A new document starts with no workspace state of the last one's. */
     function reset() {
@@ -1230,7 +1228,7 @@ export function createLayersPanel(ports: {
         report,
         reset,
         subject,
-        remove,
+        plan,
         perform,
         chooseCanvas,
         toggle,

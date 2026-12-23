@@ -61,6 +61,18 @@ export function clearDrafts(fields: Iterable<DraftField>): void {
 }
 
 /* Every form field under root, for clearDrafts after a form's Apply. */
-export function formFields(root: ParentNode): DraftField[] {
+function formFields(root: ParentNode): DraftField[] {
     return [...root.querySelectorAll<HTMLInputElement>('input, select, textarea')];
+}
+
+/* A form's Apply, anywhere under `root`, ends its drafts: the next render writes what the
+ * publication then holds. */
+export function clearDraftsOnApply(root: Document): void {
+    root.addEventListener(
+        'submit',
+        (event) => {
+            if (event.target instanceof HTMLFormElement) clearDrafts(formFields(event.target));
+        },
+        true,
+    );
 }

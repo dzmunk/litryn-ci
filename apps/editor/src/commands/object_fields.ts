@@ -3,22 +3,16 @@
 // (edits/object_fields.ts for a text frame, edits/leaf_fields.ts for a picture or a drawn shape),
 // as one checked source edit and one Undo step, refused with a reason the field shows under itself.
 // A reading or a selection that came meanwhile never refuses it: the value is for that object.
-import { Refusal, refusal, say } from '../messages/say';
+import { Refusal, say } from '../messages/say';
 import { frameChange, type ObjectProperty, refusalOf } from '../edits/object_fields';
 import { graphicOf, type LeafProperty, leafChange, leafRefusal } from '../edits/leaf_fields';
-import { imageOf, ordinalKey, ordinalShape, treeShape } from '../edits/geometry';
+import { imageOf } from '../edits/geometry';
 import type { PublishingState } from '../protocol';
-import { change, currentGraph } from './property_commands';
+import { pressedGraph } from './pressed';
+import { change } from './property_commands';
 import type { CommandContext } from './registry';
 
 type Property = (ObjectProperty | LeafProperty) & { document: string };
-
-/** Whether `key`, read on `seen` when the field was pressed, may name another object on `now`: a
- * tree key (`#N`) or an ordinal name holds while the tree keeps its shape. */
-const reshaped = (seen: PublishingState | null, now: PublishingState, key: string) =>
-    !!seen &&
-    ((key.startsWith('#') && treeShape(seen) !== treeShape(now)) ||
-        (ordinalKey(key) && ordinalShape(seen) !== ordinalShape(now)));
 
 /** A picture's or a shape's field (a place or size rewrites its whole call), else a frame's; a
  * picture's change told first, so a picture with no id a new group wraps stays selected. */
@@ -49,8 +43,7 @@ export function setObject(context: CommandContext, arg: unknown, seen: Publishin
     return change(
         context,
         async () => {
-            const graph = await currentGraph(context, property.document);
-            if (reshaped(seen, graph, property.key)) throw refusal('canvas.select-again');
+            const graph = await pressedGraph(context, property.document, [property.key], seen);
             const leaf = imageOf(graph, property.key) || graphicOf(graph, property.key);
             reason = leaf
                 ? leafRefusal(graph, property as LeafProperty)

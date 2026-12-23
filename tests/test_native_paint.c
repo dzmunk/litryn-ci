@@ -10,6 +10,7 @@
 #include "story_document.h"
 #include "syntax_evidence.h"
 #include "test_inspection_read.h"
+#include "text_bytes.h"
 #include "text_layout.h"
 #include "text_svg.h"
 #include "typesetting_harfbuzz.h"
@@ -420,12 +421,14 @@ static bool main_example(const char *text)
               callbacks == 4);
         for (size_t i = 0; i < 6; ++i)
             CHECK(
-                s.paragraphs[i].logical_length == strlen(expected[i]) &&
-                !memcmp(s.text + s.paragraphs[i].logical_start, expected[i], strlen(expected[i])));
+                litryn_text_paragraph_get(&s.records, i).logical_length == strlen(expected[i]) &&
+                !memcmp(text_at(&s.records, litryn_text_paragraph_get(&s.records, i).logical_start),
+                        expected[i], strlen(expected[i])));
         for (size_t i = 0; i < s.item_count; ++i)
         {
             const litryn_typography_values *v =
-                s.contexts[litryn_evaluated_item_at(&s, &(size_t){0}, i).context].values;
+                s.contexts[litryn_evaluated_item_at(&s, &(litryn_text_cursor){0}, i).context]
+                    .values;
             CHECK(v->language.length == 5 &&
                   !memcmp(s.context_text + v->language.offset, "en-gb", 5));
             CHECK(v->font_family.length == 5 &&
@@ -772,7 +775,8 @@ static bool seams(unsigned variant, bool shared)
             unsigned mask = 0;
             for (size_t j = 0; j < s.mapping_count; ++j)
             {
-                const litryn_text_mapping m = litryn_text_mapping_at(&s.records, &(size_t){0}, j);
+                const litryn_text_mapping m =
+                    litryn_text_mapping_at(&s.records, &(litryn_text_cursor){0}, j);
                 if (m.logical_start >= c->logical_start &&
                     m.logical_start < c->logical_start + c->logical_length)
                     mask |= 1U << m.owner.domain;
@@ -1996,7 +2000,8 @@ static bool blank_authority(void)
                   LITRYN_OK);
             CHECK(v.paragraph_count == 2 && !v.text_length && v.call_count == 1);
             for (size_t i = 0; i < v.paragraph_count; ++i)
-                CHECK(!v.paragraphs[i].item_count && !v.paragraphs[i].mapping_count);
+                CHECK(!litryn_text_paragraph_get(&v.records, i).item_count &&
+                      !litryn_text_paragraph_get(&v.records, i).mapping_count);
             litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
                                             100000, 1000000, 1,       10000};
             litryn_forward_targets candidate = frame.edits;
@@ -2176,8 +2181,9 @@ static bool blank_history(void)
                     for (size_t j = i; j < view.paragraph_count; ++j)
                     {
                         if (marker == SIZE_MAX &&
-                            (view.paragraphs[j].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
-                             view.paragraphs[j].transient))
+                            (litryn_text_paragraph_of(&view.records, j)->kind !=
+                                 LITRYN_TEXT_PARAGRAPH_TEXT ||
+                             litryn_text_paragraph_of(&view.records, j)->transient))
                         {
                             marker = j;
                         }
@@ -2187,9 +2193,12 @@ static bool blank_history(void)
                 }
                 size_t empty = 0;
                 for (size_t i = 0; i < view.paragraph_count; ++i)
-                    if (view.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+                    if (litryn_text_paragraph_of(&view.records, i)->kind ==
+                        LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
                     {
-                        const litryn_text_paragraph *p = &view.paragraphs[i];
+                        const litryn_text_paragraph p_at =
+                            litryn_text_paragraph_get(&view.records, i);
+                        const litryn_text_paragraph *p = &p_at;
                         CHECK(!p->logical_length && !p->item_count && !p->mapping_count &&
                               p->marker_origin.length);
                         ++empty;
@@ -2668,8 +2677,8 @@ static bool native_edit_retry(litryn_live_edit_action action,
             expected = "\\command(x, takes: inline){ return "
                        "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                        "\n"
-                       "\\x{\\blankline}";
-            visible = "P";
+                       "\\x{\\newline}";
+            visible = "P\n";
         }
         if (blank == 7)
         {
@@ -2893,7 +2902,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
         CHECK(litryn_live_snapshot_get(session, true, &next) == LITRYN_OK &&
               litryn_evaluated_get(next.view, &view) == LITRYN_OK &&
               view.text_length == strlen(visible) &&
-              (!view.text_length || !memcmp(view.text, visible, view.text_length)));
+              text_reads(&view.records, 0, visible, view.text_length));
         char relocation[64];
         snprintf(relocation, sizeof(relocation), "\"relocation\":[%zu,", relocated_target);
         bool relocated = false;
@@ -2986,7 +2995,7 @@ static bool native_live_retry(void)
         CHECK(litryn_live_snapshot_get(session, true, &next) == LITRYN_OK);
         litryn_evaluated_snapshot view;
         CHECK(litryn_evaluated_get(next.view, &view) == LITRYN_OK && view.text_length == 3 &&
-              !memcmp(view.text, "AXB", 3) && view.component_count == 1);
+              text_reads(&view.records, 0, "AXB", 3) && view.component_count == 1);
         CHECK(next.source_length == source_length && !memcmp(next.source, source, source_length) &&
               next.publication > old.publication);
         litryn_live_discard(session);
@@ -3075,7 +3084,7 @@ static bool native_live_retry(void)
     CHECK(report.phase == LITRYN_LIVE_READY);
     CHECK(litryn_live_snapshot_get(session, true, &next) == LITRYN_OK);
     CHECK(litryn_evaluated_get(next.view, &view) == LITRYN_OK && view.text_length == 11 &&
-          !memcmp(view.text, "AChanged *B", 11));
+          text_reads(&view.records, 0, "AChanged *B", 11));
     CHECK(litryn_live_adopt(session, 73, 3, 3, next.publication) == LITRYN_OK);
     printf("forward edit planner allocation sites=%zu; revision 2->3, postcommit retry preserved "
            "source\n",
@@ -3205,9 +3214,10 @@ int main(int argc, char **argv)
         return plan_reuse_pipeline() && plan_reuse_bounds() && plan_reuse_partner() &&
                        plan_reuse_generations() && plan_reuse_transaction() &&
                        plan_reuse_composition() && plan_reuse_amounts() && staged_plan_ranges() &&
-                       staged_origin_claims() && plan_reuse_splice() && plan_reuse_flow() &&
-                       plan_reuse_moved_lines(0) && plan_reuse_moved_lines(1) &&
-                       plan_reuse_moved_lines(3) && plan_reuse_continuation_store()
+                       paragraph_starts() && staged_origin_claims() && plan_reuse_splice() &&
+                       plan_reuse_flow() && plan_reuse_moved_lines(0) &&
+                       plan_reuse_moved_lines(1) && plan_reuse_moved_lines(3) &&
+                       plan_reuse_continuation_store()
                    ? 0
                    : 1;
 #endif

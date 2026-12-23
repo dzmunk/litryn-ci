@@ -11,25 +11,35 @@ struct litryn_text_itemization
     const litryn_typography_result *typography;
     bool has_source;
     litryn_authored_source_entry source;
-    litryn_vector bytes, paragraphs, boundaries;
-    /* While building only: the records as they are made, absolute, emptied into the chunks. */
+    /* While building only: the open chunk's bytes, and the paragraph begun and not ended (record
+     * NULL: none), its numbers the text's and its block held, and the records as they are made,
+     * absolute, emptied into the chunks. */
+    litryn_vector bytes;
+    litryn_text_paragraph open;
+    litryn_text_paragraph_record open_record;
     litryn_vector items, mappings;
-    /* The records already in chunks (all of them once finished), and where the open chunk's bytes
+    /* The records and bytes already in chunks (all of them once finished): where the open chunk's
      * start. */
     size_t item_count, mapping_count, chunk_logical;
     /* The chunks', which a later itemization or a view may hold: never an allocator whose state
-     * ends with this itemization's owner. chunk_bytes: what the chunks it holds take. */
+     * ends with this itemization's owner. */
     litryn_allocator chunk_allocator;
-    size_t chunk_bytes;
-    /* Made with chunk_allocator and, once finished, the source index's (`index`): the index
-     * holds them and the chunks' references, and frees them with its last holder. */
-    litryn_vector chunks;    /* litryn_text_chunk_place, paragraph count + 1; chunks referenced. */
-    litryn_vector suppliers; /* litryn_text_supplier, each chunk's from its place's first. */
-    struct litryn_text_source_index *index;
-    litryn_vector objects;    /* litryn_text_object; a paragraph holding one is never kept. */
-    litryn_vector math_bytes; /* Maths objects' notations, by offset. */
-    litryn_held_names names;  /* Its objects' artwork names (litryn_text_paragraph). */
+    /* Its chunks, paragraph count + 1 once the last, which ends none, is among them, and whether
+     * they are finished. */
+    litryn_text_build chunks;
+    bool ended, sealed;
+    /* While building only, the open chunk's: its litryn_text_supplier records, and its inline
+     * objects (litryn_text_object, never of a kept paragraph) with the names and notations they
+     * hold. */
+    litryn_vector suppliers, objects;
+    litryn_held_text names;
 };
+
+/* How many bytes its text has: its chunks' and the open one's. */
+static inline size_t litryn_text_itemization_length(const litryn_text_itemization *r)
+{
+    return r->chunk_logical + r->bytes.length;
+}
 
 typedef struct litryn_text_flow_builder
 {
@@ -107,7 +117,7 @@ litryn_result litryn_text_flow_generated_title(litryn_text_flow_builder *b,
                                                const litryn_typography_fragment *fragment,
                                                const unsigned char *bytes, size_t length,
                                                size_t title);
-litryn_result litryn_text_flow_boundary(litryn_text_flow_builder *b, litryn_text_boundary boundary);
+litryn_result litryn_text_flow_boundary(litryn_text_flow_builder *b);
 /* `\\break(kind)` (LANGUAGE "\\break"): the paragraph before it ends, and the next one of the
  * text takes `transition` (litryn_publishing_paragraph.break_before: 1 column, 2 frame, 3 page,
  * 4 left, 5 right) as its own `break-before`, whatever its style says. */
@@ -193,18 +203,34 @@ litryn_result litryn_text_flow_generated_tabbed(litryn_text_flow_builder *,
                                                 const unsigned char *before, size_t n, size_t title,
                                                 const unsigned char *after, size_t m);
 litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
-/* The allocator the chunks, their places and suppliers are made with, set while none is made:
- * never one whose state ends with the itemization's owner. */
+/* The allocator the chunks are made with, set while none is made: never one whose state ends with
+ * the itemization's owner. */
 litryn_result litryn_text_itemization_lasting(litryn_text_itemization *r, litryn_allocator chunks);
-/* Releases the chunks held by the places, then the vector. */
-void litryn_text_places_release(litryn_vector *places);
+/* How many paragraphs it holds so far, the one begun among them. */
+size_t litryn_text_itemization_paragraphs(const litryn_text_itemization *);
 
-/* Finishes an itemization holding all its chunks: orders its chunks' spans
- * (litryn_text_source_span) and makes the places, suppliers and spans its source index's
- * (litryn_text_itemization_source_index). */
+/* Back over those paragraphs, from the last: zero before the first step, false past the first
+ * paragraph. *out has every number the text's; its record may be written through `record` where
+ * this itemization made it (NULL where it took it). Nothing may be added between two steps. */
+typedef struct litryn_text_flow_back
+{
+    litryn_text_back chunk;
+    litryn_text_paragraph at;
+    litryn_text_paragraph_record *record;
+    size_t index;
+    bool begun;
+} litryn_text_flow_back;
+
+bool litryn_text_flow_step_back(const litryn_text_itemization *, litryn_text_flow_back *);
+/* Paragraph `i` of those ended, the same way: *record (optional) as a step
+ * back's. The cursor is over this itemization alone. */
+litryn_result litryn_text_itemization_paragraph(litryn_text_itemization *, litryn_text_cursor *,
+                                                size_t i, litryn_text_paragraph *out,
+                                                litryn_text_paragraph_record **record);
+/* Finishes an itemization holding all its chunks (litryn_text_itemization_chunks). */
 litryn_result litryn_text_itemization_seal(litryn_text_itemization *r);
-/* What the itemization's chunks, places and suppliers take, made with its chunk allocator: what
- * its maker charges to its own storage. */
+/* What the itemization's chunks take, made with its chunk allocator: what its maker charges to its
+ * own storage. */
 size_t litryn_text_itemization_lasting_bytes(const litryn_text_itemization *r);
 /* Whether the paragraphs so far leave a paragraph beginning next in `context`, whose own first
  * indent its scope does not set, unindented (litryn_text_paragraph.unindented): the walk back over

@@ -124,7 +124,7 @@ static litryn_result contributors(capture *b, const litryn_evaluated_snapshot *s
     /* Item logical intervals are ordered and nonoverlapping. Binary search
      * bypasses unrelated paragraphs; only intersecting items/maps are visited. */
     size_t end = start + length;
-    size_t chunk = 0;
+    litryn_text_cursor chunk = {0};
     size_t probes = 0;
     const size_t lo = litryn_text_item_search(&s->records, &chunk, LITRYN_TEXT_ITEM_ENDS_PAST,
                                               start, b->item, &probes);
@@ -133,7 +133,7 @@ static litryn_result contributors(capture *b, const litryn_evaluated_snapshot *s
     {
         TRY(charge(b));
     }
-    size_t mapped = 0;
+    litryn_text_cursor mapped = {0};
     size_t hint = 0;
     for (size_t i = lo; i < s->item_count; ++i)
     {
@@ -659,23 +659,23 @@ static litryn_result caret_region(capture *b, const litryn_text_display_view *d,
                                   const litryn_text_line_end *end)
 {
     const litryn_glyph_geometry_line physical = litryn_text_display_line_at(d, line_id);
-    const litryn_text_paragraph *p = &s->paragraphs[physical.paragraph];
+    const litryn_text_paragraph p_at = litryn_text_paragraph_get(&s->records, physical.paragraph);
+    const litryn_text_paragraph *p = &p_at;
     if (p->identity.occurrence >= s->occurrence_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_evaluated_occurrence *o = &s->occurrences[p->identity.occurrence];
+    const litryn_evaluated_placement o = litryn_evaluated_placement_at(s, p->identity.occurrence);
     b->scratch.length = 0;
-    if (o->component != SIZE_MAX)
+    if (o.component != SIZE_MAX)
     {
-        TRY(litryn_capture_append(b, &b->scratch, &o->component, 1));
+        TRY(litryn_capture_append(b, &b->scratch, &o.component, 1));
     }
     size_t target =
         b->targets ? litryn_forward_paragraph_target(b->targets, physical.paragraph) : SIZE_MAX;
     litryn_inspection_edit_state state =
-        o->component == SIZE_MAX ? LITRYN_INSPECTION_EDIT_NONE : LITRYN_INSPECTION_EDIT_READONLY;
-    if (o->forward != SIZE_MAX &&
-        s->forwards[o->forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
+        o.component == SIZE_MAX ? LITRYN_INSPECTION_EDIT_NONE : LITRYN_INSPECTION_EDIT_READONLY;
+    if (o.forward != SIZE_MAX && s->forwards[o.forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
     {
         state = LITRYN_INSPECTION_EDIT_REPEATED;
     }
@@ -694,7 +694,7 @@ static litryn_result caret_region(capture *b, const litryn_text_display_view *d,
                                   .line = narrow(b, line_id),
                                   .cluster = SIZE_MAX,
                                   .kind = LITRYN_INSPECTION_BLANK,
-                                  .ordinary = o->component == SIZE_MAX,
+                                  .ordinary = o.component == SIZE_MAX,
                                   .direct_source = direct_source(b, state, target),
                                   .edit_state = state,
                                   .edit_target = target == SIZE_MAX ? 0 : target};
@@ -718,7 +718,7 @@ static bool display_boxes(const litryn_text_display_view *d, size_t p, size_t fi
                           litryn_page_lines *e)
 {
     const litryn_text_display_page_lines *at = &d->page_lines[p];
-    const litryn_page_line_boxes *chunk = at->chunk ? at->chunk->box_chunk : NULL;
+    const litryn_page_line_boxes *chunk = litryn_text_display_page_box_chunk(d, p);
     if (!chunk || at->first_line != first || litryn_page_line_boxes_count(chunk) != count)
     {
         return false;
@@ -972,12 +972,14 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                     TRY(region(b, r));
                 }
             }
-            const litryn_text_paragraph *p = physical->paragraph < s->paragraph_count
-                                                 ? &s->paragraphs[physical->paragraph]
-                                                 : NULL;
+            const litryn_text_paragraph p_at =
+                physical->paragraph < s->paragraph_count
+                    ? litryn_text_paragraph_get(&s->records, physical->paragraph)
+                    : (litryn_text_paragraph){0};
+            const litryn_text_paragraph *p = p_at.record ? &p_at : NULL;
             litryn_text_line_end end;
             if (p &&
-                (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+                (p->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
                  litryn_text_paragraph_caret_line(p, physical->logical_start,
                                                   physical->logical_length)) &&
                 litryn_text_display_line_end(d, line_id, &end))
@@ -1013,11 +1015,13 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
+        const litryn_text_paragraph p_at =
+            litryn_text_paragraph_get(&s->records, physical->paragraph);
+        const litryn_text_paragraph *p = &p_at;
         /* A free anchor occupies no text space. A blank hit region for it would
          * obscure the first writing line at precisely the same height. */
-        if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
-            !(p->object && p->edge == LITRYN_TEXT_EDGE_FREE))
+        if (p->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+            !(p->record->object && p->record->edge == LITRYN_TEXT_EDGE_FREE))
         {
             if (physical->cluster_count || physical->glyph_count)
             {
@@ -1027,8 +1031,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         }
         /* An empty composed hard line has a real native line box but no glyph.
          * Its adjoining break supplies provenance; geometry alone grants nothing. */
-        if (p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !physical->logical_length &&
-            !physical->cluster_count && p->logical_length)
+        if (p->record->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+            !physical->logical_length && !physical->cluster_count && p->logical_length)
         {
             size_t at = physical->logical_start;
             if (at < p->logical_start || at > p->logical_start + p->logical_length)
@@ -1036,7 +1040,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             size_t origin = at < p->logical_start + p->logical_length ? at : at - 1;
-            if (origin >= s->text_length || s->text[origin] != '\n')
+            litryn_text_cursor held = {0};
+            if (litryn_text_byte_at(&s->records, &held, origin) != '\n')
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1313,6 +1318,8 @@ litryn_result litryn_inspection_capture_bands(
     litryn_evaluated_snapshot s;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
+    litryn_text_cursor near = {0};
+    s.records.near = &near; /* Its lines read their paragraphs in order. */
     if ((reuse &&
          (!reuse->pages || !reuse->bases || !reuse->previous_bases || !reuse->previous_display ||
           !reuse->inspection || reuse->display != litryn_render_frame_display(frame))) ||

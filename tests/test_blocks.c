@@ -25,6 +25,8 @@ static test_record make_record(size_t id)
     record.metric.sum[3] = id % 4;
     record.metric.sum[4] = id % 19 == 0 ? 3 : 0;
     record.metric.sum[5] = id % 2;
+    /* Forward mostly, back past everything before now and then: the running sum wraps. */
+    record.metric.sum[LITRYN_BLOCK_DISPLACEMENT] = id % 23 == 5 ? (size_t)0 - 40 * id : 3 * id + 1;
     record.metric.minimum = id % 13;
     /* Flags of every density: often, rarely, and one entry alone. */
     record.metric.flags =
@@ -75,10 +77,15 @@ static bool verify_sequence(const litryn_blocks *blocks, const test_record *expe
         CHECK(record == &span[index - first]);
         litryn_blocks_prefix(blocks, first, actual);
         CHECK(!memcmp(base, actual, sizeof base));
+        litryn_blocks_place place;
+        litryn_blocks_place_at(blocks, index, &place);
+        CHECK(place.run == span && place.first == first && place.count == length);
+        CHECK(place.index == index && !memcmp(place.prefix, prefix, sizeof prefix));
         const test_record *sequential = litryn_blocks_cursor_get(&cursor);
         CHECK(record->id == expected[index].id && sequential->id == expected[index].id);
         CHECK(memcmp(&record->metric, &expected[index].metric, sizeof(record->metric)) == 0);
-        for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+        prefix[LITRYN_BLOCK_DISPLACEMENT] += expected[index].metric.sum[LITRYN_BLOCK_DISPLACEMENT];
+        for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
             CHECK(add_size(prefix[metric], expected[index].metric.sum[metric], &prefix[metric]));
         if (index + 1 < count)
             CHECK(litryn_blocks_cursor_next(&cursor));
@@ -105,6 +112,22 @@ static size_t expected_find(const test_record *records, size_t count, size_t met
         prefix += records[index].metric.sum[metric];
     }
     return count;
+}
+
+/* The place of a unit is the place of the entry holding it (verify_sequence proves those). */
+static bool check_place(const litryn_blocks *blocks, const test_record *records, size_t count,
+                        size_t metric, size_t unit)
+{
+    if (unit == blocks->total[metric])
+        return true;
+    litryn_blocks_place by_unit;
+    litryn_blocks_place by_index;
+    litryn_blocks_place_of(blocks, metric, unit, &by_unit);
+    litryn_blocks_place_at(blocks, expected_find(records, count, metric, unit), &by_index);
+    CHECK(by_unit.run == by_index.run && by_unit.first == by_index.first &&
+          by_unit.count == by_index.count && by_unit.index == by_index.index &&
+          !memcmp(by_unit.prefix, by_index.prefix, sizeof by_unit.prefix));
+    return true;
 }
 
 static size_t expected_previous(const test_record *records, size_t before, size_t ceiling)
@@ -176,7 +199,26 @@ static bool sum_limits(void)
 {
     test_allocator_state state = {0};
     const litryn_allocator allocator = test_allocator_make(&state);
-    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    {
+        /* The displacement alone wraps, appended or shared. */
+        litryn_blocks left = {0}, right = {0};
+        test_record back = {0};
+        back.metric.sum[LITRYN_BLOCK_DISPLACEMENT] = SIZE_MAX;
+        CHECK(litryn_blocks_init(&left, allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        CHECK(litryn_blocks_init(&right, allocator, sizeof(test_record), measure_record) ==
+              LITRYN_OK);
+        CHECK(litryn_blocks_append(&left, &back) == LITRYN_OK &&
+              litryn_blocks_append(&left, &back) == LITRYN_OK);
+        CHECK(litryn_blocks_append(&right, &back) == LITRYN_OK &&
+              litryn_blocks_finish(&right) == LITRYN_OK);
+        CHECK(litryn_blocks_share(&left, &right, 0, 1) == LITRYN_OK);
+        CHECK(left.total[LITRYN_BLOCK_DISPLACEMENT] == SIZE_MAX - 2 &&
+              litryn_blocks_check(&left) == LITRYN_OK);
+        litryn_blocks_destroy(&left);
+        litryn_blocks_destroy(&right);
+    }
+    for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
     {
         litryn_blocks left = {0}, right = {0};
         CHECK(litryn_blocks_init(&left, allocator, sizeof(test_record), measure_record) ==
@@ -233,13 +275,14 @@ static bool metric_queries(void)
     CHECK(verify_sequence(&blocks, records, COUNT));
     CHECK(regroup(&blocks, records, LITRYN_BLOCK_CAPACITY - 1, 4321));
     CHECK(regroup(&blocks, records, 4321, 4321));
-    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
     {
         for (size_t unit = 0; unit <= blocks.total[metric]; ++unit)
         {
             litryn_blocks_work work = {0};
             CHECK(litryn_blocks_find_counted(&blocks, metric, unit, &work) ==
                   expected_find(records, COUNT, metric, unit));
+            CHECK(check_place(&blocks, records, COUNT, metric, unit));
             CHECK(work.query_records_measured <= 2 * LITRYN_BLOCK_MARK_STRIDE);
         }
     }
@@ -348,13 +391,14 @@ static bool slices_and_ownership(void)
         litryn_blocks_prefix_counted(&slice, index, prefix, &work);
         CHECK(work.query_records_measured < 2 * LITRYN_BLOCK_MARK_STRIDE);
     }
-    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
     {
         for (size_t unit = 0; unit <= slice.total[metric]; ++unit)
         {
             litryn_blocks_work work = {0};
             CHECK(litryn_blocks_find_counted(&slice, metric, unit, &work) ==
                   expected_find(expected, PART, metric, unit));
+            CHECK(check_place(&slice, expected, PART, metric, unit));
             CHECK(work.query_records_measured <= 2 * LITRYN_BLOCK_MARK_STRIDE);
         }
     }

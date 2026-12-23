@@ -317,9 +317,10 @@ static litryn_result empty_floor(litryn_line_geometry_strut *strut,
                                  const litryn_text_layout_request *q,
                                  const litryn_text_itemization_view *iv, size_t paragraph)
 {
-    const litryn_text_paragraph *p = &iv->paragraphs[paragraph];
-    if ((p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !p->transient) || p->object ||
-        !q->face_metrics)
+    const litryn_text_paragraph p_at = litryn_text_paragraph_get(iv, paragraph);
+    const litryn_text_paragraph *p = &p_at;
+    if ((p->record->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && !p->record->transient) ||
+        p->record->object || !q->face_metrics)
     {
         return LITRYN_OK;
     }

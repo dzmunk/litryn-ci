@@ -98,7 +98,7 @@ static void count_work(size_t *value, size_t amount)
 
 static bool add_metric(litryn_block_metric *left, litryn_block_metric right)
 {
-    for (size_t metric = 0; metric < LITRYN_BLOCK_METRICS; ++metric)
+    for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
     {
         if (right.sum[metric] > SIZE_MAX - left->sum[metric])
         {
@@ -821,7 +821,7 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    for (size_t index = 0; index < LITRYN_BLOCK_METRICS; ++index)
+    for (size_t index = 0; index < LITRYN_BLOCK_SUMS; ++index)
     {
         if (metric.sum[index] > SIZE_MAX - blocks->total[index])
         {
@@ -956,7 +956,7 @@ static const block_index_leaf *leaf_at(const litryn_blocks *blocks, size_t index
 {
     const litryn_block_index *node = blocks->root;
     size_t view_prefix = 0;
-    assert(blocks->pending.length == 0 && index < blocks->count);
+    assert(index < blocks->count);
     while (node->kind == BLOCK_INDEX_INTERNAL)
     {
         const block_index_internal *internal = (const block_index_internal *)node;
@@ -983,6 +983,23 @@ static const block_index_leaf *leaf_at(const litryn_blocks *blocks, size_t index
 
 const void *litryn_blocks_get(const litryn_blocks *blocks, size_t index)
 {
+    assert(blocks->pending.length == 0);
+    return litryn_blocks_get_counted(blocks, index, NULL);
+}
+
+const void *litryn_blocks_made(const litryn_blocks *blocks, size_t index)
+{
+    const litryn_block_view *views = blocks->pending.data;
+    size_t first = blocks->count;
+    assert(index < blocks->count);
+    for (size_t i = blocks->pending.length; i-- > 0;)
+    {
+        first -= views[i].count;
+        if (index >= first)
+        {
+            return views[i].block->data + (views[i].first + index - first) * blocks->entry_size;
+        }
+    }
     return litryn_blocks_get_counted(blocks, index, NULL);
 }
 
@@ -1187,6 +1204,59 @@ static size_t find_in_view(const litryn_blocks *blocks, const litryn_block_view 
     }
 }
 
+/* The view holding a unit of a sum below its total, the entries before the view (*first) and the
+ * unit counted from its start. With `prefix`, the totals preceding the view. */
+static const litryn_block_view *view_of_unit(const litryn_blocks *blocks, size_t metric_index,
+                                             size_t *unit, size_t *first,
+                                             size_t prefix[LITRYN_BLOCK_METRICS],
+                                             litryn_blocks_work *work)
+{
+    const litryn_block_index *node = blocks->root;
+    assert(blocks->pending.length == 0 && metric_index < LITRYN_BLOCK_SUMS &&
+           *unit < blocks->total[metric_index]);
+    *first = 0;
+    if (prefix)
+    {
+        memset(prefix, 0, LITRYN_BLOCK_METRICS * sizeof(prefix[0]));
+    }
+    while (node->kind == BLOCK_INDEX_INTERNAL)
+    {
+        const block_index_internal *internal = (const block_index_internal *)node;
+        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+        if (internal->left->total.sum[metric_index] > *unit)
+        {
+            node = internal->left;
+            continue;
+        }
+        *unit -= internal->left->total.sum[metric_index];
+        *first += internal->left->records;
+        for (size_t metric = 0; prefix && metric < LITRYN_BLOCK_METRICS; ++metric)
+        {
+            prefix[metric] += internal->left->total.sum[metric];
+        }
+        node = internal->right;
+    }
+    const block_index_leaf *leaf = (const block_index_leaf *)node;
+    count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
+    for (size_t view_index = 0; view_index < leaf->count; ++view_index)
+    {
+        const litryn_block_view *view = &leaf->views[view_index];
+        count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
+        if (view->total.sum[metric_index] > *unit)
+        {
+            return view;
+        }
+        *unit -= view->total.sum[metric_index];
+        *first += view->count;
+        for (size_t metric = 0; prefix && metric < LITRYN_BLOCK_METRICS; ++metric)
+        {
+            prefix[metric] += view->total.sum[metric];
+        }
+    }
+    assert(false);
+    return NULL;
+}
+
 size_t litryn_blocks_find(const litryn_blocks *blocks, size_t metric_index, size_t unit)
 {
     return litryn_blocks_find_counted(blocks, metric_index, unit, NULL);
@@ -1195,49 +1265,42 @@ size_t litryn_blocks_find(const litryn_blocks *blocks, size_t metric_index, size
 size_t litryn_blocks_find_counted(const litryn_blocks *blocks, size_t metric_index, size_t unit,
                                   litryn_blocks_work *work)
 {
-    const litryn_block_index *node = blocks->root;
-    size_t record_prefix = 0;
-    assert(blocks->pending.length == 0 && metric_index < LITRYN_BLOCK_METRICS &&
-           unit <= blocks->total[metric_index]);
+    assert(metric_index < LITRYN_BLOCK_SUMS && unit <= blocks->total[metric_index]);
     if (unit == blocks->total[metric_index])
     {
         return blocks->count;
     }
-    while (node->kind == BLOCK_INDEX_INTERNAL)
-    {
-        const block_index_internal *internal = (const block_index_internal *)node;
-        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
-        if (internal->left->total.sum[metric_index] > unit)
-        {
-            node = internal->left;
-        }
-        else
-        {
-            unit -= internal->left->total.sum[metric_index];
-            record_prefix += internal->left->records;
-            node = internal->right;
-        }
-    }
-    {
-        const block_index_leaf *leaf = (const block_index_leaf *)node;
-        count_optional(work == NULL ? NULL : &work->query_index_nodes, 1);
-        for (size_t view_index = 0; view_index < leaf->count; ++view_index)
-        {
-            const litryn_block_view *view = &leaf->views[view_index];
-            count_optional(work == NULL ? NULL : &work->query_descriptors, 1);
-            if (view->total.sum[metric_index] > unit)
-            {
-                return record_prefix + find_in_view(blocks, view, metric_index, unit, work);
-            }
-            else
-            {
-                unit -= view->total.sum[metric_index];
-            }
-            record_prefix += view->count;
-        }
-    }
-    assert(false);
-    return blocks->count;
+    size_t first;
+    const litryn_block_view *view = view_of_unit(blocks, metric_index, &unit, &first, NULL, work);
+    return first + find_in_view(blocks, view, metric_index, unit, work);
+}
+
+/* The place of a view's entry, the totals preceding the view given in its prefix. */
+static void place_in_view(const litryn_blocks *blocks, const litryn_block_view *view, size_t first,
+                          size_t within, litryn_blocks_place *out)
+{
+    out->run = view->block->data + view->first * blocks->entry_size;
+    out->first = first;
+    out->count = view->count;
+    out->index = first + within;
+    add_view_prefix(blocks, view, within, out->prefix, NULL);
+}
+
+void litryn_blocks_place_at(const litryn_blocks *blocks, size_t index, litryn_blocks_place *out)
+{
+    assert(index < blocks->count);
+    size_t first;
+    const litryn_block_view *view = view_prefix(blocks, index, &first, out->prefix, NULL);
+    place_in_view(blocks, view, first, index - first, out);
+}
+
+void litryn_blocks_place_of(const litryn_blocks *blocks, size_t metric_index, size_t unit,
+                            litryn_blocks_place *out)
+{
+    size_t first;
+    const litryn_block_view *view =
+        view_of_unit(blocks, metric_index, &unit, &first, out->prefix, NULL);
+    place_in_view(blocks, view, first, find_in_view(blocks, view, metric_index, unit, NULL), out);
 }
 
 static bool previous_minimum(const litryn_blocks *blocks, const litryn_block_index *node,

@@ -6,18 +6,23 @@ import { refusal } from '../messages/say.ts';
 import { atomSource, checkRange, label, lineBounds } from './vocabulary_source.ts';
 
 /** A figure belongs to the text even when the caret stands just before the closing
- * brace of a one-line body. Never replace the surrounding command. */
+ * brace of a one-line body. Never replace the surrounding command. Its picture and its caption
+ * stand on lines of their own two spaces deeper, each line ended as the file ends its lines. */
 function placeFigure(source: string, from: number, to: number, figure: string, picture: string) {
     if (!label.test(figure)) throw refusal('edits.figure-id');
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
     const { start, end } = lineBounds(source, from, to);
-    const body = `\\figure(${figure}){${picture}\\caption{Caption}}`;
+    const body = [`\\figure(${figure}){`, picture, '\\caption{Caption}']
+        .filter(Boolean)
+        .join(`${eol}  `)
+        .concat(`${eol}}`);
     if (!source.slice(start, end).trim()) return [{ from: start, to: end, insert: body }];
     if (/^[ \t]*}/.test(source.slice(to, end))) {
         const before = source.slice(start, to).trimEnd();
-        const gap = !before || before.endsWith('{') ? '' : '\n\n';
-        return [{ from: to, to, insert: gap + body + '\n' }];
+        const gap = !before ? '' : before.endsWith('{') ? eol : eol + eol;
+        return [{ from: to, to, insert: gap + body + eol }];
     }
-    return [{ from: end, to: end, insert: `\n\n${body}\n` }];
+    return [{ from: end, to: end, insert: eol + eol + body + eol }];
 }
 
 /** A figure without an image starts with a caption the person can edit on the page. */
@@ -48,7 +53,7 @@ export function artworkFigureChanges(
 ) {
     checkRange(source, from, to);
     if (!label.test(artwork)) throw refusal('text.no-artwork');
-    return placeFigure(source, from, to, figure, `\\${artwork}(alt: "")\n`);
+    return placeFigure(source, from, to, figure, `\\${artwork}(alt: "")`);
 }
 
 /** The artworks this source declares, first written first, for a figure's picture. */

@@ -4,6 +4,7 @@
 #define LITRYN_LIVE_SESSION_INTERNAL_H
 
 #include "authored_update.h"
+#include "command_manifest.h"
 #include "library.h"
 #include "live_session.h"
 #include "native_presentation.h"
@@ -326,7 +327,7 @@ void litryn_live_extend_key(litryn_live_session *, litryn_live_edit_target,
 static inline bool free_source(const litryn_evaluated_snapshot *v, const litryn_text_paragraph *q,
                                size_t logical, size_t source_length, size_t *out)
 {
-    size_t chunk = 0;
+    litryn_text_cursor chunk = {0};
     for (size_t i = q->first_mapping; i < q->first_mapping + q->mapping_count; ++i)
     {
         const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &chunk, i);
@@ -446,11 +447,23 @@ litryn_result litryn_live_kept_write(litryn_live_session *, bool keep, litryn_u6
 litryn_result litryn_live_kept_record(litryn_live_session *, litryn_authored_edit_selection,
                                       const litryn_source_edit *edit);
 size_t litryn_live_selection_paragraph(const native_selection *proof, size_t target);
+
+/* What the \\command declaring a call says of it: nothing (`declared` false) for a built-in's or
+ * an undeclared one's. */
+typedef struct litryn_live_call_facts
+{
+    bool declared;
+    bool lua; /* It runs Lua. */
+    litryn_command_takes takes;
+} litryn_live_call_facts;
+
+litryn_result litryn_live_call_declared(litryn_live_session *, litryn_authored_handle call,
+                                        litryn_live_call_facts *);
 /* The scope `*scope` as written: a bare cell's paragraph stands in its row's. */
 litryn_result litryn_live_written_scope(litryn_live_session *s,
                                         const litryn_evaluated_snapshot *view, size_t *scope);
 /* A source position's stop with an affinity on the publication's edit index, found through its
- * page (PUBLISHING "Pending pages"): the source index its display holds gives its logical
+ * page (PUBLISHING "Pending pages"): the text its display holds gives its logical
  * position, the display's composition the lines holding it, each line's flow its page and display
  * line, and that line's cells alone its stop, so a reveal reads the logarithms of the text, its
  * lines and its pages, and the cells of one line. A place no written mapping holds (an empty
@@ -460,7 +473,7 @@ litryn_result litryn_live_written_scope(litryn_live_session *s,
  * page of a line holding it that is left pending, else, when no stop matched, the first pending
  * page searched for a place no mapping holds, SIZE_MAX for none; *walked adds the records read
  * and *searched the pages whose cells were searched.
- * *known is false where a display holds no source index (the control without plan stores, whose
+ * *known is false where a display holds no text (the control without plan stores, whose
  * itemization dies with its realization): every stop is read instead. */
 litryn_result litryn_live_stop_by_source(litryn_live_session *s, size_t position,
                                          litryn_authored_edit_affinity affinity, size_t *stop,

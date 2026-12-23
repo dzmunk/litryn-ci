@@ -43,7 +43,7 @@ typedef struct litryn_typography_string
  * (litryn_typography_store_derive), whose contexts point at the same records: records are only
  * added, never moved or removed while another store holds them, so each holder reads what its own
  * contexts name. Held by the stores that read it. */
-typedef struct litryn_typography_records
+struct litryn_typography_records
 {
     litryn_allocator allocator;
     size_t references;
@@ -60,7 +60,7 @@ typedef struct litryn_typography_records
     /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
      * artwork), each once, held again from the graph that named them: the store outlives it. */
     litryn_held_names names;
-} litryn_typography_records;
+};
 
 struct litryn_typography_store
 {

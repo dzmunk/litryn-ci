@@ -1409,7 +1409,8 @@ const litrynBuildPreview = async (
         }
     };
     // PageDown (down) and PageUp: the caret a view's height on, below or above, at the column it
-    // keeps, and the view with it, as Word moves (by lines, so across pages and frames).
+    // keeps, and the view with it, as Word moves (by lines, so across pages and frames). On the
+    // story's last line PageDown goes to its end, on its first PageUp to its start.
     const pageMove = (move) => {
         const { shift } = move,
             down = move.key === 'PageDown';
@@ -1417,14 +1418,21 @@ const litrynBuildPreview = async (
         const height = document.documentElement.clientHeight;
         const from = geometry.stopPoint(focus);
         let next = focus,
-            reached = focus;
+            reached = focus,
+            edge = false;
         // A line at a time: at most a view's worth (a view holds fewer lines than this).
         for (let i = 0; i < 4096; ++i) {
             const stop = geometry.move(next, down ? 3 : 2, preferredX);
             // The view's worth of lines goes on to a page still pending: the move waits for it.
-            if (geometry.passesPending(next, stop) && awaitPages(move, besidePage(next, down)))
+            if (
+                geometry.passesPending(next, stop, down) &&
+                awaitPages(move, besidePage(next, down))
+            )
                 return;
-            if (stop === null) break;
+            if (stop === null) {
+                edge = next === focus;
+                break;
+            }
             next = stop;
             const at = geometry.stopPoint(next);
             if (Math.abs(at.y - from.y) > height) break;
@@ -1432,8 +1440,18 @@ const litrynBuildPreview = async (
         }
         // A view taller than the next line's step still moves a line.
         if (reached === focus) reached = next;
+        if (edge) {
+            const edges = storyEdges(focus);
+            if (
+                edges &&
+                (down ? edges.endWaits : edges.startWaits) &&
+                awaitPages(move, pendingEdge(down))
+            )
+                return;
+            reached = (down ? edges?.end : edges?.start) ?? focus;
+        }
         if (reached === focus || !navigable(reached)) return;
-        setRange(shift ? nativeSelection.anchor : reached, reached, true);
+        setRange(shift ? nativeSelection.anchor : reached, reached, !edge);
         const to = geometry.stopPoint(reached);
         window.scrollBy(0, to.y - from.y);
         litrynView.placed();
@@ -1497,8 +1515,9 @@ const litrynBuildPreview = async (
                 : paragraph
                   ? paragraphKey(focus, direction === 3, shift)
                   : geometry.move(focus, direction, preferredX);
+            // Up and Down, by lines or paragraphs, go on in page order.
             const waits =
-                geometry.passesPending(focus, next) ||
+                geometry.passesPending(focus, next, direction >= 2 ? direction === 3 : undefined) ||
                 (key === 'ArrowRight' && geometry.endsBeforePending(next));
             if (waits && awaitPages(move, besidePage(focus, direction === 3 || direction === 1)))
                 return;

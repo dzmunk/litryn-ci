@@ -104,9 +104,9 @@ static bool vacant_frames(void)
             for (size_t j = 0; j < i; ++j)
             {
                 const litryn_text_mapping ma =
-                    litryn_text_mapping_at(&sem.records, &(size_t){0}, i);
+                    litryn_text_mapping_at(&sem.records, &(litryn_text_cursor){0}, i);
                 const litryn_text_mapping mb =
-                    litryn_text_mapping_at(&sem.records, &(size_t){0}, j);
+                    litryn_text_mapping_at(&sem.records, &(litryn_text_cursor){0}, j);
                 const litryn_text_mapping *a = &ma;
                 const litryn_text_mapping *b = &mb;
                 if (a->logical_length && b->logical_length &&

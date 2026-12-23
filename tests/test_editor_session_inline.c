@@ -3289,6 +3289,71 @@ static bool format_across_paragraphs(void)
     return true;
 }
 
+/* Formats of text that no wrapper can stand in or round (EDITING "Formatting"): a whole
+ * `\\verbatim` takes them among its own options, and a `\\verb` a mark parted is one again
+ * without it. */
+static bool format_code(void)
+{
+    enum
+    {
+        S = LITRYN_AUTHORED_WRAPPER_STRONG,
+        U = LITRYN_AUTHORED_WRAPPER_UNDERLINE,
+        P = LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT,
+        ON = LITRYN_AUTHORED_EDIT_WRAPPER_ON,
+        OFF = LITRYN_AUTHORED_EDIT_WRAPPER_OFF
+    };
+
+    static const struct
+    {
+        const char *marked;
+        unsigned wrapper, state;
+        const char *expected; /* NULL: nothing written. */
+    } cases[] = {
+        {"\\paginate(text){\\verbatim{\n[a b\n  c]\n}}\n", S, ON,
+         "\\paginate(text){\\verbatim(font-weight: 700){\na b\n  c\n}}\n"},
+        {"\\paginate(text){\\verbatim(font-weight: 700, font-size: 9pt){\n[a b]\n}}\n", S, OFF,
+         "\\paginate(text){\\verbatim(font-size: 9pt){\na b\n}}\n"},
+        {"\\style(loud, font-weight: 700)\n\\paginate(text){\\verbatim(style: loud){\n[a "
+         "b]\n}}\n",
+         S, OFF,
+         "\\style(loud, font-weight: 700)\n\\paginate(text){\\verbatim(style: loud, "
+         "font-weight: 400){\na b\n}}\n"},
+        {"\\paginate(text){On[e.\n\n\\verbatim{\na b\n}\n\nTw]o.}\n", U, ON,
+         "\\paginate(text){On\\underline{e.}\n\n\\verbatim(underline: true){\na b\n}\n\n"
+         "\\underline{Tw}o.}\n"},
+        {"\\paginate(text){\\verbatim{\n[a] b\n}}\n", S, ON, NULL},
+        {"\\paginate(text){\\verbatim{\n[a b]\n}}\n", P, ON, NULL},
+        {"\\paginate(text){\\verb{a }\\strong{\\verb{[b]}}\\verb{ c}.}\n", S, OFF,
+         "\\paginate(text){\\verb{a b c}.}\n"},
+        {"\\paginate(text){[a]\\strong{\\verb{b}}\\verb(style: k){c}.}\n\\style(k, italic: true)\n",
+         S, ON,
+         "\\paginate(text){\\strong{a\\verb{b}}\\verb(style: k){c}.}\n\\style(k, italic: true)\n"},
+    };
+
+    bool every = true;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        char out[1024];
+        bool committed = false;
+        CHECK(format_marked(cases[i].marked, (litryn_authored_wrapper_kind)cases[i].wrapper,
+                            (litryn_authored_edit_wrapper_state)cases[i].state, out, sizeof(out),
+                            &committed));
+        const bool expected =
+            cases[i].expected ? committed && !strcmp(out, cases[i].expected) : !committed;
+        if (!expected)
+        {
+            fprintf(stderr, "format of code %zu: %s\n got  %s\n want %s\n", i,
+                    committed ? "committed" : "refused", out,
+                    cases[i].expected ? cases[i].expected : "(nothing written)");
+        }
+        every &= expected;
+    }
+    CHECK(every);
+    puts("PASS a whole \\verbatim takes a format among its own options, and a \\verb a mark parted "
+         "is one again without it");
+    return true;
+}
+
 /* Paragraph kinds (EDITING "Paragraph kinds"): every paragraph a selection touches becomes a
  * heading, or all of them one list or one quote, each paragraph's bytes kept exact, formatting
  * included, in one Undo step; a heading changes its level; what would not parse refuses. */
@@ -3328,6 +3393,18 @@ static bool paragraph_kinds(void)
          "\\item{Three.}\n}}\n"},
         {"\\paginate(text){On[]e.}\n", N, 0,
          "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n}}\n"},
+        /* A \\verbatim is one paragraph: an item or a quote holds it whole, and it is no heading.
+         */
+        {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{One.}\n\\item{\\verbatim{a {b}}}\n\\item{Three.}\n}}\n"},
+        {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", Q, 0,
+         "\\paginate(text){\\quote{One.\n\n\\verbatim{a {b}}\n\nThree.}}\n"},
+        {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", H, 1,
+         "\\paginate(text){\\heading{One.}\n\n\\verbatim{a {b}}\n\n\\heading{Three.}}\n"},
+        {"\\paginate(text){\\verbatim{a [b] c}}\n", H, 1, NULL},
+        /* An item's id is its item's (LANGUAGE "\\list, \\item") and goes with it. */
+        {"\\paginate(text){\\list{\n\\item(far){O[]ne.}\n}\n\nSee \\ref(far).}\n", L, 0,
+         "\\paginate(text){One.\n\nSee \\ref(far).}\n"},
         /* Items already of that kind leave their list, as Word's button toggles: the list closes
          * before them and opens again after them. */
         {"\\paginate(text){\\list{\n\\item{[One.}\n\\item{Tw]o.}\n}}\n", L, 0,
@@ -3422,6 +3499,25 @@ static bool paragraph_kinds(void)
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){[One.\n\nTw]o.}}\n", L, 0,
          "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\list{\n\\item{One.}"
          "\n\\item{Two.}\n}}}\n"},
+        /* A list of the kind right beside the paragraphs takes them under its own header; two of
+         * different headers stay apart, as does one past a comment or of the other kind. */
+        {"\\paginate(text){\\list{\n\\item{A}\n}\n\n[One.\n\nTw]o.}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{A}\n\\item{One.}\n\\item{Two.}\n}}\n"},
+        {"\\paginate(text){O[]ne.\n\n\\list(kind: numbered, start: 4){\n\\item{A}\n}}\n", N, 0,
+         "\\paginate(text){\\list(kind: numbered, start: 4){\n\\item{One.}\n\\item{A}\n}}\n"},
+        {"\\paginate(text){\\list{\n\\item{A}\n}\n\nO[]ne.\n\n\\list{\n\\item{B}\n}}\n", L, 0,
+         "\\paginate(text){\\list{\n\\item{A}\n\\item{One.}\n\\item{B}\n}}\n"},
+        {"\\paginate(text){\\list(kind: numbered){\\item{A}}\n\nO[]ne.\n\n\\list(kind: numbered, "
+         "start: 4){\\item{B}}}\n",
+         N, 0,
+         "\\paginate(text){\\list(kind: numbered){\\item{A}\n\\item{One.}\n}\n\n\\list(kind: "
+         "numbered, start: 4){\\item{B}}}\n"},
+        {"\\paginate(text){\\list{\\item{A\n\n\\list{\\item{B}}}}\n\nO[]ne.}\n", L, 0,
+         "\\paginate(text){\\list{\\item{A\n\n\\list{\\item{B}}}\n\\item{One.}\n}}\n"},
+        {"\\paginate(text){\\list{\\item{A}}\n\nO[]ne.}\n", N, 0,
+         "\\paginate(text){\\list{\\item{A}}\n\n\\list(kind: numbered){\n\\item{One.}\n}}\n"},
+        {"\\paginate(text){\\list{\\item{A}}\n% Here.\n\nO[]ne.}\n", L, 0,
+         "\\paginate(text){\\list{\\item{A}}\n% Here.\n\n\\list{\n\\item{One.}\n}}\n"},
         /* A list item or a caption takes no heading. */
         {"\\paginate(text){\\list{\n\\item{O[]ne.}\n}}\n", H, 2, NULL},
     };
@@ -3508,13 +3604,13 @@ static bool properties_over_selection(void)
          "\\paginate(text){One \\format(language: \"fr\"){two.}\n\n"
          "\\format(language: \"fr\"){Thr}ee.}\n"},
         {"\\paginate(text){One []two.\n\nThree.}\n", &language, 4, 4,
-         "\\paginate(text){\\block(language:\"fr\"){One two.}\n\nThree.}\n"},
+         "\\paginate(text){\\block(language: \"fr\"){One two.}\n\nThree.}\n"},
         {"\\paginate(text){One [two.\n\nThr]ee.}\n", &keep, 4, 11,
-         "\\paginate(text){\\block(keep-together:true){One two.}\n\n"
-         "\\block(keep-together:true){Three.}}\n"},
+         "\\paginate(text){\\block(keep-together: true){One two.}\n\n"
+         "\\block(keep-together: true){Three.}}\n"},
         {"\\paginate(text){\\heading{One [two}\n\nThr]ee.}\n", &keep, 4, 11,
-         "\\paginate(text){\\heading(keep-together:true){One two}\n\n"
-         "\\block(keep-together:true){Three.}}\n"},
+         "\\paginate(text){\\heading(keep-together: true){One two}\n\n"
+         "\\block(keep-together: true){Three.}}\n"},
     };
 
     bool every = true;
@@ -3792,6 +3888,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(flow_typing_and_seams());
     SESSION_CASE(marks_in_format_scope());
     SESSION_CASE(format_across_paragraphs());
+    SESSION_CASE(format_code());
     SESSION_CASE(paragraph_kinds());
     SESSION_CASE(properties_over_selection());
     SESSION_CASE(notes_after_an_edit());

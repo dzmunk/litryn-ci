@@ -95,10 +95,11 @@ litryn_result litryn_editor_session_story_composition_command(litryn_editor_sess
     if (r == LITRYN_OK && !same && litryn_authored_handle_is_valid(t->text_wrapper))
     {
         litryn_publishing_style_plan plan;
-        r = litryn_composition_scope_plan(
-            s->allocator, litryn_live_source(s->live), view.source_id,
-            litryn_live_authored(s->live), c->revision, t->text_wrapper, c->composition_field,
-            c->composition_amount, c->composition_inherit, bytes, sizeof(bytes), &plan);
+        r = litryn_composition_scope_plan(s->allocator, litryn_live_source(s->live), view.source_id,
+                                          litryn_live_authored(s->live), c->revision,
+                                          t->text_wrapper, c->composition_field,
+                                          c->composition_amount, c->composition_inherit,
+                                          c->compact_source, bytes, sizeof(bytes), &plan);
         /* The wrapper's last option gone, the wrapper goes too: its `\\block(…){` and `}`. */
         const bool bare = r == LITRYN_OK && plan.count == 1 &&
                           plan.edits[0].start == t->text_options.start &&
@@ -125,12 +126,12 @@ litryn_result litryn_editor_session_story_composition_command(litryn_editor_sess
     }
     else if (r == LITRYN_OK && !same)
     {
-        /* `\\block(field:value){` after the text's `{`, its `}` before the text's own. */
+        /* `\\block(field: value){` after the text's `{`, its `}` before the text's own. */
         static const char prefix[] = "\\block";
         size_t length = 0;
         memcpy(bytes, prefix, sizeof(prefix) - 1);
         r = litryn_composition_field_record(c->composition_field, c->composition_amount,
-                                            bytes + sizeof(prefix) - 1,
+                                            c->compact_source, bytes + sizeof(prefix) - 1,
                                             sizeof(bytes) - sizeof(prefix) - 2, &length);
         if (r == LITRYN_OK)
         {
@@ -1140,7 +1141,7 @@ static litryn_result owner_field_command(litryn_editor_session *s, const litryn_
             .length = c->length};
         r = litryn_options_plan(s->allocator, litryn_live_source(s->live), id, c->revision,
                                 litryn_live_authored(s->live), owner, NULL, &change, 1, &bytes,
-                                &edit);
+                                &edit, c->compact_source);
     }
     const bool changes = edit.delete_length || edit.insert_length;
     if (r == LITRYN_OK && changes)
@@ -1507,7 +1508,7 @@ litryn_result litryn_editor_session_format_command(litryn_editor_session *s,
                 ? litryn_live_paragraph_composition(
                       s->live, selection,
                       (litryn_live_composition_change){c->composition_field, c->composition_amount,
-                                                       c->composition_inherit},
+                                                       c->composition_inherit, c->compact_source},
                       &receipt->format, &receipt->update, &post)
             : c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE
                 ? litryn_live_paragraph_style(s->live, selection, c->style, &receipt->format,
@@ -2275,10 +2276,11 @@ litryn_result litryn_editor_session_amounts_style_command(litryn_editor_session 
                                              .spelling = (const unsigned char *)option.bytes +
                                                          sizeof(head) - 1,
                                              .length = option.length - (sizeof(head) - 1)};
-        r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), d.id,
-                                                 c->revision, litryn_live_authored(s->live),
-                                                 style->call, NULL, &change, 1, &bytes, edits)
-                           : r;
+        r = r == LITRYN_OK
+                ? litryn_options_plan(s->allocator, litryn_live_source(s->live), d.id, c->revision,
+                                      litryn_live_authored(s->live), style->call, NULL, &change, 1,
+                                      &bytes, edits, c->compact_source)
+                : r;
         count = r == LITRYN_OK && (edits[0].delete_length || edits[0].insert_length);
     }
     litryn_editor_session_document_release(&d);

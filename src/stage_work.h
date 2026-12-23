@@ -36,8 +36,8 @@ typedef enum litryn_stage
     LITRYN_STAGE_SERIALIZATION,
     LITRYN_STAGE_HTML,
     /* Not a publication's: a reveal finding a source place's stop or its pending page, walking the
-     * source index's chunks and mappings, the composition's lines and the page's cells (the
-     * control without a held source index, every stop); compared counts the pages whose cells it
+     * text's chunks and mappings, the composition's lines and the page's cells (the
+     * control without held chunks, every stop); compared counts the pages whose cells it
      * searched. */
     LITRYN_STAGE_REVEAL,
     LITRYN_STAGES
@@ -55,7 +55,7 @@ typedef struct litryn_stage_work
      * (runs_rederived), and those made whole because neither stood, a defect (runs_redone):
      * always zero. */
     size_t runs_made, runs_rederived, runs_redone;
-    /* Searches for paragraph labels in page order, excluding sequential reads. */
+    /* Searches for paragraph labels in paragraph order, excluding sequential reads. */
     size_t label_seeks;
     size_t reserved_cells; /* Cells reserved for lines this capture builds. */
     size_t break_clusters; /* Clusters inspected for hard-break cell storage. */

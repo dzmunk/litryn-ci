@@ -60,3 +60,17 @@ const char *litryn_authored_wrapper_cleared(litryn_authored_wrapper_kind kind)
             return NULL;
     }
 }
+
+bool litryn_authored_wrapper_property(litryn_authored_wrapper_kind kind, const char **name,
+                                      const char **on, const char **off)
+{
+    const bool strong = kind == LITRYN_AUTHORED_WRAPPER_STRONG;
+    *name = strong                                      ? "font-weight"
+            : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS  ? "italic"
+            : kind == LITRYN_AUTHORED_WRAPPER_STRIKE    ? "strike"
+            : kind == LITRYN_AUTHORED_WRAPPER_UNDERLINE ? "underline"
+                                                        : NULL;
+    *on = strong ? "700" : "true";
+    *off = strong ? "400" : "false";
+    return *name != NULL;
+}

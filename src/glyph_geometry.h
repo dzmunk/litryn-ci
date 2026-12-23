@@ -41,7 +41,8 @@ typedef litryn_result (*litryn_glyph_geometry_take_fn)(void *user, size_t page,
                                                        size_t *previous_page,
                                                        const litryn_glyph_geometry_line **previous);
 
-/* Called with a page's record and its lines: see litryn_glyph_geometry_request.took and defer. */
+/* Called with a page's record and its lines (NULL for one whose lines are not placed): see
+ * litryn_glyph_geometry_request.took and defer. */
 typedef litryn_result (*litryn_glyph_geometry_page_fn)(void *user, size_t page,
                                                        const litryn_glyph_geometry_page *,
                                                        const litryn_glyph_geometry_line *);
@@ -53,6 +54,20 @@ typedef litryn_result (*litryn_glyph_geometry_page_fn)(void *user, size_t page,
 typedef litryn_result (*litryn_glyph_geometry_stop_fn)(void *user,
                                                        const litryn_glyph_geometry_view *decided,
                                                        size_t *pages, bool *pending);
+
+/* Which lines are read for their places beside the built pages': pages left pending are placed too
+ * where they hold one. */
+typedef struct litryn_glyph_geometry_places
+{
+    /* Given a paragraph a built page holds a line of: paragraphs [*first, *end), it among them,
+     * whose lines' places are read with that line's (all of a box or a table reaching the page), or
+     * none, *first == *end. */
+    litryn_result (*together)(void *user, size_t paragraph, size_t *first, size_t *end);
+    /* The first paragraph at or after `from` whose lines' places are read wherever they stand,
+     * SIZE_MAX for none. */
+    litryn_result (*anywhere)(void *user, size_t from, size_t *paragraph);
+    void *user;
+} litryn_glyph_geometry_places;
 
 typedef struct litryn_glyph_geometry_request
 {
@@ -109,11 +124,15 @@ typedef struct litryn_glyph_geometry_request
      * lines for (and verify_take is clear). */
     litryn_glyph_geometry_page_fn took;
     /* Optional, with reuse: told in page order, where reuse would be asked, of each page left
-     * pending that take named no lines for. Its reuse is not asked then: litryn_glyph_geometry_
+     * pending, whatever take named for it. Its reuse is not asked then: litryn_glyph_geometry_
      * complete asks `late` (as reuse) when it builds it. Without defer every page's reuse is asked
-     * in order. */
+     * in order. With take and defer a pending page's lines are not placed either
+     * (litryn_glyph_geometry_view.unplaced). */
     litryn_glyph_geometry_page_fn defer;
     litryn_glyph_geometry_reuse_fn late;
+    /* Optional: the lines read on pages whose lines are not placed, which are placed for them; the
+     * last page's lines are too where lines after them are placed nowhere (overset). */
+    litryn_glyph_geometry_places places;
     void *reuse_user;
     /* With take: each page taken is placed too and every line compared with the one taken; a
      * difference refuses. Reuse is then asked as for a page placed. */
@@ -126,11 +145,12 @@ typedef struct litryn_glyph_geometry_request
      * with records. NULL: those runs' ids are zero. */
     litryn_record_ids *ids;
     /* The glyph runs (PUBLISHING "Run records and page views"): a sequence of the chunk driver's
-     * (chunk_driver.h), one chunk for each run of the composition's origins (litryn_line_origin)
-     * whose lines stand whole and in order, upright, known by the run's id, and one for each
-     * further stretch of lines of one paragraph, up to LITRYN_GLYPH_RUN_LINES of them, known by
-     * zero; its counts are lines. A chunk holds its run when a line of it stands on a page built
-     * and taken from no earlier page, and none else. `runs` (optional, borrowed) is the sequence
+     * (chunk_driver.h) over the composition's lines, wherever they stand: one chunk for each run of
+     * the composition's origins (litryn_line_origin) whose lines are upright and placed, or all
+     * placed nowhere, known by the run's id, and one for each further stretch of lines of one
+     * paragraph, up to LITRYN_GLYPH_RUN_LINES of them, known by zero; its counts are lines. A
+     * chunk holds its run when a line of it stands on a page built and taken from no earlier
+     * page, and none else. `runs` (optional, borrowed) is the sequence
      * of an earlier result of this story whose composition the request's composition was made
      * from: each chunk of it the composition still holds whole and nothing names again is taken
      * with its run, by reference, wherever its lines stand now. The composition's patch
@@ -255,6 +275,43 @@ typedef struct litryn_glyph_line_run
     litryn_u32 run, line;
 } litryn_glyph_line_run;
 
+/* Lines standing one after another: `count` lines from line `line` of a geometry, on page `page`
+ * in column `column` of its flow (zero without one), are the composition's from `composition`. */
+typedef struct litryn_glyph_placed_range
+{
+    size_t composition, line, count, page, column;
+} litryn_glyph_placed_range;
+
+/* The range of `count` holding composition line `line`, or with `placed` display line `line`,
+ * found by halving; `order` their indexes in composition order, NULL for the ranges' own. NULL
+ * where none holds it. */
+static inline const litryn_glyph_placed_range *
+litryn_glyph_placed_find(const litryn_glyph_placed_range *ranges, const size_t *order, size_t count,
+                         size_t line, bool placed)
+{
+    size_t lo = 0;
+    size_t hi = count;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        const litryn_glyph_placed_range *r = &ranges[order && !placed ? order[mid] : mid];
+        if ((placed ? r->line : r->composition) <= line)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    if (lo == count)
+    {
+        return NULL;
+    }
+    const litryn_glyph_placed_range *r = &ranges[order && !placed ? order[lo] : lo];
+    return line - (placed ? r->line : r->composition) < r->count ? r : NULL;
+}
+
 struct litryn_glyph_geometry_view
 {
     const litryn_pagination_result *pagination;
@@ -264,17 +321,19 @@ struct litryn_glyph_geometry_view
     size_t page_count;
     const litryn_glyph_geometry_line *lines;
     size_t line_count;
-    /* Per line of the composition, in its logical order, the line placed from it (an index of
-     * lines), or SIZE_MAX for one placed nowhere (overset): where a text position stands without
-     * reading every line. composed_line_count entries. */
-    const size_t *composed_lines;
-    size_t composed_line_count;
+    /* Where the composition's lines stand: a range for each column (or uniform page) holding
+     * lines, in line order, and in placed_order their indexes in composition order (NULL where
+     * the two orders are the same). The composition's first line_count lines are each in one
+     * range; the lines after them are placed nowhere (overset). */
+    const litryn_glyph_placed_range *placed;
+    const size_t *placed_order;
+    size_t placed_count;
     /* Clusters and glyphs are numbered through the whole story (cluster_count and glyph_count,
      * and every record's ordinals), but held only for the lines built, in glyph runs
      * (glyph_run.h): a built line's records are line line_runs[line].line of run
      * runs[line_runs[line].run] (litryn_glyph_geometry_cluster_at, _glyph_at, _turn_at). A line
      * on a page taken from an earlier result (reused) or pending holds none: its run is
-     * UINT32_MAX. Each run is the lines of one paragraph, consecutive in line order. */
+     * UINT32_MAX. Each run is the lines of one paragraph, consecutive in the composition. */
     size_t cluster_count;
     size_t glyph_count;
     const litryn_glyph_run_use *runs;
@@ -283,7 +342,7 @@ struct litryn_glyph_geometry_view
     /* With a reuse callback, per page: the earlier page it named, or SIZE_MAX. Such a page's
      * clusters and glyphs are unwritten. NULL without one. */
     const size_t *reused;
-    /* With the request's runs, per line: the previous result's line at the
+    /* With the request's runs, per line: the previous result's composition line at the
      * corresponding origin, or SIZE_MAX. Unless runs_taken, this is only a
      * candidate for the display to compare. NULL without a previous result. */
     const size_t *taken_lines;
@@ -298,27 +357,46 @@ struct litryn_glyph_geometry_view
     const litryn_glyph_line_turn *empty_turns;
     size_t empty_turn_count;
     /* The pages built (litryn_glyph_geometry_request.stop): those before built_pages that
-     * `pending` does not mark (NULL: none is marked). Every other page is pending: its lines are
-     * placed and its clusters numbered, but it holds no records, its lines have no glyphs
-     * (glyph_count 0), and it names no earlier page or line; litryn_glyph_geometry_complete builds
-     * it, taking what it was decided to take from an earlier result. */
+     * `pending` does not mark (NULL: none is marked). Every other page is pending: its lines and
+     * clusters are numbered, but it holds no records, its lines have no glyphs (glyph_count 0),
+     * and it names no earlier page or line; litryn_glyph_geometry_complete builds it, taking what
+     * it was decided to take from an earlier result. */
     size_t built_pages;
     const bool *pending;
+    /* Per page, whether its lines are not placed: a pending page's, whose record and ranges
+     * (`placed`) say all that is known of them, until it is built, a run with a line on a built
+     * page reaches it or a line of it is read (litryn_glyph_geometry_request.places). NULL: every
+     * page's lines are placed. */
+    const bool *unplaced;
 };
 
-/* Line `line` of a geometry view, every number of it the view's (read lines only through this
- * and the functions after it). */
+/* Whether page p's lines are placed (litryn_glyph_geometry_view.unplaced). */
+static inline bool litryn_glyph_geometry_page_placed(const litryn_glyph_geometry_view *v, size_t p)
+{
+    return !v->unplaced || !v->unplaced[p];
+}
+
+/* Line `line` of a geometry view, on a page whose lines are placed, every number of it the view's
+ * (read lines only through this and the functions after it). */
 static inline litryn_glyph_geometry_line
 litryn_glyph_geometry_line_at(const litryn_glyph_geometry_view *v, size_t line)
 {
     return v->lines[line];
 }
 
+/* The range composition line `line` stands in, NULL for one placed nowhere (overset). */
+static inline const litryn_glyph_placed_range *
+litryn_glyph_geometry_placed(const litryn_glyph_geometry_view *v, size_t line)
+{
+    return litryn_glyph_placed_find(v->placed, v->placed_order, v->placed_count, line, false);
+}
+
 /* The line placed from composition line `line`, SIZE_MAX for one placed nowhere (overset). */
 static inline size_t litryn_glyph_geometry_composed_line(const litryn_glyph_geometry_view *v,
                                                          size_t line)
 {
-    return v->composed_lines[line];
+    const litryn_glyph_placed_range *r = litryn_glyph_geometry_placed(v, line);
+    return r ? r->line + (line - r->composition) : SIZE_MAX;
 }
 
 /* Where line `line`'s records are held: its run, UINT32_MAX for none, and its line there. */

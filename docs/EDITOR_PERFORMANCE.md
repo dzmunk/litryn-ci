@@ -34,8 +34,8 @@ later lines can still place later paragraphs again. The layout-inputs
 stage includes both paragraph inputs and setup records. It counts new records after exact
 comparisons, the comparisons themselves, neighbours visited and runs taken by reference.
 A complete rebuild counts both sets of rows. An edit that triggers further sizing passes
-can cost more even in a shorter document. The realization counts per chunk (made, or taken with the occurrences and
-contexts before it copied), the view per chunk (made, or copied and its identity compared), the
+can cost more even in a shorter document. The realization counts per chunk made, per context copied
+and per entry of the chunk sequence stated again, the view per chunk made, the
 graph its collector visits, missing-node scans, placement checks and layer rows read
 for off-page warnings (walked), text items built, charged graph
 records, semantic entries, insertion positions, page boundaries and extra layer
@@ -62,10 +62,15 @@ written (made) or supplied to the unit comparison (compared).
 stages. The five fields have different costs. Compare like fields with the same
 instrumentation and use instruction counts and browser time to judge cost.
 
-For a prose letter in the viewport the growing rows total 3,490, 13,701 and
-32,800. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
-totals are 50,040 for a notes letter, 51,528 for a list letter, 69,063 for list
-Backspace and 38,308 for a contents letter.
+For a prose letter in the viewport the growing rows total 1,836, 5,554 and
+12,602. The writer compares 28, 68 and 131 tuples. At 264 pages the corresponding
+totals are 17,371 for a notes letter, 23,999 for a list letter, 40,103 for list
+Backspace and 16,340 for a contents letter.
+
+Two more documents are counted for what an edit's realization does not yet take by
+reference: one with an endnote on every third paragraph and one whose every paragraph
+shows one shared text value. Joining a paragraph that has an endnote, and any edit
+of the shared-value story, realize the story whole.
 
 The graph counts visits and records across all attempts, including those before
 recovery. For a prose letter the collector visits 290 at each size and makes

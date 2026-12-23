@@ -268,8 +268,8 @@ try {
         await type('space-after', '0.25in');
         await until(
             document(
-                `\\heading{${heading}}\n\n\\block(space-after:0.25in){${first}}\n\n` +
-                    `\\block(space-after:0.25in){${second}}`,
+                `\\heading{${heading}}\n\n\\block(space-after: 0.25in){${first}}\n\n` +
+                    `\\block(space-after: 0.25in){${second}}`,
             ),
         );
         await b.clickAt(sourceTextPoint('Gulls', 0));

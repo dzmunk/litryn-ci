@@ -1378,7 +1378,7 @@ static bool story_presentation_journal(bool named)
                   (named ? snprintf(expected, sizeof(expected), "%.*s\\story(s,text-style:body,%s",
                                     (int)(text - original), original, text + strlen("\\story(s,"))
                          : snprintf(expected, sizeof(expected),
-                                    "%.*s{\\block(composer:line){Exact \\emph{text}.}}%s",
+                                    "%.*s{\\block(composer: line){Exact \\emph{text}.}}%s",
                                     (int)(text - original), original,
                                     text + strlen("{Exact \\emph{text}.}"))) > 0);
             CHECK(length == strlen(expected) && !memcmp(bytes, expected, length));

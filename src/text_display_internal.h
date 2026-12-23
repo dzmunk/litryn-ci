@@ -43,11 +43,12 @@ litryn_result litryn_text_display_frame_box(const litryn_publishing_view *model,
                                             const litryn_glyph_geometry_page *page,
                                             litryn_page_box *out);
 litryn_result litryn_text_display_frame_line_box(const litryn_publishing_flow_view *flow,
+                                                 litryn_publishing_flow_lines *lines,
                                                  const litryn_glyph_geometry_line *line,
                                                  litryn_line_box *out, litryn_line_box *column_out);
 
 /* One immutable block for a page. Its line ends index the bytes after the
- * last end, followed by the page signature (empty while undecided). */
+ * last end, followed by the page signature (empty where a line is not signed). */
 typedef struct litryn_display_signatures
 {
     litryn_allocator allocator;
@@ -70,7 +71,6 @@ litryn_result litryn_signatures_pack(litryn_allocator, const size_t *, size_t, c
                                      bool, const void *, size_t, litryn_display_signatures **);
 litryn_result litryn_signatures_hold(litryn_allocator, litryn_display_signatures *,
                                      litryn_display_signatures **, litryn_stage_count *);
-void litryn_signatures_drop(litryn_display_signatures *);
 void litryn_signatures_clear(litryn_allocator, litryn_display_signatures *const *, size_t);
 litryn_result litryn_signatures_adopt(litryn_allocator, litryn_allocator,
                                       litryn_text_display_view *,
@@ -82,6 +82,7 @@ struct litryn_text_display_signer
     const litryn_text_display_request *q;
     bool framed;
     litryn_publishing_flow_view flow;
+    litryn_publishing_flow_lines flow_lines;
     litryn_publishing_view model;
     unsigned char *bytes;
     size_t length, capacity;
@@ -98,8 +99,8 @@ struct litryn_text_display_signer
     litryn_display_signatures **signatures;
     size_t signed_lines;
     size_t taken; /* Pages taken unsigned by the request's `local`. */
-    /* Per page, whether it was left unsigned (litryn_text_display_defer_page): its lines are
-     * signed, and it is signed when it is decided (litryn_text_display_sign_deferred). */
+    /* Per page, whether it was left unsigned (litryn_text_display_defer_page), its signatures NULL
+     * until it is decided (litryn_text_display_sign_deferred). */
     bool *deferred;
     /* The previous display is comparable: its signatures say what this one's would. Indexed: the
      * request's `local` holds for it, and a page or line is compared with the one at its index

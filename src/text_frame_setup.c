@@ -590,9 +590,11 @@ litryn_result litryn_frame_setup(frame_composition *f, const litryn_linebreak_re
     bool turns = (has & LITRYN_PARAGRAPH_HAS_BREAKS) || spanning;
     litryn_text_itemization_view items;
     FRAME_TRY(litryn_text_itemization_get(q->items, &items));
+    litryn_text_cursor placed = {0};
     for (size_t i = 0; i < items.paragraph_count && !turns; ++i)
     {
-        const litryn_publishing_paragraph *d = items.paragraphs[i].paragraph_defaults;
+        const litryn_publishing_paragraph *d =
+            litryn_text_paragraph_at(&items, &placed, i).record->paragraph_defaults;
         turns = d && (d->specified & (1u << LITRYN_PUBLISHING_HYPHENATE_ACROSS)) &&
                 d->hyphenate_across == 2;
     }

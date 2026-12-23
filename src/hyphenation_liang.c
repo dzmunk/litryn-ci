@@ -962,8 +962,7 @@ litryn_result litryn_hyphenation_liang_provide(void *user,
     const litryn_hyphenation_provider_request *q = request;
     litryn_hyphenation_liang_context *context = user;
     if (!context || !litryn_allocator_is_valid(context->allocator) || !q || !q->typesetting ||
-        !emit || !available || (!q->language && q->language_length) ||
-        q->logical_start > q->utf8_length || q->logical_length > q->utf8_length - q->logical_start)
+        !emit || !available || (!q->language && q->language_length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -974,6 +973,19 @@ litryn_result litryn_hyphenation_liang_provide(void *user,
         ((q->grapheme_count || q->scalar_count) && !v->piece_count))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (q->grapheme_count)
+    {
+        /* The span is its graphemes'. */
+        const litryn_typesetting_grapheme first =
+            litryn_typesetting_grapheme_at(v, q->first_grapheme);
+        const litryn_typesetting_grapheme last =
+            litryn_typesetting_grapheme_at(v, q->first_grapheme + q->grapheme_count - 1);
+        if (q->logical_start != first.logical_start ||
+            q->logical_length != last.logical_start + last.logical_length - first.logical_start)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
     litryn_hyphenation_liang_exceptions *const x = context->exceptions;
     if (x && x->registry && x->registry != context->registry)

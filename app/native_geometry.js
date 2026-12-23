@@ -783,19 +783,43 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             }
             const ids = values(),
                 staged = new Map();
+            // The cells of one line in one frame paint as the rectangles they cover, those that
+            // touch or overlap as one whatever their order in the text (a line mixing directions
+            // sets text apart on the page): a selection paints its lines' runs, not each character,
+            // and a gap between its cells stays a gap.
+            const lines = new Map();
             for (const id of ids) {
                 const v = (n) => BigInt.asIntN(64, engine._litryn_edit_cell_field(id, n));
                 const page = Number(v(4));
                 if (pages[page]?.pending) throw Error(stillPending);
-                const owner = frameByIndex(engine._litryn_edit_cell_field(id, 7));
+                const frame = engine._litryn_edit_cell_field(id, 7);
+                const owner = frameByIndex(frame);
                 if (owner?.state === 'refused') throw Error('This range enters a refused frame');
-                const parent = underFrame(fragment(staged, page), owner);
-                if (engine._litryn_edit_cell_field(id, 8) === 1n)
+                if (engine._litryn_edit_cell_field(id, 8) === 1n) {
                     quad(
-                        parent,
+                        underFrame(fragment(staged, page), owner),
                         [9, 10, 11, 12, 13, 14, 15, 16].map((n) => v(n)),
                     );
-                else rect(parent, v(0), v(1), v(2), v(3));
+                    continue;
+                }
+                const top = v(1),
+                    bottom = v(3);
+                const key = `${page} ${frame} ${top} ${bottom}`;
+                if (!lines.has(key)) lines.set(key, { page, owner, top, bottom, cells: [] });
+                lines.get(key).cells.push([v(0), v(2)]);
+            }
+            for (const { page, owner, top, bottom, cells } of lines.values()) {
+                cells.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+                const parent = underFrame(fragment(staged, page), owner);
+                let [left, right] = cells[0];
+                for (const [from, to] of cells) {
+                    if (from > right) {
+                        rect(parent, left, top, right, bottom);
+                        left = from;
+                    }
+                    if (to > right) right = to;
+                }
+                rect(parent, left, top, right, bottom);
             }
             const owner = frameOfStop(f);
             if (owner?.state === 'refused') throw Error('This position is in a refused frame');
@@ -976,8 +1000,19 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         };
         // Whether a page a move from stop `from` to `to` (null: none found) passes or reaches is
         // pending: its text holds no stop yet, so the move's place is known only once it is exact.
-        const passesPending = (from, to) => {
-            if (to === null) return pages.some((page) => page.pending);
+        // A move that found none goes on to a pending page after `from`'s when `forward`, before
+        // it when not, either when no direction is given.
+        const passesPending = (from, to, forward) => {
+            if (to === null) {
+                const page = stop(from).page;
+                const beyond =
+                    forward === undefined
+                        ? pages
+                        : forward
+                          ? pages.slice(page + 1)
+                          : pages.slice(0, page);
+                return beyond.some((p) => p.pending);
+            }
             const a = stop(from).page,
                 b = stop(to).page;
             return pages.slice(Math.min(a, b), Math.max(a, b) + 1).some((page) => page.pending);

@@ -535,9 +535,8 @@ static void fill(hb_buffer_t *buffer, const litryn_typesetting_shape_request *re
      * policy. Keep original add_utf8 behavior when no extra slices are supplied. */
     if (request->pre_context_count == 0 && request->post_context_count == 0)
     {
-        hb_buffer_add_utf8(buffer, (const char *)request->utf8 + request->context_start,
-                           (int)request->context_length, (unsigned)offset,
-                           (int)request->logical_length);
+        hb_buffer_add_utf8(buffer, (const char *)request->utf8, (int)request->context_length,
+                           (unsigned)offset, (int)request->logical_length);
     }
     else
     {
@@ -547,14 +546,12 @@ static void fill(hb_buffer_t *buffer, const litryn_typesetting_shape_request *re
         size_t ps = 0;
         size_t sn = 0;
         size_t ss = 0;
-        context_tail(
-            pre, &pn, &ps,
-            (litryn_typesetting_text_slice){request->utf8 + request->context_start, offset});
+        context_tail(pre, &pn, &ps, (litryn_typesetting_text_slice){request->utf8, offset});
         for (size_t i = request->pre_context_count; i != 0 && ps < 5; --i)
         {
             context_tail(pre, &pn, &ps, request->pre_context[i - 1]);
         }
-        size_t after = request->logical_start + request->logical_length;
+        const size_t after = offset + request->logical_length;
         context_head(post, &sn, &ss,
                      (litryn_typesetting_text_slice){request->utf8 + after,
                                                      request->context_length - offset -
@@ -564,7 +561,7 @@ static void fill(hb_buffer_t *buffer, const litryn_typesetting_shape_request *re
             context_head(post, &sn, &ss, request->post_context[i]);
         }
         hb_buffer_add_utf8(buffer, (const char *)pre + 20 - pn, (int)pn, (unsigned)pn, 0);
-        hb_buffer_add_utf8(buffer, (const char *)request->utf8 + request->logical_start,
+        hb_buffer_add_utf8(buffer, (const char *)litryn_typesetting_shape_text(request),
                            (int)request->logical_length, 0, (int)request->logical_length);
         hb_buffer_add_utf8(buffer, (const char *)post, (int)sn, 0, 0);
     }

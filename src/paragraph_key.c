@@ -247,11 +247,17 @@ static litryn_result named_style(key_writer *w, style_names *names,
 }
 
 /* Its bytes, each number's digits as zeros (litryn_paragraph_input_key). */
-static litryn_result put_text(key_writer *w, const unsigned char *utf8, size_t start, size_t length,
-                              const litryn_vector *numbers)
+static litryn_result put_text(key_writer *w, const litryn_text_itemization_view *items,
+                              size_t start, size_t length, const litryn_vector *numbers)
 {
     static const unsigned char zeros[] = "0000000000000000";
     const litryn_paragraph_number *ns = numbers ? numbers->data : NULL;
+    litryn_text_cursor held = {0};
+    const unsigned char *text = litryn_text_bytes_at(items, &held, start, length);
+    if (!text)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     size_t at = start;
     for (size_t i = 0; numbers && i < numbers->length; ++i)
     {
@@ -259,7 +265,7 @@ static litryn_result put_text(key_writer *w, const unsigned char *utf8, size_t s
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        TRY(put_bytes(w, utf8 + at, ns[i].logical_start - at));
+        TRY(put_bytes(w, text + (at - start), ns[i].logical_start - at));
         for (size_t n = ns[i].logical_length; n;)
         {
             const size_t part = n < sizeof(zeros) - 1 ? n : sizeof(zeros) - 1;
@@ -268,7 +274,7 @@ static litryn_result put_text(key_writer *w, const unsigned char *utf8, size_t s
         }
         at = ns[i].logical_start + ns[i].logical_length;
     }
-    return put_bytes(w, utf8 + at, start + length - at);
+    return put_bytes(w, text + (at - start), start + length - at);
 }
 
 /* A number's run as composition reads it: its face, units, script, direction, level and
@@ -331,7 +337,8 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     const litryn_typesetting_paragraph p_shaped = litryn_typesetting_paragraph_at(&text, pi);
     const litryn_typesetting_paragraph *p = &p_shaped;
-    const litryn_text_paragraph *ip = &items.paragraphs[pi];
+    const litryn_text_paragraph ip_at = litryn_text_paragraph_get(&items, pi);
+    const litryn_text_paragraph *ip = &ip_at;
     const size_t start = p->logical_start;
     if (!spans)
     {
@@ -341,9 +348,9 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     N(p->base_level);
     /* Its kind, and a caption's placement of its one line (litryn_text_paragraph), which its
      * lines' places read. */
-    N((litryn_u64)ip->kind | (litryn_u64)ip->lone_placement << 16);
+    N((litryn_u64)ip->record->kind | (litryn_u64)ip->record->lone_placement << 16);
     const litryn_composition_spec *composition =
-        ip->paragraph_composition.present ? &ip->paragraph_composition : defaults;
+        ip->record->paragraph_composition.present ? &ip->record->paragraph_composition : defaults;
     N(composition != NULL);
     if (composition)
     {
@@ -393,7 +400,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     /* Its drop cap (LANGUAGE §4): its letters' run is shaped at a size its lines, letters and
      * style set (its strut and the flow's cap width and lines are the flow identity's). */
-    const litryn_publishing_paragraph *d = ip->paragraph_defaults;
+    const litryn_publishing_paragraph *d = ip->record->paragraph_defaults;
     const bool capped = (d->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) && d->drop_cap;
     N(capped);
     if (capped)
@@ -435,14 +442,14 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     }
     if (p->logical_length && !spans)
     {
-        TRY(put_text(w, items.utf8, start, p->logical_length, numbers));
+        TRY(put_text(w, &items, start, p->logical_length, numbers));
     }
     if (!spans)
     {
         N(ip->item_count); /* With spans, their count. */
     }
-    size_t item_at = 0;
-    size_t mapping_at = 0;
+    litryn_text_cursor item_at = {0};
+    litryn_text_cursor mapping_at = {0};
     size_t scope = SIZE_MAX;
     size_t previous = SIZE_MAX;
     for (size_t i = 0; i < ip->item_count; ++i)
@@ -486,11 +493,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
                 N(1u + o->display);
                 N(o->math_length);
                 N(o->math_family_length);
-                if (o->math_length + o->math_family_length) /* None has no bytes, nor a pool. */
-                {
-                    TRY(put_bytes(w, items.math_bytes + o->math_start,
-                                  o->math_length + o->math_family_length));
-                }
+                TRY(put_bytes(w, o->notation, o->math_length + o->math_family_length));
             }
         }
         if (spans)
@@ -600,15 +603,16 @@ static bool alone(const litryn_typesetting_view *text, const litryn_typesetting_
 }
 
 /* Whether a generated mapping of paragraph ip is exactly [start, start + length), read forward
- * from the item and mapping *item and *mapping (each paragraph its own chunk: `at` its cursor). */
-static bool generated(const litryn_text_itemization_view *items, const litryn_text_paragraph *ip,
-                      size_t at, size_t *item, size_t *mapping, size_t start, size_t length)
+ * from the item and mapping *item and *mapping, each at its cursor. */
+static bool generated(const litryn_text_itemization_view *items, size_t pi, litryn_text_cursor *at,
+                      size_t *item, size_t *mapping, size_t start, size_t length)
 {
-    size_t item_at = at;
-    size_t mapping_at = at;
+    const litryn_text_paragraph ip_at = litryn_text_paragraph_get(items, pi);
+    const litryn_text_paragraph *ip = &ip_at;
+    (void)litryn_text_place_at(at, items->chunks, pi); /* Its items and mappings are chunk pi's. */
     for (; *item < ip->item_count; ++*item, *mapping = 0)
     {
-        const litryn_text_item it = litryn_text_item_at(items, &item_at, ip->first_item + *item);
+        const litryn_text_item it = litryn_text_item_at(items, at, ip->first_item + *item);
         if (it.logical_start >= start + length)
         {
             return false;
@@ -620,7 +624,7 @@ static bool generated(const litryn_text_itemization_view *items, const litryn_te
         for (; *mapping < it.mapping_count; ++*mapping)
         {
             const litryn_text_mapping m =
-                litryn_text_mapping_at(items, &mapping_at, it.first_mapping + *mapping);
+                litryn_text_mapping_at(items, at, it.first_mapping + *mapping);
             if (m.logical_start >= start)
             {
                 return m.logical_start == start && m.logical_length == length &&
@@ -632,7 +636,7 @@ static bool generated(const litryn_text_itemization_view *items, const litryn_te
 }
 
 litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, size_t pi,
-                                       litryn_vector *out)
+                                       litryn_text_cursor *at, litryn_vector *out)
 {
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
@@ -650,6 +654,12 @@ litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, siz
     {
         return LITRYN_OK;
     }
+    const unsigned char *text_bytes =
+        litryn_text_bytes_at(&items, at, p->logical_start, p->logical_length);
+    if (!text_bytes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     /* A run of digits is rare: its paragraph's items are read only once one is found. */
     size_t item = 0;
     size_t mapping = 0;
@@ -657,10 +667,9 @@ litryn_result litryn_paragraph_numbers(const litryn_linebreak_result *input, siz
     {
         const litryn_typesetting_run_view r_at = litryn_typesetting_run_at(&text, i);
         const litryn_typesetting_run_view *r = &r_at;
-        if (digits(items.utf8 + r->logical_start, r->record->logical_length) &&
+        if (digits(text_bytes + (r->logical_start - p->logical_start), r->record->logical_length) &&
             alone(&text, p, i) &&
-            generated(&items, &items.paragraphs[pi], pi, &item, &mapping, r->logical_start,
-                      r->record->logical_length))
+            generated(&items, pi, at, &item, &mapping, r->logical_start, r->record->logical_length))
         {
             const litryn_paragraph_number n = {r->logical_start, r->record->logical_length, i};
             TRY(litryn_vector_append(out, &n, 1));

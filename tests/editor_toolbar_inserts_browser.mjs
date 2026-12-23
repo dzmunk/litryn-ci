@@ -138,7 +138,7 @@ try {
         await b.clickElement(fieldControl('toolbar.leading'));
         await b.key('ArrowUp');
         await b.key('Enter');
-        await until(inStory('\\block(leading:15.4pt){Visit now}'));
+        await until(inStory('\\block(leading: 15.4pt){Visit now}'));
 
         stage =
             'a click on a panel tab, a tool or the Problems light leaves the keyboard on the page';
@@ -154,7 +154,7 @@ try {
             await b.clickElement(control);
             await b.type(letter);
         }
-        await until(inStory('\\block(leading:15.4pt){Visit now1234}'));
+        await until(inStory('\\block(leading: 15.4pt){Visit now1234}'));
 
         stage = 'Increase and Decrease level move a list item under the one above and back';
         const listed =

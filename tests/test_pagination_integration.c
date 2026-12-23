@@ -74,7 +74,23 @@ typedef struct position_probe
 {
     const litryn_publishing_flow_position *positions;
     size_t *reads;
+    const litryn_publishing_flow_column *columns; /* One paragraph in each. */
 } position_probe;
+
+/* Each paragraph starts where the one before it ended, in that one's column; none moved with
+ * others. */
+static litryn_publishing_flow_carry probe_carried(const void *user, size_t paragraph, size_t limit)
+{
+    const position_probe *probe = user;
+    (void)limit;
+    litryn_publishing_flow_carry carry = {.end = paragraph};
+    if (paragraph)
+    {
+        carry.column = paragraph - 1;
+        carry.from = carry.to = probe->columns[paragraph - 1].used;
+    }
+    return carry;
+}
 
 static litryn_publishing_flow_position read_position(const void *user, size_t i)
 {
@@ -765,45 +781,63 @@ static bool frame_transitions(void)
         const size_t live = memory.live_count;
         if (row == 0)
         {
-            /* Only the declared paragraph needs placement. Equal cursors
-             * at the next paragraph certify the rest of the flow. */
+            /* Only the declared paragraph needs placement: the next one starting where the last
+             * flow's did certifies the rest. The last flow holds no lines either. */
             size_t reads[4] = {0};
-            const position_probe probe = {positions, reads};
+            const position_probe probe = {positions, reads, v.columns};
             litryn_publishing_flow_plan observed = plan;
+            observed.plain = true;
+            observed.carried_at = probe_carried;
             observed.position_at = read_position;
             observed.position_user = &probe;
             litryn_publishing_flow_request patch = q;
             patch.plan = &observed;
-            patch.previous = result;
+            litryn_publishing_flow_result *follows = NULL;
+            CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &patch, &follows) ==
+                  LITRYN_OK);
+            litryn_publishing_flow_view fv;
+            CHECK(litryn_publishing_flow_get(follows, &fv) == LITRYN_OK && !fv.lines &&
+                  fv.line_count == 4 && fv.placed_paragraphs == 4 && !fv.taken_paragraphs &&
+                  litryn_publishing_flow_equal(result, follows));
+            patch.previous = follows;
+            memset(reads, 0, sizeof(reads));
             patch.changed = 1;
             patch.changed_count = patch.changed_was = 1;
             litryn_publishing_flow_result *placed = NULL;
             CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &patch, &placed) ==
                   LITRYN_OK);
+            /* Placing it reads its line, and the keeps check that line and the one before it. */
+            CHECK(reads[1] && !reads[2] && !reads[3]);
+            CHECK(litryn_publishing_flow_get(placed, &fv) == LITRYN_OK &&
+                  fv.placed_paragraphs == 1 && fv.placed_from == 1 && fv.placed_end == 2 &&
+                  fv.taken_paragraphs == 3);
             CHECK(litryn_publishing_flow_equal(result, placed));
-            CHECK(reads[0] == 0 && reads[1] == 1 && reads[2] == 0 && reads[3] == 0);
             litryn_publishing_flow_destroy(placed);
             /* A new trailing column cannot affect placement before the edit.
              * The old suffix, even at an equal cursor, has no such proof. */
             litryn_publishing_report longer;
             CHECK(transition_model(true, &longer));
-            litryn_publishing_flow_request cold = q;
+            litryn_publishing_flow_request cold = patch;
             cold.publishing = longer.result;
+            cold.previous = NULL;
             litryn_publishing_flow_result *expanded = NULL;
             CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &cold, &expanded) ==
                   LITRYN_OK);
             for (size_t shrink = 0; shrink < 2; ++shrink)
             {
-                patch.previous = shrink ? expanded : result;
+                patch.previous = shrink ? expanded : follows;
                 patch.publishing = shrink ? model.result : longer.result;
                 memset(reads, 0, sizeof(reads));
                 CHECK(litryn_publishing_flow_build(test_allocator_make(&memory), &patch, &placed) ==
                       LITRYN_OK);
+                CHECK(reads[1] && reads[2] && reads[3]);
+                CHECK(litryn_publishing_flow_get(placed, &fv) == LITRYN_OK &&
+                      fv.placed_paragraphs == 3 && fv.taken_paragraphs == 1);
                 CHECK(litryn_publishing_flow_equal(shrink ? result : expanded, placed));
-                CHECK(reads[0] == 0 && reads[1] == 1 && reads[2] == 1 && reads[3] == 1);
                 litryn_publishing_flow_destroy(placed);
             }
             litryn_publishing_flow_destroy(expanded);
+            litryn_publishing_flow_destroy(follows);
             litryn_publishing_report_destroy(&longer);
             CHECK(memory.live_count == live && !memory.metadata_error);
         }

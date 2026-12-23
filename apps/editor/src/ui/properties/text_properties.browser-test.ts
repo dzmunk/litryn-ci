@@ -79,7 +79,7 @@ test('typing keeps the last reading: no field empties, is disabled or is rebuilt
     text.destroy();
 });
 
-test('a mixed field is empty and writes every paragraph selected; their style is one at a time', async (root) => {
+test('a mixed field is empty and writes every paragraph selected, as a style and Clear Overrides do', async (root) => {
     const { ui, caret, read } = setup();
     const text = createTextProperties(ui);
     root.append(text.root);
@@ -90,7 +90,15 @@ test('a mixed field is empty and writes every paragraph selected; their style is
     assert.equal(align.value, null, 'mixed');
     assert.ok(!align.disabled, 'a field writes several paragraphs');
     const style = hooked<KitChoice>(text.root, 'style-bar.paragraph');
-    assert.ok(style.disabled, 'a style is given to one paragraph');
+    assert.ok(!style.disabled, 'a style, or None, is given to every paragraph');
+    const item = (hook: string) =>
+        text.root.querySelector<HTMLButtonElement>(`[data-test="${hook}"]`)!;
+    assert.ok(!item('style-bar.clear-overrides').disabled, 'any of them may write its own fields');
+    // Negative controls: the style one paragraph's own fields make, or go into, is one at a time.
+    for (const hook of ['style-bar.update-style', 'style-bar.new-from-selection']) {
+        assert.ok(item(hook).disabled, hook);
+        assert.equal(item(hook).title, 'Select one paragraph to write its settings.', hook);
+    }
     const note = text.root.querySelector('[data-test="properties.text-state"]')!;
     assert.equal(note.textContent, '', 'nothing to say');
     text.destroy();

@@ -2,6 +2,7 @@
 #include "content_assembly.h"
 #include "evaluated_view.h"
 #include "realization_checks.h"
+#include "text_bytes.h"
 #include <stdint.h>
 
 static litryn_evaluated_limits limits(void)
@@ -160,7 +161,7 @@ static bool projection(unsigned mode)
     CHECK(litryn_evaluated_get(result.view, &v) == LITRYN_OK && v.component_count == 2 &&
           v.paragraph_count == 2);
     CHECK(v.text_length == strlen("Before Note: A.B. after.") &&
-          memcmp(v.text, "Before Note: A.B. after.", v.text_length) == 0);
+          text_reads(&v.records, 0, "Before Note: A.B. after.", v.text_length));
     CHECK(v.calls[0].field_count == 5);
     CHECK(v.fields[1].input.value.as.quantity.as.scalar.numerator == UINT64_MAX);
     CHECK(v.fields[2].input.presence == LITRYN_COMMAND_DEFAULTED &&
@@ -238,12 +239,11 @@ static bool projection(unsigned mode)
     litryn_text_itemization_view made;
     CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized.result), &made) ==
           LITRYN_OK);
-    CHECK(made.chunk_count && made.supplier_count && v.records.chunks == made.chunks &&
-          v.records.suppliers == made.suppliers);
-    CHECK(made.utf8_length && made.paragraph_count && v.text == made.utf8 &&
-          v.paragraphs == made.paragraphs && v.records.boundaries == made.boundaries &&
-          v.records.objects == made.objects && v.records.math_bytes == made.math_bytes);
-    const size_t origin = made.suppliers[0].origin_base;
+    CHECK(made.chunk_count && v.records.chunks == made.chunks);
+    CHECK(made.utf8_length && made.paragraph_count && v.text_length == made.utf8_length);
+    litryn_text_cursor chunks = {0};
+    const size_t origin =
+        litryn_text_place_supplier(litryn_text_place_at(&chunks, made.chunks, 0), 0).origin_base;
     size_t made_count = 0;
     const litryn_typography_context *made_contexts =
         litryn_typography_store_contexts(litryn_typography_store_of(made.typography), &made_count);
@@ -259,13 +259,14 @@ static bool projection(unsigned mode)
     litryn_command_signature_destroy(signature);
     destroy(&f);
     CHECK(litryn_evaluated_get(result.view, &v) == LITRYN_OK && v.component_count == 2 &&
-          memcmp(v.text, "Before Note: A.B. after.", v.text_length) == 0);
-    CHECK(v.records.chunks == made.chunks && v.records.chunk_count == made.chunk_count &&
-          v.records.suppliers == made.suppliers && v.records.supplier_count == made.supplier_count);
-    CHECK(v.records.utf8 == made.utf8 && v.records.paragraphs == made.paragraphs &&
-          v.boundaries == made.boundaries && v.records.typography == NULL && !v.records.has_source);
-    CHECK(v.records.chunks[0].chunk && v.records.chunks[0].mapping == 0 &&
-          v.records.suppliers[0].origin_base == origin);
+          text_reads(&v.records, 0, "Before Note: A.B. after.", v.text_length));
+    CHECK(v.records.chunks == made.chunks && v.records.chunk_count == made.chunk_count);
+    CHECK(v.records.utf8_length == made.utf8_length && v.records.typography == NULL &&
+          !v.records.has_source);
+    chunks = (litryn_text_cursor){0};
+    const litryn_text_place *place = litryn_text_place_at(&chunks, v.records.chunks, 0);
+    CHECK(place->chunk && place->mapping == 0 &&
+          litryn_text_place_supplier(place, 0).origin_base == origin);
     CHECK(v.contexts == made_contexts && v.context_count == made_count);
     for (size_t i = 0; i < v.context_count; ++i)
     {
@@ -323,8 +324,8 @@ static bool generated(void)
     litryn_content_destroy(value);
     litryn_evaluated_snapshot view;
     CHECK(litryn_evaluated_get(report.view, &view) == LITRYN_OK &&
-          view.text_length == sizeof(text) - 1 && memcmp(view.text, text, sizeof(text) - 1) == 0 &&
-          view.call_count == 0);
+          view.text_length == sizeof(text) - 1 &&
+          text_reads(&view.records, 0, text, sizeof(text) - 1) && view.call_count == 0);
     litryn_evaluated_destroy(report.view);
     puts("PASS generated preview: no source or VM, deep projection and scalar query boundaries");
     return true;

@@ -159,8 +159,8 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
                                 const litryn_authored_result *authored, size_t from, size_t lo,
                                 size_t hi)
 {
-    size_t at = 0;
-    size_t cursor = 0;
+    litryn_text_cursor at = {0};
+    litryn_text_cursor cursor = {0};
     size_t hint = 0;
     for (size_t i = lo; i < hi; ++i)
     {
@@ -229,9 +229,11 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
 /* The run reads one byte beyond each end. In a matched run the
  * paragraph bases predict both item numbers. Each bound checks the
  * prediction against this snapshot before using it. */
-static page_run item_range(const litryn_evaluated_snapshot *s, size_t from, size_t to, size_t first,
-                           size_t last, const page_run *previous, size_t shift)
+static page_run item_range(const litryn_evaluated_snapshot *s, size_t from, size_t to,
+                           const page_run *previous, size_t shift)
 {
+    litryn_text_cursor first = {0};
+    litryn_text_cursor last = {0};
     size_t probes = 0;
     const size_t lo = litryn_text_item_search(&s->records, &first, LITRYN_TEXT_ITEM_ENDS_PAST,
                                               from ? from - 1 : 0,
@@ -440,9 +442,7 @@ typedef struct page_signer
     const litryn_native_gap_placements *gaps;
     const litryn_authored_result *authored;
     const litryn_page_semantics_previous *previous; /* NULL: none. */
-    bool ordered_pages;
-    litryn_line_starts starts;
-    litryn_page_extent *extents; /* Room for a page's lines' extents, */
+    litryn_page_extent *extents;                    /* Room for a page's lines' extents, */
     page_storage storage;
     page_piece *pieces; /* and pieces. */
     /* Chunks are made by the storage allocator; the last capture's is taken by reference only when
@@ -539,13 +539,13 @@ static litryn_result sign_pieces(page_signer *g, semantic_writer *w,
     const litryn_page_extent *extents = g->extents;
     long long offset = 0;
     bool have_offset = false;
-    litryn_page_item_walk own = {.at = 0, .last = SIZE_MAX};
+    litryn_page_item_walk own = {.last = SIZE_MAX};
     size_t run = 0;
     for (size_t l = 0; l < page->line_count; ++run)
     {
         size_t to = 0;
         size_t next = 0;
-        TRY(litryn_page_run_end(&g->starts, extents, page->line_count, l, &next, &to));
+        litryn_page_run_end(g->d, extents, page->line_count, l, &next, &to);
         sem_put(w, next - l);
         size_t own_lo = 0;
         size_t own_hi = 0; /* Line l's own items, then each next line's. */
@@ -575,8 +575,8 @@ static litryn_result sign_pieces(page_signer *g, semantic_writer *w,
     return w->status;
 }
 
-/* An ordered display places no other page's line between this page's
- * lines. A matching line chunk keeps the extent of its one logical run.
+/* No other page's line stands between those of a page of one flow run, which follow one another
+ * in the composition. A matching line chunk keeps the extent of its one logical run.
  * Look up that run at its actual position, including both boundaries.
  * Compare marker targets at their paragraph offsets. A gap requires signing the tail. */
 static void whole_page(page_signer *g, size_t p, const page_entry **was,
@@ -594,7 +594,7 @@ static void whole_page(page_signer *g, size_t p, const page_entry **was,
         gaps = gaps || placed[k].page == p;
     }
     const litryn_text_display_page_lines *at = d->page_lines ? &d->page_lines[p] : NULL;
-    if (!g->ordered_pages || !old || gaps || !at || !at->chunk || !previous->matches ||
+    if (!old || gaps || !at || !at->chunk || at->chunk->flow_count != 1 || !previous->matches ||
         p >= previous->match_count || previous->matches[p] >= previous->semantics->pages.length ||
         !litryn_allocator_is_valid(g->share))
     {
@@ -621,10 +621,9 @@ static void whole_page(page_signer *g, size_t p, const page_entry **was,
         return;
     }
     const page_run *run = (const page_run *)previous->semantics->runs.data + pe->run_first;
-    const size_t shift =
-        g->s->paragraphs[low].first_item - previous->view->paragraphs[former].first_item;
-    const page_run now =
-        item_range(g->s, from, from + pe->extent, low ? low - 1 : 0, high, run, shift);
+    const size_t shift = litryn_text_paragraph_get(&g->s->records, low).first_item -
+                         litryn_text_paragraph_get(&previous->view->records, former).first_item;
+    const page_run now = item_range(g->s, from, from + pe->extent, run, shift);
     litryn_page_item_deltas delta = {0};
     const unsigned set = pe->set;
     if (!litryn_page_items_equal(g->s, g->targets, now.lo, now.hi, from, previous->view,
@@ -697,11 +696,11 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
     {
         size_t to = 0;
         size_t next = 0;
-        TRY(litryn_page_run_end(&g->starts, extents, page->line_count, l, &next, &to));
+        litryn_page_run_end(g->d, extents, page->line_count, l, &next, &to);
         /* One byte either side: a hard break before the run's first cell, a generated
          * insertion after its last. */
         *extent = to - from;
-        const page_run run = item_range(s, extents[l].start, to, 0, 0, NULL, 0);
+        const page_run run = item_range(s, extents[l].start, to, NULL, 0);
         TRY(litryn_vector_append(&v->runs, &run, 1));
         l = next;
     }
@@ -780,14 +779,16 @@ static litryn_result sign_semantics(page_signer *g, semantic_writer *w, size_t p
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_text_paragraph *pp = &s->paragraphs[par];
-        sem_put(w, (litryn_u64)pp->kind * 2 + pp->transient);
-        if ((pp->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || pp->transient) &&
+        const litryn_text_paragraph pp_at = litryn_text_paragraph_get(&s->records, par);
+        const litryn_text_paragraph *pp = &pp_at;
+        sem_put(w, (litryn_u64)pp->record->kind * 2 + pp->record->transient);
+        if ((pp->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || pp->record->transient) &&
             pp->identity.occurrence < s->occurrence_count)
         {
-            const litryn_evaluated_occurrence *o = &s->occurrences[pp->identity.occurrence];
-            sem_relative(w, o->component, &w->component, &w->base.component);
-            sem_forward(w, s, o->forward);
+            const litryn_evaluated_placement o =
+                litryn_evaluated_placement_at(s, pp->identity.occurrence);
+            sem_relative(w, o.component, &w->component, &w->base.component);
+            sem_forward(w, s, o.forward);
             sem_target(w, g->targets, litryn_forward_paragraph_target(g->targets, par), 0, true);
         }
     }
@@ -880,6 +881,8 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
     litryn_evaluated_snapshot s;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
+    litryn_text_cursor near = {0};
+    s.records.near = &near; /* Its lines read their paragraphs in order. */
     if (targets->view != litryn_render_frame_semantics(frame) ||
         targets->mapping_count != s.mapping_count)
     {
@@ -920,21 +923,8 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
         r = litryn_vector_reserve_exact(&v.runs, runs + runs / 8);
     }
     size_t most = 0;
-    bool ordered = previous && previous->display && d.page_lines;
-    size_t end = 0;
     for (size_t p = 0; p < d.page_count; ++p)
     {
-        if (ordered && d.page_lines[p].chunk)
-        {
-            const litryn_text_display_page_lines *at = &d.page_lines[p];
-            const litryn_text_display_line_chunk *k = at->chunk;
-            ordered = k->ordered_starts && k->flow_count == 1 && k->count &&
-                      at->logical + k->lines[0].logical_start >= end;
-            if (ordered)
-            {
-                end = at->logical + k->lines[k->count - 1].logical_start;
-            }
-        }
         most = litryn_text_display_page_at(&d, p).line_count > most
                    ? litryn_text_display_page_at(&d, p).line_count
                    : most;
@@ -946,8 +936,6 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
         .gaps = gaps,
         .authored = authored,
         .previous = previous,
-        .ordered_pages = ordered,
-        .starts = {.allocator = a, .display = &d},
         .storage = {.allocator = litryn_allocator_is_valid(records) ? records : a, .work = &v.work},
         .share = records,
         .v = &v};
@@ -1049,7 +1037,6 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
             r = litryn_vector_append(&v.bases, &w.base, 1);
         }
     }
-    litryn_line_starts_destroy(&g.starts);
     if (g.extents)
     {
         litryn_deallocate(a, g.extents, most * sizeof(litryn_page_extent),

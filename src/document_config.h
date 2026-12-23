@@ -477,7 +477,8 @@ litryn_result litryn_composition_scope_plan(litryn_allocator, const litryn_sourc
                                             litryn_source_id, const litryn_authored_result *,
                                             litryn_u64 revision, litryn_authored_handle scope,
                                             litryn_composition_field, long value, bool inherit,
-                                            char *, size_t, litryn_publishing_style_plan *);
+                                            bool compact, char *, size_t,
+                                            litryn_publishing_style_plan *);
 
 /* Every record that set each field for one paragraph scope, not only the winner:
  * present is a mask of litryn_composition_scope bits, origins hold the nearest value
@@ -498,8 +499,9 @@ litryn_result litryn_composition_resolve_chain(
     const litryn_composition_layer *enclosing, size_t count, const char *paragraph_style,
     litryn_authored_handle local, const litryn_composition_spec *made,
     litryn_composition_resolution *, litryn_composition_chain *);
-litryn_result litryn_composition_field_record(litryn_composition_field, long, char *, size_t,
-                                              size_t *);
+/* `(field: value)`, or `(field:value)` when `compact`, a range's part in its record. */
+litryn_result litryn_composition_field_record(litryn_composition_field, long, bool compact, char *,
+                                              size_t, size_t *);
 
 /* One option a call writes itself (LANGUAGE §6): its name, its whole binding and its value. */
 typedef struct litryn_option_written
@@ -532,7 +534,8 @@ typedef struct litryn_option_change
  * together), or removed with one separator; a record losing its last part goes whole, and a list
  * losing its last entry goes with its parentheses; a call with no list gains one after its name.
  * `subject`, when given, is written as the first positional argument, a \\block's style; an empty
- * one removes that argument. The list's spacing is followed; every byte that does not change
+ * one removes that argument. The list's spacing is followed, a new list's options written `name:
+ * value`, or `name:value` when `compact`; every byte that does not change
  * stays exact. A comment in what changes, an option a change names written twice, a part of a
  * value that is no record, or a call with issues refuse. The edit's insertion points into *bytes;
  * it is empty when nothing changes. No evaluation or commitment. */
@@ -540,7 +543,7 @@ litryn_result litryn_options_plan(litryn_allocator, const litryn_source *, litry
                                   litryn_u64 revision, const litryn_authored_result *,
                                   litryn_authored_handle call, const char *subject,
                                   const litryn_option_change *, size_t count, litryn_vector *bytes,
-                                  litryn_source_edit *out);
+                                  litryn_source_edit *out, bool compact);
 
 /* Side k (top, right, bottom, left) of the edges option `name` that `call` writes (an `inset`,
  * LANGUAGE §6) as one change for litryn_options_plan, in *out: `spelled` its length, or NULL to
@@ -579,6 +582,6 @@ litryn_result litryn_exceptions_plan(litryn_allocator, const litryn_source *, li
                                      litryn_u64 revision, const litryn_authored_result *,
                                      const char *language, size_t language_length,
                                      const char *words, size_t length, litryn_vector *bytes,
-                                     litryn_source_edit *out, bool *declare);
+                                     litryn_source_edit *out, bool *declare, bool compact);
 
 #endif

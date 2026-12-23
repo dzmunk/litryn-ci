@@ -574,6 +574,7 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
     }
     litryn_text_itemization_view text;
     TRY(litryn_text_itemization_get(b->text.itemization, &text));
+    litryn_text_cursor held = {0};
     size_t scalar = scalar_at(b, litryn_typesetting_cluster_at(&b->text, first).logical_start);
     size_t bad = 0;
     size_t uncertified = 0;
@@ -643,15 +644,17 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
         b->report.interactive.fitting_index_clusters += b->request->fitting != NULL;
         if (v.identity)
         {
-            litryn_shaped_cluster geometry = {.display_utf8 = text.utf8 + c->logical_start,
-                                              .display_length = c->logical_length,
-                                              .logical_start = c->logical_start,
-                                              .logical_length = c->logical_length,
-                                              .affinity = LITRYN_LINE_COMPOSE_BEFORE,
-                                              .level = r->record->level,
-                                              .direction = r->record->direction,
-                                              .left_glyph = left_glyph,
-                                              .right_glyph = right_glyph};
+            litryn_shaped_cluster geometry = {
+                .display_utf8 =
+                    litryn_text_bytes_at(&text, &held, c->logical_start, c->logical_length),
+                .display_length = c->logical_length,
+                .logical_start = c->logical_start,
+                .logical_length = c->logical_length,
+                .affinity = LITRYN_LINE_COMPOSE_BEFORE,
+                .level = r->record->level,
+                .direction = r->record->direction,
+                .left_glyph = left_glyph,
+                .right_glyph = right_glyph};
             TRY(litryn_flow_visit_fragments(b->fast->flow, c->logical_start,
                                             c->logical_start + c->logical_length, tracking_geometry,
                                             &geometry.geometry));
@@ -2992,7 +2995,7 @@ static bool fast_selected(const litryn_paragraph_optimizer_result *r, size_t lin
 {
     size_t index;
     const litryn_paragraph_optimizer_line *ls = r->lines.data;
-    return !litryn_plan_ranges_index(&r->selections, line, &index) && ls[index].fast_selection;
+    return !litryn_plan_ranges_held(&r->held_lines, line, &index) && ls[index].fast_selection;
 }
 
 litryn_result litryn_optimizer_fast_verify(builder *b, const litryn_justification_view *v,

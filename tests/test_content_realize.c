@@ -4,6 +4,7 @@
 #include "litryn/syntax.h"
 #include "realization_checks.h"
 #include "syntax_evidence.h"
+#include "text_bytes.h"
 #include "typography_basis.h"
 #include <stdint.h>
 
@@ -157,7 +158,7 @@ static bool generated(void)
         litryn_text_itemization_view items;
         CHECK(litryn_text_itemization_get(litryn_content_realization_items(report.result),
                                           &items) == LITRYN_OK);
-        CHECK(!items.has_source && items.boundary_count == 1);
+        CHECK(!items.has_source);
         for (size_t i = 0; i < items.item_count; ++i)
         {
             const litryn_text_item item_value = litryn_text_item_get(&items, i);
@@ -166,8 +167,8 @@ static bool generated(void)
                 continue;
             litryn_typography_context c;
             CHECK(litryn_typography_get_context(items.typography, item->context, &c) == LITRYN_OK);
-            const bool inside =
-                items.utf8[item->logical_start] == 'A' || items.utf8[item->logical_start] == 'B';
+            const bool inside = *text_at(&items, item->logical_start) == 'A' ||
+                                *text_at(&items, item->logical_start) == 'B';
             /* The outside prefix also starts B, distinguish it by its length. */
             const bool styled = inside && item->logical_length == 2;
             CHECK((c.values->weight == LITRYN_TYPOGRAPHY_BOLD) == (styled && (k == 0 || k == 2)));
@@ -399,8 +400,8 @@ static bool references(void)
         {
             const litryn_text_mapping m = litryn_text_mapping_get(&view, i);
             litryn_content_occurrence o;
-            CHECK(litryn_content_realization_occurrence(r.result, m.owner.occurrence, &o) ==
-                  LITRYN_OK);
+            CHECK(litryn_content_realization_occurrence(r.result, &(litryn_text_cursor){0},
+                                                        m.owner.occurrence, &o) == LITRYN_OK);
             litryn_typography_context c;
             CHECK(litryn_typography_get_context(view.typography, m.context, &c) == LITRYN_OK &&
                   c.values->weight == LITRYN_TYPOGRAPHY_BOLD);
@@ -743,7 +744,8 @@ static bool source_updates(void)
             litryn_content_realize_report r;
             CHECK(realize(&q, &r) && realization_text(r.result, first[i], second[i]));
             litryn_content_occurrence origin;
-            CHECK(litryn_content_realization_occurrence(r.result, 0, &origin) == LITRYN_OK &&
+            CHECK(litryn_content_realization_occurrence(r.result, &(litryn_text_cursor){0}, 0,
+                                                        &origin) == LITRYN_OK &&
                   origin.has_reference && origin.reference.revision == rev + 1 &&
                   origin.reference.content.index == binding.reference.content.index);
             litryn_content_realization_destroy(r.result);
@@ -827,6 +829,8 @@ static bool chunks(void)
                              "a\n\n\n\nb"};
     const char *first[] = {"Hello, Litryn!", "a b", "a", "", "a"};
     const char *second[] = {NULL, NULL, "b", NULL, "b"};
+    /* The bytes that end a paragraph, of no mapping. */
+    const size_t breaks[] = {0, 0, 2, 2, 3};
     for (size_t c = 0; c < 5; ++c)
     {
         for (size_t split = 0; split <= strlen(samples[c]); ++split)
@@ -857,12 +861,7 @@ static bool chunks(void)
                 CHECK(litryn_text_mapping_get(&view, i).owner.domain == LITRYN_FLOW_GENERATED);
                 covered += litryn_text_mapping_get(&view, i).generated_length;
             }
-            for (size_t i = 0; i < view.boundary_count; ++i)
-            {
-                CHECK(view.boundaries[i].owner.domain == LITRYN_FLOW_GENERATED);
-                covered += view.boundaries[i].generated_length;
-            }
-            CHECK(covered == strlen(samples[c]));
+            CHECK(covered + breaks[c] == strlen(samples[c]));
             litryn_content_realization_destroy(r.result);
             litryn_content_destroy(v);
         }
@@ -1010,8 +1009,7 @@ static bool authored_flow(void)
                   ir.outcome == LITRYN_TEXT_ITEMIZED);
             litryn_text_itemization_view oracle;
             CHECK(litryn_text_itemization_get(ir.result, &oracle) == LITRYN_OK &&
-                  view.utf8_length == oracle.utf8_length &&
-                  memcmp(view.utf8, oracle.utf8, view.utf8_length) == 0 &&
+                  view.utf8_length == oracle.utf8_length && same_text(&view, &oracle) &&
                   view.paragraph_count == oracle.paragraph_count &&
                   view.mapping_count == oracle.mapping_count);
             for (size_t j = 0; j < view.mapping_count; ++j)
@@ -1025,8 +1023,9 @@ static bool authored_flow(void)
             }
             litryn_content_occurrence sentinel = {.parent = 987};
             litryn_content_occurrence out = sentinel;
-            CHECK(litryn_content_realization_occurrence(r.result, SIZE_MAX, &out) ==
-                      LITRYN_ERROR_INVALID_ARGUMENT &&
+            CHECK(litryn_content_realization_occurrence(r.result, &(litryn_text_cursor){0},
+                                                        SIZE_MAX,
+                                                        &out) == LITRYN_ERROR_INVALID_ARGUMENT &&
                   memcmp(&out, &sentinel, sizeof(out)) == 0);
             litryn_text_itemization_destroy(ir.result);
             litryn_typography_destroy(tr.result);
@@ -1122,16 +1121,12 @@ static bool escaped_property_budget(void)
 static bool item_search_matches_scan(const litryn_text_itemization_view *v)
 {
     size_t empty = 0;
+    litryn_text_cursor chunks = {0};
     for (size_t c = 0; c + 1 < v->chunk_count; ++c)
     {
-        empty += v->chunks[c].item == v->chunks[c + 1].item;
+        empty += !litryn_text_place_at(&chunks, v->chunks, c)->chunk->item_count;
     }
     CHECK(empty);
-    /* A search must also work on the chunks alone. Resolve the oracle
-     * against complete, independently expanded items. */
-    litryn_text_itemization_view positions = *v;
-    positions.suppliers = NULL;
-    positions.supplier_count = 0;
     const litryn_text_item_bound bounds[] = {LITRYN_TEXT_ITEM_ENDS_PAST,
                                              LITRYN_TEXT_ITEM_ENDS_AT_OR_PAST,
                                              LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST};
@@ -1154,9 +1149,10 @@ static bool item_search_matches_scan(const litryn_text_itemization_view *v)
             {
                 for (size_t start = 0; start < v->chunk_count; ++start)
                 {
-                    size_t at = start;
+                    litryn_text_cursor at = {0};
+                    (void)litryn_text_cursor_seek(&at, v->chunks, start);
                     size_t probes = 0;
-                    CHECK(litryn_text_item_search(&positions, &at, bounds[b], x,
+                    CHECK(litryn_text_item_search(v, &at, bounds[b], x,
                                                   h > v->item_count ? SIZE_MAX : h,
                                                   &probes) == expected);
                 }
@@ -1190,18 +1186,22 @@ static bool persistent_empty(void)
         litryn_text_itemization_view view;
         CHECK(litryn_text_itemization_get(litryn_content_realization_items(report.result), &view) ==
               LITRYN_OK);
-        CHECK(view.paragraph_count == 4 && view.utf8_length == 2 && !memcmp(view.utf8, "AB", 2) &&
+        CHECK(view.paragraph_count == 4 && view.utf8_length == 2 && text_reads(&view, 0, "AB", 2) &&
               report.work.flow.persistent_empty == 2);
         CHECK(item_search_matches_scan(&view));
         for (size_t i = 1; i < 3; ++i)
         {
-            const litryn_text_paragraph *p = &view.paragraphs[i];
-            CHECK(p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_start == 1 &&
-                  !p->logical_length && !p->item_count && !p->mapping_count &&
-                  p->marker_origin.length == 12 && p->identity.domain == LITRYN_FLOW_AUTHORED);
+            const litryn_text_paragraph p_at = litryn_text_paragraph_get(&view, i);
+            const litryn_text_paragraph *p = &p_at;
+            CHECK(p->record->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+                  p->logical_start == 1 && !p->logical_length && !p->item_count &&
+                  !p->mapping_count && p->marker_origin.length == 12 &&
+                  p->identity.domain == LITRYN_FLOW_AUTHORED);
         }
-        CHECK(view.paragraphs[1].identity.occurrence != view.paragraphs[2].identity.occurrence &&
-              !litryn_authored_handle_equal(view.paragraphs[1].owner, view.paragraphs[2].owner));
+        CHECK(litryn_text_paragraph_get(&view, 1).identity.occurrence !=
+                  litryn_text_paragraph_get(&view, 2).identity.occurrence &&
+              !litryn_authored_handle_equal(litryn_text_paragraph_get(&view, 1).owner,
+                                            litryn_text_paragraph_get(&view, 2).owner));
         for (size_t limit = 1; limit <= 3; ++limit)
         {
             q.limits.persistent_empty = limit;
@@ -1278,11 +1278,13 @@ static bool headings(void)
                 litryn_text_itemization_view items;
                 CHECK(litryn_text_itemization_get(litryn_content_realization_items(r.result),
                                                   &items) == LITRYN_OK);
-                CHECK(items.paragraph_count == 3 && items.paragraphs[0].heading_level == 0 &&
-                      items.paragraphs[1].heading_level == level &&
-                      items.paragraphs[2].heading_level == 0);
+                CHECK(items.paragraph_count == 3 &&
+                      litryn_text_paragraph_of(&items, 0)->heading_level == 0 &&
+                      litryn_text_paragraph_of(&items, 1)->heading_level == level &&
+                      litryn_text_paragraph_of(&items, 2)->heading_level == 0);
                 litryn_typography_context context;
-                CHECK(litryn_typography_get_context(items.typography, items.paragraphs[1].context,
+                CHECK(litryn_typography_get_context(items.typography,
+                                                    litryn_text_paragraph_get(&items, 1).context,
                                                     &context) == LITRYN_OK);
                 CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
                 const litryn_u64 n[] = {5, 25, 11}, d[] = {24, 144, 72};
@@ -1350,13 +1352,16 @@ static bool paragraph_scopes(void)
         litryn_text_itemization_view v;
         CHECK(litryn_text_itemization_get(litryn_content_realization_items(report.result), &v) ==
                   LITRYN_OK &&
-              v.paragraph_count == 3 && v.utf8_length == 4 && !memcmp(v.utf8, "XABY", 4));
-        CHECK(v.paragraphs[0].logical_start == 0 && v.paragraphs[0].logical_length == 2 &&
-              !v.paragraphs[0].paragraph_defaults->specified);
-        CHECK(v.paragraphs[1].logical_start == 2 && v.paragraphs[1].logical_length == 1 &&
-              v.paragraphs[1].paragraph_defaults->specified == 1);
-        CHECK(v.paragraphs[2].logical_start == 3 && v.paragraphs[2].logical_length == 1 &&
-              !v.paragraphs[2].paragraph_defaults->specified);
+              v.paragraph_count == 3 && v.utf8_length == 4 && text_reads(&v, 0, "XABY", 4));
+        CHECK(litryn_text_paragraph_get(&v, 0).logical_start == 0 &&
+              litryn_text_paragraph_get(&v, 0).logical_length == 2 &&
+              !litryn_text_paragraph_of(&v, 0)->paragraph_defaults->specified);
+        CHECK(litryn_text_paragraph_get(&v, 1).logical_start == 2 &&
+              litryn_text_paragraph_get(&v, 1).logical_length == 1 &&
+              litryn_text_paragraph_of(&v, 1)->paragraph_defaults->specified == 1);
+        CHECK(litryn_text_paragraph_get(&v, 2).logical_start == 3 &&
+              litryn_text_paragraph_get(&v, 2).logical_length == 1 &&
+              !litryn_text_paragraph_of(&v, 2)->paragraph_defaults->specified);
         litryn_content_realization_destroy(report.result);
         /* The nonexecuting authored adapter selects the same actual story and
          * must establish the same explicit scope edges without native events. */
@@ -1377,9 +1382,9 @@ static bool paragraph_scopes(void)
                     itemized, ir.outcome, ir.work.contexts);
         CHECK(itemized == LITRYN_OK && ir.result);
         CHECK(litryn_text_itemization_get(ir.result, &v) == LITRYN_OK && v.paragraph_count == 2 &&
-              v.utf8_length == 2 && !memcmp(v.utf8, "AB", 2) &&
-              !v.paragraphs[0].paragraph_defaults->specified &&
-              v.paragraphs[1].paragraph_defaults->specified == 1);
+              v.utf8_length == 2 && text_reads(&v, 0, "AB", 2) &&
+              !litryn_text_paragraph_of(&v, 0)->paragraph_defaults->specified &&
+              litryn_text_paragraph_of(&v, 1)->paragraph_defaults->specified == 1);
         litryn_text_itemization_destroy(ir.result);
         if (!mode)
         {

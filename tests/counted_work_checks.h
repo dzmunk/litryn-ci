@@ -9,7 +9,9 @@
  * frame per page with the last page's worth left overset, and of prose with a long table after its
  * eleventh paragraph whose rows each edit moves across frames, and of prose with a numbered list
  * after every tenth paragraph whose first item is empty (where that item's style, which sets only
- * its marker, is counted too, the empty item's line floored by its marker's), at 17, 103 and 264
+ * its marker, is counted too, the empty item's line floored by its marker's), of prose with an
+ * endnote on every third paragraph, whose bodies follow the text, and of prose whose every
+ * paragraph shows one shared value, at 17, 103 and 264
  * pages, and of one paragraph of 24, 154 and 395 sentences (where an Enter and a Backspace near its
  * start split it and join it again, its long tail taking its kept search) and of one paragraph of
  * as many sentences of long and short words drawn at random, whose tolerance passes die near its
@@ -27,7 +29,7 @@
 enum
 {
     WORK_LENGTHS = 3,
-    WORK_DOCUMENTS = 8,
+    WORK_DOCUMENTS = 10,
     WORK_EDITS = 8,
     WORK_MATCHES = 200, /* A Replace All's, at every length. */
     WORK_MODES = 2,
@@ -42,7 +44,8 @@ static const char *const work_stages[LITRYN_STAGES] = {
     "glyph-geometry", "display",       "semantics", "targets",       "page-semantics",
     "inspection",     "serialization", "html",      "reveal"};
 static const char *const work_documents[WORK_DOCUMENTS] = {
-    "prose", "notes", "contents", "overset", "table", "paragraph", "list", "long-words"};
+    "prose",     "notes", "contents",   "overset",  "table",
+    "paragraph", "list",  "long-words", "endnotes", "shared"};
 static const char *const work_edits[WORK_EDITS] = {
     "letter", "enter", "backspace", "heading", "replace-all", "marker", "reveal", "reveal-blank"};
 
@@ -64,8 +67,8 @@ static const char *const work_modes[WORK_MODES] = {"view", "whole"};
 /* Paragraphs giving 17, 103 and 264 pages of prose (a contents' pages come before them); for the
  * one long paragraph, its sentences. */
 static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {
-    {247, 1545, 3955}, {221, 1337, 3423}, {247, 1545, 3955}, {247, 1545, 3955},
-    {247, 1545, 3955}, {24, 154, 395},    {231, 1445, 3700}, {24, 154, 395}};
+    {247, 1545, 3955}, {221, 1337, 3423}, {247, 1545, 3955}, {247, 1545, 3955}, {247, 1545, 3955},
+    {24, 154, 395},    {231, 1445, 3700}, {24, 154, 395},    {221, 1337, 3423}, {247, 1545, 3955}};
 
 /* Plain prose of `paragraphs` paragraphs in one paginate: with `document` 1 a note on every third
  * one, with 2 a heading before every twentieth and a contents with page numbers before them; with 3
@@ -73,7 +76,9 @@ static const size_t work_paragraphs[WORK_DOCUMENTS][WORK_LENGTHS] = {
  * over pages, after the eleventh paragraph; with 5 one paragraph of that many sentences; with 6 a
  * list of an empty item, whose style sets its marker, and one of text after every tenth paragraph;
  * with 7 one paragraph of that many sentences of forty words drawn from a list of long and short
- * ones. With `blank`, a run of blank lines comes before the paragraph a reveal finds. */
+ * ones; with 8 an endnote on every third paragraph, collected after the last; with 9 a shared value
+ * shown at the end of every paragraph. With `blank`, a run of blank lines comes before the
+ * paragraph a reveal finds. */
 static size_t work_source(size_t document, size_t paragraphs, bool blank)
 {
     const bool notes = document == 1;
@@ -83,14 +88,17 @@ static size_t work_source(size_t document, size_t paragraphs, bool blank)
     const bool long_words = document == 7;
     const bool sentences = document == 5 || long_words;
     const bool lists = document == 6;
+    const bool endnotes = document == 8;
+    const bool shared = document == 9;
     /* About 15 paragraphs fill a page. */
     const size_t frames = paragraphs * 16 / 247;
     size_t n = (size_t)snprintf(
         source, CAP,
         "\\style(basic, font-family:\"Tinos\",font-size:12pt,language:\"en-us\", "
         "align:justify,hyphenate:true,glyph-scaling:(min:99%%,max:101%%),protrusion:true)\n"
-        "%s\\document(style: basic)\n%s%s",
+        "%s%s\\document(style: basic)\n%s%s",
         lists ? "\\style(star, marker: \"*\")\n\\style(plus, marker: \"+\")\n" : "",
+        shared ? "\\let(edition: \"third edition\")\n" : "",
         overset ? "\\story(text, through: [" : "",
         overset ? "" : "\\paginate(text,margin:(top:0.75in,right:1in,bottom:0.75in,left:1in)){\n");
     for (size_t f = 0; overset && f < frames && n < CAP; ++f)
@@ -139,17 +147,19 @@ static size_t work_source(size_t document, size_t paragraphs, bool blank)
             n += (size_t)snprintf(source + n, CAP - n, "\n\\blankline\n");
         }
         char note[64] = "";
-        if (notes && p % 3 == 0)
+        if ((notes || endnotes) && p % 3 == 0)
         {
-            snprintf(note, sizeof(note), "\\footnote{A note on paragraph %zu.}", p);
+            snprintf(note, sizeof(note), "\\%s{A note on paragraph %zu.}",
+                     endnotes ? "endnote" : "footnote", p);
         }
         n += (size_t)snprintf(source + n, CAP - n,
                               "%s%s %zu.%s Typography begins with words and spaces. A "
                               "paragraph can choose its lines together so that a short word on "
                               "one line leaves more room for the next sentence. The native "
-                              "engine measures every glyph from the supplied font.%s",
+                              "engine measures every glyph from the supplied font.%s%s",
                               sentences && p ? " " : "\n", sentences ? "Sentence" : "Paragraph", p,
-                              note, sentences && p + 1 < paragraphs ? "" : "\n");
+                              note, shared ? " This is the \\edition." : "",
+                              sentences && p + 1 < paragraphs ? "" : "\n");
         if (lists && p % 10 == 0)
         {
             n += (size_t)snprintf(source + n, CAP > n ? CAP - n : 0,
@@ -158,7 +168,8 @@ static size_t work_source(size_t document, size_t paragraphs, bool blank)
                                   p);
         }
     }
-    n += (size_t)snprintf(source + n, CAP > n ? CAP - n : 0, "\n}\n");
+    n += (size_t)snprintf(source + n, CAP > n ? CAP - n : 0, "%s\n}\n",
+                          endnotes ? "\n\\endnotes\n" : "");
     for (size_t f = 0; overset && f < frames && n < CAP; ++f)
     {
         n += (size_t)snprintf(source + n, CAP - n,
@@ -304,11 +315,10 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);
-    /* Body text and notes each run in source order across pages. Looking up the
-     * first paragraph of each flow is enough for the entire initial publication. */
+    /* Paragraphs are read in order: looking up the first is enough for the whole publication. */
     if (document == 1 && !blank)
     {
-        CHECK(work.label_seeks == 2);
+        CHECK(work.label_seeks == 1);
     }
     *pages = 0;
     litryn_live_snapshot snap;
@@ -382,11 +392,10 @@ static bool work_session(size_t document, size_t length, size_t mode, bool blank
             {
                 CHECK(work.stage[LITRYN_STAGE_GRAPH].walked <= 290);
             }
-            /* A letter in the notes fixture can leave a gap of kept pages between
-             * the edit and the rest. Each flow needs at most one more search. */
+            /* The labels of the paragraph a letter goes into, and of its note's body. */
             if (document == 1 && e == 0)
             {
-                CHECK(work.label_seeks <= 4);
+                CHECK(work.label_seeks <= 2);
                 /* A page after the edit can contain both text and
                  * a separate range of note bodies. The same placement
                  * proof must let either scope keep those pages. */
@@ -581,8 +590,9 @@ static void work_print(FILE *f, size_t d, size_t e, size_t m, size_t stage,
     fprintf(f, "\n");
 }
 
-/* With `table`, prints every row the table needs for this build's counts instead of checking. */
-static bool counted_work(bool table)
+/* With `table`, prints every row the table needs for this build's counts instead of checking, of
+ * the document named `only` alone when there is one. */
+static bool counted_work(bool table, const char *only)
 {
     static work_row rows[WORK_DOCUMENTS * WORK_EDITS * WORK_MODES * LITRYN_STAGES];
     size_t row_count = 0;
@@ -591,6 +601,10 @@ static bool counted_work(bool table)
     bool good = true;
     for (size_t d = 0; d < WORK_DOCUMENTS; ++d)
     {
+        if (table && only && strcmp(only, work_documents[d]))
+        {
+            continue;
+        }
         static litryn_stage_work counts[WORK_MODES][WORK_LENGTHS][WORK_EDITS];
         size_t pages[WORK_LENGTHS] = {0};
         for (size_t m = 0; m < WORK_MODES; ++m)

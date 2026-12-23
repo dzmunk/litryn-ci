@@ -955,7 +955,7 @@ try {
     const composed = Buffer.from(
         publication.replace(
             '\\story(a,through:f){Alpha}',
-            '\\story(a,through:f){\\block(composer:line){Alpha}}',
+            '\\story(a,through:f){\\block(composer: line){Alpha}}',
         ),
     ).toString('base64');
     assert.equal(r.source, composed);

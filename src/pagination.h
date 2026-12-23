@@ -1,6 +1,7 @@
 #ifndef LITRYN_PAGINATION_H
 #define LITRYN_PAGINATION_H
 #include "block_layout.h"
+#include "line_compose.h"
 #include "page_geometry.h"
 #include "paragraph_record.h"
 
@@ -162,13 +163,31 @@ typedef struct litryn_publishing_flow_area
     litryn_layout_unit height;
 } litryn_publishing_flow_area;
 
+/* Where composition had a paragraph start, in the coordinates of its positions (`column`, `from`),
+ * and, when it kept the paragraphs [paragraph, end), `end` at most the limit asked for, as its last
+ * composition set them and moved them together inside that column, where the last of them left it
+ * (`to`). `end` is the paragraph itself for one it placed. */
+typedef struct litryn_publishing_flow_carry
+{
+    size_t end, column;
+    litryn_layout_unit from, to;
+} litryn_publishing_flow_carry;
+
 typedef struct litryn_publishing_flow_plan
 {
     /* Borrowed readers over the selected plan. Read a line's position
-     * only where placement actually checks it. */
+     * only where placement actually checks it. A flow whose plan is `plain` reads them for as
+     * long as its lines are read (litryn_publishing_flow_rebind). */
     litryn_publishing_flow_position (*position_at)(const void *user, size_t line);
     const void *position_user;
     size_t line_count;
+    /* A line's position is all of its place: no paragraph has lanes, stands in a table or at a
+     * column's edge, and no wrap or shaped frame narrows a line. The flow checks that and holds no
+     * lines, unless a frame aligns or grows (litryn_publishing_flow_lines). */
+    bool plain;
+    /* With `plain`, optional: what composition carried, by position_user; what a flow reads to take
+     * from the last one (litryn_publishing_flow_request.previous). */
+    litryn_publishing_flow_carry (*carried_at)(const void *user, size_t paragraph, size_t limit);
     /* Optional: each input paragraph's record (litryn_paragraph_record), of every paragraph of
      * the layout, its values checked where it is made; record_has states which inputs the records
      * have where placement reads that (LITRYN_PARAGRAPH_HAS_*), and each one's values are zero
@@ -289,22 +308,23 @@ typedef struct litryn_publishing_flow_request
     const litryn_publishing_flow_plan *plan;
     /* The text is placed as if no wrap reached it (litryn_text_layout_frames.wraps_ignored). */
     bool wraps_ignored;
-    /* Optional, with a plan: the same story's last flow, of which only its own records are read
-     * (the chains it borrowed may be gone), and the caller's proof that every paragraph but
-     * [changed, changed + changed_count) has the inputs it had there, those after the range at
-     * their index moved by its growth from changed_was: its block layout and composed lines, its
-     * positions and its values in the plan. The flow then takes the last one's placement of the
-     * paragraphs before the range, when the publishing model's columns, frames and the plan's
-     * other values are the last flow's. A change of column count still permits the prefix
-     * when all columns through the entry cursor agree and the thread has no note areas.
-     * With the same columns the flow places the range and at each paragraph after it compares
-     * the state placing carries into it with the state the last placement carried into the
-     * paragraph it was; once they are equal it takes the rest of that placement, its lines moved
-     * (PUBLISHING "Proportionate updates"). A last flow whose lines a later pass moved (vertical
-     * alignment, objects at a column's edge) or a plan with objects at a column's edge, whose
-     * places read later lines of their column, is not taken from. */
+    /* Optional, with a plan that is plain and tells what composition carried: the same story's
+     * last flow, of which only its own columns are read (the chains it borrowed may be gone), and
+     * the caller's proof that every paragraph but [changed, changed + changed_count) has the inputs
+     * it had there, those after the range at their index moved by its growth from changed_was: its
+     * block layout and composed lines, and its values in the plan; and that those outside the range
+     * start where they did. The flow then (PUBLISHING "Proportionate updates"):
+     * - takes the last one's placement of the paragraphs before the range, where the columns up to
+     *   the one it starts in and what placement reads of the plan are the last flow's;
+     * - in the range, checks a run of paragraphs composition moved together once, against its
+     *   column, and places the others;
+     * - past the range, takes the rest of the last placement where placing carries into a paragraph
+     *   what composition says it starts from and the columns from there on are the last flow's. The
+     *   footnotes' lines go with it when every area is too, else they are placed. */
     const litryn_publishing_flow_result *previous;
     size_t changed, changed_count, changed_was;
+    /* Every line is held as it was placed, for the oracle of a flow that holds none. */
+    bool hold_lines;
 } litryn_publishing_flow_request;
 
 typedef struct litryn_publishing_flow_column
@@ -354,7 +374,8 @@ typedef struct litryn_publishing_flow_view
     size_t story;
     const litryn_publishing_flow_column *columns;
     size_t column_count;
-    const litryn_publishing_flow_line *lines;
+    const litryn_publishing_flow_line *lines; /* NULL for a flow that holds none: read them with a
+                                                 litryn_publishing_flow_lines. */
     size_t line_count, placed_lines;
     const litryn_path_chord *chords; /* Path frames' (litryn_publishing_flow_column.chord_*). */
     size_t chord_count;
@@ -367,11 +388,16 @@ typedef struct litryn_publishing_flow_view
      * and gap; zero when it holds no line, -1 when no frame of the story grows. */
     litryn_layout_unit grown;
     /* With a previous flow (litryn_publishing_flow_request.previous): the paragraphs whose
-     * placement was taken from it, and those placed, [placed_from, placed_end); else every
-     * paragraph is placed and taken_paragraphs is zero. */
-    size_t taken_paragraphs, placed_from, placed_end;
+     * placement was taken from it or that moved together, and where the others, placed one by one,
+     * lie, [placed_from, placed_end), placed_paragraphs of them, and the runs of paragraphs that
+     * moved together (moved_runs); else every paragraph is placed and taken_paragraphs is zero. */
+    size_t taken_paragraphs, placed_from, placed_end, placed_paragraphs, moved_runs;
+    /* The paragraphs placed one by one, as placed_run_count runs, each its first and its end. */
+    const size_t *placed_runs;
+    size_t placed_run_count;
     /* Alignment or anchored objects may have moved lines after placement. */
     bool realigned;
+    bool lanes; /* A line is set in a box that is not its column's. */
 } litryn_publishing_flow_view;
 
 /* Borrows immutable graph and complete block/geometry/composition chain. No
@@ -402,8 +428,27 @@ void litryn_publishing_flow_destroy(litryn_publishing_flow_result *);
 bool litryn_publishing_flow_equal(const litryn_publishing_flow_result *,
                                   const litryn_publishing_flow_result *);
 /* The flow read from `publishing`, a graph made from the same source as the one it was built
- * from (the same content, so the same pages, frames and columns), which it now borrows instead. */
-void litryn_publishing_flow_rebind(litryn_publishing_flow_result *, const litryn_publishing *);
+ * from (the same content, so the same pages, frames and columns), which it now borrows instead, and
+ * its plan's positions through `position_user`; NULL for either keeps it. */
+void litryn_publishing_flow_rebind(litryn_publishing_flow_result *, const litryn_publishing *,
+                                   const void *position_user);
 litryn_result litryn_publishing_flow_get(const litryn_publishing_flow_result *,
                                          litryn_publishing_flow_view *);
+
+/* Reads a flow's lines by number: those it holds, else each where its plan put it, in its column's
+ * box, with its block layout's extent and its composed measure. In constant time while reading in
+ * order. Set up in place and not copied; valid while the flow and what it borrows are. */
+typedef struct litryn_publishing_flow_lines
+{
+    const litryn_publishing_flow_result *flow;
+    litryn_block_layout_reader blocks;
+    litryn_line_compose_view composed;
+    litryn_line_compose_line_reader measures;
+} litryn_publishing_flow_lines;
+
+litryn_result litryn_publishing_flow_read(const litryn_publishing_flow_result *,
+                                          litryn_publishing_flow_lines *);
+/* Line `line`, below the view's line_count. */
+litryn_publishing_flow_line litryn_publishing_flow_line_at(litryn_publishing_flow_lines *,
+                                                           size_t line);
 #endif

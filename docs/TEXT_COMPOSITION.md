@@ -195,8 +195,8 @@ value is never the paragraph's own, so Reset stays off for it. Observations gran
 touching only the declaration ([operations](EDITOR_APP.md#composition-and-paragraph-settings), with
 their refusals); cyclic styles and invalid combinations refuse. A caret expands only after the owner
 proves one full nonempty paragraph. A heading's, item's, caption's or cell's paragraph is its
-element's scope (`\item(align:center){…}`, a style as its `style:`); a bare cell's first field writes
-the `\cell` holding it (`\cell(align:center){Aa}`), Reset leaves `\cell{Aa}` and Undo restores the
+element's scope (`\item(align: center){…}`, a style as its `style:`); a bare cell's first field writes
+the `\cell` holding it (`\cell(align: center){Aa}`), Reset leaves `\cell{Aa}` and Undo restores the
 bytes. Generated output, several paragraphs in one scope and ambiguous forwarding refuse; forwarded
 text has no scope of its own.
 

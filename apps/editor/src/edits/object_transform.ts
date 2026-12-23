@@ -1,29 +1,37 @@
-// Both Properties and a relative turn or flip address the same object and read its
-// effective group. Keep the selection and publication for the command's admission check.
-import type { EditorState } from '../state/slices';
-import type { SignedInches } from '../protocol';
+// Both Properties and a relative turn or flip address the same object and read its effective
+// group. The menu shows a turn for the selection as read; the command works it out again on the
+// graph at the revision it lands on.
+import type { EditorState, ObjectSubject } from '../state/slices';
+import type { PublishingState, SignedInches } from '../protocol';
 import { appearanceNode, transformTarget } from './object_change';
 import { add, inchesOf, rational } from './geometry';
 
+/** The node a turn or flip of `subject` changes in `graph`, and its values: the group itself, or
+ * a leaf's transform target. */
+export function transformHeld(graph: PublishingState, subject: ObjectSubject) {
+    if (!subject.key || subject.decoration !== undefined) return null;
+    const index = appearanceNode(graph, subject.key);
+    if (index === null) return null;
+    const target = subject.group ? null : transformTarget(graph, index);
+    const node = subject.group ? graph.nodes[index] : (target?.group ?? target?.node);
+    if (!node?.values || (subject.group && node.kind !== 'group')) return null;
+    return { node, values: node.values };
+}
+
+/** The selected object's turn and flip, read on the publication it was selected on. */
 export function selectedTransform(state: EditorState) {
     const { subject } = state.selection;
     const read = state.model.publishing;
     if (
         subject.kind !== 'object' ||
-        !subject.key ||
-        subject.decoration !== undefined ||
         !read ||
         read.key.document !== state.session.document ||
         read.graph.outcome !== 0 ||
         read.key.publication !== subject.publication
     )
         return null;
-    const index = appearanceNode(read.graph, subject.key);
-    if (index === null) return null;
-    const target = subject.group ? null : transformTarget(read.graph, index);
-    const node = subject.group ? read.graph.nodes[index] : (target?.group ?? target?.node);
-    if (!node?.values || (subject.group && node.kind !== 'group')) return null;
-    return { subject, at: read.key, graph: read.graph, node, values: node.values };
+    const held = transformHeld(read.graph, subject);
+    return held && { subject, at: read.key, graph: read.graph, ...held };
 }
 
 export type Transform = 'left' | 'right' | 'flip-x' | 'flip-y';

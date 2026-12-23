@@ -101,38 +101,6 @@ litryn_result litryn_edit_map_state(litryn_edit_map *m, litryn_edit_space s, siz
     return LITRYN_OK;
 }
 
-size_t litryn_edit_map_past(const litryn_edit_map *m, litryn_edit_space s, size_t at)
-{
-    size_t count = 0;
-    const litryn_edit_range *run = litryn_edit_map_runs(m, s, &count);
-    /* Ends do not decrease: the runs ending at or before `at` are [0, lo). */
-    size_t lo = 0;
-    size_t hi = count;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (run[mid].end <= at)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return at + litryn_edit_map_moved(m, s, lo); /* Modular. */
-}
-
-size_t litryn_edit_map_last(const litryn_edit_map *m, litryn_edit_space s, size_t now)
-{
-    if (!m || !(m->known & (1u << s)))
-    {
-        return now;
-    }
-    const litryn_edit_index index = litryn_edit_map_index(m, s);
-    return litryn_edit_index_last(&index, now, NULL);
-}
-
 litryn_result litryn_edit_index_build(const litryn_edit_range *range, size_t count, size_t before,
                                       size_t after, size_t *offsets, litryn_edit_index *out,
                                       size_t *kept)

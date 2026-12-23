@@ -10,6 +10,33 @@
             return try_status_; \
     } while (0)
 
+/* The anchor line of the object on lines of its own at line `line`: the first line of the paragraph
+ * after it when that stands on its page, else SIZE_MAX. */
+static size_t anchor_line(const litryn_text_display_view *display, size_t line)
+{
+    const size_t page = litryn_text_display_line_page(display, line);
+    const size_t after = litryn_text_display_page_paragraph(display, page, line) + 1;
+    const litryn_glyph_geometry_page on = litryn_text_display_page_at(display, page);
+    size_t anchor = SIZE_MAX;
+    size_t first = SIZE_MAX;
+    for (size_t j = on.first_line; j < on.first_line + on.line_count; ++j)
+    {
+        const size_t k = litryn_text_display_page_composition_line(display, page, j);
+        if (litryn_text_display_page_paragraph(display, page, j) == after && k < first)
+        {
+            anchor = j;
+            first = k;
+        }
+    }
+    /* A paragraph's lines are composed one after another: the first has none of it before it. */
+    const size_t before = anchor != SIZE_MAX && first
+                              ? litryn_text_display_source_line(display, first - 1)
+                              : SIZE_MAX;
+    return before != SIZE_MAX && litryn_text_display_line_paragraph(display, before) == after
+               ? SIZE_MAX
+               : anchor;
+}
+
 /* A margin note's place (LANGUAGE §5): beside its anchor line, the first line of the paragraph
  * written after it (its own line, of no extent, when that is elsewhere), in the margin of its page
  * away from the binding (`outside`) or towards it (`inside`); without a binding, outside is the
@@ -47,19 +74,9 @@ static litryn_result margin_place(const litryn_publishing *publishing,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t paragraph = litryn_text_display_line_paragraph(display, line);
     /* Its anchor line: the next paragraph's first line, on its page. */
     litryn_layout_unit top = litryn_text_display_line_placed(display, line)->block_start;
-    size_t anchor = SIZE_MAX;
-    for (size_t j = 0; !in_line && j < display->line_count; ++j)
-    {
-        if (litryn_text_display_line_paragraph(display, j) == paragraph + 1 &&
-            (anchor == SIZE_MAX || litryn_text_display_line_logical_start(display, j) <
-                                       litryn_text_display_line_logical_start(display, anchor)))
-        {
-            anchor = j;
-        }
-    }
+    const size_t anchor = in_line ? SIZE_MAX : anchor_line(display, line);
     if (anchor != SIZE_MAX && litryn_text_display_line_frame(display, anchor) < model.frame_count &&
         litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
                 .page == f_position.page)
@@ -147,17 +164,8 @@ static litryn_result free_place(const litryn_publishing *publishing,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t paragraph = litryn_text_display_line_paragraph(display, line);
-    size_t anchor = line;
-    for (size_t j = 0; !in_line && j < display->line_count; ++j)
-    {
-        if (litryn_text_display_line_paragraph(display, j) == paragraph + 1 &&
-            (anchor == line || litryn_text_display_line_logical_start(display, j) <
-                                   litryn_text_display_line_logical_start(display, anchor)))
-        {
-            anchor = j;
-        }
-    }
+    size_t anchor = in_line ? SIZE_MAX : anchor_line(display, line);
+    anchor = anchor == SIZE_MAX ? line : anchor;
     if (litryn_text_display_line_frame(display, anchor) >= model.frame_count ||
         litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
                 .page !=
@@ -235,11 +243,11 @@ static litryn_result stand_place(const litryn_publishing *publishing,
     litryn_layout_unit height = 0;
     litryn_layout_unit above = 0;
     litryn_layout_unit below = 0;
-    TRY(litryn_layout_from_length(q->object_width, &width));
-    TRY(litryn_layout_from_length(q->object_height, &height));
-    TRY(wrap_gap_edge(&q->object_wrap, 0, &above));
-    TRY(wrap_gap_edge(&q->object_wrap, 2, &below));
-    unsigned align = q->object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
+    TRY(litryn_layout_from_length(q->record->object_width, &width));
+    TRY(litryn_layout_from_length(q->record->object_height, &height));
+    TRY(wrap_gap_edge(&q->record->object_wrap, 0, &above));
+    TRY(wrap_gap_edge(&q->record->object_wrap, 2, &below));
+    unsigned align = q->record->object_place & LITRYN_TYPOGRAPHY_ALIGN_MASK;
     if (align >= LITRYN_TYPOGRAPHY_ALIGN_OUTSIDE)
     {
         litryn_publishing_view model;
@@ -259,7 +267,7 @@ static litryn_result stand_place(const litryn_publishing *publishing,
                         : column.right - column.left - width;
     }
     litryn_layout_unit y = column.top + above;
-    if (q->object_place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM))
+    if (q->record->object_place & (LITRYN_TYPOGRAPHY_OBJECT_TOP | LITRYN_TYPOGRAPHY_OBJECT_BOTTOM))
     {
         column_reach *r = reaches->data;
         size_t at = 0;
@@ -279,7 +287,7 @@ static litryn_result stand_place(const litryn_publishing *publishing,
             TRY(litryn_vector_append(reaches, &fresh, 1));
             r = reaches->data;
         }
-        if (q->object_place & LITRYN_TYPOGRAPHY_OBJECT_TOP)
+        if (q->record->object_place & LITRYN_TYPOGRAPHY_OBJECT_TOP)
         {
             y = r[at].top_reach;
             r[at].top_reach = y + height + below;
@@ -300,8 +308,8 @@ static litryn_result stand_place(const litryn_publishing *publishing,
                 break;
             }
             const size_t before = litryn_text_display_line_paragraph(display, k);
-            const litryn_text_paragraph *b =
-                before < items->paragraph_count ? &items->paragraphs[before] : NULL;
+            const litryn_text_paragraph_record *b =
+                before < items->paragraph_count ? litryn_text_paragraph_of(items, before) : NULL;
             if (b && !b->list_marker && !litryn_text_edge_beside(b->edge) &&
                 !(b->object && b->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE))
             {
@@ -325,6 +333,8 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
     litryn_held_text_init(&p->names, a);
     litryn_result s = litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items);
+    litryn_text_cursor near = {0};
+    items.near = &near;
     if (s == LITRYN_OK)
     {
         s = litryn_text_display_get(litryn_render_frame_display(p->frame), &display);
@@ -353,9 +363,13 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
     /* Inline objects have their own inventory. Block figures are flagged
      * by the same input rows that supply their placement. */
     const bool any =
-        items.object_count || !p->inputs ||
+        litryn_text_sequence_has_objects(items.chunks) || !p->inputs ||
         (litryn_driver_sequence_flags(p->inputs->rows.sequence) & (1u << INPUT_FIGURES));
-    for (size_t i = 0; s == LITRYN_OK && any && i < display.line_count; ++i)
+    /* A figure's lines are placed wherever it stands (litryn_input_places_of), and an inline object
+     * is read on an exact page alone: a page whose lines are not placed holds neither. */
+    for (size_t i = litryn_text_display_next_held(&display, 0, any ? display.line_count : 0);
+         s == LITRYN_OK && any && i < display.line_count;
+         i = litryn_text_display_next_held(&display, i + 1, display.line_count))
     {
         const size_t paragraph = litryn_text_display_read_paragraph(&display_read, i);
         if (paragraph >= items.paragraph_count)
@@ -363,27 +377,28 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
             s = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        const litryn_text_paragraph *q = &items.paragraphs[paragraph];
-        if (q->object)
+        const litryn_text_paragraph q_at = litryn_text_paragraph_get(&items, paragraph);
+        const litryn_text_paragraph *q = &q_at;
+        if (q->record->object)
         {
             litryn_native_figure figure = {
                 .line = i,
-                .width = q->object_width,
-                .height = q->object_height,
-                .artwork = q->object_artwork,
-                .sized = q->object_sized,
-                .fit = q->object_fit,
-                .align = q->object_align,
-                .clip = q->object_clip,
-                .anchored = (q->object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED) != 0};
-            memcpy(figure.digest, q->object_digest, sizeof(figure.digest));
-            s = litryn_held_text_copy(&p->names, q->object_resource, &figure.resource);
-            s = s == LITRYN_OK && q->object_nudged
-                    ? litryn_input_figure_nudge(q->object_nudge, figure.nudge)
+                .width = q->record->object_width,
+                .height = q->record->object_height,
+                .artwork = q->record->object_artwork,
+                .sized = q->record->object_sized,
+                .fit = q->record->object_fit,
+                .align = q->record->object_align,
+                .clip = q->record->object_clip,
+                .anchored = (q->record->object_place & LITRYN_TYPOGRAPHY_OBJECT_ANCHORED) != 0};
+            memcpy(figure.digest, q->record->object_digest, sizeof(figure.digest));
+            s = litryn_held_text_copy(&p->names, q->record->object_resource, &figure.resource);
+            s = s == LITRYN_OK && q->record->object_nudged
+                    ? litryn_input_figure_nudge(q->record->object_nudge, figure.nudge)
                     : s;
-            figure.wrap = q->object_wrap;
-            if (s == LITRYN_OK && q->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
-                !litryn_text_edge_beside(q->edge))
+            figure.wrap = litryn_text_wrap_from(q->record->object_wrap, q->marker_origin, true);
+            if (s == LITRYN_OK && q->record->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
+                !litryn_text_edge_beside(q->record->edge))
             {
                 if (paragraph + 1 < items.paragraph_count)
                 {
@@ -402,22 +417,22 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                     s = litryn_vector_append(&p->stand_ins, &last, 1);
                 }
             }
-            if (s == LITRYN_OK && q->edge == LITRYN_TEXT_EDGE_FREE)
+            if (s == LITRYN_OK && q->record->edge == LITRYN_TEXT_EDGE_FREE)
             {
                 /* A free object stands at its anchor line, written last in its text at its own
                  * line, wherever that is on its page. */
                 s = free_place(publishing, &display, i, false, &figure);
             }
-            if (s == LITRYN_OK &&
-                (q->edge == LITRYN_TEXT_EDGE_OUTSIDE || q->edge == LITRYN_TEXT_EDGE_INSIDE))
+            if (s == LITRYN_OK && (q->record->edge == LITRYN_TEXT_EDGE_OUTSIDE ||
+                                   q->record->edge == LITRYN_TEXT_EDGE_INSIDE))
             {
                 bool fits = false;
                 litryn_publishing_problem unfit = {.outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                                                    .hint = LITRYN_PUBLISHING_HINT_MARGIN_NOTE,
                                                    .origin = q->marker_origin};
                 s = margin_place(publishing, &display, i, false,
-                                 q->edge == LITRYN_TEXT_EDGE_OUTSIDE, &margins, &figure, &fits,
-                                 &unfit);
+                                 q->record->edge == LITRYN_TEXT_EDGE_OUTSIDE, &margins, &figure,
+                                 &fits, &unfit);
                 /* One that would leave its page or its margin is left out, marked where it would
                  * stand; one written last in its text, with no anchor line, stands beside its own
                  * line, listed (LANGUAGE "Problems and their stand-ins"). */
@@ -437,13 +452,13 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
         const litryn_glyph_geometry_line line_value =
             litryn_text_display_read_line(&display_read, i);
         const litryn_glyph_geometry_line *line = &line_value;
-        for (size_t at = litryn_text_object_from(&items, line->logical_start);
-             s == LITRYN_OK && litryn_text_display_line_exact(&display, i) &&
-             at < items.object_count &&
-             items.objects[at].logical_start < line->logical_start + line->logical_length;
-             ++at)
+        for (litryn_text_object_cursor at =
+                 litryn_text_sequence_object(items.chunks, line->logical_start);
+             s == LITRYN_OK && at.object && litryn_text_display_line_exact(&display, i) &&
+             at.logical_start < line->logical_start + line->logical_length;
+             litryn_text_object_next(&at))
         {
-            const litryn_text_object *o = &items.objects[at];
+            const litryn_text_object *o = at.object;
             if (o->math)
             {
                 continue; /* Maths paints as its glyphs and rules, never as a figure. */
@@ -451,7 +466,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
             for (size_t k = line->first_cluster; k < line->first_cluster + line->cluster_count; ++k)
             {
                 const litryn_text_display_cluster c = litryn_text_display_cluster_at(&display, k);
-                if (c.logical_start != o->logical_start)
+                if (c.logical_start != at.logical_start)
                 {
                     continue;
                 }
@@ -482,18 +497,20 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                 {
                     /* A margin note in its line (LANGUAGE §5): beside that line, in its page's
                      * margin, as one on lines of its own is beside the line after it. */
-                    litryn_native_figure figure = {.line = i,
-                                                   .width = o->width,
-                                                   .height = o->height,
-                                                   .artwork = o->artwork,
-                                                   .sized = o->sized,
-                                                   .fit = o->fit,
-                                                   .align = o->align,
-                                                   .clip = o->clip,
-                                                   .anchored = true,
-                                                   .in_text = true,
-                                                   .logical = o->logical_start,
-                                                   .wrap = o->wrap};
+                    litryn_native_figure figure = {
+                        .line = i,
+                        .width = o->width,
+                        .height = o->height,
+                        .artwork = o->artwork,
+                        .sized = o->sized,
+                        .fit = o->fit,
+                        .align = o->align,
+                        .clip = o->clip,
+                        .anchored = true,
+                        .in_text = true,
+                        .logical = at.logical_start,
+                        .wrap =
+                            litryn_text_wrap_from(o->wrap, litryn_text_object_origin(&at), true)};
                     memcpy(figure.digest, o->digest, sizeof(figure.digest));
                     s = litryn_held_text_copy(&p->names, o->resource, &figure.resource);
                     s = s == LITRYN_OK && o->nudged
@@ -502,7 +519,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                     bool fits = o->margin == LITRYN_TEXT_EDGE_FREE;
                     litryn_publishing_problem unfit = {.outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                                                        .hint = LITRYN_PUBLISHING_HINT_MARGIN_NOTE,
-                                                       .origin = o->margin_origin};
+                                                       .origin = litryn_text_object_origin(&at)};
                     if (s == LITRYN_OK && fits)
                     {
                         /* A free object in its line: at that line's column's left edge and top. */
@@ -537,7 +554,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                                                .in_line = true,
                                                .inline_start = c.geometry.inline_start,
                                                .in_text = true,
-                                               .logical = o->logical_start};
+                                               .logical = at.logical_start};
                 memcpy(figure.digest, o->digest, sizeof(figure.digest));
                 s = litryn_held_text_copy(&p->names, o->resource, &figure.resource);
                 s = s == LITRYN_OK && o->nudged ? litryn_input_figure_nudge(o->nudge, figure.nudge)

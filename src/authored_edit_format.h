@@ -76,6 +76,15 @@ litryn_result litryn_edit_format_code_parts(const litryn_authored_paragraph_text
                                             const litryn_authored_profile_piece *code, size_t at,
                                             bool *out, litryn_authored_edit_measurement *work);
 
+/* Widens `edit` over the closer and the header between two \\verb it brings together, taking away
+ * the wrapper ends between them: written alike, they are one \\verb again
+ * (`\\verb{a}\\strong{\\verb{b}}` without its Strong is `\\verb{ab}`), unless their text would then
+ * close it early or the range ends between them. */
+litryn_result litryn_edit_format_rejoin_code(const litryn_authored_paragraph_text_request *r,
+                                             const litryn_authored_profile_projection *projection,
+                                             struct litryn_authored_plan_edit *edit,
+                                             litryn_authored_edit_measurement *work);
+
 /* Wraps `edit`, planned at a place inside a \\verb's text (code; NULL for none), in the \\verb's
  * closer and, after it, its header and opener again: the code is parted there. The whole is written
  * to payload + *used. */

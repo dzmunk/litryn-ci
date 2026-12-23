@@ -115,13 +115,16 @@ try {
     await change(COMPOSITION_FIELD.hyphenate, 0);
     assert.equal(
         current,
-        initial.replace(paragraph + '\n', String.raw`\block(hyphenate:false){${paragraph}}` + '\n'),
+        initial.replace(
+            paragraph + '\n',
+            String.raw`\block(hyphenate: false){${paragraph}}` + '\n',
+        ),
     );
     // Resetting the block's only option leaves an option-less paragraph scope, still a target;
     // setting it again writes the option alone, with no stray comma.
     const blocked = current;
     await change(COMPOSITION_FIELD.hyphenate, 0, true);
-    assert.equal(current, blocked.replace('\\block(hyphenate:false){', '\\block{'));
+    assert.equal(current, blocked.replace('\\block(hyphenate: false){', '\\block{'));
     await change(COMPOSITION_FIELD.hyphenate, 0);
     assert.equal(current, blocked);
     await target();
@@ -159,7 +162,7 @@ try {
     const styled = await request(33, Buffer.concat([b, nameBytes('Body')]), true);
     assert.equal(styled.status, 0);
     assert(styled.committed);
-    assert.equal(current, first.replace('\\block(', '\\block(Body,'));
+    assert.equal(current, first.replace('\\block(', '\\block(Body, '));
     await change(COMPOSITION_FIELD.hyphenate, 0, true);
     assert(current.includes('\\block(Body){'));
     for (let i = 0; i < 7; i++) assert.equal((await request(4, Buffer.alloc(0), true)).status, 0);

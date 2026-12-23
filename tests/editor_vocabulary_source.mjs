@@ -41,12 +41,14 @@ const empty = (text, at, kind, level) => {
     const made = apply(text, changes);
     return `${made.slice(0, caret)}|${made.slice(caret)}`;
 };
-assert.equal(empty('', 0, 'list'), '\\list{\n\\item{|}\n}');
-assert.equal(empty('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{|}\n}');
+assert.equal(empty('', 0, 'list'), '\\list{\n  \\item{|}\n}');
+assert.equal(empty('', 0, 'numbered-list'), '\\list(kind: numbered){\n  \\item{|}\n}');
+// A file whose lines end CR LF gets its new lines ended so too.
+assert.equal(empty('a\r\n\r\n', 3, 'list'), 'a\r\n\\list{\r\n  \\item{|}\r\n}\r\n');
 assert.equal(empty('', 0, 'quote'), '\\quote{|}');
 const blank = 'a\n\n\\blankline\n\nb';
 const marker = blank.indexOf('\\blankline');
-assert.equal(empty(blank, marker, 'list'), 'a\n\n\\list{\n\\item{|}\n}\n\nb');
+assert.equal(empty(blank, marker, 'list'), 'a\n\n\\list{\n  \\item{|}\n}\n\nb');
 assert.equal(empty(blank, marker, 'quote'), 'a\n\n\\quote{|}\n\nb');
 // An empty heading or quote becomes another kind or level wherever its braces stand: at the end of
 // its story's, in one line with them, or over lines.
@@ -55,7 +57,7 @@ for (const [text, kind, level, made] of [
     ['\\paginate(s){\\heading{|}}', 'heading', 3, '\\paginate(s){\\heading(level: 3){|}}'],
     ['\\heading(top, level: 2){ |}', 'heading', 1, '\\heading(top){ |}'],
     ['\\heading(level: 2){\n|\n}\nb', 'quote', 1, '\\quote{|}\nb'],
-    ['\\paginate(s){\\quote{|}}', 'list', 1, '\\paginate(s){\\list{\n\\item{|}\n}}'],
+    ['\\paginate(s){\\quote{|}}', 'list', 1, '\\paginate(s){\\list{\n  \\item{|}\n}}'],
     ['a\n\\quote{|}\nb', 'heading', 1, 'a\n\\heading{|}\nb'],
 ]) {
     const at = text.indexOf('|');
@@ -202,18 +204,22 @@ assert.throws(() => discretionaryHyphenChanges('ab', 0, 2));
 assert.throws(() => referenceChanges('See', 0, 0, 'not an id'));
 
 const figure = apply('Text', figureChanges('Text', 2, 2, 'images/river.png', 'fig-river'));
-assert.match(
+// Its picture and caption on lines of their own, two spaces deeper.
+assert.equal(
     figure,
-    /^Text\n\n\\figure\(fig-river\)\{\\group\(width: 3in, height: 2in, fit: contain, alt: ""\)\{\\image\("images\/river\.png"\)\}\\caption\{Caption\}\}\n$/,
+    'Text\n\n\\figure(fig-river){\n  \\group(width: 3in, height: 2in, fit: contain, alt: ""){\\image("images/river.png")}\n  \\caption{Caption}\n}\n',
 );
-const draft = '\\figure(river){\\caption{Caption}}';
+const draft = '\\figure(river){\n  \\caption{Caption}\n}';
 const emptyStory = '\\paginate(text){}';
 const at = emptyStory.length - 1;
 assert.equal(
     apply(emptyStory, figureChanges(emptyStory, at, at, null, 'river')),
-    `\\paginate(text){${draft}\n}`,
+    `\\paginate(text){\n${draft}\n}`,
 );
-assert.equal(apply('\r\n', figureChanges('\r\n', 0, 0, null, 'river')), draft + '\r\n');
+assert.equal(
+    apply('\r\n', figureChanges('\r\n', 0, 0, null, 'river')),
+    draft.replaceAll('\n', '\r\n') + '\r\n',
+);
 assert.throws(() => figureChanges('', 0, 0, null, 'not an id'));
 assert.throws(() => figureChanges('', 0, 0, '', 'x'));
 assert.throws(() => figureChanges('', 0, 0, '../river.png', 'x'));
@@ -221,7 +227,7 @@ assert.throws(() => figureChanges('', 0, 0, 'river', 'x'));
 // A figure showing an artwork: its use written directly, at its natural size, with a caption.
 assert.equal(
     apply('Text', artworkFigureChanges('Text', 2, 2, 'buoy', 'fig-buoy')),
-    'Text\n\n\\figure(fig-buoy){\\buoy(alt: "")\n\\caption{Caption}}\n',
+    'Text\n\n\\figure(fig-buoy){\n  \\buoy(alt: "")\n  \\caption{Caption}\n}\n',
 );
 assert.deepEqual(
     artworkNames('\\artwork(buoy){}\n\\artwork( can-2 , inputs: ()){}\\artwork(buoy){}'),

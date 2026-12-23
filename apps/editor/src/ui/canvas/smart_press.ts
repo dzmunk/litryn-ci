@@ -157,10 +157,15 @@ export function installSmartPress(inst: Installation, gestures: Gestures) {
         if (!inst.kept() || !inst.ports.pick) return false;
         // The Select tool's handles are drawn as the choice is taken: they show it chosen.
         const before = [gestures.selected, gestures.focusFrame] as const;
-        gestures.selected = gestures.focusFrame = objectKey(object);
-        if (inst.ports.pick(object)) return true;
-        [gestures.selected, gestures.focusFrame] = before;
-        return false;
+        const key = (gestures.selected = gestures.focusFrame = objectKey(object));
+        const back = () => {
+            if (gestures.selected === key) [gestures.selected, gestures.focusFrame] = before;
+        };
+        const picked = inst.ports.pick(object);
+        // Chosen once typed input lands: the press is taken now, and given back if refused.
+        if (picked instanceof Promise) void picked.then((done) => done || back());
+        else if (!picked) back();
+        return picked !== false;
     };
     root.addEventListener(
         'pointerdown',

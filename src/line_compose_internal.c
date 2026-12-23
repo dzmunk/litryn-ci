@@ -199,6 +199,7 @@ static litryn_result patch_tracking(const builder *b, const patch_state *p, size
         {
             return status;
         }
+        litryn_text_cursor text = {0};
         int64_t design = 0; /* The advance of the unit so far: JOINED clusters go on into it. */
         for (size_t i = 0; i < x->cluster_count; ++i)
         {
@@ -211,7 +212,8 @@ static litryn_result patch_tracking(const builder *b, const patch_state *p, size
             {
                 continue;
             }
-            if (design && !(c->logical_length == 1 && b->input.utf8[c->logical_start] == 0x20))
+            if (design && !(c->logical_length == 1 &&
+                            litryn_text_byte_at(&b->input, &text, c->logical_start) == 0x20))
             {
                 out->sum += amount;
                 out->last = amount;
@@ -690,7 +692,10 @@ static litryn_result copy_logical(builder *b, const litryn_typesetting_run_view 
     TRY(run_desired(b, state->paragraph, &run));
     size_t mapping = b->result->mappings.length;
     TRY(map_original(b, start, end - start));
-    TRY(litryn_vector_append(&b->result->bytes, b->input.utf8 + start, end - start));
+    litryn_text_cursor text = {0};
+    TRY(litryn_vector_append(&b->result->bytes,
+                             litryn_text_bytes_at(&b->input, &text, start, end - start),
+                             end - start));
     TRY(litryn_vector_append(&b->result->glyphs, glyph_count ? glyphs + first_glyph : NULL,
                              glyph_count));
     for (size_t i = 0; i < count; ++i)
@@ -2090,16 +2095,16 @@ static litryn_result lines_match(const builder *b, const litryn_line_compose_res
     return LITRYN_OK;
 }
 
-/* A run of paragraphs taken by reference: *lines is their earlier lines' number. Inside the plan's
- * paragraphs (`at` given) they are the plan's from *at on, which they pass: under the reuse's
- * `verify` each paragraph's lines as lines_match checks them, else as many lines of the run's
- * paragraphs and the next line past them. */
+/* A run of paragraphs taken by reference: *lines is their earlier lines' number, the plan's from
+ * *at on, which they pass: under the reuse's `verify` each paragraph's lines as lines_match checks
+ * them, else, unless the caller holds their plans, as many lines of the run's paragraphs and the
+ * next line past them. */
 static litryn_result run_lines(const builder *b, const litryn_line_compose_result *o,
                                const litryn_line_plan *plan, size_t *at,
                                const litryn_line_compose_take *run, size_t *lines)
 {
     *lines = 0;
-    if (at && b->request->reuse->verify)
+    if (b->request->reuse->verify)
     {
         for (size_t k = 0; k < run->count; ++k)
         {
@@ -2118,19 +2123,17 @@ static litryn_result run_lines(const builder *b, const litryn_line_compose_resul
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const size_t count = to.lines - from.lines;
-    if (at)
+    const size_t end = run->paragraph + run->count;
+    if (count > plan->line_count - *at ||
+        (!run->held && count &&
+         (litryn_line_plan_at(plan, *at).line.paragraph < run->paragraph ||
+          litryn_line_plan_at(plan, *at + count - 1).line.paragraph >= end)) ||
+        (!run->held && *at + count < plan->line_count &&
+         litryn_line_plan_at(plan, *at + count).line.paragraph < end))
     {
-        const size_t end = run->paragraph + run->count;
-        if (count > plan->line_count - *at ||
-            (count && (litryn_line_plan_at(plan, *at).line.paragraph < run->paragraph ||
-                       litryn_line_plan_at(plan, *at + count - 1).line.paragraph >= end)) ||
-            (*at + count < plan->line_count &&
-             litryn_line_plan_at(plan, *at + count).line.paragraph < end))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        *at += count;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    *at += count;
     *lines = count;
     return LITRYN_OK;
 }
@@ -2602,10 +2605,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
     const size_t now = b->breaks.paragraph_count;
     const litryn_line_compose_take *takes = reuse ? reuse->takes : NULL;
     const size_t take_count = reuse ? reuse->take_count : 0;
-    const size_t plan_from = reuse && reuse->plan_to ? reuse->plan_from : 0;
-    const size_t plan_to = reuse && reuse->plan_to ? reuse->plan_to : now;
-    if (reuse && (mixed || !reuse->previous || (take_count && !takes) || plan_from > plan_to ||
-                  plan_to > now))
+    if (reuse && (mixed || !reuse->previous || (take_count && !takes)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2614,7 +2614,7 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
         const litryn_line_compose_take *x = &takes[t];
         const size_t was = paragraphs_of(reuse->previous);
         if (!x->count || x->paragraph > now || x->count > now - x->paragraph || x->earlier > was ||
-            x->count > was - x->earlier ||
+            x->count > was - x->earlier || (x->held && !reuse->share) ||
             (t && x->paragraph < takes[t - 1].paragraph + takes[t - 1].count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2650,7 +2650,6 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
     size_t t = 0;
     for (size_t pi = 0; pi < now; ++pi)
     {
-        const bool planned = pi >= plan_from && pi < plan_to;
         if (t < take_count && takes[t].paragraph == pi)
         {
             const litryn_line_compose_take *run = &takes[t++];
@@ -2661,27 +2660,9 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
-                size_t count = 0;
-                /* Take a contiguous run once. Validate exactly its intersection
-                 * with the available plan, including under full verification. */
-                const size_t end = pi + run->count;
-                const size_t first = pi > plan_from ? pi : plan_from;
-                const size_t past = end < plan_to ? end : plan_to;
-                const bool all = first == pi && past == end;
-                TRY(run_lines(b, shared, plan, all ? &at : NULL, run, &count));
-                if (!all && first < past)
-                {
-                    const litryn_line_compose_take part = {.paragraph = first,
-                                                           .earlier = run->earlier + (first - pi),
-                                                           .count = past - first};
-                    size_t inside;
-                    TRY(run_lines(b, shared, plan, &at, &part, &inside));
-                }
+                size_t count;
+                TRY(run_lines(b, shared, plan, &at, run, &count));
                 b->report.work.lines += count;
-            }
-            else if (!planned || run->count > plan_to - pi)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT; /* A copy reads its plan lines. */
             }
             for (size_t k = 0; !shared && k < run->count; ++k)
             {
@@ -2692,10 +2673,6 @@ static litryn_result build_plan(builder *b, const litryn_line_plan *plan, bool m
             }
             pi += run->count - 1;
             continue;
-        }
-        if (!planned)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const paragraph_base base =
             base_now(b, litryn_typesetting_paragraph_at(&b->text, pi).logical_start);
@@ -3740,8 +3717,11 @@ void litryn_compose_prefix_original(litryn_compose_evaluator *e, litryn_compose_
             return;
         }
         *visits += d->display_length;
-        if (memcmp(p->patch.d.display_utf8 + d->display_start, e->b.input.utf8 + d->logical_start,
-                   d->display_length))
+        litryn_text_cursor at = {0};
+        const unsigned char *held =
+            litryn_text_bytes_at(&e->b.input, &at, d->logical_start, d->display_length);
+        if (!held ||
+            memcmp(p->patch.d.display_utf8 + d->display_start, held, d->display_length) != 0)
         {
             return;
         }
@@ -4351,9 +4331,10 @@ litryn_result litryn_compose_prepare_reconstruction(litryn_compose_evaluator *e,
     owner->facts.bidi = valid;
     p->facts.certified = valid && p->facts.prefix_safe && p->facts.suffix_safe &&
                          line->logical_start < left->logical_start;
+    litryn_text_cursor text = {0};
     for (size_t i = left->logical_start; i < p->facts.left_end; ++i)
     {
-        p->facts.spacing |= e->b.input.utf8[i] == ' ';
+        p->facts.spacing |= litryn_text_byte_at(&e->b.input, &text, i) == ' ';
     }
     result.boundary = p;
     *out = result;
@@ -4502,7 +4483,6 @@ litryn_result litryn_compose_prepare(litryn_compose_evaluator *e, const litryn_l
                                                       .trigger_length = r->trigger_length,
                                                       .trigger = r->trigger,
                                                       .text = r->text,
-                                                      .logical_utf8 = r->logical_utf8,
                                                       .logical_length = r->logical_length,
                                                       .left_run = r->left_run,
                                                       .right_run = r->right_run,
@@ -4906,13 +4886,15 @@ static litryn_result reconstruction_index(litryn_compose_prepared_boundary *p, s
             }
         }
         const size_t patch_scalar = scalar;
+        litryn_text_cursor held = {0};
         size_t trailing = 0;
         int64_t trailing_design = 0;
         for (size_t i = 0; i < patch->cluster_count; ++i)
         {
             const litryn_typesetting_cluster *c = &v->clusters[patch->first_cluster + i];
             litryn_shaped_cluster value = {
-                .display_utf8 = input.utf8 + c->logical_start,
+                .display_utf8 =
+                    litryn_text_bytes_at(&input, &held, c->logical_start, c->logical_length),
                 .display_length = c->logical_length,
                 .logical_start = c->logical_start,
                 .logical_length = c->logical_length,

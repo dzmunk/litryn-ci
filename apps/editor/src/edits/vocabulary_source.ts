@@ -95,12 +95,16 @@ function ownParagraphChanges(start: number, end: number, command: string) {
 }
 
 /** What an empty paragraph made a heading, list or quote is written as: the bytes before its caret
- * and after it (EDITING "Empty blocks"). Text already there becomes one natively (EDITING
- * "Paragraph kinds"). */
+ * and after it (EDITING "Empty blocks"), a list's item on a line of its own two spaces deeper,
+ * each line ended as the file ends its lines (`eol`). Text already there becomes one natively
+ * (EDITING "Paragraph kinds"). */
 const EMPTY_KINDS = {
     heading: (level: number) => [level === 1 ? '\\heading{' : `\\heading(level: ${level}){`, '}'],
-    list: () => ['\\list{\n\\item{', '}\n}'],
-    'numbered-list': () => ['\\list(kind: numbered){\n\\item{', '}\n}'],
+    list: (_: number, eol: string) => [`\\list{${eol}  \\item{`, `}${eol}}`],
+    'numbered-list': (_: number, eol: string) => [
+        `\\list(kind: numbered){${eol}  \\item{`,
+        `}${eol}}`,
+    ],
     quote: () => ['\\quote{', '}'],
 } as const;
 
@@ -153,7 +157,8 @@ export function emptyKind(
           : paragraphBounds(source, from);
     if (!call && place !== line && !emptyParagraph(source.slice(place.start, place.end)))
         return null;
-    const [before, after] = EMPTY_KINDS[kind](level) as [string, string];
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    const [before, after] = EMPTY_KINDS[kind](level, eol) as [string, string];
     return {
         changes: ownParagraphChanges(place.start, place.end, before + after),
         caret: place.start + before.length,
