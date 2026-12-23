@@ -906,8 +906,8 @@ static litryn_result piece_seal(const work *w, const source *from, piece **out)
             memcpy(base + parts[i].at, parts[i].all->data, parts[i].all->length * parts[i].size);
         }
     }
-    litryn_semantic_entry *e = (litryn_semantic_entry *)(base + entries);
-    size_t *order = (size_t *)(base + by_node);
+    litryn_semantic_entry *e = (litryn_semantic_entry *)(void *)(base + entries);
+    size_t *order = (size_t *)(void *)(base + by_node);
     const size_t *numbers = w->numbers.data;
     p->flags = (w->issues.length ? HAS_ISSUE : 0) | (w->references.length ? HAS_REFERENCE : 0) |
                (w->empty_bodies.length ? HAS_EMPTY : 0) | (w->bylines.length ? HAS_BYLINE : 0) |
@@ -925,10 +925,10 @@ static litryn_result piece_seal(const work *w, const source *from, piece **out)
     }
     p->entries = e;
     p->by_node = order;
-    p->issues = (const litryn_semantic_issue *)(base + issues);
-    p->references = (const litryn_semantic_reference *)(base + references);
-    p->empty_bodies = (const litryn_authored_origin *)(base + empty);
-    p->bylines = (const litryn_semantic_byline *)(base + bylines);
+    p->issues = (const litryn_semantic_issue *)(const void *)(base + issues);
+    p->references = (const litryn_semantic_reference *)(const void *)(base + references);
+    p->empty_bodies = (const litryn_authored_origin *)(const void *)(base + empty);
+    p->bylines = (const litryn_semantic_byline *)(const void *)(base + bylines);
     p->uses = (const bool *)(base + uses);
     *out = p;
     return LITRYN_OK;

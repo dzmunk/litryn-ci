@@ -37,6 +37,9 @@ const sandbox = {
     requestAnimationFrame: (f) => frames.push(f),
     setTimeout: (f, ms) => timers.push({ f, at: now + ms }) && timers.length,
     clearTimeout: (id) => id && (timers[id - 1].f = null),
+    MutationObserver: class {
+        observe() {}
+    },
     DOMPoint: class {
         constructor(x, y) {
             this.x = x;

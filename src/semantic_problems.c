@@ -26,10 +26,9 @@ void litryn_semantic_diagnosis_drop(diagnosis *d)
 }
 
 static litryn_result find_problem(diagnosis *d, litryn_semantic_issue issue, litryn_u64 identity,
-                                  size_t at, int of)
+                                  size_t at, finding_of of)
 {
-    finding f = {.issue = issue, .identity = identity, .at = at};
-    f.of = of;
+    finding f = {.issue = issue, .identity = identity, .at = at, .of = of};
     TRY(litryn_held_text_copy(&d->text, issue.label, &f.issue.label));
     return litryn_vector_append(&d->findings, &f, 1);
 }

@@ -97,6 +97,13 @@ struct litryn_semantic_piece
 };
 typedef struct litryn_semantic_piece piece;
 
+typedef enum finding_of
+{
+    OF_ISSUE,
+    OF_ENTRY,
+    OF_REFERENCE
+} finding_of;
+
 /* A problem of the whole index: one a piece holds, or what is wrong with an entry or a reference
  * of one, found by the piece's identity and its number there. */
 typedef struct finding
@@ -104,13 +111,7 @@ typedef struct finding
     litryn_semantic_issue issue; /* Its origin is read from the record. */
     litryn_u64 identity;
     size_t at;
-
-    enum
-    {
-        OF_ISSUE,
-        OF_ENTRY,
-        OF_REFERENCE
-    } of;
+    finding_of of;
 } finding;
 
 typedef struct diagnosis
