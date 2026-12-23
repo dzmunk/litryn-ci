@@ -59,6 +59,7 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
             revealSubject: () => false,
             showFormats() {},
             showSource() {},
+            showPage: () => asked.push('page shown'),
             usePane: (pane: string) => asked.push(`pane ${pane}`),
             post: async (route: string) => {
                 asked.push(route);
@@ -79,14 +80,14 @@ function setup(pending: boolean, onPending: boolean, shown = '7', stopless = fal
 test('Show on Page to an exact page completes no pending page', async () => {
     const { context, said, asked } = setup(true, false);
     await reveal(context, false);
-    assert.deepEqual(asked, ['reveal', 'pane document']);
+    assert.deepEqual(asked, ['reveal', 'page shown']);
     assert.deepEqual(said, []);
 });
 
 test('Show on Page to a pending page asks for that page alone, then asks again', async () => {
     const { context, said, asked } = setup(true, true);
     await reveal(context, false);
-    assert.deepEqual(asked, ['reveal', 'ask 3', 'reveal', 'pane document']);
+    assert.deepEqual(asked, ['reveal', 'ask 3', 'reveal', 'page shown']);
     assert.deepEqual(said, []);
 });
 
@@ -95,7 +96,7 @@ test('Show on Page found in a publication still on its way to the page shows it 
     // page still shows 6.
     const { context, said, asked } = setup(false, false, '6');
     await reveal(context, false);
-    assert.deepEqual(asked, ['reveal', 'settled', 'pane document']);
+    assert.deepEqual(asked, ['reveal', 'settled', 'page shown']);
     assert.deepEqual(said, []);
 });
 

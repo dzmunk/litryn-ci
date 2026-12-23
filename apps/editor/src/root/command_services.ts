@@ -70,6 +70,7 @@ export function commandServices(
         usePane: (pane) => (ui().activePane = pane),
         showSource: (focus) => ui().showSource(true, focus),
         hideSource: () => ui().showSource(false),
+        showPage: () => ui().showPage(true),
         sourceOpen: () => ui().sourceOpen(),
         revealSubject: () => owners.publishing.revealSubject(),
         focusEditor: () => ui().focusEditor(),

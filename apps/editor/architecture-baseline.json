@@ -14,7 +14,7 @@
         "publishing.ts": {"lines":1539,"function":1482,"dom":35},
         "style.css": {"pixels":5},
         "testing/text_properties_fixture.ts": {"writers":4},
-        "ui.ts": {"lines":638,"function":579,"dom":34},
+        "ui.ts": {"lines":643,"function":582,"dom":34},
         "ui/dialogs/dependencies.css": {"pixels":2,"selectors":3},
         "ui/pages/layers.css": {"pixels":6,"selectors":22},
         "ui/shell/menu_bar.css": {"pixels":1}

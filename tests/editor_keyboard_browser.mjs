@@ -300,12 +300,15 @@ try {
                     `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
                 ),
             );
+            // Show on Page gives the page the keyboard, and in a narrow window, where the open
+            // pane hides the page, closes the pane.
+            const inSource = () =>
+                b.evaluate(`document.querySelector('.cm-editor').contains(document.activeElement)`);
+            check(!(await inSource()), 'Show on Page gives the page the keyboard');
             // The page's own keys arrive in its frame: the probe listens there too.
             await b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentWindow.addEventListener('keydown',(e)=>['Control','Shift','Alt','Meta','AltGraph'].includes(e.key)||window.keyProbe.push({key:e.key,code:e.code,prevented:e.defaultPrevented}))`,
             );
-            const inSource = () =>
-                b.evaluate(`document.querySelector('.cm-editor').contains(document.activeElement)`);
             await taken('F6', []);
             await b.wait(inSource);
             await taken('F6', []);

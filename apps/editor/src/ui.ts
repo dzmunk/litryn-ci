@@ -53,6 +53,8 @@ export interface Ui {
     showLineFacts(): void;
     shortcut(event: KeyboardEvent): boolean;
     switchPane(): void;
+    /** The page shows and takes the keyboard, with Source `beside` it where there is room. */
+    showPage(beside?: boolean): void;
     /** Whether the source pane is open. */
     sourceOpen(): boolean;
 }
@@ -548,9 +550,11 @@ export function createUi(
             block: 'start',
         });
     }
-    // The page takes the keyboard; in a narrow window the open pane closes to show it.
-    function showPage() {
+    // The page takes the keyboard; in a narrow window the open pane closes to show it. With
+    // `beside` (Show on Page) Source opens beside the page where the window has room for both.
+    function showPage(beside = false) {
         if (narrow()) showSource(false, false);
+        else if (beside && !sourceOpen) showSource(true, false);
         activePane = 'document';
         const p = ports.frame.contentWindow?.litrynPreview;
         if (!p?.focusInput(p.publication)) ports.frame.focus();
@@ -633,6 +637,7 @@ export function createUi(
         showLineFacts,
         shortcut,
         switchPane,
+        showPage,
         sourceOpen: () => sourceOpen,
     };
 }

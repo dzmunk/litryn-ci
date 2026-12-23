@@ -83,7 +83,8 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
   Cross-reference; and list numbering. **Window → Pages**, **Layers** and **Outline** open the panel on that tab, or close it
   when it already shows that tab; **Write** opens Outline; the tab is remembered in this browser.
 - **Page** in the middle, **Source** beside it when open; drag the splitter between them. In a
-  window narrower than 900 px the open pane fills the middle.
+  window narrower than 900 px the open pane fills the middle, and **Show on Page**, F6 or a zoom
+  closes it to show the page.
 - **Properties** at the right edits what is selected (**Page**, **Text** or an object), **Find a
   property** narrows it, and the **Styles** dock stands at its foot. **Window** shows them too.
 - **Status bar**: the problems light (red with errors, amber with warnings, green with none) and

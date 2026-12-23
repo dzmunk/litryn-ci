@@ -77,6 +77,9 @@ export interface CommandServices {
     showSource(focus?: 'source'): void;
     /** Closes the source pane: the page shows. */
     hideSource(): void;
+    /** The page shows with the keyboard on it and Source beside it: in a narrow window, where
+     * the open source pane hides the page, the pane closes (Show on Page). */
+    showPage(): void;
     sourceOpen(): boolean;
     /** Shows the selected object's declaration in the source, when an object is selected. */
     revealSubject(): boolean;

@@ -34,10 +34,10 @@ async function showMapped(context: CommandContext, visual: boolean, result: Snap
         services.source.focus();
         services.usePane('source');
     } else if (result.reveal && p && p.identity.publication === result.reveal[4]) {
-        // The page takes the keyboard before the source pane opens, so Source never holds it
-        // meanwhile (its focus would make it the pane in use, and its range the selection).
-        services.usePane('document');
-        services.showSource();
+        // The page takes the keyboard before Source opens beside it, so Source never holds it
+        // meanwhile (its focus would make it the pane in use, and its range the selection). In a
+        // narrow window, where the open pane hides the page, the pane closes instead.
+        services.showPage();
         const [story, from, to] = result.reveal.slice(7) as [string, string, string];
         if (p.revealSelection(p.publication, story, from, to)) return true;
         throw refusal('editor.changed-meanwhile');
