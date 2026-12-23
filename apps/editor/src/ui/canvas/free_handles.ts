@@ -7,7 +7,8 @@
 // positive size; one with nothing left draws a line or a dot, and refuses on release. The canvas
 // sends only the grip and the pointer's exact displacement in sixty-fourths of an inch
 // (free_drag.ts); the session finds the object again in the current publication and writes only
-// the values that change.
+// the values that change. A move, by the pointer or an arrow, stops where a quarter inch of the
+// object is still on its page (on_page.ts).
 import { dragPaint } from './drag_paint';
 import { say, shown } from '../../messages/say';
 import {
@@ -26,8 +27,9 @@ import { freeHandle, type Drag, type Handle } from './free_handle_draw';
 import type { Carrier, Gestures, Installation } from './installation';
 import { objectKeys } from './in_text_keys';
 import { followChosen, paintHits, quietOutline, storyPaint, textOwns } from './quiet_handle';
-import { pagePoint, paintedBox, setAttributes } from './svg';
+import { pagePoint, pageSize, paintedBox, setAttributes } from './svg';
 import { captured, pressHandle, takeUp } from './waiting_press';
+import { keptPoint, keptSteps } from '../../edits/on_page';
 
 /** A handle over each free object painted on the installation's pages; with `reach`, the Text
  * tool's, pressed on the object's paint alone until it is chosen. `gestures` holds the handle to
@@ -213,14 +215,21 @@ function nudge(h: Handle, gestures: Gestures, grip: number, dx: number, dy: numb
     const { inst, story, figure, mode } = h;
     if (h.drag || gestures.drawing || (grip && mode === 'move')) return;
     if (!inst.kept()) return inst.report(say('editor.still-updating'));
+    if (!grip) ({ dx, dy } = keptSteps(h.box, ownSize(h), null, dx, dy));
+    if (!dx && !dy) return;
     gestures.focusFree = h.layer.dataset.publishingFree;
     inst.report('');
     void inst.ports.change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context);
 }
 
+/** The size of the page the handle stands on, its own and not the overflow its paint shows. */
+const ownSize = (h: Handle) => pageSize(h.inst.context.graph, h.inst.pages.indexOf(h.page), h.page);
+
 // Shift and Alt count as they are held at each step, and at the release.
 function follow(h: Handle, drag: Drag, event: PointerEvent) {
-    const p = pagePoint(h.page, event);
+    const at = pagePoint(h.page, event);
+    const gripped = drag.grip.across || drag.grip.down;
+    const p = gripped ? at : keptPoint(h.box, ownSize(h), drag, at);
     drag.dx = Math.round((p.x - drag.x) * 64);
     drag.dy = Math.round((p.y - drag.y) * 64);
     drag.centred = event.altKey;
@@ -235,11 +244,9 @@ function move(h: Handle, event: PointerEvent) {
     h.preview?.(drag);
 }
 
-// Keep the preview in place while the one checked move lands. An installation
-// replaced meanwhile has already restored its own paint.
 /** A line in text dragged across, up or left (`ends` from its `run`): written held in a group sized
  * to it, its preview kept until that lands. Refused, the old publication is still current: the line
- * goes back as it was. */
+ * goes back as it was. An installation replaced meanwhile has already put back its own paint. */
 function turnLine(h: Handle, drag: FreeDrag, run: Run, ends: Run) {
     const { inst } = h;
     if (!inst.ports.lineInGroup) {
@@ -254,9 +261,12 @@ function turnLine(h: Handle, drag: FreeDrag, run: Run, ends: Run) {
         ex: ends.x2 - run.x2,
         ey: ends.y2 - run.y2,
     };
-    void inst.ports.lineInGroup(`${h.story} ${h.figure}`, move, inst.context).finally(() => {
-        if (inst.kept()) reset(h);
-    });
+    const settled = (landed: boolean) => {
+        if (!landed || inst.kept()) reset(h);
+    };
+    void inst.ports
+        .lineInGroup(`${h.story} ${h.figure}`, move, inst.context)
+        .then(settled, () => settled(false));
 }
 
 function finish(h: Handle, event: PointerEvent, gestures: Gestures) {
@@ -297,14 +307,14 @@ function finish(h: Handle, event: PointerEvent, gestures: Gestures) {
     const grip = dragWord(drag, mode);
     gestures.focusFree = h.layer.dataset.publishingFree;
     h.preview?.(drag);
+    const settled = (landed: boolean) => {
+        // Refused, the publication shown is still the one the preview stands on: the object goes
+        // back. Landed, its paint stays until the installation that follows replaces this one.
+        if (landed && !inst.kept()) return;
+        delete gestures.focusFree;
+        reset(h);
+    };
     void inst.ports
         .change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context)
-        .finally(() => {
-            // On refusal the old publication is still current. Otherwise keep
-            // the paint until the next installation replaces this one.
-            if (inst.kept()) {
-                delete gestures.focusFree;
-                reset(h);
-            }
-        });
+        .then(settled, () => settled(false));
 }

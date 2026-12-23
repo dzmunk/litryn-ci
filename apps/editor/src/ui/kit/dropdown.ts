@@ -33,6 +33,9 @@ type DropdownOptions = Hooked & {
     icon?: string;
     /** Shown muted while the value is '' and no choice names it: the value in force. */
     placeholder?: string;
+    /** A choice made with the keys gives the keyboard back to the text too, as one made with the
+     * mouse does: a toolbar's list (kit menu `returns`). */
+    returnsKeyboard?: boolean;
     onChange?: (value: string) => void;
 };
 
@@ -42,6 +45,8 @@ type KitDropdown = HTMLElement & {
     value: string | null;
     /** Shows `label` muted while the value is '' and no choice names it. */
     setPlaceholder(label: string): void;
+    /** The choice made last was refused: the value before it is shown again. */
+    back(): void;
     /** Disabled, `reason` its tooltip. */
     setDisabled(disabled: boolean, reason?: string): void;
 };
@@ -134,6 +139,7 @@ function menuOf(
                     checked: choice.value === held.value,
                     disabled: choice.disabled,
                     reason: choice.reason,
+                    returns: options.returnsKeyboard,
                     onSelect: () => choose(choice.value),
                 },
                 close,
@@ -179,8 +185,10 @@ export function dropdown(options: DropdownOptions): KitDropdown {
     };
     // As a select's: choosing another value than the one shown fires `change`, whoever set the
     // one shown (the person or the model), and a `change` reports the value shown.
+    let before = held.value;
     const menu = menuOf(root, trigger, options, held, (value) => {
         if (value === held.value) return;
+        before = held.value;
         held.value = value;
         show();
         trigger.dispatchEvent(new Event('change', { bubbles: true }));
@@ -194,19 +202,14 @@ export function dropdown(options: DropdownOptions): KitDropdown {
         show();
     };
     Object.defineProperties(trigger, {
-        value: {
-            get: () => held.value ?? '',
-            set: (next: string) => {
-                held.value = next;
-                show();
-            },
-        },
+        value: { get: () => held.value ?? '', set },
         choices: { get: options.choices },
     });
     Object.defineProperties(root, {
         trigger: { value: trigger },
         value: { get: () => held.value, set },
     });
+    root.back = () => set(before);
     root.setPlaceholder = (label) => {
         placeholder = label;
         show();

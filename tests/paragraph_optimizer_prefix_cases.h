@@ -337,7 +337,7 @@ static bool prefix_queries(litryn_font_expansion_policy_fn expansion, void *expa
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     litryn_line_plan_line line = {.paragraph = 0,
                                   .logical_start = 0,
@@ -528,7 +528,7 @@ static bool prefix_unsafe_origin(void)
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     CHECK(litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, 0).safety ==
           LITRYN_LINEBREAK_REQUIRES_RESHAPE);

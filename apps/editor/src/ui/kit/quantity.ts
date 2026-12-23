@@ -4,9 +4,12 @@
 
 const TERM = /^([+-]?)(\d+(?:\.\d+)?|\.\d+)([a-z%]*)$/;
 
+/** A number as typed, a decimal comma as the point it stands for: `10,5` is `10.5`. */
+export const pointed = (typed: string) => typed.replace(/,(?=\d)/g, '.');
+
 /** The spelling normalised (one space around each operator), or null when it is not one. */
 export function parseQuantity(text: string, units: readonly string[]): string | null {
-    const spelled = text.trim().replace(/\s+/g, ' ');
+    const spelled = pointed(text).trim().replace(/\s+/g, ' ');
     if (!spelled) return null;
     const terms = spelled
         .replace(/\s*([+-])\s*/g, ' $1')

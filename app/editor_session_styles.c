@@ -1443,10 +1443,11 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
     litryn_spelling_destroy(&box);
     litryn_spelling_destroy(&value);
     litryn_spelling_destroy(&spelling);
-    if (r == LITRYN_OK && check.refused)
+    if (r == LITRYN_OK && (check.refused || (info->problem && !info->set_on)))
     {
-        /* The problem the graph names (a value of another kind than the option takes). */
-        *problem = check.problem;
+        /* The problem the graph names (a value of another kind than the option takes), or the one
+         * the option would be where the paragraph stands. */
+        *problem = check.refused ? check.problem : info->problem;
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
     return r;

@@ -538,8 +538,7 @@ litryn_result litryn_typography_collect_list(builder *b, litryn_authored_handle 
         return LITRYN_OK;
     }
     /* Its level as `for: \\list(level: n)` selects it: one deeper than the list it stands in. */
-    const litryn_typography_context *up =
-        &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
+    const litryn_typography_context *up = litryn_typography_made(b->result->store, b->parent);
     TRY(litryn_typography_indent_after_of(b, node, "list", up->list_depth + 1,
                                           numbered ? "numbered" : "bulleted", values[3], NULL,
                                           out));
@@ -555,14 +554,14 @@ litryn_result litryn_typography_collect_list(builder *b, litryn_authored_handle 
 static litryn_result enclosing_list(builder *b, litryn_authored_handle *out)
 {
     *out = litryn_authored_handle_null();
-    const litryn_typography_context *contexts = b->result->store->contexts.data;
     size_t at = b->parent;
-    for (unsigned steps = 0; steps < 8 && at < b->result->store->contexts.length; ++steps)
+    for (unsigned steps = 0; steps < 8 && at < litryn_typography_store_count(b->result->store);
+         ++steps)
     {
-        const litryn_authored_handle owner = contexts[at].owner;
+        const litryn_typography_context *c = litryn_typography_made(b->result->store, at);
+        const litryn_authored_handle owner = c->owner;
         litryn_authored_node_info info;
-        if (contexts[at].identity.domain == LITRYN_FLOW_AUTHORED &&
-            litryn_authored_handle_is_valid(owner) &&
+        if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(owner) &&
             litryn_authored_result_node(b->request->authored, owner, &info) == LITRYN_OK &&
             info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
         {
@@ -578,11 +577,12 @@ static litryn_result enclosing_list(builder *b, litryn_authored_handle *out)
                 return LITRYN_OK;
             }
         }
-        if (contexts[at].parent == at)
+        const size_t parent = litryn_typography_parent(c, at);
+        if (parent == at)
         {
             break;
         }
-        at = contexts[at].parent;
+        at = parent;
     }
     return LITRYN_OK;
 }
@@ -650,10 +650,7 @@ litryn_result litryn_typography_collect_item(builder *b, litryn_authored_handle 
     }
     const litryn_semantic_index *index = index_of(b);
     const litryn_semantic_entry *entry = index ? litryn_semantic_find_node(index, node) : NULL;
-    const litryn_typography_context *up =
-        b->parent < b->result->store->contexts.length
-            ? (const litryn_typography_context *)b->result->store->contexts.data + b->parent
-            : NULL;
+    const litryn_typography_context *up = litryn_typography_made(b->result->store, b->parent);
     if (!entry && up && up->list_depth > LITRYN_SEMANTIC_MAX_LIST_DEPTH)
     {
         /* Its list nests too deep to be numbered (2002): the list stands as its bytes. */
@@ -872,8 +869,7 @@ litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_han
      * quote's take it as a block of their own. */
     for (size_t at = b->parent; at != LITRYN_TYPOGRAPHY_NONE;)
     {
-        const litryn_typography_context *c =
-            &((const litryn_typography_context *)b->result->store->contexts.data)[at];
+        const litryn_typography_context *c = litryn_typography_made(b->result->store, at);
         litryn_authored_construct_info scope = {0};
         litryn_authored_node_info scope_node = {0};
         if (litryn_authored_handle_is_valid(c->owner))
@@ -890,7 +886,7 @@ litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_han
         {
             return refuse(b, LITRYN_TYPOGRAPHY_MATH_SITE, node, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        at = c->parent;
+        at = litryn_typography_parent(c, at);
     }
     TRY(litryn_typography_equation_paragraph(b, node, NULL, out));
     bool numbered = false;

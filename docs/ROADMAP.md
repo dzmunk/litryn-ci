@@ -357,9 +357,9 @@ unchanged.
 
 The counts are the five fields added within each growing row at 264 pages, viewport
 publication. They describe the work to remove, with no weighting for the cost of a record.
-The graph, the realization, the evaluated view and the paragraphs placed are flat on this input. The
-frame flow still makes one record a column. Semantic entries still grow for notes, lists and contents,
-and Enter and Backspace still copy every context of the text.
+The graph, the realization, the evaluated view and the paragraphs placed are flat on this input, for
+Enter and Backspace as for a letter. The frame flow still makes one record a column. Semantic
+entries still grow for notes, lists and contents.
 
 | Step | Reader | Records | End state |
 | --- | --- | ---: | --- |
@@ -503,7 +503,15 @@ reader still scans an unaffected range.
 - Done. [The semantic index](PUBLISHING.md#the-semantic-index-by-chunk) is made from the last one: an
   edit reads the items it replaced and numbers those a counter it moved reaches, in every graph of
   the settle passes.
-- Open. Bound realization and projection. Track readers of generated
+- Done. A realization takes what an edit left by reference: its chunks, bytes, occurrences,
+  [contexts](PUBLISHING.md#realization-by-chunk), strings, paragraph boxes, tables and gradients.
+- Open. A story showing a call's value declares no chunks: each chunk must hold the values of its
+  calls. A walk resumes only where the text's own body alone is open, so an Enter in a long list or
+  in text a `\block` wraps makes all of it again, and joining a paragraph that holds an endnote the
+  whole story, as one `\endnotes` holds every collected note: a walk must resume inside the scopes
+  open there. A table or gradient added walks on to the text's end while later ones are named by
+  number.
+- Open. Bound projection. Track readers of generated
   numbers, notes, heading keeps, wrappers and objects whose counts shift.
 - Open. Replace whole walks for diagnostics, maths, missing values, code fonts and
   unlisted graph nodes with declared reads.

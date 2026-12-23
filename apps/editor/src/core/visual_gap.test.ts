@@ -30,14 +30,14 @@ function adapter(c: Page) {
         sink,
         eligible: () => true,
         selection: () => selection,
-        submit: (text: string, _: object, __: object, typed = false) =>
-            void c.bridge.submit(c.win, c.target(), 0, text, typed),
+        submit: (text: string, _: object, __: object, typed = false, source = '') =>
+            void c.bridge.submit(c.win, c.target(), 0, text, typed, false, undefined, source),
         report: (_: string, why: string) => c.messages.push(why),
         pending: handsOver,
-        forward: (kind: string, value: string) => c.bridge.pending(c.win, kind, value),
+        forward: (kind: string, value: unknown) => c.bridge.pending(c.win, kind, value),
         owner: () => String(c.shown.publication),
     });
-    return (type: string, data = '', inputType = '') =>
+    return (type: string, data = '', inputType = '', html = '') =>
         listeners.get(type)!({
             isTrusted: true,
             cancelable: true,
@@ -45,7 +45,7 @@ function adapter(c: Page) {
             data,
             inputType,
             preventDefault() {},
-            clipboardData: { getData: () => data },
+            clipboardData: { getData: (type: string) => (type === 'text/html' ? html : data) },
         });
 }
 
@@ -58,6 +58,8 @@ const pressed: [string, (c: Page) => unknown, string[], { range?: boolean; copie
     ['Ctrl+Backspace', (c) => c.submit('', 2, true), ['action 2 by word at 1']],
     ['Ctrl+Delete', (c) => c.submit('', 3, true), ['action 3 by word at 1']],
     ['a paste', (c) => adapter(c)('paste', 'two\nlines'), ['two\nlines']],
+    ['a paste of copied source', (c) => c.paste('p', '\\emph{p}'), ['p as \\emph{p}']],
+    ['a paste of a picture alone', (c) => c.paste('', '\\stamp'), ['nothing as \\stamp']],
     ['a paste over a range', (c) => c.submit('p'), ['over the range: p'], { range: true }],
     [
         'a format',

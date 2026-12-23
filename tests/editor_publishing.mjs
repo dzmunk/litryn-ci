@@ -69,7 +69,11 @@ const session = createSessionService({
         frame: {
             src: '',
             contentWindow: {
-                litrynPreview: { observe: () => ({ input: { hasIntent: preedit } }) },
+                litrynPreview: {
+                    observe: () => ({ input: { hasIntent: preedit } }),
+                    selectionState: () => ({ nativeSelection: null }),
+                    isActive: () => true,
+                },
                 litrynPreviewInstallation: { sections: 1 },
             },
         },
@@ -554,11 +558,11 @@ globalThis.document = {
     addEventListener() {},
 };
 // The panel, and the Refusal it shows as written (one bundle: one Refusal class).
-const { createPublishing, Refusal, storySpecs } = await (async () => {
+const { createPublishing, Refusal, objectSpecs, storySpecs } = await (async () => {
     const built = buildSync({
         stdin: {
             contents:
-                "export { createPublishing } from './publishing'; export { storySpecs } from './commands/story_commands'; export { Refusal } from './messages/say';",
+                "export { createPublishing } from './publishing'; export { storySpecs } from './commands/story_commands'; export { objectSpecs } from './commands/object_commands'; export { Refusal } from './messages/say';",
             resolveDir: 'apps/editor/src',
             loader: 'ts',
         },
@@ -575,7 +579,10 @@ const { createPublishing, Refusal, storySpecs } = await (async () => {
 })();
 let queryGate,
     selectGate,
-    queryCalls = 0;
+    queryCalls = 0,
+    // The reading at the session's revision, kept as the root's queries keep it (core/queries.ts):
+    // the panel's reads are the ones a change by the keys it names is planned on.
+    reading = null;
 const selections = [],
     composers = [],
     typographyReads = [];
@@ -602,8 +609,20 @@ const panelPorts = {
     commands: {
         async run(id, arg) {
             const spec = storySpecs.find((s) => s.id === id);
-            if (!spec) return { kind: 'ok' };
-            return spec.run({ services: { session: panelPorts } }, arg);
+            if (spec) return spec.run({ services: { session: panelPorts } }, arg);
+            // A change by the keys it names (Add and Delete Page, an object drawn or placed, Replace)
+            // runs as the registry runs it, on this session and the reading its reads keep.
+            if (id !== 'object.change') return { kind: 'ok' };
+            const services = {
+                session: panelPorts,
+                queries: { publishing: () => panelPorts.readPublishing() },
+                source: { composing: panelPorts.sourceComposition },
+                input: { continuation: panelPorts.continuation },
+                publication: { frame: panelPorts.frame, upToDate: () => panelPorts.upToDate() },
+                onPage: () => false,
+            };
+            const state = () => ({ model: { publishing: reading } });
+            return objectSpecs.find((s) => s.id === id).run({ services, state }, arg);
         },
     },
     // The selection's subject: no object is selected in this panel's checks.
@@ -618,6 +637,8 @@ const panelPorts = {
     disconnected: false,
     sourceComposition: false,
     continuation: { active: false },
+    following: [],
+    waitSlot: async () => {},
     frame: { contentWindow: {} },
     // The outline panel reads through this port; only its refusal is under test here.
     queryOutline: async () => {
@@ -639,7 +660,14 @@ const panelPorts = {
     readComposition: async () => null,
     readPublishing: () => {
         queryCalls++;
-        return queryGate.promise;
+        const at = panelPorts.current;
+        return queryGate.promise.then((result) => {
+            const now = panelPorts.current;
+            const graph = !result?.status && result?.publishing;
+            if (graph && now?.document === at?.document && now?.revision === at?.revision)
+                reading = { key: { document: now.document, revision: now.revision }, graph };
+            return result;
+        });
     },
     selectStory: async (...args) => {
         selections.push(args);
@@ -932,6 +960,8 @@ const exact = (numerator, denominator = '1') => ({
     numerator: String(numerator),
     denominator: String(denominator),
 });
+// The fake page as the graph gives it: its own size, the 8 by 10 inches its SVG's viewBox draws.
+const fakePage = { id: 'p', width: exact(8), height: exact(10) };
 const canvasFrame = {
     id: 'f',
     page: 0,
@@ -1114,7 +1144,7 @@ let context = {
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame],
         },
     },
@@ -1204,7 +1234,7 @@ await control('one pointer owns temporary frame geometry', () => {
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame, { ...canvasFrame, id: 'g', paint: 1 }],
         },
     };
@@ -1245,7 +1275,7 @@ await control('a read keeps a gesture on its publication; a change of it ends th
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame],
         },
     };
@@ -1367,7 +1397,7 @@ await control(
                     fonts: [],
                     graphics: [],
                     images: [],
-                    pages: [{ id: 'p' }],
+                    pages: [fakePage],
                     frames: [canvasFrame],
                 },
             };
@@ -1451,7 +1481,7 @@ await control('a crop pressed while its publication is on its way waits for it',
                 ...{ window: box, placed: box, paint: 0, node: 0 },
             },
         ],
-        pages: [{ id: 'p' }],
+        pages: [fakePage],
         frames: [],
     };
     // The same source, published again (a completion of its pages): another publication.
@@ -1568,7 +1598,7 @@ await control('a press on a handle standing without a current graph waits for it
         fonts: [],
         graphics: [],
         images: [],
-        pages: [{ id: 'p' }],
+        pages: [fakePage],
         frames: [canvasFrame],
     });
     const at = (revision, g = graph()) => ({
@@ -1801,13 +1831,8 @@ await control('a press on a handle standing without a current graph waits for it
     assert.equal(changes.length, 8, 'never twice');
     const activePointers = () =>
         [...heard, ...hostHeard].filter((l) => l.type.startsWith('pointer') && !l.signal.aborted);
-    // Select continues to hear a press outside its layers until the page retires.
-    const active = activePointers();
-    assert.deepEqual(
-        active.map((l) => l.type),
-        ['pointerdown'],
-    );
-    assert(heard.includes(active[0]), 'the page alone listens after the drag lands');
+    // The app tells the canvas of a press outside its layers (`pressed`): it listens for none.
+    assert.deepEqual(activePointers(), [], 'nothing listens after the drag lands');
     assert.deepEqual(reports.filter(Boolean), []);
     // An object of no id is found again only in a tree of the same shape.
     const unnamed = { ...canvasFrame, id: '', node: 0 };
@@ -1832,6 +1857,60 @@ await control('a press on a handle standing without a current graph waits for it
     live = { ...at('6'), tool: 'rectangle' };
     owner.sync(live);
     assert.equal(reports.length, said, 'no message for a tool the person chose');
+    owner.sync(null);
+});
+await control('a press in text goes on from Select to the Text tool it brings', async () => {
+    const page = new SvgElement('svg'),
+        busy = new Set(),
+        doc = {
+            defaultView: null,
+            documentElement: {
+                setAttribute: (name) => busy.add(name),
+                removeAttribute: (name) => busy.delete(name),
+            },
+            addEventListener() {},
+            querySelectorAll: () => [page],
+            createElementNS: (_, name) =>
+                Object.assign(new SvgElement(name), { ownerDocument: doc }),
+        };
+    let revision = 0;
+    const shown = (tool) => ({
+        key: `text:${++revision}`,
+        document: 'p',
+        revision: String(revision),
+        root: doc,
+        ...tool,
+        graph: {
+            bindings: [],
+            values: [],
+            fonts: [],
+            graphics: [],
+            images: [],
+            pages: [{ id: 'p' }],
+            frames: [],
+        },
+    });
+    let live = null;
+    const owner = createCanvasOverlay({ context: () => live, select() {}, report() {} });
+    const draw = (tool) => owner.sync((live = shown(tool)));
+    const { presses } = owner,
+        ended = [];
+    const press = () => {
+        const described = { pointer: 1, client: [1, 1], down: false };
+        presses.wait(described, doc, { released() {}, ended: (why) => ended.push(why) });
+        return described;
+    };
+    // The object chosen with Select is left for the text, which brings the Text tool.
+    draw({ tool: 'select' });
+    const pressed = press();
+    draw({ guidesOnly: true });
+    assert.deepEqual(ended, []);
+    assert(presses.take(pressed), 'it still waits its turn');
+    // A tool that draws takes the page's presses from the text.
+    press();
+    draw({ tool: 'rectangle' });
+    assert.deepEqual(ended, ['tool']);
+    assert.equal(busy.size, 0);
     owner.sync(null);
 });
 await control('a press taken late leaves the keyboard where the person moved it', async () => {
@@ -1861,7 +1940,7 @@ await control('a press taken late leaves the keyboard where the person moved it'
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame],
         },
     });
@@ -1912,7 +1991,7 @@ await control('same-publication graph refresh replaces gesture evidence', () => 
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame],
         },
     };
@@ -1932,7 +2011,7 @@ await control('same-publication graph refresh replaces gesture evidence', () => 
             fonts: [],
             graphics: [],
             images: [],
-            pages: [{ id: 'p' }],
+            pages: [fakePage],
             frames: [canvasFrame],
         },
     };
@@ -2245,8 +2324,10 @@ const beforeReplace = { get: panelPorts.store.get, upToDate: panelPorts.upToDate
 let subject = { kind: 'object', key: '#0', publication: 'p1', what: 'Image', page: 1 };
 panelPorts.store.get = () => ({ ...beforeReplace.get(), selection: { subject } });
 panelPorts.upToDate = () => true;
-const replace = (file, document = 'images') =>
-    listeners.get('image-replace')({ key: '#0', document, file });
+// The picker's file, for the picture `#0` it was opened on, read on `seen`.
+const replace = (file, document = 'images', seen = graph) =>
+    listeners.get('image-replace')({ key: '#0', document, seen, file });
+const turn = () => new Promise((resolve) => setImmediate(resolve));
 const read = (size = png.length) => ({
     size,
     arrayBuffer: async () => Uint8Array.from(png).buffer,
@@ -2284,39 +2365,40 @@ try {
     ]);
     selectGate.resolve();
     await drain();
-    // A file that changed while it was read, an empty one, or a Replace asked on another
-    // document changes nothing and says why.
+    // A file that changed while it was read or an empty one changes nothing and says why; one
+    // for a picture of a document no longer shown changes nothing and says nothing on this one.
     const settled = composers.length;
-    for (const [file, document, said] of [
-        [read(png.length + 1), 'images', /changed while it was read/],
-        [read(0), 'images', /Choose a PNG/],
-        [read(), 'other', /changed meanwhile/],
+    for (const [file, said] of [
+        [read(png.length + 1), /changed while it was read/],
+        [read(0), /Choose a PNG/],
     ]) {
-        replace(file, document);
-        await new Promise((resolve) => setImmediate(resolve));
+        replace(file);
+        await turn();
         assert.match(element('publishing-canvas-error').textContent, said);
     }
-    // A selected node number is local to one graph. Do not follow a pending file
-    // read to a different subject even at the same document revision.
+    replace(read(), 'other');
+    await turn();
+    assert.match(element('publishing-canvas-error').textContent, /Choose a PNG/);
+    assert.equal(composers.length, settled);
+    // The file goes to the picture whose picker it was chosen in, whatever is selected while it is
+    // read: `#0` on the graph it was read on, a node number of that graph's tree.
     const selecting = deferred();
     replace({ size: png.length, arrayBuffer: () => selecting.promise });
     subject = { ...subject, key: '#1' };
-    let late = 0;
-    replace({
-        size: png.length,
-        arrayBuffer() {
-            late++;
-            return Promise.resolve(Uint8Array.from(png).buffer);
-        },
-    });
-    await drain();
-    assert.equal(late, 0, 'a picker for another subject cannot start a file read');
     selecting.resolve(Uint8Array.from(png).buffer);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.match(element('publishing-canvas-error').textContent, /changed meanwhile/);
-    assert.equal(composers.length, settled);
+    await turn();
+    assert.equal(composers.length, settled + 1, 'the picture that opened the picker takes it');
+    assert.equal(composers.at(-1)[0].imageId, '#0');
+    assert.equal(element('publishing-canvas-error').textContent, '');
+    // A node number read on a tree of another shape may name another picture now: nothing is
+    // written on a guess, and the person is asked to select it again.
+    const reshaped = { ...graph, nodes: [{ kind: 'group', id: '', parent: null, owner: 0 }] };
+    replace(read(), 'images', reshaped);
+    await turn();
+    assert.match(element('publishing-canvas-error').textContent, /select the object again/);
+    assert.equal(composers.length, settled + 1);
     console.log(
-        'PASS image Replace: one read, the exact digest and bytes on the picture, its place kept; a changed or empty file and another document refused',
+        'PASS image Replace: one read, the exact digest and bytes on the picture that opened the picker, its place kept; a changed or empty file refused, another document left alone, a node number of another tree shape asked again',
     );
 } finally {
     panelPorts.store.get = beforeReplace.get;
@@ -2324,7 +2406,7 @@ try {
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: originalCrypto });
 }
 
-const objectGraph = { pages: [{ id: 'p' }] };
+const objectGraph = { pages: [fakePage] };
 const imageObject = {
     id: '',
     node: 5,
@@ -2766,7 +2848,7 @@ console.log(
         revision: '1',
         root: doc,
         tool: 'frame',
-        graph: { pages: [{ id: 'p' }], frames: [], images: [], graphics: [] },
+        graph: { pages: [fakePage], frames: [], images: [], graphics: [] },
     };
     const creations = [];
     let feedback = '',
@@ -2815,9 +2897,14 @@ console.log(
     surface = page.children[0].children[0];
     surface.event('pointerdown');
     surface.event('pointermove', { clientX: 2, clientY: 2 });
+    // The source changing meanwhile ends no drawing: it is proposed on the page it was drawn on,
+    // which its change names by key at the session's revision (publishing.ts `createObject`).
+    const drawnOn = current;
     current = { ...current, key: 'draw:2', revision: '2' };
     surface.event('pointerup');
-    assert.equal(creations.length, 1);
+    assert.equal(creations.length, 2);
+    assert.equal(creations[1][2], drawnOn, 'proposed on the page it was drawn on');
+    creations[1][3](false);
     // A press while a read holds the session (no context, its publication and source held)
     // draws: a read refuses no gesture, and what it places waits the read out.
     current = { ...current, key: 'draw:3', revision: '3' };
@@ -2832,9 +2919,9 @@ console.log(
     surface.event('pointermove', { clientX: 4, clientY: 3 });
     surface.event('pointerup');
     assert.equal(feedback, '', 'a read refuses no press');
-    assert.equal(creations.length, 2);
-    assert.equal(creations[1][2], drawn, 'placed on the publication it was drawn on');
-    creations[1][3](false);
+    assert.equal(creations.length, 3);
+    assert.equal(creations[2][2], drawn, 'placed on the publication it was drawn on');
+    creations[2][3](false);
     // A press while a publication of the source is on its way to the page (no context, none
     // held) waits for it: the drag made meanwhile is placed on the page that arrives.
     held = '';
@@ -2842,19 +2929,19 @@ console.log(
     surface.event('pointerdown');
     surface.event('pointerup', { clientX: 4, clientY: 3 });
     assert.equal(feedback, '', 'a publication on its way refuses no press');
-    assert.equal(creations.length, 2);
+    assert.equal(creations.length, 3);
     current = { ...drawn, key: 'draw:3:2' };
     owner.sync(current);
     await new Promise((done) => setTimeout(done, 0));
-    assert.equal(creations.length, 3, 'the drag made meanwhile is placed');
-    assert.deepEqual(creations[2].slice(0, 2), [0, [64, 64, 192, 128]]);
-    assert.equal(creations[2][2], current, 'on the publication that took it');
-    creations[2][3](false);
+    assert.equal(creations.length, 4, 'the drag made meanwhile is placed');
+    assert.deepEqual(creations[3].slice(0, 2), [0, [64, 64, 192, 128]]);
+    assert.equal(creations[3][2], current, 'on the publication that took it');
+    creations[3][3](false);
     owner.sync(null);
     assert.equal(page.children.length, 0);
 }
 console.log(
-    'PASS direct draw owner: one atomic intention, exact grid, Escape, duplicate release, tool/source retirement',
+    'PASS direct draw owner: one atomic intention, exact grid, Escape, duplicate release, tool retirement, a drawing the source changed under proposed on its page',
 );
 
 // A picture drawn while a background read holds the host is placed: the read changes nothing the

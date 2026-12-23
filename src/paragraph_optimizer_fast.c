@@ -127,6 +127,7 @@ typedef struct litryn_optimizer_fast_index
      * reader stays inside one line; the next paragraph's points take their storage over. Space
      * and tracking points are cluster_run entries, ordered by cluster. */
     size_t points;
+    bool vertical; /* Its lines' vertical metrics too. */
     litryn_vector space_runs, tracking_runs;
     size_t space_cursor, tracking_cursor; /* The run of the last read. */
     litryn_vector blocks; /* cluster_block: the runs' storage, carved in order and reused. */
@@ -2064,17 +2065,27 @@ static litryn_result points_release(builder *b)
     f->block_at = 0;
     f->block_used = 0;
     f->points = SIZE_MAX;
+    f->vertical = false;
     return LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_fast_paragraph(builder *b, size_t paragraph)
+litryn_result litryn_optimizer_fast_paragraph(builder *b, size_t paragraph, bool vertical)
 {
-    if (!b->fast || paragraph >= b->text.paragraph_count || b->fast->points == paragraph)
+    if (!b->fast || paragraph >= b->text.paragraph_count)
     {
         return LITRYN_OK;
     }
-    TRY(points_release(b));
-    b->fast->points = paragraph;
+    const bool indexed = b->fast->points == paragraph;
+    vertical = vertical && vertical_indexed(b) && !(indexed && b->fast->vertical);
+    if (indexed && !vertical)
+    {
+        return LITRYN_OK;
+    }
+    if (!indexed)
+    {
+        TRY(points_release(b));
+        b->fast->points = paragraph;
+    }
     const litryn_typesetting_paragraph shaped =
         litryn_typesetting_paragraph_at(&b->text, paragraph);
     const size_t lo = shaped.first_run;
@@ -2093,25 +2104,29 @@ litryn_result litryn_optimizer_fast_paragraph(builder *b, size_t paragraph)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(space_index(b, first_cluster, end_cluster));
-    if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+    if (!indexed)
     {
-        return LITRYN_OK;
-    }
-    TRY(expansion_index(b, lo, end));
-    if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
-    {
-        return LITRYN_OK;
-    }
-    if (vertical_indexed(b))
-    {
-        TRY(vertical_index(b, paragraph, lo, end));
+        TRY(space_index(b, first_cluster, end_cluster));
+        if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+        {
+            return LITRYN_OK;
+        }
+        TRY(expansion_index(b, lo, end));
         if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
         {
             return LITRYN_OK;
         }
     }
-    return tracking_index(b, paragraph, first_cluster, end_cluster);
+    if (vertical)
+    {
+        TRY(vertical_index(b, paragraph, lo, end));
+        b->fast->vertical = true;
+        if (b->report.outcome != LITRYN_PARAGRAPH_OPTIMIZER_READY)
+        {
+            return LITRYN_OK;
+        }
+    }
+    return indexed ? LITRYN_OK : tracking_index(b, paragraph, first_cluster, end_cluster);
 }
 
 void litryn_optimizer_fast_destroy(builder *b)

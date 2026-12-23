@@ -1253,7 +1253,7 @@ static bool story_style_edits(void)
         WRAPPER_STYLES "\\story(s,through:[]){A \\strong{story}.}\r\n", "s", "caption",
         WRAPPER_STYLES "\\story(s,text-style:caption,through:[]){A \\strong{story}.}\r\n"));
     CHECK(wrapper_edit(WRAPPER_STYLES "\\paginate(s){\r\nA.\r\n}\r\n", "s", "base",
-                       WRAPPER_STYLES "\\paginate(s,text-style:base){\r\nA.\r\n}\r\n"));
+                       WRAPPER_STYLES "\\paginate(s, text-style: base){\r\nA.\r\n}\r\n"));
     CHECK(wrapper_edit(WRAPPER_STYLES "\\story(s,through:[]){A.}\r\n", "s", "", NULL));
     /* One written is replaced, or removed with its comma; a \block round the text stays. */
     CHECK(wrapper_edit(WRAPPER_STYLES "\\story(s, text-style: base, through:[]){A.}\r\n", "s",
@@ -1354,8 +1354,8 @@ static bool paragraph_style_changes(void)
         litryn_publishing_paragraph_field field;
         bool inherit;
     } rows[] = {
-        {"s", "s,leading:0.25in", LITRYN_PUBLISHING_LEADING, false},
-        {"s,\n-- [left]\n \n-- [right]\n", "s,leading:0.25in\n-- [left]\n \n-- [right]\n",
+        {"s", "s, leading: 0.25in", LITRYN_PUBLISHING_LEADING, false},
+        {"s,\n-- [left]\n \n-- [right]\n", "s,\nleading: 0.25in\n-- [left]\n \n-- [right]\n",
          LITRYN_PUBLISHING_LEADING, false},
         {"s,space-before:0pt", "s,leading:0.25in,space-before:0pt", LITRYN_PUBLISHING_LEADING,
          false},
@@ -1376,25 +1376,25 @@ static bool paragraph_style_changes(void)
          "\\style(b,leading:18pt",
          LITRYN_PUBLISHING_LEADING, false},
         {"s,space-before:2pt", "s,space-before:0in", LITRYN_PUBLISHING_SPACE_BEFORE, false},
-        {"s", "s,space-after:0in", LITRYN_PUBLISHING_SPACE_AFTER, false},
-        {"s", "s,break-before:column", LITRYN_PUBLISHING_BREAK_BEFORE, false},
+        {"s", "s, space-after: 0in", LITRYN_PUBLISHING_SPACE_AFTER, false},
+        {"s", "s, break-before: column", LITRYN_PUBLISHING_BREAK_BEFORE, false},
         {"s,break-before:column", "s,break-before:column", LITRYN_PUBLISHING_BREAK_BEFORE, false},
         {"s,break-before:page", "s,break-before:column", LITRYN_PUBLISHING_BREAK_BEFORE, false},
         {"s,break-before:none", "s,break-before:column", LITRYN_PUBLISHING_BREAK_BEFORE, false},
         {"s,break-before:page,\n-- keep\r\n space-after:0pt", "s,\n-- keep\r\n space-after:0pt",
          LITRYN_PUBLISHING_BREAK_BEFORE, true},
         {"s,break-before:frame", "s", LITRYN_PUBLISHING_BREAK_BEFORE, true},
-        {"s", "s,keep-with-next:1", LITRYN_PUBLISHING_KEEP_WITH_NEXT, false},
+        {"s", "s, keep-with-next: 1", LITRYN_PUBLISHING_KEEP_WITH_NEXT, false},
         {"s,keep-with-next:1", "s,keep-with-next:1", LITRYN_PUBLISHING_KEEP_WITH_NEXT, false},
         {"s,keep-with-next:0", "s,keep-with-next:1", LITRYN_PUBLISHING_KEEP_WITH_NEXT, false},
         {"s,keep-with-next:3", "s,keep-with-next:1", LITRYN_PUBLISHING_KEEP_WITH_NEXT, false},
         {"s,keep-with-next:1", "s", LITRYN_PUBLISHING_KEEP_WITH_NEXT, true},
-        {"s", "s,orphans:1", LITRYN_PUBLISHING_ORPHANS, false},
+        {"s", "s, orphans: 1", LITRYN_PUBLISHING_ORPHANS, false},
         {"s,widows:2", "s,widows:1", LITRYN_PUBLISHING_WIDOWS, false},
         {"s,widows:1", "s,widows:1", LITRYN_PUBLISHING_WIDOWS, false},
         {"s,orphans:8,\n-- keep\r\n widows:2", "s,\n-- keep\r\n widows:2",
          LITRYN_PUBLISHING_ORPHANS, true},
-        {"s", "s,drop-cap:1", LITRYN_PUBLISHING_DROP_CAP, false},
+        {"s", "s, drop-cap: 1", LITRYN_PUBLISHING_DROP_CAP, false},
         {"s,drop-cap:3", "s,drop-cap:1", LITRYN_PUBLISHING_DROP_CAP, false},
         {"s,drop-cap:1", "s,drop-cap:1", LITRYN_PUBLISHING_DROP_CAP, false},
         {"s,drop-cap:3,drop-cap-letters:2", "s,drop-cap-letters:2", LITRYN_PUBLISHING_DROP_CAP,
@@ -1571,12 +1571,12 @@ static bool text_style_size_boundary(void)
     CHECK(!memcmp(&plan, &sentinel, sizeof(plan)) && bytes[0] == '!');
     family[8] = '"';
     CHECK(litryn_publishing_style_property(r.result, f.source, (litryn_source_id){91}, 1, "s",
-                                           change, bytes, 2014, &plan) == LITRYN_ERROR_LIMIT);
+                                           change, bytes, 2016, &plan) == LITRYN_ERROR_LIMIT);
     CHECK(!memcmp(&plan, &sentinel, sizeof(plan)) && bytes[0] == '!');
     CHECK(litryn_publishing_style_property(r.result, f.source, (litryn_source_id){91}, 1, "s",
                                            change, bytes, sizeof(bytes), &plan) == LITRYN_OK);
-    CHECK(plan.count == 1 && plan.edits[0].insert_length == 2015);
-    CHECK(!memcmp(plan.edits[0].insert, ",font-family:\"", 14));
+    CHECK(plan.count == 1 && plan.edits[0].insert_length == 2017);
+    CHECK(!memcmp(plan.edits[0].insert, ", font-family: \"", 16));
     CHECK(litryn_source_apply(f.source, 1, plan.edits, plan.count) == LITRYN_OK);
     const size_t n = litryn_source_length(f.source);
     static char actual[8192];
@@ -1597,7 +1597,7 @@ static bool text_style_changes(void)
         litryn_presentation_property field;
         bool inherit, boolean;
     } rows[] = {
-        {"", ",font-size:18pt", "", LITRYN_PRESENTATION_SIZE, false, false},
+        {"", ", font-size: 18pt", "", LITRYN_PRESENTATION_SIZE, false, false},
         {",font-size:12pt,\n-- keep\r\n font-weight:400",
          ",font-size:18pt,\n-- keep\r\n font-weight:400", "", LITRYN_PRESENTATION_SIZE, false,
          false},
@@ -2950,13 +2950,13 @@ static bool image_update_and_refusal(void)
     const char fields[] = "\"images/zero.png\",\n-- gap\r\nheight:1in,y:1in,x:1in";
     /* New bytes rewrite the file the image names: the path the editor gives them. A width
      * replaces the height, which goes, and is written after the file. */
-    const char expected_fields[] = "\"" REQUEST_FILE "\",width:288pt,\n-- gap\r\n"
+    const char expected_fields[] = "\"" REQUEST_FILE "\",\nwidth:288pt,\n-- gap\r\n"
                                    "y:216pt,x:144pt)\r\n"
                                    "}";
     /* The same request naming another page moves the declaration to the end of that body. */
     const char moved[] = "\xef\xbb\xbf-- exact\r\n"
                          "\\page(p2,width:8in,height:10in,bleed:0in){\r\n"
-                         "  \\image(\"" REQUEST_FILE "\",width:288pt,\n"
+                         "  \\image(\"" REQUEST_FILE "\",\nwidth:288pt,\n"
                          "-- gap\r\n"
                          "  y:216pt,x:144pt)\r\n"
                          "}\r\n"
@@ -5373,7 +5373,7 @@ static bool paper_and_margins(void)
     } bleeds[] = {
         {"\\paginate(t,bleed:(right:1in, left:3in)){A}\n",
          "\\paginate(t,bleed:(right:144pt, left:3in)){A}\n", LITRYN_OK},
-        {"\\paginate(t){A}\n", "\\paginate(t,bleed:(right:144pt)){A}\n", LITRYN_OK},
+        {"\\paginate(t){A}\n", "\\paginate(t, bleed: (right: 144pt)){A}\n", LITRYN_OK},
         {"\\paginate(t,bleed:1in){A}\n",
          "\\paginate(t,bleed:(top:1in,right:144pt,bottom:1in,left:1in)){A}\n", LITRYN_OK},
         {"\\paginate(t,bleed:(right:2in)){A}\n", "\\paginate(t,bleed:(right:2in)){A}\n", LITRYN_OK},
@@ -5439,9 +5439,13 @@ static bool paper_and_margins(void)
         {"\\paginate(t){A}\n", NULL, 9, LITRYN_ERROR_INVALID_ARGUMENT},
         /* Under the document's paper the paginate gains its own; None leaves the document's. */
         {"\\document(size:a5)\n\\paginate(t){A}\n",
-         "\\document(size:a5)\n\\paginate(t,size:a4){A}\n", 2, LITRYN_OK},
+         "\\document(size:a5)\n"
+         "\\paginate(t, size: a4){A}\n",
+         2, LITRYN_OK},
         {"\\document(size:a5)\n\\paginate(t){A}\n",
-         "\\document(size:a5)\n\\paginate(t,size:a5){A}\n", 3, LITRYN_OK},
+         "\\document(size:a5)\n"
+         "\\paginate(t, size: a5){A}\n",
+         3, LITRYN_OK},
         {"\\document(size:a5)\n\\paginate(t){A}\n", "\\document(size:a5)\n\\paginate(t){A}\n", 0,
          LITRYN_OK},
     };
@@ -5498,7 +5502,7 @@ static bool paper_and_margins(void)
     {
         const char before[] = "\\paginate(t){A}\n";
         char after[64];
-        snprintf(after, sizeof(after), "\\paginate(t,gutter:%s){A}\n", units[i].spelled);
+        snprintf(after, sizeof(after), "\\paginate(t, gutter: %s){A}\n", units[i].spelled);
         CHECK(prepare(&f, before));
         CHECK(build_named_files(&f, before, &r) && r.result);
         char bytes[256];
@@ -5535,12 +5539,12 @@ static bool opentype_style_plans(void)
         {LITRYN_PRESENTATION_CAPS, false, "all",
          "\\style(s,caps:all,figures:oldstyle)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_STYLISTIC_SETS, false, "[1, 3]",
-         "\\style(s,stylistic-sets:[1, 3],figures:oldstyle)\n\\paginate(t){A}\n"},
+         "\\style(s,stylistic-sets:[1,3],figures:oldstyle)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_LIGATURES, false, "false",
          "\\style(s,ligatures:false,figures:oldstyle)\n\\paginate(t){A}\n"},
         /* The other OpenType tags, as source lists them; `[]` none. */
         {LITRYN_PRESENTATION_FEATURES, false, "[\"zero\", \"-calt\"]",
-         "\\style(s,features:[\"zero\", \"-calt\"],figures:oldstyle)\n\\paginate(t){A}\n"},
+         "\\style(s,features:[\"zero\",\"-calt\"],figures:oldstyle)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_FEATURES, false, "[]",
          "\\style(s,features:[],figures:oldstyle)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_FIGURES, true, "", "\\style(s)\n\\paginate(t){A}\n"},
@@ -5620,7 +5624,8 @@ static bool transform_style_plans(void)
         const char *before, *value, *after;
     } edits[] = {
         {LITRYN_PRESENTATION_BASELINE_SHIFT, false, "\\style(s)\n\\paginate(t){A}\n", "-2.5pt",
-         "\\style(s,baseline-shift:-2.5pt)\n\\paginate(t){A}\n"},
+         "\\style(s, baseline-shift: -2.5pt)\n"
+         "\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_BASELINE_SHIFT, false,
          "\\style(s,baseline-shift:2pt)\n\\paginate(t){A}\n", "0.33em",
          "\\style(s,baseline-shift:0.33em)\n\\paginate(t){A}\n"},
@@ -5628,7 +5633,8 @@ static bool transform_style_plans(void)
          "\\style(s,tracking:0.05em)\n\\paginate(t){A}\n", "82%",
          "\\style(s,horizontal-scale:82%,tracking:0.05em)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_VERTICAL_SCALE, false, "\\style(s)\n\\paginate(t){A}\n", "1000%",
-         "\\style(s,vertical-scale:1000%)\n\\paginate(t){A}\n"},
+         "\\style(s, vertical-scale: 1000%)\n"
+         "\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_SLANT, false, "\\style(s,slant:12deg)\n\\paginate(t){A}\n", "-85deg",
          "\\style(s,slant:-85deg)\n\\paginate(t){A}\n"},
         {LITRYN_PRESENTATION_SLANT, true, "\\style(s,slant:12deg)\n\\paginate(t){A}\n", "",
@@ -5851,7 +5857,8 @@ static bool text_stroke_style_plans(void)
          "\\style(s, text-stroke: (paint: black, width: 0.5pt), font-size: 13pt)\n"
          "\\paginate(t){A}\n"},
         {false, "\\style(s,text-stroke:black)\n\\paginate(t){A}\n", "(width: 1pt, join: round)",
-         "\\style(s,text-stroke:(width: 1pt, join: round))\n\\paginate(t){A}\n"},
+         "\\style(s,text-stroke:(width:1pt,join:round))\n"
+         "\\paginate(t){A}\n"},
         {false, "\\style(s,text-stroke:black)\n\\paginate(t){A}\n", "none",
          "\\style(s,text-stroke:none)\n\\paginate(t){A}\n"},
         {true, "\\style(s,text-stroke:(width:2pt))\n\\paginate(t){A}\n", "",
@@ -6035,16 +6042,16 @@ static bool graphic_paint_plans(void)
     static const char *const painted[] = {
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n",
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n",
-        "\\ellipse(fill: sky, x:1in,y:1in,width:1in,height:1in,stroke:black)\n",
-        "\\line(stroke: rust, x:1in,y:1in,to:(x:1in,y:1in))\n",
-        "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint: rust, width:2pt))\n",
+        "\\ellipse(fill:sky,x:1in,y:1in,width:1in,height:1in,stroke:black)\n",
+        "\\line(stroke:rust,x:1in,y:1in,to:(x:1in,y:1in))\n",
+        "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,width:2pt))\n",
         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,width:2pt))\n",
         /* A path with no option list gains one; a path's fill is written as a rectangle's. */
         "\\path(fill: rust){\\to(x:1in,y:1in)}\n",
-        "\\path(fill: rust, stroke:black){\\to(x:1in,y:1in)}\n",
+        "\\path(fill:rust,stroke:black){\\to(x:1in,y:1in)}\n",
         /* A drawn outline's fill likewise, replaced or added; with no option list, a list of its
          * own after its name, before a boolean's body. */
-        "\\o(fill:rust)\n", "\\o(fill: rust, x:1in)\n", "\\o(fill: rust)\n",
+        "\\o(fill:rust)\n", "\\o(fill:rust,x:1in)\n", "\\o(fill: rust)\n",
         "\\union(fill: rust){\\o \\o(x:1in)}\n"};
     for (size_t i = 0; i < 12; ++i)
     {
@@ -6110,7 +6117,7 @@ static bool fill_none_plans(void)
          "\\rectangle(" PLACED ",style:based,fill:none)", 0, ""},
         {"\\ellipse(" PLACED ",fill:rust)", "\\ellipse(" PLACED ",fill:none)", 0,
          "\\style(for:\\ellipse,fill:black)\n"},
-        {"\\rectangle(" PLACED ",style:card)", "\\rectangle(fill: none, " PLACED ",style:card)", 0,
+        {"\\rectangle(" PLACED ",style:card)", "\\rectangle(fill:none," PLACED ",style:card)", 0,
          ""},
         /* A style that gives no fill covers nothing. */
         {"\\rectangle(" PLACED ",style:lined,fill:rust)", "\\rectangle(" PLACED ",style:lined)", 0,
@@ -6340,7 +6347,7 @@ static bool graphic_line_plans(void)
         const char *line;
     } planned[] = {
         /* A line with none written gains a record, first in its list. */
-        {0, 1, "0.5", false, "\\line(stroke: (width: 0.5pt), x:1in,y:1in,to:(x:1in,y:1in))\n"},
+        {0, 1, "0.5", false, "\\line(stroke:(width:0.5pt),x:1in,y:1in,to:(x:1in,y:1in))\n"},
         {0, 1, "0.5", true, "\\line(stroke:(width:0.5pt),x:1in,y:1in,to:(x:1in,y:1in))\n"},
         /* A shape written with no option list gains one, before its body. */
         {10, 1, "2", false, "\\path(stroke: (width: 2pt)){\\to(x:1in,y:1in)}\n"},
@@ -6348,21 +6355,21 @@ static bool graphic_line_plans(void)
         {12, 5, "inside", false, "\\union(stroke: (position: inside)){\\ring \\ring(x:1in)}\n"},
         /* A bare paint becomes the record's paint. */
         {1, 2, "dashed", false,
-         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint: rust, dash: [3pt, 2pt]))\n"},
+         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,dash:[3pt,2pt]))\n"},
         /* A record: replaced, added after its last part, or a default removed; a record left with
          * its paint alone becomes that paint. */
         {2, 1, "3", false, "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,width:3pt))\n"},
         {2, 3, "round", false,
-         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,width:2pt, cap: round))\n"},
+         "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:(paint:rust,width:2pt,cap:round))\n"},
         {2, 1, "1", false, "\\line(x:1in,y:1in,to:(x:1in,y:1in),stroke:rust)\n"},
         /* A line's record left empty: the line's own stroke. */
         {3, 1, "1.0", false, "\\line(x:1in,y:1in,to:(x:1in,y:1in))\n"},
         {6, 3, "butt", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:rust)\n"},
         /* An open path's end; a filled closed path aligned outside. */
-        {7, 7, "arrow", false, "\\path(stroke:(paint: black, end: arrow)){\\to(x:1in,y:1in)}\n"},
+        {7, 7, "arrow", false, "\\path(stroke:(paint:black,end:arrow)){\\to(x:1in,y:1in)}\n"},
         {8, 5, "outside", false,
-         "\\path(fill:rust,stroke:(paint: black, position: outside)){\\to(x:1in,y:0in)"
-         "\\to(x:0in,y:1in)\\close}\n"}};
+         "\\path(fill:rust,stroke:(paint:black,position:outside)){\\to(x:1in,y:0in)\\to(x:0in,y:"
+         "1in)\\close}\n"}};
 
     for (size_t i = 0; i < sizeof(planned) / sizeof(planned[0]); ++i)
     {
@@ -6549,14 +6556,13 @@ static bool box_edit_plans(void)
         const char *after;
     } planned[] = {
         /* Added after the subject, readable or compact. */
-        {"a", 0, 0, "rust", false, "\\frame(a,fill: rust, x:1in,y:1in,width:2in,height:1in){A}\n"},
+        {"a", 0, 0, "rust", false, "\\frame(a,fill:rust,x:1in,y:1in,width:2in,height:1in){A}\n"},
         {"a", 0, 0, "sky", true, "\\frame(a,fill:sky,x:1in,y:1in,width:2in,height:1in){A}\n"},
         {"a", 0, 1, "white", false,
-         "\\frame(a,stroke: white, x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,stroke:white,x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* A whole stroke may be a gradient (LANGUAGE §5). */
-        {"a", 0, 1, "sky", false, "\\frame(a,stroke: sky, x:1in,y:1in,width:2in,height:1in){A}\n"},
-        {"a", 0, 3, "4.5", false,
-         "\\frame(a,corner: 4.5pt, x:1in,y:1in,width:2in,height:1in){A}\n"},
+        {"a", 0, 1, "sky", false, "\\frame(a,stroke:sky,x:1in,y:1in,width:2in,height:1in){A}\n"},
+        {"a", 0, 3, "4.5", false, "\\frame(a,corner:4.5pt,x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* Replaced in place; `none` written over a paint, standing over what a style gives. */
         {"b", 1, 0, "paper", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,fill:paper,stroke:black){B}\n"},
@@ -6589,22 +6595,22 @@ static bool box_edit_plans(void)
          "\\frame(j,x:1in,y:1in,width:2in,height:1in,corner:4pt,stroke:(bottom:(paint:rust,width:"
          "2pt))){J}\n"},
         {"j", 11, 33, "", false,
-         "\\frame(j,x:1in,y:1in,width:2in,height:1in,corner:(top-right: 4pt, bottom-right: 4pt, "
-         "bottom-left: 4pt),stroke:(top:black,bottom:(paint:rust,width:2pt))){J}\n"},
+         "\\frame(j,x:1in,y:1in,width:2in,height:1in,corner:(top-right:4pt,bottom-right:4pt,"
+         "bottom-left:4pt),stroke:(top:black,bottom:(paint:rust,width:2pt))){J}\n"},
         /* A record's paint is added first, and its width merged as the shape inspector's. */
         {"c", 2, 1, "rust", false,
-         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(paint: rust, width:2pt),"
+         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(paint:rust,width:2pt),"
          "corner:soft){C}\n"},
         {"e", 6, 1, "black", false,
          "\\frame(e,x:1in,y:1in,width:2in,height:1in,stroke:(paint:black,width:2pt)){E}\n"},
         {"e", 6, 2, "1", false,
          "\\frame(e,x:1in,y:1in,width:2in,height:1in,stroke:(paint:rust,width:1pt)){E}\n"},
         {"b", 1, 2, "0.5", false,
-         "\\frame(b,x:1in,y:1in,width:2in,height:1in,fill:rust,stroke:(paint: black, width: "
-         "0.5pt)){B}\n"},
+         "\\frame(b,x:1in,y:1in,width:2in,height:1in,fill:rust,stroke:(paint:black,width:0.5pt)){B}"
+         "\n"},
         /* A column rule's paint by name, in place of the line written there; none removes it. */
         {"a", 0, 32, "rust", false,
-         "\\frame(a,column-rule: rust, x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,column-rule:rust,x:1in,y:1in,width:2in,height:1in){A}\n"},
         {"g", 8, 32, "black", false,
          "\\frame(g,x:1in,y:1in,width:2in,height:1in,columns:2,column-rule:black){G}\n"},
         {"g", 8, 32, "none", false, "\\frame(g,x:1in,y:1in,width:2in,height:1in,columns:2){G}\n"},
@@ -6612,7 +6618,7 @@ static bool box_edit_plans(void)
         {"g", 8, 32, "sky", false,
          "\\frame(g,x:1in,y:1in,width:2in,height:1in,columns:2,column-rule:sky){G}\n"},
         {"a", 0, 4, "sky", false,
-         "\\frame(a,stroke: (top: sky), x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,stroke:(top:sky),x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* One radius replaces a record; zero is written. */
         {"d", 3, 3, "6", false,
          "\\frame(d,x:1in,y:1in,width:2in,height:1in,stroke:fine-rule,corner:6pt){D}\n"},
@@ -6620,10 +6626,10 @@ static bool box_edit_plans(void)
          "\\frame(d,x:1in,y:1in,width:2in,height:1in,stroke:fine-rule,corner:0pt){D}\n"},
         /* A rectangle's corner, by its #N. */
         {"#", 4, 3, "2", false,
-         "\\rectangle(corner: 2pt, x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
+         "\\rectangle(corner:2pt,x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
         /* A rectangle's and an ellipse's whole stroke, by its #N: a colour or a gradient. */
         {"#", 4, 1, "rust", false,
-         "\\rectangle(stroke: rust, x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
+         "\\rectangle(stroke:rust,x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
         {"#1", 5, 1, "sky", true,
          "\\ellipse(stroke:sky,x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
 
@@ -6697,8 +6703,8 @@ static bool box_edit_plans(void)
                  "\\let(rust:(r:180,g:80,b:40))\n\\page(p1,width:8in,height:10in){\n"
                  "\\frame(a,x:1in,y:1in,width:2in,height:1in,stroke:%s){A}\n}\n",
                  line);
-        snprintf(edited, sizeof edited, "stroke:(top: %s, right: %s, bottom: %s, left: %s)",
-                 changed, line, line, line);
+        snprintf(edited, sizeof edited, "stroke:(top:%s,right:%s,bottom:%s,left:%s)", changed, line,
+                 line, line);
         snprintf(expected, sizeof expected,
                  "\\let(rust:(r:180,g:80,b:40))\n\\page(p1,width:8in,height:10in){\n"
                  "\\frame(a,x:1in,y:1in,width:2in,height:1in,%s){A}\n}\n",
@@ -6742,10 +6748,10 @@ static bool style_box_plans(void)
         const char *value;
         const char *after;
     } planned[] = {
-        {1, 16, "rust", "\\style(plain,fill: rust, font-size:9pt)\n"},
-        {1, 20, "black", "\\style(plain,stroke: (top: black), font-size:9pt)\n"},
-        {1, 28, "4.5", "\\style(plain,inset: 4.5pt, font-size:9pt)\n"},
-        {1, 29, "text", "\\style(plain,box-width: text, font-size:9pt)\n"},
+        {1, 16, "rust", "\\style(plain,fill:rust,font-size:9pt)\n"},
+        {1, 20, "black", "\\style(plain,stroke:(top:black),font-size:9pt)\n"},
+        {1, 28, "4.5", "\\style(plain,inset:4.5pt,font-size:9pt)\n"},
+        {1, 29, "text", "\\style(plain,box-width:text,font-size:9pt)\n"},
         /* `none` and `column` written as typed; empty takes the style's own option away. */
         {2, 16, "none", "\\style(boxed,fill:none,inset:soft,box-width:2in)\n"},
         {2, 16, "", "\\style(boxed,inset:soft,box-width:2in)\n"},
@@ -6753,7 +6759,7 @@ static bool style_box_plans(void)
         {2, 29, "", "\\style(boxed,fill:rust,inset:soft)\n"},
         {2, 28, "", "\\style(boxed,fill:rust,box-width:2in)\n"},
         {2, 29, "36", "\\style(boxed,fill:rust,inset:soft,box-width:36pt)\n"},
-        {2, 19, "2", "\\style(boxed,corner: 2pt, fill:rust,inset:soft,box-width:2in)\n"},
+        {2, 19, "2", "\\style(boxed,corner:2pt,fill:rust,inset:soft,box-width:2in)\n"},
         /* A rule below added after the rule above, then its width merged into it. */
         {4, 22, "rust",
          "\\style(ruled, stroke: (top: (paint: rust, width: 1.5pt), bottom: rust), inset: (top: "
@@ -6999,13 +7005,13 @@ static bool corner_and_styled_plans(void)
     } planned[] = {
         /* None written: a record of that corner. */
         {"a", 0, 33, "6", false,
-         "\\frame(a,corner: (top-left: 6pt), x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,corner:(top-left:6pt),x:1in,y:1in,width:2in,height:1in){A}\n"},
         {"a", 0, 35, "1.5", true,
          "\\frame(a,corner:(bottom-right:1.5pt),x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* One length: the record of four, the others as written. */
         {"b", 1, 34, "6", false,
-         "\\frame(b,x:1in,y:1in,width:2in,height:1in,corner:(top-left: 3mm, top-right: 6pt, "
-         "bottom-right: 3mm, bottom-left: 3mm)){B}\n"},
+         "\\frame(b,x:1in,y:1in,width:2in,height:1in,corner:(top-left:3mm,top-right:6pt,bottom-"
+         "right:3mm,bottom-left:3mm)){B}\n"},
         {"b", 1, 33, "0", true,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,corner:(top-left:0pt,top-right:3mm,"
          "bottom-right:3mm,bottom-left:3mm)){B}\n"},
@@ -7017,8 +7023,8 @@ static bool corner_and_styled_plans(void)
         {"c", 2, 33, "6", false,
          "\\frame(c,x:1in,y:1in,width:2in,height:1in,corner:(top-left:6pt,bottom-right:5pt)){C}\n"},
         {"c", 2, 34, "1", false,
-         "\\frame(c,x:1in,y:1in,width:2in,height:1in,corner:(top-left:2pt,bottom-right:5pt, "
-         "top-right: 1pt)){C}\n"},
+         "\\frame(c,x:1in,y:1in,width:2in,height:1in,corner:(top-left:2pt,bottom-right:5pt,top-"
+         "right:1pt)){C}\n"},
         {"c", 2, 33, "0", false,
          "\\frame(c,x:1in,y:1in,width:2in,height:1in,corner:(top-left:0pt,bottom-right:5pt)){C}\n"},
         {"c", 2, 33, "", false,
@@ -7029,28 +7035,27 @@ static bool corner_and_styled_plans(void)
         /* What the frame takes from its style: its own option, the part changed alone, which
          * merges by name with the style's. */
         {"s", 6, 2, "3", false,
-         "\\frame(s,stroke: (width: 3pt), x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
+         "\\frame(s,stroke:(width:3pt),x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"s", 6, 1, "black", true,
          "\\frame(s,stroke:black,x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"s", 6, 1, "none", false,
-         "\\frame(s,stroke: none, x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
+         "\\frame(s,stroke:none,x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"s", 6, 0, "none", false,
-         "\\frame(s,fill: none, x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
+         "\\frame(s,fill:none,x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"s", 6, 3, "0", false,
-         "\\frame(s,corner: 0pt, x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
+         "\\frame(s,corner:0pt,x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"s", 6, 34, "6", false,
-         "\\frame(s,corner: (top-right: 6pt), x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
+         "\\frame(s,corner:(top-right:6pt),x:1in,y:1in,width:2in,height:1in,style:boxed){S}\n"},
         {"t", 7, 8, "3", false,
-         "\\frame(t,stroke: (top: (width: 3pt)), x:1in,y:1in,width:2in,height:1in,style:edged)"
-         "{T}\n"},
+         "\\frame(t,stroke:(top:(width:3pt)),x:1in,y:1in,width:2in,height:1in,style:edged){T}\n"},
         {"t", 7, 4, "none", true,
          "\\frame(t,stroke:(top:none),x:1in,y:1in,width:2in,height:1in,style:edged){T}\n"},
         {"t", 7, 33, "0", false,
-         "\\frame(t,corner: (top-left: 0pt), x:1in,y:1in,width:2in,height:1in,style:edged){T}\n"},
+         "\\frame(t,corner:(top-left:0pt),x:1in,y:1in,width:2in,height:1in,style:edged){T}\n"},
         /* A rectangle by its #N, and a style's box by its name. */
         {"#", 8, 35, "2", false,
-         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,corner:(top-left: 4pt, "
-         "top-right: 4pt, bottom-right: 2pt, bottom-left: 4pt))\n"},
+         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,corner:(top-left:4pt,top-right:"
+         "4pt,bottom-right:2pt,bottom-left:4pt))\n"},
         /* A spaced call keeps its spacing on both sides of the new option. */
         {"u", 9, 2, "3", false,
          "\\frame(u, stroke: (width: 3pt), x:1in, y:1in, width:2in, height:1in, style:boxed){U}\n"},
@@ -7237,22 +7242,22 @@ static bool edge_edit_plans(void)
     } planned[] = {
         /* Nothing stroked: the edge alone. */
         {"a", 0, 4, "rust", false,
-         "\\frame(a,stroke: (top: rust), x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,stroke:(top:rust),x:1in,y:1in,width:2in,height:1in){A}\n"},
         {"a", 0, 6, "black", true,
          "\\frame(a,stroke:(bottom:black),x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* An edge record: an edge added after the others, written `none`, taken away, or its line
          * changed. */
         {"b", 1, 5, "rust", false,
-         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:rust,"
-         "width:2pt), right: rust)){B}\n"},
+         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:rust,width:"
+         "2pt),right:rust)){B}\n"},
         {"b", 1, 4, "none", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:none,bottom:(paint:rust,"
          "width:2pt))){B}\n"},
         {"b", 1, 4, "", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(bottom:(paint:rust,width:2pt))){B}\n"},
         {"b", 1, 9, "2", false,
-         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:rust,"
-         "width:2pt), right: (width: 2pt))){B}\n"},
+         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:rust,width:"
+         "2pt),right:(width:2pt))){B}\n"},
         {"b", 1, 6, "black", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:black,"
          "width:2pt))){B}\n"},
@@ -7260,60 +7265,60 @@ static bool edge_edit_plans(void)
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:rust,"
          "width:3pt))){B}\n"},
         {"b", 1, 8, "2", false,
-         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width: 2pt),"
-         "bottom:(paint:rust,width:2pt))){B}\n"},
+         "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint:black,width:2pt),bottom:("
+         "paint:rust,width:2pt))){B}\n"},
         /* An edge whose record writes no paint is black: its paint written, or its width. */
         {"g", 6, 4, "black", false,
-         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width:2pt))){G}\n"},
+         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint:black,width:2pt))){G}\n"},
         {"g", 6, 8, "3", false,
          "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:3pt))){G}\n"},
         /* One line becomes its four edges, the chosen one changed or written `none`. */
         {"c", 2, 6, "black", false,
-         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top: rust, right: rust, bottom: "
-         "black, left: rust)){C}\n"},
+         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top:rust,right:rust,bottom:black,left:"
+         "rust)){C}\n"},
         {"c", 2, 7, "none", false,
-         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top: rust, right: rust, bottom: "
-         "rust, left: none)){C}\n"},
+         "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top:rust,right:rust,bottom:rust,left:"
+         "none)){C}\n"},
         {"c", 2, 8, "2", true,
          "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint:rust,width:2pt),"
          "right:rust,bottom:rust,left:rust)){C}\n"},
         {"d", 3, 4, "black", false,
-         "\\frame(d,x:1in,y:1in,width:2in,height:1in,stroke:(top: (paint:black,width:w,"
-         "dash:[1pt]), right: (paint:rust,width:w,dash:[1pt]), bottom: (paint:rust,width:w,"
-         "dash:[1pt]), left: (paint:rust,width:w,dash:[1pt]))){D}\n"},
+         "\\frame(d,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint:black,width:w,dash:[1pt]),"
+         "right:(paint:rust,width:w,dash:[1pt]),bottom:(paint:rust,width:w,dash:[1pt]),left:(paint:"
+         "rust,width:w,dash:[1pt]))){D}\n"},
         /* A rounded box's line written out by edge, its corner kept; an edge record rounded. */
         {"e", 4, 4, "black", false,
-         "\\frame(e,x:1in,y:1in,width:2in,height:1in,stroke:(top: black, right: rust, bottom: "
-         "rust, left: rust),corner:2pt){E}\n"},
+         "\\frame(e,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,right:rust,bottom:rust,left:"
+         "rust),corner:2pt){E}\n"},
         {"b", 1, 3, "2", false,
-         "\\frame(b,corner: 2pt, x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:"
-         "(paint:rust,width:2pt))){B}\n"},
+         "\\frame(b,corner:2pt,x:1in,y:1in,width:2in,height:1in,stroke:(top:black,bottom:(paint:"
+         "rust,width:2pt))){B}\n"},
         {"h", 7, 5, "none", false,
-         "\\frame(h,x:1in,y:1in,width:2in,height:1in,stroke:(top: fine-rule, right: none, "
-         "bottom: fine-rule, left: fine-rule)){H}\n"},
+         "\\frame(h,x:1in,y:1in,width:2in,height:1in,stroke:(top:fine-rule,right:none,bottom:fine-"
+         "rule,left:fine-rule)){H}\n"},
         /* Nothing stroked: an edge's width alone, its paint the default. */
         {"a", 0, 8, "2", false,
-         "\\frame(a,stroke: (top: (width: 2pt)), x:1in,y:1in,width:2in,height:1in){A}\n"},
+         "\\frame(a,stroke:(top:(width:2pt)),x:1in,y:1in,width:2in,height:1in){A}\n"},
         /* A rectangle by its #N: an edge added, or written `none`; its last edge taken away takes
          * the stroke. */
         {"#", 5, 4, "black", false,
-         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule, top: "
-         "black))\n"},
+         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule,top:black))"
+         "\n"},
         {"#", 5, 7, "none", false,
          "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:none))\n"},
         {"#", 5, 7, "", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
         /* A shape's default outline (LANGUAGE §5) is a black line, written out by edge as one. */
         {"1", 8, 4, "rust", false,
-         "\\rectangle(stroke: (top: rust, right: black, bottom: black, left: black), x:1in,y:1in,"
-         "width:1in,height:1in)\n"},
+         "\\rectangle(stroke:(top:rust,right:black,bottom:black,left:black),x:1in,y:1in,width:1in,"
+         "height:1in)\n"},
         {"1", 8, 9, "2", true,
          "\\rectangle(stroke:(top:black,right:(paint:black,width:2pt),bottom:black,left:black),"
          "x:1in,y:1in,width:1in,height:1in)\n"},
         {"1", 8, 7, "none", false,
-         "\\rectangle(stroke: (top: black, right: black, bottom: black, left: none), x:1in,y:1in,"
-         "width:1in,height:1in)\n"},
+         "\\rectangle(stroke:(top:black,right:black,bottom:black,left:none),x:1in,y:1in,width:1in,"
+         "height:1in)\n"},
         /* No stroke is written `none`; taken away, a shape without a fill draws its outline. */
-        {"1", 8, 1, "none", false, "\\rectangle(stroke: none, x:1in,y:1in,width:1in,height:1in)\n"},
+        {"1", 8, 1, "none", false, "\\rectangle(stroke:none,x:1in,y:1in,width:1in,height:1in)\n"},
         {"2", 9, 7, "none", false,
          "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:(left:none))\n"},
         {"2", 9, 7, "", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in)\n"},
@@ -7452,7 +7457,7 @@ static bool counter_style_plans(void)
          ",numbering:roman)\n\\paginate(t){A}\n"},
         {"\\style(for:\\equation,numbering:arabic,reset-at:none)\n\\paginate(t){A}\n", 7, 0, "", 1,
          "2",
-         "\\style(for:\\equation,numbering:arabic,reset-at:\\heading(level: 2))\n"
+         "\\style(for:\\equation,numbering:arabic,reset-at:\\heading(level:2))\n"
          "\\paginate(t){A}\n"},
         /* An empty value removes the option. */
         {"\\style(for:\\table,numbering:roman,font-size:9pt)\n\\paginate(t){A}\n", 4, 0, "", 0, "",
@@ -7878,7 +7883,8 @@ static bool margin_text_plans(void)
          0,
          {T},
          {"Draft\\tab\\tab x"},
-         "\\document(header:{Draft\\tab\\tab x},size: a5)\n\\paginate(t){A}\n"},
+         "\\document(header: {Draft\\tab\\tab x}, size: a5)\n"
+         "\\paginate(t){A}\n"},
         {"\\document(footer: {x})\n\\paginate(t){A}\n",
          "",
          1,
@@ -7905,13 +7911,14 @@ static bool margin_text_plans(void)
          0,
          {U, N, U, U, T},
          {0, 0, 0, 0, "\\ref(\\heading)"},
-         "\\paginate(t,header:(first: none, rest: {\\ref(\\heading)})){A}\n"},
+         "\\paginate(t, header: (first: none, rest: {\\ref(\\heading)})){A}\n"},
         {"\\paginate{A}\n\\page(p, width: 4in, height: 4in){}\n",
          "p",
          1,
          {T},
          {"P"},
-         "\\paginate{A}\n\\page(p,footer:{P}, width: 4in, height: 4in){}\n"},
+         "\\paginate{A}\n"
+         "\\page(p, footer: {P}, width: 4in, height: 4in){}\n"},
     };
     for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
     {
@@ -8143,18 +8150,18 @@ static bool print_colour_plans(void)
         const char *value, *after;
     } edits[] = {
         {"#0", 0, "(c: 80%, m: 10.5%, y: 0%, k: 20%)",
-         "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(c: 80%, m: 10.5%, y: 0%, k: 20%))"},
+         "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(c:80%,m:10.5%,y:0%,k:20%))"},
         {"#1", 0, "(c: 0%, m: 0%, y: 0%, k: 100%)",
-         "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(c: 0%, m: 0%, y: 0%, k: 100%),"
+         "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(c:0%,m:0%,y:0%,k:100%),"
          "overprint:fill)"},
         {"#2", 0, "(c: 0%, m: 0%, y: 0%, k: 60%)",
-         "\\line(stroke: (c: 0%, m: 0%, y: 0%, k: 60%), x:0in,y:0in,to:(x:1in,y:0in))"},
+         "\\line(stroke:(c:0%,m:0%,y:0%,k:60%),x:0in,y:0in,to:(x:1in,y:0in))"},
         {"#0", 1, "both",
-         "\\rectangle(overprint: both, x:0in,y:0in,width:1in,height:1in,fill:(r:1,g:2,b:3))"},
+         "\\rectangle(overprint:both,x:0in,y:0in,width:1in,height:1in,fill:(r:1,g:2,b:3))"},
         {"#1", 1, "stroke",
          "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:black,overprint:stroke)"},
         {"#1", 1, "none", "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:black)"},
-        {"#2", 1, "stroke", "\\line(overprint: stroke, x:0in,y:0in,to:(x:1in,y:0in))"},
+        {"#2", 1, "stroke", "\\line(overprint:stroke,x:0in,y:0in,to:(x:1in,y:0in))"},
     };
 
     for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
@@ -8291,7 +8298,7 @@ static bool many_non_printing_layers(void)
     char *field = strstr(after, "[L17]");
     CHECK(field);
     const char *rest = strstr(before, "[L17]") + 5;
-    CHECK(snprintf(field, sizeof(after) - (size_t)(field - after), "[L3, L25, L39]%s", rest) > 0);
+    CHECK(snprintf(field, sizeof(after) - (size_t)(field - after), "[L3,L25,L39]%s", rest) > 0);
     CHECK(apply_edit(&f, &edit, 1, after));
     litryn_publishing_report_destroy(&r);
     CHECK(!memory.live_count && !memory.metadata_error);
@@ -8315,7 +8322,8 @@ static bool document_identity(void)
         {"\\document(title:\"Old\")\n\\paginate(t){A}\n", 0, "A \"new\" one",
          "\\document(title:\"A \\\"new\\\" one\")\n\\paginate(t){A}\n"},
         {"\\document(title:\"Old\")\n\\paginate(t){A}\n", 3, "river,  survey ,",
-         "\\document(keywords:[\"river\", \"survey\"],title:\"Old\")\n\\paginate(t){A}\n"},
+         "\\document(keywords:[\"river\",\"survey\"],title:\"Old\")\n"
+         "\\paginate(t){A}\n"},
         /* Clearing removes the field, as an empty one reads as no value; the last one its list. */
         {"\\document(title:\"Old\",keywords:[\"k\"])\n\\paginate(t){A}\n", 0, "",
          "\\document(keywords:[\"k\"])\n\\paginate(t){A}\n"},

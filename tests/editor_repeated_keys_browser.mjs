@@ -12,6 +12,7 @@ import {
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -29,7 +30,9 @@ const app =
           });
 
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
-const inStory = (text) => blank.replace('\\paginate(text){}', '\\paginate(text){' + text + '}');
+const inStory = (text) => storySource('', text);
+// The text deleted, its braces stand together.
+const emptied = '\\paginate(text){}\n';
 const presses = 1760;
 const markers = (n) => inStory('\\blankline\n\n'.repeat(n) + '\\blankline');
 const full = markers(presses);
@@ -128,11 +131,11 @@ try {
             await b.repeat('Enter', presses, interval);
             if (!immediate) await shown(full);
             await b.repeat('Backspace', presses + (immediate ? 4 : 1), interval);
-            await shown(blank);
+            await shown(emptied);
             await b.key('z', ['Control']);
             await shown(full);
             await b.key('y', ['Control']);
-            await shown(blank);
+            await shown(emptied);
             await checkListeners(b);
         }
         // Delay one exchange so that a full run of real key events arrives
@@ -158,15 +161,15 @@ try {
         await b.repeat('Backspace', cycle + 1, 16);
         await b.repeat('Enter', cycle, 16);
         await b.repeat('Backspace', cycle + 1, 16);
-        await shown(blank);
+        await shown(emptied);
         await b.key('z', ['Control']);
         await shown(markers(cycle));
         await b.key('y', ['Control']);
-        await shown(blank);
+        await shown(emptied);
         await b.type('Z');
         await shown(inStory('Z'));
         await b.key('z', ['Control']);
-        await shown(blank);
+        await shown(emptied);
         await checkListeners(b);
     });
     console.log(

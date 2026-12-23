@@ -97,7 +97,7 @@ function alternative(ui: UiContext, facts: () => ImageFacts | null, shows: Shown
 
 /** Replace: the file chosen goes to Pages' owner of placing, which converts it when it must. */
 function imageRows(ui: UiContext, facts: () => ImageFacts | null, shows: Shown) {
-    const replace = replacement(ui, facts, {
+    const replace = replacement(ui, {
         test: 'image.replace',
         file: { test: 'image.replace-file' },
     });

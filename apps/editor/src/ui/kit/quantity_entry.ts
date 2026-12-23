@@ -4,7 +4,7 @@
 // the field's unit (`12pt+2` is `14pt`), and bare numbers alone stay bare (`12+2` is `14`);
 // `*1.5` and `/2` scale the field's current value; one term is kept as typed (`1in` in a
 // millimetre field is written `1in`).
-import { type Decimal, add, decimal, parseQuantity, spell } from './quantity';
+import { type Decimal, add, decimal, parseQuantity, pointed, spell } from './quantity';
 
 type Term = { value: Decimal; unit: string };
 
@@ -95,7 +95,7 @@ export function evaluateEntry(
     units: readonly string[],
     unit?: string,
 ): string | null {
-    const entry = text.trim().replace(/×/g, '*').replace(/÷/g, '/');
+    const entry = pointed(text).trim().replace(/×/g, '*').replace(/÷/g, '/');
     const scaling = /^([*/])\s*(\S+)$/.exec(entry);
     if (scaling)
         return NUMBER.test(scaling[2]) ? scale(scaling[1], scaling[2], current, units) : null;

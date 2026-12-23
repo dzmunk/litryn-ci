@@ -318,7 +318,7 @@ static size_t fill_lanes(builder *b, size_t at, size_t end, unsigned lanes, size
  * region's top; a region whose first lane takes none is passed over, as a line that does not fit
  * is. The virtual overset suffix stacks them in one lane. With footnotes the lines a region holds
  * are one part: the notes they reference stand below it in that region's area, as a line's do
- * (litryn_optimizer_note_demand), and a part is as many lines as fit above their own notes. Every
+ * (litryn_optimizer_note_fits), and a part is as many lines as fit above their own notes. Every
  * test of a region's extent is litryn_optimizer_fits, so a balancing trial learns where its
  * outcome would change. */
 litryn_result litryn_optimizer_place_lanes(builder *b, unsigned lanes, size_t first, size_t end)
@@ -361,14 +361,12 @@ litryn_result litryn_optimizer_place_lanes(builder *b, unsigned lanes, size_t fi
         litryn_layout_unit band;
         TRY(litryn_optimizer_least_band(ls, at, end, lanes, &band));
         /* The notes of the lines [at, at + count). */
-        size_t notes_first = 0;
-        size_t notes_last = 0;
-        litryn_layout_unit demand = 0;
-        bool placeable = litryn_optimizer_note_demand(b, &b->cursor, ls[at].selected.logical_start,
-                                                      ls[end - 1].selected.consumed_boundary,
-                                                      &notes_first, &notes_last, &demand);
-        const bool whole = placeable && demand <= INT64_MAX - band &&
-                           litryn_optimizer_fits(b, region, top + held, band + demand);
+        litryn_note_claim claim;
+        const bool opens = !b->cursor.used;
+        bool whole;
+        TRY(litryn_optimizer_note_fits(b, &b->cursor, top, band, ls[at].selected.logical_start,
+                                       ls[end - 1].selected.consumed_boundary, opens, &claim,
+                                       &whole));
         if (whole && band > INT64_MAX - top)
         {
             return LITRYN_ERROR_LIMIT;
@@ -378,31 +376,35 @@ litryn_result litryn_optimizer_place_lanes(builder *b, unsigned lanes, size_t fi
         {
             /* As many lines as fit above what they and their notes need, found from those that
              * fit above the area alone downward: fewer lines never need more. */
-            count = fill_lanes(b, at, end, lanes, region, top, held, false, 0, end - at, false);
-            demand = 0;
-            notes_first = notes_last = 0;
-            while (count)
+            const size_t most =
+                fill_lanes(b, at, end, lanes, region, top, held, false, 0, end - at, false);
+            count = 0;
+            for (bool kept = true; !count; kept = false)
             {
-                placeable =
-                    litryn_optimizer_note_demand(b, &b->cursor, ls[at].selected.logical_start,
-                                                 ls[at + count - 1].selected.consumed_boundary,
-                                                 &notes_first, &notes_last, &demand);
-                if (placeable && demand <= INT64_MAX - top - held &&
-                    fill_lanes(b, at, end, lanes, region, top, held + demand, false, 0, count,
-                               false) == count)
+                for (count = most; count; --count)
+                {
+                    if (litryn_optimizer_note_claimed(b, &b->cursor, ls[at].selected.logical_start,
+                                                      ls[at + count - 1].selected.consumed_boundary,
+                                                      kept, &claim) &&
+                        claim.demand <= INT64_MAX - top - held &&
+                        fill_lanes(b, at, end, lanes, region, top, held + claim.demand, false, 0,
+                                   count, false) == count)
+                    {
+                        break;
+                    }
+                }
+                if (!kept || !opens)
                 {
                     break;
                 }
-                --count;
             }
             if (!count)
             {
-                demand = 0;
-                notes_first = notes_last = 0;
+                claim = (litryn_note_claim){0};
             }
         }
-        const size_t placed =
-            fill_lanes(b, at, end, lanes, region, top, held + demand, whole, band, count, true);
+        const size_t placed = fill_lanes(b, at, end, lanes, region, top, held + claim.demand, whole,
+                                         band, count, true);
         if (placed != count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -420,7 +422,7 @@ litryn_result litryn_optimizer_place_lanes(builder *b, unsigned lanes, size_t fi
         if (count)
         {
             b->cursor.used = whole ? top + band : bottom;
-            litryn_optimizer_note_place(b, &b->cursor, notes_first, notes_last, demand);
+            litryn_optimizer_note_place(b, &b->cursor, &claim);
         }
         if (whole)
         {
@@ -700,22 +702,21 @@ litryn_result litryn_optimizer_table_close(builder *b, size_t pi,
              * cells, with those of the rows before it a cell spans into it, as one: below them in
              * their region's area, as a line's are below it; rows they do not fit beside, or that
              * would follow an unfinished carry, overflow. */
-            size_t first = 0;
-            size_t last = 0;
-            litryn_layout_unit demand = 0;
-            const bool placeable = litryn_optimizer_note_demand(
-                b, &end, ls[b->note_rows].selected.logical_start,
-                ls[lines - 1].selected.consumed_boundary, &first, &last, &demand);
+            litryn_note_claim claim;
+            bool fits;
+            const bool opens =
+                !group->line || ls[group->line - 1].flow.region != ls[group->line].flow.region;
+            TRY(litryn_optimizer_note_fits(
+                b, &end, end.used, 0, ls[b->note_rows].selected.logical_start,
+                ls[lines - 1].selected.consumed_boundary, opens, &claim, &fits));
             b->note_rows = SIZE_MAX;
-            if (end.region < f->region_count &&
-                (!placeable || end.area > INT64_MAX - end.used ||
-                 !litryn_optimizer_fits(b, end.region, end.used + end.area, demand)))
+            if (fits)
             {
-                b->table_overflow = true;
+                litryn_optimizer_note_place(b, &end, &claim);
             }
             else
             {
-                litryn_optimizer_note_place(b, &end, first, last, demand);
+                b->table_overflow = true;
             }
         }
         b->cursor = end;

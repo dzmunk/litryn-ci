@@ -2502,11 +2502,14 @@ static litryn_result emit_run(builder *b, size_t first, size_t count, litryn_u64
     litryn_glyph_run_input in[LITRYN_GLYPH_RUN_LINES];
     litryn_glyph_run_use use;
     run_bases(b, first, count, &use);
+    /* A run of upright lines holds no turns, whatever stands beside it. */
+    bool turned = false;
     for (size_t k = 0; k < count; ++k)
     {
         const size_t li = line_of(b, first + k);
         REQUIRE(li != SIZE_MAX);
         const litryn_glyph_geometry_line *l = &lines[li];
+        turned = turned || l->turned;
         const size_t cluster_base = b->emit_clusters;
         const size_t glyph_base = b->emit_glyphs;
         size_t glyphs = 0;
@@ -2528,8 +2531,7 @@ static litryn_result emit_run(builder *b, size_t first, size_t count, litryn_u64
             .turns = r->turns ? r->turns + r->line_glyphs[li] : NULL};
     }
     b->run_scratch.allocator = r->allocator;
-    TRY(litryn_glyph_run_make(r->run_allocator, NULL, in, count, r->turns != NULL, &b->run_scratch,
-                              out));
+    TRY(litryn_glyph_run_make(r->run_allocator, NULL, in, count, turned, &b->run_scratch, out));
     (*out)->id = id;
     for (size_t k = 0; k < count; ++k)
     {
@@ -3519,6 +3521,7 @@ static litryn_result followed_lines(builder *b, size_t from, size_t end)
     const litryn_publishing_flow_view *f = &b->flow;
     size_t column = SIZE_MAX;
     litryn_layout_unit previous = 0;
+    litryn_layout_unit marked = INT64_MIN; /* The baseline of the markers before a line. */
     end = end < f->placed_lines ? end : f->placed_lines;
     for (size_t i = from ? from - 1 : 0; i < end; ++i)
     {
@@ -3545,16 +3548,18 @@ static litryn_result followed_lines(builder *b, size_t from, size_t end)
              * (`first-baseline`), its baseline in it; an area's does not. */
             REQUIRE(gl->block_start >= 0 && gl->baseline >= gl->block_start &&
                     gl->block_end >= gl->baseline &&
-                    (line.block_start >= floor ||
+                    (line.block_start >= floor || in.marker ||
                      (!c->area_of && line.block_start < box->top && line.baseline >= box->top)) &&
+                    (marked == INT64_MIN || line.baseline == marked) &&
                     line.baseline - line.block_start == gl->baseline - gl->block_start &&
                     line.block_end - line.baseline == gl->block_end - gl->baseline &&
                     (in.marker ||
                      (line.block_end <= box->bottom && line.block_end - box->top <= c->used)));
             TRY(check_advance(b, i, gl));
         }
+        previous = !in.marker ? line.block_end : column == line.column ? previous : c->box.top;
+        marked = in.marker ? line.baseline : INT64_MIN;
         column = line.column;
-        previous = in.marker ? line.block_start : line.block_end;
     }
     b->geometry_reader = &b->geometry_read;
     return LITRYN_OK;
@@ -3648,6 +3653,7 @@ static litryn_result thread_topology(builder *b)
         litryn_layout_unit row_bottom = INT64_MIN;
         litryn_layout_unit row_right = INT64_MIN;
         size_t row_paragraph = SIZE_MAX;
+        litryn_layout_unit marked = INT64_MIN; /* The baseline of the markers before a line. */
         /* A table row's cells each start at its top, no higher than the lowest line before the
          * row (LANGUAGE §8), and what follows a table starts below its lowest line. A cell
          * spanning rows stands beside them: its lines are the floor of the row after its last
@@ -3750,15 +3756,17 @@ static litryn_result thread_topology(builder *b)
             }
             REQUIRE(gl->block_start >= 0 && gl->baseline >= gl->block_start &&
                     gl->block_end >= gl->baseline &&
-                    (line->block_start >= previous || block || seat ||
+                    (line->block_start >= previous || block || seat || marker ||
                      (rising && line->block_start < box->top && line->baseline >= box->top)) &&
+                    (marked == INT64_MIN || block || line->baseline == marked) &&
                     line->baseline >= line->block_start && line->block_end >= line->baseline &&
                     (marker || quarter || line->block_end <= box->bottom) &&
                     line->baseline - line->block_start == gl->baseline - gl->block_start &&
                     line->block_end - line->baseline == gl->block_end - gl->baseline &&
                     (marker || quarter || line->block_end - box->top <= column->used));
             TRY(check_advance(b, next, gl));
-            /* A marker takes no extent: the next line starts at its position. A lane's lines stay
+            marked = marker ? line->baseline : block ? marked : INT64_MIN;
+            /* A marker takes no extent: it stands on the next line's baseline. A lane's lines stay
              * in their band and the next lane starts at its top again. A table's lines leave the
              * lowest end reached, its row's, a cell's band's bottom among them. */
             if (lane)
@@ -3805,7 +3813,7 @@ static litryn_result thread_topology(builder *b)
                 {
                     row_paragraph = SIZE_MAX;
                 }
-                previous = marker ? line->block_start : line->block_end;
+                previous = marker ? previous : line->block_end;
                 lowest = !marker && !quarter && line->block_end > lowest ? line->block_end : lowest;
                 after_span = false;
             }

@@ -49,13 +49,15 @@ try {
         await b.wait(() => b.evaluate('!!saveControl.release'));
         assert(Buffer.from(await b.evaluate('saveControl.bytes')).equals(original));
         await click('.cm-content');
-        // Type into the blank starter's empty text, between its paginate's braces.
-        const body = original.indexOf('{}');
+        // Type into the blank starter's empty text, on the line between its paginate's braces.
+        const body = original.indexOf('{\n\n}');
         assert(body > 0);
-        await caretAtOffset(b, body + 1);
+        await caretAtOffset(b, body + 2);
         await b.type('X');
         await b.wait(
-            () => app.snapshot().projection.includes('{X}') && app.snapshot().preview === 'current',
+            () =>
+                app.snapshot().projection.includes('{\nX\n}') &&
+                app.snapshot().preview === 'current',
         );
         await b.evaluate('saveControl.release()');
         await b.wait(() =>

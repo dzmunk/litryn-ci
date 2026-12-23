@@ -146,7 +146,10 @@ composing is never taken. Selection keys: [Selection by unit](EDITOR_APP.md#sele
 A number field takes arithmetic: `12+2` is 14, `*1.5` and `/2` scale the value it holds, and a
 length in another unit (`1in`, `92mm + 3pt`) is written as typed. Arrow Up and Down step the
 value (Shift: ten steps); in the focused field each notch of the mouse wheel steps it once, while
-over any other field the wheel scrolls the panel. Escape puts back the value last written.
+over any other field the wheel scrolls the panel. Escape puts back the value last written. A comma
+is a decimal point (`10,5`). An emptied field takes the text's or object's own value away. A value
+the field cannot take is refused, saying why, and the value in force is shown again. A value typed
+and left by a press elsewhere is still written on what the field was showing.
 
 1. Open **Baseline grid** and, with nothing selected, click
    **Properties › Text defaults › Baseline grid** (12).
@@ -166,7 +169,8 @@ Open: **File → New…**, **Blank document**.
 
 1. Type `Hej med dig! Hvordan går det.` with no click: a document that opens has its caret at
    its first text, as Word's has, and the keyboard with it. Open Source (Ctrl+`): the text
-   stands inside `\paginate(text){…}`, a space typed last written `\space` until a word follows.
+   stands on a line of its own inside `\paginate(text){…}`, a space typed last written `\space`
+   until a word follows.
    A document this tab had open before opens where its caret last rested, reloaded too.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
@@ -241,7 +245,9 @@ text), as `tests/editor_blank_document_browser.mjs` writes it:
 
 1. **File → New…**, **Blank document**: a blank page. Click it and type `Harbour
    report`; choose **Heading 1** in the toolbar's paragraph style list. Press Enter and type a
-   sentence. Back in the heading, the style list shows **Heading 1**.
+   sentence. Back in the heading, the style list shows **Heading 1**. A choice in the toolbar
+   gives the keyboard back to the text, made with the keys too (Down opens a list, Enter
+   chooses), and what you type at once lands after it.
 2. Type `Costs` on a new line and press Ctrl+Alt+2; **Body Text** (Ctrl+Shift+N) makes it a plain
    paragraph again, **Heading 2** in the style list a heading again.
 3. **Insert → Table…**, `2 x 2`: the first cell's word is selected. Type `Item`, press Tab and type
@@ -307,6 +313,26 @@ Open **Formatting**.
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 [spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline-break),
 [Format](EDITOR_APP.md#gestures-and-commitment).
+
+#### Settings before any text
+
+Open: **File → New…**, **Blank document**.
+
+1. Set **Size** in the toolbar to 18, press Enter and type `Big words`: they are 18 points. Undo
+   takes the words back, then the size.
+2. Type `One`, press Enter and choose **Heading 2** in the paragraph style list, then type `Two`: a
+   heading. Undo twice. Any other setting of the toolbar works likewise on the empty line, before
+   its first word: font, weight, colour, alignment, spaces, tracking, capitals, a list.
+3. Set **Size** to 18 on the empty line and press ↑ without typing: the line is plain again. A
+   setting made where nothing is typed goes when the caret leaves, and its Undo step with it.
+4. Press ↓, type `Two` and enter `10,5` in **Size**: 10.5 points. Enter `0`: the notice says why
+   not, and the field shows 10.5 again. Empty the field and press Enter: the paragraph has the
+   document's size.
+5. Choose **Ellipse** in the tools and draw one on the page. Click in the text beside it and type
+   at once: the words go in the text. Set **Size** with the caret in them, or after Ctrl+A.
+
+Rules: [settings before any text](EDITING.md#settings-before-any-text),
+[drawing on a text's page](EDITOR_APP.md#drawing-on-a-paginates-page).
 
 #### Headings
 
@@ -396,6 +422,29 @@ Open **Balanced columns**.
 
 Rules: [the general edit](EDITING.md#the-general-edit),
 [clearing cells](EDITING.md#clearing-cells), [ranges across targets](EDITING.md#ranges-across-targets).
+
+#### Copying and pasting
+
+Open **Copying and pasting**.
+
+1. Drag over `an hour later` and press Ctrl+C, click after `Paste here.` and press Ctrl+V: the words
+   are bold, Source writing `Paste here.\strong{an hour later}`. Press Ctrl+V again: they go in the
+   same `\strong{…}`. Press Ctrl+Z twice, once for each paste, then Ctrl+Shift+V: the words alone.
+   Undo.
+2. Click before the formula, press Shift+→ and Ctrl+C, then click after `Notes` and press Ctrl+V: the
+   heading holds the formula. Undo. Copy the star in the same way and paste it after `High water` in
+   the caption. Undo.
+3. Drag from `table.` in the first item to the end of the second, copy, and paste after
+   `Paste here.`: a numbered list of the two follows the paragraph, the second without the id
+   `summer`, which stays the first one's. Undo. Paste after `07:04` in the table: a cell takes no
+   list, so the text goes in and the notice says why. Undo.
+4. Press Ctrl+X over the second item, from the end of the first, press Enter after `Paste here.` and
+   paste: the item keeps its id, which nothing else has now.
+5. Copy the star, choose File → New and paste: nothing is written, and the notice says that the new
+   document has no file named `resources/star.png`. Copy the bold words instead and they paste bold.
+6. Paste any of them in another program: it gets the text.
+
+Rules: [copied source](EDITING.md#copied-source).
 
 #### Lists, links, references and figures
 
@@ -1245,9 +1294,17 @@ frame and a footer frame.
    width: …)`, and the height follows the picture. With it selected, choose **Cover** in **Fit**
    under **Fitting** in Properties: a `\group(…, fit: cover){…}` holds the image, its box the
    rectangle the picture filled, so nothing moves, and the picture stays selected.
-6. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
+6. Flick the picture fast far past the page's right edge: it stops with a quarter inch of it still
+   on the page, and the arrow keys take it no farther. Undo. Drag the first frame down onto page 2:
+   it stops at its page's foot and the canvas says a text frame moves within its own page. Undo.
+   Choose **Draw rectangle**, drag one on page 1, choose **Select objects** (↖) and drag the
+   rectangle down onto page 2: its outline follows onto that page, and the release moves its
+   `\rectangle` into page 2's body in Source, still chosen. Undo. In Source change `frame1`'s `x:`
+   to `40in`: **Review**'s Problems warns that it stands wholly off its page; press **Bring onto Page**
+   there and the frame stands at the page's right edge, one Undo step.
+7. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
    first, and the story keeps its order. Undo.
-7. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
+8. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
    returns with its picture. **File → Export…**, **Download PDF proof** writes the pages.
 
 Rules: [\frame](LANGUAGE.md#frame), [\story](LANGUAGE.md#story), [\group](LANGUAGE.md#group),
@@ -1595,6 +1652,10 @@ act on the same selection, even if a different row was selected first.
    to `50` and press Enter. Both rectangles fade together. Undo. Right-click the Group's row,
    choose **Move By…**, type `1/4` in **Move ΔX (in)** and press **Move**. Both rectangles move a
    quarter inch right. Undo.
+   On the page, press the pale panel where no text stands over it: the Group is chosen, one
+   outline round both rectangles. Drag it a little: both move together, one Undo step. Undo.
+   Double-click the small dark rectangle: it alone is chosen, and a drag moves it alone. Press
+   Ctrl+Z, then Escape: the Group is chosen again.
 4. Right-click `note-frame`, choose **Rename…**, type a new name and press **Rename**: the frame and the story's `through:`
    change together. **Delete** on the action bar removes the frame, and the `note` story keeps
    its text, unplaced. Undo both. Select the Line and Ctrl-click the Group, then press **Delete**

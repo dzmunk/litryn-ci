@@ -63,7 +63,8 @@ typedef struct litryn_optimizer_plan
     reuse_body *body;
     /* Whether the generation holds the body's lines (within its bound, entry_cap). */
     bool ready;
-    bool free;                    /* Its key is position-free. */
+    bool free;        /* Its key is position-free. */
+    litryn_u32 reach; /* How many regions past its start one of its lines was tried in. */
     litryn_optimizer_cursor step; /* What it adds to the cursor it starts from. */
     /* Its keep floor and widow cut as it was placed: a placement restores only from equal ones. */
     size_t floor;
@@ -108,15 +109,20 @@ struct litryn_paragraph_reuse
     /* The generation: its paragraphs' plans, a chunk each (holding a reference; none for a
      * paragraph without one), and where each starts (paragraph_starts.h). NULL before the first
      * generation. A local edit takes both from the last one but for what it changes
-     * (litryn_optimizer_walk). */
-    litryn_driver_sequence *plans, *begins;
+     * (litryn_optimizer_walk). With footnotes, its regions' areas too (note_areas.h). */
+    litryn_driver_sequence *plans, *begins, *areas;
     /* The bounds per generation, and what its plans take of them: key bytes and selected lines. */
     size_t key_cap, entry_cap;
     size_t key_bytes, line_total;
+    /* A bound of how many regions past the one it ends in a keep group's placement read. */
+    size_t reads_on;
     /* Sealed: whether every paragraph has a ready plan with a key and inputs, placed by a simple
-     * flow (litryn_optimizer_simple_flow): what else places paragraphs, a wrap's blocks, no region
+     * flow (litryn_optimizer_simple_flow): what else places paragraphs, a table's cells, no region
      * records, so a later flow of equal regions without it places them elsewhere. */
     bool complete;
+    /* Whether its paragraphs were searched with the index (litryn_optimizer_fast_create): without
+     * it none has a position-free key. */
+    bool indexed;
     litryn_paragraph_reuse_splice last_splice; /* See litryn_paragraph_reuse_last_splice. */
     /* The last identity given out, below identity_end. It only grows, through every generation of
      * this store. */

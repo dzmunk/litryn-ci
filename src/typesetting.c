@@ -39,6 +39,7 @@ struct litryn_typesetting_result
      * (litryn_typography_store_strings): a later shaping keeps its runs' keys as they are where
      * its own store holds these, and reads them again otherwise (join). */
     litryn_vector strings;
+    size_t string_count; /* How many `strings` tells. */
     /* The tab stop lists its tabs' runs name (litryn_typesetting_run.tab_stops). It only grows: a
      * kept run's handle stays good, and a middle shaped to join it names its lists. */
     litryn_tab_table tab_lists;
@@ -109,10 +110,8 @@ typedef struct builder
     /* Whether `previous` was signed against a store sharing this one's records, which then holds
      * its strings at their offsets (litryn_typography_identity_shares). */
     bool shares;
-    bool sparse; /* Keep marks outside the changes even across record pools. */
-    /* The store's contexts, which sign_identity reads by index. */
-    const litryn_typography_context *contexts;
-    size_t context_count;
+    bool sparse;           /* Keep marks outside the changes even across record pools. */
+    litryn_text_near near; /* Where it read its input last without a cursor of its own. */
     /* While same_pair signs: a paragraph kept against a store sharing its records is one the last
      * realization had, chunk and all, so its mark may hold even a chunk that is not keepable
      * (holdable). */
@@ -159,12 +158,11 @@ static litryn_result nested_script(builder *b, size_t at, litryn_typesetting_key
 static litryn_result key_at(builder *b, size_t item, litryn_typesetting_key *out)
 {
     size_t at = litryn_text_item_at(&b->input, &b->key_item_at, item).context;
-    const litryn_typography_context *context =
-        litryn_typography_context_at(b->input.typography, at);
-    if (context && b->twin && context->first_line)
+    const litryn_typography_context *context = litryn_text_context_at(&b->input, at);
+    if (context && b->twin && context->first_line.held)
     {
-        at = context->first_line - 1;
-        context = litryn_typography_context_at(b->input.typography, at);
+        at = litryn_typography_twin(context, at) - 1;
+        context = litryn_text_context_at(&b->input, at);
     }
     if (!context)
     {
@@ -497,8 +495,9 @@ static litryn_result script_levels(const litryn_typography_result *typography, s
     for (const litryn_typography_context *c = litryn_typography_context_at(typography, at);
          c && c->script_depth;)
     {
+        const size_t above = litryn_typography_parent(c, at);
         const litryn_typography_context *parent =
-            c->parent < at ? litryn_typography_context_at(typography, c->parent) : NULL;
+            above < at ? litryn_typography_context_at(typography, above) : NULL;
         if ((!parent || c->script_depth > parent->script_depth) && skip)
         {
             --skip;
@@ -522,7 +521,7 @@ static litryn_result script_levels(const litryn_typography_result *typography, s
         {
             break;
         }
-        at = c->parent;
+        at = above;
         c = parent;
     }
     if (size.kind != LITRYN_QUANTITY_LENGTH || shift.kind != LITRYN_QUANTITY_SCALAR ||
@@ -661,10 +660,9 @@ static litryn_result cap_size(builder *b, unsigned lines, litryn_typesetting_fac
  * the result's. */
 static litryn_result tab_stops_of(builder *b, size_t context, litryn_tab_held *out)
 {
-    const litryn_typography_context *own =
-        litryn_typography_context_at(b->input.typography, context);
+    const litryn_typography_context *own = litryn_text_context_at(&b->input, context);
     const litryn_typography_context *scope =
-        own ? litryn_typography_context_at(b->input.typography, own->paragraph_scope) : NULL;
+        own ? litryn_text_context_at(&b->input, litryn_typography_scope(own, context)) : NULL;
     if (!scope)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -685,24 +683,25 @@ static litryn_authored_handle script_owner(const builder *b, size_t context)
     litryn_authored_handle owner = litryn_authored_handle_null();
     for (size_t at = context;;)
     {
-        const litryn_typography_context *c = litryn_typography_context_at(b->input.typography, at);
+        const litryn_typography_context *c = litryn_text_context_at(&b->input, at);
         if (!c || c->values->position == LITRYN_TYPOGRAPHY_POSITION_NORMAL)
         {
             return owner;
         }
         owner = c->owner;
-        if (c->parent >= at)
+        const size_t parent = litryn_typography_parent(c, at);
+        if (parent >= at)
         {
             return owner;
         }
-        at = c->parent;
+        at = parent;
     }
 }
 
 /* Whether `context` lies in a script in a script. */
 static bool deeper(const builder *b, size_t context)
 {
-    const litryn_typography_context *c = litryn_typography_context_at(b->input.typography, context);
+    const litryn_typography_context *c = litryn_text_context_at(&b->input, context);
     return c && c->script_depth > 1;
 }
 
@@ -1064,10 +1063,11 @@ static litryn_result shape_pending(builder *b, pending_run *pending, bool *synth
         {
             /* In a nested script: its text's own size, unshifted (nested_script). */
             const litryn_typography_context *c =
-                litryn_typography_context_at(b->input.typography, pending->context);
-            if (c && pending->first_line && c->first_line)
+                litryn_text_context_at(&b->input, pending->context);
+            if (c && pending->first_line && c->first_line.held)
             {
-                c = litryn_typography_context_at(b->input.typography, c->first_line - 1);
+                c = litryn_text_context_at(&b->input,
+                                           litryn_typography_twin(c, pending->context) - 1);
             }
             if (!c)
             {
@@ -1614,8 +1614,9 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
     /* Its drop cap (LANGUAGE §4): up to drop-cap-letters grapheme clusters of text from its
      * start (past suppressed spaces), before any space, tab, break or other item. */
     const size_t end = paragraph->first_grapheme + paragraph->grapheme_count;
-    const litryn_publishing_paragraph *defaults =
-        litryn_text_paragraph_of(&b->input, paragraph->input_paragraph)->paragraph_defaults;
+    const litryn_text_paragraph input =
+        litryn_text_paragraph_get(&b->input, paragraph->input_paragraph);
+    const litryn_publishing_paragraph *defaults = input.record->paragraph_defaults;
     size_t cap_first = end;
     size_t cap_end = end;
     unsigned cap_lines = 0;
@@ -1655,11 +1656,9 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
         else
         {
             cap_lines = defaults->drop_cap;
-            cap_context = defaults->drop_cap_context
-                              ? litryn_typography_context_at(b->input.typography,
-                                                             defaults->drop_cap_context - 1)
-                              : NULL;
-            if (defaults->drop_cap_context && !cap_context)
+            cap_context =
+                litryn_typography_cap_context(b->input.typography, defaults, input.context);
+            if (defaults->cap_from_scope && !cap_context)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1998,7 +1997,7 @@ static bool first_lined(const builder *b, size_t i)
 {
     const litryn_text_paragraph p_at = litryn_text_paragraph_get(&b->input, i);
     const litryn_text_paragraph *p = &p_at;
-    return p->record->paragraph_defaults->first_line_context &&
+    return p->record->paragraph_defaults->first_line_from_scope &&
            p->record->kind == LITRYN_TEXT_PARAGRAPH_TEXT && !p->record->list_marker &&
            !p->record->object && !p->record->transient;
 }
@@ -2342,10 +2341,18 @@ static litryn_result sign_values(const builder *b, signer *out, const litryn_typ
     return LITRYN_OK;
 }
 
+/* The context of the paragraph scope context `at` stands in, NULL for none. */
+static const litryn_typography_context *scope_of(const builder *b, size_t at)
+{
+    const litryn_typography_context *c = litryn_text_context_at(&b->input, at);
+    return c ? litryn_text_context_at(&b->input, litryn_typography_scope(c, at)) : NULL;
+}
+
 /* A typography context's key by value: its values record's (sign_values), signed once for every
  * context pointing at it, as its length and bytes, then what is the context's own. */
 static litryn_result put_context(const builder *b, signer *out,
-                                 const litryn_typography_context *context)
+                                 const litryn_typography_context *context,
+                                 const litryn_typography_context *scope)
 {
     context_memo *m = b->memo;
     PUT(memo_room(m));
@@ -2369,8 +2376,6 @@ static litryn_result put_context(const builder *b, signer *out,
     /* Not a shaping input, but line breaking reads it: a paragraph kept here keeps its breaks. */
     PUT(put_u64(out, context->nobreak));
     /* Nor its paragraph's tab stops, which its tabs carry (tab_stops_of), leaders included. */
-    const litryn_typography_context *scope =
-        litryn_typography_context_at(b->input.typography, context->paragraph_scope);
     litryn_tab_stops stops = {0};
     if (scope &&
         !litryn_tab_table_stops(litryn_typography_tab_lists(b->input.typography),
@@ -2445,13 +2450,11 @@ static litryn_result sign_cap(const builder *b, const litryn_text_paragraph *inp
         p->specified & (1u << LITRYN_PUBLISHING_DROP_CAP_LETTERS) ? p->drop_cap_letters : 1};
     PUT(put_u64s(out, fields, 2));
     const litryn_typography_context *style =
-        p->drop_cap_context
-            ? litryn_typography_context_at(b->input.typography, p->drop_cap_context - 1)
-            : NULL;
+        litryn_typography_cap_context(b->input.typography, p, input->context);
     PUT(put_u64(out, style != NULL));
     if (style)
     {
-        PUT(put_context(b, out, style));
+        PUT(put_context(b, out, style, scope_of(b, input->context)));
     }
     litryn_typesetting_strut strut = {0};
     if (b->request->strut)
@@ -2562,16 +2565,16 @@ static litryn_result sign_first_line(const builder *b, const litryn_text_place *
     }
     for (size_t k = 0; k < place->part->supplier_count; ++k)
     {
-        const litryn_typography_context *context =
-            litryn_typography_context_at(b->input.typography, litryn_text_place_context(place, k));
+        const size_t at = litryn_text_place_context(place, k);
+        const litryn_typography_context *context = litryn_text_context_at(&b->input, at);
         const litryn_typography_context *twin =
-            context && context->first_line
-                ? litryn_typography_context_at(b->input.typography, context->first_line - 1)
+            context && context->first_line.held
+                ? litryn_text_context_at(&b->input, litryn_typography_twin(context, at) - 1)
                 : NULL;
         PUT(put_u64(out, twin != NULL));
         if (twin)
         {
-            PUT(put_context(b, out, twin));
+            PUT(put_context(b, out, twin, scope_of(b, at)));
         }
     }
     litryn_u64 words[LITRYN_TYPESETTING_FIRST_LINE_WORDS];
@@ -2600,7 +2603,7 @@ static size_t first_of_context(const litryn_text_place *place, size_t k)
  * context by the records it points at, which within those stores are its values
  * (litryn_typography_identity_shares): its values record (with its strings), whether it breaks,
  * and its paragraph scope's block (its tab stops). No chunk is read. */
-static litryn_result sign_identity(const builder *b, const litryn_text_place *place, signer *out)
+static litryn_result sign_identity(builder *b, const litryn_text_place *place, signer *out)
 {
     const size_t count = place->part->supplier_count;
     PUT(put_u64(out, count));
@@ -2613,11 +2616,10 @@ static litryn_result sign_identity(const builder *b, const litryn_text_place *pl
             continue;
         }
         const size_t at = litryn_text_place_context(place, k);
-        const litryn_typography_context *context = at < b->context_count ? &b->contexts[at] : NULL;
+        const litryn_typography_context *context = litryn_text_context_at(&b->input, at);
         const litryn_typography_context *scope =
-            context && context->paragraph_scope < b->context_count
-                ? &b->contexts[context->paragraph_scope]
-                : NULL;
+            context ? litryn_text_context_at(&b->input, litryn_typography_scope(context, at))
+                    : NULL;
         /* Addresses as they are, a fixed width each: what the count and `first` say follows. */
         const void *named[] = {context ? (const void *)context->values : NULL,
                                scope ? (const void *)scope->paragraph_defaults : NULL};
@@ -2650,13 +2652,13 @@ static litryn_result sign_suppliers(const builder *b, const litryn_text_paragrap
         {
             continue;
         }
-        const litryn_typography_context *context =
-            litryn_typography_context_at(b->input.typography, litryn_text_place_context(place, k));
+        const size_t at = litryn_text_place_context(place, k);
+        const litryn_typography_context *context = litryn_text_context_at(&b->input, at);
         PUT(put_u64(out, context != NULL));
         if (context)
         {
             PUT(put_u64(out, context->values->decoration));
-            PUT(put_context(b, out, context));
+            PUT(put_context(b, out, context, scope_of(b, at)));
         }
     }
     PUT(sign_cap(b, input, place->index, out));
@@ -3311,16 +3313,16 @@ static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t 
         {
             /* A drop cap's: its paragraph's cap style over its letters' (LANGUAGE §4), at the
              * size it was set at (its signature holds every input of that). */
-            const litryn_typography_context *own = litryn_typography_context_at(
-                b->input.typography,
-                litryn_text_item_at(&b->input, &b->key_item_at, found.item + item).context);
+            const size_t text =
+                litryn_text_item_at(&b->input, &b->key_item_at, found.item + item).context;
+            const litryn_typography_context *own = litryn_text_context_at(&b->input, text);
             const litryn_typography_context *scope =
-                own ? litryn_typography_context_at(b->input.typography, own->paragraph_scope)
-                    : NULL;
-            const size_t style = scope ? scope->paragraph_defaults->drop_cap_context : 0;
+                own ? litryn_text_context_at(&b->input, litryn_typography_scope(own, text)) : NULL;
             const litryn_typography_context *cap =
-                style ? litryn_typography_context_at(b->input.typography, style - 1) : NULL;
-            if (!scope || (style && !cap))
+                scope ? litryn_typography_cap_context(b->input.typography,
+                                                      scope->paragraph_defaults, text)
+                      : NULL;
+            if (!scope || (scope->paragraph_defaults->cap_from_scope && !cap))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -3689,6 +3691,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         .result = result,
         .report = {.outcome = LITRYN_TYPESETTING_SHAPED, .paragraph = LITRYN_TYPESETTING_NONE},
         .math_object = NULL};
+    b.input.near = &b.near;
     status = litryn_vector_init(&b.codepoints, allocator, sizeof(uint32_t), _Alignof(uint32_t));
     if (status == LITRYN_OK)
     {
@@ -3736,9 +3739,6 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
      * they are. Across pools, the driver still certifies the unchanged
      * gaps. Comparisons in replacements use values in that case. */
     const bool by_identity = previous && litryn_typography_identity_shares(previous->store, store);
-    /* The strings `previous` holds are this store's only if it is the same store. */
-    const bool same_store =
-        by_identity && previous->store == litryn_typography_store_identity(store);
     b.shares = by_identity;
     if (status == LITRYN_OK && previous)
     {
@@ -3749,7 +3749,6 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         result->epoch = previous->epoch + (by_identity ? 0u : 1u);
     }
     b.sparse = by_identity || (result->lineage.from && result->epoch);
-    b.contexts = store ? litryn_typography_store_contexts(store, &b.context_count) : NULL;
     context_memo memo = {.allocator = allocator};
     b.memo = &memo;
     if (status == LITRYN_OK && request->retain)
@@ -3794,7 +3793,8 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     if (status == LITRYN_OK && previous)
     {
         b.same_strings = b.shares || litryn_typography_store_same_strings(
-                                         store, previous->strings.data, previous->strings.length);
+                                         store, previous->strings.data, previous->strings.length,
+                                         previous->string_count);
         if (b.same_strings)
         {
             prior = view_of(previous);
@@ -3805,10 +3805,17 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     {
         previous = NULL; /* Nothing kept. */
     }
-    if (status == LITRYN_OK && request->retain && (!previous || !same_store))
+    if (status == LITRYN_OK && request->retain)
     {
-        /* Its store's strings, unless those `previous` keeps are of the same store. */
-        status = litryn_typography_store_strings(store, &result->strings);
+        /* Its store's strings: those `previous` keeps are a store's that shares them, which this
+         * one may have added to, else they are told anew. */
+        result->string_count = previous && b.shares ? previous->string_count : 0;
+        status = litryn_typography_store_strings(store, &result->string_count, &result->strings);
+        if (status == LITRYN_OK && previous && b.shares && result->strings.length)
+        {
+            status = litryn_vector_reserve(&previous->strings,
+                                           previous->strings.length + result->strings.length);
+        }
     }
     if (status == LITRYN_OK && !previous)
     {
@@ -3902,12 +3909,19 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         }
         if (status == LITRYN_OK)
         {
-            if (!same_store)
+            if (b.shares && result->strings.length)
+            {
+                /* Reserved: it cannot fail. */
+                (void)litryn_vector_append(&previous->strings, result->strings.data,
+                                           result->strings.length);
+            }
+            else if (!b.shares)
             {
                 const litryn_vector swap = previous->strings;
                 previous->strings = result->strings;
                 result->strings = swap;
             }
+            previous->string_count = result->string_count;
             const litryn_edit_lineage old = previous->lineage;
             previous->lineage = result->lineage;
             result->lineage = old;

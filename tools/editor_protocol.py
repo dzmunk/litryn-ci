@@ -176,6 +176,12 @@ ENGINE_NAMES = {
         "LITRYN_LIVE_EDIT_REFUSAL_",
         "NONE",
     ),
+    "PASTE_REASONS": (
+        "app/live_session.h",
+        "litryn_live_paste_reason",
+        "LITRYN_LIVE_PASTE_",
+        "NONE",
+    ),
     "TREE_REFUSALS": (
         "src/publishing.h",
         "litryn_publishing_tree_refusal",

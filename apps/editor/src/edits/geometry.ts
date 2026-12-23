@@ -105,6 +105,11 @@ export const ordinalShape = (graph: PublishingState | null) =>
                   .join(','),
           ].join('|')
         : '';
+/** What the ordinal names in `key` are numbered against on `graph`: a frame's the whole ordinal
+ * shape, a page's, paginate's or spread's the owners alone, which an object drawn on a page or
+ * text typed in it leaves as they are. */
+export const ordinalsOf = (graph: PublishingState | null, key: string) =>
+    /@frame[1-9]/.test(key) ? ordinalShape(graph) : ownerShape(graph);
 // An exact signed rational. The browser adds and scales authored values and native output only;
 // it never measures anything.
 export type Rational = { n: bigint; d: bigint };
@@ -252,12 +257,13 @@ export function imageUpdate(
     image: Image,
     graph: PublishingState,
     lengths: (SignedInches | null)[],
+    page = image.page,
 ): ImageChange {
     return {
         kind: 'image-edit',
         operation: 'update',
         imageId: objectKey(image),
-        pageId: graph.pages[image.page].id,
+        pageId: graph.pages[page]!.id,
         digest: image.digest,
         lengths,
     };

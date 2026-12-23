@@ -158,7 +158,7 @@ static size_t work_source(size_t document, size_t paragraphs, bool blank)
                               "one line leaves more room for the next sentence. The native "
                               "engine measures every glyph from the supplied font.%s%s",
                               sentences && p ? " " : "\n", sentences ? "Sentence" : "Paragraph", p,
-                              note, shared ? " This is the \\edition." : "",
+                              note, shared ? " This is the \\edition text." : "",
                               sentences && p + 1 < paragraphs ? "" : "\n");
         if (lists && p % 10 == 0)
         {

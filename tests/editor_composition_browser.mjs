@@ -222,6 +222,16 @@ try {
             const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
             await b.wait(async () => !!(await inFrame(pressed)));
         };
+        // An object a group holds, chosen as a person does: a press where it paints (page `page`,
+        // x and y in inches) chooses the group, and a double click goes inside to it.
+        const selectInside = async (id, page, x, y) => {
+            await click(hook('tool.select'));
+            await ready();
+            const at = await pagePoint(page, x, y);
+            await b.clicks(at.x, at.y, { count: 2 });
+            const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
+            await b.wait(async () => !!(await inFrame(pressed)));
+        };
         const inch = async () => {
             const a = await pagePoint(0, 0, 0),
                 c = await pagePoint(0, 1, 0);
@@ -944,7 +954,8 @@ try {
 
         stage = 'a handle under a transform moves by an exact local delta';
         const plateKey = await key('plate');
-        await select(plateKey);
+        // Its turned group holds it, the plate painted at (5in, 1in) of the page.
+        await selectInside(plateKey, 0, 5, 1);
         // Rotated a quarter turn clockwise: down the page is +x in the group's coordinates.
         const plate = await inFrame(`[data-publishing-object="${plateKey}"] rect`);
         await b.drag(plate, { x: plate.x, y: plate.y + unit / 2 });
@@ -1204,18 +1215,18 @@ try {
             ]);
             await fill(`${hook('artwork-use.inputs')} input[data-input="tone"]`, 'rust');
             // Layers lists front first: the second row is the first use in source.
-            const toned = await includes('\\brand(x:1in,y:1in, tone: rust)');
+            const toned = await includes('\\brand(x:1in,y:1in,tone:rust)');
             assert.ok(toned.includes('\\brand(x:3in,y:1in)\n'), 'the other use is unchanged');
             await b.wait(async () => (await inputs())[0][1] === 'rust');
             await fill(`${hook('artwork-use.inputs')} input[data-input="size"]`, '2in');
-            const sized = await includes('\\brand(x:1in,y:1in, tone: rust, size: 2in)');
+            const sized = await includes('\\brand(x:1in,y:1in,tone:rust,size:2in)');
             // A value of another kind refuses, and says so; source is unchanged.
             await fill(`${hook('artwork-use.inputs')} input[data-input="size"]`, 'rust');
             await message(hook('layers.status'), 'size takes a value');
             assert.equal(await source(), sized);
             // Empty takes the artwork's default again: the value goes from this use.
             await fill(`${hook('artwork-use.inputs')} input[data-input="tone"]`, '');
-            await includes('\\brand(x:1in,y:1in, size: 2in)');
+            await includes('\\brand(x:1in,y:1in,size:2in)');
             await b.wait(
                 async () => JSON.stringify((await inputs()).map((i) => i[1])) === '["","2in"]',
             );
@@ -1229,16 +1240,16 @@ try {
                 );
             assert.deepEqual(await sizes(), ['', '']);
             await fill(hook('artwork-use.width'), '4in');
-            const wide = await includes('\\brand(x:1in,y:1in, size: 2in, width: 4in)');
+            const wide = await includes('\\brand(x:1in,y:1in,size:2in,width:4in)');
             await b.wait(async () => JSON.stringify(await sizes()) === '["288pt","144pt"]');
             await fill(hook('artwork-use.height'), '1in');
-            const low = await includes('\\brand(x:1in,y:1in, size: 2in, height: 1in)');
+            const low = await includes('\\brand(x:1in,y:1in,size:2in,height:1in)');
             await b.wait(async () => JSON.stringify(await sizes()) === '["144pt","72pt"]');
             await fill(hook('artwork-use.height'), '0in');
             await message(hook('layers.status'), "A use's size is one positive length");
             assert.equal(await source(), low);
             await fill(hook('artwork-use.height'), '');
-            await includes('\\brand(x:1in,y:1in, size: 2in)\n');
+            await includes('\\brand(x:1in,y:1in,size:2in)\n');
             await undo(low);
             await undo(wide);
             await undo(plain);
@@ -1434,22 +1445,20 @@ try {
                 ['ends', '', '\\choice([butt,round])'],
             ]);
             await fill(`${hook('artwork-use.inputs')} input[data-input="legend"]`, '"Results"');
-            const given = await includes('\\tag(x:1in,y:1in, legend: "Results")');
+            const given = await includes('\\tag(x:1in,y:1in,legend:"Results")');
             await problems(0);
             await fill(`${hook('artwork-use.inputs')} input[data-input="legend"]`, '2mm');
             await message(hook('layers.status'), 'legend takes a value');
             assert.equal(await source(), given);
             await fill(`${hook('artwork-use.inputs')} input[data-input="beat"]`, '[6pt, 3pt]');
-            const dashed = await includes(
-                '\\tag(x:1in,y:1in, legend: "Results", beat: [6pt, 3pt])',
-            );
+            const dashed = await includes('\\tag(x:1in,y:1in,legend:"Results",beat:[6pt, 3pt])');
             await problems(0);
             await fill(`${hook('artwork-use.inputs')} input[data-input="beat"]`, '3pt');
             await message(hook('layers.status'), 'beat takes a value');
             assert.equal(await source(), dashed);
             await fill(`${hook('artwork-use.inputs')} input[data-input="ends"]`, 'round');
             const capped = await includes(
-                '\\tag(x:1in,y:1in, legend: "Results", beat: [6pt, 3pt], ends: round)',
+                '\\tag(x:1in,y:1in,legend:"Results",beat:[6pt, 3pt],ends:round)',
             );
             await problems(0);
             await fill(`${hook('artwork-use.inputs')} input[data-input="ends"]`, 'square');
@@ -1486,7 +1495,7 @@ try {
                 b.evaluate(`!document.querySelector(${jsHook('artwork-use.panel')}).hidden`),
             );
             await fill(`${hook('artwork-use.inputs')} input[data-input="side"]`, 'right');
-            const right = await includes('\\post(x:3in,y:0.6in, side: right)');
+            const right = await includes('\\post(x:3in,y:0.6in,side:right)');
             await b.wait(async () => (await rooms()) !== left);
             await fill(`${hook('artwork-use.inputs')} input[data-input="side"]`, 'both');
             await message(hook('layers.status'), 'side takes a value');
@@ -1539,7 +1548,8 @@ try {
             // sin 10° up there. The group itself is unchanged.
             await click(hook('tool.select'));
             await b.wait(async () => !!(await inFrame('[data-publishing-object=leaf-note] rect')));
-            await select('leaf-note');
+            // Its middle, (6in, 1in) of the group, stands at about (6.07in, 0.82in) of the page.
+            await selectInside('leaf-note', 0, 6.07, 0.82);
             const turned = await inFrame('[data-publishing-object=leaf-note] rect');
             const inchHere = await inch();
             await b.drag(turned, { x: turned.x + inchHere / 2, y: turned.y });

@@ -1502,11 +1502,12 @@ static bool within_block(const builder *b, size_t at, size_t block, size_t scope
         }
         const litryn_typography_context *c =
             litryn_typography_context_at(b->result->typography, at);
-        if (!c || at == 0 || c->parent >= at)
+        const size_t parent = c && at ? litryn_typography_parent(c, at) : at;
+        if (parent >= at)
         {
             return false;
         }
-        at = c->parent;
+        at = parent;
     }
     return false;
 }
@@ -1535,16 +1536,17 @@ static bool continues_after_block(const builder *b, size_t scope, bool *lead)
             break;
         }
         const litryn_typography_context *c = litryn_typography_context_at(r->typography, at);
-        if (!c || at == 0 || c->parent >= at)
+        const size_t parent = c && at ? litryn_typography_parent(c, at) : at;
+        if (parent >= at)
         {
             return false;
         }
-        if (c->inner_block || c->paragraph_scope == at)
+        if (c->inner_block || litryn_typography_scope(c, at) == at)
         {
             outer = c;
             block = at;
         }
-        at = c->parent;
+        at = parent;
     }
     if (!outer || !outer->inner_block)
     {
@@ -1563,8 +1565,9 @@ static bool continues_after_block(const builder *b, size_t scope, bool *lead)
         const litryn_text_paragraph_record *text = back.at.record;
         const litryn_typography_context *c =
             litryn_typography_context_at(r->typography, back.at.context);
-        *lead = c && c->paragraph_scope == scope && text->kind == LITRYN_TEXT_PARAGRAPH_TEXT &&
-                !text->heading_level && !text->list_marker && !text->object;
+        *lead = c && litryn_typography_scope(c, back.at.context) == scope &&
+                text->kind == LITRYN_TEXT_PARAGRAPH_TEXT && !text->heading_level &&
+                !text->list_marker && !text->object;
     }
     return true;
 }
@@ -1579,8 +1582,9 @@ static bool unindented(const builder *b, size_t context)
 {
     const litryn_typography_result *t = b->result->typography;
     const litryn_typography_context *own = litryn_typography_context_at(t, context);
+    const size_t scope_at = own ? litryn_typography_scope(own, context) : 0;
     const litryn_typography_context *scope =
-        own && own->paragraph_scope ? litryn_typography_context_at(t, own->paragraph_scope) : NULL;
+        scope_at ? litryn_typography_context_at(t, scope_at) : NULL;
     if (!own || (scope && scope->first_indent_own))
     {
         return false; /* Its own first indent stands. */
@@ -1607,7 +1611,8 @@ bool litryn_text_flow_unindents(const builder *b, size_t context)
             const bool left = before > at;
             const litryn_typography_context *c =
                 litryn_typography_context_at(t, left ? before : at);
-            if (!c || c->parent >= (left ? before : at))
+            const size_t parent = c ? litryn_typography_parent(c, left ? before : at) : SIZE_MAX;
+            if (parent >= (left ? before : at))
             {
                 return false;
             }
@@ -1622,11 +1627,11 @@ bool litryn_text_flow_unindents(const builder *b, size_t context)
             passed |= left && c->passed_over;
             if (left)
             {
-                before = c->parent;
+                before = parent;
             }
             else
             {
-                at = c->parent;
+                at = parent;
             }
         }
         if (!passed)
@@ -1698,13 +1703,13 @@ static litryn_result begin_paragraph(builder *b)
         b->paragraph_defaults ? b->paragraph_defaults : &litryn_typography_no_paragraph;
     if (continues &&
         ((defaults->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) || defaults->drop_cap ||
-         defaults->drop_cap_context || defaults->first_line_context))
+         defaults->cap_from_scope || defaults->first_line_from_scope))
     {
         litryn_publishing_paragraph continued = *defaults;
         continued.specified &= ~(1u << LITRYN_PUBLISHING_DROP_CAP);
         continued.drop_cap = 0;
-        continued.drop_cap_context = 0;
-        continued.first_line_context = 0;
+        continued.cap_from_scope = 0;
+        continued.first_line_from_scope = 0;
         TRY(litryn_typography_paragraph_intern(r->typography, &continued, &defaults));
     }
     else
@@ -1786,19 +1791,22 @@ static litryn_result build(builder *b, litryn_vector *stack)
     const litryn_authored_result *authored = litryn_typography_authored(r->typography);
     size_t fragment_index = 0;
     const size_t fragment_count = litryn_typography_fragment_count(r->typography);
+    const litryn_typography_store *store = litryn_typography_store_of(r->typography);
+    litryn_typography_cursor at = {0};
     for (size_t i = 1; i < litryn_typography_context_count(r->typography); ++i)
     {
         /* Read in place: a context is about 1.7 KB, and every edit itemizes every one. */
-        const litryn_typography_context *context = litryn_typography_context_at(r->typography, i);
+        const litryn_typography_context *context = litryn_typography_context_in(store, &at, i);
         if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+        const size_t parent = litryn_typography_parent(context, i);
         ++b->report.work.contexts;
         while (stack->length != 0)
         {
             frame *top = &((frame *)stack->data)[stack->length - 1];
-            if (top->context == context->parent)
+            if (top->context == parent)
             {
                 ++top->children;
                 break;
@@ -1806,7 +1814,7 @@ static litryn_result build(builder *b, litryn_vector *stack)
             TRY(leave(b, *top));
             --stack->length;
         }
-        if (context->parent >= i || (stack->length == 0 && context->parent != 0))
+        if (parent >= i || (stack->length == 0 && parent != 0))
         {
             return refuse(b, LITRYN_TEXT_ITEMIZE_INVALID_STRUCTURE);
         }
@@ -1819,7 +1827,7 @@ static litryn_result build(builder *b, litryn_vector *stack)
         }
         if (info.kind == LITRYN_AUTHORED_PARAGRAPH && b->flow_context == 0)
         {
-            b->identity = context->identity;
+            b->identity = litryn_typography_owner_of(store, &at, i);
             b->flow_owner = context->owner;
             b->flow_context = i;
             current.paragraph = true;
@@ -2059,9 +2067,9 @@ litryn_result litryn_text_flow_boundary(builder *b)
 }
 
 /* The builder in `context`'s paragraph scope. */
-static void in_scope(builder *b, const litryn_typography_context *context)
+static void in_scope(builder *b, const litryn_typography_context *context, size_t at)
 {
-    b->paragraph_scope = context->paragraph_scope;
+    b->paragraph_scope = litryn_typography_scope(context, at);
     hold_scope(b, context->paragraph_defaults);
     b->paragraph_composition = context->paragraph_composition;
     b->lone_placement = context->lone_placement;
@@ -2075,16 +2083,16 @@ litryn_result litryn_text_flow_context(builder *b, size_t index)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    if (context->paragraph_scope != b->paragraph_scope)
+    if (litryn_typography_scope(context, index) != b->paragraph_scope)
     {
         if (b->heading_level)
         {
             return refuse(b, LITRYN_TEXT_ITEMIZE_INVALID_STRUCTURE);
         }
         TRY(scope_boundary(b, false));
-        in_scope(b, context);
+        in_scope(b, context, index);
     }
-    else if (!context->paragraph_scope)
+    else if (!context->paragraph_scope.held)
     {
         /* Text in no paragraph scope takes the root's paragraph properties, the document
          * style's (LANGUAGE §6). */
@@ -2103,14 +2111,15 @@ litryn_result litryn_text_flow_rescope(builder *b, size_t index)
     }
     TRY(end_paragraph(b));
     b->flow_context = index;
-    if (context->paragraph_scope != b->paragraph_scope)
+    const size_t scope = litryn_typography_scope(context, index);
+    if (scope != b->paragraph_scope)
     {
-        b->paragraph_scope = context->paragraph_scope;
+        b->paragraph_scope = scope;
         hold_scope(b, context->paragraph_defaults);
         b->paragraph_composition = context->paragraph_composition;
         b->lone_placement = context->lone_placement;
     }
-    else if (!context->paragraph_scope)
+    else if (!context->paragraph_scope.held)
     {
         hold_scope(b, context->paragraph_defaults);
     }
@@ -2862,7 +2871,7 @@ litryn_result litryn_text_flow_generated_alone(
         }
         else
         {
-            in_scope(&b, in);
+            in_scope(&b, in, fragment->context);
             b.flow_context = context;
         }
     }
@@ -2883,17 +2892,18 @@ litryn_result litryn_text_itemization_get(const litryn_text_itemization *result,
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const litryn_text_sequence *chunks = litryn_text_itemization_chunks(result);
-    *out = (litryn_text_itemization_view){.typography = result->typography,
-                                          .has_source = result->has_source,
-                                          .source = result->source,
-                                          .utf8_length = litryn_text_itemization_length(result),
-                                          .paragraph_count =
-                                              litryn_text_itemization_paragraphs(result),
-                                          .item_count = result->item_count,
-                                          .mapping_count = result->mapping_count,
-                                          .chunks = chunks,
-                                          .chunk_count = litryn_text_sequence_count(chunks),
-                                          .chunk_allocator = result->chunk_allocator};
+    *out = (litryn_text_itemization_view){
+        .typography = result->typography,
+        .contexts = litryn_typography_store_of(result->typography),
+        .has_source = result->has_source,
+        .source = result->source,
+        .utf8_length = litryn_text_itemization_length(result),
+        .paragraph_count = litryn_text_itemization_paragraphs(result),
+        .item_count = result->item_count,
+        .mapping_count = result->mapping_count,
+        .chunks = chunks,
+        .chunk_count = litryn_text_sequence_count(chunks),
+        .chunk_allocator = result->chunk_allocator};
     return LITRYN_OK;
 }
 

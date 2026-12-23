@@ -7,7 +7,7 @@ import type { FormatInfo } from '../protocol';
 import { type MessageKey, say, shown } from '../messages/say';
 import type { FormatFact } from '../state/slices';
 import { formatsAt, holdFormats } from './caret_formats';
-import { type VisualInput, preview } from './visual_input_state';
+import { type VisualInput, keyboardOnPage, preview } from './visual_input_state';
 
 /** The selection a format command names, or null without a current one. */
 export function selectionCommand(v: VisualInput) {
@@ -119,30 +119,40 @@ function showRead(v: VisualInput) {
 const SUPERSCRIPT = WRAPPERS.indexOf('superscript'),
     SUBSCRIPT = WRAPPERS.indexOf('subscript');
 
+/** The text goes on at the caret, though a menu or a button was used: it takes the keyboard, unless
+ * the person has gone to a field since the format was chosen, when `held` had it. */
+function goOn(v: VisualInput, held: Element | null) {
+    const p = preview(v);
+    if (keyboardOnPage(v) || document.activeElement === held) p?.focusInput(p.publication);
+}
+
 /** Turns `wrapper`, whose state was read as `shown`, on or off for the text typed next, and
  * whether the selection is the page's caret, where it can be turned. A script takes the other
- * one's place. */
-export function turnAtCaret(v: VisualInput, wrapper: number, shown: FormatInfo) {
+ * one's place. `held` had the keyboard when it was chosen. */
+export function turnAtCaret(
+    v: VisualInput,
+    wrapper: number,
+    shown: FormatInfo,
+    held: Element | null,
+) {
     const selection = selectionCommand(v);
     if (!selection || !atCaret(v, selection)) return false;
     const { state } = v,
         bit = 1 << wrapper,
-        bits = formatsAt(v, selection.target),
-        p = preview(v);
+        bits = formatsAt(v, selection.target);
     if (wrapper === SUPERSCRIPT || wrapper === SUBSCRIPT) {
         const other = 1 << (SUPERSCRIPT + SUBSCRIPT - wrapper),
             // Turned over the other one it is on, whatever the text has.
             own = bits & other ? (shown.state === 2 ? 0 : bit) : (bits & bit) ^ bit;
         holdFormats(v, selection.target, (bits & ~other & ~bit) | own);
-        p?.focusInput(p.publication);
+        goOn(v, held);
         return true;
     }
     holdFormats(v, selection.target, bits ^ bit);
     state.formats = state.formats.slice();
     state.formats[wrapper] = { ...shown, state: 3 - shown.state };
     showRead(v);
-    // The text goes on at the caret, though a menu or the palette was used.
-    p?.focusInput(p.publication);
+    goOn(v, held);
     return true;
 }
 

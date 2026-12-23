@@ -108,8 +108,9 @@ export function compactField(field: KitField<HTMLElement>, lead: { icon: string 
     tooltip(field.element, field.label.textContent ?? '');
 }
 
-/** A field whose value a model sets: setting it replaces what was last committed. */
-export type KitTextField = KitField<HTMLInputElement> & { value: string };
+/** A field whose value a model sets: setting it replaces what was last committed. `back` shows the
+ * value before the one reported last, which was refused. */
+export type KitTextField = KitField<HTMLInputElement> & { value: string; back(): void };
 
 /** Free text, reported when committed (Enter or leaving the field), never per keystroke. */
 export function textField(
@@ -126,9 +127,11 @@ export function textField(
     input.placeholder = options.placeholder ?? '';
     if (options.maxLength) input.maxLength = options.maxLength;
     const field = fieldShell(options.label, input, options.test);
-    let committed = input.value;
+    let committed = input.value,
+        before = committed;
     const commit = () => {
         if (input.value === committed) return;
+        before = committed;
         committed = input.value;
         options.onCommit?.(input.value);
     };
@@ -141,7 +144,7 @@ export function textField(
         }
     });
     // Configurable: a field built on this one (paint_field.ts) shows a set value too.
-    return Object.defineProperty(field, 'value', {
+    const made = Object.defineProperty(field, 'value', {
         configurable: true,
         get: () => committed,
         set: (value: string) => {
@@ -150,4 +153,6 @@ export function textField(
             field.setError(null);
         },
     }) as KitTextField;
+    made.back = () => void (made.value = before);
+    return made;
 }

@@ -267,7 +267,7 @@ try {
         );
         await mathsFont('Tinos');
         const tinos = storySource(
-            '\\style(plain,math-font:"Tinos")\n\\document(style: plain)\n',
+            '\\style(plain, math-font: "Tinos")\n\\document(style: plain)\n',
             body,
         );
         await b.wait(
@@ -282,7 +282,7 @@ try {
         await mathsFont('STIX Two Math');
         await until(
             storySource(
-                '\\style(plain,math-font:"STIX Two Math")\n\\document(style: plain)\n',
+                '\\style(plain, math-font: "STIX Two Math")\n\\document(style: plain)\n',
                 body,
             ),
         );

@@ -12,6 +12,6 @@ export interface UiContext {
     events: Events;
 }
 
-/** Runs a command from a control; its outcome is in the feedback slice. */
+/** Runs a command from a control that has no place to show a refusal: the notice line says it. */
 export const runCommand = (ui: UiContext, id: string, arg?: unknown) =>
-    void ui.commands.run(id, arg);
+    ui.commands.run(id, arg, true);

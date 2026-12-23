@@ -505,9 +505,8 @@ litryn_result litryn_typography_scope_composition(builder *b, const char *style,
                                                   litryn_authored_handle local,
                                                   litryn_composition_resolution *out)
 {
-    const litryn_typography_context *parent =
-        &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
-    if (parent->paragraph_scope && parent->paragraph_composition.present)
+    const litryn_typography_context *parent = litryn_typography_made(b->result->store, b->parent);
+    if (parent->paragraph_scope.held && parent->paragraph_composition.present)
     {
         TRY(litryn_composition_resolve_over(
             b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
@@ -529,9 +528,8 @@ static litryn_result styles_composition(builder *b, const size_t *styles, size_t
                                         litryn_authored_handle local,
                                         litryn_composition_resolution *out)
 {
-    const litryn_typography_context *parent =
-        &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
-    const bool over = parent->paragraph_scope && parent->paragraph_composition.present;
+    const litryn_typography_context *parent = litryn_typography_made(b->result->store, b->parent);
+    const bool over = parent->paragraph_scope.held && parent->paragraph_composition.present;
     TRY(litryn_composition_resolve_styles(
         b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
         b->budget, b->request->publishing, b->request->story,
@@ -1336,10 +1334,8 @@ static litryn_result code_family(builder *b, size_t parent, litryn_authored_hand
     const char *code = b->request->baseline.code_family;
     const size_t length = strlen(code);
     const litryn_typography_text around =
-        ((const litryn_typography_context *)b->result->store->contexts.data)[parent]
-            .values->font_family;
-    const unsigned char *families =
-        (const unsigned char *)b->result->store->text.data + around.offset;
+        litryn_typography_made(b->result->store, parent)->values->font_family;
+    const unsigned char *families = litryn_typography_text_in(b->result->store, around);
     if (around.length >= length && !memcmp(families, code, length) &&
         (around.length == length || families[length] == LITRYN_FONT_FAMILY_SEPARATOR))
     {
@@ -1369,15 +1365,14 @@ static litryn_result code_features(builder *b, size_t parent, litryn_authored_ha
     static const unsigned char alternates[LITRYN_PRESENTATION_FEATURE_BYTES] = {'-', 'c', 'a', 'l',
                                                                                 't'};
     const litryn_typography_text around =
-        ((const litryn_typography_context *)b->result->store->contexts.data)[parent]
-            .values->features;
+        litryn_typography_made(b->result->store, parent)->values->features;
+    const unsigned char *features = litryn_typography_text_in(b->result->store, around);
     litryn_vector list;
     TRY(litryn_vector_init(&list, b->result->allocator, 1, 1));
     litryn_result s = litryn_vector_append(&list, alternates, sizeof(alternates));
     for (size_t at = 0; s == LITRYN_OK && at < around.length; at += sizeof(alternates))
     {
-        const unsigned char *entry =
-            (const unsigned char *)b->result->store->text.data + around.offset + at;
+        const unsigned char *entry = features + at;
         if (memcmp(entry + 1, alternates + 1, sizeof(alternates) - 1))
         {
             s = litryn_vector_append(&list, entry, sizeof(alternates));
@@ -1405,7 +1400,7 @@ litryn_result litryn_typography_text_look(builder *b, const litryn_typography_lo
                                           size_t parent, litryn_authored_handle supplier,
                                           const bool *set)
 {
-    if (parent >= b->result->store->contexts.length)
+    if (parent >= litryn_typography_store_count(b->result->store))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1425,9 +1420,9 @@ litryn_result litryn_typography_text_look(builder *b, const litryn_typography_lo
     }
     if (look->size[1] && !set[LITRYN_TYPOGRAPHY_FONT_SIZE])
     {
-        const litryn_typography_context *p = b->result->store->contexts.data;
+        const litryn_typography_context *p = litryn_typography_made(b->result->store, parent);
         const litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH,
-                                      .as.length = p[parent].values->font_size};
+                                      .as.length = p->values->font_size};
         litryn_quantity factor;
         litryn_quantity scaled;
         litryn_quantity_outcome outcome;

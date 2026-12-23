@@ -90,17 +90,18 @@ once, as the document oracle counts; `distinct_records` gives every context its 
 address names a record, never a value: within one store a reader may remember what it derived from a
 record by its address (shaping signs each values record once so), and across stores it compares
 values. Every resolution builds its store afresh. Its strings (font family, language, features,
-maths font, semantic text, labels) are interned: the text holds each distinct string once, in the
-order the resolution first asked for it, so an offset is determined by content. Resolutions asking
-for the same strings in the same order hold the same text cut into the same strings, and
-`litryn_typography_store_strings` gives that as bytes a later reader compares
+maths font, semantic text, labels) are interned (`src/typography_strings.c`): each distinct string
+once, in the order the resolution first asked for it, so an offset is determined by content, and
+where it stays, so a store derived from another shares its strings and only adds to them.
+Resolutions asking for the same strings in the same order give each the same offset, and
+`litryn_typography_store_strings` tells them in order as bytes a later reader compares
 (`litryn_typography_store_same_strings`) to know its offsets still name the same bytes. A store's
 identity (`litryn_typography_store_identity`) belongs to its holders, not the store: a reader holding
 the identity it read a store with knows a later store to be that one, its contexts' numbers naming the
 same contexts, when the store has that identity now, without keeping the store alive. A store has at
 most one and an identity names at most one store; an identity's only holder moves it to the next
 store it reads, so a reader taking one store after another, even from a failed build, keeps one. Provenance tags each property authored, generated or baseline, with its
-route, rank and supplier; `litryn_typography_basis` finds an em size's basis. A requested subtree
+route, rank and supplier; `litryn_typography_bases` finds an em size's basis. A requested subtree
 supplies an indexed ownership path; unrelated siblings are never visited.
 
 Outcomes (`litryn_typography_outcome`): RESOLVED; INVALID_PROPERTY_VALUE, PROPERTY_TYPE_ERROR,
@@ -193,12 +194,14 @@ value is never the paragraph's own, so Reset stays off for it. Observations gran
 
 **Paragraph style**, **Type → Edit Style…** and Properties for text each make one transaction
 touching only the declaration ([operations](EDITOR_APP.md#composition-and-paragraph-settings), with
-their refusals); cyclic styles and invalid combinations refuse. A caret expands only after the owner
-proves one full nonempty paragraph. A heading's, item's, caption's or cell's paragraph is its
-element's scope (`\item(align: center){…}`, a style as its `style:`); a bare cell's first field writes
+their refusals); cyclic styles and invalid combinations refuse. A caret stands for its whole
+paragraph, one with nothing typed in it too
+([settings before any text](EDITING.md#settings-before-any-text)). A heading's, item's, caption's or
+cell's paragraph is its element's scope (`\item(align: center){…}`, a style as its `style:`), and one
+among others there takes a `\block` of its own; a bare cell's first field writes
 the `\cell` holding it (`\cell(align: center){Aa}`), Reset leaves `\cell{Aa}` and Undo restores the
-bytes. Generated output, several paragraphs in one scope and ambiguous forwarding refuse; forwarded
-text has no scope of its own.
+bytes. A `\block` goes with its last option. Generated output and ambiguous forwarding refuse;
+forwarded text has no scope of its own.
 
 A paragraph's own fields change as one Undo step (`paragraph-fields`): one written or removed,
 **Clear Overrides**, **Update Style from Selection** (merged by part) or **New Style from
@@ -1092,7 +1095,8 @@ its real `logical_end` as the incoming floor. `fitting_glyph_visits`, `prefix_id
 
 `reconstructed_spacing_intrinsic` admits prepared unsafe destinations (NULL keeps the exact route);
 `litryn_line_reconstruct_can_reuse` reruns admission at the actual line start and incoming floor,
-both strictly before the retained LEFT start, so no probe or BOT/EOT flag changes. The admitted
+both strictly before the retained LEFT start, so no probe or BOT/EOT flag changes; LEFT may begin its
+run, where every such line's probes end. The admitted
 subset is base-level left to right, one-scalar clusters, nonnegative advances, one fragment per side
 and a trailing ordinary-space suffix inside LEFT. Selected verification rebuilds the
 `litryn_line_reconstruct_result` and compares every field (`paragraph_optimizer_outgoing`).

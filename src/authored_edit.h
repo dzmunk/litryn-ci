@@ -208,6 +208,20 @@ litryn_result litryn_authored_paragraph_gap_query(
     litryn_authored_paragraph_gap *out_gap, litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
+/* The free anchors standing at *cursor among `content`'s children, or its paragraphs', which take
+ * no room: *cursor moves past the last of them, each with only blank bytes before it, that ends by
+ * `end`. */
+litryn_result litryn_authored_free_run(const litryn_authored_text_edit_request *,
+                                       litryn_authored_handle content, size_t end, size_t *cursor,
+                                       litryn_authored_edit_measurement *);
+
+/* The free anchors standing before `at` in `content`, on lines of their own: *from, the start of
+ * the first, `at` with none. They take no room, so what stands at `at` is as far from what is
+ * written before it as the first of them is. */
+litryn_result litryn_authored_free_before(const litryn_authored_text_edit_request *,
+                                          litryn_authored_handle content, size_t at, size_t *from,
+                                          litryn_authored_edit_measurement *);
+
 /* Explicit supplied-Content query. Uses the same canonical gap/trivia predicate
  * as the root editor, with the checked BODY interior and scoped work limits. */
 litryn_result litryn_authored_content_gap_query(const litryn_authored_text_edit_request *,
@@ -568,7 +582,8 @@ litryn_result litryn_authored_paragraph_style_range_plan(
 
 /* Private paragraph header staging. The schema owner supplies checked header
  * edits or a new Style opening. This owner independently proves current source,
- * complete paragraph containment, header bounds, and reversible plan storage. */
+ * complete paragraph containment, header bounds, and reversible plan storage. A
+ * \\block whose last option goes, goes with it (litryn_authored_call_unwrap). */
 typedef struct litryn_authored_paragraph_header
 {
     litryn_source_edit edits[2];
@@ -591,6 +606,14 @@ litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_rang
 litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_request *,
                                           litryn_authored_handle call, size_t whole[2],
                                           size_t body[2], bool *out_own);
+/* A \\block without options giving way to what it holds: the removals round its body's text, the
+ * spaces and line endings at that body's edges gone with its braces, or the call whole where the
+ * body holds nothing; *out_count zero where the call stands in a line of text or beside one, which
+ * it keeps its paragraph apart from. *out_alone: only spaces, line endings and the free anchors
+ * before it stand between it and the braces round it. Read only. */
+litryn_result litryn_authored_call_unwrap(const litryn_authored_text_edit_request *,
+                                          litryn_authored_handle call, litryn_source_edit edits[2],
+                                          size_t *out_count, bool *out_alone);
 
 /* The first byte of the body of the construct whose header (its name or options, before its
  * body) holds the byte `at`: where a caret on a header line in Source reaches that construct's

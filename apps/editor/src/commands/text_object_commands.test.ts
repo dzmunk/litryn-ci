@@ -20,12 +20,13 @@ const group: TextObject = {
     ],
 };
 
-/** A context at revision 4 of publication p, whose objects in text were read under `read`. */
-function setup(read = 'p', subject: Subject = { kind: 'nothing' }) {
+/** A context at revision 4 of publication p, whose objects in text were read under `read`; once
+ * the session settles they are read under `settles` (by default, still `read`). */
+function setup(read = 'p', subject: Subject = { kind: 'nothing' }, settles = read) {
     const log: unknown[] = [];
     const state = initialState();
     const key = { document: '1', revision: '4', publication: read };
-    const model = { ...state.model, textObjects: { key, objects: [group] } };
+    let model = { ...state.model, textObjects: { key, objects: [group] } };
     const context = {
         state: () => ({ ...state, model, selection: { ...state.selection, subject } }),
         notify: (text: string) => log.push(['notify', text]),
@@ -38,6 +39,13 @@ function setup(read = 'p', subject: Subject = { kind: 'nothing' }) {
                 renderSchedule: { pending: false },
                 disconnected: false,
                 waitSlot: async () => {},
+                settled: async () => {
+                    log.push('settled');
+                    model = {
+                        ...model,
+                        textObjects: { key: { ...key, publication: settles }, objects: [group] },
+                    };
+                },
                 changePublishing: async (intent: unknown, document: string, revision: string) =>
                     void log.push([intent, document, revision]),
             },
@@ -120,6 +128,43 @@ test('choosing an object reads its publication first and names it with its page'
     const none = setup();
     await run('object.select-in-text', none.context, '');
     assert.deepEqual(none.log, [['select', null]], 'none chosen');
+});
+
+test('a choice asked while its publication is on its way waits for it, then reads it there', async () => {
+    const { context, log } = setup('old', { kind: 'nothing' }, 'p');
+    assert.deepEqual(await run('object.select-in-text', context, 'body 1'), { kind: 'ok' });
+    assert.deepEqual(log, [
+        'read',
+        'settled',
+        'read',
+        ['select', { kind: 'in-text', key: 'body 1', what: 'Group', page: 3, publication: 'p' }],
+    ]);
+});
+
+test('a choice is refused only where the publication it settled on has no such object', async () => {
+    const gone = setup();
+    const outcome = await run('object.select-in-text', gone.context, 'body 7');
+    assert.deepEqual(outcome, {
+        kind: 'refused',
+        reason: 'That object is no longer in the document.',
+    });
+    assert.deepEqual(gone.log, ['read'], 'read once, nothing chosen');
+    const unread = setup('old');
+    const waited = await run('object.select-in-text', unread.context, 'body 1');
+    assert.equal((waited as { kind: string }).kind, 'refused');
+    assert.deepEqual(unread.log, ['read', 'settled', 'read'], 'one wait, then refused');
+});
+
+test('a choice asked after one still waiting takes its place', async () => {
+    const { context, log } = setup('old', { kind: 'nothing' }, 'p');
+    const first = run('object.select-in-text', context, 'body 1');
+    const second = run('object.select-in-text', context, '');
+    assert.deepEqual(await Promise.all([first, second]), [{ kind: 'ok' }, { kind: 'ok' }]);
+    assert.deepEqual(
+        log.filter((entry) => Array.isArray(entry)),
+        [['select', null]],
+        'the first waited, and chose nothing once the second was asked',
+    );
 });
 
 test('Show in Source shows the selected object’s whole command', async () => {

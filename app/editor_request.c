@@ -81,7 +81,11 @@ litryn_result litryn_editor_read_visual(const unsigned char *payload, size_t len
     const litryn_u64 formats = (v[10] >> 8) & 0xFF;
     const litryn_u64 taking = (v[10] >> 16) & 0xFF;
     const litryn_u64 repeats = v[10] >> 24;
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || action > 3 ||
+    /* Action 4, a paste carrying source: the length of its text, the text, then the source. */
+    const bool paste = v[10] == 4;
+    const litryn_u64 text = paste && length >= 96 ? decode(payload + 88, 8) : 0;
+    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || (action > 3 && !paste) ||
+        (paste && (length <= 96 || text >= length - 96)) ||
         formats >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (formats && action) || taking > 1 ||
         repeats > LITRYN_LIVE_MAX_REPEATS ||
         (taking && (formats || action == 1 || (!action && length > 88))))
@@ -90,12 +94,14 @@ litryn_result litryn_editor_read_visual(const unsigned char *payload, size_t len
     }
     c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
                                           v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    c->action = (litryn_live_edit_action)action;
+    c->action = paste ? LITRYN_LIVE_EDIT_REPLACE_RANGE : (litryn_live_edit_action)action;
     c->formats = (unsigned)formats;
     c->taking = taking != 0;
     c->repeats = (unsigned)repeats;
-    c->text = payload + 88;
-    c->length = length - 88;
+    c->text = payload + (paste ? 96 : 88);
+    c->length = paste ? (size_t)text : length - 88;
+    c->source = paste ? payload + 96 + c->length : NULL;
+    c->source_length = paste ? length - 96 - c->length : 0;
     return LITRYN_OK;
 }
 

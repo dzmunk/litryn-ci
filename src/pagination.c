@@ -445,7 +445,7 @@ static litryn_result note_areas(litryn_publishing_flow_result *r,
 {
     const size_t thread = r->columns.length;
     if (plan->note_gap < 0 || (plan->area_count && !plan->areas) ||
-        (plan->note_count && (!plan->note_mark_lines || !plan->note_starts)))
+        (plan->note_count && !plan->note_at))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -604,39 +604,88 @@ static size_t column_holding(const litryn_publishing_flow_result *r, size_t line
     return *at < r->columns.length ? *at : SIZE_MAX;
 }
 
-/* Footnotes, checked on the placement (litryn_publishing_flow_plan.areas): every note's first line,
- * placed, stands in the area of its mark's column; with any text line unplaced no note line is
- * placed; else an area holds exactly its lines, and no line owed to a column (its note's mark in
- * it or before) that its area leaves out would have fitted there below the text's last line. */
-static litryn_result check_notes(const litryn_publishing_flow_result *r,
-                                 litryn_block_layout_reader *blocks,
-                                 const litryn_publishing_flow_plan *plan,
-                                 litryn_publishing_flow_lines *lines)
+/* The first note whose first line, or with `mark` its mark's, is at or past `line`. */
+static size_t note_from(const litryn_publishing_flow_plan *plan, size_t line, bool mark)
 {
-    const litryn_publishing_flow_column *cs = r->columns.data;
-    const size_t text = plan->note_starts[0];
-    if (r->line_count != blocks->line_count || text > r->line_count || r->text_lines != text)
+    size_t low = 0;
+    size_t high = plan->note_count;
+    while (low < high)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* The placed lines of the text come before those not placed, and so do the notes'. */
-    const bool text_placed = r->text_placed == text;
-    if (!text_placed && r->view.placed_lines != r->text_placed)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    for (size_t k = 0; k < plan->note_count; ++k)
-    {
-        const size_t mark = plan->note_mark_lines[k];
-        const size_t start = plan->note_starts[k];
-        if (mark >= text || start >= r->line_count || (k && start <= plan->note_starts[k - 1]))
+        const size_t middle = low + (high - low) / 2;
+        const litryn_publishing_flow_note n = plan->note_at(plan->note_user, middle);
+        if ((mark ? n.mark_line : n.first_line) < line)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
         }
     }
-    size_t in_text = 0;
+    return low;
+}
+
+/* The thread's columns [range[0], range[1]) whose notes are checked: every one, or after a flow
+ * whose notes and own lines are these those placed again, each other one holding in its area just
+ * the lines it held. */
+static void notes_placed(const litryn_publishing_flow_result *r,
+                         const litryn_publishing_flow_result *w, size_t thread, size_t range[2])
+{
+    range[0] = 0;
+    range[1] = thread;
+    const placement_inputs *a = &r->inputs;
+    if (!w || w->text_placed != w->text_lines || a->note_count != w->inputs.note_count ||
+        a->note_gap != w->inputs.note_gap ||
+        r->line_count - r->text_lines != w->line_count - w->text_lines ||
+        a->paragraphs - a->notes_from != w->inputs.paragraphs - w->inputs.notes_from)
+    {
+        return;
+    }
+    const litryn_publishing_flow_column *cs = r->columns.data;
+    const litryn_publishing_flow_column *ws = w->columns.data;
+    const size_t was = w->columns.length - w->inputs.area_count;
+    size_t k = thread;
+    size_t j = was;
+    /* The areas before the range from the first on, and those after it from the last back. */
+    for (; k < r->columns.length && cs[k].area_of <= r->changed[0]; ++k, ++j)
+    {
+        if (j >= w->columns.length || cs[k].area_of != ws[j].area_of ||
+            cs[k].first_line - r->text_lines != ws[j].first_line - w->text_lines ||
+            cs[k].line_count != ws[j].line_count)
+        {
+            return;
+        }
+    }
+    if (j < w->columns.length && ws[j].area_of <= r->changed[0])
+    {
+        return;
+    }
+    size_t end = r->columns.length;
+    size_t last = w->columns.length;
+    for (; end > k && cs[end - 1].area_of > r->changed[1]; --end, --last)
+    {
+        if (last == j || cs[end - 1].area_of != ws[last - 1].area_of ||
+            cs[end - 1].first_line - r->text_lines != ws[last - 1].first_line - w->text_lines ||
+            cs[end - 1].line_count != ws[last - 1].line_count)
+        {
+            return;
+        }
+    }
+    if (last > j && ws[last - 1].area_of > r->changed[1])
+    {
+        return;
+    }
+    range[0] = r->changed[0];
+    range[1] = r->changed[1];
+}
+
+/* A footnote paragraph's lines placed as one from its first: a drop cap's stand in one area, and a
+ * split paragraph's. */
+static litryn_result check_joined(const litryn_publishing_flow_result *r,
+                                  litryn_block_layout_reader *blocks,
+                                  const litryn_publishing_flow_plan *plan)
+{
     size_t in_areas = 0;
-    /* A drop cap's lines stand in one area, and a split paragraph's. */
     for (size_t pi = plan->note_paragraph; pi < blocks->paragraph_count; ++pi)
     {
         const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(blocks, pi);
@@ -654,11 +703,111 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    for (size_t k = 0; k < plan->note_count; ++k)
+    return LITRYN_OK;
+}
+
+/* What placing the unit from note line `line` below a column's text takes of its area: a hanging
+ * marker takes no extent, going with the line after it, a drop cap's lines go together, with the
+ * extent of those it lacks, and a split paragraph's in its band; `kept`, with the lines after it
+ * that the note's keeps hold to it. */
+static litryn_result note_need(const litryn_publishing_flow_result *r,
+                               litryn_block_layout_reader *blocks,
+                               const litryn_publishing_flow_plan *plan, size_t line, bool kept,
+                               litryn_layout_unit *need)
+{
+    while (line + 1 < r->line_count &&
+           plan_hanging(plan, litryn_block_layout_paragraph_at(
+                                  blocks, litryn_block_layout_line_at(blocks, line).paragraph)
+                                  .input_paragraph))
     {
+        ++line;
+    }
+    const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(
+        blocks, litryn_block_layout_line_at(blocks, line).paragraph);
+    const litryn_block_layout_paragraph *p = &p_at;
+    size_t joined;
+    litryn_layout_unit missing;
+    TRY(note_cap(plan, p, &joined, &missing));
+    unsigned lanes;
+    litryn_layout_unit band;
+    TRY(note_lanes(blocks, plan, p, &lanes, &band));
+    const litryn_paragraph_keep keep = plan_record(plan, p->input_paragraph)->setup.keep;
+    size_t unit = line == p->first_line && joined > 1 ? line + joined : line + 1;
+    while (kept && !litryn_paragraph_keep_parts(keep, unit - p->first_line, p->line_count))
+    {
+        ++unit;
+    }
+    if (lanes)
+    {
+        if (line != p->first_line)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Its lines stand in one area. */
+        }
+        TRY(add(*need, band, need));
+    }
+    for (size_t k = line; k < unit && !lanes; ++k)
+    {
+        const litryn_block_layout_line l = litryn_block_layout_line_at(blocks, k);
+        TRY(add(*need, l.block_end - l.block_start, need));
+    }
+    return unit == p->first_line + p->line_count ? add(*need, missing, need) : LITRYN_OK;
+}
+
+/* Footnotes, checked on the placement (litryn_publishing_flow_plan.areas): every note's first line,
+ * placed, stands in the area of its mark's column; with any text line unplaced no note line is
+ * placed; else an area holds exactly its lines, and no line owed to a column (its note's mark in
+ * it or before) that its area leaves out would have fitted there below the text's last line with
+ * those its keeps hold to it, or alone in a column that holds nothing. After the flow `was` that
+ * checked them, only the columns placed again. */
+static litryn_result check_notes(const litryn_publishing_flow_result *r,
+                                 litryn_block_layout_reader *blocks,
+                                 const litryn_publishing_flow_plan *plan,
+                                 litryn_publishing_flow_lines *lines,
+                                 const litryn_publishing_flow_result *was)
+{
+    const litryn_publishing_flow_column *cs = r->columns.data;
+    const size_t text = plan->note_at(plan->note_user, 0).first_line;
+    if (r->line_count != blocks->line_count || text > r->line_count || r->text_lines != text)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The placed lines of the text come before those not placed, and so do the notes'. */
+    const bool text_placed = r->text_placed == text;
+    if (!text_placed && r->view.placed_lines != r->text_placed)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t thread = r->columns.length - plan->area_count;
+    size_t range[2];
+    notes_placed(r, was, thread, range);
+    const bool whole = !range[0] && range[1] == thread;
+    if (whole)
+    {
+        TRY(check_joined(r, blocks, plan));
+    }
+    /* The notes marked in the columns checked. */
+    size_t note =
+        whole ? 0 : note_from(plan, range[0] < thread ? cs[range[0]].first_line : text, true);
+    const size_t marked = range[1] ? cs[range[1] - 1].first_line + cs[range[1] - 1].line_count : 0;
+    size_t in_text = 0;
+    size_t in_areas = 0;
+    size_t before = note ? plan->note_at(plan->note_user, note - 1).first_line : 0;
+    for (; note < plan->note_count; ++note)
+    {
+        const litryn_publishing_flow_note n = plan->note_at(plan->note_user, note);
+        if (n.mark_line >= text || n.first_line >= r->line_count ||
+            (note && n.first_line <= before))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (!whole && n.mark_line >= marked)
+        {
+            break;
+        }
+        before = n.first_line;
         /* In its mark's column's area; a span band's mark's, in a later column's. */
-        const size_t column = column_holding(r, plan->note_starts[k], &in_areas);
-        const size_t mark = column_holding(r, plan->note_mark_lines[k], &in_text);
+        const size_t column = column_holding(r, n.first_line, &in_areas);
+        const size_t mark = column_holding(r, n.mark_line, &in_text);
         const bool band = mark < r->columns.length && cs[mark].region.columns > 1;
         if (column != SIZE_MAX &&
             (column >= r->columns.length || !cs[column].area_of ||
@@ -667,12 +816,11 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    for (size_t c = 0; c < r->columns.length; ++c)
+    for (size_t c = thread; c < r->columns.length; ++c)
     {
         /* An area holds its lines exactly; with the text overset, none (it stays, as the text
          * above it was set beside it). */
-        if (cs[c].area_of &&
-            (text_placed ? cs[c].used != cs[c].box.bottom - cs[c].box.top : cs[c].line_count != 0))
+        if (text_placed ? cs[c].used != cs[c].box.bottom - cs[c].box.top : cs[c].line_count != 0)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -682,11 +830,13 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
         return LITRYN_OK;
     }
     /* Maximal areas, a thread column at a time, its area being the next area column if any. */
-    const size_t thread = r->columns.length - plan->area_count;
-    size_t next = text;
     size_t area = thread;
-    size_t note = 0;
-    for (size_t t = 0; t < thread; ++t)
+    while (area < r->columns.length && cs[area].area_of <= range[0])
+    {
+        ++area;
+    }
+    size_t next = area > thread ? cs[area - 1].first_line + cs[area - 1].line_count : text;
+    for (size_t t = range[0]; t < range[1]; ++t)
     {
         const litryn_publishing_flow_column *c = &cs[t];
         const litryn_layout_unit text_end = column_lowest(r, t, lines) - c->box.top;
@@ -705,56 +855,22 @@ static litryn_result check_notes(const litryn_publishing_flow_result *r,
         {
             continue; /* A span band holds no area. */
         }
-        while (note + 1 < plan->note_count && plan->note_starts[note + 1] <= next)
-        {
-            ++note;
-        }
-        const size_t mark_column = column_holding(r, plan->note_mark_lines[note], &in_text);
-        if (mark_column > t)
+        /* The note the next line is of, the last that starts at it or before. */
+        const litryn_publishing_flow_note owed =
+            plan->note_at(plan->note_user, note_from(plan, next + 1, false) - 1);
+        if (column_holding(r, owed.mark_line, &in_text) > t)
         {
             continue; /* Not owed here yet. */
         }
-        /* A hanging marker takes no extent: it goes with the line after it, a drop cap's lines
-         * go together, with the extent of those it lacks, and a split paragraph's in its band. */
-        size_t line = next;
-        while (line + 1 < r->line_count &&
-               plan_hanging(plan, litryn_block_layout_paragraph_at(
-                                      blocks, litryn_block_layout_line_at(blocks, line).paragraph)
-                                      .input_paragraph))
-        {
-            ++line;
-        }
-        const litryn_block_layout_paragraph p_at = litryn_block_layout_paragraph_at(
-            blocks, litryn_block_layout_line_at(blocks, line).paragraph);
-        const litryn_block_layout_paragraph *p = &p_at;
-        size_t joined;
-        litryn_layout_unit missing;
-        TRY(note_cap(plan, p, &joined, &missing));
-        unsigned lanes;
-        litryn_layout_unit band;
-        TRY(note_lanes(blocks, plan, p, &lanes, &band));
-        const size_t unit = line == p->first_line && joined > 1 ? line + joined : line + 1;
+        const litryn_layout_unit room = column_extent(r, t) - text_end - held;
         litryn_layout_unit need = held ? 0 : plan->note_gap;
-        if (lanes)
+        TRY(note_need(r, blocks, plan, next, true, &need));
+        if (need > room && !held && !text_end)
         {
-            if (line != p->first_line)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT; /* Its lines stand in one area. */
-            }
-            TRY(add(need, band, &need));
+            need = plan->note_gap;
+            TRY(note_need(r, blocks, plan, next, false, &need));
         }
-        for (size_t k = line; k < unit && !lanes; ++k)
-        {
-            TRY(add(need,
-                    litryn_block_layout_line_at(blocks, k).block_end -
-                        litryn_block_layout_line_at(blocks, k).block_start,
-                    &need));
-        }
-        if (unit == p->first_line + p->line_count)
-        {
-            TRY(add(need, missing, &need));
-        }
-        if (need <= column_extent(r, t) - text_end - held)
+        if (need <= room)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT; /* It would have fitted. */
         }
@@ -1024,8 +1140,11 @@ static litryn_result place_marker(litryn_publishing_flow_result *r,
         line.column = *column;
         line.required_measure = c->box.right - c->box.left;
         set_in_column(&line, &c->box);
-        TRY(add(c->box.top, selected.block_start, &line.block_start));
-        TRY(add(line.block_start, input->baseline - input->block_start, &line.baseline));
+        /* On the baseline of the line it marks, whatever each one's height. */
+        const litryn_block_layout_line marked = litryn_block_layout_line_at(blocks, next);
+        TRY(add(c->box.top, selected.block_start, &line.baseline));
+        TRY(add(line.baseline, marked.baseline - marked.block_start, &line.baseline));
+        line.block_start = line.baseline - (input->baseline - input->block_start);
         TRY(add(line.block_start, input->block_end - input->block_start, &line.block_end));
         ++c->line_count;
         ++r->view.placed_lines;
@@ -1691,6 +1810,8 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
             take = NULL;
         }
     }
+    r->changed[0] = take ? column : 0;
+    r->changed[1] = thread;
     r->view.taken_paragraphs = front;
     r->view.placed_from = front;
     r->view.placed_end = blocks->paragraph_count;
@@ -1714,6 +1835,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
                 const size_t text = lines_to(blocks, notes_from);
                 if (litryn_flow_converged(r, take, &start, &here, text))
                 {
+                    r->changed[1] = here.column < thread ? here.column + 1 : thread;
                     TRY(litryn_flow_take_suffix(r, take, text, &here));
                     r->view.taken_paragraphs += notes_from - pi;
                     r->view.placed_end = pi;
@@ -1752,7 +1874,7 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
             {
                 advance_column(r, &column, p->first_line);
             }
-            if (p->first_line != plan->note_starts[0])
+            if (p->first_line != plan->note_at(plan->note_user, 0).first_line)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -1888,9 +2010,9 @@ static litryn_result place_paragraphs(litryn_publishing_flow_result *r,
         lane_part part = {.column = SIZE_MAX};
         if (hanging)
         {
-            /* A marker takes no extent and shares the next line's exact position,
-             * in that line's column; both use one strut, so one baseline. Its item's
-             * before-space starts where the marker stands, before that line moves on. */
+            /* A marker takes no extent and stands on the next line's baseline, in that line's
+             * column. Its item's before-space starts where that line would, before it moves
+             * on. */
             marker_top = column_top(r, &column, p->first_line);
             marker_column = column;
             TRY(place_marker(r, blocks, plan, p, &column));
@@ -2358,7 +2480,7 @@ static litryn_result place_anchors(litryn_publishing_flow_result *r,
         }
         if (marker_line(blocks, plan, i))
         {
-            /* A marker shares the place of the next line of text, as it was given it. */
+            /* A marker stands on the baseline of the next line of text, as it was given it. */
             size_t after = i + 1;
             while (after < r->line_count &&
                    (marker_line(blocks, plan, after) || line_edge(blocks, plan, after)))
@@ -2366,7 +2488,7 @@ static litryn_result place_anchors(litryn_publishing_flow_result *r,
                 ++after;
             }
             if (after >= r->line_count || ls[after].column != ls[i].column ||
-                ls[after].block_start != ls[i].block_start)
+                ls[after].baseline != ls[i].baseline)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -3035,8 +3157,7 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     litryn_publishing_flow_lines lines;
     status = status == LITRYN_OK ? litryn_publishing_flow_read(r, &lines) : status;
     /* The text's last line: with footnotes, before the notes' lines. */
-    const size_t text_end =
-        q->plan && q->plan->note_count ? q->plan->note_starts[0] : r->line_count;
+    const size_t text_end = q->plan && q->plan->note_count ? r->text_lines : r->line_count;
     if (status == LITRYN_OK && r->view.balance.column_count &&
         (r->view.overset || !text_end || text_end > r->line_count ||
          litryn_publishing_flow_line_at(&lines, text_end - 1).column -
@@ -3053,7 +3174,7 @@ litryn_result litryn_publishing_flow_build(litryn_allocator allocator,
     }
     if (status == LITRYN_OK && q->plan && q->plan->note_count)
     {
-        status = check_notes(r, &blocks, q->plan, &lines);
+        status = check_notes(r, &blocks, q->plan, &lines, taking ? was : NULL);
     }
     if (status == LITRYN_OK)
     {

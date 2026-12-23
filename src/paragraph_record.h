@@ -27,6 +27,15 @@ typedef struct litryn_paragraph_keep
     bool together;
 } litryn_paragraph_keep;
 
+/* Whether these keeps let a paragraph of `count` lines go on in the next region after `before` of
+ * them: at its end always, else with as many lines on each side as they ask. */
+static inline bool litryn_paragraph_keep_parts(litryn_paragraph_keep keep, size_t before,
+                                               size_t count)
+{
+    return before == count || (!keep.together && before >= keep.minimum_before &&
+                               count - before >= keep.minimum_after);
+}
+
 /* A paragraph's drop cap (cap_lines and the rest): zero lines for none. */
 typedef struct litryn_paragraph_flow_cap
 {

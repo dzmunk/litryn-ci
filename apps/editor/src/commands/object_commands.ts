@@ -6,7 +6,13 @@ import { type ObjectPick, pickRead } from './object_pick';
 import { say } from '../messages/say';
 import type { ObjectAction, PageAction, Pressed } from '../state/events';
 import type { EditorState, Outcome } from '../state/slices';
-import { type KeyedChange, pressObjects, type PressedRows, writeKeyed } from './object_actions';
+import {
+    bringOntoPage,
+    type KeyedChange,
+    pressObjects,
+    type PressedRows,
+    writeKeyed,
+} from './object_actions';
 import { refused } from './property_commands';
 import type { Availability, CommandContext, CommandSpec } from './registry';
 
@@ -75,7 +81,9 @@ const pageVerb = (
     run: (context) => hand(context, 'page-action', action),
 });
 export const objectSpecs: readonly CommandSpec[] = [
-    // What Layers writes by the keys it shows: its forms, a drag, Convert to Path, a use's inputs.
+    // What Layers writes by the keys it shows (its forms, a drag, Convert to Path, a use's inputs),
+    // and Add and Delete Page, an object drawn or placed and a picture replaced, by the keys they
+    // name.
     {
         id: 'object.change',
         label: 'Change Objects',
@@ -83,7 +91,21 @@ export const objectSpecs: readonly CommandSpec[] = [
         shows: false,
         run: (context, arg) => writeKeyed(context, arg as KeyedChange),
     },
-    // A choice on the page, or Review's Select Frame, once what it names is read.
+    // Problems' Bring onto Page for an object it names standing wholly off its page; the notice
+    // says why not.
+    {
+        id: 'object.onto-page',
+        label: 'Bring onto Page',
+        scope: 'application',
+        shows: false,
+        run: async (context, arg) => {
+            const outcome = await bringOntoPage(context, arg as number);
+            if (outcome.kind === 'refused') context.notify(outcome.reason);
+            return outcome;
+        },
+    },
+    // A choice on the page, Review's Select Frame or a story's controls, once what it names is
+    // read.
     {
         id: 'object.pick',
         label: 'Select Object',

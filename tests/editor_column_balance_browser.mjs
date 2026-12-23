@@ -209,10 +209,10 @@ try {
             console.log(`PASS ${stage}`);
 
             stage = 'Properties turns Balance the last page on again';
-            // A new option follows the subject, written compactly as the planners write it.
+            // A new option follows the subject, spaced as the options beside it.
             const on = off.replace(
                 '\\paginate(notes, columns',
-                '\\paginate(notes,column-balance:true, columns',
+                '\\paginate(notes, column-balance: true, columns',
             );
             await flowEdit(on, true);
             await shape((last) => even(last));

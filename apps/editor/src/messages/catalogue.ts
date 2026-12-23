@@ -3,6 +3,7 @@
 export const MESSAGES = Object.freeze({
     "canvas.crop-needs-image": "Select an image, then choose the Crop tool.",
     "canvas.drag-interrupted": "The drag was interrupted. Drag again.",
+    "canvas.draw-again": "The page changed under the drawing meanwhile: draw it again.",
     "canvas.draw-line-too-short": "Drag a line at least 1/16 inch long.",
     "canvas.draw-on-generated-page": "Page {page} is laid out from its paginate's text, which takes shapes but no frames or placed images: choose Page › Add Page and place one on that page.",
     "canvas.draw-too-small": "Drag a rectangle at least 1/16 inch wide and high.",
@@ -11,7 +12,13 @@ export const MESSAGES = Object.freeze({
     "canvas.in-text-no-drop": "Drop the object on text: it moves to the place the drop caret shows.",
     "canvas.line-turned": "A line written in text runs right of and below its start: drag its end there, or hold the line in a group sized to it.",
     "canvas.object-gone": "That object is no longer in the document.",
+    "canvas.on-page": "It stands on its page already.",
+    "canvas.onto-page-unknown": "Its place is not known here: show it in Source and change its x and y.",
     "canvas.select-again": "The document changed meanwhile: select the object again.",
+    "canvas.stays-frame": "A text frame moves within its own page: it stays there.",
+    "canvas.stays-grouped": "Its group places it, so it moves within its own page: it stays there.",
+    "canvas.stays-outline": "A drawn outline moves within its own page: it stays there.",
+    "canvas.stays-text-page": "Page {page} is laid out from its paginate's text, which holds what its text places: the object stays on its own page.",
     "commands.cmyk-file": "A CMYK profile is an ICC file (.icc or .icm) of colour space CMYK.",
     "commands.exceptions-format": "Hyphenation exceptions are words with a hyphen where each may break, separated by commas or spaces, such as tide-way, harbour-master.",
     "commands.grid-format": "Enter points, to six decimals: the grid is positive, its start zero or more.",
@@ -237,7 +244,19 @@ export const MESSAGES = Object.freeze({
     "input.copy-failed": "This selection could not be copied.",
     "input.cut": "Cut to the clipboard.",
     "input.move-again": "Too many keys were pressed while the document updated: move the caret again.",
+    "input.paste-address": "one of its links runs a script",
     "input.paste-again": "The document is still updating, so that was not pasted: paste it again.",
+    "input.paste-command": "this document has no command named \\{name}",
+    "input.paste-damaged": "what was copied is not whole",
+    "input.paste-declaration": "it holds \\{name}, which belongs outside the text",
+    "input.paste-file": "this document has no file named {name}",
+    "input.paste-limit": "what was copied is longer than 64 KiB",
+    "input.paste-lua": "\\{name} runs Lua, which a paste does not bring in",
+    "input.paste-place": "what was copied cannot stand here",
+    "input.paste-problem": "{name}: {problem}",
+    "input.paste-target": "nothing in this document has the id {name}, which a reference in it names",
+    "input.pasted-nothing": "Not pasted: {why}.",
+    "input.pasted-plain": "Pasted as plain text: {why}.",
     "input.place-caret": "Click in the text to place the caret: that key had no caret to act at.",
     "input.press-again": "The text you clicked in changed meanwhile: click there again.",
     "input.retype": "The document is still updating, so that was not typed: type it again.",
@@ -373,6 +392,7 @@ export const MESSAGES = Object.freeze({
     "publishing.page-blank-break": "A blank page, so that the page after it starts on the side its break asks for (break-before: left or right).",
     "publishing.page-blank-spread": "A blank page, so that the spread after it starts on a left page.",
     "publishing.page-delete-made": "A text flow makes this page from its text, or a spread or break leaves it blank: change the text or its flow's settings instead.",
+    "publishing.page-gone": "That page is no longer in the document.",
     "publishing.page-made-by": "Laid out from the text of {maker}: its pages are set in Properties.",
     "publishing.page-made-by-paginate": "Laid out from text flow {paginate}: its pages are set in Properties.",
     "publishing.page-move-empty-paginate": "A text flow with no pages has no place in this order: move its \\paginate in Source.",
@@ -537,6 +557,7 @@ export const MESSAGES = Object.freeze({
 export interface MessageValues {
     "canvas.crop-needs-image": {};
     "canvas.drag-interrupted": {};
+    "canvas.draw-again": {};
     "canvas.draw-line-too-short": {};
     "canvas.draw-on-generated-page": { "page": string | number };
     "canvas.draw-too-small": {};
@@ -545,7 +566,13 @@ export interface MessageValues {
     "canvas.in-text-no-drop": {};
     "canvas.line-turned": {};
     "canvas.object-gone": {};
+    "canvas.on-page": {};
+    "canvas.onto-page-unknown": {};
     "canvas.select-again": {};
+    "canvas.stays-frame": {};
+    "canvas.stays-grouped": {};
+    "canvas.stays-outline": {};
+    "canvas.stays-text-page": { "page": string | number };
     "commands.cmyk-file": {};
     "commands.exceptions-format": {};
     "commands.grid-format": {};
@@ -771,7 +798,19 @@ export interface MessageValues {
     "input.copy-failed": {};
     "input.cut": {};
     "input.move-again": {};
+    "input.paste-address": {};
     "input.paste-again": {};
+    "input.paste-command": { "name": string | number };
+    "input.paste-damaged": {};
+    "input.paste-declaration": { "name": string | number };
+    "input.paste-file": { "name": string | number };
+    "input.paste-limit": {};
+    "input.paste-lua": { "name": string | number };
+    "input.paste-place": {};
+    "input.paste-problem": { "name": string | number; "problem": string | number };
+    "input.paste-target": { "name": string | number };
+    "input.pasted-nothing": { "why": string | number };
+    "input.pasted-plain": { "why": string | number };
     "input.place-caret": {};
     "input.press-again": {};
     "input.retype": {};
@@ -907,6 +946,7 @@ export interface MessageValues {
     "publishing.page-blank-break": {};
     "publishing.page-blank-spread": {};
     "publishing.page-delete-made": {};
+    "publishing.page-gone": {};
     "publishing.page-made-by": { "maker": string | number };
     "publishing.page-made-by-paginate": { "paginate": string | number };
     "publishing.page-move-empty-paginate": {};

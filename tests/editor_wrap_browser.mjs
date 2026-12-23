@@ -117,6 +117,12 @@ try {
         const pick = (control, value) => chooseFromMenu(b, control, value);
         const valueOf = (control) =>
             b.evaluate(`document.querySelector(${JSON.stringify(control)}).value`);
+        // A point of the first page, x and y in inches, in the top document's coordinates; the
+        // pane scrolls it into view.
+        const pagePoint = (x, y) =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelector('svg.page'),w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
+            );
         // A drawn shape's handle in the page, where it stands, in inches.
         const handleAt = (x, y) =>
             b.evaluate(
@@ -243,10 +249,11 @@ try {
         console.log(`PASS ${stage}`);
 
         stage = 'the jetty, a rectangle in a group, shows its Wrap';
-        // A shape in a group wraps; selected, the inspector's Wrap is enabled and reads Jump.
+        // A shape in a group wraps. A press on it chooses its group, and a double click goes
+        // inside to it: selected, the inspector's Wrap is enabled and reads Jump.
         await b.wait(async () => (await handleAt(18 / 25.4, 150 / 25.4)) !== null);
-        const jetty = await handleAt(18 / 25.4, 150 / 25.4);
-        await b.click(jetty.x, jetty.y);
+        const jetty = await pagePoint(43 / 25.4, 155 / 25.4);
+        await b.clicks(jetty.x, jetty.y, { count: 2 });
         await b.wait(() =>
             b.evaluate(
                 `(()=>{const w=document.querySelector(${jsFieldControl('graphic.wrap')});return !!w&&!w.disabled&&w.value==='jump'})()`,
@@ -284,10 +291,6 @@ try {
         // photograph, from 68mm, would leave them no room. The worker reports the first
         // column's lines only, so the lines are read with the caret: clicked into each line
         // beside it and moved to its end.
-        const pagePoint = (x, y) =>
-            b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelector('svg.page'),w=f.contentWindow,o=f.getBoundingClientRect(),at=()=>{const m=s.getScreenCTM();return{x:m.a*${x}+m.c*${y}+m.e,y:m.b*${x}+m.d*${y}+m.f}},seen=Math.min(w.innerHeight,innerHeight-o.y);let p=at();if(p.y<24||p.y>seen-24){w.scrollBy(0,p.y-seen/2);p=at()}return{x:o.x+p.x,y:o.y+p.y}})()`,
-            );
         // The caret's centre on the page, in millimetres.
         const caretAt = () =>
             b.evaluate(

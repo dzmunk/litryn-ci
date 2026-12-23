@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { say } from '../messages/say';
+import { refusal, say } from '../messages/say';
 import type { PublishingState } from '../protocol';
 import type { LayersVerb } from '../state/events';
 import { heldReading, reading, type Read } from '../testing/held_reading';
@@ -177,4 +177,99 @@ test('a change Layers asks by the keys it names is written once the reading land
         );
         assert.deepEqual(changes, written ? [[asked, '1', '4']] : []);
     }
+});
+
+test('Add and Delete Page, an object drawn and a picture replaced are planned on the reading at the session’s revision by the keys they name', async () => {
+    // The page `@page1` as the press read it, with one shape; now with another written on it,
+    // which leaves the page's name standing.
+    const pageOne = (more: number) => ({
+        ...(page(more) as object),
+        owners: [{ kind: 'page', id: '' }],
+    });
+    const drawn = { kind: 'graphic-edit', operation: 'create', pageId: '@page1' };
+    for (const [asked, now, written] of [
+        [{ asked: { kind: 'page-create', pageId: '@page1' } }, pageOne(1), true],
+        [{ keys: ['@page1'], plan: () => drawn, again: 'canvas.draw-again' }, pageOne(1), true],
+        // A page written before it: `@page1` may be another page now.
+        [
+            { keys: ['@page1'], plan: () => drawn, again: 'canvas.draw-again' },
+            {
+                ...pageOne(0),
+                owners: [
+                    { kind: 'page', id: '' },
+                    { kind: 'page', id: '' },
+                ],
+            },
+            false,
+        ],
+        [
+            { asked: { kind: 'page-create', pageId: '@page1' } },
+            {
+                ...pageOne(0),
+                owners: [
+                    { kind: 'page', id: 'cover' },
+                    { kind: 'page', id: '' },
+                ],
+            },
+            false,
+        ],
+    ] as const) {
+        const {
+            context,
+            changes,
+            asked: wanted,
+            land,
+        } = owned(reading('3', pageOne(0)), reading('4', now));
+        const seen = (context.state().model.publishing as Read).graph;
+        const pending = spec('object.change').run!(context, { ...asked, seen });
+        const first = await Promise.race([wanted.then(() => 'read'), pending]);
+        assert.equal(first, 'read', 'it waits for the reading');
+        land();
+        const why = 'again' in asked ? asked.again : 'canvas.select-again';
+        assert.deepEqual(
+            await pending,
+            written ? { kind: 'ok' } : { kind: 'refused', reason: say(why) },
+        );
+        const change = 'asked' in asked ? asked.asked : drawn;
+        assert.deepEqual(changes, written ? [[change, '1', '4']] : []);
+    }
+});
+
+test('a change planned at the session’s revision is planned on that reading, and its own refusal is said', async () => {
+    const { context, changes, asked, land, read } = owned(
+        reading('3', page()),
+        reading('4', page(1)),
+    );
+    const planned: unknown[] = [];
+    const plan = (graph: unknown) => {
+        planned.push(graph);
+        throw refusal('publishing.page-gone');
+    };
+    const pending = spec('object.change').run!(context, { keys: ['cover'], plan, seen: null });
+    void asked.then(land);
+    assert.deepEqual(await pending, { kind: 'refused', reason: say('publishing.page-gone') });
+    assert.deepEqual(planned, [read.publishing.graph], 'planned on the reading landed');
+    assert.equal(changes.length, 0);
+});
+
+test('a change whose reading meets another in flight waits for it, never refused for it', async () => {
+    const { context, changes, read, asked, land } = owned(
+        reading('3', page()),
+        reading('4', page()),
+    );
+    // The session refuses a second reading while the page's own is in flight, as it does.
+    const { queries } = context.services;
+    const reads = queries.publishing.bind(queries);
+    let refusedOnce = false;
+    queries.publishing = async () => {
+        if (refusedOnce) return reads();
+        refusedOnce = true;
+        throw refusal('editor.still-updating');
+    };
+    read.subject = object('post');
+    const pending = run('object.delete', context);
+    void asked.then(land);
+    assert.deepEqual(await pending, { kind: 'ok' });
+    assert.equal(refusedOnce, true, 'the first reading was refused');
+    assert.deepEqual(changes, [[{ kind: 'page-tree', action: 'delete', ids: ['post'] }, '1', '4']]);
 });

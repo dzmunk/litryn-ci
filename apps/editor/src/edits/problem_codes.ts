@@ -13,6 +13,9 @@ export const UNTITLED_TARGET = 2007;
 /** An inline format with nothing in its braces, `\\emph{}` (4000 +
  * LITRYN_PUBLISHING_WARNING_EMPTY_BODY): the warning stands at the whole command. */
 export const EMPTY_BODY = 4600;
+/** An object of a page's own standing wholly off it, past its bleed and slug (4000 +
+ * LITRYN_PUBLISHING_WARNING_OFF_PAGE): the warning stands at the whole object. */
+export const OFF_PAGE = 4005;
 
 /** A name maths has not (3000 + LITRYN_PUBLISHING_HINT_MATH_NAME). */
 export const MATH_NAME = 3150;

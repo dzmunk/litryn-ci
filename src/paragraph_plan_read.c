@@ -131,12 +131,38 @@ static const litryn_optimizer_plan_line *held_score(const litryn_paragraph_optim
     return litryn_optimizer_plan_record(e, within);
 }
 
-static const litryn_paragraph_flow_line *note_position(const litryn_paragraph_optimizer_result *r,
-                                                       size_t line)
+/* Where a line of the result stands, `own` the place its paragraph gives it: a note line's is its
+ * area's instead, once the areas are filled. `area` is the last one read there. */
+static litryn_paragraph_flow_line placed(const litryn_paragraph_optimizer_result *r, size_t line,
+                                         litryn_paragraph_flow_line own,
+                                         litryn_note_area_place *area)
 {
-    const size_t first = r->line_count - r->note_positions.length;
-    const litryn_paragraph_flow_line *positions = r->note_positions.data;
-    return line >= first ? &positions[line - first] : NULL;
+    const litryn_note_measurements *m = r->notes;
+    const size_t first = m ? r->line_count - litryn_note_line_count(m) : SIZE_MAX;
+    if (line < first)
+    {
+        return own;
+    }
+    const size_t at = line - first;
+    const litryn_note_lane *lanes = m->lanes.length ? m->lanes.data : NULL;
+    own.area = own.lane = 0;
+    if (at >= r->notes_placed)
+    {
+        own.region = r->region_count;
+        own.block_start =
+            r->notes_virtual + (lanes ? lanes[at].stacked - lanes[r->notes_placed].stacked
+                                      : litryn_note_extent(m, r->notes_placed, at));
+        return own;
+    }
+    if (at < area->first || at - area->first >= area->fill.lines)
+    {
+        (void)litryn_note_area_holding(r->areas, at, area);
+    }
+    own.region = area->region;
+    own.area = area->ordinal + 1;
+    own.block_start = litryn_note_extent(m, area->first, at) + (lanes ? lanes[at].used : 0);
+    own.lane = lanes ? (size_t)lanes[at].lane : 0;
+    return own;
 }
 
 /* Line `line`, the reader left at its paragraph, and that paragraph's plan if it is held. */
@@ -170,12 +196,32 @@ static const litryn_paragraph_optimizer_line *read_line(litryn_paragraph_line_re
 }
 
 /* Where the line `l` of the reader's paragraph stands. */
-static litryn_paragraph_flow_line flow_of(const litryn_paragraph_line_reader *reader, size_t line,
+static litryn_paragraph_flow_line flow_of(litryn_paragraph_line_reader *reader, size_t line,
                                           const litryn_paragraph_optimizer_line *l)
 {
-    const litryn_paragraph_flow_line *placed = note_position(reader->result, line);
     const litryn_optimizer_cursor *start = reader->selection.start;
-    return placed ? *placed : start ? litryn_optimizer_line_position(l->flow, start) : l->flow;
+    return placed(reader->result, line,
+                  start ? litryn_optimizer_line_position(l->flow, start) : l->flow, &reader->area);
+}
+
+size_t litryn_paragraph_area_text(litryn_paragraph_line_reader *reader,
+                                  const litryn_note_area_place *area)
+{
+    const litryn_paragraph_optimizer_result *r = reader->result;
+    if (!r->notes)
+    {
+        return SIZE_MAX;
+    }
+    const size_t first = r->line_count - litryn_note_line_count(r->notes) + area->first;
+    for (size_t line = first; line < first + area->fill.lines; ++line)
+    {
+        const litryn_paragraph_flow_line own = litryn_paragraph_flow_read(reader, line);
+        if (own.above + own.below > 0)
+        {
+            return line;
+        }
+    }
+    return SIZE_MAX;
 }
 
 litryn_paragraph_flow_line litryn_paragraph_flow_read(litryn_paragraph_line_reader *reader,
@@ -202,6 +248,41 @@ litryn_paragraph_line_position litryn_paragraph_position_read(litryn_paragraph_l
                                             .logical_start = start + l->selected.logical_start,
                                             .consumed_boundary =
                                                 start + l->selected.consumed_boundary};
+}
+
+litryn_paragraph_note_lines litryn_paragraph_note_read(const litryn_paragraph_optimizer_result *r,
+                                                       size_t note, size_t mark)
+{
+    const litryn_note_measurements *m = r->notes;
+    litryn_paragraph_note_lines out = {.mark = SIZE_MAX,
+                                       .first_line = r->line_count - litryn_note_line_count(m) +
+                                                     ((const size_t *)m->first.data)[note]};
+    /* The last paragraph that starts at the mark or before. */
+    litryn_linebreak_view breaks;
+    (void)litryn_linebreak_get(r->linebreak, &breaks);
+    size_t low = 0;
+    size_t high = litryn_optimizer_paragraph_count(r);
+    while (high - low > 1)
+    {
+        const size_t middle = low + (high - low) / 2;
+        if (litryn_linebreak_paragraph_at(&breaks, middle).logical_start <= mark)
+        {
+            low = middle;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    litryn_paragraph_line_reader reader = {.result = r, .paragraph = low};
+    const litryn_paragraph_selection *p = litryn_paragraph_selection_read(&reader, low);
+    const size_t end = p->first_line + p->line_count;
+    for (size_t line = p->first_line; line < end && out.mark == SIZE_MAX; ++line)
+    {
+        const litryn_paragraph_line_position l = litryn_paragraph_position_read(&reader, line);
+        out.mark = l.logical_start <= mark && mark < l.consumed_boundary ? line : SIZE_MAX;
+    }
+    return out;
 }
 
 size_t litryn_paragraph_held_read(litryn_paragraph_line_reader *reader, size_t paragraph,
@@ -275,17 +356,14 @@ litryn_optimizer_read_line(const litryn_paragraph_optimizer_result *r, size_t li
 {
     size_t index;
     const bool held = line_held(r, line, &index);
-    const litryn_paragraph_flow_line *placed = note_position(r, line);
     const litryn_paragraph_optimizer_line *lines = r->lines.data;
-    if (!held && !placed)
+    if (!held && (!r->notes || line < r->line_count - litryn_note_line_count(r->notes)))
     {
         return &lines[index];
     }
     *scratch = held ? project_line(r, line) : lines[index];
-    if (placed)
-    {
-        scratch->flow = *placed;
-    }
+    litryn_note_area_place area = {0};
+    scratch->flow = placed(r, line, scratch->flow, &area);
     return scratch;
 }
 

@@ -92,15 +92,16 @@ export async function markCode(context: CommandContext) {
 
 /** Every paragraph the selection touches, on the page or in Source, made a heading of `level`
  * each, or all of them one list or one quote (EDITING "Paragraph kinds"): one native command, the
- * paragraphs' bytes kept, one Undo step. A caret on an empty line or in an empty paragraph makes
- * it an empty one, the caret in it. */
+ * paragraphs' bytes kept, one Undo step. Source's caret on an empty line, which is no paragraph
+ * yet, writes an empty one there, the caret in it. */
 async function paragraphKind(context: CommandContext, kind: ParagraphKind, level = 1) {
     const { emptyKind } = await vocabulary();
     const place = await textPlace(context);
     if (typeof place === 'string') return context.notify(place);
     const { services } = context;
-    const empty = emptyKind(services.source.text(), place.from, place.to, kind, level);
-    if (empty && !empty.changes.length) return;
+    const empty = place.page
+        ? null
+        : emptyKind(services.source.text(), place.from, place.to, kind, level);
     if (empty) return editAt(context, place, empty.changes, empty.caret, 'input.vocabulary');
     const selection = services.input.selectionCommand(),
         live = services.session.current;
@@ -176,12 +177,13 @@ async function formatSelection({ services }: CommandContext) {
 export async function toggleFormat(context: CommandContext, wrapper: number) {
     const { services, notify } = context;
     const { input, session } = services;
+    const held = input.keyboard();
     const selection = await formatSelection(context);
     if (typeof selection === 'string') return notify(selection);
     const f = input.formats[wrapper]!,
         state = f.state === 2 ? 0 : 1;
     if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
-    if (input.turnAtCaret(wrapper, f)) return;
+    if (input.turnAtCaret(wrapper, f, held)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();
@@ -192,6 +194,7 @@ export async function toggleFormat(context: CommandContext, wrapper: number) {
 export async function toggleScript(context: CommandContext, superscript: boolean) {
     const { services, notify } = context;
     const { input, session } = services;
+    const held = input.keyboard();
     const blocked = await settle(services, services.onPage() ? 'page' : 'queue');
     if (blocked) return notify(blocked);
     const selection = input.selectionCommand(),
@@ -206,7 +209,7 @@ export async function toggleScript(context: CommandContext, superscript: boolean
     if (key !== input.selectionKey()) return;
     const state = f.state === 2 ? 0 : 1;
     if (state ? !f.on : !f.off) return notify(formatRefusal(f.reason));
-    if (input.turnAtCaret(wrapper, f)) return;
+    if (input.turnAtCaret(wrapper, f, held)) return;
     await session.command('format', { ...selection, wrapper, state });
     input.formatKey = '';
     void input.refreshFormats();

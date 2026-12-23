@@ -14,6 +14,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { chooseFromMenu, pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -29,7 +30,7 @@ const app =
               ),
           });
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
-const inStory = (text) => blank.replace('\\paginate(text){}', `\\paginate(text){${text}}`);
+const inStory = (text) => storySource('', text);
 const linked = '\\link("https://example.com"){https://example.com}';
 let stage = 'start';
 try {
@@ -190,7 +191,7 @@ try {
         await b.clickElement(hook('toolbar.increase-level'));
         const nested = listed.replace(
             '\\item{One}\n\\item{Two}',
-            '\\item{One\n\\list{\\item{Two}}}',
+            '\\item{One\n  \\list{\n    \\item{Two}\n  }\n}',
         );
         await until(nested);
         await b.wait(pageHasKeyboard);

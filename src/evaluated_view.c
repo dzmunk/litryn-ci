@@ -745,15 +745,14 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
      * (DEVELOPMENT "No artificial limits"). Each is checked, and charged as the records and bytes a
      * copy would hold. */
     const litryn_typography_store *store = litryn_typography_store_of(text.typography);
-    size_t contexts = 0;
-    size_t pool = 0;
-    const litryn_typography_context *held = litryn_typography_store_contexts(store, &contexts);
-    (void)litryn_typography_store_text(store, &pool);
+    const size_t contexts = litryn_typography_store_count(store);
+    litryn_typography_cursor context_at = {0};
     for (size_t i = 0; i < contexts; ++i)
     {
         TRY(visit(v, 1));
-        const litryn_typography_context *c = &held[i];
-        if (c->parent != SIZE_MAX && c->parent >= i)
+        const litryn_typography_context *c = litryn_typography_context_in(store, &context_at, i);
+        const size_t parent = c ? litryn_typography_parent(c, i) : i;
+        if (parent != SIZE_MAX && parent >= i)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -761,7 +760,7 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
                                                   c->values->math_font};
         for (size_t k = 0; k < sizeof(strings) / sizeof(*strings); ++k)
         {
-            if (!range(strings[k].offset, strings[k].length, pool))
+            if (!litryn_typography_text_in(store, strings[k]))
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
@@ -827,17 +826,19 @@ static bool runs_fit(const litryn_edit_map *map, litryn_edit_space s, size_t was
 }
 
 /* A context the realization made, checked as build checks it. */
-static bool context_made(const litryn_typography_context *c, size_t i, size_t pool)
+static bool context_made(const litryn_typography_store *store, const litryn_typography_context *c,
+                         size_t i)
 {
     const litryn_typography_text strings[] = {c->values->font_family, c->values->language,
                                               c->values->math_font};
-    if (c->parent != SIZE_MAX && c->parent >= i)
+    const size_t parent = litryn_typography_parent(c, i);
+    if (parent != SIZE_MAX && parent >= i)
     {
         return false;
     }
     for (size_t k = 0; k < sizeof(strings) / sizeof(*strings); ++k)
     {
-        if (!range(strings[k].offset, strings[k].length, pool))
+        if (!litryn_typography_text_in(store, strings[k]))
         {
             return false;
         }
@@ -889,13 +890,10 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
      * and every count are the last ones'. */
     const litryn_edit_map unchanged = {.known = stated};
     const litryn_edit_map *runs = same ? &unchanged : map;
-    size_t contexts = 0;
-    size_t last_contexts = 0;
-    size_t pool = 0;
-    const litryn_typography_context *now = litryn_typography_store_contexts(store, &contexts);
-    const litryn_typography_context *then =
-        litryn_typography_store_contexts(l->store, &last_contexts);
-    (void)litryn_typography_store_text(store, &pool);
+    const size_t contexts = litryn_typography_store_count(store);
+    const size_t last_contexts = litryn_typography_store_count(l->store);
+    litryn_typography_cursor now = {0};
+    litryn_typography_cursor then = {0};
     /* Each run of chunks with the run of occurrences it made. */
     size_t chunk_runs = 0;
     size_t occurrence_runs = 0;
@@ -933,17 +931,18 @@ static litryn_result driven(litryn_evaluated_view *v, const litryn_evaluated_req
     {
         for (size_t i = remade[k].start; i < remade[k].end; ++i)
         {
-            context_charge -= context_bytes(&then[i]);
+            context_charge -= context_bytes(litryn_typography_context_in(l->store, &then, i));
         }
         for (size_t i = remade[k].start + context_moved;
              i < remade[k].start + context_moved + remade[k].length; ++i)
         {
-            if (!context_made(&now[i], i, pool))
+            const litryn_typography_context *c = litryn_typography_context_in(store, &now, i);
+            if (!context_made(store, c, i))
             {
                 v->made.length = 0;
                 return LITRYN_OK;
             }
-            context_charge += context_bytes(&now[i]);
+            context_charge += context_bytes(c);
         }
         context_moved += remade[k].length - (remade[k].end - remade[k].start);
     }
@@ -1174,12 +1173,6 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evalua
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    size_t context_count = 0;
-    size_t context_text_length = 0;
-    const litryn_typography_context *contexts =
-        litryn_typography_store_contexts(v->store, &context_count);
-    const unsigned char *context_text =
-        litryn_typography_store_text(v->store, &context_text_length);
     *out = (litryn_evaluated_snapshot){.identity = v->identity,
                                        .story_source = v->story_source,
                                        .story_authored = v->story_authored,
@@ -1193,10 +1186,8 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evalua
                                        .records = v->records,
                                        .item_count = v->records.item_count,
                                        .mapping_count = v->records.mapping_count,
-                                       .contexts = contexts,
-                                       .context_count = context_count,
-                                       .context_text = context_text,
-                                       .context_text_length = context_text_length,
+                                       .contexts = v->store,
+                                       .context_count = litryn_typography_store_count(v->store),
                                        .placements = v->placements.data,
                                        .occurrence_count = v->occurrence_count,
                                        VIEW(forwards, forward),

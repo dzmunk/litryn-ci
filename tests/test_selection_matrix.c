@@ -38,7 +38,7 @@ static const construct constructs[] = {
     {"verb-bracket", "\\verb[[kone ]ktwo kthree]]", false, true, NULL},
     {"verbatim", "\\verbatim{\nkone ktwo kthree\nkfour\n}", true, true, NULL},
     {"verbatim-line", "\\verbatim{\nkone ktwo kthree\n}", true, true, NULL},
-    {"ref", "\\ref(place)", false, false, NULL},
+    {"ref", "\\ref(place, show: title)", false, false, NULL},
     {"maths", "\\(a + b\\)", false, false, NULL},
     {"footnote", "\\footnote{A note.}", false, false, NULL},
     {"newline", "\\newline ", false, false, NULL},
@@ -126,6 +126,8 @@ typedef enum command
     NUMBERED,
     QUOTE,
     COPY,
+    PASTE_OVER,  /* What it copies, pasted in its place: the page shows the same. */
+    PASTE_BELOW, /* What it copies, pasted at the end of the paragraph below. */
     CUT,
     BACKSPACE,
     DELETE,
@@ -136,10 +138,15 @@ typedef enum command
 } command;
 
 static const char *const command_names[COMMANDS] = {
-    "strong", "emphasis",  "strike", "superscript", "subscript",       "underline",
-    "font",   "size",      "colour", "text-style",  "paragraph-style", "align",
-    "keep",   "heading",   "list",   "numbered",    "quote",           "copy",
-    "cut",    "backspace", "delete", "type",        "paste",           "enter"};
+    "strong",     "emphasis",    "strike", "superscript", "subscript",       "underline",
+    "font",       "size",        "colour", "text-style",  "paragraph-style", "align",
+    "keep",       "heading",     "list",   "numbered",    "quote",           "copy",
+    "paste-over", "paste-below", "cut",    "backspace",   "delete",          "type",
+    "paste",      "enter"};
+/* litryn_live_paste_reason, in value order. */
+static const char *const paste_names[] = {"none",    "limit", "damaged", "declaration",
+                                          "lua",     "file",  "command", "target",
+                                          "address", "place", "problem"};
 
 /* litryn_authored_edit_capability, then litryn_live_edit_refusal, in value order. */
 static const char *const capability_names[] = {
@@ -322,39 +329,6 @@ static bool ends_of(const construct *k, const char *text, place at, size_t out[2
     }
 }
 
-static bool target_of(litryn_editor_session *session, size_t anchor, size_t focus,
-                      litryn_live_edit_target *out)
-{
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_stop stop;
-    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
-        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
-        litryn_native_edit_stop_get(snap.interaction, geometry.identity, anchor, &stop) !=
-            LITRYN_OK)
-    {
-        return false;
-    }
-    *out = (litryn_live_edit_target){.epoch = snap.epoch,
-                                     .generation = snap.generation,
-                                     .revision = snap.revision,
-                                     .attempt = snap.attempt,
-                                     .publication = snap.publication,
-                                     .evaluation = geometry.identity.evaluation,
-                                     .resources = geometry.identity.resources,
-                                     .target = stop.target,
-                                     .anchor = anchor,
-                                     .focus = focus};
-    return true;
-}
-
-static bool ready(litryn_editor_session *session)
-{
-    litryn_live_report report;
-    return litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
-}
-
 /* The selection from source byte `ends[0]` to `ends[1]`, each at the caret a click there gives. */
 static bool select_bytes(litryn_editor_session *session, const size_t ends[2],
                          litryn_live_edit_target *out)
@@ -420,36 +394,6 @@ static bool select_trial(litryn_editor_session *session, const size_t ends[2], b
     }
     const bool turned = (a.logical > b.logical) != backward;
     return target_of(session, turned ? to : from, turned ? from : to, out);
-}
-
-/* The caret or selection an edit leaves, as the page takes it (native_relocation.c). */
-static bool settled_selection(litryn_editor_session *session, litryn_live_edit_target *out)
-{
-    litryn_live_snapshot snap;
-    litryn_vector whole;
-    if (!ready(session) || litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
-        !snapshot_whole(&snap, &whole))
-    {
-        return false;
-    }
-    static const char marker[] = "\"relocation\":[", focus_marker[] = "\"relocationFocus\":";
-    unsigned long long target = 0, anchor = 0, focus = 0;
-    bool found = false, range = false;
-    const char *const bytes = whole.data;
-    for (size_t i = 0; i + sizeof(focus_marker) - 1 <= whole.length; ++i)
-    {
-        if (!memcmp(bytes + i, marker, sizeof(marker) - 1))
-        {
-            found = sscanf(bytes + i + sizeof(marker) - 1, "%llu,%llu]", &target, &anchor) == 2;
-        }
-        else if (!memcmp(bytes + i, focus_marker, sizeof(focus_marker) - 1))
-        {
-            range = sscanf(bytes + i + sizeof(focus_marker) - 1, "%llu", &focus) == 1;
-            break;
-        }
-    }
-    litryn_vector_destroy(&whole);
-    return found && target_of(session, (size_t)anchor, (size_t)(range ? focus : anchor), out);
 }
 
 static const char *cell_kind_name(litryn_native_edit_cell_kind kind)
@@ -594,7 +538,7 @@ typedef struct trial
     size_t caret; /* A caret's stop in place of a selection's ends, SIZE_MAX for none. */
     bool backward;
     char *text, *after;
-    size_t shown;
+    size_t shown, problems;
 } trial;
 
 enum
@@ -671,6 +615,89 @@ static bool unchanged(const trial *t)
 }
 
 /* One command over the trial's selection; the bytes are as they were after it. */
+/* The problems the document has, as the editor lists them. */
+static size_t problems_of(litryn_editor_session *session)
+{
+    litryn_live_report report;
+    litryn_editor_problem found[64];
+    return litryn_editor_session_prepare(session, &report) == LITRYN_OK
+               ? litryn_editor_session_problems_from(session, &report, 0, found, 64)
+               : SIZE_MAX;
+}
+
+/* What the selection copies, pasted over it or below: with its source in the document, no problem
+ * more than before, and over itself the same text shown. */
+static bool try_pasted(trial *t, const char *where, command c, litryn_live_edit_target target,
+                       const char *text, size_t length)
+{
+    litryn_vector source = {0};
+    CHECK(litryn_vector_init(&source, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    const litryn_result copied = litryn_editor_session_copy_source(t->session, target, &source);
+    const size_t below = find(t->source, "Line below");
+    if (copied != LITRYN_OK || (!length && !source.length) ||
+        (c == PASTE_BELOW && !byte_stop(t->session, below + strlen("Line below"), &target)))
+    {
+        const outcome o = copied != LITRYN_OK ? REFUSED : NOTHING;
+        ++totals[o];
+        (void)say(outcome_names[o], t->k, where, command_names[c],
+                  copied != LITRYN_OK ? litryn_result_string(copied) : "nothing is copied");
+        litryn_vector_destroy(&source);
+        return true;
+    }
+    litryn_editor_receipt receipt;
+    litryn_editor_command q = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                               .target = target,
+                               .text = text,
+                               .length = length,
+                               .source = source.data,
+                               .source_length = source.length};
+    CHECK(run(t, q, &receipt) == LITRYN_OK);
+    const bool committed = receipt.status == LITRYN_OK && receipt.update.committed;
+    outcome o = receipt.status != LITRYN_OK ? REFUSED
+                : receipt.paste.reason      ? UNAVAILABLE
+                                            : APPLIED; /* Or the bytes as they were. */
+    const char *why = o == REFUSED       ? litryn_result_string(receipt.status)
+                      : o == UNAVAILABLE ? paste_names[receipt.paste.reason]
+                                         : "";
+    if (committed)
+    {
+        litryn_live_edit_target caret;
+        why = !ready(t->session)                       ? "does not lay out"
+              : !settled_selection(t->session, &caret) ? "no caret left"
+              : problems_of(t->session) > t->problems  ? "adds a problem"
+              : c == PASTE_OVER && o == APPLIED && source.length &&
+                      (shown(t->session, t->after, SHOWN_ROOM) != t->shown ||
+                       memcmp(t->text, t->after, t->shown) != 0)
+                  ? "the page shows other text"
+                  : why;
+        o = o == APPLIED && *why ? WRONG : o;
+    }
+    ++totals[o];
+    if (o != APPLIED)
+    {
+        (void)say(outcome_names[o], t->k, where, command_names[c], why);
+    }
+    if ((o == WRONG && table) || (o == APPLIED && bytes_shown))
+    {
+        size_t bytes_length = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(t->session, &bytes_length);
+        const char *from = strstr(bytes, "Line above");
+        fprintf(stderr, "%s %s %s: %s: [%.*s] %.*s\n", t->k->name, where, command_names[c], why,
+                (int)source.length, source.length ? (const char *)source.data : "",
+                from ? (int)(bytes_length - (size_t)(from - bytes)) : (int)bytes_length,
+                from ? from : bytes);
+    }
+    litryn_vector_destroy(&source);
+    if (committed)
+    {
+        CHECK(run(t, (litryn_editor_command){.kind = LITRYN_EDITOR_UNDO}, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+    }
+    CHECK(bytes_are(t->session, t->source));
+    return true;
+}
+
 static bool try_command(trial *t, const char *where, command c)
 {
     litryn_live_edit_target target;
@@ -691,6 +718,10 @@ static bool try_command(trial *t, const char *where, command c)
                       litryn_result_string(copied));
         }
         return true;
+    }
+    if (c == PASTE_OVER || c == PASTE_BELOW)
+    {
+        return copied != LITRYN_OK || try_pasted(t, where, c, target, selected, selected_length);
     }
     litryn_editor_command q = command_of(c);
     litryn_editor_receipt receipt;
@@ -1007,7 +1038,8 @@ static bool matrix_of(const construct *k, const char *listed)
                .caret = SIZE_MAX,
                .text = text,
                .after = after,
-               .shown = shown(session, text, sizeof(text))};
+               .shown = shown(session, text, sizeof(text)),
+               .problems = problems_of(session)};
     CHECK(shift_keys(session, k) && carets(session, k) && caret_edits(&t));
     for (unsigned at = 0; at < PLACES; ++at)
     {

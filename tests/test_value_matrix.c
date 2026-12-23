@@ -1665,9 +1665,8 @@ static void digest_box(litryn_vector *out, const litryn_paragraph_box *b)
     digest_length(out, b->width);
 }
 
-static void digest_box_at(litryn_vector *out, const litryn_typography_result *t, size_t box)
+static void digest_box_of(litryn_vector *out, const litryn_paragraph_box *b)
 {
-    const litryn_paragraph_box *b = litryn_typography_box_at(t, box);
     DIGEST(b != NULL);
     if (b)
     {
@@ -1689,8 +1688,8 @@ static void digest_context(litryn_vector *out, const litryn_typography_result *t
         digest_text(out, (const char *)litryn_typography_semantic_text(t, c),
                     c->semantic_text_length);
     }
-    DIGEST(c->parent);
-    DIGEST(c->paragraph_scope);
+    DIGEST(c->parent.held);
+    DIGEST(c->paragraph_scope.held);
     DIGEST(c->list_item);
     DIGEST(c->container);
     DIGEST(c->inner_block);
@@ -1699,7 +1698,7 @@ static void digest_context(litryn_vector *out, const litryn_typography_result *t
     DIGEST(c->list_ordered);
     digest_typography_text(out, t, c->item_label);
     digest_paragraph(out, c->paragraph_defaults);
-    digest_box_at(out, t, c->paragraph_defaults->box);
+    digest_box_of(out, c->paragraph_defaults->box);
     digest_composition(out, &c->paragraph_composition, document_composition);
     digest_name(out, c->paragraph_style);
     DIGEST(c->literal);
@@ -1708,7 +1707,7 @@ static void digest_context(litryn_vector *out, const litryn_typography_result *t
     DIGEST(c->table_at);
     DIGEST(c->table_ordinal);
     DIGEST(c->script_depth);
-    DIGEST(c->first_line);
+    DIGEST(c->first_line.held);
     digest_values(out, t, c->values);
 }
 
@@ -1819,7 +1818,7 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
         DIGEST(p->logical_length);
         DIGEST(p->item_count);
         digest_paragraph(out, p->record->paragraph_defaults);
-        digest_box_at(out, v.typography, p->record->paragraph_defaults->box);
+        digest_box_of(out, p->record->paragraph_defaults->box);
         digest_composition(out, &p->record->paragraph_composition, document_composition);
         DIGEST(p->record->heading_level);
         DIGEST(p->record->list_marker);
@@ -1879,8 +1878,9 @@ static void digest_story(litryn_vector *out, const litryn_document_result *docum
     DIGEST(contexts);
     for (size_t i = 0; i < contexts; ++i)
     {
-        digest_context(out, v.typography, litryn_typography_context_at(v.typography, i),
-                       document_composition);
+        litryn_typography_context c;
+        CHECK(litryn_typography_get_context(v.typography, i, &c) == LITRYN_OK);
+        digest_context(out, v.typography, &c, document_composition);
     }
     digest_tables(out, v.typography);
     digest_composition(out, document_composition, NULL);

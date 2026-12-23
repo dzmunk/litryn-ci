@@ -62,7 +62,7 @@ litryn_result litryn_render_frame_create(litryn_allocator a, litryn_text_display
     {
         return status;
     }
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     s.records.near = &near; /* Its lines read their paragraphs in order. */
     if (d.publication != s.identity.publication)
     {

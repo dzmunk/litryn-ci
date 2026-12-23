@@ -1,8 +1,11 @@
 // The Text toolbar's fields (text_toolbar.ts): the paragraph's kind (Body Text, Heading 1 to 3,
 // Quote) and style, font, weight and size, its colour, alignment and leading, and the character
 // style, tracking, capitals, spaces and hyphenation at the row's end. Each writes on the caret's
-// paragraph (`paragraph.set`, `paragraph.set-style`) and shows the value in force from the
-// paragraph reading, or stands disabled with the reason.
+// paragraph (`paragraph.set`, `paragraph.reset` for a field left empty, `paragraph.set-style`) and
+// shows the value in force from the paragraph reading, or stands disabled with the reason. A choice
+// made in it, with the mouse or the keys, gives the keyboard back to the text before its command
+// runs, as Word's ribbon does: what is typed next waits for the choice and follows it (EDITOR_APP
+// "One keyboard owner"). A refused value is said, and gives way to the one in force.
 import type { TextFacts } from '../properties/paragraph_facts';
 import { offeredFamilies } from '../../edits/fonts';
 import { DOCUMENT_STYLE, nameableStyle } from '../../edits/styles';
@@ -52,34 +55,40 @@ const KIND = 'kind:';
 const family = (spelled: string) => spelled.split(',')[0]!.replace(/["']/g, '').trim();
 /** The engine's family where nothing names one. */
 const DEFAULT_FAMILY = 'Tinos';
+/** Runs a command on the caret's paragraph. */
+type Run = (id: string, arg?: object) => void;
+type SetField = (field: string, value: string) => void;
+
 /** The style, font and weight lists; each asks for its choices as it opens. */
-function lists(ui: UiContext, document: () => string, set: (field: string, value: string) => void) {
+function lists(run: Run, set: SetField) {
     const known = { styles: [] as readonly string[], families: [] as readonly string[] };
     const style = dropdown({
         label: 'Paragraph style',
         test: 'toolbar.style',
+        returnsKeyboard: true,
         choices: () => [
             ...KINDS.map(([id, label]) => ({ value: KIND + id, label })),
             { value: '', label: NO_STYLE },
             ...known.styles.map((name) => ({ value: name, label: name })),
         ],
         onChange: (name) => {
-            if (!name.startsWith(KIND))
-                return runCommand(ui, 'paragraph.set-style', { style: name, document: document() });
+            if (!name.startsWith(KIND)) return run('paragraph.set-style', { style: name });
             // A kind is done, never shown: the list goes on naming the paragraph's style.
             style.value = style.dataset.shown ?? '';
-            return runCommand(ui, name.slice(KIND.length));
+            return run(name.slice(KIND.length));
         },
     });
     const font = dropdown({
         label: 'Font',
         test: 'toolbar.font',
+        returnsKeyboard: true,
         choices: () => known.families.map((name) => ({ value: name, label: name })),
         onChange: (name) => set('font-family', name),
     });
     const weight = dropdown({
         label: 'Weight',
         test: 'toolbar.weight',
+        returnsKeyboard: true,
         choices: () => WEIGHTS,
         onChange: (value) => set('font-weight', value),
     });
@@ -89,37 +98,79 @@ function lists(ui: UiContext, document: () => string, set: (field: string, value
     return { style, font, weight, known };
 }
 
-/** Enter in a toolbar field, once it has written its value, gives the keyboard back to the text,
- * as Word's font size box does; Tab still moves on through the controls. */
-function returnsOnEnter(f: KitNumberField) {
-    f.control.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' || event.isComposing) return;
-        f.control.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
-    });
+/** The keyboard back to the text a toolbar control acts on (kit RETURN_KEYBOARD), before the
+ * control's command runs. */
+const toText = (control: Element) =>
+    control.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+
+/** A toolbar field: Enter writes its value and gives the keyboard back to the text, as Word's
+ * font size box does, the keyboard first, so the value written takes its turn before what is
+ * typed after it; Enter that writes nothing gives it back too, and is never typed in the text.
+ * Tab, or a press elsewhere, writes it and leaves the keyboard where it goes. */
+function toolbarField(options: Parameters<typeof numberField>[0]) {
+    let entered: Element | null = null;
+    const back = () => {
+        if (entered) toText(entered);
+        entered = null;
+    };
+    const f = numberField({ ...options, onCommit: (value) => (back(), options.onCommit?.(value)) });
+    f.element.addEventListener(
+        'keydown',
+        (event) => {
+            if (event.key !== 'Enter' || event.isComposing) return;
+            event.preventDefault();
+            entered = f.control;
+        },
+        true,
+    );
+    f.element.addEventListener('keydown', back);
     return f;
 }
 
-/** A length in points the toolbar writes on the caret's paragraph. */
-function points(
-    label: string,
-    field: string,
-    set: (field: string, value: string) => void,
-    icon?: string,
-) {
-    const f = numberField({
-        label,
+interface Length {
+    label: string;
+    field: string;
+    test: string;
+    icon?: string;
+}
+const SIZE: Length = { label: 'Size', field: 'font-size', test: 'toolbar.size' };
+const LEADING: Length = {
+    label: 'Leading',
+    field: 'leading',
+    test: 'toolbar.leading',
+    icon: 'leading',
+};
+const BEFORE: Length = {
+    label: 'Space before',
+    field: 'space-before',
+    test: 'toolbar.space-before',
+    icon: 'spaceBefore',
+};
+const AFTER: Length = {
+    label: 'Space after',
+    field: 'space-after',
+    test: 'toolbar.space-after',
+    icon: 'spaceAfter',
+};
+
+/** A length in points the toolbar writes on the caret's paragraph; what is none is given to the
+ * command as typed (a shared value's name), which says what it cannot take. */
+function points({ field, icon, ...named }: Length, set: SetField) {
+    const f = toolbarField({
+        ...named,
         unit: 'pt',
         namesUnit: true,
         icon,
         compact: true,
+        anyEntry: true,
         onCommit: (value) => set(field, value),
     });
     f.element.classList.add(icon ? 'text-toolbar__number--wide' : 'text-toolbar__number');
-    return returnsOnEnter(f);
+    return f;
 }
 
 /** The alignments the four buttons leave out, in a menu after them. */
-function moreAligns(set: (field: string, value: string) => void) {
+function moreAligns(set: SetField) {
     const menu = menuButton({
         label: 'More alignments',
         icon: 'chevDown',
@@ -127,6 +178,7 @@ function moreAligns(set: (field: string, value: string) => void) {
         variant: 'quiet',
         items: alignmentButtons.slice(4).map(({ value, label }) => ({
             label,
+            returns: true,
             onSelect: () => set('align', value),
         })),
     });
@@ -139,13 +191,14 @@ function moreAligns(set: (field: string, value: string) => void) {
  * paragraph and hyphenation. Character style gives the selected text one of the document's named
  * styles (`\format(name){…}`), as Styles › Apply to Selected Text does. */
 export function wideFields(
-    set: (field: string, value: string) => void,
+    set: SetField,
     styles: () => readonly string[],
     styleText: (name: string) => void,
 ) {
     const characterStyle = dropdown({
         label: 'Character style',
         test: 'toolbar.character-style',
+        returnsKeyboard: true,
         choices: () => [
             { value: '', label: 'Character style' },
             ...styles().map((name) => ({ value: name, label: name })),
@@ -158,63 +211,76 @@ export function wideFields(
         },
     });
     characterStyle.classList.add('text-toolbar__style');
-    const tracking = numberField({
+    const tracking = toolbarField({
         label: 'Tracking',
+        test: 'toolbar.tracking',
         unit: 'em',
         namesUnit: true,
         icon: 'tracking',
         compact: true,
+        anyEntry: true,
         step: 0.01,
         onCommit: (value) => set('tracking', value),
     });
-    returnsOnEnter(tracking);
     tracking.element.classList.add('text-toolbar__number--wide');
     const caps = dropdown({
         label: 'Capitals',
         icon: 'caps',
         test: 'toolbar.caps',
+        returnsKeyboard: true,
         choices: () => CAPS,
         onChange: (value) => set('caps', value),
     });
     caps.classList.add('text-toolbar__caps');
-    const before = points('Space before', 'space-before', set, 'spaceBefore');
-    const after = points('Space after', 'space-after', set, 'spaceAfter');
+    const before = points(BEFORE, set);
+    const after = points(AFTER, set);
     const hyphenate = switchControl({
         label: 'Hyphenate',
         test: 'toolbar.hyphenate',
-        onChange: (on) => set('hyphenate', on ? '1' : '0'),
+        onChange: (on) => {
+            toText(hyphenate);
+            set('hyphenate', on ? '1' : '0');
+        },
     });
     return { characterStyle, tracking, caps, before, after, hyphenate };
 }
 
-/** The fields the toolbar writes on the caret's paragraph, and how each shows its value. */
-export function paragraphFields(ui: UiContext, document: () => string) {
-    const set = (field: string, value: string) =>
-        runCommand(ui, 'paragraph.set', { field, value, document: document() });
-    const { style, font, weight, known } = lists(ui, document, set);
-    const size = points('Size', 'font-size', set);
-    const leading = points('Leading', 'leading', set, 'leading');
-    size.element.dataset.test = 'toolbar.size';
-    leading.element.dataset.test = 'toolbar.leading';
+/** The fields the toolbar writes on the caret's paragraph, and how each shows its value; `again`
+ * shows the values in force, once one is refused. */
+export function paragraphFields(ui: UiContext, document: () => string, again: () => void) {
+    const run: Run = (id, arg) =>
+        void runCommand(ui, id, { ...arg, document: document() }).then(
+            (outcome) => outcome.kind === 'refused' && again(),
+        );
+    const set: SetField = (field, value) =>
+        value.trim() ? run('paragraph.set', { field, value }) : run('paragraph.reset', { field });
+    const { style, font, weight, known } = lists(run, set);
+    const size = points(SIZE, set);
+    const leading = points(LEADING, set);
     const colour = colourWell({
         label: 'Colour',
         kind: 'text',
         test: 'toolbar.colour',
+        returnsKeyboard: true,
         onChange: (value) => set('color', value ?? 'black'),
     });
-    const aligns = alignmentButtons.slice(0, 4).map(({ value, icon, label: name }) => {
-        const label = name === 'Start' || name === 'End' ? 'Align ' + name.toLowerCase() : name;
-        const b = button({ label, icon, iconOnly: true, variant: 'quiet' });
+    const aligns = alignmentButtons.slice(0, 4).map(({ value, name, icon, label: spoken }) => {
+        const label = name === 'start' || name === 'end' ? `Align ${name}` : spoken;
+        const b = button({ label, icon, iconOnly: true, variant: 'quiet', test: 'toolbar.align' });
+        b.dataset.testKey = name;
         b.classList.add('text-toolbar__verb');
         b.addEventListener('pointerdown', (event) => event.preventDefault());
-        b.addEventListener('click', () => set('align', value));
+        b.addEventListener('click', () => {
+            toText(b);
+            set('align', value);
+        });
         return [value, b] as const;
     });
     const more = moreAligns(set);
     const wide = wideFields(
         set,
         () => known.styles,
-        (style) => runCommand(ui, 'text.set-style', { style, document: document() }),
+        (style) => run('text.set-style', { style }),
     );
     const controls = { style, font, weight, size, leading, colour, aligns, more, wide };
     return { controls, lists: (next: typeof known) => Object.assign(known, next) };

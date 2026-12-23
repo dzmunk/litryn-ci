@@ -10,6 +10,7 @@
 #include "held_text.h"
 #include "presentation_value.h"
 #include "source_cursor.h"
+#include "source_form.h"
 #include "syntax_internal.h"
 #include "utf8.h"
 #include <string.h>
@@ -861,6 +862,34 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
             return status;
         }
         node = child;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_edit_range_innermost(const litryn_authored_result *result,
+                                          litryn_authored_handle content, size_t at,
+                                          litryn_authored_handle *out,
+                                          litryn_authored_edit_measurement *work)
+{
+    litryn_authored_handle node = content;
+    while (litryn_authored_handle_is_valid(node))
+    {
+        litryn_authored_node_info info;
+        litryn_authored_handle inner = litryn_authored_handle_null();
+        litryn_result status = litryn_authored_result_node(result, node, &info);
+        ++work->authored_records_inspected;
+        const bool call = info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION;
+        if (status == LITRYN_OK)
+        {
+            *out = call ? *out : node;
+            status = call ? body_holding(result, node, &info, at, &inner)
+                          : child_holding(result, node, info.child_count, at, &inner, work);
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        node = inner;
     }
     return LITRYN_OK;
 }
@@ -3185,16 +3214,17 @@ static litryn_result body_separated(const litryn_authored_result *result,
 /* The source extent of the paragraph [from, to) when it is one of several in a \block or \format
  * body (its paragraphs are transparent flow in the root Paragraph holding it): in the innermost
  * such body holding the whole range, from the separator before it (or the body's opening brace)
- * to the separator after it (or the closing brace). `*out_found` is false where no body holding
+ * to the separator after it (or the closing brace). `*out_body` is null where no body holding
  * the range has a separator: the root Paragraph is the paragraph. A separator inside the range
  * is not one paragraph: `*out_capability` refuses. */
 static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_request *r,
                                            litryn_authored_handle paragraph, size_t from, size_t to,
-                                           bool *out_found, size_t *out_start, size_t *out_end,
+                                           litryn_authored_handle *out_body, size_t *out_start,
+                                           size_t *out_end,
                                            litryn_authored_edit_capability *out_capability,
                                            litryn_authored_edit_measurement *work)
 {
-    *out_found = false;
+    *out_body = litryn_authored_handle_null();
     litryn_authored_handle owner = paragraph;
     litryn_authored_handle found = litryn_authored_handle_null();
     litryn_result status = LITRYN_OK;
@@ -3322,17 +3352,45 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
             break;
         }
     }
-    if (status == LITRYN_OK)
+    if (status == LITRYN_OK && start < end && start <= from && to <= end)
     {
-        *out_found = start < end && start <= from && to <= end;
+        *out_body = found;
         *out_start = start;
         *out_end = end;
-        if (!*out_found)
-        {
-            *out_capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-        }
+    }
+    else if (status == LITRYN_OK)
+    {
+        *out_capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
     }
     return status;
+}
+
+/* Whether the byte at `at` is a space or a line ending that shows nothing at a paragraph's edge:
+ * the text's own, not a call's or a literal's. */
+static litryn_result edge_blank(const litryn_authored_paragraph_text_request *r, size_t at,
+                                bool *out, litryn_authored_edit_measurement *work)
+{
+    unsigned char byte;
+    *out = false;
+    litryn_result status = litryn_source_copy(r->source, r->expected_revision, at, 1, &byte);
+    ++work->context_bytes_inspected;
+    if (status != LITRYN_OK || (byte != '\n' && byte != '\r' && byte != ' ' && byte != '\t'))
+    {
+        return status;
+    }
+    size_t leaf;
+    status = litryn_edit_leaf_at(r->syntax, at, &leaf, work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    const litryn_syntax_record *record = litryn_syntax_record_at(r->syntax, leaf);
+    *out = record && record->type == LITRYN_SYNTAX_RECORD_NODE &&
+           (record->as.node.kind == LITRYN_SYNTAX_TRIVIA ||
+            record->as.node.kind == LITRYN_SYNTAX_SPACE ||
+            record->as.node.kind == LITRYN_SYNTAX_SOFT_NEWLINE ||
+            record->as.node.kind == LITRYN_SYNTAX_RAW_CONTENT);
+    return LITRYN_OK;
 }
 
 /* Where a paragraph's new scope closes: before the spaces and line endings that end its last
@@ -3346,31 +3404,14 @@ static litryn_result paragraph_closer(const litryn_authored_paragraph_text_reque
                                       litryn_authored_edit_measurement *work)
 {
     size_t at = end;
-    while (at > start)
+    for (bool blank = true; at > start;)
     {
-        unsigned char byte;
-        litryn_result status =
-            litryn_source_copy(r->source, r->expected_revision, at - 1, 1, &byte);
-        ++work->context_bytes_inspected;
+        const litryn_result status = edge_blank(r, at - 1, &blank, work);
         if (status != LITRYN_OK)
         {
             return status;
         }
-        if (byte != '\n' && byte != '\r' && byte != ' ' && byte != '\t')
-        {
-            break;
-        }
-        size_t leaf;
-        status = litryn_edit_leaf_at(r->syntax, at - 1, &leaf, work);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        const litryn_syntax_record *record = litryn_syntax_record_at(r->syntax, leaf);
-        if (!record || record->type != LITRYN_SYNTAX_RECORD_NODE ||
-            (record->as.node.kind != LITRYN_SYNTAX_TRIVIA &&
-             record->as.node.kind != LITRYN_SYNTAX_SPACE &&
-             record->as.node.kind != LITRYN_SYNTAX_SOFT_NEWLINE))
+        if (!blank)
         {
             break;
         }
@@ -3393,22 +3434,67 @@ static litryn_result paragraph_closer(const litryn_authored_paragraph_text_reque
     return LITRYN_OK;
 }
 
-/* Whether written options are spaced: a colon followed by a space. */
-static litryn_result options_spaced(const litryn_authored_paragraph_text_request *r,
-                                    litryn_authored_origin arguments, bool *spaced,
-                                    litryn_authored_edit_measurement *work)
+/* Where a new scope of a range's one paragraph opens and closes. It opens at its text: the
+ * indentation before it and the objects anchored free there, which take no room, stay where they
+ * stand. Among others in a \\block or \\format body (one round several paragraphs) the paragraph is
+ * the extent between its separators there: the scope goes inside that body, round this paragraph
+ * alone, and its siblings keep theirs. */
+static litryn_result paragraph_place(const litryn_authored_format_range *range, size_t *out_start,
+                                     size_t *out_end, bool *out_comment,
+                                     litryn_authored_edit_capability *capability,
+                                     litryn_authored_edit_measurement *work)
 {
-    unsigned char list[256];
-    const size_t read = arguments.length < sizeof(list) ? arguments.length : sizeof(list);
-    *spaced = false;
-    const litryn_result status =
-        litryn_source_copy(r->source, r->expected_revision, arguments.start, read, list);
-    work->context_bytes_inspected += read;
-    for (size_t i = 0; status == LITRYN_OK && i + 1 < read && !*spaced; ++i)
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    const format_paragraph *p = &range->paragraphs[0];
+    const size_t text = r->selection.start;
+    litryn_authored_handle body;
+    size_t start = p->current.paragraph.start;
+    size_t end = start + p->current.paragraph.length;
+    *capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    litryn_result status =
+        body_paragraph_extent(r, p->owner, p->start, p->end, &body, &start, &end, capability, work);
+    if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        *spaced = list[i] == ':' && list[i + 1] == ' ';
+        return status;
     }
-    return status;
+    const litryn_authored_text_edit_request request = {.source = r->source,
+                                                       .syntax = r->syntax,
+                                                       .result = r->result,
+                                                       .source_id = r->source_id,
+                                                       .expected_revision = r->expected_revision,
+                                                       .expected_length = r->expected_length};
+    if (start < text)
+    {
+        status = litryn_authored_free_run(
+            &request, litryn_authored_handle_is_valid(body) ? body : p->owner, text, &start, work);
+    }
+    for (bool blank = true; status == LITRYN_OK && blank && start < text;)
+    {
+        status = edge_blank(r, start, &blank, work);
+        start += status == LITRYN_OK && blank;
+    }
+    *out_start = start;
+    return status == LITRYN_OK ? paragraph_closer(r, start, end, out_end, out_comment, work)
+                               : status;
+}
+
+/* A paragraph style's name `name` with its `option`'s (`style`, NULL for a block's subject) as the
+ * first option of `list`, in the form of what is written there (EDITING "Written source"). */
+static litryn_result style_first(const litryn_authored_paragraph_text_request *r,
+                                 litryn_authored_origin list, const char *option,
+                                 const unsigned char *name, size_t length, litryn_spelling *out,
+                                 size_t *at)
+{
+    const bool compact = litryn_form_compact(r->source, r->expected_revision, list, false);
+    const litryn_form_place place =
+        litryn_form_option(r->source, r->expected_revision, list, list.start + 1, compact);
+    *at = place.start;
+    litryn_result status = litryn_spelling_add(out, place.before);
+    status = status == LITRYN_OK && option ? litryn_spelling_add(out, option) : status;
+    status = status == LITRYN_OK && option ? litryn_spelling_add(out, litryn_form_colon(compact))
+                                           : status;
+    status = status == LITRYN_OK ? litryn_spelling_append(out, name, length) : status;
+    return status == LITRYN_OK ? litryn_spelling_add(out, place.after) : status;
 }
 
 /* An element's new paragraph style: its own `style:` option (LANGUAGE §6), written first in its
@@ -3458,32 +3544,19 @@ static litryn_result style_option_plan(litryn_allocator allocator,
     }
     litryn_spelling opening;
     litryn_spelling_init(&opening, allocator);
-    size_t at;
-    if (arguments.length)
+    size_t at = range->subject_end;
+    if (arguments.length && at)
     {
-        bool spaced = false;
-        status = options_spaced(r, arguments, &spaced, &work);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        const bool after = range->subject_end != 0;
-        at = after ? range->subject_end : arguments.start + 1;
-        status = litryn_spelling_add(&opening, after    ? spaced ? ", style: " : ",style:"
-                                               : spaced ? "style: "
-                                                        : "style:");
+        status = litryn_spelling_add(
+            &opening, litryn_form_compact(r->source, r->expected_revision, arguments, false)
+                          ? ",style:"
+                          : ", style: ");
         status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-        if (status == LITRYN_OK && !after)
-        {
-            status = litryn_spelling_add(&opening, spaced ? ", " : ",");
-        }
     }
     else
     {
-        status = litryn_spelling_add(&opening, "(style: ");
-        status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-        status = status == LITRYN_OK ? litryn_spelling_add(&opening, ")") : status;
-        at = call.start + call.length;
+        arguments.start = arguments.length ? arguments.start : call.start + call.length;
+        status = style_first(r, arguments, "style", name, length, &opening, &at);
     }
     if (status == LITRYN_OK)
     {
@@ -3611,15 +3684,12 @@ litryn_result litryn_authored_paragraph_style_range_plan(
             /* The style becomes the block's subject, written first without its name. */
             litryn_spelling opening;
             litryn_spelling_init(&opening, allocator);
-            bool spaced = false;
-            status = options_spaced(r, origin, &spaced, &work);
-            status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-            status =
-                status == LITRYN_OK ? litryn_spelling_add(&opening, spaced ? ", " : ",") : status;
+            size_t at;
+            status = style_first(r, origin, NULL, name, length, &opening, &at);
             if (status == LITRYN_OK)
             {
-                const litryn_authored_plan_edit edit = {
-                    origin.start + 1, 0, (const unsigned char *)opening.bytes, opening.length};
+                const litryn_authored_plan_edit edit = {at, 0, (const unsigned char *)opening.bytes,
+                                                        opening.length};
                 status = litryn_authored_plan_batch(
                     allocator,
                     (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
@@ -3638,15 +3708,10 @@ litryn_result litryn_authored_paragraph_style_range_plan(
      * wrappers and comments. Never wrap individual Text fragments: that would
      * create several paragraph scopes and change their flow. Native callers
      * separately prove that this covers exactly one current semantic paragraph. */
-    litryn_authored_origin whole = p->current.paragraph;
-    /* A paragraph among others in a \block or \format body (one round several paragraphs) is
-     * the extent between its separators there: the new scope goes inside that body, round this
-     * paragraph alone, and its siblings keep their style. */
-    bool inner = false;
-    size_t inner_start = 0, inner_end = 0;
-    litryn_authored_edit_capability extent = LITRYN_AUTHORED_EDIT_CAPABLE;
-    status = body_paragraph_extent(r, p->owner, p->start, p->end, &inner, &inner_start, &inner_end,
-                                   &extent, &work);
+    litryn_authored_edit_capability extent;
+    size_t start, end;
+    bool comment;
+    status = paragraph_place(range, &start, &end, &comment, &extent, &work);
     if (status != LITRYN_OK)
     {
         return status;
@@ -3656,25 +3721,13 @@ litryn_result litryn_authored_paragraph_style_range_plan(
         return litryn_edit_unsupported(extent, work, out_plan, out_disposition, out_capability,
                                        out_measurement);
     }
-    if (inner)
-    {
-        whole.start = inner_start;
-        whole.length = inner_end - inner_start;
-    }
-    size_t end;
-    bool comment;
-    status = paragraph_closer(r, whole.start, whole.start + whole.length, &end, &comment, &work);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
     litryn_spelling opening;
     litryn_spelling_init(&opening, allocator);
     status = litryn_spelling_add(&opening, "\\block(");
     status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
     status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
     const litryn_authored_plan_edit edits[] = {
-        {.start = whole.start,
+        {.start = start,
          .insert = (const unsigned char *)opening.bytes,
          .insert_length = opening.length},
         {.start = end,
@@ -3701,7 +3754,7 @@ litryn_result litryn_authored_paragraph_style_range_plan(
             allocator,
             (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
                                          r->expected_length},
-            edits, 2, whole.start, end, post, r->selection.length, r->selection.start_affinity,
+            edits, 2, start, end, post, r->selection.length, r->selection.start_affinity,
             r->selection.end_affinity, LITRYN_AUTHORED_SELECTION_TEXT,
             LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan, out_disposition, out_capability,
             out_measurement);
@@ -3713,28 +3766,6 @@ litryn_result litryn_authored_paragraph_style_range_plan(
 litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_format_range *range)
 {
     return range && range->paragraph_scope ? range->scope_owner : litryn_authored_handle_null();
-}
-
-/* The bytes of a range's one paragraph: among others in a \\block or \\format body, the extent
- * between its separators there (body_paragraph_extent). */
-static litryn_result paragraph_bytes(const litryn_authored_format_range *range,
-                                     litryn_authored_origin *whole,
-                                     litryn_authored_edit_capability *capability,
-                                     litryn_authored_edit_measurement *work)
-{
-    const format_paragraph *p = &range->paragraphs[0];
-    *whole = p->current.paragraph;
-    *capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-    bool inner = false;
-    size_t start = 0, end = 0;
-    const litryn_result status = body_paragraph_extent(
-        &range->request.first, p->owner, p->start, p->end, &inner, &start, &end, capability, work);
-    if (status == LITRYN_OK && inner)
-    {
-        whole->start = start;
-        whole->length = end - start;
-    }
-    return status;
 }
 
 litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_range *range,
@@ -3760,25 +3791,13 @@ litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_rang
         *out_comment = false;
         return LITRYN_OK;
     }
-    litryn_authored_origin whole;
     litryn_authored_edit_measurement work = {0};
     litryn_authored_edit_capability capability;
-    size_t end = 0;
-    bool comment = false;
-    litryn_result status = paragraph_bytes(range, &whole, &capability, &work);
-    status = status == LITRYN_OK && capability != LITRYN_AUTHORED_EDIT_CAPABLE
-                 ? LITRYN_ERROR_INVALID_ARGUMENT
-                 : status;
-    status = status == LITRYN_OK ? paragraph_closer(r, whole.start, whole.start + whole.length,
-                                                    &end, &comment, &work)
-                                 : status;
-    if (status == LITRYN_OK)
-    {
-        *out_start = whole.start;
-        *out_end = end;
-        *out_comment = comment;
-    }
-    return status;
+    const litryn_result status =
+        paragraph_place(range, out_start, out_end, out_comment, &capability, &work);
+    return status == LITRYN_OK && capability != LITRYN_AUTHORED_EDIT_CAPABLE
+               ? LITRYN_ERROR_INVALID_ARGUMENT
+               : status;
 }
 
 size_t litryn_authored_header_body(const litryn_syntax_tree *syntax, size_t at)
@@ -3891,6 +3910,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
         }
         litryn_authored_origin arguments = {0};
         litryn_authored_origin name = {0};
+        bool emptied = false; /* Its last option goes, and with it the list. */
         for (size_t i = 0; i < scope.origin_count; ++i)
         {
             litryn_authored_origin origin;
@@ -3918,7 +3938,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
                               header->edits[0].delete_length == 0 &&
                               header->edits[0].insert_length >= 2 && header->edits[0].insert &&
                               ((const unsigned char *)header->edits[0].insert)[0] == '(';
-        if (arguments.length < 2 && !listless)
+        if (header_count && arguments.length < 2 && !listless)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -3933,6 +3953,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
             const bool whole = edits[i].start == arguments.start &&
                                edits[i].delete_length == arguments.length &&
                                edits[i].insert_length == 0;
+            emptied = whole && count == 1;
             if ((!whole && !listless &&
                  (edits[i].start <= arguments.start ||
                   edits[i].start - arguments.start >= arguments.length ||
@@ -3948,6 +3969,48 @@ litryn_result litryn_authored_paragraph_header_range_plan(
             }
             post = post - edits[i].delete_length + edits[i].insert_length;
         }
+        const litryn_authored_text_edit_request request = {.source = r->source,
+                                                           .syntax = r->syntax,
+                                                           .result = r->result,
+                                                           .source_id = r->source_id,
+                                                           .expected_revision =
+                                                               r->expected_revision,
+                                                           .expected_length = r->expected_length};
+        litryn_authored_construct_info construct = {0};
+        status = emptied
+                     ? litryn_authored_result_construct(r->result, range->scope_owner, &construct)
+                     : LITRYN_OK;
+        /* A \\block, not a \\quote, \\title or \\author: those say what their text is. */
+        bool element = construct.core_form != LITRYN_AUTHORED_CORE_BLOCK || !construct.has_name;
+        if (status == LITRYN_OK && !element)
+        {
+            status = style_named_option(&request, construct.name, &element, &work);
+        }
+        if (status == LITRYN_OK && !element)
+        {
+            litryn_source_edit round[2];
+            size_t rounds;
+            bool alone;
+            status =
+                litryn_authored_call_unwrap(&request, range->scope_owner, round, &rounds, &alone);
+            const size_t selected = r->selection.start + r->selection.length;
+            if (status == LITRYN_OK && rounds == 2 &&
+                round[0].start + round[0].delete_length <= r->selection.start &&
+                round[1].start >= selected)
+            {
+                count = 2;
+                for (size_t i = 0; i < count; ++i)
+                {
+                    edits[i] = (litryn_authored_plan_edit){.start = round[i].start,
+                                                           .delete_length = round[i].delete_length};
+                }
+                post = r->selection.start - round[0].delete_length;
+            }
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
         if (count)
         {
             first = edits[0].start;
@@ -3957,11 +4020,11 @@ litryn_result litryn_authored_paragraph_header_range_plan(
     else if (header->opening_length)
     {
         const size_t opening = header->opening_length;
-        litryn_authored_origin whole = p->current.paragraph;
-        litryn_authored_edit_capability extent = LITRYN_AUTHORED_EDIT_CAPABLE;
+        bool comment;
         if (!header->within)
         {
-            status = paragraph_bytes(range, &whole, &extent, &work);
+            litryn_authored_edit_capability extent;
+            status = paragraph_place(range, &first, &end, &comment, &extent, &work);
             if (status != LITRYN_OK)
             {
                 return status;
@@ -3974,6 +4037,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
         }
         else
         {
+            litryn_authored_origin whole = p->current.paragraph;
             /* Its own scope's paragraph is that scope's body: the opening goes inside its braces.
              */
             unsigned char braces[2] = {0};
@@ -4005,15 +4069,11 @@ litryn_result litryn_authored_paragraph_header_range_plan(
                     --whole.length;
                 }
             }
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
+            first = whole.start;
+            status = status == LITRYN_OK
+                         ? paragraph_closer(r, first, first + whole.length, &end, &comment, &work)
+                         : status;
         }
-        first = whole.start;
-        bool comment;
-        status =
-            paragraph_closer(r, whole.start, whole.start + whole.length, &end, &comment, &work);
         /* `Aa | Bb`: the cells' texts are `Aa` and `Bb`, the spaces round the `|` the row's. */
         while (status == LITRYN_OK && range->bare_cell && !comment && end > first + 1)
         {

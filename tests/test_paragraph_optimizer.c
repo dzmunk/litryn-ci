@@ -1594,9 +1594,41 @@ static bool exhaustive_from(setup *s, const litryn_paragraph_optimizer_request *
     return true;
 }
 
+/* In a flow, the best path of the paragraph set free where it stands so (PARAGRAPH_OPTIMIZATION
+ * "Free and beside"): every region at the measure of the first, then at that of the first line's,
+ * where all its lines are in regions of that measure. */
 static bool exhaustive(setup *s, const litryn_paragraph_optimizer_request *q,
                        const litryn_paragraph_optimizer_view *actual)
 {
+    const litryn_paragraph_flow *f = q->flow;
+    size_t from = 0;
+    for (unsigned k = 0; f && f->region_count && k < 2; ++k)
+    {
+        const litryn_layout_unit measure = f->regions[from].measure;
+        litryn_paragraph_region regions[16];
+        CHECK(f->region_count <= 16);
+        for (size_t i = 0; i < f->region_count; ++i)
+            regions[i] = (litryn_paragraph_region){measure, f->regions[i].extent};
+        litryn_paragraph_flow flow = *f;
+        flow.regions = regions;
+        litryn_paragraph_optimizer_request alone = *q;
+        alone.flow = &flow;
+        litryn_paragraph_optimizer_report r;
+        litryn_paragraph_optimizer_view v;
+        CHECK(optimize(&alone, &r, &v) && v.line_count);
+        bool stands = true;
+        for (size_t i = v.line_count; i-- > 0;)
+        {
+            const size_t region = litryn_paragraph_optimizer_line_at(v.result, i).flow.region;
+            from = region < f->region_count ? region : f->region_count - 1;
+            stands = stands && f->regions[from].measure == measure;
+        }
+        litryn_paragraph_optimizer_destroy(r.result);
+        if (stands)
+            return exhaustive_from(s, &alone, actual, 0);
+        if (f->regions[from].measure == measure)
+            break;
+    }
     return exhaustive_from(s, q, actual, 0);
 }
 
@@ -2886,6 +2918,14 @@ static bool continuing_region_transitions(void)
     return true;
 }
 
+/* The k-th footnote area of a result; its region past every one for none. */
+static litryn_note_area_place area_at(const litryn_paragraph_optimizer_view *v, size_t k)
+{
+    litryn_note_area_place area = {.region = SIZE_MAX};
+    (void)litryn_note_area_nth(v->areas, k, &area);
+    return area;
+}
+
 /* Lines and paragraph floors equal in two views of one text. */
 static bool same_placement(const litryn_paragraph_optimizer_view *x,
                            const litryn_paragraph_optimizer_view *y)
@@ -2908,14 +2948,14 @@ static bool same_placement(const litryn_paragraph_optimizer_view *x,
     }
     for (size_t i = 0; i < x->paragraph_count; ++i)
     {
-        CHECK(litryn_paragraph_optimizer_paragraph_at(x->result, i).first_line ==
-                  litryn_paragraph_optimizer_paragraph_at(y->result, i).first_line &&
-              litryn_paragraph_optimizer_paragraph_at(x->result, i).line_count ==
-                  litryn_paragraph_optimizer_paragraph_at(y->result, i).line_count &&
-              litryn_paragraph_optimizer_paragraph_at(x->result, i).start_region_floor ==
-                  litryn_paragraph_optimizer_paragraph_at(y->result, i).start_region_floor &&
-              litryn_paragraph_optimizer_paragraph_at(x->result, i).floor_reason ==
-                  litryn_paragraph_optimizer_paragraph_at(y->result, i).floor_reason);
+        const litryn_paragraph_optimizer_paragraph a =
+            litryn_paragraph_optimizer_paragraph_at(x->result, i);
+        const litryn_paragraph_optimizer_paragraph z =
+            litryn_paragraph_optimizer_paragraph_at(y->result, i);
+        /* One a walk held has no reason for its floor (held_selection). */
+        CHECK(a.first_line == z.first_line && a.line_count == z.line_count &&
+              a.start_region_floor == z.start_region_floor &&
+              (a.plan || z.plan || a.floor_reason == z.floor_reason));
     }
     return true;
 }
@@ -3866,8 +3906,10 @@ static bool split_lanes(void)
  * region's area is empty), every line of its notes but the last and the last's first unit fit
  * with what the area holds; the last's further units follow while they fit, the rest carried to
  * the next regions, first there. A line with notes waits while a carry is unfinished. A unit is a
- * line, or a drop cap's lines (LANGUAGE §4): joins[l] joins line l to the next, and a body
- * shorter than its cap is that much higher at its last line. */
+ * line, a drop cap's lines (LANGUAGE §4: joins[l] is 2 where line l goes with the next as one), or
+ * the lines a note's keeps hold together (1), which give way in a region for a line that opens it,
+ * for one that asks for more than half of it with its notes, and for a carry it has no room for
+ * while empty. A body shorter than its cap is that much higher at its last line. */
 typedef struct note_oracle
 {
     size_t region[32];
@@ -3877,21 +3919,28 @@ typedef struct note_oracle
     size_t areas;
 } note_oracle;
 
-static size_t oracle_unit(const bool *joins, size_t line)
+static size_t oracle_unit(const unsigned char *joins, size_t line, bool kept)
 {
-    while (joins[line])
+    while (joins[line] > !kept)
         ++line;
     return line + 1;
 }
 
 static void oracle_follow(const litryn_layout_unit *extent, size_t regions, litryn_layout_unit gap,
-                          const litryn_layout_unit *heights, const bool *joins, size_t region,
-                          litryn_layout_unit used, litryn_layout_unit *area, size_t *pending,
-                          size_t due, note_oracle *o)
+                          const litryn_layout_unit *heights, const unsigned char *joins,
+                          size_t region, litryn_layout_unit used, litryn_layout_unit *area,
+                          size_t *pending, size_t due, bool kept, note_oracle *o)
 {
+    if (region < regions && *pending < due && !used && !*area)
+    {
+        litryn_layout_unit need = gap;
+        for (size_t l = *pending; l < oracle_unit(joins, *pending, true); ++l)
+            need += heights[l];
+        kept = need <= extent[region];
+    }
     while (region < regions && *pending < due)
     {
-        const size_t end = oracle_unit(joins, *pending);
+        const size_t end = oracle_unit(joins, *pending, kept);
         litryn_layout_unit need = *area ? 0 : gap;
         for (size_t l = *pending; l < end; ++l)
             need += heights[l];
@@ -3914,9 +3963,9 @@ static void oracle_follow(const litryn_layout_unit *extent, size_t regions, litr
 
 static void note_simulate(const litryn_layout_unit *extent, size_t regions, litryn_layout_unit gap,
                           const litryn_layout_unit *text, const size_t *marks_on, size_t lines,
-                          const litryn_layout_unit *heights, const bool *joins, const size_t *first,
-                          size_t notes, size_t *text_region, litryn_layout_unit *text_start,
-                          note_oracle *o)
+                          const litryn_layout_unit *heights, const unsigned char *joins,
+                          const size_t *first, size_t notes, size_t *text_region,
+                          litryn_layout_unit *text_start, note_oracle *o)
 {
     *o = (note_oracle){0};
     size_t region = 0, pending = 0, due = 0, note = 0;
@@ -3934,18 +3983,28 @@ static void note_simulate(const litryn_layout_unit *extent, size_t regions, litr
                 break;
             }
             litryn_layout_unit demand = 0;
+            size_t stand = 0; /* The end of the note lines that stand with this line. */
+            bool keeps = true;
             if (hi > lo)
             {
                 if (pending < due)
                 {
                     ++region, used = 0, area = 0; /* It waits for the carry. */
                     oracle_follow(extent, regions, gap, heights, joins, region, used, &area,
-                                  &pending, due, o);
+                                  &pending, due, true, o);
                     continue;
                 }
-                demand = area ? 0 : gap;
-                for (size_t l = first[lo]; l < oracle_unit(joins, first[hi - 1]); ++l)
-                    demand += heights[l];
+                for (unsigned kept = 2; kept--;)
+                {
+                    keeps = kept;
+                    stand = oracle_unit(joins, first[hi - 1], kept);
+                    demand = area ? 0 : gap;
+                    for (size_t l = first[lo]; l < stand; ++l)
+                        demand += heights[l];
+                    if (text[i] + demand <= extent[region] - used - area ||
+                        (used && 2 * (text[i] + demand) <= extent[region]))
+                        break;
+                }
             }
             if (text[i] + demand <= extent[region] - used - area)
             {
@@ -3960,7 +4019,7 @@ static void note_simulate(const litryn_layout_unit *extent, size_t regions, litr
                         o->area_region[o->areas] = region;
                         o->area_height[o->areas++] = 0;
                     }
-                    for (; pending < oracle_unit(joins, first[hi - 1]); ++pending)
+                    for (; pending < stand; ++pending)
                     {
                         o->region[pending] = region;
                         o->offset[pending] = o->area_height[o->areas - 1];
@@ -3969,20 +4028,21 @@ static void note_simulate(const litryn_layout_unit *extent, size_t regions, litr
                     area += demand;
                     due = first[hi];
                     oracle_follow(extent, regions, gap, heights, joins, region, used, &area,
-                                  &pending, due, o);
+                                  &pending, due, keeps, o);
                 }
                 break;
             }
             ++region, used = 0, area = 0;
             oracle_follow(extent, regions, gap, heights, joins, region, used, &area, &pending, due,
-                          o);
+                          true, o);
         }
         note = hi;
     }
     while (pending < due && region < regions)
     {
         ++region, used = 0, area = 0;
-        oracle_follow(extent, regions, gap, heights, joins, region, used, &area, &pending, due, o);
+        oracle_follow(extent, regions, gap, heights, joins, region, used, &area, &pending, due,
+                      true, o);
     }
     /* With the text overset no note line is placed; else the carry's rest is. */
     bool overset = false;
@@ -4013,6 +4073,8 @@ static bool footnote_areas(void)
         bool placed_all; /* Every note line placed. */
         size_t cap;      /* The note (from one) whose body has a drop cap two lines deep, or 0. */
         unsigned depth;  /* Its lines. */
+        litryn_paragraph_keep keep; /* Every note's. */
+        size_t parted;              /* With keeps: the first note's lines in its first area. */
     } cases[] = {
         {"a note at its line's foot",
          "a\\newline()b\\newline()c\n\nn",
@@ -4023,6 +4085,8 @@ static bool footnote_areas(void)
          1,
          true,
          0,
+         0,
+         {0},
          0},
         {"a note split into the next region",
          "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
@@ -4034,6 +4098,8 @@ static bool footnote_areas(void)
          2,
          true,
          0,
+         0,
+         {0},
          0},
         {"the referencing line moves on",
          "a\\newline()b\\newline()c\n\nn\\newline()n",
@@ -4044,6 +4110,8 @@ static bool footnote_areas(void)
          2,
          true,
          0,
+         0,
+         {0},
          0},
         {"a line waits for a carry",
          "a\\newline()b\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\n\nm",
@@ -4054,6 +4122,8 @@ static bool footnote_areas(void)
          4,
          true,
          0,
+         0,
+         {0},
          0},
         {"overset text places no note line",
          "a\\newline()b\\newline()c\\newline()d\n\nn",
@@ -4064,6 +4134,8 @@ static bool footnote_areas(void)
          1,
          false,
          0,
+         0,
+         {0},
          0},
         {"a carry goes on past the text",
          "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()"
@@ -4075,6 +4147,8 @@ static bool footnote_areas(void)
          3,
          true,
          0,
+         0,
+         {0},
          0},
         {"two notes on one line",
          "a\\newline()b\n\nn\\newline()n\n\nm\\newline()m",
@@ -4085,6 +4159,8 @@ static bool footnote_areas(void)
          2,
          true,
          0,
+         0,
+         {0},
          0},
         {"a carry past the last region is overset",
          "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n",
@@ -4095,6 +4171,8 @@ static bool footnote_areas(void)
          2,
          false,
          0,
+         0,
+         {0},
          0},
         /* Its first line alone would fit below b; its cap's two do not, so b moves on. */
         {"a drop cap's lines move on together",
@@ -4106,7 +4184,9 @@ static bool footnote_areas(void)
          2,
          true,
          1,
-         2},
+         2,
+         {0},
+         0},
         /* A body of one line under a cap three lines deep stands as deep as three. */
         {"a body shorter than its drop cap",
          "a\\newline()b\n\nn\n\nm",
@@ -4117,7 +4197,93 @@ static bool footnote_areas(void)
          2,
          true,
          1,
+         3,
+         {0},
+         0},
+        /* Two of its three lines would fit below g, so g moves on with it whole. */
+        {"a short note stays whole",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g\\newline()h\n\n"
+         "n\\newline()n\\newline()n",
+         {200, 200},
+         2,
+         {6},
+         1,
+         1,
+         true,
+         0,
+         0,
+         {.minimum_before = 2, .minimum_after = 2},
          3},
+        /* Five of its six lines would fit; the last would stand alone, so four do. */
+        {"a note parts with two lines on each side",
+         "a\\newline()b\\newline()c\\newline()d\n\n"
+         "n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n",
+         {200, 200},
+         2,
+         {3},
+         1,
+         2,
+         true,
+         0,
+         0,
+         {.minimum_before = 2, .minimum_after = 2},
+         4},
+        {"a note kept together",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\n\n"
+         "n\\newline()n\\newline()n\\newline()n",
+         {240, 240},
+         2,
+         {5},
+         1,
+         1,
+         true,
+         0,
+         0,
+         {.together = true},
+         4},
+        /* No region holds a line and the whole note, nor twice what they ask for. */
+        {"a note's keeps give way in a short region",
+         "a\\newline()b\\newline()c\n\nn\\newline()n\\newline()n",
+         {60, 60, 60, 60},
+         4,
+         {1},
+         1,
+         2,
+         true,
+         0,
+         0,
+         {.minimum_before = 2, .minimum_after = 2},
+         1},
+        {"a carry kept together gives way in an empty region",
+         "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n",
+         {60, 60, 60, 60},
+         4,
+         {0},
+         1,
+         4,
+         true,
+         0,
+         0,
+         {.together = true},
+         1},
+        /* The first note's carry leaves b's three lines no place above its own note's: b opens the
+         * region, and takes one of them. */
+        {"keeps give way for the line that opens its region",
+         "a\\newline()b\\newline()c\n\n"
+         "n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()"
+         "n\\newline()"
+         "n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\n\n"
+         "m\\newline()m\\newline()m",
+         {200, 200, 200},
+         3,
+         {0, 1},
+         2,
+         3,
+         true,
+         0,
+         0,
+         {.minimum_before = 2, .minimum_after = 2},
+         8},
     };
 
     static const unsigned char identity[] = "constant-native-height";
@@ -4178,6 +4344,14 @@ static bool footnote_areas(void)
             flow.cap_ends = cap_ends;
             flow.cap_count = paragraphs;
         }
+        litryn_paragraph_keep keeps[4] = {0};
+        for (size_t n = 0; n < cases[k].notes; ++n)
+            keeps[n + 1] = cases[k].keep;
+        if (cases[k].parted)
+        {
+            flow.keeps = keeps;
+            flow.keep_count = paragraphs;
+        }
         q.flow = &flow;
         litryn_paragraph_optimizer_report report;
         litryn_paragraph_optimizer_view w;
@@ -4185,7 +4359,7 @@ static bool footnote_areas(void)
         /* The oracle over the same lines. */
         const size_t text_lines = litryn_paragraph_optimizer_paragraph_at(w.result, 1).first_line;
         litryn_layout_unit text[32], heights[32];
-        bool joins[32] = {false};
+        unsigned char joins[32] = {0};
         size_t on[32] = {0}, first[5];
         CHECK(w.line_count <= 32);
         for (size_t i = 0; i < w.line_count; ++i)
@@ -4206,7 +4380,7 @@ static bool footnote_areas(void)
             const litryn_paragraph_optimizer_paragraph *body = &read_body;
             const size_t from = body->first_line - text_lines;
             for (size_t n = 0; n + 1 < body->line_count && n + 1 < cases[k].depth; ++n)
-                joins[from + n] = true;
+                joins[from + n] = 2;
             if (body->line_count < cases[k].depth)
                 heights[from + body->line_count - 1] +=
                     20 * (litryn_layout_unit)(cases[k].depth - body->line_count);
@@ -4214,8 +4388,13 @@ static bool footnote_areas(void)
         for (size_t n = 0; n < cases[k].notes; ++n)
         {
             ++on[cases[k].marks[n]];
-            first[n] =
-                litryn_paragraph_optimizer_paragraph_at(w.result, n + 1).first_line - text_lines;
+            const litryn_paragraph_optimizer_paragraph body =
+                litryn_paragraph_optimizer_paragraph_at(w.result, n + 1);
+            first[n] = body.first_line - text_lines;
+            for (size_t above = 1; above < body.line_count; ++above)
+                if (cases[k].keep.together || above < cases[k].keep.minimum_before ||
+                    body.line_count - above < cases[k].keep.minimum_after)
+                    joins[first[n] + above - 1] |= 1;
         }
         first[cases[k].notes] = w.line_count - text_lines;
         size_t text_region[32];
@@ -4244,9 +4423,19 @@ static bool footnote_areas(void)
             CHECK(line->region == o.region[j] && line->block_start == o.offset[j]);
             CHECK(!line->area == (o.region[j] == cases[k].regions));
             if (line->area)
-                CHECK(line->area <= w.area_count && w.areas[line->area - 1].region == line->region);
+                CHECK(line->area <= w.area_count &&
+                      area_at(&w, line->area - 1).region == line->region);
         }
         CHECK(w.area_count == o.areas && o.areas == cases[k].areas && all == cases[k].placed_all);
+        if (cases[k].parted)
+        {
+            size_t stands = 0;
+            while (stands < first[1] &&
+                   litryn_paragraph_optimizer_line_at(w.result, text_lines + stands).flow.region ==
+                       litryn_paragraph_optimizer_line_at(w.result, text_lines).flow.region)
+                ++stands;
+            CHECK(stands == cases[k].parted);
+        }
         if (cases[k].cap)
         {
             /* A cap's lines stand in one region; two deep, they moved b, their mark's line, on. */
@@ -4261,7 +4450,8 @@ static bool footnote_areas(void)
                   litryn_paragraph_optimizer_line_at(w.result, 1).flow.region == 1);
         }
         for (size_t a = 0; a < w.area_count; ++a)
-            CHECK(w.areas[a].region == o.area_region[a] && w.areas[a].height == o.area_height[a]);
+            CHECK(area_at(&w, a).region == o.area_region[a] &&
+                  area_at(&w, a).fill.height == o.area_height[a]);
         CHECK(differential(&q, true, false, NULL));
         /* Reuse, warm and again, and the complete traversal, place the same lines and areas. */
         litryn_paragraph_reuse *reuse;
@@ -4282,8 +4472,8 @@ static bool footnote_areas(void)
             CHECK(litryn_paragraph_optimizer_get(r.result, &z) == LITRYN_OK &&
                   same_placement(&z, &w) && z.area_count == w.area_count);
             for (size_t a = 0; a < z.area_count; ++a)
-                CHECK(z.areas[a].region == w.areas[a].region &&
-                      z.areas[a].height == w.areas[a].height);
+                CHECK(area_at(&z, a).region == area_at(&w, a).region &&
+                      area_at(&z, a).fill.height == area_at(&w, a).fill.height);
             /* The trial measures the bodies alone. Discarding it must return their
              * origins to the final placement, even across a region boundary. */
             CHECK(warm == 0 || r.reuse_misses == 0);
@@ -4615,8 +4805,8 @@ static bool footnote_balance(void)
             {
                 CHECK(same_placement(&w, &balanced) && w.area_count == balanced.area_count);
                 for (size_t a = 0; a < w.area_count; ++a)
-                    CHECK(w.areas[a].region == balanced.areas[a].region &&
-                          w.areas[a].height == balanced.areas[a].height);
+                    CHECK(area_at(&w, a).region == area_at(&balanced, a).region &&
+                          area_at(&w, a).fill.height == area_at(&balanced, a).fill.height);
             }
             litryn_paragraph_optimizer_destroy(report.result);
         }
@@ -7705,6 +7895,8 @@ static bool measured_reuse_scope(void)
     return true;
 }
 
+#include "paragraph_optimizer_free_cases.h"
+
 static bool measured_search(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd", "aaa bbb\\newline()ccc ddd", "aaa bbb\u2028ccc ddd",
@@ -7795,9 +7987,10 @@ static bool measured_search(void)
            resumed_large_offset() && measured_reuse_scope() && measured_refinement() &&
            region_top_spacing() && first_line_indents() && explicit_region_transitions() &&
            continuing_region_transitions() && region_search() && line_oriented_search() &&
-           paragraph_composers() && repeated_regions() && kept_regions() && column_balance() &&
-           keep_groups_keep_their_uniform_breaks() && split_lanes() && span_bands() &&
-           grid_lines() && footnote_areas() && footnote_balance();
+           paragraph_composers() && repeated_regions() && changed_rooms() && kept_regions() &&
+           column_balance() && keep_groups_keep_their_uniform_breaks() && split_lanes() &&
+           span_bands() && grid_lines() && footnote_areas() && footnote_balance() &&
+           free_and_beside(0, 60);
 }
 
 #ifdef LITRYN_TEST_HARFBUZZ
@@ -8467,6 +8660,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--kept-line-origins"))
         return kept_line_origins() ? 0 : 1;
+    if (argc == 4 && !strcmp(argv[1], "--free-and-beside"))
+        return free_and_beside(strtoull(argv[2], NULL, 10), strtoull(argv[3], NULL, 10)) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--capacity-exchange"))
         return capacity_exchange() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--capacity-desired"))
@@ -8562,7 +8757,8 @@ int main(int argc, char **argv)
                    ? 0
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--fitting"))
-        return fitting_backtracking() && start_fitting() && fitting_retirement() && scaled_window()
+        return fitting_backtracking() && start_fitting() && fitting_retirement() &&
+                       scaled_window(false) && scaled_window(true)
                    ? 0
                    : 1;
     if (argc == 2 && !strcmp(argv[1], "--quality"))

@@ -205,7 +205,9 @@ try {
         await b.wait(async () => (await selection())?.collapsed === false);
         await insert(hook('insert.list'));
         await until(
-            document(`\\heading{${heading}}\n\n\\list{\n\\item{${first}}\n\\item{${second}}\n}`),
+            document(
+                `\\heading{${heading}}\n\n\\list{\n  \\item{${first}}\n  \\item{${second}}\n}`,
+            ),
         );
         await undo();
 

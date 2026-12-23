@@ -34,7 +34,8 @@
 
 /* A value a chunk read by name (a node's generated number, a label's page): the stage's key, the
  * identity of the node in the chunk that read it (zero for the chunk's own), and the bytes it
- * read, [value, value + length) of its chunk's values. */
+ * read, [value, value + length) of its chunk's values. Every chunk of a sequence that reads a name
+ * reads the same bytes. */
 typedef struct litryn_driver_read
 {
     litryn_u64 name, reader;

@@ -1212,4 +1212,67 @@ static inline bool byte_stop(litryn_editor_session *session, size_t at,
     return found;
 }
 
+static inline bool target_of(litryn_editor_session *session, size_t anchor, size_t focus,
+                             litryn_live_edit_target *out)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop stop;
+    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
+        litryn_native_edit_stop_get(snap.interaction, geometry.identity, anchor, &stop) !=
+            LITRYN_OK)
+    {
+        return false;
+    }
+    *out = (litryn_live_edit_target){.epoch = snap.epoch,
+                                     .generation = snap.generation,
+                                     .revision = snap.revision,
+                                     .attempt = snap.attempt,
+                                     .publication = snap.publication,
+                                     .evaluation = geometry.identity.evaluation,
+                                     .resources = geometry.identity.resources,
+                                     .target = stop.target,
+                                     .anchor = anchor,
+                                     .focus = focus};
+    return true;
+}
+
+static inline bool ready(litryn_editor_session *session)
+{
+    litryn_live_report report;
+    return litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK;
+}
+
+/* The caret or selection an edit leaves, as the page takes it (native_relocation.c). */
+static inline bool settled_selection(litryn_editor_session *session, litryn_live_edit_target *out)
+{
+    litryn_live_snapshot snap;
+    litryn_vector whole;
+    if (!ready(session) || litryn_editor_session_snapshot(session, &snap) != LITRYN_OK ||
+        !snapshot_whole(&snap, &whole))
+    {
+        return false;
+    }
+    static const char marker[] = "\"relocation\":[", focus_marker[] = "\"relocationFocus\":";
+    unsigned long long target = 0, anchor = 0, focus = 0;
+    bool found = false, range = false;
+    const char *const bytes = whole.data;
+    for (size_t i = 0; i + sizeof(focus_marker) - 1 <= whole.length; ++i)
+    {
+        if (!memcmp(bytes + i, marker, sizeof(marker) - 1))
+        {
+            found = sscanf(bytes + i + sizeof(marker) - 1, "%llu,%llu]", &target, &anchor) == 2;
+        }
+        else if (!memcmp(bytes + i, focus_marker, sizeof(focus_marker) - 1))
+        {
+            range = sscanf(bytes + i + sizeof(focus_marker) - 1, "%llu", &focus) == 1;
+            break;
+        }
+    }
+    litryn_vector_destroy(&whole);
+    return found && target_of(session, (size_t)anchor, (size_t)(range ? focus : anchor), out);
+}
+
 #endif

@@ -42,13 +42,12 @@ export function position(p: Projection) {
 function moved(p: Projection, update: ViewUpdate) {
     const { deps } = p;
     // A move the host's acknowledgement makes (its selection) is not the user's.
-    if (
-        update.focusChanged ||
-        (update.selectionSet &&
-            !update.docChanged &&
-            update.transactions.some((t) => !t.annotation(remote)))
-    )
-        deps.session.sourceBoundary++;
+    const own =
+        update.selectionSet &&
+        !update.docChanged &&
+        update.transactions.some((t) => !t.annotation(remote));
+    if (update.focusChanged || own) deps.session.sourceBoundary++;
+    if (own) deps.session.sourceMoves++;
     if (update.focusChanged && p.view?.hasFocus) {
         deps.focused();
     }
@@ -133,6 +132,16 @@ const sessionUndo = (p: Projection) =>
         },
     });
 
+/** A press leaves a field of the shell before it moves the caret, so that what was typed there is
+ * written where it was shown for (commands/paragraph_write.ts). */
+const leavesFields = EditorView.domEventHandlers({
+    mousedown(_, view) {
+        const field = view.root.activeElement;
+        if (field instanceof HTMLInputElement && !view.dom.contains(field)) field.blur();
+        return false;
+    },
+});
+
 export function makeState(p: Projection, text: string) {
     const { views } = p.deps;
     return EditorState.create({
@@ -163,6 +172,7 @@ export function makeState(p: Projection, text: string) {
             ]),
             EditorView.updateListener.of((update) => observed(p, update)),
             sessionUndo(p),
+            leavesFields,
         ],
     });
 }

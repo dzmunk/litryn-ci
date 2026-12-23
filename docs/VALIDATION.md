@@ -127,6 +127,9 @@ format must keep the shown text and the selection, then read as set; an edit mus
 Undo must give the exact bytes. What a command does not do is listed with its reason in
 `tests/selection_matrix_refusals.txt`: a refusal not listed fails, and so does a listed one that is
 gone. `--table` prints each, `--list` the list's lines, `--bytes` what each command wrote.
+`litryn.written_source` (`tests/test_written_source.c`) gives each row's keys and commands one by
+one at the caret each leaves and holds the source to the bytes a person would write
+([EDITING](EDITING.md#written-source)), the publication to a cold one and Undo to the bytes before.
 
 The CTest `litryn.random_edits` (label `fuzz`, editor profile) makes random edits of random
 documents (letters, breaks, joins, pastes, notes, lists, tables, Undo, Replace All, malformed text)

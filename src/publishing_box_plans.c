@@ -4,6 +4,7 @@
 #include "library.h"
 #include "litryn/vector.h"
 #include "publishing_internal.h"
+#include "source_form.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -47,6 +48,7 @@ litryn_result litryn_publishing_use_input(const litryn_publishing *p, const litr
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    compact = litryn_form_compact(source, revision, row->options, compact);
     litryn_authored_origin written = {0};
     const litryn_publishing_use_argument *given = p->use_arguments.data;
     for (size_t a = 0; !side && a < p->use_arguments.length; ++a)
@@ -706,7 +708,7 @@ static litryn_result corner_edit(const litryn_publishing *p, const litryn_source
     litryn_publishing_graphic_plan plan = {0};
     char added[POINTS_BYTES + 32];
     char record[4 * (64 + 32)];
-    char scratch[sizeof(added) + 16];
+    char scratch[sizeof(added) + 16 + LITRYN_FORM_AFTER_SIZE];
     if (parted)
     {
         size_t parts = 0;
@@ -808,6 +810,7 @@ static litryn_result box_field_edit(const litryn_publishing *p, const litryn_sou
                                     size_t capacity, litryn_publishing_graphic_plan *out,
                                     bool compact)
 {
+    compact = litryn_form_compact(source, revision, g->whole, compact);
     if (field >= 33)
     {
         return corner_edit(p, source, revision, g, field - 33, value, false, bytes, capacity, out,
@@ -971,6 +974,7 @@ static litryn_result part_removal(const litryn_publishing *p, const litryn_sourc
                                   unsigned field, char *bytes, size_t capacity,
                                   litryn_publishing_graphic_plan *out, bool compact)
 {
+    compact = litryn_form_compact(source, revision, g->whole, compact);
     const litryn_publishing_part_view parts = parts_of(p, g);
     const litryn_publishing_line_part *lp = parts.line;
     const litryn_publishing_stroke_edges *row =
@@ -1164,6 +1168,7 @@ static litryn_result styled_part_edit(const litryn_publishing *p, const litryn_s
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    compact = litryn_form_compact(source, revision, g->whole, compact);
     char planned[1024];
     litryn_publishing_graphic_plan plan = {0};
     TRY(box_field_edit(p, source, revision, styled, false, field, value, planned, sizeof(planned),
@@ -1180,11 +1185,11 @@ static litryn_result styled_part_edit(const litryn_publishing *p, const litryn_s
     const bool width = field == 2 || (field >= 8 && field <= 11);
     const bool corner = field >= 33;
     const size_t length = strlen(value);
-    if (length > SIZE_MAX / 2 - 64)
+    if (length > SIZE_MAX / 2 - 64 - LITRYN_FORM_AFTER_SIZE)
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    const size_t size = length + 64;
+    const size_t size = length + 64 + LITRYN_FORM_AFTER_SIZE;
     litryn_spelling room;
     litryn_spelling_init(&room, p->allocator);
     char *part = NULL;
@@ -1268,14 +1273,15 @@ litryn_result litryn_publishing_box_edit(const litryn_publishing *p, const litry
         litryn_spelling room;
         litryn_spelling_init(&room, p->allocator);
         const size_t length = strlen(value);
+        const size_t more = 32 + LITRYN_FORM_AFTER_SIZE;
         char *scratch = NULL;
         litryn_publishing_graphic_plan plan = {0};
-        litryn_result r = length > SIZE_MAX - 32
+        litryn_result r = length > SIZE_MAX - more
                               ? LITRYN_ERROR_OVERFLOW
-                              : litryn_spelling_extend(&room, length + 32, &scratch);
+                              : litryn_spelling_extend(&room, length + more, &scratch);
         r = r == LITRYN_OK ? litryn_publish_box_option(source, revision, f->own_origin,
                                                        "column-rule", f->rule_value, value, remove,
-                                                       compact, scratch, length + 32, &plan)
+                                                       compact, scratch, length + more, &plan)
                            : r;
         r = r == LITRYN_OK
                 ? litryn_publish_object_plan_finish(source, plan.edits, plan.count, bytes, capacity)
@@ -2740,8 +2746,8 @@ static litryn_result unpainted_color(const litryn_source *source, litryn_u64 rev
     }
     char width[128];
     const litryn_quantity_length held = g->lengths[4];
-    n = litryn_publish_inches(width, sizeof(width), "", held.absolute.negative,
-                              held.absolute.numerator, held.absolute.denominator);
+    n = litryn_form_length(width, sizeof(width), "", held.absolute.negative,
+                           held.absolute.numerator, held.absolute.denominator);
     if (n < 0 || (size_t)n >= sizeof(width))
     {
         return LITRYN_ERROR_LIMIT;
@@ -2796,6 +2802,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
                        : litryn_publish_leaf_named(p, LITRYN_PUBLISHING_NODE_GRAPHIC, request->id);
     const litryn_publishing_graphic *graphics = p->graphics.data;
     const litryn_publishing_graphic *current = free ? free : at == SIZE_MAX ? NULL : graphics + at;
+    compact = current ? litryn_form_compact(source, revision, current->whole, compact) : compact;
     for (size_t i = 0; current && current->area && i < 4; ++i)
     {
         if (!same_length(request->lengths[i], current->lengths[i]))
@@ -2836,7 +2843,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     char encoded[8][128];
     char record[1024];
     char added[300] = {0};
-    char listed[sizeof(added) + 4];
+    char listed[sizeof(added) + 4 + LITRYN_FORM_AFTER_SIZE];
     size_t added_length = 0;
     char stroke_tail[160];
     char scratch[512];
@@ -2867,8 +2874,8 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
         if (i < 5)
         {
             const litryn_quantity_length value = request->lengths[i];
-            n = litryn_publish_inches(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
-                                      value.absolute.numerator, value.absolute.denominator);
+            n = litryn_form_length(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
+                                   value.absolute.numerator, value.absolute.denominator);
             if (current)
             {
                 TRY(litryn_quantity_equal(
@@ -2958,7 +2965,8 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
             {
                 /* A painted shape's omitted origin: a new field, first in the list. */
                 const int more = snprintf(added + added_length, sizeof(added) - added_length,
-                                          "%s: %s, ", i ? "y" : "x", encoded[i]);
+                                          "%s%s%s%s", i ? "y" : "x", litryn_form_colon(compact),
+                                          encoded[i], litryn_form_comma(compact));
                 if (more < 0 || (size_t)more >= sizeof(added) - added_length)
                 {
                     return LITRYN_ERROR_LIMIT;
@@ -2981,19 +2989,12 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     }
     if (added_length)
     {
-        /* Each added option ends with its separator, kept before the options written; alone in
-         * its list, or in a new list of its own, it has none. */
-        const litryn_publish_option_place place =
-            litryn_publish_first_option(current->whole, compact);
-        const bool before_written = !place.before[0] && place.after[0];
-        size_t kept = added_length;
-        while (!before_written && kept && (added[kept - 1] == ',' || added[kept - 1] == ' '))
-        {
-            --kept;
-        }
-        const int n = before_written ? snprintf(listed, sizeof(listed), "%s", added)
-                                     : snprintf(listed, sizeof(listed), "%s%.*s%s", place.before,
-                                                (int)kept, added, place.after);
+        /* Each added option ends with its separator, the last with what its place asks. */
+        const litryn_form_place place =
+            litryn_form_option(source, revision, current->whole, current->whole.start + 1, compact);
+        added_length -= strlen(litryn_form_comma(compact));
+        const int n = snprintf(listed, sizeof(listed), "%s%.*s%s", place.before, (int)added_length,
+                               added, place.after);
         if (n < 0 || (size_t)n >= sizeof(listed))
         {
             return LITRYN_ERROR_LIMIT;
@@ -3011,7 +3012,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     {
         /* Drawn unpainted, as their defaults draw them: `\\rectangle` and `\\ellipse` with
          * their black outline, a line with its black stroke, at its width when not 1pt. */
-        const char *eol = litryn_publish_declaration_newline(p);
+        const char *eol = litryn_form_line_ending(p->source, p->revision);
         const litryn_quantity_length point = {
             .absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
             .em = {0, 1, false}};
@@ -3041,7 +3042,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
         {
             TRY(litryn_publish_format_generated_options(
                 p->allocator, record, generated_length, sizeof(record),
-                litryn_publish_declaration_newline(p), true, &generated_length));
+                litryn_form_line_ending(p->source, p->revision), true, &generated_length));
         }
         litryn_authored_origin origin = {0};
         TRY(litryn_publish_object_insertion(p, target_page, record, generated_length, placed,
@@ -3106,8 +3107,8 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
     {
         const litryn_quantity_length value = request->lengths[i];
         const int n =
-            litryn_publish_inches(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
-                                  value.absolute.numerator, value.absolute.denominator);
+            litryn_form_length(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
+                               value.absolute.numerator, value.absolute.denominator);
         if (n < 0 || (size_t)n >= sizeof(encoded[i]))
         {
             return LITRYN_ERROR_LIMIT;
@@ -3154,8 +3155,8 @@ litryn_result litryn_publishing_length_spelling(litryn_quantity_length value, ch
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     const int n =
-        litryn_publish_inches(out, size, "", value.absolute.negative && value.absolute.numerator,
-                              value.absolute.numerator, value.absolute.denominator);
+        litryn_form_length(out, size, "", value.absolute.negative && value.absolute.numerator,
+                           value.absolute.numerator, value.absolute.denominator);
     return n < 0 || (size_t)n >= size ? LITRYN_ERROR_LIMIT : LITRYN_OK;
 }
 
@@ -3683,6 +3684,7 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
     const size_t at = litryn_publish_leaf_named(p, LITRYN_PUBLISHING_NODE_IMAGE, request->id);
     const litryn_publishing_image *images = p->images.data;
     const litryn_publishing_image *current = at == SIZE_MAX ? NULL : images + at;
+    compact = current ? litryn_form_compact(source, revision, current->whole, compact) : compact;
     if ((operation == LITRYN_PUBLISHING_IMAGE_CREATE) != (current == NULL) ||
         (current && (current->whole.source_entry || current->declaration.source_entry)))
     {
@@ -3718,8 +3720,8 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
     {
         const litryn_quantity_length value = request->lengths[i];
         const int n =
-            litryn_publish_inches(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
-                                  value.absolute.numerator, value.absolute.denominator);
+            litryn_form_length(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
+                               value.absolute.numerator, value.absolute.denominator);
         if (n < 0 || (size_t)n >= sizeof(encoded[i]))
         {
             return LITRYN_ERROR_LIMIT;
@@ -3806,7 +3808,7 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
     }
     else
     {
-        const char *eol = litryn_publish_declaration_newline(p);
+        const char *eol = litryn_form_line_ending(p->source, p->revision);
         char sizes[300] = {0};
         const int sized =
             snprintf(sizes, sizeof(sizes), "%s%s%s%s",
@@ -3834,7 +3836,7 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
         {
             TRY(litryn_publish_format_generated_options(
                 p->allocator, record, generated_length, room->record_size,
-                litryn_publish_declaration_newline(p), true, &generated_length));
+                litryn_form_line_ending(p->source, p->revision), true, &generated_length));
         }
         litryn_authored_origin origin = {0};
         TRY(litryn_publish_object_insertion(p, target_page, record, generated_length, placed,
@@ -3844,7 +3846,7 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
     }
     if (missing_length)
     {
-        /* New options follow the file, which stays first: after its comma and one space. */
+        /* New options follow the file, which stays first, after its comma. */
         size_t place = current->whole.start + 1;
         if (current->file.length)
         {
@@ -3865,15 +3867,19 @@ static litryn_result image_edit(const litryn_publishing *p, const litryn_source 
                 return LITRYN_ERROR_INVALID_ARGUMENT; /* A comment before its comma. */
             }
             ++place;
-            if (place < end)
-            {
-                TRY(litryn_source_copy(source, revision, place, 1, &c));
-                place += c == ' ';
-            }
         }
+        const litryn_form_place first =
+            litryn_form_option(source, revision, current->whole, place, compact);
+        missing_length -= strlen(litryn_form_comma(compact));
+        const size_t after = strlen(first.after);
+        if (after >= sizeof(missing) - missing_length)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        memcpy(missing + missing_length, first.after, after + 1);
         TRY(litryn_publish_object_plan_add(plan.edits, &plan.count, 14,
-                                           (litryn_authored_origin){.start = place}, missing,
-                                           missing_length));
+                                           (litryn_authored_origin){.start = first.start}, missing,
+                                           missing_length + after));
     }
     if (current && operation == LITRYN_PUBLISHING_IMAGE_UPDATE)
     {

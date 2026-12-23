@@ -6,6 +6,7 @@ import { LIST_FIELDS, listShown } from '../../edits/list_change';
 import type { WrittenOption } from '../../protocol';
 import { textField } from '../kit/field';
 import type { Origin } from '../kit/provenance';
+import { pointed } from '../kit/quantity';
 import { type Bound, type FieldActions, binder } from './paragraph_fields';
 
 /** The list round the paragraph as Properties shows it: its kind and each field's value and
@@ -48,7 +49,12 @@ export function listFields(actions: FieldActions, bound: Bound[]) {
     const add = binder(actions, bound);
     return LIST_FIELDS.map(({ name, label, placeholder }) => {
         const field = add(`list.${name}`, label, (commit) =>
-            textField({ label, test: 'paragraph.list-field', placeholder, onCommit: commit }),
+            textField({
+                label,
+                test: 'paragraph.list-field',
+                placeholder,
+                onCommit: (typed) => commit(name === 'marker-gap' ? pointed(typed) : typed),
+            }),
         );
         field.element.dataset.testKey = name;
         return field.element;

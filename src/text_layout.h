@@ -199,7 +199,8 @@ typedef enum litryn_text_layout_refusal
      * its paragraph; and, from presentation, one whose lines do not fit across it, at its text. */
     LITRYN_TEXT_LAYOUT_REFUSAL_CELL_TURN,
     /* A text wrap reaching below the top of a footnote area (its gap included) in its column, which
-     * takes no wrap, at the text of the area's first note line. */
+     * takes no wrap, at the text of the area's first note line. The notes stand as if it did not:
+     * recorded only, never refused. */
     LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES,
     /* An object at its column's top or bottom moving a line, its own or another, that a text wrap
      * meets where the line was set or where it moves to, at the object. */
@@ -241,10 +242,10 @@ typedef enum litryn_text_layout_refusal
  * turned cell (REFUSAL_CELL_TURN) set upright; objects at a column's edge (REFUSAL_ANCHOR_FLOW) at
  * their anchor lines; a table's header and footer rows (REFUSAL_TABLE_ROWS, at its first row)
  * standing once, where written, not repeated; a script too deep to be sized exactly
- * (REFUSAL_SCRIPT_SIZE) at the size of the deepest level holding it that is; or a text wrap
- * (REFUSAL_WRAP_FLOW outside a shaped or path frame, REFUSAL_WRAP_LIST, _CAP, _FIRST_LINE,
- * _BALANCE, _NOTES, _ANCHOR), the whole text set as if no wrap reached it
- * (litryn_text_layout_frames.wraps_ignored). */
+ * (REFUSAL_SCRIPT_SIZE) at the size of the deepest level holding it that is; notes a text wrap
+ * reaches into (REFUSAL_WRAP_NOTES), set as if it did not; or a text wrap (REFUSAL_WRAP_FLOW
+ * outside a shaped or path frame, REFUSAL_WRAP_LIST, _CAP, _FIRST_LINE, _BALANCE, _ANCHOR), the
+ * whole text set as if no wrap reached it (litryn_text_layout_frames.wraps_ignored). */
 typedef struct litryn_text_layout_stand_in
 {
     litryn_text_layout_refusal refusal;
@@ -367,6 +368,7 @@ typedef struct litryn_text_layout_request
     size_t exact_from;
     size_t exact_prefix;          /* See litryn_text_display_request.exact_prefix. */
     size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
+    bool exact_given;             /* See litryn_text_display_request.exact_given. */
     const bool *exact_pending;
     const size_t *exact_sources;
     size_t exact_source_count;

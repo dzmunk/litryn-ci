@@ -248,8 +248,8 @@ bool litryn_content_realization_driven(const litryn_content_realization *result,
 /* Whether the driver made it and found every value its chunks read (a generated number, an
  * entry's page, a listing) as the last one's: what the text shows of others is as it was. */
 bool litryn_content_realization_reads_kept(const litryn_content_realization *result);
-/* What making it did, per chunk: chunks made, and records taken from the last realization's
- * (chunks, contexts) copied into its own. */
+/* What making it did: chunks made, and, where it took a run of the last realization's chunks or
+ * contexts by reference, the entries it wrote again (copied). */
 litryn_stage_count litryn_content_realization_work(const litryn_content_realization *result);
 /* The identities of an item's nodes (1 + each handle), its own and every node it holds, its
  * notes among them, appended to `out` (of litryn_u64): what a change replacing the item names

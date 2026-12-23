@@ -31,6 +31,7 @@ export interface VisualInputDeps {
         | 'askPage'
         | 'following'
         | 'follow'
+        | 'followed'
         | 'typedOver'
         | 'pendingInView'
     >;
@@ -88,9 +89,6 @@ interface VisualInputState {
     /** A command that need not act at the caret has run since the waiting presses were last
      * followed (visual_continue.ts `followPresses`). */
     anywhere: boolean;
-    /** Commands pressed in Source behind source that waits for the continuation: run once it has
-     * ended and that source is queued. */
-    readonly after: (() => void)[];
     /** Why the last continuation ended, a short tag for diagnostics: what the person reads
      * is the one message that typing was kept (`interrupt`). */
     reason: string;
@@ -103,6 +101,10 @@ interface VisualInputState {
     caretFormats: CaretFormats | null;
     /** The wait before a caret's format states are read. */
     caretRead: ReturnType<typeof setTimeout> | null;
+    /** The place the session was last told the caret stands at, and whether it is being told
+     * (visual_leave.ts). */
+    told: string | null;
+    telling: boolean;
     /** The document a copy or cut is extracting from. */
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
@@ -119,6 +121,8 @@ interface VisualInputState {
     running: Running | null;
     /** A key pressed on the page is being taken: the command it runs was given there. */
     key: boolean;
+    /** The page is being given the keyboard (`focusPage`). */
+    arriving: boolean;
     /** What holds a press in text until its turn, once the canvas is made. */
     presses: TextPresses | null;
     /** The selection the last key made over a call standing apart instead of taking it, by its
@@ -136,20 +140,17 @@ export interface VisualInput {
 }
 
 export function createVisualInputState(deps: VisualInputDeps): VisualInput {
-    const after: (() => void)[] = [];
     const ended = () => {
         // A command such as Undo can finish with no waiting press to follow. Its unknown
         // edit position says nothing about where the next typing run edits the story.
         v.state.anywhere = false;
         v.state.presses?.drop();
         deps.session.follow();
-        for (const run of after.splice(0)) run();
     };
     const v: VisualInput = {
         deps,
         state: {
             continuation: new VisualContinuation(ended),
-            after,
             anywhere: false,
             reason: '',
             formatKey: '',
@@ -157,6 +158,8 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             formatsLater: false,
             caretFormats: null,
             caretRead: null,
+            told: null,
+            telling: false,
             clipboard: null,
             dispatching: false,
             again: false,
@@ -165,6 +168,7 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             askedPage: null,
             running: null,
             key: false,
+            arriving: false,
             presses: null,
             apart: null,
             block: null,
@@ -182,9 +186,17 @@ export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
 
 /** Whether the keyboard is on the page: the person has gone to no field of the shell
- * (`keyboardOnFrame`). */
+ * (`keyboardOnFrame`), or leaves one for it now. */
 export const keyboardOnPage = ({ deps, state }: VisualInput) =>
-    keyboardOnFrame(deps.publication.frame, state.continuation);
+    state.arriving || keyboardOnFrame(deps.publication.frame, state.continuation);
+
+/** Gives the page the keyboard. What a field of the shell commits as it is left for it was given
+ * at the caret the page still shows, and has its turn before what the person does there next. */
+export function focusPage({ state, deps }: VisualInput) {
+    state.arriving = true;
+    deps.publication.frame.focus({ preventScroll: true });
+    state.arriving = false;
+}
 
 /** Whether the session answers work that leaves the text the page shows as it is (a render of the
  * same revision, pages left pending being completed): an edit made now would name a page about to

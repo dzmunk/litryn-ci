@@ -36,7 +36,7 @@ export function previewPlacement(inst: Installation, object: CanvasObject) {
         inst.signal.removeEventListener('abort', reset);
         active = null;
     };
-    function end(sent?: Promise<void>) {
+    function end(sent?: Promise<unknown>) {
         if (!sent) return reset();
         const last = active;
         const finish = () => {

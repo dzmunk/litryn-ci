@@ -112,3 +112,24 @@ litryn_result litryn_live_call_declared(litryn_live_session *s, litryn_authored_
     litryn_command_manifest_destroy(report.result);
     return r;
 }
+
+litryn_result litryn_live_inline_body(litryn_live_session *s, size_t at, bool *inline_body)
+{
+    litryn_authored_handle root;
+    litryn_authored_handle call = litryn_authored_handle_null();
+    litryn_live_call_facts facts = {0};
+    litryn_vector held = {0};
+    *inline_body = false;
+    litryn_result r = litryn_authored_result_root_content(document_authored(s), &root);
+    r = r == LITRYN_OK ? litryn_vector_init(&held, s->allocator, sizeof(litryn_authored_held_body),
+                                            _Alignof(litryn_authored_held_body))
+                       : r;
+    r = r == LITRYN_OK ? litryn_authored_command_body(document_authored(s), root, at, &held, &call)
+                       : r;
+    litryn_vector_destroy(&held);
+    r = r == LITRYN_OK && litryn_authored_handle_is_valid(call)
+            ? litryn_live_call_declared(s, call, &facts)
+            : r;
+    *inline_body = facts.declared && facts.takes == LITRYN_COMMAND_TAKES_INLINE;
+    return r;
+}

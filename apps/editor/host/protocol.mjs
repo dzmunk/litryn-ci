@@ -14,6 +14,7 @@ import {
     COMPOSITION_FIELD,
     CARRIERS,
     EDIT_REFUSALS,
+    PASTE_REASONS,
     TREE_REFUSALS,
     FIT_OUTCOMES,
     FLOW_OUTCOMES,
@@ -485,15 +486,31 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         (fields[FIELD.reveal_page] && !fields[FIELD.status])
     )
         throw Error('Invalid reveal page');
-    for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
+    for (const i of [FIELD.score_reserved_3, FIELD.score_reserved_4])
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
+    // The object in text a committed command wrote: one more than where its call starts.
+    if (
+        fields[FIELD.written_object_start] > BigInt(Number.MAX_SAFE_INTEGER) ||
+        (fields[FIELD.written_object_start] && !fields[FIELD.committed])
+    )
+        throw Error('Invalid written object');
+    if (fields[FIELD.provisional] > 1n || (fields[FIELD.provisional] && !fields[FIELD.cursor]))
+        throw Error('Invalid provisional step');
     if (
         fields[FIELD.repeated] > BigInt(LIMIT.repeats) ||
         (fields[FIELD.repeated] && !fields[FIELD.committed])
     )
         throw Error('Invalid visual repeat count');
-    for (let i = FIELD.search_reserved_2; i <= FIELD.search_reserved_4; i++)
-        if (fields[i] !== 0n) throw Error('Invalid optimizer usage');
+    // A copy's clipboard ends with its source; a paste's reason names what of its source it is.
+    const pasteProblem = Number(fields[FIELD.paste_reason] >> 8n);
+    if (
+        fields[FIELD.clipboard_source] > BigInt(clipboardLength) ||
+        (fields[FIELD.paste_reason] & 255n) >= BigInt(PASTE_REASONS.length) ||
+        (pasteProblem && (pasteProblem < 3000 || pasteProblem >= 4000)) ||
+        fields[FIELD.paste_from] > fields[FIELD.paste_to] ||
+        fields[FIELD.paste_to] > BigInt(LIMIT.pasted_source)
+    )
+        throw Error('Invalid paste');
     const composition = [
         OP.composition_state,
         OP.paragraph_settings,
@@ -645,6 +662,9 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         treeRefusal: TREE_REFUSALS[Number(fields[FIELD.tree_refusal])],
         editRefusal: EDIT_REFUSALS[Number(fields[FIELD.edit_refusal])],
         refusedFile: fields[FIELD.refused_file] ? Number(fields[FIELD.refused_file]) - 1 : null,
+        writtenObjectStart: fields[FIELD.written_object_start]
+            ? Number(fields[FIELD.written_object_start]) - 1
+            : null,
         refusalProblem: fields[FIELD.refusal_problem]
             ? Number(fields[FIELD.refusal_problem])
             : null,
@@ -672,8 +692,24 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         // An answered text extraction carries its text, however short.
         clipboard:
             fields[FIELD.status] === 0n && carries(FIELD.clipboard_length, op, true)
-                ? decode(b.subarray(b.length - clipboardLength))
+                ? decode(
+                      b.subarray(
+                          b.length - clipboardLength,
+                          b.length - Number(fields[FIELD.clipboard_source]),
+                      ),
+                  )
                 : null,
+        clipboardSource: fields[FIELD.clipboard_source]
+            ? decode(b.subarray(b.length - Number(fields[FIELD.clipboard_source])))
+            : null,
+        paste: fields[FIELD.paste_reason]
+            ? {
+                  reason: PASTE_REASONS[Number(fields[FIELD.paste_reason] & 255n)],
+                  problem: pasteProblem || null,
+                  from: Number(fields[FIELD.paste_from]),
+                  to: Number(fields[FIELD.paste_to]),
+              }
+            : null,
         commandCpuUs: Number(fields[FIELD.command_cpu_us]),
         composition,
         usage,
@@ -706,6 +742,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         cursor: Number(fields[FIELD.cursor]),
         steps: Number(fields[FIELD.steps]),
         truncated: Number(fields[FIELD.truncated]),
+        provisional: fields[FIELD.provisional] === 1n,
         highWater: String(fields[FIELD.high_water]),
         units: Number(fields[FIELD.units]),
         eol: ['LF', 'CRLF', 'CR'][Number(fields[FIELD.eol])],

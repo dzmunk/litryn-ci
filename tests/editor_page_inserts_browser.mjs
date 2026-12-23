@@ -45,11 +45,15 @@ const INSERTS = [
         { keys: ['1', ['Control', 'Alt']] },
         /\\heading\{First paragraph has words\.Q\}/,
     ],
-    ['list', { item: hook('insert.list') }, /\\list\{\n\\item\{First paragraph has words\.Q\}\n\}/],
+    [
+        'list',
+        { item: hook('insert.list') },
+        /\\list\{\n  \\item\{First paragraph has words\.Q\}\n\}/,
+    ],
     [
         'numbered list',
         { item: hook('insert.numbered-list') },
-        /\\list\(kind: numbered\)\{\n\\item\{First/,
+        /\\list\(kind: numbered\)\{\n  \\item\{First/,
     ],
     ['quote', { item: hook('insert.quote') }, /\\quote\{First paragraph has words\.Q\}/],
     ['footnote by key', { keys: ['f', ['Control', 'Alt']] }, /words\.Q\\footnote\{\}/],

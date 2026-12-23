@@ -6,7 +6,7 @@ import type { CommandContext } from '../commands/registry';
 export const run = (id: string, context: CommandContext, arg?: unknown) =>
     paragraphSpecs.find((spec) => spec.id === id)!.run!(context, arg);
 
-export const settings = {
+const settings = {
     paragraphs: 1,
     outcome: 0,
     wordSpacing: { min: '75%', desired: '100%', max: '150%' },
@@ -26,6 +26,7 @@ function recording(changes: Recorded[]) {
         renderSchedule: { pending: false },
         disconnected: false,
         waitSlot: async () => {},
+        ahead: (run: () => unknown) => run(),
         sourceBarrier: async () => {},
         changePublishing: async (change: unknown, document: string, revision: string) => {
             changes.push({ change, document, revision });
@@ -46,7 +47,9 @@ export function setup(
     const changes: Recorded[] = [];
     const flags = { composing: false, continuation: false };
     const session = recording(changes);
-    const reading = {
+    // The caret's reading, wherever a test moves it.
+    const held = { revision: '4', target: options.target ?? ['t'], publication: '' };
+    const state = {
         ...settings,
         paragraphs: options.paragraphs ?? 1,
         style: options.style ?? 0,
@@ -56,10 +59,12 @@ export function setup(
         services: {
             session,
             queries: {
-                paragraph: async () => reading,
+                paragraph: async () => state,
                 // Source's caret maps to the page's target the reading names.
-                paragraphPlace: () =>
-                    (options.onPage ?? true) ? (options.target ?? ['t']) : (options.mapped ?? null),
+                paragraphHeld: () => {
+                    const place = (options.onPage ?? true) ? held.target : (options.mapped ?? null);
+                    return { ...held, state, place };
+                },
             },
             input: {
                 get continuation() {
@@ -68,7 +73,7 @@ export function setup(
                 interrupt() {},
                 selectionCommand: () =>
                     (options.onPage ?? true)
-                        ? { visual: true, target: options.target ?? ['t'], from: 0, to: 0 }
+                        ? { visual: true, target: held.target, from: 0, to: 0 }
                         : { visual: false, target: [], from: 12, to: 12 },
             },
             source: {
@@ -87,5 +92,5 @@ export function setup(
             },
         }),
     } as unknown as CommandContext;
-    return { context, changes, flags, session };
+    return { context, changes, flags, session, held };
 }

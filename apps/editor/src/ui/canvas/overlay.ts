@@ -14,10 +14,18 @@ import {
     type Gestures,
     type Installation,
 } from './installation';
-import { installInTextRelease, installSmartPress } from './smart_press';
+import { installSmartPress, releaseInText } from './smart_press';
 import { svgFactory } from './svg';
 import { textPresses } from './text_press';
-import { endPress, followPress, takePress, waitAgain } from './waiting_press';
+import {
+    endPress,
+    followPress,
+    superseded,
+    takePress,
+    takesText,
+    toolOf,
+    waitAgain,
+} from './waiting_press';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
@@ -39,10 +47,6 @@ const IDENTITY = [
 ] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
-// The tool a press is made with: a press waits only for an installation of the same tool.
-const toolOf = (context: Pick<CanvasContext, 'tool' | 'guidesOnly'>) =>
-    context.guidesOnly ? 'guides' : context.tool || 'select';
-
 class CanvasOverlay {
     private installed: CanvasContext | null = null;
     private lifetime: AbortController | null = null;
@@ -53,6 +57,8 @@ class CanvasOverlay {
     private readonly gestures: Gestures;
     /** The tool of the controls drawn, or kept for a refresh. */
     private tool = 'select';
+    /** Whether each page last drawn over shows a paginate's text. */
+    private flows: boolean[] = [];
     private standingIn = false;
     private takeNudge?: () => void;
     /** Draws the selection made elsewhere chosen, while the Select tool's handles stand. */
@@ -119,6 +125,12 @@ class CanvasOverlay {
         return textPresses(this.gestures, () => this.tool);
     }
 
+    /** A press on the page, told before anything drawn over it takes it. */
+    pressed(event: Event) {
+        if (takesText(this.tool))
+            releaseInText(event, this.layers, this.flows, this.ports.leaveInText);
+    }
+
     /** A gesture a new publication would end or refuse (installation.ts `holding`). */
     holding() {
         return holding(this.gestures);
@@ -181,7 +193,7 @@ class CanvasOverlay {
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         inchRulers(inst);
         // Before the frame tools' part has loaded there is nothing to draw again.
-        const waits = { ...inst, current: () => false, kept: () => false };
+        const waits = { ...inst, current: () => false, kept: () => false, standIn: true };
         if (!tool || tool === 'select' || context.guidesOnly)
             frameTools?.installInTextStandIns(waits, this.gestures, !!context.guidesOnly);
         else frameTools?.installDrawTool(waits, this.gestures);
@@ -233,10 +245,10 @@ class CanvasOverlay {
 
     private install(context: CanvasContext) {
         this.installed = context;
+        this.flows = context.graph.pages.map((page) => page.flow != null);
         // Another tool the person chose ends a waiting press without a word.
         const waiting = this.gestures.waiting;
-        const tool = waiting?.kind === 'object' ? toolOf(waiting.context) : waiting?.tool;
-        if (tool && tool !== toolOf(context)) this.release('', 'tool');
+        if (waiting && superseded(waiting, toolOf(context))) this.release('', 'tool');
         // A press still under way is heard on the new page from now on, taken or not.
         const pressing = this.gestures.waiting ?? this.gestures.carried;
         if (pressing) followPress(this.gestures, pressing, context.root);
@@ -253,8 +265,6 @@ class CanvasOverlay {
         );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
-        if (context.guidesOnly || select)
-            installInTextRelease(inst, (at) => this.layers.some((layer) => layer.contains(at)));
         if (context.guidesOnly) {
             frameGuides(inst);
             installSmartPress(inst, this.gestures);
@@ -383,6 +393,7 @@ export function createCanvasOverlay(ports: CanvasPorts) {
         sync: overlay.sync.bind(overlay),
         gesturing: overlay.gesturing.bind(overlay),
         moving: overlay.moving.bind(overlay),
+        pressed: overlay.pressed.bind(overlay),
         presses: overlay.textPresses(),
         holding: overlay.holding.bind(overlay),
     };

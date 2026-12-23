@@ -16,6 +16,7 @@ static bool kept_line_trial(void)
         .logical_start = 40, .first_opportunity = 7, .opportunity_count = 2};
     litryn_optimizer_builder b = {.request = &request,
                                   .result = &out,
+                                  .free_measure = 50,
                                   .break_range = breaks,
                                   .breaks = {.paragraph_count = 1}};
     CHECK(litryn_vector_init(&out.lines, allocator, sizeof(litryn_paragraph_optimizer_line),

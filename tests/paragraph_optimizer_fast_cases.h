@@ -1122,7 +1122,7 @@ static bool allocation_free_facts(void)
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     size_t attempts = a.attempts;
     size_t callbacks = p.intrinsic_calls;
@@ -1188,7 +1188,7 @@ static bool multiple_suppressed_certificates(void)
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     CHECK(litryn_linebreak_opportunity_at(&s.bv, &(litryn_linebreak_paragraph){0}, 0)
               .logical_boundary == 3);
@@ -1207,7 +1207,7 @@ static bool multiple_suppressed_certificates(void)
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     CHECK(litryn_optimizer_fast_facts(&b, &c, 0, NULL, &e) == LITRYN_OK && e.fast);
     CHECK(e.facts[0].natural_advance == 5 && e.facts[0].effective_natural_advance == 2 &&

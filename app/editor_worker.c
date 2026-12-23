@@ -1389,6 +1389,16 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                         r = litryn_editor_session_extract(session, target, clipboard.data, bytes,
                                                           &clipboard.length);
                     }
+                    /* Its source follows its text (EDITING "Copied source"). */
+                    litryn_vector source = {0};
+                    r = r == LITRYN_OK ? litryn_vector_init(&source, allocator, 1, 1) : r;
+                    r = r == LITRYN_OK ? litryn_editor_session_copy_source(session, target, &source)
+                                       : r;
+                    r = r == LITRYN_OK
+                            ? litryn_vector_append(&clipboard, source.data, source.length)
+                            : r;
+                    receipt.copied_source = source.length;
+                    litryn_vector_destroy(&source);
                 }
             }
         }
@@ -1527,6 +1537,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE   ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
                     : op == LITRYN_APP_OP_TEXT_OBJECT_DELETE ? LITRYN_EDITOR_TEXT_OBJECT_DELETE
                     : op == LITRYN_APP_OP_PARAGRAPH_KIND     ? LITRYN_EDITOR_PARAGRAPH_KIND
+                    : op == LITRYN_APP_OP_PARAGRAPH_LEAVE    ? LITRYN_EDITOR_PARAGRAPH_LEAVE
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES   ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_PAGE_CREATE        ? LITRYN_EDITOR_PAGE_CREATE
                     : op == LITRYN_APP_OP_FRAME_CREATE       ? LITRYN_EDITOR_FRAME_CREATE
@@ -2346,6 +2357,18 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.paragraph_kind = (litryn_live_paragraph_kind)(word & 0xFF);
                 command.level = (unsigned)(word >> 8);
             }
+        }
+        else if (op == LITRYN_APP_OP_PARAGRAPH_LEAVE)
+        {
+            /* Where the caret or selection now is: a format's selection, its wrapper and state
+             * words zero, or nothing for one in no text. */
+            command.from = command.to = SIZE_MAX;
+            r = count            ? LITRYN_ERROR_INVALID_ARGUMENT
+                : payload_length ? litryn_editor_read_format(payload, payload_length, &command)
+                                 : LITRYN_OK;
+            r = r == LITRYN_OK && (command.wrapper || command.wrapper_state)
+                    ? LITRYN_ERROR_INVALID_ARGUMENT
+                    : r;
         }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_MOVE)
         {

@@ -13,7 +13,7 @@ static bool passed_over(const litryn_text_itemization_view *v, const litryn_text
     for (size_t j = 0; j < k->supplier_count; ++j)
     {
         const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, litryn_text_place_context(c, j));
+            litryn_text_context_at(v, litryn_text_place_context(c, j));
         if (!context || (context->values->decoration & decorations) ||
             (color && (context->values->color || context->values->overprint)))
         {
@@ -76,7 +76,7 @@ litryn_text_strike_intervals(litryn_allocator a, const litryn_text_itemization_v
                         continue;
                     }
                     const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
+                        litryn_text_context_at(v, m->context);
                     if (!context)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -241,11 +241,12 @@ litryn_result litryn_text_color_intervals(litryn_allocator a, const litryn_text_
                         continue;
                     }
                     const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
+                        litryn_text_context_at(v, m->context);
                     if (!context)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
+                    const size_t lines = litryn_typography_twin(context, m->context);
                     size_t at = m->logical_start;
                     const size_t end = m->logical_start + m->logical_length;
                     while (cap < cap_count && caps[cap].end <= at)
@@ -262,10 +263,8 @@ litryn_result litryn_text_color_intervals(litryn_allocator a, const litryn_text_
                         }
                         const size_t stop = caps[cap].end < end ? caps[cap].end : end;
                         const litryn_typography_context *twin =
-                            caps[cap].twin && context->first_line
-                                ? litryn_typography_context_at(v->typography,
-                                                               context->first_line - 1)
-                                : context;
+                            caps[cap].twin && lines ? litryn_text_context_at(v, lines - 1)
+                                                    : context;
                         if (!twin)
                         {
                             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -338,11 +337,12 @@ litryn_result litryn_text_cap_colors(litryn_allocator a, const litryn_text_itemi
             {
                 continue;
             }
-            const size_t cap_style = litryn_text_paragraph_of(v, tp->input_paragraph)
-                                         ->paragraph_defaults->drop_cap_context;
+            const litryn_text_paragraph own = litryn_text_paragraph_get(v, tp->input_paragraph);
+            const litryn_publishing_paragraph *block = own.record->paragraph_defaults;
             size_t start = SIZE_MAX;
             size_t end = 0;
-            for (size_t r = tp->first_run; cap_style && r < tp->first_run + tp->run_count; ++r)
+            for (size_t r = tp->first_run;
+                 block->cap_from_scope && r < tp->first_run + tp->run_count; ++r)
             {
                 if (litryn_typesetting_run_at(&text, r).record->drop_cap)
                 {
@@ -374,7 +374,7 @@ litryn_result litryn_text_cap_colors(litryn_allocator a, const litryn_text_itemi
             if (start < end)
             {
                 const litryn_typography_context *style =
-                    litryn_typography_context_at(v->typography, cap_style - 1);
+                    litryn_typography_cap_context(v->typography, block, own.context);
                 if (!style)
                 {
                     return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -468,7 +468,7 @@ litryn_result litryn_text_line_intervals(litryn_allocator a, const litryn_text_i
                         continue;
                     }
                     const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
+                        litryn_text_context_at(v, m->context);
                     if (!context)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -541,7 +541,7 @@ static bool stroke_passed_over(const litryn_text_itemization_view *v, const litr
     for (size_t j = 0; j < k->supplier_count; ++j)
     {
         const litryn_typography_context *context =
-            litryn_typography_context_at(v->typography, litryn_text_place_context(c, j));
+            litryn_text_context_at(v, litryn_text_place_context(c, j));
         if (!context || context->values->stroked)
         {
             return false;
@@ -594,7 +594,7 @@ litryn_result litryn_text_stroke_intervals(litryn_allocator a,
                         continue;
                     }
                     const litryn_typography_context *context =
-                        litryn_typography_context_at(v->typography, m->context);
+                        litryn_text_context_at(v, m->context);
                     if (!context)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;

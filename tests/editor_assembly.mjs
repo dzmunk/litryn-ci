@@ -24,7 +24,11 @@ globalThis.litrynComposition = {
             deps,
             made: {
                 continuation: { active: false, recovery: '', recoveryActions: [] },
+                left: 0,
                 interrupt() {},
+                leave() {
+                    this.left++;
+                },
                 holdPresses(presses) {
                     this.presses = presses;
                 },
@@ -183,6 +187,7 @@ input.deps.takePage();
 assert.equal(ui.made.activePane, 'document', 'visual input gives the page the keyboard');
 source.deps.focused();
 assert.equal(ui.made.activePane, 'source', 'the source pane takes it back');
+assert.equal(input.made.left, 1, 'and the paragraph the page was in is left');
 // Without a page there is no local recovery: a checkpoint keeps nothing and refuses nothing.
 files.deps.checkpoint({ document: '1' });
 session.deps.checkpoint({ document: '1' });

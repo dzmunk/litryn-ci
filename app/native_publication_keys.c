@@ -717,10 +717,25 @@ static litryn_result key_text_of(const litryn_native_publication_request *q, lit
     return info.origin_count ? key_origin(q, key, range) : LITRYN_OK;
 }
 
+/* Whether story `story`'s text may show a value by its name, as `\\edition` does (LANGUAGE §12):
+ * the graph's index met a call in it, or tells nothing of it, as of repeated text. */
+static bool may_show_values(const litryn_semantic_index *authored, size_t story)
+{
+    const litryn_semantic_story *stories = authored ? authored->stories.data : NULL;
+    for (size_t i = 0; stories && i < authored->stories.length; ++i)
+    {
+        if (stories[i].story == story)
+        {
+            return stories[i].calls;
+        }
+    }
+    return true;
+}
+
 /* One story's own inputs, in graph order: its declaration, where it sits, and what it reads from
  * the semantic index: its own numbers always, the whole index once it refers to anything. Repeated
  * text reads its page's label and the last page's, and a running head where each heading was set
- * relative to its page. */
+ * relative to its page. A text that may show a shared value by its name reads them all. */
 litryn_result litryn_native_publication_story_key(const litryn_native_publication_request *q,
                                                   const litryn_publishing_view *graph, size_t story,
                                                   const litryn_semantic_placements *placed,
@@ -743,6 +758,12 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
         {
             walked = key_named_values(q, graph, key, &walk, graph->value_uses[i].value);
         }
+    }
+    const bool shows =
+        may_show_values(litryn_publishing_semantics(q->document.document.publishing), story);
+    for (size_t i = 0; shows && i < graph->value_count && walked == LITRYN_OK; ++i)
+    {
+        walked = key_named_values(q, graph, key, &walk, i);
     }
     value_walk_destroy(&walk);
     TRY(walked);

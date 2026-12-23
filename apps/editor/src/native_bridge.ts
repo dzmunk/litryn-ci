@@ -151,6 +151,7 @@ declare global {
                 typed?: boolean,
                 word?: boolean,
                 release?: () => void,
+                source?: string,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
             /** Copy, or Cut, of the selection, in its turn among the keys typed. */
             clipboard: (frame: Window, cut: boolean) => Promise<void>;
@@ -160,6 +161,12 @@ declare global {
              * pane where it is; false when the page leaves the keyboard where the person put it (a
              * field of the shell). */
             selection: (frame: Window, person: boolean) => boolean;
+            /** The page's caret was taken away: a press on no text, Escape, an object chosen. */
+            dropped: (frame: Window) => void;
+            /** Whether a press is handed over (`pending`) though nothing typed waits: what was
+             * set on the paragraph it leaves goes before what follows it, and a press carried
+             * drags on over the page that brings. */
+            carries: (frame: Window) => boolean;
             history: (frame: Window, redo: boolean) => void;
             keydown: (frame: Window, event: KeyboardEvent) => boolean;
             defer: (frame: Window, action: number, word?: boolean) => void;
@@ -209,6 +216,9 @@ declare global {
         litrynViewport?: () => readonly [number, number];
         /** The pending destination and nearby pages a minimal scroll could expose. */
         litrynRevealWindow?: (page: number) => [number, number] | null;
+        /** The press just made on the page brought the text `to` of the one `from`, each a
+         * document and its revision: the next one there still counts on from it. */
+        litrynPressBrought?: (from: string, to: string) => void;
         /** Whether the view still owes the person their caret: each thing they do asks for it, a
          * scroll or zoom after that ends it (app/evaluated_preview.js). */
         litrynView?: {

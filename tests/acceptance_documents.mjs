@@ -810,6 +810,25 @@ async function extensionAuthority() {
             await session.command('undo');
             assert.deepEqual(session.source, source);
         }
+        // A paste's source goes with its text: the document takes it, or, where a call in it would
+        // run Lua with what the clipboard gives it, the text and the reason. Trust stays.
+        for (const [sent, written, paste] of [
+            ['\\strong{a} ', '\\strong{a} ', null],
+            ['\\stamp("b") ', 'a ', { reason: 'lua', problem: null, name: 'stamp' }],
+        ]) {
+            const place = 'This direct paragraph',
+                target = await session.target(place);
+            await session.command('visual', { target, action: 0, text: 'a ', source: sent });
+            assert.equal(session.current.status, 0, sent);
+            assert.deepEqual(session.current.paste ?? null, paste);
+            assert.equal(session.current.authorized, true);
+            assert.equal(
+                session.text,
+                source.toString().replace(place, () => written + place),
+            );
+            await session.command('undo');
+            assert.deepEqual(session.source, source);
+        }
         // Omitted, generated and repeated output gets no invented inverse.
         for (const needle of [
             'This omitted input',

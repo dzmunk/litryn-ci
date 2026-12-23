@@ -1074,7 +1074,8 @@ static bool balanced_columns(void)
     litryn_block_layout_report br;
     CHECK(litryn_block_layout_build(litryn_allocator_system(), &bq, &br) == LITRYN_OK);
     /* Lines 20, 30, 20 and 30 high: two in each column of a, each holding 50. */
-    litryn_publishing_flow_position positions[4] = {{0, 0, 0}, {0, 20, 0}, {1, 0, 0}, {1, 20, 0}};
+    litryn_publishing_flow_position positions[4] = {
+        {0, 0, 0, 0}, {0, 20, 0, 0}, {1, 0, 0, 0}, {1, 20, 0, 0}};
     litryn_publishing_flow_plan plan = {.position_at = plan_position,
                                         .position_user = positions,
                                         .line_count = 4,
@@ -1104,7 +1105,8 @@ static bool balanced_columns(void)
               !result);
     }
     /* The unbalanced positions under the limit: the third line starts a full column. */
-    litryn_publishing_flow_position unbalanced[4] = {{0, 0, 0}, {0, 20, 0}, {0, 50, 0}, {0, 70, 0}};
+    litryn_publishing_flow_position unbalanced[4] = {
+        {0, 0, 0, 0}, {0, 20, 0, 0}, {0, 50, 0, 0}, {0, 70, 0, 0}};
     plan.position_user = unbalanced;
     plan.balance = (litryn_publishing_flow_balance){0, 2, 50};
     result = NULL;
@@ -1115,7 +1117,8 @@ static bool balanced_columns(void)
     CHECK(litryn_publishing_flow_build(litryn_allocator_system(), &q, &result) == LITRYN_OK);
     litryn_publishing_flow_destroy(result);
     /* Only the frame holding the last line balances: here it is b. */
-    litryn_publishing_flow_position later[4] = {{0, 0, 0}, {0, 20, 0}, {1, 0, 0}, {2, 0, 0}};
+    litryn_publishing_flow_position later[4] = {
+        {0, 0, 0, 0}, {0, 20, 0, 0}, {1, 0, 0, 0}, {2, 0, 0, 0}};
     plan.position_user = later;
     plan.balance = (litryn_publishing_flow_balance){0, 2, 50};
     result = NULL;
@@ -1181,7 +1184,7 @@ static bool split_plans(void)
         const litryn_layout_unit band = h[0] + h[1] > h[2] + h[3] ? h[0] + h[1] : h[2] + h[3];
         CHECK(band <= 100);
         litryn_publishing_flow_position positions[4] = {
-            {0, 0, 0}, {0, h[0], 0}, {0, 0, 1}, {0, h[2], 1}};
+            {0, 0, 0, 0}, {0, h[0], 0, 0}, {0, 0, 1, 0}, {0, h[2], 1, 0}};
         litryn_publishing_flow_split splits[1] = {{.lanes = 2, .gutter = 10}};
         litryn_publishing_flow_plan plan = {
             .position_at = plan_position, .position_user = positions, .line_count = 4};
@@ -1235,16 +1238,16 @@ static bool split_plans(void)
             litryn_publishing_flow_position at;
             litryn_publishing_flow_split split;
         } tampered[] = {
-            {0, {0, 0, 0}, {2, false, 10, 0, 0}},    /* At 50 wide: the lane is 45. */
-            {2, {0, 0, 2}, {2, false, 10, 0, 0}},    /* A third lane of two. */
-            {3, {0, 0, 1}, {2, false, 10, 0, 0}},    /* Not below the lane's line before it. */
-            {2, {0, h[1], 1}, {2, false, 10, 0, 0}}, /* Not at the band's top. */
-            {3, {0, 0, 0}, {2, false, 10, 0, 0}},    /* Lane one, then lane zero again. */
-            {0, {0, 0, 0}, {2, false, 100, 0, 0}},   /* Gutters leave the lanes no width. */
-            {0, {0, 0, 0}, {17, false, 1, 0, 0}},    /* Seventeen lanes. */
-            {2, {0, 0, 1}, {0, false, 0, 0, 0}},     /* A lane on a paragraph that is not split. */
-            {0, {1, 0, 1}, {2, false, 10, 0, 0}},    /* A lane in the overset suffix. */
-            {0, {0, 0, 0}, {2, false, 8, 2, 98}},    /* A cell's lanes in no cell. */
+            {0, {0, 0, 0, 0}, {2, false, 10, 0, 0}},    /* At 50 wide: the lane is 45. */
+            {2, {0, 0, 2, 0}, {2, false, 10, 0, 0}},    /* A third lane of two. */
+            {3, {0, 0, 1, 0}, {2, false, 10, 0, 0}},    /* Not below the lane's line before it. */
+            {2, {0, h[1], 1, 0}, {2, false, 10, 0, 0}}, /* Not at the band's top. */
+            {3, {0, 0, 0, 0}, {2, false, 10, 0, 0}},    /* Lane one, then lane zero again. */
+            {0, {0, 0, 0, 0}, {2, false, 100, 0, 0}},   /* Gutters leave the lanes no width. */
+            {0, {0, 0, 0, 0}, {17, false, 1, 0, 0}},    /* Seventeen lanes. */
+            {2, {0, 0, 1, 0}, {0, false, 0, 0, 0}},  /* A lane on a paragraph that is not split. */
+            {0, {1, 0, 1, 0}, {2, false, 10, 0, 0}}, /* A lane in the overset suffix. */
+            {0, {0, 0, 0, 0}, {2, false, 8, 2, 98}}, /* A cell's lanes in no cell. */
         };
 
         for (size_t k = measure == 45; k < sizeof(tampered) / sizeof(*tampered); ++k)
@@ -1255,7 +1258,8 @@ static bool split_plans(void)
             memcpy(changed, positions, sizeof(changed));
             changed[tampered[k].line] = tampered[k].at;
             if (k == 8)
-                changed[1] = changed[2] = changed[3] = (litryn_publishing_flow_position){1, 0, 0};
+                changed[1] = changed[2] = changed[3] =
+                    (litryn_publishing_flow_position){1, 0, 0, 0};
             splits[0] = tampered[k].split;
             CHECK(plan_use(&plan, &inputs, 1));
             plan.position_user = changed;
@@ -1334,7 +1338,7 @@ static bool span_plans(void)
     /* Composed at a column's width: an indent of the gutter and a column sets the span's line at
      * it too. */
     const litryn_layout_unit indents[2] = {0, 60}, hanging[2] = {0, 0};
-    litryn_publishing_flow_position positions[3] = {{0, 0, 0}, {1, 0, 0}, {2, 5, 0}};
+    litryn_publishing_flow_position positions[3] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {2, 5, 0, 0}};
     litryn_publishing_flow_plan plan = {.position_at = plan_position,
                                         .position_user = positions,
                                         .line_count = 3,
@@ -1380,7 +1384,7 @@ static bool span_plans(void)
             case 2: /* A band of columns short of one. */
                 changed[1] = changed[2];
                 count = 2;
-                moved[1] = (litryn_publishing_flow_position){0, h0, 0};
+                moved[1] = (litryn_publishing_flow_position){0, h0, 0, 0};
                 moved[2].column = 1;
                 break;
             case 3: /* A band past the frame's foot. */
@@ -1390,7 +1394,7 @@ static bool span_plans(void)
                 changed[1].measure = 49;
                 break;
             case 5: /* A spanning line in a column. */
-                moved[2] = (litryn_publishing_flow_position){1, 0, 0};
+                moved[2] = (litryn_publishing_flow_position){1, 0, 0, 0};
                 break;
             default: /* A region of the other story's frame. */
                 changed[2].frame = 1;
@@ -1475,7 +1479,7 @@ static bool grid_plans(void)
                     line += 30;
                 top = line - above;
             }
-            positions[i] = (litryn_publishing_flow_position){0, top, 0};
+            positions[i] = (litryn_publishing_flow_position){0, top, 0, 0};
             used = top + height;
         }
         CHECK(positions[0].block_start > 0 || positions[1].block_start > positions[0].block_start);
@@ -1600,7 +1604,8 @@ static bool table_plans(void)
     litryn_layout_unit heights[4] = {0};
     size_t floors[4] = {0, 0, 1, 1};
     litryn_paragraph_keep keeps[4] = {{.with_next = true}, {0}, {.with_next = true}, {0}};
-    litryn_publishing_flow_position positions[4] = {{0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {1, 0, 0}};
+    litryn_publishing_flow_position positions[4] = {
+        {0, 0, 0, 0}, {0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 0}};
     litryn_publishing_flow_plan plan = {.position_at = plan_position,
                                         .position_user = positions,
                                         .line_count = 4,
@@ -1631,7 +1636,7 @@ static bool table_plans(void)
         switch (k)
         {
             case 0: /* The second row's second cell in the first column. */
-                moved[3] = (litryn_publishing_flow_position){0, h, 0};
+                moved[3] = (litryn_publishing_flow_position){0, h, 0, 0};
                 lowered[3] = 0;
                 break;
             case 1: /* The second row's second cell below its row's top. */
@@ -1754,8 +1759,8 @@ static bool table_repeat_plans(void)
         {.with_next = true}, {.with_next = true}, {.with_next = true}, {0},
         {.with_next = true}, {.with_next = true}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[8] = {
-        {0, 0, 0},    {0, 0, 0},    {0, head, 0},           {0, head, 0},
-        {1, head, 0}, {1, head, 0}, {1, head + rows[2], 0}, {1, head + rows[2], 0}};
+        {0, 0, 0, 0},    {0, 0, 0, 0},    {0, head, 0, 0},           {0, head, 0, 0},
+        {1, head, 0, 0}, {1, head, 0, 0}, {1, head + rows[2], 0, 0}, {1, head + rows[2], 0, 0}};
     litryn_publishing_flow_plan plan = {.position_at = plan_position,
                                         .position_user = positions,
                                         .line_count = 8,
@@ -1811,6 +1816,11 @@ static bool table_repeat_plans(void)
         "publishing repeated rows: a part continues below its header's extent and holds its "
         "footer's below its last row; rows at the top, unexplained room or no footer room refused");
     return true;
+}
+
+static litryn_publishing_flow_note given_note(const void *user, size_t note)
+{
+    return ((const litryn_publishing_flow_note *)user)[note];
 }
 
 /* Footnote areas (litryn_publishing_flow_plan.areas), checked on the placement independently of
@@ -1872,8 +1882,9 @@ static bool footnote_plans(void)
     for (unsigned k = 0; k < 12; ++k)
     {
         /* Columns 0 and 1 are the frame's; 2 and 3 their areas; 4 the virtual suffix. */
-        litryn_publishing_flow_position positions[6] = {{0, 0, 0}, {0, h[0], 0}, {1, 0, 0},
-                                                        {2, 0, 0}, {2, h[3], 0}, {3, 0, 0}};
+        litryn_publishing_flow_position positions[6] = {{0, 0, 0, 0},    {0, h[0], 0, 0},
+                                                        {1, 0, 0, 0},    {2, 0, 0, 0},
+                                                        {2, h[3], 0, 0}, {3, 0, 0, 0}};
         litryn_publishing_flow_area areas[2] = {{0, h[3] + h[4]}, {1, h[5]}};
         size_t area_count = 2;
         size_t mark_lines[2] = {marks[0], marks[1]};
@@ -1885,10 +1896,10 @@ static bool footnote_plans(void)
         {
             /* The text overset: no note is placed, the first column's area stays (the virtual
              * suffix is column 3, after it). */
-            positions[2] = (litryn_publishing_flow_position){3, 0, 0};
-            positions[3] = (litryn_publishing_flow_position){3, h[2], 0};
-            positions[4] = (litryn_publishing_flow_position){3, h[2] + h[3], 0};
-            positions[5] = (litryn_publishing_flow_position){3, h[2] + h[3] + h[4], 0};
+            positions[2] = (litryn_publishing_flow_position){3, 0, 0, 0};
+            positions[3] = (litryn_publishing_flow_position){3, h[2], 0, 0};
+            positions[4] = (litryn_publishing_flow_position){3, h[2] + h[3], 0, 0};
+            positions[5] = (litryn_publishing_flow_position){3, h[2] + h[3] + h[4], 0, 0};
             area_count = 1;
         }
         if (k == 2)
@@ -1896,23 +1907,24 @@ static bool footnote_plans(void)
             /* "o" carried though it fits below "n". */
             areas[0].height = h[3];
             areas[1].height = h[4] + h[5];
-            positions[4] = (litryn_publishing_flow_position){3, 0, 0};
-            positions[5] = (litryn_publishing_flow_position){3, h[4], 0};
+            positions[4] = (litryn_publishing_flow_position){3, 0, 0, 0};
+            positions[5] = (litryn_publishing_flow_position){3, h[4], 0, 0};
         }
         if (k == 3)
             mark_lines[1] = 1; /* "m" in the area of a column its mark is not in. */
         if (k == 4)
-            positions[2] = (litryn_publishing_flow_position){4, 0, 0}; /* "m" with "c" overset. */
+            positions[2] =
+                (litryn_publishing_flow_position){4, 0, 0, 0}; /* "m" with "c" overset. */
         if (k == 5)
         {
             /* "m" in the text's column. */
-            positions[5] = (litryn_publishing_flow_position){1, h[2], 0};
+            positions[5] = (litryn_publishing_flow_position){1, h[2], 0, 0};
             area_count = 1;
         }
         if (k == 6)
         {
             /* "c" in the first column's area. */
-            positions[2] = (litryn_publishing_flow_position){2, 0, 0};
+            positions[2] = (litryn_publishing_flow_position){2, 0, 0, 0};
             positions[3].block_start = h[2];
         }
         if (k == 7)
@@ -1928,13 +1940,15 @@ static bool footnote_plans(void)
         }
         if (k == 11)
             cap_lines[3] = 2; /* "n" and "o" together in one area. */
+        const litryn_publishing_flow_note notes[2] = {{mark_lines[0], starts[0]},
+                                                      {mark_lines[1], starts[1]}};
         litryn_publishing_flow_plan plan = {.position_at = plan_position,
                                             .position_user = positions,
                                             .line_count = 6,
                                             .areas = areas,
                                             .area_count = area_count,
-                                            .note_mark_lines = mark_lines,
-                                            .note_starts = starts,
+                                            .note_at = given_note,
+                                            .note_user = notes,
                                             .note_count = 2,
                                             .note_paragraph = 3};
         plan_inputs inputs = {
@@ -2053,7 +2067,7 @@ static bool table_row_span_plans(void)
     litryn_layout_unit heights[3] = {0};
     litryn_paragraph_keep keeps[3] = {{.with_next = true}, {.with_next = true}, {0}};
     litryn_publishing_flow_position positions[4] = {
-        {0, 0, 0}, {0, second, 0}, {0, 0, 0}, {0, first_row, 0}};
+        {0, 0, 0, 0}, {0, second, 0, 0}, {0, 0, 0, 0}, {0, first_row, 0, 0}};
     litryn_publishing_flow_plan plan = {
         .position_at = plan_position, .position_user = positions, .line_count = 4};
     plan_inputs inputs = {
@@ -2086,7 +2100,7 @@ static bool table_row_span_plans(void)
         {
             /* The second row at the next column's top, its keep with the first broken. */
             keeps[1].with_next = false;
-            moved[3] = (litryn_publishing_flow_position){1, 0, 0};
+            moved[3] = (litryn_publishing_flow_position){1, 0, 0, 0};
         }
         plan.position_user = moved;
         CHECK(plan_use(&plan, &inputs, 3));

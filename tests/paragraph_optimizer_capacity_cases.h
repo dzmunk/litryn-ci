@@ -1207,12 +1207,13 @@ enum
     CAPACITY_UNITS = 4 + (CAPACITY_RESOURCES - CAPACITY_SCALING) + 2 + 3 + 2
 };
 
-/* Glyph scaling and letter spacing in a story whose second frame is narrower, which flow
- * retirement does not bound, keep each start open only while the window of lines holds it
+/* Glyph scaling, or letter spacing, in a story whose second frame is narrower, which flow
+ * retirement does not bound, keeps each start open only while the window of lines holds it
  * (PARAGRAPH_OPTIMIZATION "Window of lines"): the reference, the interactive search and the
  * complete traversal select the same lines, warm or cold, starts are closed, and doubling the text
- * no more than doubles the edges, give or take a window. */
-static bool scaled_window(void)
+ * no more than doubles the edges, give or take a window. The paragraph is tried free at the first
+ * frame's measure first ("Free and beside"), which width retirement bounds. */
+static bool scaled_window(bool letters)
 {
     static const char *const words[] = {"ab", "cde", "f", "ghij", "kl", "mnopq", "rs", "tuv"};
     size_t edges[2] = {0}, candidates[2] = {0};
@@ -1246,16 +1247,22 @@ static bool scaled_window(void)
         tracking_test_policy t = {.stretch = 1, .shrink = 1};
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 70);
         q.flow = &flow;
-        q.expansion_policy = expand_policy;
-        q.expansion_user = &e;
-        q.tracking_policy = track_policy;
-        q.tracking_user = &t;
         litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
-                                                        .spacing_intrinsic_user = &p,
-                                                        .tracking_intrinsic = track_intrinsic,
-                                                        .tracking_intrinsic_user = &t,
-                                                        .expansion_intrinsic = expand_intrinsic,
-                                                        .expansion_intrinsic_user = &e};
+                                                        .spacing_intrinsic_user = &p};
+        if (letters)
+        {
+            q.tracking_policy = track_policy;
+            q.tracking_user = &t;
+            options.tracking_intrinsic = track_intrinsic;
+            options.tracking_intrinsic_user = &t;
+        }
+        else
+        {
+            q.expansion_policy = expand_policy;
+            q.expansion_user = &e;
+            options.expansion_intrinsic = expand_intrinsic;
+            options.expansion_intrinsic_user = &e;
+        }
         litryn_paragraph_interactive_options traversal = options;
         traversal.complete_traversal = true;
         litryn_paragraph_optimizer_report r, fast, complete;
@@ -1268,10 +1275,12 @@ static bool scaled_window(void)
         CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q,
                                                            &traversal, &complete) == LITRYN_OK &&
               complete.result && litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
-        CHECK(v.expansion && v.tracking && v.line_count > 20);
+        CHECK((letters ? v.tracking != NULL : v.expansion != NULL) && v.line_count > 20);
         CHECK(capacity_same(&fv, &v) && capacity_same(&cv, &v));
         CHECK(fast.interactive.line_window_closed_starts &&
               complete.interactive.line_window_closed_starts);
+        CHECK(fast.work.unfree_paragraphs == 1 && fast.interactive.width_retired_groups &&
+              !fast.interactive.width_restarts);
         CHECK(quality_reuse(&q, &options, &v)); /* Warm equals cold. */
         edges[doubled] = fast.work.edges;
         candidates[doubled] = fast.work.candidates;
@@ -1283,9 +1292,9 @@ static bool scaled_window(void)
     }
     CHECK(edges[0] && candidates[1] >= 2 * candidates[0] - 2 &&
           edges[1] * candidates[0] <= edges[0] * candidates[1] * 11 / 10);
-    printf("PASS scaled lines across unequal measures keep each start within the window of lines "
+    printf("PASS %s lines across unequal measures keep each start within the window of lines "
            "(%zu then %zu edges over %zu then %zu candidates)\n",
-           edges[0], edges[1], candidates[0], candidates[1]);
+           letters ? "letter-spaced" : "scaled", edges[0], edges[1], candidates[0], candidates[1]);
     return true;
 }
 

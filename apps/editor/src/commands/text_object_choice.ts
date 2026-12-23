@@ -26,23 +26,54 @@ export {
 const objects = (context: CommandContext) =>
     currentTextObjects(context.state(), context.services.session.current);
 
-/** Chooses the object `story figure` (once its publication's objects are read); '' clears. */
+// The latest choice asked of each session's services: one still waiting for its publication gives
+// way to any asked after it.
+const latest = new WeakMap<object, number>();
+const ask = (context: CommandContext) => {
+    const ticket = (latest.get(context.services) ?? 0) + 1;
+    latest.set(context.services, ticket);
+    return () => latest.get(context.services) === ticket;
+};
+
+/** Chooses the object `story figure` once the objects of the publication shown are read; '' clears.
+ * One asked while a change or a publication is on its way waits for it, the session settled, and
+ * is read again there: refused only when the publication it settled on holds no such object, or
+ * gives none. A choice asked after it, or a leave, takes its place. */
 export async function selectInText(context: CommandContext, arg: unknown): Promise<Outcome> {
     const key = typeof arg === 'string' ? arg : '';
+    const { services } = context;
+    const still = ask(context);
     if (!key) {
-        context.services.selectInText(null);
+        services.selectInText(null);
         return { kind: 'ok' };
     }
-    try {
-        await context.services.queries.textObjects();
-    } catch (error) {
-        return refused(shown(error));
+    for (let seen = ''; ; ) {
+        try {
+            await services.queries.textObjects();
+        } catch (error) {
+            return refused(shown(error));
+        }
+        if (!still()) return { kind: 'ok' };
+        const live = services.session.current;
+        const read = objects(context);
+        if (read) {
+            const o = read.find((each) => textObjectKey(each) === key);
+            if (!o) return refused(say('canvas.object-gone'));
+            services.selectInText(inTextSubject(o, live?.artifact?.publication ?? ''));
+            return { kind: 'ok' };
+        }
+        const now = live
+            ? `${live.document} ${live.revision} ${live.artifact?.publication ?? ''}`
+            : '';
+        if (now === seen) return refused(say('editor.still-updating'));
+        seen = now;
+        try {
+            await services.session.settled();
+        } catch (error) {
+            return refused(shown(error));
+        }
+        if (!still()) return { kind: 'ok' };
     }
-    const o = objects(context)?.find((each) => textObjectKey(each) === key);
-    const publication = context.services.session.current?.artifact?.publication ?? '';
-    if (!o) return refused(say('editor.still-updating'));
-    context.services.selectInText(inTextSubject(o, publication));
-    return { kind: 'ok' };
 }
 
 /** Chooses no object in text; given the object `after` (Escape on its handle), the page's caret
@@ -50,6 +81,7 @@ export async function selectInText(context: CommandContext, arg: unknown): Promi
  * after it, or else just before it. */
 export async function leaveInText(context: CommandContext, after: unknown): Promise<Outcome> {
     const key = typeof after === 'string' ? after : '';
+    ask(context);
     if (key)
         try {
             await context.services.queries.textObjects();

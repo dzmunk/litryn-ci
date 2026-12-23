@@ -140,7 +140,7 @@ try {
             );
             mark('input-history');
             const starter = await state();
-            assert(starter.projection.includes('\\paginate(text){}'));
+            assert(starter.projection.includes(storySource('', '')));
             // F6 alternates Source and the page; New left the page active, so cycle
             // until the native page holds focus with its blank-paragraph caret.
             for (let i = 0; i < 2; i++) {
@@ -153,7 +153,7 @@ try {
                     break;
             }
             await b.type('Local');
-            await b.wait(async () => (await state()).projection.includes('{Local}'));
+            await b.wait(async () => (await state()).projection.includes('{\nLocal\n}'));
             await ready();
             assert(
                 await b.evaluate(

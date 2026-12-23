@@ -379,6 +379,7 @@ static bool problem_at(const char *source, const char *at);
 static bool same_page(const char *a, const char *b);
 static bool different_page(const char *a, const char *b);
 static bool twice_at(const char *source, const char *at);
+static bool painted_times(const char *source, const char *paint, size_t times);
 
 static bool subjects(void)
 {
@@ -811,6 +812,19 @@ static bool notes(void)
     CHECK(different_page(NOTED("", ""), NOTED(", footnote-rule: none", "")));
     CHECK(different_page(NOTED("", ""), NOTED("", ", footnote-rule: (length: column)")));
     CHECK(different_page(NOTED("", ""), NOTED("", ", footnote-rule: (gap: 1pt)")));
+    /* One rule over each area's notes, an area opening with a note carried there included. */
+    CHECK(painted_times(
+        "\\document(width: 5in, height: 3.2in, margin: 0.3in)\n"
+        "\\paginate(main, columns: 2, gutter: 0.2in, footnote-rule: (r: 200, g: 0, b: 0)){The "
+        "harbour is sheltered by two breakwaters, the north one running out from the lighthouse "
+        "and the south one from the old customs house, and between their heads the fairway is "
+        "buoyed on both sides\\footnote{Red cans to port and green cones to starboard going in, "
+        "each with a number painted on it that is repeated on the chart, and the first of them "
+        "with a light that can be seen for two miles on a clear night and hardly at all in the fog "
+        "that comes in with an easterly wind.}, red cans to port and green cones to starboard "
+        "going in. The quay runs along the whole of the western side\\footnote{Rebuilt after the "
+        "storm.}, and the boats lie along it two and three abreast in the summer.}\n",
+        "#c80000", 2));
     /* A story and a frame with its own text take them too; a frame a story runs through sets
      * the story's text and takes none (3368). Each value out of range is 3366 where written, and
      * a box on a note 3367 at its option. */
@@ -1907,8 +1921,8 @@ static bool placement_acceptance(void)
             unsigned field, level;
             const char *value, *written;
         } cases[] = {
-            {LITRYN_EDITOR_PAGE_NUMBERING, "body", 0, 0, "roman", "numbering:roman"},
-            {LITRYN_EDITOR_PAGE_NUMBERING, "plate", 1, 0, "5", "start:5"},
+            {LITRYN_EDITOR_PAGE_NUMBERING, "body", 0, 0, "roman", "numbering: roman"},
+            {LITRYN_EDITOR_PAGE_NUMBERING, "plate", 1, 0, "5", "start: 5"},
             {LITRYN_EDITOR_COUNTER_STYLE, "", 1, 2, "Part {n:A}",
              "\\style(for: \\heading(level: 2), numbering: \"Part {n:A}\")"},
             {LITRYN_EDITOR_COUNTER_STYLE, "", 2, 0, "none",
@@ -2246,6 +2260,29 @@ static bool different_page(const char *a, const char *b)
     litryn_editor_session_destroy(s);
     litryn_editor_session_destroy(t);
     return different;
+}
+
+/* `paint` is on `source`'s first page this many times. */
+static bool painted_times(const char *source, const char *paint, size_t times)
+{
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_vector page = {0};
+    CHECK(first_page(source, &memory, &s, &page));
+    const char *const bytes = page.data;
+    const size_t n = strlen(paint);
+    size_t found = 0;
+    for (size_t i = 0; i + n <= page.length; ++i)
+    {
+        found += !memcmp(bytes + i, paint, n);
+    }
+    if (found != times)
+    {
+        fprintf(stderr, "%s painted %zu times, not %zu: %s\n", paint, found, times, source);
+    }
+    litryn_vector_destroy(&page);
+    litryn_editor_session_destroy(s);
+    return found == times;
 }
 
 static bool hyphenation_rules(void)
@@ -3017,7 +3054,7 @@ static bool non_printing_layers(void)
     memcpy(copy, bytes, length);
     copy[length] = 0;
     /* One layer is written alone, as the editor writes a list of one. */
-    CHECK(strstr(copy, "non-printing:notes") != NULL);
+    CHECK(strstr(copy, "non-printing: notes") != NULL);
     CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK && receipt.replayed);
     /* The reference into the notes layer is an issue at the reference; the heading there is
      * unnumbered, the one printed is 1. */

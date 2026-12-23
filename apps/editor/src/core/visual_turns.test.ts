@@ -45,6 +45,30 @@ test('a dialog edit that leaves no caret keeps the waiting text for recovery', a
     assert.equal(c.input.continuation.recovery, 'unsent');
 });
 
+test('a field left by a press commits before the press, the text typed after it last', async () => {
+    const c = await completing(undefined, true);
+    const at: string[] = [];
+    const commit = () => c.input.inTurn(async () => void at.push(c.shown.at));
+    c.shown.at = 'the first';
+    c.keyboard(false);
+    // Leaving a field fires its change while nothing has the keyboard, the page not yet.
+    c.frame.focus = () => {
+        c.frameReplaced();
+        void commit();
+        c.keyboard(true);
+    };
+    c.bridge.pointer(c.win);
+    assert.equal(c.bridge.continuing(c.win), true, 'the press goes to the editor');
+    c.press('the second');
+    c.type('x');
+    await c.rest();
+    assert.deepEqual([at, c.landed, c.messages], [['the first'], ['x at the second'], []]);
+    // Left for another control of the shell it waits for nothing.
+    c.keyboard(false);
+    void commit();
+    assert.deepEqual([at.length, c.bridge.continuing(c.win)], [2, false]);
+});
+
 test('Strong over a selection is made before the text typed after it', async () => {
     const c = await completing(commandsOver);
     c.shown.range = true;

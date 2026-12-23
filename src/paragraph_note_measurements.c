@@ -9,7 +9,8 @@ void litryn_note_measurements_drop(litryn_note_measurements *m)
     {
         return;
     }
-    litryn_vector_destroy(&m->heights);
+    litryn_vector_destroy(&m->tops);
+    litryn_vector_destroy(&m->lanes);
     litryn_vector_destroy(&m->first);
     litryn_vector_destroy(&m->joins);
     litryn_vector_destroy(&m->request);
@@ -21,9 +22,8 @@ bool litryn_optimizer_simple_flow(const litryn_optimizer_builder *b)
 {
     const litryn_paragraph_flow *f = b->request->flow;
     return !b->request->line_measure_count && !b->band_flow &&
-           (!f || (!f->cell_count && !f->wrap_count && !f->split_count && !f->span_count &&
-                   !f->anchor_count && !f->balance && !f->first_line_count && !f->cap_count &&
-                   !f->shaped));
+           (!f || (!f->cell_count && !f->split_count && !f->span_count && !f->anchor_count &&
+                   !f->balance && !f->first_line_count && !f->cap_count));
 }
 
 bool litryn_note_measurements_match(const litryn_optimizer_builder *b,
@@ -32,8 +32,8 @@ bool litryn_note_measurements_match(const litryn_optimizer_builder *b,
     const litryn_paragraph_flow *f = b->request->flow;
     const size_t count = f->note_body_count - b->notes_from;
     return m && m->request.length && litryn_optimizer_simple_flow(b) && m->gap == f->note_gap &&
-           m->measure == f->note_measure && m->uniform == b->uniform_flow &&
-           m->first.length == f->note_count + 1 && m->request.length == b->reuse_request.length &&
+           m->measure == litryn_optimizer_body_measure(f) && m->first.length == f->note_count + 1 &&
+           m->request.length == b->reuse_request.length &&
            !memcmp(m->request.data, b->reuse_request.data, m->request.length) &&
            m->groups.length == count &&
            !memcmp(m->groups.data, f->note_bodies + b->notes_from, count * sizeof(unsigned));
@@ -52,11 +52,13 @@ litryn_result litryn_note_measurements_create(litryn_optimizer_builder *b, litry
     *m = (litryn_note_measurements){.allocator = a,
                                     .references = 1,
                                     .gap = f->note_gap,
-                                    .measure = f->note_measure,
-                                    .uniform = b->uniform_flow};
+                                    .measure = litryn_optimizer_body_measure(f)};
     b->notes = m;
-    s = litryn_vector_init(&m->heights, a, sizeof(litryn_layout_unit),
-                           _Alignof(litryn_layout_unit));
+    s = litryn_vector_init(&m->tops, a, sizeof(litryn_layout_unit), _Alignof(litryn_layout_unit));
+    if (s == LITRYN_OK)
+    {
+        s = litryn_vector_init(&m->lanes, a, sizeof(litryn_note_lane), _Alignof(litryn_note_lane));
+    }
     if (s == LITRYN_OK)
     {
         s = litryn_vector_init(&m->first, a, sizeof(size_t), _Alignof(size_t));
@@ -95,6 +97,7 @@ bool litryn_note_measurements_equal(const litryn_note_measurements *a,
 {
     return a == b ||
            (a && b && a->gap == b->gap && a->measure == b->measure &&
-            equal(&a->heights, &b->heights, sizeof(litryn_layout_unit)) &&
+            equal(&a->tops, &b->tops, sizeof(litryn_layout_unit)) &&
+            equal(&a->lanes, &b->lanes, sizeof(litryn_note_lane)) &&
             equal(&a->first, &b->first, sizeof(size_t)) && equal(&a->joins, &b->joins, 1));
 }

@@ -12,6 +12,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -87,7 +88,7 @@ try {
         await click(hook('file.new'));
         await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
         await click(hook('new.create'));
-        await b.wait(async () => (await bytes()).trim() === '\\paginate(text){}');
+        await b.wait(async () => (await bytes()) === storySource('', ''));
         await ready();
         const blank = await bytes();
         await click(hook('view.workspace-design'));

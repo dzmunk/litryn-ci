@@ -21,8 +21,9 @@ static litryn_result anchor_start(const litryn_text_itemization_view *text,
 {
     for (size_t at = context; at != LITRYN_TYPOGRAPHY_NONE;)
     {
-        const litryn_typography_context *c = litryn_typography_context_at(text->typography, at);
-        if (!c || (c->parent != LITRYN_TYPOGRAPHY_NONE && c->parent >= at))
+        const litryn_typography_context *c = litryn_text_context_at(text, at);
+        const size_t parent = c ? litryn_typography_parent(c, at) : at;
+        if (parent != LITRYN_TYPOGRAPHY_NONE && parent >= at)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -48,7 +49,7 @@ static litryn_result anchor_start(const litryn_text_itemization_view *text,
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
         }
-        at = c->parent;
+        at = parent;
     }
     return LITRYN_OK;
 }

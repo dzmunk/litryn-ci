@@ -19,6 +19,7 @@ function session(): Session {
         disconnected: false,
         pending: [],
         following: [],
+        ahead: [],
         pendingBytes: 0,
         wantedRender: false,
         queryWaiters: [],
@@ -38,7 +39,12 @@ function session(): Session {
     };
     const deps = {
         source: { composing: false },
-        input: { active: false, holding: false, refreshFormats: async () => {} },
+        input: {
+            active: false,
+            holding: false,
+            refreshFormats: async () => {},
+            paragraphSet: () => {},
+        },
         publication: { retire: () => {}, pendingPages: () => null, upToDate: () => true },
         message: () => {},
         status: () => {},

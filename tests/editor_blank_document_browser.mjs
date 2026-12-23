@@ -18,6 +18,7 @@ import {
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -93,7 +94,7 @@ try {
         // The text's body as it now stands, checked (or printed, capturing) once it shows.
         const steps = [];
         const expect = async (body) => {
-            const wanted = steps[0].replace('{}', () => `{${body}}`);
+            const wanted = storySource('', body);
             if (capture) {
                 await pause(1500);
                 await ready();
@@ -125,7 +126,7 @@ try {
         await menu(hook('menu.file'), hook('file.new'));
         await b.wait(() => b.evaluate(`document.querySelector(${jsHook('new.dialog')}).open`));
         await click(hook('new.create'));
-        await b.wait(async () => (await bytes()).trim() === '\\paginate(text){}');
+        await b.wait(async () => (await bytes()) === storySource('', ''));
         await ready();
         steps.push(await bytes());
 
@@ -238,15 +239,17 @@ try {
         stage =
             'Insert → List makes it a list; Tab makes the next item deeper, Shift+Tab shallower';
         await menu(hook('menu.insert'), hook('insert.list'));
-        await expect(`${rows}\\list{\n\\item{Next steps}\n}`);
+        await expect(`${rows}\\list{\n  \\item{Next steps}\n}`);
         await b.key('End');
         await b.key('Enter');
         await b.type('Paint the crane');
-        await expect(`${rows}\\list{\n\\item{Next steps}\n\\item{Paint the crane}\n}`);
+        await expect(`${rows}\\list{\n  \\item{Next steps}\n  \\item{Paint the crane}\n}`);
         await b.key('Tab');
-        await expect(`${rows}\\list{\n\\item{Next steps\n\\list{\\item{Paint the crane}}}\n}`);
+        await expect(
+            `${rows}\\list{\n  \\item{Next steps\n    \\list{\n      \\item{Paint the crane}\n    }\n  }\n}`,
+        );
         await b.key('Tab', ['Shift']);
-        await expect(`${rows}\\list{\n\\item{Next steps}\n\\item{Paint the crane}\n}`);
+        await expect(`${rows}\\list{\n  \\item{Next steps}\n  \\item{Paint the crane}\n}`);
 
         stage = 'Tab in body text writes a tab, the caret after it';
         await b.key('Enter');
@@ -259,7 +262,7 @@ try {
         await ready();
         await b.type('next ');
         await expect(
-            `${rows}\\list{\n\\item{Next steps}\n\\item{Paint the crane}\n}\n\nDue:\\tab()next Friday`,
+            `${rows}\\list{\n  \\item{Next steps}\n  \\item{Paint the crane}\n}\n\nDue:\\tab()next Friday`,
         );
 
         stage =
@@ -296,7 +299,7 @@ try {
         await b.wait(async () => (await bytes()).includes('\\contents'));
         await ready();
         const done = await bytes();
-        assert.equal(done, steps.at(-1).replace(/\}\n$/, '\n\n\\contents(depth: 3)}\n'));
+        assert.equal(done, steps.at(-1).replace(/\n\}\n$/, '\n\n\\contents(depth: 3)\n}\n'));
 
         stage = 'Undo goes back to the blank document, Redo forward to the finished one';
         const finished = done;

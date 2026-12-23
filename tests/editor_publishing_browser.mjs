@@ -261,7 +261,7 @@ try {
             await applyStyle(b, 'caption', 'story');
             const styledSource = composedSource.replace(
                 '\\story(caption, through:',
-                '\\story(caption,text-style:caption, through:',
+                '\\story(caption, text-style: caption, through:',
             );
             await b.wait(async () => (await state()).projection === styledSource);
             await ready();
@@ -538,7 +538,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace('frame(lead,', 'frame(lead,columns:2,'),
+                    composedSource.replace('frame(lead,', 'frame(lead, columns: 2,'),
             );
             await ready();
             await b.wait(() =>
@@ -1653,7 +1653,7 @@ try {
             await setStyleField(b, 'word-spacing.max', '120');
             const compositionSource = paragraphSource.replace(
                 '\\style(body, ',
-                '\\style(body, word-spacing: (max:120%), ',
+                '\\style(body, word-spacing: (max: 120%), ',
             );
             await b.wait(async () => (await state()).projection === compositionSource);
             await closeSurface();

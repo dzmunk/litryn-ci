@@ -1,19 +1,44 @@
-// Source typed while what the person typed on the page still lands (EDITOR_APP "One keyboard
-// owner"): it follows those keys, so it is held here, shown in the source pane at once, until the
-// last of them has landed or been refused, then queued as any source input is.
+// Source typed while what the person typed on the page still lands, or while a setting they gave
+// before it is written (EDITOR_APP "One keyboard owner"): it follows those keys, or that setting,
+// so it is held here, shown in the source pane at once, until the last of them has landed or been
+// refused, then queued as any source input is.
 import type { ChangeSet } from '@codemirror/state';
 import { pump } from './session_queue';
 import { querySourceAt } from './session_queries';
 import type { Session } from './session_state';
 
-/** Queues the source held, its turn come: what was typed on the page has ended. */
+/** Queues the source held, its turn come: what was typed on the page has ended, or the setting
+ * given before it is written; both have, where it follows both. */
 export function follow(s: Session) {
     const { state, deps } = s;
-    if (!state.following.length) return;
-    state.pending.push(...state.following.splice(0));
-    deps.publication.retire();
-    deps.status();
-    void pump(s);
+    if (state.ahead.length || deps.input.open) return;
+    if (state.following.length) {
+        state.pending.push(...state.following.splice(0));
+        deps.publication.retire();
+        deps.status();
+        void pump(s);
+    }
+    for (const run of state.behind.splice(0)) run();
+}
+
+/** Resolves once the source held, if any, is queued. */
+export const followed = ({ state }: Session) =>
+    new Promise<void>((resolve) =>
+        state.following.length ? state.behind.push(resolve) : resolve(),
+    );
+
+/** Runs `run`, which writes where the person was when they gave it: source typed since follows
+ * it, wherever they typed it. */
+export async function ahead<T>(s: Session, run: () => Promise<T>) {
+    const { state } = s,
+        given = state.sourceMoves;
+    state.ahead.push(given);
+    try {
+        return await run();
+    } finally {
+        state.ahead.splice(state.ahead.indexOf(given), 1);
+        follow(s);
+    }
 }
 
 /** Whether `changes` touch the paragraph of `text` holding `from` to `to`, or the break either
@@ -44,3 +69,11 @@ export async function typedOver(s: Session, target: string[]) {
     const held = s.state.following.map((item) => item.set);
     return held.length > 0 && touches(held, current.projection, at.postSelection);
 }
+
+/** What the session offers of these. */
+export const followers = (s: Session) => ({
+    follow: () => follow(s),
+    followed: () => followed(s),
+    ahead: <T>(run: () => Promise<T>) => ahead(s, run),
+    typedOver: (target: string[]) => typedOver(s, target),
+});

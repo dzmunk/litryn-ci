@@ -16,7 +16,7 @@
 /* A prefix inside a block measures fewer than this many entries on each side of its view's start
  * when the block's marks (blocks.c) cost at most an eighth of its payload at this stride, that is
  * for entries of at least 8 * LITRYN_BLOCK_METRICS * sizeof(size_t) / LITRYN_BLOCK_MARK_STRIDE
- * bytes; smaller entries take a longer stride. */
+ * bytes, or its entries hold records of their own; smaller entries take a longer stride. */
 #define LITRYN_BLOCK_MARK_STRIDE 8u
 
 /* An entry's measure, summed over a range: up to seven counts the sequence chooses (the syntax
@@ -124,7 +124,8 @@ void litryn_blocks_prefix_counted(const litryn_blocks *blocks, size_t index,
 
 /* An entry with the entries lying together with it, `run` holding [first, first + count), and the
  * totals preceding the entry itself: by its index, or by a unit of a sum it contains (below that
- * sum's total). One descent finds them all. */
+ * sum's total), in a sequence not finished yet too, the last entries the nearer. One descent finds
+ * them all. */
 typedef struct litryn_blocks_place
 {
     const void *run;

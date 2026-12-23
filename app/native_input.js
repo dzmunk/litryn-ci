@@ -87,6 +87,18 @@ window.litrynNativeInput = ({
         const bytes = encoder.encode(value);
         return bytes.length <= 65536 ? bytes : null;
     };
+    // The source a copy from this editor carries beside its text (EDITING "Copied source"): one
+    // attribute of the clipboard's HTML, whose elements are read and never shown. It only
+    // proposes, and one unit past its bound is enough to say it is too long.
+    const copiedSource = (clipboard) => {
+        const html = clipboard?.getData('text/html') ?? '';
+        if (!html.includes('data-litryn')) return '';
+        const copied = new DOMParser()
+            .parseFromString(html, 'text/html')
+            .querySelector('[data-litryn]')
+            ?.getAttribute('data-litryn');
+        return (copied ?? '').replace(/\r\n?/g, '\n').slice(0, 65537).toWellFormed();
+    };
     const clear = () => {
         candidate = '';
         if (!context) sink.value = '';
@@ -539,9 +551,10 @@ window.litrynNativeInput = ({
             return;
         }
         // Pasted while an edit lands: the continuation takes it, bounded and normalized there.
+        const source = copiedSource(event.clipboardData);
         if (forwarding()) {
             const raw = event.clipboardData?.getData('text/plain');
-            forward('paste', typeof raw === 'string' ? raw : '');
+            forward('paste', { text: typeof raw === 'string' ? raw : '', source });
             return;
         }
         if (!current() || !selection()) {
@@ -556,7 +569,8 @@ window.litrynNativeInput = ({
         // Bound before normalization; only clipboard transport normalizes endings.
         const value =
             typeof raw === 'string' && raw.length <= 65536 ? raw.replace(/\r\n?/g, '\n') : null;
-        const bytes = payload(value, true);
+        // An object alone is copied with no text beside its source.
+        const bytes = source && !raw ? new Uint8Array(0) : payload(value, true);
         if (!bytes) {
             report(
                 'Paste refused',
@@ -566,7 +580,7 @@ window.litrynNativeInput = ({
         }
         // CANCELLED consumes any trailing insertFromPaste/input. A subsequent
         // independent trusted key gesture or new publication restores IDLE.
-        submit(value, captured, bytes);
+        submit(value ?? '', captured, bytes, false, source);
     });
     for (const type of ['cut', 'copy', 'drop'])
         listen(sink, type, (event) => event.preventDefault());

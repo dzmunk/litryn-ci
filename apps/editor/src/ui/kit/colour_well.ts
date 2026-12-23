@@ -18,6 +18,9 @@ type WellOptions = Hooked & {
     swatches?: Swatch[];
     /** None is a choice: the paint may be absent; a function is asked as the well opens. */
     none?: boolean | (() => boolean);
+    /** A choice made with the keys gives the keyboard back to the text too, as one made with the
+     * mouse does: a toolbar's well (kit menu `returns`). */
+    returnsKeyboard?: boolean;
     onChange?: (value: string | null) => void;
 };
 type KitColourWell = HTMLElement & {
@@ -64,8 +67,9 @@ function gridKeys(grid: HTMLElement) {
     });
 }
 
-/** The popover's hex field: Enter chooses a typed colour, or says why it is not one. */
-function hexEntry(label: string, choose: (value: string) => void) {
+/** The popover's hex field: Enter chooses a typed colour, or says why it is not one; where it
+ * gives the keyboard back to the text (`back`), the Enter is never typed there. */
+function hexEntry(label: string, choose: (value: string, back: boolean) => void, back: boolean) {
     const input = make('input', 'kit-field__input kit-field__input--hex');
     input.spellcheck = false;
     input.maxLength = 7;
@@ -76,6 +80,7 @@ function hexEntry(label: string, choose: (value: string) => void) {
     message.hidden = true;
     input.addEventListener('keydown', (event) => {
         if (event.key !== 'Enter') return;
+        if (back) event.preventDefault();
         const value = input.value.trim().toLowerCase();
         const ok = HEX.test(value);
         message.textContent = ok ? '' : `Not a colour: ${value}`;
@@ -83,13 +88,15 @@ function hexEntry(label: string, choose: (value: string) => void) {
         input.toggleAttribute('aria-invalid', !ok);
         if (ok) input.removeAttribute('aria-describedby');
         else input.setAttribute('aria-describedby', message.id);
-        if (ok) choose(value);
+        if (ok) choose(value, back);
     });
     return { input, message };
 }
 
-/** The popover: swatches (None first where allowed) and the hex field. */
-function popover(options: WellOptions, choose: (value: string | null, pointed?: boolean) => void) {
+/** The popover: swatches (None first where allowed) and the hex field; a choice that gives the
+ * keyboard back to the text (`back`) is one made with the mouse, or with the keys too in a well
+ * that `returnsKeyboard`. */
+function popover(options: WellOptions, choose: (value: string | null, back?: boolean) => void) {
     const pop = make('div', 'kit-colour-well__pop');
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-label', options.label);
@@ -101,11 +108,11 @@ function popover(options: WellOptions, choose: (value: string | null, pointed?: 
     grid.addEventListener('click', (event) => {
         const b = (event.target as HTMLElement).closest<HTMLButtonElement>('button');
         // A swatch clicked, as a menu's entry, gives the keyboard back (a dialog keeps it).
-        const pointed = event.detail > 0 && !grid.closest('dialog');
-        if (b) choose(b.hasAttribute('data-none') ? null : b.dataset.value!, pointed);
+        const back = (event.detail > 0 || !!options.returnsKeyboard) && !grid.closest('dialog');
+        if (b) choose(b.hasAttribute('data-none') ? null : b.dataset.value!, back);
     });
     gridKeys(grid);
-    const hex = hexEntry(options.label, choose);
+    const hex = hexEntry(options.label, choose, !!options.returnsKeyboard);
     pop.append(grid, hex.input, hex.message);
     // Without a value, as for a paint in force, no swatch is the chosen one.
     const fill = (swatches: Swatch[], value: string | null | undefined) => {
@@ -211,11 +218,11 @@ export function colourWell(options: WellOptions): KitColourWell {
         value = next;
         show();
     };
-    const { pop, grid, hex, fill } = popover(options, (next, pointed = false) => {
-        close(!pointed);
+    const { pop, grid, hex, fill } = popover(options, (next, back = false) => {
+        close(!back);
         const changed = mixed || next !== value || inForce !== null;
         set(next);
-        if (pointed) root.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+        if (back) root.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
         if (changed) options.onChange?.(next);
     });
     well.setAttribute('aria-controls', pop.id);

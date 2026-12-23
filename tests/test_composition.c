@@ -1651,27 +1651,26 @@ static bool translate_actions(void)
         NULL));
     /* An effectful group writes only its x and y, and its children stay in its coordinates. */
     CHECK(plan_is(PAGE "{\n  \\group(opacity:50%){\n    " RECT "\n  }\n}\n", &t.q,
-                  PAGE "{\n  \\group(x: 36pt, y: -18pt, opacity:50%){\n    " RECT "\n  }\n}\n",
-                  NULL));
+                  PAGE "{\n  \\group(x:36pt,y:-18pt,opacity:50%){\n    " RECT "\n  }\n}\n", NULL));
     t.q.compact = true;
     CHECK(plan_is(PAGE "{\n  \\group(opacity:50%){\n    " RECT "\n  }\n}\n", &t.q,
                   PAGE "{\n  \\group(x:36pt,y:-18pt,opacity:50%){\n    " RECT "\n  }\n}\n", NULL));
     t.q.compact = false;
     /* An x and y already written are added to, each in place. */
     CHECK(plan_is(PAGE "{\\group(x:1in,y:1in,rotation:-90deg){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(x: 108pt,y: 54pt,rotation:-90deg){" RECT "}}\n", NULL));
+                  PAGE "{\\group(x:108pt,y:54pt,rotation:-90deg){" RECT "}}\n", NULL));
     /* Only one written: it is added to, and the other gains its place, in one edit with it
      * when it is first in the list: `x` before `y` either way. */
     CHECK(plan_is(PAGE "{\\group(y:1in,rotation:-90deg){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(x: 36pt, y: 54pt,rotation:-90deg){" RECT "}}\n", NULL));
+                  PAGE "{\\group(x:36pt,y:54pt,rotation:-90deg){" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group(x:1in,rotation:-90deg){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(x: 108pt, y: -18pt,rotation:-90deg){" RECT "}}\n", NULL));
+                  PAGE "{\\group(x:108pt,y:-18pt,rotation:-90deg){" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group(rotation:-90deg,x:1in){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(rotation:-90deg,x: 108pt, y: -18pt){" RECT "}}\n", NULL));
+                  PAGE "{\\group(rotation:-90deg,x:108pt,y:-18pt){" RECT "}}\n", NULL));
     /* Inside a neutral group the descent stops at the first effect: nothing moves twice. */
     CHECK(plan_is(PAGE "{\\group{" RECT "\\group(scale:50%){" RECT "}}}\n", &t.q,
                   PAGE "{\\group{\\rectangle(x:108pt,y:54pt,width:1in,"
-                       "height:1in," COLOR ")\\group(x: 36pt, y: -18pt, "
+                       "height:1in," COLOR ")\\group(x:36pt,y:-18pt,"
                        "scale:50%){" RECT "}}}\n",
                   NULL));
     /* A turned group moves in its parent's coordinates by its own x and y; its leaf's x and y,
@@ -1680,7 +1679,7 @@ static bool translate_actions(void)
     t.q.dx = length_of(1, 2, false);
     t.q.dy = length_of(1, 4, true);
     CHECK(plan_is(PAGE "{\\group(rotation:-30deg){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(x: 36pt, y: -18pt, rotation:-30deg){" RECT "}}\n", NULL));
+                  PAGE "{\\group(x:36pt,y:-18pt,rotation:-30deg){" RECT "}}\n", NULL));
     /* A use has no id: it is addressed by its node, and moves by its own x and y. */
     {
 #define ART "\\artwork(art){" RECT "}\n"
@@ -1718,7 +1717,7 @@ static bool translate_actions(void)
                                "width:2in)}}"),
                   &t.q,
                   SHAPE_R BODY("\\group{\\rectangle(x:144pt,y:1in,"
-                               "width:1in,height:1in," COLOR ")\\group(x: 72pt, y: 0pt, "
+                               "width:1in,height:1in," COLOR ")\\group(x:72pt,y:0pt,"
                                "clip:o){\\image(\"r.png\",x:1in,y:1in,width:2in)}}"),
                   NULL));
     /* A drawn outline with no written x gains one: the omitted default is zero. One with no
@@ -1727,7 +1726,7 @@ static bool translate_actions(void)
     t.q.dx = length_of(1, 1, false);
     t.q.dy = length_of(2, 1, false);
     CHECK(plan_is(SHAPE_R BODY("\\o(" COLOR ")"), &t.q,
-                  SHAPE_R BODY("\\o(x: 72pt, y: 144pt, " COLOR ")"), NULL));
+                  SHAPE_R BODY("\\o(x:72pt,y:144pt," COLOR ")"), NULL));
     CHECK(plan_is(SHAPE_R BODY("\\o"), &t.q, SHAPE_R BODY("\\o(x: 72pt, y: 144pt)"), NULL));
     CHECK(plan_is(SHAPE_R BODY("\\union{\\o \\o(x:1in)}"), &t.q,
                   SHAPE_R BODY("\\union(x: 72pt, y: 144pt){\\o \\o(x:1in)}"), NULL));
@@ -1760,7 +1759,7 @@ static bool ungroup_actions(void)
                        "\\group{" RECT "}\n    \\group(rotation:-90deg){" RECT "}\n  }\n}\n",
                   &t.q,
                   PAGE "{\n  \\group{\\rectangle(x:144pt,y:1in,width:1in,"
-                       "height:1in," COLOR ")}\n    \\group(x: 72pt, y: 0pt, "
+                       "height:1in," COLOR ")}\n    \\group(x:72pt,y:0pt,"
                        "rotation:-90deg){" RECT "}\n}\n",
                   NULL));
     /* A frame may not be carried below zero: nothing moves. */
@@ -1825,7 +1824,7 @@ static bool reparent_actions(void)
                                "y:1in,width:2in)}"),
                   &t.q,
                   SHAPE_R BODY("\\group(x:1in,y:0in){" RECT
-                               "\\group(x: -72pt, y: 0pt, clip:o){\\image(\"r.png\","
+                               "\\group(x:-72pt,y:0pt,clip:o){\\image(\"r.png\","
                                "x:1in,y:1in,width:2in)}}"),
                   NULL));
     puts("PASS reparent: exact translation across spaces, atomic");
@@ -1924,7 +1923,7 @@ static bool set_actions(void)
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("rotation: -22.5deg"), NULL));
     /* Into a list that has options, a set field goes first. */
     CHECK(plan_is(BODY("\\group(opacity:50%){" RECT "}"), &t.q,
-                  BODY("\\group(rotation: -22.5deg, opacity:50%){" RECT "}"), NULL));
+                  BODY("\\group(rotation:-22.5deg,opacity:50%){" RECT "}"), NULL));
     t.q.compact = true;
     CHECK(plan_is(BODY("\\group(opacity:50%){" RECT "}"), &t.q,
                   BODY("\\group(rotation:-22.5deg,opacity:50%){" RECT "}"), NULL));
@@ -1936,7 +1935,7 @@ static bool set_actions(void)
     t.q.ratio[1] = ratio_of(0, 1);
     t.q.ratio[0] = (litryn_quantity_rational){15, 1, true};
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("skew: -15deg"), NULL));
-    CHECK(plan_is(PLAIN_WITH("skew:(x:1deg,y:2deg)"), &t.q, PLAIN_WITH("skew: -15deg"), NULL));
+    CHECK(plan_is(PLAIN_WITH("skew:(x:1deg,y:2deg)"), &t.q, PLAIN_WITH("skew:-15deg"), NULL));
     t.q.ratio[1] = ratio_of(1, 3);
     CHECK(plan_is(plain, &t.q, PLAIN_WITH("skew: (x: -15deg, y: 1deg / 3)"), NULL));
     t.q.ratio[1] = (litryn_quantity_rational){90, 1, true};
@@ -2000,7 +1999,7 @@ static bool set_actions(void)
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_OPACITY;
     t.q.ratio[0] = ratio_of(1, 4);
     CHECK(plan_is(BODY("\\group(opacity:50%  ,rotation:1deg){" RECT "}"), &t.q,
-                  BODY("\\group(opacity: 25%  ,rotation:1deg){" RECT "}"), NULL));
+                  BODY("\\group(opacity:25%  ,rotation:1deg){" RECT "}"), NULL));
 
     /* Clearing each field removes its binding and its separator; nothing else. */
     static const struct
@@ -2502,15 +2501,16 @@ static bool object_transform_actions(void)
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
     t.q.ratio[0] = (litryn_quantity_rational){45, 2, true};
 #define TURN "rotation: -22.5deg, origin: (x: 108pt, y: 108pt)"
+#define COMPACT_TURN "rotation:-22.5deg,origin:(x:108pt,y:108pt)"
     CHECK(plan_is(PAGE "{" RECT "}\n", &t.q, PAGE "{\\group(" TURN "){" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group(opacity:50%){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(" TURN ", opacity:50%){" RECT "}}\n", NULL));
+                  PAGE "{\\group(" COMPACT_TURN ",opacity:50%){" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group{" RECT RECT "}}\n", &t.q,
                   PAGE "{\\group{\\group(" TURN "){" RECT "}" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group(rotation:15deg){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(rotation: -22.5deg){" RECT "}}\n", NULL));
+                  PAGE "{\\group(rotation:-22.5deg){" RECT "}}\n", NULL));
     CHECK(plan_is(PAGE "{\\group(origin:(x:1in,y:2in)){" RECT "}}\n", &t.q,
-                  PAGE "{\\group(rotation: -22.5deg, origin:(x:1in,y:2in)){" RECT "}}\n", NULL));
+                  PAGE "{\\group(rotation:-22.5deg,origin:(x:1in,y:2in)){" RECT "}}\n", NULL));
     CHECK(plan_refuses(PAGE "{\\group(matrix:[1,0,0,1,1in,1in]){" RECT "}}\n", &t.q,
                        LITRYN_PUBLISHING_TREE_COORDINATES, NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_SCALE;
@@ -2529,6 +2529,7 @@ static bool object_transform_actions(void)
     t.q.clear = true;
     CHECK(plan_is(PAGE "{\\group(opacity:50%){" RECT "}}\n", &t.q, PAGE "{\\group{" RECT "}}\n",
                   NULL));
+#undef COMPACT_TURN
 #undef TURN
     tree_init(&t, LITRYN_PUBLISHING_TREE_TRANSFORM, "f", NULL);
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROTATION;
@@ -2545,7 +2546,7 @@ static bool object_transform_actions(void)
     t.q.specified = 2;
     t.q.clear = true;
     CHECK(plan_is(STORY_FRAME "\\group(shadow:(paint: black, blur: 2mm)){" TEXT_FRAME("f") "}}\n",
-                  &t.q, STORY_FRAME "\\group(shadow: black){" TEXT_FRAME("f") "}}\n", NULL));
+                  &t.q, STORY_FRAME "\\group(shadow:black){" TEXT_FRAME("f") "}}\n", NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_GLOW;
     t.q.specified = 4;
     t.q.clear = false;
@@ -2667,6 +2668,9 @@ static bool reparent_keeps_appearance(void)
     static const char *const moving[] = {"group:1", "group:2", "group:1", "group:1", "group:1"};
     static const char *const target[] = {"group:0", "group:3", "group:2", "group:0", "group:0"};
     static const char *const leaf[] = {"shape:1", "shape:0", "shape:0", "shape:1", "shape:1"};
+    /* Spaced as the group's own list is; a new list has a space after its colons. */
+    static const char *const matrix[] = {"matrix: [", "matrix:[", "matrix: [", "matrix: [",
+                                         "matrix: ["};
     for (size_t i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i)
     {
         litryn_affine before, after;
@@ -2694,7 +2698,7 @@ static bool reparent_keeps_appearance(void)
                                           moved) == LITRYN_OK);
         litryn_publishing_arrange_plan_destroy(&plan);
         doc_close(&d);
-        CHECK(strstr(moved, "matrix: [") != NULL && !strstr(moved, "rotation:-20deg") &&
+        CHECK(strstr(moved, matrix[i]) != NULL && !strstr(moved, "rotation:-20deg") &&
               !strstr(moved, "x: 1in") && !strstr(moved, "()"));
         CHECK(world_of(moved, 2, &after));
         const int64_t b[6] = {before.a, before.b, before.c, before.d, before.e, before.f};
@@ -3272,12 +3276,12 @@ static bool image_tool_actions(void)
     /* Cover overflows its box, and a height gives way to the width: exact thirds. */
     CHECK(plan_is(
         BODY("\\group(width:2in,height:2in,fit:cover){" S_IMAGE("x:0in,y:0in,height:3in") "}"),
-        &t.q, BODY("\\group(width:2in,height:2in){" S_IMAGE("x:-24pt,y:0in,width: 192pt") "}"),
+        &t.q, BODY("\\group(width:2in,height:2in){" S_IMAGE("x:-24pt,y:0in,width:192pt") "}"),
         NULL));
     /* At its natural size, 1/9in by 1/12in: the width it is fitted to follows y. */
     CHECK(plan_is(
         BODY("\\group(width:2in,height:2in,fit:contain){" S_IMAGE("x:0in,y:0in") "}"), &t.q,
-        BODY("\\group(width:2in,height:2in){" S_IMAGE("x:0in,y:18pt, width: 144pt") "}"), NULL));
+        BODY("\\group(width:2in,height:2in){" S_IMAGE("x:0in,y:18pt,width:144pt") "}"), NULL));
     /* No group, no fit, a stretch: nothing to write as the image's own. */
     CHECK(plan_refuses(BODY(S_IMAGE("x:0in,y:0in,width:4in")), &t.q, LITRYN_PUBLISHING_TREE_NO_FIT,
                        NULL));
@@ -3306,7 +3310,7 @@ static bool image_tool_actions(void)
     CHECK(
         plan_is(BODY(S_IMAGE("x:1in,y:1in")), &t.q,
                 BODY("\\group(x: 72pt, y: 72pt, width: 72pt, height: 72pt, clip: bounds){" S_IMAGE(
-                    "x:0pt,y:0pt, width: 8pt") "}"),
+                    "x:0pt,y:0pt,width:8pt") "}"),
                 NULL));
     t.q.compact = true;
     CHECK(plan_is(BODY(S_IMAGE("x:1in,y:1in")), &t.q,
@@ -3349,7 +3353,7 @@ static bool image_tool_actions(void)
     CHECK(plan_is(BODY("\\group(x:1in,y:1in,width:2in,height:2in,fit:contain){" S_IMAGE(
                       "x:0in,y:0in,width:4in") "}"),
                   &t.q,
-                  BODY("\\group(x:1in,y: 90pt, clip: bounds,width:2in,height: 108pt){" S_IMAGE(
+                  BODY("\\group(x:1in,y:90pt,clip:bounds,width:2in,height:108pt){" S_IMAGE(
                       "x:0in,y:0in,width:144pt") "}"),
                   NULL));
     /* A second crop of that group: only what changes. */
@@ -3358,7 +3362,7 @@ static bool image_tool_actions(void)
     CHECK(plan_is(BODY("\\group(x:1in,y:1in,width:2in,height:1.5in,clip:bounds){" S_IMAGE(
                       "x:0in,y:0in,width:2in") "}"),
                   &t.q,
-                  BODY("\\group(x: 108pt,y:1in,width: 72pt,height:1.5in,clip:bounds){" S_IMAGE(
+                  BODY("\\group(x:108pt,y:1in,width:72pt,height:1.5in,clip:bounds){" S_IMAGE(
                       "x:-36pt,y:0in,width:2in") "}"),
                   NULL));
     /* Refusals: a field reading a shared value, an artwork's input, a comment, a window with no
@@ -3413,7 +3417,7 @@ static bool image_tool_actions(void)
     CHECK(plan_is(BODY("\\group(width:2in,height:2in,fit:contain,content-align:top){" S_IMAGE(
                       "x:0in,y:0in,width:4in") "}"),
                   &t.q,
-                  BODY("\\group(width:2in,height:2in,fit: cover,content-align: top-left){" S_IMAGE(
+                  BODY("\\group(width:2in,height:2in,fit:cover,content-align:top-left){" S_IMAGE(
                       "x:0in,y:0in,width:4in") "}"),
                   NULL));
     /* The same fit again is no edit. */
@@ -3428,15 +3432,14 @@ static bool image_tool_actions(void)
         BODY("\\group(width:2in,height:2in,fit:contain,content-align:top){" S_IMAGE(
             "x:0in,y:0in,width:4in") "}"),
         &t.q,
-        BODY("\\group(width:2in,height:2in,fit: stretch){" S_IMAGE("x:0in,y:0in,width:4in") "}"),
+        BODY("\\group(width:2in,height:2in,fit:stretch){" S_IMAGE("x:0in,y:0in,width:4in") "}"),
         NULL));
     /* Its own group with no box: the group moves to the image's corner and takes its size. */
     FIT("contain", 4);
-    CHECK(plan_is(
-        BODY("\\group(x:1in){" S_IMAGE("x:1in,y:1in,width:4in") "}"), &t.q,
-        BODY("\\group(x: 144pt, y: 72pt, width: 288pt, height: 216pt, fit: contain){" S_IMAGE(
-            "x:0pt,y:0pt,width:4in") "}"),
-        NULL));
+    CHECK(plan_is(BODY("\\group(x:1in){" S_IMAGE("x:1in,y:1in,width:4in") "}"), &t.q,
+                  BODY("\\group(x:144pt,y:72pt,width:288pt,height:216pt,fit:contain){" S_IMAGE(
+                      "x:0pt,y:0pt,width:4in") "}"),
+                  NULL));
     /* None removes a fit and its content-align, and with no fit changes nothing. */
     FIT("", 4);
     CHECK(plan_is(BODY("\\group(width:2in,height:2in,fit:contain,content-align:top){" S_IMAGE(
@@ -3471,11 +3474,11 @@ static bool arrange_actions(void)
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ARRANGE;
     strcpy(t.name, "row");
     CHECK(plan_is(plain, &t.q, ARRANGED("arrange: row"), NULL));
-    CHECK(plan_is(ARRANGED("arrange:grid,columns:3"), &t.q, ARRANGED("arrange: row"), NULL));
+    CHECK(plan_is(ARRANGED("arrange:grid,columns:3"), &t.q, ARRANGED("arrange:row"), NULL));
     strcpy(t.name, "grid");
     CHECK(plan_is(plain, &t.q, ARRANGED("arrange: grid, columns: 2"), NULL));
     CHECK(plan_is(ARRANGED("arrange:column,gap:1mm"), &t.q,
-                  ARRANGED("arrange: grid, columns: 2,gap:1mm"), NULL));
+                  ARRANGED("arrange:grid,columns:2,gap:1mm"), NULL));
     strcpy(t.name, "stack");
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.clear = true;
@@ -3483,15 +3486,14 @@ static bool arrange_actions(void)
     t.q.clear = false;
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_ROWS;
     t.q.ratio[0] = (litryn_quantity_rational){4, 1, false};
-    CHECK(
-        plan_is(ARRANGED("arrange:grid,columns:3"), &t.q, ARRANGED("arrange:grid,rows: 4"), NULL));
+    CHECK(plan_is(ARRANGED("arrange:grid,columns:3"), &t.q, ARRANGED("arrange:grid,rows:4"), NULL));
     CHECK(plan_refuses(ARRANGED("arrange:row"), &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
     t.q.ratio[0] = (litryn_quantity_rational){3, 2, false};
     CHECK(plan_refuses(ARRANGED("arrange:grid,columns:3"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY,
                        NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_GAP;
     t.q.width = length_of(10, 127, false);
-    CHECK(plan_is(ARRANGED("arrange:row"), &t.q, ARRANGED("gap: 2mm, arrange:row"), NULL));
+    CHECK(plan_is(ARRANGED("arrange:row"), &t.q, ARRANGED("gap:2mm,arrange:row"), NULL));
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
     t.q.clear = true;
     CHECK(plan_is(ARRANGED("arrange:row,gap:2mm"), &t.q, ARRANGED("arrange:row"), NULL));
@@ -3499,8 +3501,7 @@ static bool arrange_actions(void)
     /* Content-align arranges too. */
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_CONTENT_ALIGN;
     strcpy(t.name, "top");
-    CHECK(
-        plan_is(ARRANGED("arrange:row"), &t.q, ARRANGED("content-align: top, arrange:row"), NULL));
+    CHECK(plan_is(ARRANGED("arrange:row"), &t.q, ARRANGED("content-align:top,arrange:row"), NULL));
     /* A child placed by the arrangement moves with its group. */
     tree_init(&t, LITRYN_PUBLISHING_TREE_TRANSLATE, "#1", NULL);
     t.q.dx = length_of(1, 1, false);
@@ -3521,8 +3522,8 @@ static bool fit_actions(void)
     t.q.width = length_of(2, 1, false);
     t.q.height = length_of(1, 2, false);
     CHECK(plan_is(plain, &t.q, FIT_WITH("width: 144pt, height: 36pt"), NULL));
-    CHECK(plan_is(FIT_WITH("width:1in,height:1in"), &t.q, FIT_WITH("width: 144pt,height: 36pt"),
-                  NULL));
+    CHECK(
+        plan_is(FIT_WITH("width:1in,height:1in"), &t.q, FIT_WITH("width:144pt,height:36pt"), NULL));
     t.q.height = length_of(0, 1, false);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     /* Clearing the box takes what needs it along. */
@@ -3534,7 +3535,7 @@ static bool fit_actions(void)
     strcpy(t.name, "stretch");
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
     CHECK(plan_is(FIT_WITH("width:1in,height:1in"), &t.q,
-                  FIT_WITH("fit: stretch, width:1in,height:1in"), NULL));
+                  FIT_WITH("fit:stretch,width:1in,height:1in"), NULL));
     strcpy(t.name, "fill");
     CHECK(plan_refuses(FIT_WITH("width:1in,height:1in"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY,
                        NULL));
@@ -3547,7 +3548,7 @@ static bool fit_actions(void)
     CHECK(
         plan_refuses(FIT_WITH("width:1in,height:1in"), &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
     CHECK(plan_is(FIT_WITH("width:1in,height:1in,fit:cover,content-align:top"), &t.q,
-                  FIT_WITH("width:1in,height:1in,fit:cover,content-align: bottom-right"), NULL));
+                  FIT_WITH("width:1in,height:1in,fit:cover,content-align:bottom-right"), NULL));
     strcpy(t.name, "middle");
     CHECK(plan_refuses(FIT_WITH("width:1in,height:1in,fit:cover"), &t.q,
                        LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
@@ -3556,7 +3557,7 @@ static bool fit_actions(void)
     strcpy(t.name, "multiply");
     CHECK(plan_is(plain, &t.q, FIT_WITH("blend: multiply"), NULL));
     strcpy(t.name, "color-dodge");
-    CHECK(plan_is(FIT_WITH("blend:screen"), &t.q, FIT_WITH("blend: color-dodge"), NULL));
+    CHECK(plan_is(FIT_WITH("blend:screen"), &t.q, FIT_WITH("blend:color-dodge"), NULL));
     strcpy(t.name, "plus");
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.clear = true;
@@ -3575,10 +3576,9 @@ static bool fit_actions(void)
     t.q.specified = 2; /* Blur, in millimetres where exact. */
     t.q.width = length_of(10, 127, false);
     CHECK(plan_is(plain, &t.q, FIT_WITH("shadow: (blur: 2mm)"), NULL));
-    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow: (paint: black, blur: 2mm)"),
-                  NULL));
+    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow:(paint:black,blur:2mm)"), NULL));
     CHECK(plan_is(FIT_WITH("shadow:(opacity:50%,blur:1mm, paint:white)"), &t.q,
-                  FIT_WITH("shadow: (paint:white, blur: 2mm, opacity:50%)"), NULL));
+                  FIT_WITH("shadow:(paint:white,blur:2mm,opacity:50%)"), NULL));
     t.q.width = length_of(0, 1, false); /* Zero: a hard shade. */
     CHECK(plan_is(plain, &t.q, FIT_WITH("shadow: (blur: 0mm)"), NULL));
     t.q.width = length_of(1, 1, true);
@@ -3587,33 +3587,33 @@ static bool fit_actions(void)
     t.q.dx = length_of(1, 3, false);
     t.q.dy = length_of(5, 127, true);
     CHECK(plan_is(FIT_WITH("shadow:(blur:3mm)"), &t.q,
-                  FIT_WITH("shadow: (offset: (x: 24pt, y: -1mm), blur:3mm)"), NULL));
+                  FIT_WITH("shadow:(offset:(x:24pt,y:-1mm),blur:3mm)"), NULL));
     t.q.specified = 3; /* Opacity. */
     t.q.ratio[0] = (litryn_quantity_rational){2, 5, false};
-    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow: (paint: black, opacity: 40%)"),
+    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow:(paint:black,opacity:40%)"),
                   NULL));
     t.q.ratio[0] = (litryn_quantity_rational){3, 2, false};
     CHECK(plan_refuses(FIT_WITH("shadow:black"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.specified = 0; /* Paint, by a colour's name or as (r:, g:, b:). */
     strcpy(t.name, "white");
-    CHECK(plan_is(FIT_WITH("shadow:(blur:3mm)"), &t.q, FIT_WITH("shadow: (paint: white, blur:3mm)"),
+    CHECK(plan_is(FIT_WITH("shadow:(blur:3mm)"), &t.q, FIT_WITH("shadow:(paint:white,blur:3mm)"),
                   NULL));
-    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow: white"), NULL));
+    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow:white"), NULL));
     t.name[0] = 0;
     t.q.rgb[0] = 10;
     t.q.rgb[1] = 20;
     t.q.rgb[2] = 30;
-    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow: (r: 10, g: 20, b: 30)"), NULL));
+    CHECK(plan_is(FIT_WITH("shadow:black"), &t.q, FIT_WITH("shadow:(r:10,g:20,b:30)"), NULL));
     strcpy(t.name, "nothing");
     CHECK(plan_refuses(FIT_WITH("shadow:black"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     /* Any colour by name, CMYK too, and a gradient for a blurred shade, never a hard one. */
 #define SWATCHED(fields) \
     "\\let(dusk:\\linear-gradient([black,white]),ink:(c:0%,m:50%,y:0%,k:0%))\n" FIT_WITH(fields)
     strcpy(t.name, "dusk");
-    CHECK(plan_is(SWATCHED("shadow:black"), &t.q, SWATCHED("shadow: dusk"), NULL));
+    CHECK(plan_is(SWATCHED("shadow:black"), &t.q, SWATCHED("shadow:dusk"), NULL));
     CHECK(plan_refuses(SWATCHED("shadow:(blur:0mm)"), &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     strcpy(t.name, "ink");
-    CHECK(plan_is(SWATCHED("shadow:(blur:0mm)"), &t.q, SWATCHED("shadow: (paint: ink, blur:0mm)"),
+    CHECK(plan_is(SWATCHED("shadow:(blur:0mm)"), &t.q, SWATCHED("shadow:(paint:ink,blur:0mm)"),
                   NULL));
     t.name[0] = 0;
     t.q.specified = 2;
@@ -3628,9 +3628,8 @@ static bool fit_actions(void)
      * is the default paint; clearing the effect removes it. */
     t.q.clear = true;
     t.q.specified = 2;
-    CHECK(
-        plan_is(FIT_WITH("shadow:(paint:white,blur:3mm)"), &t.q, FIT_WITH("shadow: white"), NULL));
-    CHECK(plan_is(FIT_WITH("shadow:(blur:3mm)"), &t.q, FIT_WITH("shadow: black"), NULL));
+    CHECK(plan_is(FIT_WITH("shadow:(paint:white,blur:3mm)"), &t.q, FIT_WITH("shadow:white"), NULL));
+    CHECK(plan_is(FIT_WITH("shadow:(blur:3mm)"), &t.q, FIT_WITH("shadow:black"), NULL));
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.specified = 4;
     CHECK(plan_is(FIT_WITH("shadow:(paint:white,blur:3mm)"), &t.q, plain, NULL));
@@ -3639,7 +3638,7 @@ static bool fit_actions(void)
     t.q.clear = false;
     t.q.width = length_of(15, 127, false);
     CHECK(plan_is(plain, &t.q, FIT_WITH("feather: 3mm"), NULL));
-    CHECK(plan_is(FIT_WITH("feather:1mm"), &t.q, FIT_WITH("feather: 3mm"), NULL));
+    CHECK(plan_is(FIT_WITH("feather:1mm"), &t.q, FIT_WITH("feather:3mm"), NULL));
     t.q.width = length_of(0, 1, false);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_GEOMETRY, NULL));
     t.q.clear = true;
@@ -3658,29 +3657,28 @@ static bool fit_actions(void)
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_GAP;
     t.q.width = length_of(1, 8, false);
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
-    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-gap: 9pt, wrap:bounds"), NULL));
+    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-gap:9pt,wrap:bounds"), NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_SIDE;
     snprintf(t.name, sizeof(t.name), "%s", "both");
-    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: both, wrap:bounds"), NULL));
+    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side:both,wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "inside");
-    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side: inside, wrap:bounds"), NULL));
+    CHECK(plan_is(FIT_WITH("wrap:bounds"), &t.q, FIT_WITH("wrap-side:inside,wrap:bounds"), NULL));
     snprintf(t.name, sizeof(t.name), "%s", "largest");
     CHECK(plan_is(FIT_WITH("wrap:bounds,wrap-side:both"), &t.q, FIT_WITH("wrap:bounds"), NULL));
     /* Over a wrap, gap and side its object style gives: the group's own `wrap: none` (its own
      * gap and side removed), its own 0pt gap and its own `largest` side; an own wrap removed
      * as before. */
 #define STYLED "\\style(w,wrap:bounds,wrap-gap:4pt,wrap-side:left)\n"
-    CHECK(plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap-side: largest, style:w"),
+    CHECK(plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap-side:largest,style:w"),
                   NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_GAP;
     t.q.width = length_of(0, 1, false);
-    CHECK(
-        plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap-gap: 0pt, style:w"), NULL));
+    CHECK(plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap-gap:0pt,style:w"), NULL));
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP;
     snprintf(t.name, sizeof(t.name), "%s", "none");
-    CHECK(plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap: none, style:w"), NULL));
+    CHECK(plan_is(STYLED FIT_WITH("style:w"), &t.q, STYLED FIT_WITH("wrap:none,style:w"), NULL));
     CHECK(plan_is(STYLED FIT_WITH("wrap-gap:2pt,style:w"), &t.q,
-                  STYLED FIT_WITH("wrap: none, style:w"), NULL));
+                  STYLED FIT_WITH("wrap:none,style:w"), NULL));
     CHECK(plan_is(STYLED FIT_WITH("wrap:jump,style:w"), &t.q, STYLED FIT_WITH("style:w"), NULL));
 #undef STYLED
     t.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_SIDE;
@@ -3693,7 +3691,7 @@ static bool fit_actions(void)
         CHECK(plan_is("\\artwork(art){" RECT "}\n" BODY("\\art"), &u.q,
                       "\\artwork(art){" RECT "}\n" BODY("\\art(wrap: jump)"), NULL));
         CHECK(plan_is("\\artwork(art){" RECT "}\n" BODY("\\art(x:1in)"), &u.q,
-                      "\\artwork(art){" RECT "}\n" BODY("\\art(wrap: jump, x:1in)"), NULL));
+                      "\\artwork(art){" RECT "}\n" BODY("\\art(wrap:jump,x:1in)"), NULL));
         /* A decoration's, its `decorations:` entry's: a bare name becomes a call, with no
          * gap or side to set; a call takes it among its options and loses it again. */
 #define DECORATED(entry) \
@@ -3704,7 +3702,7 @@ static bool fit_actions(void)
         u.q.width = length_of(1, 8, false);
         CHECK(plan_refuses(DECORATED("art"), &u.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
         CHECK(plan_is(DECORATED("\\art(wrap:bounds)"), &u.q,
-                      DECORATED("\\art(wrap-gap: 9pt, wrap:bounds)"), NULL));
+                      DECORATED("\\art(wrap-gap:9pt,wrap:bounds)"), NULL));
         u.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP;
         snprintf(u.name, sizeof(u.name), "%s", "none");
         CHECK(
@@ -3718,18 +3716,17 @@ static bool fit_actions(void)
         v.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP;
         snprintf(v.name, sizeof(v.name), "%s", "outline");
 #define PICTURE(options) BODY("\\image(\"r.png\"" options ")")
-        CHECK(plan_is(PICTURE(",x:1in,y:1in"), &v.q, PICTURE(", wrap: outline,x:1in,y:1in"), NULL));
+        CHECK(plan_is(PICTURE(",x:1in,y:1in"), &v.q, PICTURE(",wrap:outline,x:1in,y:1in"), NULL));
         snprintf(v.name, sizeof(v.name), "%s", "bounds");
-        CHECK(plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(",wrap: bounds"), NULL));
+        CHECK(plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(",wrap:bounds"), NULL));
         v.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_GAP;
         v.q.width = length_of(1, 8, false);
         CHECK(plan_refuses(PICTURE(""), &v.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
-        CHECK(
-            plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(", wrap-gap: 9pt,wrap:outline"), NULL));
+        CHECK(plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(",wrap-gap:9pt,wrap:outline"), NULL));
         v.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP_SIDE;
         snprintf(v.name, sizeof(v.name), "%s", "both");
-        CHECK(plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(", wrap-side: both,wrap:outline"),
-                      NULL));
+        CHECK(
+            plan_is(PICTURE(",wrap:outline"), &v.q, PICTURE(",wrap-side:both,wrap:outline"), NULL));
         v.q.field = LITRYN_PUBLISHING_TREE_FIELD_WRAP;
         snprintf(v.name, sizeof(v.name), "%s", "none");
         CHECK(plan_is(PICTURE(",wrap:outline,wrap-gap:2pt,wrap-side:left,x:1in"), &v.q,
@@ -3751,7 +3748,7 @@ static bool fit_actions(void)
     strcpy(t.name, "bounds");
     CHECK(plan_refuses(plain, &t.q, LITRYN_PUBLISHING_TREE_EFFECT, NULL));
     CHECK(plan_is(FIT_WITH("width:1in,height:1in"), &t.q,
-                  FIT_WITH("clip: bounds, width:1in,height:1in"), NULL));
+                  FIT_WITH("clip:bounds,width:1in,height:1in"), NULL));
     t.q.clear = true;
     CHECK(plan_is(FIT_WITH("width:1in,height:1in,clip:bounds"), &t.q,
                   FIT_WITH("width:1in,height:1in"), NULL));
@@ -3800,7 +3797,7 @@ static bool fit_actions(void)
     tree_init(&t, LITRYN_PUBLISHING_TREE_TRANSLATE, "group:0", NULL);
     t.q.dx = length_of(1, 1, false);
     CHECK(plan_is(fitted, &t.q,
-                  BODY("\\group(x: 72pt, y: 0pt, width:2in,height:2in,fit:contain){" RECT RECT
+                  BODY("\\group(x:72pt,y:0pt,width:2in,height:2in,fit:contain){" RECT RECT
                        "\\group(x:1in){" RECT "}}\\group{" RECT "}"),
                   NULL));
 #undef FIT_WITH
@@ -3835,7 +3832,7 @@ static bool fit_reparent_keeps_appearance(void)
                                       moved) == LITRYN_OK);
     litryn_publishing_arrange_plan_destroy(&plan);
     doc_close(&d);
-    CHECK(strstr(moved, "matrix: [") != NULL);
+    CHECK(strstr(moved, "\\group(matrix:[") != NULL);
     CHECK(world_of(moved, 2, &after));
     free(moved);
     const int64_t b[6] = {before.a, before.b, before.c, before.d, before.e, before.f};
@@ -4157,7 +4154,7 @@ static bool path_graph(void)
     CHECK(plan_is(BODY("\\path{\\to(x:1in,y:1in)}"), &t.q,
                   BODY("\\path(x: 72pt, y: 144pt){\\to(x:1in,y:1in)}"), NULL));
     CHECK(plan_is(BODY("\\path(" COLOR "){\\to(x:1in,y:1in)}"), &t.q,
-                  BODY("\\path(x: 72pt, y: 144pt, " COLOR "){\\to(x:1in,y:1in)}"), NULL));
+                  BODY("\\path(x:72pt,y:144pt," COLOR "){\\to(x:1in,y:1in)}"), NULL));
     CHECK(plan_is(BODY("\\path(x:-1in,y:1in," COLOR "){\\to(x:1in,y:1in)\\close}"), &t.q,
                   BODY("\\path(x:0pt,y:216pt," COLOR "){\\to(x:1in,y:1in)\\close}"), NULL));
     /* It is grouped, and deleted, as any leaf. */

@@ -145,7 +145,10 @@ static bool cross_native_ranges(bool direct_story)
             CHECK(litryn_live_edit(session, request, LITRYN_LIVE_EDIT_REPLACE_RANGE, "Y", 1,
                                    &update, &work) == LITRYN_OK &&
                   update.committed && update.revision == 3);
-            snprintf(text, sizeof(text), "%s%s%s", setup, rows[row].continued, suffix);
+            /* The first text of an emptied body stands on a line of its own. */
+            const char *line = direct_story && !*left ? "\n" : "";
+            snprintf(text, sizeof(text), "%s%s%s%s%s", setup, line, rows[row].continued, line,
+                     suffix);
             CHECK(story_source(expected, sizeof(expected), text, flow));
             memset(actual, 0, sizeof(actual));
             CHECK(litryn_source_copy(litryn_live_source(session), 3, 0,

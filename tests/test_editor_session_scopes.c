@@ -48,8 +48,8 @@ static bool heading_composition_editing(void)
                          "\\block(align: center, composer: line, space-before: 6pt){Spaced"},
                         {47, 53, "\\heading(method, composer: line, level: 2){Method",
                          "\\heading(method, align: center, composer: line, level: 2){Method"},
-                        {53, 57, "\\heading(aims,composer:line){Aims",
-                         "\\heading(aims,align:center,composer:line){Aims"}};
+                        {53, 57, "\\heading(aims, composer: line){Aims",
+                         "\\heading(aims, align: center, composer: line){Aims"}};
 
         for (size_t h = 0; h < 5; ++h)
         {
@@ -345,12 +345,13 @@ static bool item_caption_composition_editing(void)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     session_native = saved;
-    /* Refused, the bytes kept: an item holding two paragraphs (its options are both's, as a
-     * \block's are), and a paragraph a script opens and closes with its own text round forwarded
-     * text (`Note: Noted end`), whose first and last carets are not its edges: only a caption's
-     * or a numbered heading's own label may stand before its first caret. */
+    /* A paragraph among others in an item takes a \block of its own there: the item's options
+     * are all of theirs, as a \block's are. Refused, the bytes kept: a paragraph a script opens and
+     * closes with its own text round forwarded text (`Note: Noted end`), whose first and last
+     * carets are not its edges: only a caption's or a numbered heading's own label may stand before
+     * its first caret. */
     {
-        static const char refused[] =
+        static const char made[] =
             "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
             "\\document(style: basic)\n"
             "\\style(lead,hyphenate:false)\n"
@@ -362,7 +363,7 @@ static bool item_caption_composition_editing(void)
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2363, &policy,
-                                                      refused, sizeof(refused) - 1, NULL, 0, NULL,
+                                                      made, sizeof(made) - 1, NULL, 0, NULL,
                                                       &session) == LITRYN_OK);
         litryn_editor_receipt receipt;
         const litryn_editor_command trust = {.sequence = 1,
@@ -375,15 +376,26 @@ static bool item_caption_composition_editing(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK);
         size_t sequence = 2;
+
         /* Logical offsets: the item's first paragraph (after its marker), its second, the noted
-         * text; the plain paragraph after them is written as ever. */
-        static const size_t at[] = {3, 6, 13, 22};
-        for (size_t k = 0; k < sizeof(at) / sizeof(*at); ++k)
+         * text, and the plain paragraph after them; what each is written as, composed and styled,
+         * NULL where it refuses. */
+        static const struct
+        {
+            size_t at;
+            const char *written[2];
+        } places[] = {
+            {3, {"\\item{\\block(composer: line){Aa}\n\nBb}", "\\item{\\block(lead){Aa}\n\nBb}"}},
+            {6, {"\\item{Aa\n\n\\block(composer: line){Bb}}", "\\item{Aa\n\n\\block(lead){Bb}}"}},
+            {13, {NULL, NULL}},
+            {22, {"\\block(composer: line){After.}", "\\block(lead){After.}"}}};
+
+        for (size_t k = 0; k < sizeof(places) / sizeof(*places); ++k)
         {
             for (unsigned styled = 0; styled < 2; ++styled)
             {
                 litryn_live_edit_target t;
-                CHECK(stop_target(session, at[k], false, &t));
+                CHECK(stop_target(session, places[k].at, false, &t));
                 const litryn_editor_command c = {
                     .sequence = sequence++,
                     .revision = litryn_editor_session_state(session).revision,
@@ -395,15 +407,14 @@ static bool item_caption_composition_editing(void)
                     .composition_field = LITRYN_COMPOSITION_COMPOSER,
                     .composition_amount = LITRYN_COMPOSER_LINE};
                 CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-                const bool plain = k == 3;
-                CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == plain);
-                if (!plain)
+                const char *written = places[k].written[styled];
+                CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == !!written);
+                if (!written)
                 {
-                    CHECK(bytes_are(session, refused));
+                    CHECK(bytes_are(session, made));
                     continue;
                 }
-                CHECK(session_holds(session, styled ? "\\block(lead){After.}"
-                                                    : "\\block(composer: line){After.}"));
+                CHECK(session_holds(session, written));
                 CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                       report.status == LITRYN_OK);
                 CHECK(same_as_cold(session, true, &report));
@@ -412,7 +423,7 @@ static bool item_caption_composition_editing(void)
                                                      litryn_editor_session_state(session).revision,
                                                  .kind = LITRYN_EDITOR_UNDO};
                 CHECK(litryn_editor_session_execute(session, &u, &receipt) == LITRYN_OK &&
-                      receipt.status == LITRYN_OK && bytes_are(session, refused));
+                      receipt.status == LITRYN_OK && bytes_are(session, made));
                 CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                       report.status == LITRYN_OK);
             }
@@ -422,8 +433,8 @@ static bool item_caption_composition_editing(void)
     }
     puts("PASS the paragraph controls set and reset a list item's and a caption's own composition "
          "and paragraph style (nested, in a block, in a Lua-made block, a numbered heading too), "
-         "a made item, an item of two paragraphs and a script's text round forwarded text "
-         "refused; equal to cold; Undo exact");
+         "one of two paragraphs of an item its own block, a made item and a script's text round "
+         "forwarded text refused; equal to cold; Undo exact");
     return true;
 }
 
@@ -653,19 +664,16 @@ static bool cell_composition_editing(void)
                       report.status == LITRYN_OK);
             }
         }
-        /* The cell holding two paragraphs refuses, each of them; nothing changes. */
+        /* Each paragraph of the cell holding two takes a block of its own there. */
         for (size_t k = 0; k < 2; ++k)
         {
-            size_t length = 0;
-            const char *now = (const char *)litryn_editor_session_bytes(session, &length);
-            char kept[2048];
-            CHECK(length < sizeof(kept));
-            memcpy(kept, now, length);
-            kept[length] = 0;
-            litryn_live_edit_target at;
-            CHECK(stop_target(session, k ? 16 : 14, false, &at));
+            static const char *const written[2][2] = {
+                {"\\cell{\\block(composer: line){Hh}\n\nIi}", "\\cell{\\block(lead){Hh}\n\nIi}"},
+                {"\\cell{Hh\n\n\\block(composer: line){Ii}}", "\\cell{Hh\n\n\\block(lead){Ii}}"}};
             for (unsigned styled = 0; styled < 2; ++styled)
             {
+                litryn_live_edit_target at;
+                CHECK(stop_target(session, k ? 16 : 14, false, &at));
                 const litryn_editor_command c = {
                     .sequence = sequence++,
                     .revision = litryn_editor_session_state(session).revision,
@@ -677,8 +685,20 @@ static bool cell_composition_editing(void)
                     .composition_field = LITRYN_COMPOSITION_COMPOSER,
                     .composition_amount = LITRYN_COMPOSER_LINE};
                 CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-                      receipt.status != LITRYN_OK && !receipt.update.committed);
-                CHECK(bytes_are(session, kept));
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(session_holds(session, written[k][styled]));
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.status == LITRYN_OK);
+                CHECK(same_as_cold(session, true, &report));
+                const litryn_editor_command u = {.sequence = sequence++,
+                                                 .revision =
+                                                     litryn_editor_session_state(session).revision,
+                                                 .kind = LITRYN_EDITOR_UNDO};
+                CHECK(litryn_editor_session_execute(session, &u, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(session_holds(session, "\\cell{Hh\n\nIi}"));
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.status == LITRYN_OK);
             }
         }
         /* Undo every step back to the source, each equal to cold. */
@@ -701,7 +721,7 @@ static bool cell_composition_editing(void)
     session_native = saved;
     puts("PASS the paragraph controls set and reset a table cell's own composition and paragraph "
          "style (written, bare, with other options, in a header row, in a block, in a Lua-made "
-         "block), a cell of two paragraphs refused; equal to cold; Undo exact");
+         "block), one of two paragraphs of a cell its own block; equal to cold; Undo exact");
     return true;
 }
 
@@ -1172,8 +1192,8 @@ static bool row_line_cell_edits(void)
  * Enter over a selection across a written cell's two paragraphs, joining them (the general edit). A
  * named format is written in a bare and a written cell, an item, a caption and a turned cell; a
  * paragraph style is a cell's, an item's or a caption's own `style:` option (a bare cell's written
- * as the \\cell holding its text), and refuses in a cell of two paragraphs. Strong beside a
- * \\format in a paragraph is written as elsewhere (marks_in_format_scope holds the rest). */
+ * as the \\cell holding its text), and in a cell of two paragraphs one's own \\block. Strong beside
+ * a \\format in a paragraph is written as elsewhere (marks_in_format_scope holds the rest). */
 static bool cell_edges_and_formats(void)
 {
 #define ART \
@@ -1226,7 +1246,7 @@ static bool cell_edges_and_formats(void)
         {4, NAMED, 10, false, 12, true, "\\caption{\\format(accent){ab} cd}"},
         {0, PARAGRAPH_STYLE, 0, false, 5, true, "{\\cell(style: accent){ab cd} | ef}"},
         {0, PARAGRAPH_STYLE, 7, false, 9, true, "\\cell(style: accent){gh}"},
-        {0, PARAGRAPH_STYLE, 13, false, 14, true, NULL},
+        {0, PARAGRAPH_STYLE, 13, false, 14, true, "\\cell{\\block(accent){m}\n\nno}"},
         {2, PARAGRAPH_STYLE, 0, false, 5, true, "\\cell(style:accent,rotation:90deg){ab cd}"},
         {3, PARAGRAPH_STYLE, 3, false, 8, true, "\\item(style: accent){ab cd}"},
         {4, PARAGRAPH_STYLE, 10, false, 15, true, "\\caption(style: accent){ab cd}"},
@@ -1304,12 +1324,12 @@ static bool cell_edges_and_formats(void)
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
-    puts(
-        "PASS Enter at a cell's edges, across a Strong, in an empty \\cell{} writes a line "
-        "break, "
-        "and in a turned cell; across a cell's paragraphs it refuses; named formats are written in "
-        "containers and turned text; paragraph styles are a cell's own option; neighbours keep "
-        "their outcomes");
+    puts("PASS Enter at a cell's edges, across a Strong, in an empty \\cell{} writes a line "
+         "break, "
+         "and in a turned cell; across a cell's paragraphs it joins them; named formats are "
+         "written in "
+         "containers and turned text; paragraph styles are a cell's own option; neighbours keep "
+         "their outcomes");
     return true;
 }
 

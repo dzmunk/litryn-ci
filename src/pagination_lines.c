@@ -70,6 +70,13 @@ litryn_publishing_flow_line litryn_publishing_flow_line_at(litryn_publishing_flo
         const litryn_block_layout_line input = litryn_block_layout_line_at(&lines->blocks, i);
         line.column = at.column;
         line.block_start = box->top + at.block_start;
+        if (at.marks)
+        {
+            const litryn_block_layout_line marked =
+                litryn_block_layout_line_at(&lines->blocks, i + at.marks);
+            line.block_start +=
+                (marked.baseline - marked.block_start) - (input.baseline - input.block_start);
+        }
         line.baseline = line.block_start + (input.baseline - input.block_start);
         line.block_end = line.block_start + (input.block_end - input.block_start);
         line.required_measure =

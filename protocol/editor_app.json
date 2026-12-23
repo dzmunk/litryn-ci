@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "c5e124649923ba84",
+  "payloadLayouts": "78671ad5881994ba",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -146,9 +146,9 @@
     "optimizer_exact",
     "reveal_page",
     "repeated",
-    "search_reserved_2",
-    "search_reserved_3",
-    "search_reserved_4",
+    "clipboard_source",
+    "paste_reason",
+    "paste_from",
     "language_present",
     "language_outcome",
     "language_length",
@@ -232,9 +232,9 @@
     "refusal_problem",
     "composition_score_0",
     "composition_score_1",
-    "score_reserved_0",
-    "score_reserved_1",
-    "score_reserved_2",
+    "paste_to",
+    "written_object_start",
+    "provisional",
     "score_reserved_3",
     "score_reserved_4",
     "problem_notes_length",
@@ -372,12 +372,14 @@
     "style_delete": 124,
     "find": 125,
     "proof_epub": 126,
-    "proof_html": 127
+    "proof_html": 127,
+    "paragraph_leave": 128
   },
   "limits": {
     "problems": 4294967295,
     "lines": 16,
-    "repeats": 255
+    "repeats": 255,
+    "pasted_source": 65536
   },
   "records": {
     "problem": 80,

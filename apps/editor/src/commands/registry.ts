@@ -89,7 +89,9 @@ interface Presentation {
 }
 
 export interface Registry {
-    run(id: string, arg?: unknown): Promise<Outcome>;
+    /** Runs it. `aloud`: the control that asks shows no refusal of its own (a menu's item, a
+     * toolbar's field), so the notice line says why it was refused. */
+    run(id: string, arg?: unknown, aloud?: boolean): Promise<Outcome>;
     spec(id: string): CommandSpec | undefined;
     /** "Label (keys)" for a tooltip. */
     title(id: string): string;
@@ -130,14 +132,16 @@ export function createRegistry(
         feedback.set({ outcomes: { ...store.get().feedback.outcomes, [id]: outcome } });
         return outcome;
     };
-    async function attempt(spec: CommandSpec, arg: unknown): Promise<Outcome> {
+    async function attempt(spec: CommandSpec, arg: unknown, aloud: boolean): Promise<Outcome> {
         const enabled = spec.enabled?.(store.get()) ?? true;
         if (enabled !== true) {
             context.notify(enabled);
             return { kind: 'refused', reason: enabled };
         }
         try {
-            return (await spec.run?.(context, arg)) ?? { kind: 'ok' };
+            const outcome = (await spec.run?.(context, arg)) ?? { kind: 'ok' };
+            if (aloud && outcome.kind === 'refused') context.notify(outcome.reason);
+            return outcome;
         } catch (error) {
             const reason = shown(error);
             context.notify(reason);
@@ -150,12 +154,12 @@ export function createRegistry(
         return spec;
     };
     return {
-        async run(id, arg) {
+        async run(id, arg, aloud = false) {
             const spec = known(id);
             const shows = typeof spec.shows === 'function' ? spec.shows(arg) : spec.shows;
             if (spec.turn || shows) context.services.input.asksCaret(shows);
-            if (!spec.turn) return record(id, await attempt(spec, arg));
-            const outcome = await context.services.input.inTurn(() => attempt(spec, arg), {
+            if (!spec.turn) return record(id, await attempt(spec, arg, aloud));
+            const outcome = await context.services.input.inTurn(() => attempt(spec, arg, aloud), {
                 joins: spec.turn === 'joins',
             });
             return record(id, outcome ?? { kind: 'refused', reason: say('input.command-again') });

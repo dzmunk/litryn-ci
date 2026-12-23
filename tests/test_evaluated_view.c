@@ -244,9 +244,8 @@ static bool projection(unsigned mode)
     litryn_text_cursor chunks = {0};
     const size_t origin =
         litryn_text_place_supplier(litryn_text_place_at(&chunks, made.chunks, 0), 0).origin_base;
-    size_t made_count = 0;
-    const litryn_typography_context *made_contexts =
-        litryn_typography_store_contexts(litryn_typography_store_of(made.typography), &made_count);
+    const litryn_typography_store *made_contexts = litryn_typography_store_of(made.typography);
+    const size_t made_count = litryn_typography_store_count(made_contexts);
     CHECK(made_count && v.contexts == made_contexts && v.context_count == made_count);
     litryn_content_realization_destroy(realized.result);
     CHECK(scratch.live_count == 0 && !scratch.metadata_error && lasting.live_count > 0);
@@ -270,11 +269,11 @@ static bool projection(unsigned mode)
     CHECK(v.contexts == made_contexts && v.context_count == made_count);
     for (size_t i = 0; i < v.context_count; ++i)
     {
-        const litryn_typography_values *held = v.contexts[i].values;
-        CHECK(held->font_family.offset + held->font_family.length <= v.context_text_length &&
-              held->language.offset + held->language.length <= v.context_text_length);
+        const litryn_typography_values *held = litryn_evaluated_context(&v, i)->values;
+        CHECK(litryn_evaluated_text(&v, held->font_family) &&
+              litryn_evaluated_text(&v, held->language));
         CHECK(held->font_family.length == 15 &&
-              !memcmp(v.context_text + held->font_family.offset, "Requested Serif", 15));
+              !memcmp(litryn_evaluated_text(&v, held->font_family), "Requested Serif", 15));
     }
     printf("preview work mode=%u bytes=%zu records=%zu visits=%zu peak=%zu allocations=%zu\n", mode,
            bytes_used, records, visits, peak, attempts);

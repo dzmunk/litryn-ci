@@ -7,6 +7,7 @@
 #include "command_value.h"
 #include "parser_cursor.h"
 #include "publishing.h"
+#include "source_form.h"
 #include <string.h>
 
 #define TRY(x) \
@@ -143,8 +144,8 @@ struct litryn_publishing
      * kept (litryn_publishing_text_place), and how many such uses it draws. */
     litryn_vector places;
     size_t text_uses;
-    /* The places of objects in text with a wrap it was built with and kept
-     * (litryn_publishing_anchor_wrap). */
+    /* The places of objects in text with a wrap it was built with, every one kept
+     * (litryn_publishing_anchor_wrap), and by page those that stand in a frame it has. */
     litryn_vector anchor_wraps, anchor_pages;
     /* The nodes' own effects and text wraps, which most nodes do not have
      * (litryn_publishing_node.effect, .wrap). */
@@ -680,15 +681,8 @@ int litryn_publish_layer_name_order(const void *a, const void *b);
 
 size_t litryn_publish_document_layer(const litryn_publishing *m, const char *named);
 
-int litryn_publish_length_text(char *out, size_t size, const char *prefix, bool negative,
-                               unsigned long long numerator, unsigned long long denominator,
-                               unsigned unit);
-
 int litryn_publish_inch_spelling(char *out, size_t size, const char *prefix, bool negative,
                                  unsigned long long numerator, unsigned long long denominator);
-
-int litryn_publish_inches(char *out, size_t size, const char *prefix, bool negative,
-                          unsigned long long numerator, unsigned long long denominator);
 
 void litryn_publish_inherit_paragraph(litryn_publishing_paragraph *resolved,
                                       const litryn_publishing_paragraph *declared);
@@ -1500,32 +1494,15 @@ litryn_result litryn_publish_balance_edit(const litryn_publishing *p, const litr
                                           litryn_authored_origin binding, bool balance, char *bytes,
                                           size_t capacity, litryn_source_edit *out);
 
-litryn_result litryn_publish_after_subject(const litryn_source *source, litryn_u64 revision,
-                                           litryn_authored_origin list, size_t *at, bool *closing);
-
-litryn_result litryn_publish_indent_width(const litryn_publishing *p, size_t at, size_t *width,
-                                          bool *blank);
-
-litryn_result litryn_publish_line_indent(const litryn_publishing *p, litryn_allocator a, size_t at,
-                                         char **indent, size_t *width, bool *blank);
-
-void litryn_publish_indent_release(litryn_allocator a, char *indent, size_t width);
-
-litryn_result litryn_publish_put(litryn_vector *out, const char *bytes, size_t length);
+litryn_result litryn_publish_next_option(const litryn_source *source, litryn_u64 revision,
+                                         litryn_authored_origin list, bool compact,
+                                         litryn_form_place *out);
 
 litryn_result litryn_publish_text_add(char *out, size_t capacity, size_t *used, const char *text);
-
-litryn_result litryn_publish_body_insertion(const litryn_publishing *p,
-                                            litryn_authored_origin declaration,
-                                            litryn_authored_origin body, const char *record,
-                                            size_t length, bool fresh, litryn_vector *out,
-                                            size_t *start);
 
 litryn_result litryn_publish_object_insertion(const litryn_publishing *p, size_t page,
                                               const char *record, size_t length, litryn_vector *out,
                                               size_t *start);
-
-const char *litryn_publish_declaration_newline(const litryn_publishing *p);
 
 bool litryn_publish_mutation_source(const litryn_publishing *p, const litryn_source *source,
                                     litryn_source_id id, litryn_u64 revision);
@@ -1572,18 +1549,6 @@ litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const li
                                             const char *value, char *bytes, size_t capacity,
                                             litryn_publishing_graphic_plan *out, bool compact,
                                             bool kept);
-
-/* Where a call's new first option goes, and what is written around it. */
-typedef struct litryn_publish_option_place
-{
-    size_t start;
-    const char *before, *after;
-} litryn_publish_option_place;
-
-/* The place of a new option first in `list`, the whole `(...)` of a call with no subject: before
- * the options written there, alone in an empty list, or in a list of its own where the call has
- * none (`\\dot`, `\\path{...}`), whose origin is then empty and stands after the call's name. */
-litryn_publish_option_place litryn_publish_first_option(litryn_authored_origin list, bool compact);
 
 litryn_result litryn_publish_option_add(const litryn_source *source, litryn_u64 revision,
                                         litryn_authored_origin list, const char *name,

@@ -1081,7 +1081,8 @@ static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, l
         }
     }
     /* The names read in the changed ranges (every name with none stated), each once, ascending:
-     * a range below the names met already is read from past them. */
+     * a range below the names met already is read from past them. Every read of a name in one
+     * sequence holds one value, so the first tells whether the others changed. */
     const litryn_u64 *ranges = w->stage->changed;
     const size_t range_count = ranges ? w->stage->changed_count : 1;
     litryn_u64 floor = 0;
@@ -1098,13 +1099,15 @@ static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, l
             size_t length = 0;
             bool known = false;
             TRY(w->stage->read(w->stage->user, name, &value, &length, &known));
-            for (; p && p->key == name; litryn_key_cursor_next(&c), p = litryn_key_cursor_get(&c))
+            bool changed = true;
+            for (; changed && p && p->key == name;
+                 litryn_key_cursor_next(&c), p = litryn_key_cursor_get(&c))
             {
                 const size_t chunk = labelled(last, p->label);
                 const entry *e = litryn_blocks_get(&last->chunks, chunk);
                 const litryn_driver_read *x = extra_reads(e->extra);
                 const unsigned char *values = extra_values(e->extra);
-                bool changed = !known;
+                changed = !known;
                 for (size_t k = 0; !changed && k < e->extra->read_count; ++k)
                 {
                     changed = x[k].name == name &&
@@ -1120,6 +1123,12 @@ static litryn_result dirty_chunks(walk *w, const litryn_driver_change *change, l
             }
             done = name == UINT64_MAX;
             floor = done ? name : name + 1;
+            if (!changed)
+            {
+                litryn_key_cursor_seek(last->index.tree[READS], (litryn_key_pair){.key = floor},
+                                       &c);
+                p = done ? NULL : litryn_key_cursor_get(&c);
+            }
         }
     }
     if (out->length == change->position_count)

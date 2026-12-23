@@ -331,6 +331,8 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     TRY(litryn_linebreak_get(input, &breaks));
     TRY(litryn_typesetting_get(breaks.typesetting, &text));
     TRY(litryn_text_itemization_get(text.itemization, &items));
+    litryn_text_near near = {0};
+    items.near = &near;
     if (pi >= text.paragraph_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -408,10 +410,8 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         N(d->drop_cap);
         N(d->specified & (1u << LITRYN_PUBLISHING_DROP_CAP_LETTERS) ? d->drop_cap_letters : 1);
         const litryn_typography_context *cap =
-            d->drop_cap_context
-                ? litryn_typography_context_at(items.typography, d->drop_cap_context - 1)
-                : NULL;
-        if (d->drop_cap_context && !cap)
+            litryn_typography_cap_context(items.typography, d, ip->context);
+        if (d->cap_from_scope && !cap)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -465,7 +465,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         /* Whether it is in the \\nobreak body of the item before: bodies side by side keep the
          * break between them (LANGUAGE "its edges stay as they are"). */
         N(previous != SIZE_MAX &&
-          litryn_typography_nobreak_joins(items.typography, previous, it->context));
+          litryn_typography_nobreak_joins(items.typography, &near.contexts, previous, it->context));
         previous = it->context;
         if (!spans)
         {
@@ -505,8 +505,7 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             const litryn_text_mapping m_value =
                 litryn_text_mapping_at(&items, &mapping_at, it->first_mapping + j);
             const litryn_text_mapping *m = &m_value;
-            const litryn_typography_context *c =
-                litryn_typography_context_at(items.typography, m->context);
+            const litryn_typography_context *c = litryn_text_context_at(&items, m->context);
             if (!c)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -522,28 +521,26 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             }
             N(m->role);
             TRY(named_style(w, names, items.typography, m->context, context_key(c->values)));
+            const size_t lines = litryn_typography_twin(c, m->context);
+            const size_t own_scope = litryn_typography_scope(c, m->context);
             const litryn_typography_context *twin =
-                lined && c->first_line
-                    ? litryn_typography_context_at(items.typography, c->first_line - 1)
-                    : NULL;
+                lined && lines ? litryn_text_context_at(&items, lines - 1) : NULL;
             if (lined)
             {
                 N(twin != NULL);
             }
             if (twin)
             {
-                TRY(named_style(w, names, items.typography, c->first_line - 1,
-                                context_key(twin->values)));
+                TRY(named_style(w, names, items.typography, lines - 1, context_key(twin->values)));
             }
             N(c->values->decoration);
             N(c->nobreak); /* \\nobreak removes break opportunities. */
             /* Its paragraph's tab stops, which its tabs carry, leaders included: once per scope. */
-            N(c->paragraph_scope != scope);
-            if (c->paragraph_scope != scope)
+            N(own_scope != scope);
+            if (own_scope != scope)
             {
-                scope = c->paragraph_scope;
-                const litryn_typography_context *owner =
-                    litryn_typography_context_at(items.typography, scope);
+                scope = own_scope;
+                const litryn_typography_context *owner = litryn_text_context_at(&items, scope);
                 litryn_tab_stops stops = {0};
                 if (owner && !litryn_tab_table_stops(
                                  litryn_typography_tab_lists(items.typography),

@@ -9,7 +9,7 @@ import { browserStorage } from '../state/preferences';
 import { licenseEmbedding, loadLicences } from '../state/embedding_licences';
 import { adopt } from './session_adopt';
 import { command } from './session_command';
-import { follow, typedOver } from './source_following';
+import { followers } from './source_following';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
 import type { Places } from './source_queue';
 import * as queries from './session_queries';
@@ -46,6 +46,7 @@ type Fields = Pick<
     | 'following'
     | 'wantedRender'
     | 'sourceBoundary'
+    | 'sourceMoves'
     | 'inFlightSource'
     | 'querying'
 >;
@@ -61,6 +62,11 @@ export interface SessionService extends Fields {
     queueSource(changes: ChangeSet, group?: string, typing?: number, places?: Places): void;
     /** Queues the source typed behind what was typed on the page, which has ended. */
     follow(): void;
+    /** Resolves once the source held behind what was done before it, if any, is queued. */
+    followed(): Promise<void>;
+    /** Runs `run`, which writes where the person was when they gave it, ahead of source typed
+     * since. */
+    ahead<T>(run: () => Promise<T>): Promise<T>;
     /** Whether that source touches the text at a page target. */
     typedOver(target: string[]): Promise<boolean>;
     scheduleRender(immediate?: boolean): void;
@@ -228,6 +234,7 @@ function fields(state: SessionState): Fields {
         'following',
         'wantedRender',
         'sourceBoundary',
+        'sourceMoves',
         'inFlightSource',
         'querying',
     ] as const;
@@ -265,12 +272,6 @@ export function createSessionService(deps: SessionDeps): SessionService {
     }) as SessionService;
 }
 
-/** Source typed behind what was typed on the page (core/source_following.ts). */
-const behindPage = (s: Session): PropertyDescriptorMap => ({
-    follow: { value: () => follow(s), enumerable: true },
-    typedOver: { value: (target: string[]) => typedOver(s, target), enumerable: true },
-});
-
 /** The shown publication's pages still pending, completed (PUBLISHING "Pending pages"). */
 const pendingPages = (s: Session): PropertyDescriptorMap => ({
     completePages: { value: () => completePages(s), enumerable: true },
@@ -290,7 +291,7 @@ function methods(s: Session): PropertyDescriptorMap {
         queueSource: value((changes: ChangeSet, group?: string, typing?: number, places?: Places) =>
             queueSource(s, changes, group, typing, places),
         ),
-        ...behindPage(s),
+        ...Object.getOwnPropertyDescriptors(followers(s)),
         scheduleRender: value((immediate?: boolean) => scheduleRender(s, immediate)),
         pump: value(() => pump(s)),
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),

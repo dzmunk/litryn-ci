@@ -53,6 +53,11 @@ for equal counts, the suffix, even if the boundaries moved. One cycle
 suffices for matching periods. For periods p and q, agreement over p+q
 positions proves the q-cycle agrees with its shift by p. Shorter overlaps
 are checked in full. Placement keys start at the cursor's actual phase.
+They own the wraps' blocks and the regions' shapes too. How they differ from
+a flow's is one stretch of regions (`litryn_optimizer_rooms_changed`): from the
+one before the first whose column is other, as a keep asks the next region's
+extent, to the last whose column, wrap or shape is. Past it an equal cursor
+places text as before.
 
 The exact search state retains both region and used
 height, as well as line count and the existing fitness/prefix state. A candidate is
@@ -91,15 +96,16 @@ cannot fit may become overset rather than weakening its declared constraints.
 
 ### Uniform breaks kept
 
-In uniform flow (every region and the virtual suffix one measure, the interactive fast index) a
-paragraph's breaks are the uniform search's, which reads neither its cursor, its floor nor its
-cut; the exact flow placement then places them (`uniform_breaks`, the forced path). A keep group
+A paragraph set free ([below](#free-and-beside)) takes the uniform search's breaks, which read
+neither its cursor, its floor nor its cut; the exact flow placement then places them
+(`uniform_breaks`, the forced path). A keep group
 set again, for a widow's cut or a higher floor, therefore keeps each of its paragraphs' uniform
-searches from its first placement in this build, their forced paths, plans, kept lines and kept
+searches from its first placement in this build, one for each measure it was tried at, their
+forced paths, plans, kept lines and kept
 records (`group_uniform_breaks`), and places them again; it searches none again. The count is
 `uniform_breaks_kept`. A paragraph barring `hyphenate-across` hyphens searches again, its search
-reading the bars; unequal measures, drop caps, lanes, spans and forced first lines take the exact
-search, which reads the placement, and search again. A paragraph's work counts its kept search
+reading the bars; one set beside what it meets, drop caps, lanes, spans and forced first lines take
+the exact search, which reads the placement, and search again. A paragraph's work counts its kept search
 once. With `reuse_verify` each kept search is made again and must find the same breaks, plan and
 kept lines, so a cut group places as cold.
 
@@ -129,6 +135,47 @@ a source policy: there is no `line-breaking` field, and every authored
 paragraph-wide composition uses this optimizer (see
 [TEXT_COMPOSITION](TEXT_COMPOSITION.md#settings-and-defaults)).
 
+
+## Free and beside
+
+A paragraph in a flow is set *free* where it stands so: as if every region had one measure and
+nothing stood in any. Its breaks then read no placement. They are the uniform search's, which width
+retirement bounds; its plan holds wherever the paragraph goes, and the next edit resumes its search.
+Only a paragraph whose lines meet something is set *beside* it, by the exact search, whose states
+hold where they stand. The rule is the layout's own, the same in the reference build, an
+interactive one and a warm one (`set_paragraph_where` in `paragraph_optimizer_internal.c`):
+
+1. The paragraph is set free at the measure of the region its first line would start in, a
+   footnote's body at the notes', and placed.
+2. It stands free where each of its lines is in a region of that measure, no wrap's block meets the
+   line's band, and a shaped region leaves it that whole measure (`litryn_optimizer_line_free`).
+   It is then set.
+3. Where a line is not, and its first line went on to a region of another measure, it is set free
+   once more, at that one.
+4. Otherwise it is set beside: each line asks for the measure its place leaves (`region_measure`).
+
+So a wrap, a shape or a column of another width changes the breaks of the paragraphs that meet it
+and of no other, and an object that moves past text it does not meet moves none of that text's
+breaks. A choice between equal paths of a paragraph set free never reads where they stand
+(`litryn_optimizer_better`): the paragraph would else depend on its place. In a flow of one measure
+with no wrap and no shaped region (`uniform_flow`) every paragraph stands free as it is set. A
+drop cap, a forced first line and a line-by-line composer set free take their own searches at the
+free measure; lanes and spans, which text layout admits in such a flow alone, have a measure of
+their own.
+
+A paragraph that does not stand free costs its uniform search more, counted in
+`unfree_paragraphs`, and none where the store holds the plan that set it beside: its key holds what
+the regions from its cursor on hold, so an equal key meets it again, and it is taken before any try
+(`litryn_optimizer_reuse_load`). Plans found and missed count a paragraph as it is set at last.
+
+`tests/paragraph_optimizer_free_cases.h` draws flows of regions of up to three widths, wraps' blocks
+and shapes, with spacing, indents, keeps and both composers, and edits their text, blocks and
+regions. After each step the reference, the interactive build, the complete traversal, a warm
+build and a verified one set the same lines at the same places, and an independent reading of the
+rule above (`free_rule`) finds the same paragraphs free and beside. Where a word cannot fit, the
+search beside takes the window of lines and the reference does not; there the warm builds are
+compared with the interactive one. The suite runs 60 flows of 12 steps
+(`--free-and-beside FROM COUNT` others).
 
 ## Equal-measure inline reuse during finite flow
 
@@ -174,7 +221,7 @@ height above the baseline and maths' depth below it, as composition rounds them 
 for a hanging marker, as line geometry measures an object's fragment. A length
 composition would refuse is left uncertified, so such a line is composed and refused there.
 
-In a story of unequal measures, with a wrap or without one, a paragraph's search first runs
+The search of a paragraph set beside what its lines meet first runs
 in its window (the places where a line has its region's measure and meets no wrap), its states merged there, and proves the result
 holds or searches again in full, bounded by the window's best path. A relaxed search, every
 state merged, runs first and bounds the window's search too: a state worse in overflow, or
@@ -486,10 +533,10 @@ selects a comparison: complete key bytes must also match. No paragraph ordinal,
 source handle, source offset, occurrence permission or publication is cached as
 identity. Those values are deliberately reacquired by ordinary current-owner replay.
 
-In uniform flow (every region and the virtual suffix one measure, the interactive fast
-index), both paragraph-wide and line-oriented composition can select breaks independently
-of placement. The key names the composer, the measure, the paragraph's transition, spacing
-and environment words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. A plan
+A paragraph set [free](#free-and-beside), paragraph-wide or line by line, has breaks
+independent of its placement: it is position-free. Its key names the composer, the measure it is
+set at, the paragraph's transition, spacing and environment words, but not the incoming cursor,
+the regions, what stands in them, its keep floor or its widow cut. A plan
 says how its paragraph is set and what it adds to the cursor it starts from
 (`litryn_optimizer_cursor_step`), never where it stands: its start is derived from its generation's
 starts (`src/paragraph_starts.h`). Beside the key it keeps what its placement reads that is its own (its first line's
@@ -497,7 +544,8 @@ metrics and floor, its notes), its floor and its cut; a keep that moves it finds
 the move. A paragraph that starts at the cursor it started from, with those equal, the regions from
 there on equal and any carried note lines as high, stands as it stood (`stands` in
 `paragraph_reuse.c`): its generation's one, or the one at its place from the front or the back in the
-store's last generation or its partner's. A paragraph whose kept placement stayed
+store's last generation or its partner's. In a flow with wraps, shaped regions or two measures it is
+kept or moved only where its lines, at their new places, stand free there too (`stays_free`). A paragraph whose kept placement stayed
 inside its start region, with no break before it, no start floor that moves it, both starts
 region tops or neither (a top drops the before-space), and its whole extent (spacing included)
 ending strictly inside a region of the same width and height from the current cursor too, is
@@ -524,8 +572,9 @@ plan holds by construction. So a paragraph that gains a line leaves every later
 paragraph's plan reusable: moved, and placed again only where a region boundary falls inside it
 (at 50 pages 37 of 218 later paragraphs, composition on such an edit 18-21 to 7-15 ms; the
 opening's final pass places 132 fewer).
-Elsewhere finite-flow keys include the incoming region/used-height cursor, region count and
-exact remaining widths/heights (including the virtual suffix's width), paragraph spacing,
+The key of a paragraph set beside what its lines meet, and of one that is not position-free for
+another reason, includes the incoming region/used-height cursor, region count, the wraps' blocks and
+shapes from there on and exact remaining widths/heights (including the virtual suffix's width), paragraph spacing,
 and optional exact per-paragraph environment words, and a changed earlier paragraph
 invalidates successors until both their inputs and incoming flow state converge exactly.
 The native frame producer supplies resolved strut above/below values; the global
@@ -549,8 +598,8 @@ final advances, suppression, capacities, residuals, allowances, origins and over
 are checked by the existing optimizer replay. Cached lines do not masquerade as
 fresh intrinsic certificates. Geometry, pagination, mapping capture and every native
 edit target/stop are rebuilt, including later pages moved by an earlier edit. Width
-changes miss. Uniform pagination can reuse inline plans after height changes;
-finite-flow search also keys height and incoming vertical state because these can
+changes miss. A paragraph set free keeps its inline plan after a height changes; one set beside
+what its lines meet also keys height and incoming vertical state, because these can
 change the available line widths and selected breaks.
 Font-owner replacement drops the session store; policy/capacity/language/style/face
 changes are exact-key misses. New/Open destroys the live session and its store.
@@ -585,15 +634,15 @@ and resources compose, and the fuzz target of every source it makes.
 
 A split paragraph's lines (`split`, LANGUAGE §4) have its lane's measure, which is not the
 index's: like a drop cap's or a span's, it is searched by the exact search, and the story's other
-paragraphs keep the uniform route. Its lane's measure is one wherever it stands (its identity
+paragraphs are set free. Its lane's measure is one wherever it stands (its identity
 holds its lanes, gutter and lane width), so its plan is position-free: found elsewhere, its lines
 are its forced path at that measure and its lanes are placed afresh from the cursor
 (`litryn_optimizer_place_lanes`); kept in place or moved within one region as any other plan. A
 keystroke that adds a line before the split paragraphs of `split-paragraphs.litryn` reuses 8 of
 its 11 plans, against 5 when a split paragraph keyed its cursor.
 
-With footnotes (LANGUAGE §8) the breaks are still the measure's, so a footnoted paragraph in a
-uniform flow is position-free: its key holds its content and measure, a body's the notes' measure,
+With footnotes (LANGUAGE §8) the breaks are still the measure's, so a footnoted paragraph set
+free is position-free: its key holds its content and measure, a body's the notes' measure,
 and its plan keeps its own notes' mark offsets and line heights beside it. Marks are checked in ascending
 order once. A plan's own notes and the line search find the first mark at or after their start
 by binary search, then visit only marks strictly before their end. A plan placed elsewhere replays
@@ -626,7 +675,12 @@ a body is made only by the search, or the exact placement replay, of its paragra
 generation (`src/paragraph_walk.c`): it searches the edited paragraphs alone, and the replacement
 generation takes every plan it does not replace by reference, so where a plan's lines start in the
 story is the sum of the line counts before it, never stored. The edit is taken only when the
-last generation holds a plan for every paragraph. The default store has no
+last generation holds a plan for every paragraph.
+A change of the regions alone (an object with a wrap moved, a frame sized) is the same walk with no
+paragraph edited. A plan keeps how many regions past its start its lines were tried in (`reach`), a
+generation how many a keep group read (`reads_on`). So the walk starts at the first group that read
+a region that changed, and ends at the first one past them all that starts from the cursor it started
+from: it costs the text between the first change and the last, whatever stands before and after. The default store has no
 entry, line or key-byte bound (DEVELOPMENT "No artificial limits"): a fixed bound saturated, and every later paragraph then
 searched again on each keystroke (a 440-page story's 15,800 lines exceeded the former 16,384-entry
 and 32 MiB bounds). A store may still carry explicit bounds
@@ -1130,7 +1184,7 @@ so the capacity corpus generates positive advances (STATUS, *Pending*).
   fragments' policy), its letter spacing and the pair joining it, an added original piece's
   glyph scaling and pairs, the desired spacing the longer line has beyond the shorter (exactly),
   and fixed tracking at its least.
-- Otherwise, as for an uncertified policy, the segment restarts with complete traversal.
+- Otherwise the segment restarts in the [window of lines](#window-of-lines).
 
 A hyphenate limit keeps the route. The midpoint m is a soft base break, which ends every run of
 hyphenated lines, so the split path reaches m with a run of zero; its line from m to d is barred
@@ -1148,7 +1202,7 @@ byte and share a measure, the split's second part takes T > 0, and no extra line
 line to another measure, so the inequality holds unchanged. Each edge's facts, its fit and its
 discharge target its own group's measure; a paragraph whose first indent leaves either measure
 at the margin or below keeps complete traversal. The paragraph's breaks still depend on its
-measure alone, so its plan stays position-free in a uniform story.
+measure alone, so its plan stays position-free.
 
 Protrusion ([optical margin alignment](TEXT_COMPOSITION.md#optical-margin-alignment)) keeps this
 route. A line's target is its measure plus the allowances it counts (both edges' on an optically
@@ -1203,7 +1257,7 @@ the text to that break and patches the probe; shaping signs what chooses the bre
 the paragraph's indents, its composition, its hyphenation word rules and zone, and the reuse
 identity), so an unchanged paragraph keeps its break and shaping with
 no probe. Such a paragraph is placed by the exact search through the index, like a drop cap's,
-and is not position-free; the story's other paragraphs keep the uniform route. Where the
+and is not position-free; the story's other paragraphs are set free. Where the
 regions' measures differ (columns can differ by a layout unit's rounding), the break is chosen at
 the narrowest, as split's lanes and span's regions are measured, so the line fits wherever the
 paragraph lands.
@@ -1213,8 +1267,8 @@ widths and checks the chosen one is the last without overflow.
 Contract change: an operational failure or checked-arithmetic overflow that only an
 uninspected, provably losing edge could raise is no longer observed there. Any input the
 reference route composes selects identical lines, and required policy inspection still
-precedes every inspected edge. Unequal measures keep complete traversal, because an extra
-line can move later lines to a narrower measure.
+precedes every inspected edge. A paragraph set beside a wrap or across two measures takes no width
+retirement, because an extra line can move later lines to a narrower measure.
 
 `tests/paragraph_optimizer_capacity_cases.h` compares this route, the reference build and
 complete traversal over a seeded corpus (widths, unequal measures, indents, hyphenation,
@@ -1836,7 +1890,9 @@ The separately optional `reconstructed_spacing_intrinsic` entry admits actual
 shaped ORIGINAL-space metrics, including changed suppressed suffixes. A retained
 ordinary reconstruction owns both patches. Reuse reruns admission with the actual
 line start and incoming floor: both must precede its LEFT start, and canonical
-success must have required a concat-safe join above its original run/line floor.
+success must have required a concat-safe join above its original line floor or have reached its
+run's start, where the probes of every such line end (a space after a bold word or an inline
+object begins a run).
 This preserves retry probes and BOT/EOT flags without normalizing floors. The
 selected request reconstructs again and compares every patch/cluster/glyph field
 before ordinary final replay. Each preparation and verification consumes a
@@ -1962,13 +2018,15 @@ lines where it does not (next section), so a paragraph's work grows with its len
 
 In a flow, an overfull line retires its start's state (`flow_retirement_applies`): no path with
 no overflow goes through it, and none through a longer line from it, which is no narrower. Lines
-of one height fall where the overfull one fell, beside a wrap too, so its overflow decides. A
-paragraph whose lines have other heights (inline objects of other sizes) may set a longer line
-elsewhere, so its state retires only where the line overflows the widest measure any region gives
-it (`flow_widest`; a flow with no region gives every line the text's measure), except in a shaped
-frame, whose room follows a line's height. Without that bound every start would stay open to the
-paragraph's end and each pair of its breaks be composed; `tests/flow_capacity.mjs` holds it
-(`objects-unplaced`, `objects-unequal`), and the optimizer suite in a flow with no region.
+of one height fall where the overfull one fell, beside a wrap and in a shape too, so its overflow
+decides. A paragraph whose lines have other heights (inline objects of other sizes, a footnote's
+mark) may set a longer line elsewhere, so its state retires only where the line overflows the
+widest measure any region gives it (`flow_widest`; a flow with no region gives every line the
+text's measure). A wrap's stretch and a shape's room are part of their region's measure. Without
+that bound every start would stay open to the paragraph's end and each pair of its breaks be
+composed: a page's worth of text round an outlined ellipse, one footnote in it, took 17 s, and takes
+0.4 s. `tests/flow_capacity.mjs` holds it (`objects-unplaced`, `objects-unequal`,
+`objects-outlined`), and the optimizer suite in a flow with no region.
 
 ## Window of lines
 
@@ -1984,9 +2042,10 @@ keeps each start within a window of lines instead (`LITRYN_OPTIMIZER_LINE_WINDOW
   margin or below, glyph scaling not certified); the reference build and the complete traversal of
   a uniform paragraph search it in full, the definition width retirement must equal; to glyph
   scaling or letter
-  spacing with lines of unequal measures (per-line measures, or a story's frames of other
-  measures, wraps or shaped frames), which flow retirement does not bound, decided from the
-  request alone so every route keeps the same states (`scaled_unequal`); and to a search
+  spacing with lines of unequal measures (per-line measures, or a paragraph set beside a wrap, a
+  shaped frame or frames of other measures), which flow retirement does not bound, decided from the
+  request and how the paragraph is set alone so every route keeps the same states
+  (`scaled_unequal`); and to a search
   repeated without retirement: the uniform route's restart where retirement's exchange is not
   discharged, and a flow's last pass where retirement found overflow unavoidable.
 - **Open starts.** The flow search visits only open starts: one whose every state retired, or
@@ -2038,8 +2097,8 @@ edit, searches from there, and takes the last search's selection past the point 
 frontier is the kept one's (`paragraph_resume.c`; `resumed_search` and `search_segment` in
 `paragraph_optimizer_fast.c`):
 
-- **Kept.** Each search of a whole paragraph in the interactive index (the uniform route, the
-  paragraph one mandatory segment) is kept: the setting pass, every tolerance pass and hyphen-free
+- **Kept.** Each search of a whole paragraph in the interactive index (the uniform route of a
+  paragraph set free, the paragraph one mandatory segment) is kept: the setting pass, every tolerance pass and hyphen-free
   pass that failed before it, and a search with retirement that restarted (kept up to its
   restart, with no selection). The searches of one making of a paragraph form its kept record, a
   list held by reference with its plan in the plan store; it goes wherever the plan goes. What a

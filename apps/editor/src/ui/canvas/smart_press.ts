@@ -8,7 +8,7 @@ import type { CanvasObject } from '../../edits/object_change';
 import { objectKey, toLocal, worldOf } from '../../edits/geometry';
 import { paintedImage } from './painted';
 import type { SignedInches } from '../../protocol';
-import type { Gestures, Installation } from './installation';
+import type { CanvasPorts, Gestures, Installation } from './installation';
 
 const REACHED = '[data-publishing-free], [data-publishing-in-text], [data-publishing-object]';
 type Placed = { node: number | null; lengths: (SignedInches | null)[] };
@@ -194,20 +194,21 @@ export function installSmartPress(inst: Installation, gestures: Gestures) {
     );
 }
 
-/** A press on the page's own paint, not on a layer the canvas drew over it (an object's handle,
- * an object in text, a guide), with the Text or Select tool: the object in text chosen is chosen
- * no more, so the caret the press places takes the text back. */
-export function installInTextRelease(inst: Installation, drawn: (at: Node) => boolean) {
-    inst.context.root.addEventListener(
-        'pointerdown',
-        (event) => {
-            // A read in flight holds no choice: the press leaves the object all the same.
-            if (!event.isTrusted || event.button !== 0) return;
-            // The page's own window: its nodes are not this window's Node.
-            const at = event.target as Node | null;
-            if (!at || drawn(at)) return;
-            inst.ports.leaveInText?.();
-        },
-        { capture: true, signal: inst.signal },
-    );
+/** A press on the page's own paint, not on a layer the canvas `drew` over it (an object's handle, an
+ * object in text, a guide), with the Text or Select tool, also while a publication is on its way to
+ * the page: the object in text chosen is chosen no more, so the caret the press places takes the
+ * text back. On a page of a paginate's text, which `flows`, it always places one: Select gives way
+ * to the Text tool with nothing chosen too. */
+export function releaseInText(
+    event: Event,
+    drew: readonly Element[],
+    flows: readonly boolean[],
+    leave: CanvasPorts['leaveInText'],
+) {
+    const at = event.target as Element | null;
+    if (!event.isTrusted || (event as PointerEvent).button !== 0 || !at) return;
+    if (drew.some((layer) => layer.contains(at))) return;
+    const page = at.closest?.('svg.page');
+    const index = page ? [...page.ownerDocument.querySelectorAll('svg.page')].indexOf(page) : -1;
+    leave?.(undefined, !flows[index]);
 }

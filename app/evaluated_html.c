@@ -673,26 +673,26 @@ static void value(writer *w, const litryn_evaluated_snapshot *v, litryn_command_
 /* Context i: in a unit from context `unit` on (snapshot 6), a basis in the same unit is written
  * as -(1 + its place in the unit), so the unit's bytes depend on its contexts alone; any other
  * basis, and every basis where `unit` is SIZE_MAX, is its index. */
-static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v, size_t i,
-                                  size_t unit)
+static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v,
+                                  litryn_typography_cursor *at, size_t i, size_t unit)
 {
     {
-        const litryn_typography_context c = v->contexts[i];
-        const litryn_quantity_rational r = c.values->font_size.absolute;
+        const litryn_typography_context *c = litryn_typography_context_in(v->contexts, at, i);
+        const litryn_quantity_rational r = c->values->font_size.absolute;
         /* Native inspector metadata admits 0..1e6 pt without applying a CSS
          * font to the outline surface.
          * Exact coefficients remain below.
          * Long double is display-only; no native value is rounded for inspection. */
         const long double pt = 72.0L * (long double)r.numerator / (long double)r.denominator;
-        if (r.negative || r.denominator == 0 || c.values->font_size.em.numerator != 0 ||
+        if (r.negative || r.denominator == 0 || c->values->font_size.em.numerator != 0 ||
             pt < 0.0L || pt > 1000000.0L)
         {
             return LITRYN_ERROR_LIMIT;
         }
         raw(w, "{\"family\":");
-        hex(w, v->context_text + c.values->font_family.offset, c.values->font_family.length);
+        hex(w, litryn_evaluated_text(v, c->values->font_family), c->values->font_family.length);
         raw(w, ",\"language\":");
-        hex(w, v->context_text + c.values->language.offset, c.values->language.length);
+        hex(w, litryn_evaluated_text(v, c->values->language), c->values->language.length);
         char decimal[48];
         const litryn_u64 scaled = (litryn_u64)(pt * 1000000000.0L + 0.5L);
         (void)snprintf(decimal, sizeof(decimal), "%" PRIu64 ".%09" PRIu64,
@@ -702,12 +702,14 @@ static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v,
         raw(w, ",\"exact\":");
         rational(w, r);
         raw(w, ",\"bold\":");
-        raw(w, c.values->weight == LITRYN_TYPOGRAPHY_BOLD ? "true" : "false");
+        raw(w, c->values->weight == LITRYN_TYPOGRAPHY_BOLD ? "true" : "false");
         raw(w, ",\"italic\":");
-        raw(w, c.values->style == LITRYN_TYPOGRAPHY_ITALIC ? "true" : "false");
+        raw(w, c->values->style == LITRYN_TYPOGRAPHY_ITALIC ? "true" : "false");
         raw(w, ",\"strike\":");
-        raw(w, (c.values->decoration & LITRYN_TYPOGRAPHY_STRIKE) != 0 ? "true" : "false");
+        raw(w, (c->values->decoration & LITRYN_TYPOGRAPHY_STRIKE) != 0 ? "true" : "false");
         raw(w, ",\"suppliers\":[");
+        size_t bases[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
+        litryn_typography_bases(v->contexts, at, i, bases);
         for (size_t j = 0; j < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++j)
         {
             if (j)
@@ -715,14 +717,13 @@ static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v,
                 raw(w, ",");
             }
             raw(w, "[");
-            number(w, (size_t)c.properties[j].owner.domain);
+            number(w, (size_t)c->properties[j].owner.domain);
             raw(w, ",");
-            number(w, (size_t)c.properties[j].rank);
+            number(w, (size_t)c->properties[j].rank);
             raw(w, ",");
-            number(w, (size_t)c.properties[j].contribution);
+            number(w, (size_t)c->properties[j].contribution);
             raw(w, ",");
-            const size_t basis = litryn_typography_basis(v->contexts, v->context_count, i,
-                                                         (litryn_typography_property)j);
+            const size_t basis = bases[j];
             if (unit != SIZE_MAX && basis != SIZE_MAX && basis >= unit)
             {
                 raw(w, "-");
@@ -741,13 +742,14 @@ static litryn_result context_data(writer *w, const litryn_evaluated_snapshot *v,
 
 static litryn_result contexts_data(writer *w, const litryn_evaluated_snapshot *v)
 {
+    litryn_typography_cursor at = {0};
     for (size_t i = 0; i < v->context_count; ++i)
     {
         if (i)
         {
             raw(w, ",");
         }
-        const litryn_result r = context_data(w, v, i, SIZE_MAX);
+        const litryn_result r = context_data(w, v, &at, i, SIZE_MAX);
         if (r != LITRYN_OK)
         {
             return r;
@@ -766,6 +768,7 @@ static litryn_result contexts_units(writer *w, const litryn_evaluated_snapshot *
     /* Units known for this view: their firsts are these (litryn_snapshot_context_firsts). */
     const bool known = story && story->context_units && story->context_unit_count == count &&
                        (!count || !memcmp(story->context_firsts, firsts, count * sizeof(size_t)));
+    litryn_typography_cursor at_context = {0};
     for (size_t k = 0; k < count; ++k)
     {
         const size_t first = firsts[k];
@@ -794,7 +797,7 @@ static litryn_result contexts_units(writer *w, const litryn_evaluated_snapshot *
                 {
                     raw(w, ",");
                 }
-                const litryn_result r = context_data(w, v, i, first);
+                const litryn_result r = context_data(w, v, &at_context, i, first);
                 if (r != LITRYN_OK)
                 {
                     return r;

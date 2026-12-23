@@ -10,6 +10,7 @@ import { amountRatio, readAmounts, spellAmounts } from '../../edits/protrusion_a
 import { button } from '../kit/button';
 import { type Hooked, flag, make } from '../kit/dom';
 import { type KitField, type KitTextField, fieldShell } from '../kit/field';
+import { pointed } from '../kit/quantity';
 
 type Row = { element: HTMLElement; characters: HTMLInputElement; sides: HTMLInputElement[] };
 
@@ -18,7 +19,7 @@ const SIDES = ['Left', 'Right'] as const;
 /** A row's boxes as typed: its entry, null while it is incomplete, or a refusal. */
 function rowEntry(row: Row): AmountEntry | null | string {
     const characters = row.characters.value;
-    const [left, right] = row.sides.map((box) => box.value.trim());
+    const [left, right] = row.sides.map((box) => pointed(box.value).trim());
     if (!characters && !left && !right) return null;
     const sides = [left, right].map((typed) => (typed ? amountRatio(typed) : undefined));
     if (sides.some((side) => side === null)) return say('edits.protrusion-amounts');

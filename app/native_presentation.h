@@ -118,8 +118,9 @@ typedef struct litryn_live_native_policy
     size_t exact_from;
     size_t exact_prefix;          /* See litryn_text_display_request.exact_prefix. */
     size_t asked_from, asked_end; /* See litryn_text_display_request.asked_from. */
-    /* Rechecking a retained story against its paint: borrow its exact page set for this
-     * capture only, as in litryn_text_display_request. */
+    /* Rechecking a retained story against its paint: its exact pages given, not decided,
+     * borrowed for this capture only (litryn_text_display_request.exact_given). */
+    bool exact_given;
     const bool *exact_pending;
     /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
      * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop

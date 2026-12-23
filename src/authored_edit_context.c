@@ -2453,6 +2453,174 @@ litryn_result litryn_edit_anchor_placement(const litryn_authored_text_edit_reque
     return status;
 }
 
+static litryn_result position_child_info(const litryn_authored_result *result,
+                                         litryn_authored_handle parent, size_t index,
+                                         litryn_authored_handle *out,
+                                         litryn_authored_node_info *info,
+                                         litryn_authored_edit_measurement *work)
+{
+    litryn_result status = litryn_authored_result_child(result, parent, index, out);
+    ++work->authored_records_inspected;
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(result, *out, info);
+        ++work->authored_records_inspected;
+    }
+    return status;
+}
+
+litryn_result litryn_edit_blank_to_edge(const litryn_authored_text_edit_request *request, size_t at,
+                                        size_t bound, bool *out,
+                                        litryn_authored_edit_measurement *measurement)
+{
+    const bool back = bound < at;
+    *out = true;
+    while (*out && at != bound)
+    {
+        char byte;
+        const litryn_result status = litryn_source_copy(request->source, request->expected_revision,
+                                                        back ? at - 1 : at, 1, &byte);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        ++measurement->source_bytes_copied;
+        ++measurement->context_bytes_inspected;
+        *out = byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+        at = back ? at - 1 : at + 1;
+    }
+    return LITRYN_OK;
+}
+
+/* Moves *cursor past `child` where it is a free anchor, or blank text or a separator, with only
+ * blank bytes before it; *out false otherwise. */
+static litryn_result free_anchor(const litryn_authored_text_edit_request *r,
+                                 litryn_authored_handle child,
+                                 const litryn_authored_node_info *info, size_t *cursor, size_t end,
+                                 bool *out, litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    litryn_authored_origin origin;
+    litryn_result status = litryn_edit_node_whole(r->result, child, &origin);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || origin.start > end || origin.length > end - origin.start)
+    {
+        return status;
+    }
+    if (origin.start + origin.length <= *cursor || info->flags || info->issue_count)
+    {
+        *out = origin.start + origin.length <= *cursor; /* Before it. */
+        return LITRYN_OK;
+    }
+    if (info->kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return info->kind == LITRYN_AUTHORED_TEXT ||
+                       info->kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR
+                   ? litryn_edit_blank_to_edge(r, *cursor, origin.start + origin.length, out, work)
+                   : LITRYN_OK;
+    }
+    litryn_authored_construct_info construct;
+    status = litryn_authored_result_construct(r->result, child, &construct);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || !construct.complete || origin.start < *cursor ||
+        construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED)
+    {
+        return status;
+    }
+    litryn_edit_anchor place;
+    status = litryn_edit_anchor_placement(r, child, info->entry_count, &place, work);
+    if (status != LITRYN_OK || place != LITRYN_EDIT_FREE)
+    {
+        return status;
+    }
+    status = litryn_edit_blank_to_edge(r, *cursor, origin.start, out, work);
+    *cursor = status == LITRYN_OK && *out ? origin.start + origin.length : *cursor;
+    return status;
+}
+
+litryn_result litryn_authored_free_run(const litryn_authored_text_edit_request *r,
+                                       litryn_authored_handle content, size_t end, size_t *cursor,
+                                       litryn_authored_edit_measurement *work)
+{
+    litryn_authored_node_info body;
+    litryn_result status = litryn_authored_result_node(r->result, content, &body);
+    ++work->authored_records_inspected;
+    bool passes = status == LITRYN_OK;
+    for (size_t i = 0; passes && i < body.child_count; ++i)
+    {
+        /* One alone on its line is the body's own, those on a line with others a paragraph's. */
+        litryn_authored_handle own;
+        litryn_authored_node_info info;
+        status = position_child_info(r->result, content, i, &own, &info, work);
+        const bool line = status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH;
+        const size_t count = line ? info.child_count : 1;
+        passes = status == LITRYN_OK;
+        for (size_t j = 0; passes && j < count; ++j)
+        {
+            litryn_authored_handle child = own;
+            status = line ? position_child_info(r->result, own, j, &child, &info, work) : status;
+            status = status == LITRYN_OK ? free_anchor(r, child, &info, cursor, end, &passes, work)
+                                         : status;
+            passes = passes && status == LITRYN_OK;
+        }
+    }
+    return status;
+}
+
+/* The free anchors ending the first `count` children of `node`, each parted from what follows it by
+ * a line ending: *from moves back to the start of the first; *all when they are all it holds there
+ * but spaces and line endings. */
+static litryn_result free_back(const litryn_authored_text_edit_request *r,
+                               litryn_authored_handle node, size_t count, size_t *from, bool *all,
+                               litryn_authored_edit_measurement *work)
+{
+    litryn_result status = LITRYN_OK;
+    *all = true;
+    while (status == LITRYN_OK && *all && count-- > 0)
+    {
+        litryn_authored_handle child;
+        litryn_authored_node_info info;
+        litryn_authored_origin origin;
+        status = position_child_info(r->result, node, count, &child, &info, work);
+        status = status == LITRYN_OK ? litryn_edit_node_whole(r->result, child, &origin) : status;
+        if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH)
+        {
+            /* Those on one line are a paragraph's. */
+            size_t first = *from;
+            status = free_back(r, child, info.child_count, &first, all, work);
+            *from = *all ? first : *from;
+        }
+        else if (status == LITRYN_OK)
+        {
+            size_t cursor = origin.start;
+            bool blank = true, parted = true;
+            status = free_anchor(r, child, &info, &cursor, *from, all, work);
+            if (status == LITRYN_OK && *all && cursor != origin.start)
+            {
+                status = litryn_edit_whitespace_source_range(
+                    r->source, r->expected_revision, cursor, *from, false, &blank, &parted, work);
+                *all = blank && parted;
+                *from = *all ? origin.start : *from;
+            }
+        }
+    }
+    return status;
+}
+
+litryn_result litryn_authored_free_before(const litryn_authored_text_edit_request *r,
+                                          litryn_authored_handle content, size_t at, size_t *from,
+                                          litryn_authored_edit_measurement *work)
+{
+    *from = at;
+    litryn_authored_node_info body;
+    litryn_result status = litryn_authored_result_node(r->result, content, &body);
+    ++work->authored_records_inspected;
+    litryn_authored_paragraph_gap gap = {.body = content, .slot_count = body.child_count + 1};
+    status = status == LITRYN_OK ? litryn_edit_position_slot(r, &gap, at, work) : status;
+    bool all;
+    return status == LITRYN_OK ? free_back(r, content, gap.slot, from, &all, work) : status;
+}
+
 litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request *request,
                                          litryn_authored_handle body, size_t index,
                                          litryn_authored_handle *child,

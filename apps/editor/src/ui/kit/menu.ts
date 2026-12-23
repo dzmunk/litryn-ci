@@ -15,6 +15,9 @@ export type MenuItem =
           hidden?: boolean;
           /** The command it runs, written as `data-command-id` for the app's own guards. */
           command?: string;
+          /** Chosen with the keys, it gives the keyboard back to the text too, as a choice made
+           * with the mouse does: an item of a toolbar's, as Word's ribbon leaves the keyboard. */
+          returns?: boolean;
           onSelect: () => void;
       })
     | 'separator';
@@ -49,10 +52,11 @@ export function menuEntry(item: Entry, close: Close) {
     applyMenuItem(b, item);
     b.addEventListener('click', (event) => {
         // A choice made with the mouse gives the keyboard back to where the person was editing
-        // (a dialog keeps it); one made with the keys returns it to the menu's control.
-        const pointed = event.detail > 0 && !b.closest('dialog');
-        close(!pointed);
-        if (pointed) b.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+        // (a dialog keeps it), before it runs, so what is typed next follows it; one made with
+        // the keys returns it to the menu's control, unless the item `returns` it too.
+        const back = (event.detail > 0 || !!item.returns) && !b.closest('dialog');
+        close(!back);
+        if (back) b.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
         item.onSelect();
     });
     return b;

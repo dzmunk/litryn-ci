@@ -1909,7 +1909,7 @@ litryn_result litryn_native_edit_capture_create(
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
     litryn_text_display_reader d_read = litryn_text_display_read(&d);
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
-    litryn_text_cursor paragraph = {0};
+    litryn_text_near paragraph = {0};
     s.records.near = &paragraph; /* Its lines read their paragraphs in order. */
     TRY(litryn_native_inspection_get(inspection, &in, &w));
     litryn_native_edit_regions regions = {.reader = {.inspection = inspection},

@@ -26,10 +26,10 @@ try {
             await b.clickElement(selector);
         };
         const original = app.snapshot().projection,
-            inStory = (text) => original.replace('{}', `{${text}}`),
+            inStory = (text) => original.replace('{\n\n}', `{\n${text}\n}`),
             source = inStory('alpha Alpha alphabet alpha');
         await click('.cm-content');
-        await caretAtOffset(b, original.indexOf('{}') + 1);
+        await caretAtOffset(b, original.indexOf('{\n\n}') + 2);
         await b.type('alpha Alpha alphabet alpha');
         await b.wait(
             () => app.snapshot().projection === source && app.snapshot().preview === 'current',

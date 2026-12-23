@@ -15,7 +15,7 @@ export function inTextToolbar(ui: UiContext) {
             if (!target || bar.root.inert) return;
             const { key, owner } = target;
             void ui.commands
-                .run('object.set-in-text', { document: owner.document, key, name, value })
+                .run('object.set-in-text', { document: owner.document, key, name, value }, true)
                 .then((result) => {
                     if (result.kind === 'refused' && shown === target && field.value === value)
                         field.value = target.written[name] ?? '';

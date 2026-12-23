@@ -710,6 +710,10 @@ hold no Lua body (`litryn_authored_reuse_measurement.lua_bodies_replaced`) keeps
 a walk, and `LITRYN_PARAGRAPH_EDITS=full` digests anew. A proposed edit's graph runs Lua only when
 the grant covers that candidate's own Lua. Grants live for the session; opening never restores one.
 
+A grant speaks of Lua bodies, never of the arguments a call gives them, so the page takes no call that
+runs Lua from the clipboard: a paste holding one, or any Lua, is its plain text
+([copied source](EDITING.md#copied-source)). Source is where such a call is written.
+
 Before trust the session composes with `litryn_document_request.untrusted`: nothing is prepared, and
 each reached Lua call, after the native checks of name, kind and place, stands as generated Content
 marked **Needs trust** holding the call's source exactly (inline: the label and the call as `\verb`;

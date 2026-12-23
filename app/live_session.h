@@ -613,6 +613,45 @@ litryn_result litryn_live_edit(litryn_live_session *, litryn_live_edit_target,
                                litryn_live_edit_action, const void *, size_t, litryn_live_update *,
                                litryn_authored_edit_measurement *);
 
+/* Why a paste's source is not in the document, and its plain text is (EDITING "Copied source").
+ * The values travel on the editor's wire: each is fixed, and a new one is appended. */
+typedef enum litryn_live_paste_reason
+{
+    LITRYN_LIVE_PASTE_NONE,        /* It is, or its plain text says as much. */
+    LITRYN_LIVE_PASTE_LIMIT,       /* Longer than LITRYN_FRAGMENT_BYTES. */
+    LITRYN_LIVE_PASTE_DAMAGED,     /* No source that stands alone as text. */
+    LITRYN_LIVE_PASTE_DECLARATION, /* It declares something of the document. */
+    LITRYN_LIVE_PASTE_LUA,         /* It holds Lua, or calls a command that runs any. */
+    LITRYN_LIVE_PASTE_FILE,        /* A file the document does not hold. */
+    LITRYN_LIVE_PASTE_COMMAND,     /* A command or artwork the document does not declare. */
+    LITRYN_LIVE_PASTE_TARGET,      /* A reference to an element the document does not have. */
+    LITRYN_LIVE_PASTE_ADDRESS,     /* A link to a script. */
+    LITRYN_LIVE_PASTE_PLACE,       /* The place holds no such thing: a block in a heading. */
+    LITRYN_LIVE_PASTE_PROBLEM      /* It would be a problem here: a style the document lacks. */
+} litryn_live_paste_reason;
+
+typedef struct litryn_live_paste
+{
+    bool used; /* The source is what was pasted. */
+    litryn_live_paste_reason reason;
+    size_t start, length; /* What of the source is the reason; none for no one place. */
+    unsigned problem;     /* PROBLEM: its code. */
+} litryn_live_paste;
+
+/* A paste as one edit, of the clipboard's plain text and the source a copy carried beside it. The
+ * source is only a proposal: it is read without running anything, and goes in where this document
+ * and the place take all of it, the ids the document has left out; else the plain text does, as
+ * litryn_live_edit writes it, and *report says why. With neither, nothing changes. */
+litryn_result litryn_live_paste_source(litryn_live_session *, litryn_live_edit_target,
+                                       const void *text, size_t length, const void *source,
+                                       size_t source_length, litryn_live_paste *report,
+                                       litryn_live_update *, litryn_authored_edit_measurement *);
+/* The source a copy of the selection carries beside its plain text (litryn_live_extract),
+ * appended to the empty `out`; nothing when the plain text says as much or no source stands alone
+ * for it. */
+litryn_result litryn_live_copy_source(litryn_live_session *, litryn_live_edit_target,
+                                      litryn_vector *out);
+
 /* Why the last litryn_live_edit refused (EDITING "Planners and admission"), located at the
  * source bytes it would have changed (the caret's byte for a caret); cleared by every visual
  * edit. An edit the specialised planners refuse is the general edit's (EDITING "The general
@@ -836,12 +875,25 @@ typedef enum litryn_live_format_state
     LITRYN_LIVE_FORMAT_MIXED
 } litryn_live_format_state;
 
+/* What a change was to a paragraph with nothing typed in it (EDITING "Settings before any text").
+ */
+typedef enum litryn_live_empty
+{
+    LITRYN_LIVE_EMPTY_NONE,   /* Not made at one, or it made or changed a style. */
+    LITRYN_LIVE_EMPTY_HELD,   /* A setting its text will have, gone as the caret leaves without. */
+    LITRYN_LIVE_EMPTY_LASTING /* One that shows without text, or left the paragraph bare. */
+} litryn_live_empty;
+
 typedef struct litryn_live_format_info
 {
     litryn_live_format_state state;
     bool set_on;
     bool set_off;
     litryn_authored_edit_capability reason;
+    /* The problem (LANGUAGE "Problems and their stand-ins") the change would make where it was
+     * asked, which refused it; zero for none. */
+    unsigned problem;
+    litryn_live_empty empty;
 } litryn_live_format_info;
 
 /* Same acquisition/certification for query and application. Query never commits,

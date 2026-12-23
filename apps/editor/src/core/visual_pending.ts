@@ -99,11 +99,12 @@ export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown, 
             return;
         }
     } else if (kind === 'paste') {
-        const text = typeof value === 'string' ? value.replace(/\r\n?/g, '\n') : '';
+        const { text: raw, source } = value as { text: string; source: string };
+        const text = raw.replace(/\r\n?/g, '\n');
         if (
             deps.source.composing ||
             deps.session.current?.document !== continuation.document ||
-            !continuation.appendPaste(text)
+            !continuation.appendPaste(text, source)
         ) {
             interrupt(v, 'paste-refused');
             deps.message(say('input.paste-again'));

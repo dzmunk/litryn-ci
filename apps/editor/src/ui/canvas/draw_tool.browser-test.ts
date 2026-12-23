@@ -1,3 +1,5 @@
+import { ordinalsOf } from '../../edits/geometry';
+import type { PublishingState } from '../../protocol';
 import { assert, test } from '../../testing/browser_harness';
 import { installDrawTool } from './draw_tool';
 import {
@@ -8,6 +10,7 @@ import {
     type ObjectPress,
 } from './installation';
 import { svgFactory } from './svg';
+import { pressLife, takePress } from './waiting_press';
 
 function gestures(): Gestures {
     return {
@@ -24,25 +27,49 @@ function gestures(): Gestures {
     };
 }
 
-/** One page of the Image tool's installation, its proposals given to `create`. */
-function imageTool(root: HTMLElement, create: NonNullable<Installation['ports']['create']>) {
+/** A page of the publication in `root`: 8 by 10 inches at 10 pixels an inch, below `top` pixels. */
+function page(root: HTMLElement, top = 0) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.classList.add('page');
     svg.setAttribute('viewBox', '0 0 8 10');
     svg.setAttribute('width', '80');
     svg.setAttribute('height', '100');
+    Object.assign(svg.style, { position: 'absolute', left: '0', top: `${top}px` });
     root.append(svg);
+    return svg;
+}
+
+/** A graph of the pages `ids`, each its own owner (an id-less one's `@pageN`). */
+const pagesOf = (ids: string[]) =>
+    ({
+        outcome: 0,
+        nodes: [],
+        frames: [],
+        pages: ids.map((id) => ({ id, flow: null })),
+        owners: ids.map((id) => ({ kind: 'page', id: id.startsWith('@') ? '' : id })),
+    }) as unknown as PublishingState;
+
+/** `tool`'s installation on `pages`, whose graph names them `ids`, its proposals given to
+ * `create`. */
+function drawTool(
+    pages: SVGSVGElement[],
+    ids: string[],
+    create: NonNullable<Installation['ports']['create']>,
+    tool = 'image',
+) {
+    const graph = pagesOf(ids);
     const context = {
         key: 'k',
         document: 'd',
         revision: '1',
-        graph: { pages: [{ id: 'p', flow: null }] },
+        graph,
         root: document,
-        tool: 'image',
+        tool,
     } as unknown as CanvasContext;
     const reported: string[] = [];
     const inst: Installation = {
         context,
-        pages: [svg],
+        pages,
         signal: new AbortController().signal,
         svg: svgFactory(document),
         ports: { create } as unknown as Installation['ports'],
@@ -51,7 +78,7 @@ function imageTool(root: HTMLElement, create: NonNullable<Installation['ports'][
         kept: () => true,
         add() {},
     };
-    return { inst, svg, reported };
+    return { inst, context, reported };
 }
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -61,8 +88,9 @@ test('an image drawn while a completion waits lands before the completion is ado
     let read = () => {};
     const outcome = { adopted: false, placed: '' };
     // The session's side, as publishing.ts createObject is: the image's bytes are read after the
-    // drag, then the change is refused if another publication was adopted meanwhile.
-    const { inst, svg } = imageTool(root, (_page, _bounds, _context, handed) => {
+    // drag, then the change is handed to the session.
+    const svg = page(root);
+    const { inst } = drawTool([svg], ['p'], (_page, _bounds, _context, handed) => {
         void new Promise<void>((resolve) => (read = resolve)).then(() => {
             outcome.placed = outcome.adopted ? 'cancelled' : 'placed';
             handed();
@@ -71,7 +99,7 @@ test('an image drawn while a completion waits lands before the completion is ado
     installDrawTool(inst, g);
     // A drag made while the publication was on its way, released before it was taken.
     const box = svg.getBoundingClientRect();
-    g.starts.get('draw/0')!({
+    g.starts.get('draw/p')!({
         down: false,
         x: box.left + 10,
         y: box.top + 10,
@@ -93,4 +121,65 @@ test('an image drawn while a completion waits lands before the completion is ado
         'the image is placed on the publication it was drawn on',
     );
     assert.equal(g.proposing, 0, 'nothing holds the completion once the session has the change');
+});
+
+test('a drawing that waited goes on the page it was drawn on, where it was drawn there, or on the page under it', (root) => {
+    // A rectangle dragged on page `b` from 1in, 1in to 3in, 2in while the next publication was on
+    // its way, released before it came: `b` stood 0 to 100 pixels down then.
+    Object.assign(root.style, { position: 'relative', height: '240px' });
+    const before = page(root);
+    const drawnOn = before.getScreenCTM()!;
+    const box = before.getBoundingClientRect();
+    before.remove();
+    const at = (inches: number) => inches * 10;
+    const press = (key: string, owners: string[]): ObjectPress => ({
+        kind: 'object',
+        key,
+        shape: '',
+        ordinals: ordinalsOf(pagesOf(owners), key),
+        document: 'd',
+        context: {} as CanvasContext,
+        layer: document.documentElement as unknown as SVGGraphicsElement,
+        pointer: 1,
+        x: box.left + at(1),
+        y: box.top + at(1),
+        to: { x: box.left + at(3), y: box.top + at(2) },
+        resize: false,
+        down: false,
+        keyboard: false,
+        drawnOn,
+        timer: setTimeout(() => {}, 0),
+        restore() {},
+        ...pressLife(document),
+    });
+    // The publication now shows a page `n` where `b` was, and `b` below it.
+    const pages = [page(root, 0), page(root, 120)];
+    const made: string[] = [];
+    const { inst, context, reported } = drawTool(
+        pages,
+        ['n', 'b'],
+        (index, bounds) => void made.push(`${index}:${bounds.join(',')}`),
+        'rectangle',
+    );
+    const g = gestures();
+    installDrawTool(inst, g);
+    const report = (message: string) => void reported.push(message);
+    takePress(g, press('draw/b', ['n', 'b']), context, report);
+    assert.equal(made.at(-1), '1:64,64,128,64', 'on `b`, where it was drawn on it');
+    // An id-less page's name, once a page is written before it, may name another: the drawing
+    // goes on the page under it, where the pointer is on that page.
+    const renumbered = press('draw/@page1', ['@page1']);
+    assert.ok(renumbered.ordinals !== ordinalsOf(context.graph, 'draw/@page1'), 'owners changed');
+    takePress(g, renumbered, context, report);
+    assert.equal(made.at(-1), '0:64,64,128,64', 'on the page under it, `n`');
+    // With no page under it, nothing is placed, and the canvas says so.
+    const nowhere = press('draw/@page1', ['@page1']);
+    nowhere.x = nowhere.y = -50;
+    takePress(g, nowhere, context, report);
+    assert.equal(made.length, 2, 'nothing placed');
+    assert.equal(
+        reported.at(-1),
+        'The page changed under the drawing meanwhile: draw it again.',
+        'said',
+    );
 });

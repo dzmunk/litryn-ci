@@ -131,8 +131,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
-    litryn_text_cursor near = {0};
-    litryn_text_cursor near_was = {0};
+    litryn_text_near near = {0};
+    litryn_text_near near_was = {0};
     s.records.near = &near; /* Both are read line after line. */
     ps.records.near = &near_was;
     if (targets->view != litryn_render_frame_semantics(frame) ||
@@ -241,8 +241,8 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
     TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
-    litryn_text_cursor near = {0};
-    litryn_text_cursor near_was = {0};
+    litryn_text_near near = {0};
+    litryn_text_near near_was = {0};
     s.records.near = &near; /* Both are read line after line. */
     ps.records.near = &near_was;
     if (targets->view != litryn_render_frame_semantics(frame) ||

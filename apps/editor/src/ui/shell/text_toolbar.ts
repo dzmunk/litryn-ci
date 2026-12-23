@@ -5,14 +5,16 @@
 // same name: a field (text_fields.ts) writes on the caret's paragraph and shows the value in
 // force; a format verb runs its command and is pressed while the format is in force. A control
 // whose command does not exist yet is disabled with the reason. Values are read from the
-// paragraph reading, which is read again only once typing rests: typing does no work here.
+// paragraph reading, which is read again only once typing rests: typing does no work here. Every
+// choice made in it gives the keyboard back to the text before its command runs, made with the
+// keys as with the mouse, so what is typed straight after it follows it (text_fields.ts).
 import './text_toolbar.css';
 import type { TextFacts } from '../properties/paragraph_facts';
 import { insertVerbItems } from '../../commands/menus';
 import { loadPart } from '../../state/code_parts';
 import type { EditorState } from '../../state/slices';
 import { button, type KitButton } from '../kit/button';
-import { make } from '../kit/dom';
+import { RETURN_KEYBOARD, make } from '../kit/dom';
 import { menuButton } from '../kit/menu';
 import {
     type Fields,
@@ -51,8 +53,8 @@ const FACES: Record<string, () => (Node | string)[]> = {
     x_: () => ['x', make('sub', 'text-toolbar__index', '2')],
 };
 const LISTS: Verb[] = [
-    { id: 'insert.list', icon: 'bullets' },
-    { id: 'insert.numbered-list', icon: 'numbered' },
+    { id: 'insert.list', icon: 'bullets', test: 'toolbar.list' },
+    { id: 'insert.numbered-list', icon: 'numbered', test: 'toolbar.numbered-list' },
     { id: 'list.decrease-level', icon: 'outdent', test: 'toolbar.decrease-level' },
     { id: 'list.increase-level', icon: 'indent', test: 'toolbar.increase-level' },
 ];
@@ -62,8 +64,9 @@ const NOTES: Verb[] = [
     { id: 'insert.reference', icon: 'reference', test: 'insert.reference' },
 ];
 /** A verb as an icon or a letter: its command's label is its name and its tooltip with the keys.
- * It keeps the keyboard in the text it acts on, so the selection it acts on stays. */
-export function verbButton(ui: UiContext, verb: Verb) {
+ * It keeps the keyboard in the text it acts on, so the selection it acts on stays; one of the
+ * Text toolbar's (`text`) gives it back there when pressed with the keys too, before it runs. */
+export function verbButton(ui: UiContext, verb: Verb, text = false) {
     const b = button({
         label: ui.commands.spec(verb.id)!.label.replace(/…$/, ''),
         icon: verb.icon,
@@ -71,7 +74,10 @@ export function verbButton(ui: UiContext, verb: Verb) {
         variant: 'quiet',
         test: verb.test,
         title: ui.commands.title(verb.id),
-        onClick: () => runCommand(ui, verb.id),
+        onClick: () => {
+            if (text) b.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
+            runCommand(ui, verb.id);
+        },
     });
     b.classList.add('text-toolbar__verb');
     if (verb.letter) {
@@ -124,6 +130,7 @@ function insertMenu(ui: UiContext) {
                 : {
                       label: ui.commands.spec(id)!.label,
                       shortcut: ui.commands.present(id, ui.store.get()).shortcut,
+                      returns: true,
                       onSelect: () => runCommand(ui, id),
                   },
         ),
@@ -174,10 +181,14 @@ function wideGroup(w: ReturnType<typeof wideFields>) {
 
 export function createTextToolbar(ui: UiContext) {
     let documentId = '';
-    const fields = paragraphFields(ui, () => documentId);
+    const fields = paragraphFields(
+        ui,
+        () => documentId,
+        () => show(),
+    );
     const c = fields.controls;
     const verbs = [...FORMATS, ...LISTS, ...NOTES].map(
-        (verb) => [verb, verbButton(ui, verb)] as const,
+        (verb) => [verb, verbButton(ui, verb, true)] as const,
     );
     // What does not fit the window moves into the » panel.
     const { root, destroy } = toolbarOverflow(

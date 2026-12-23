@@ -3,7 +3,9 @@
 // shape goes into the paginate's text, free beside the line under the drag's start (EDITOR_APP
 // "Drawing on a paginate's page"); a frame or an image takes a page of its own, which a press
 // there names. A press while the publication is on its way to the page waits for it
-// (waiting_press.ts).
+// (waiting_press.ts), on the page it was made on, by that page's key. What a drawing proposes is
+// written by that key at the session's revision (publishing.ts `createObject`), whatever was read
+// meanwhile.
 import { say, shown } from '../../messages/say';
 import type { Gestures, Installation, ObjectPress } from './installation';
 import { pagePoint, setAttributes } from './svg';
@@ -80,16 +82,25 @@ function refuseDrawing(inst: Installation, page: number, surface: SVGRectElement
     );
 }
 
-// The pointer on the page, in sixty-fourths of an inch, kept within the page.
-function gridPoint(svg: SVGSVGElement, event: { clientX: number; clientY: number }) {
-    const q = pagePoint(svg, event);
+// The pointer on the page, in sixty-fourths of an inch, kept within the page; with `screen`, on
+// the page as it stood when that was its screen transform.
+function gridPoint(
+    svg: SVGSVGElement,
+    event: { clientX: number; clientY: number },
+    screen?: DOMMatrix,
+) {
+    const q = pagePoint(svg, event, screen);
     const { width, height } = svg.viewBox.baseVal;
     const within = (value: number, extent: number) =>
         Math.max(0, Math.min(Math.round(value * 64), Math.floor(extent * 64)));
     return { x: within(q.x, width), y: within(q.y, height) };
 }
 
-const drawKey = (page: number) => `draw/${page}`;
+// What a drawing's press waiting for the next installation is taken by: the key of the page it was
+// made on. A page drawn again before its graph is read (a stand-in) has none it can name: the page
+// the person sees under the press then takes it (waiting_press.ts `takePress`).
+const drawKey = (inst: Installation, page: number) =>
+    `draw/${inst.standIn ? '' : (inst.context.graph.pages[page]?.id ?? '')}`;
 
 function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
     const drawing: Drawing = {
@@ -106,7 +117,9 @@ function bindDrawing(inst: Installation, gestures: Gestures, s: Surface) {
         },
     };
     const signal = inst.signal;
-    gestures.starts.set(drawKey(s.page), (waited) => taken(inst, gestures, s, drawing, waited));
+    gestures.starts.set(drawKey(inst, s.page), (waited) =>
+        taken(inst, gestures, s, drawing, waited),
+    );
     s.surface.addEventListener('pointerdown', (event) => press(inst, gestures, s, drawing, event), {
         capture: true,
         signal,
@@ -137,9 +150,13 @@ function press(
     event.preventDefault();
     event.stopImmediatePropagation();
     // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
-    // A publication on its way to the page is waited for: its page takes the press.
-    if (!inst.kept()) return waitPress(gestures, inst, s.surface, drawKey(s.page), event);
-    begin(inst, gestures, s, drawing, event.pointerId, event);
+    // A publication on its way to the page is waited for: the page pressed takes the press, the
+    // drawing standing where it was made on it (`drawnOn`).
+    if (!inst.kept()) {
+        const drawnOn = inst.standIn ? undefined : (s.svg.getScreenCTM() ?? undefined);
+        return waitPress(gestures, inst, s.surface, drawKey(inst, s.page), event, { drawnOn });
+    }
+    begin(inst, gestures, s, drawing, event.pointerId, () => gridPoint(s.svg, event));
 }
 
 function begin(
@@ -148,11 +165,11 @@ function begin(
     s: Surface,
     drawing: Drawing,
     pointer: number,
-    at: { clientX: number; clientY: number },
+    at: () => Point,
     carry?: () => void,
 ) {
     try {
-        drawing.start = { pointer, ...gridPoint(s.svg, at) };
+        drawing.start = { pointer, ...at() };
         gestures.drawing = true;
         // A press taken still down is carried, whether or not the surface could take the pointer;
         // any other pointer the surface cannot capture was released.
@@ -166,7 +183,9 @@ function begin(
 }
 
 // A press that waited, taken by this installation's page: still down, the drawing starts from
-// it; released meanwhile, what the drag drew is placed.
+// it; released meanwhile, what the drag drew is placed. Taken by the page it was made on, it stands
+// where it was made on that page, wherever the page now is; by the page under it, where the
+// pointer is on that page.
 function taken(
     inst: Installation,
     gestures: Gestures,
@@ -174,6 +193,8 @@ function taken(
     drawing: Drawing,
     press: ObjectPress,
 ) {
+    const at = (x: number, y: number) =>
+        gridPoint(s.svg, { clientX: x, clientY: y }, press.drawnOn);
     if (press.down) {
         // Its pointer is followed on the page and around it (waiting_press.ts `carryPress`).
         const carry = () =>
@@ -183,13 +204,13 @@ function taken(
                 end: (e) => finish(inst, gestures, s, drawing, e),
                 cancel: () => drawing.reset(),
             });
-        const at = { clientX: press.x, clientY: press.y };
-        return begin(inst, gestures, s, drawing, press.pointer, at, carry);
+        const start = () => at(press.x, press.y);
+        return begin(inst, gestures, s, drawing, press.pointer, start, carry);
     }
     if (!press.to) return;
     try {
-        const start = gridPoint(s.svg, { clientX: press.x, clientY: press.y });
-        const end = gridPoint(s.svg, { clientX: press.to.x, clientY: press.to.y });
+        const start = at(press.x, press.y);
+        const end = at(press.to.x, press.to.y);
         propose(inst, gestures, s, start, boxOf(start, end), end);
     } catch (error) {
         inst.report(shown(error));
@@ -208,13 +229,8 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    // A read (the press's own, when focus left the text) leaves no context for a moment: the
-    // drag goes on, and only a real change of publication or source cancels it, as when it ends.
-    if (!inst.kept()) {
-        drawing.reset();
-        inst.report(say('editor.changed-meanwhile'));
-        return;
-    }
+    // Work landing meanwhile ends no drawing: it goes on, and what it places is written by the key
+    // of its page at the session's revision.
     try {
         const end = gridPoint(s.svg, event);
         const bounds = boxOf(start, end);
@@ -295,9 +311,9 @@ function lineProposal(inst: Installation, start: Point, end: Point): number[] {
     return [box[0]!, box[1]!, Math.max(box[2]!, 4), Math.max(box[3]!, 4), dx, dy];
 }
 
-// A finished gesture is placed unless its publication or source changed; a read still in flight
-// (the press's own, when focus left the text) is waited out by the change it makes. Until the
-// session has the proposal (an image's bytes are read first), a completion's publication waits.
+// A finished gesture is placed by the key of its page (publishing.ts `createObject`), which waits
+// for what is in flight. Until it no longer needs the publication it was drawn on (an image's bytes
+// are read first), a completion's publication waits.
 function place(
     inst: Installation,
     gestures: Gestures,
@@ -307,7 +323,6 @@ function place(
 ) {
     const create = inst.ports.create;
     if (!create || !proposed.length) return;
-    if (!inst.kept()) return inst.report(say('editor.changed-meanwhile'));
     let handed = false;
     gestures.proposing += 1;
     const after = afterimage(inst, page, drawn);

@@ -6,6 +6,7 @@
 #define LITRYN_EDIT_GENERAL_H
 
 #include "authored_edit.h"
+#include "edit_fragment.h"
 #include "litryn/syntax.h"
 #include "litryn/vector.h"
 
@@ -37,6 +38,56 @@ litryn_result litryn_general_edit_plan(litryn_allocator, const litryn_source *so
                                        litryn_general_edit_kind kind,
                                        litryn_authored_edit_line_ending ending,
                                        litryn_general_edit **out);
+
+/* Where a paste goes: into a paragraph's text or at an empty line; the same where the place takes
+ * text of one paragraph alone, as a heading, a caption and a table's cell do; or between two
+ * blocks, where a paragraph of its own stands. */
+typedef enum litryn_general_paste_place
+{
+    LITRYN_GENERAL_PASTE_TEXT,
+    LITRYN_GENERAL_PASTE_ONE_PARAGRAPH,
+    LITRYN_GENERAL_PASTE_BETWEEN
+} litryn_general_paste_place;
+
+/* Plans a paste of copied source in place of the source bytes [start, end), as
+ * litryn_general_edit_plan does typed text (EDITING "Copied source"): text of one paragraph goes
+ * in as typed text; paragraphs and blocks part the paragraph there, whose halves take the first's
+ * and the last's text; a list's items pasted in an item are items of its list. A heading, a caption
+ * or a table's cell is found here to take one paragraph's text alone. *out is NULL where the place
+ * cannot take what the fragment holds. */
+litryn_result litryn_general_edit_paste_plan(litryn_allocator, const litryn_source *source,
+                                             litryn_u64 revision, const litryn_syntax_tree *syntax,
+                                             size_t start, size_t end, const litryn_fragment *,
+                                             litryn_general_paste_place place,
+                                             litryn_authored_edit_line_ending ending,
+                                             litryn_general_edit **out);
+
+/* Whether the fragment's byte `at` stands in the header of a block whose text the paste joins to a
+ * paragraph there: the block, its id with it, is not in the document. */
+bool litryn_general_edit_sheds(const litryn_general_edit *, size_t at);
+
+/* Whether [start, end) stands in one literal text, a listing's or maths, which takes characters
+ * alone: *literal. */
+litryn_result litryn_general_edit_in_literal(litryn_allocator, const litryn_source *source,
+                                             litryn_u64 revision, const litryn_syntax_tree *syntax,
+                                             size_t start, size_t end, bool *literal);
+
+/* What stands round a paste at [start, end) but its story: the openings of the scopes holding it,
+ * outermost first, appended to `out`, and how many `}` close them. */
+litryn_result litryn_general_edit_paste_headers(litryn_allocator, const litryn_source *source,
+                                                litryn_u64 revision,
+                                                const litryn_syntax_tree *syntax, size_t start,
+                                                size_t end, const litryn_fragment *,
+                                                litryn_vector *out, size_t *closers);
+
+/* The source of [start, end) that stands alone, appended to the empty `out` (EDITING "Copied
+ * source"): what the range shows, with the inline scopes round it, a heading or another
+ * paragraph's kind it takes all of, and the list or table its items or cells need, cells it does
+ * not take left empty; comments stay behind, as an edit keeps them. Nothing when its plain text
+ * says as much, for part of a listing, or past LITRYN_FRAGMENT_BYTES. */
+litryn_result litryn_general_edit_copy(litryn_allocator, const litryn_source *source,
+                                       litryn_u64 revision, const litryn_syntax_tree *syntax,
+                                       size_t start, size_t end, litryn_vector *out);
 
 /* Whether `a` and `b` stand in one paragraph: in the same blocks (headings, `\block`s, quotes,
  * items, notes, cells, …), whatever inline scopes hold either, with no blank line between: *same.
@@ -77,6 +128,14 @@ typedef struct litryn_general_empty_block
 litryn_result litryn_general_edit_empty_block(const litryn_source *source, litryn_u64 revision,
                                               const litryn_syntax_tree *syntax, size_t at,
                                               litryn_general_empty_block *out);
+
+/* The place a first text goes to in the empty body holding `at` (EDITING "Written source"): its
+ * first line holding nothing, on a line of its own, where the body is written over several lines or
+ * is a `\paginate`'s; `at` itself elsewhere, with *own false. With `shapes` the calls before `at`
+ * take no room, so that a body holding only them is empty after the last. */
+litryn_result litryn_general_edit_vacant(const litryn_source *source, litryn_u64 revision,
+                                         const litryn_syntax_tree *syntax, size_t at, bool shapes,
+                                         size_t *place, bool *own);
 
 /* Enter over the selected text [start, end). */
 typedef struct litryn_general_enter_over

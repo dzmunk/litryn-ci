@@ -735,10 +735,6 @@ static void part_paragraph(litryn_text_part *p, const litryn_text_paragraph *q,
                 (record->object ? (unsigned)LITRYN_TEXT_PART_OBJECT : 0) |
                 (record->malformed ? (unsigned)LITRYN_TEXT_PART_MALFORMED : 0);
     const litryn_publishing_paragraph *block = record->paragraph_defaults;
-    /* The contexts a block names stand in it as they are. */
-    *bound = *bound ||
-             (block && ((block->drop_cap_context && block->drop_cap_context >= scope.context) ||
-                        (block->first_line_context && block->first_line_context >= scope.context)));
     p->blocks = litryn_typography_records_hold(typography);
     if (p->blocks)
     {

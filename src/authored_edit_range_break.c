@@ -1220,6 +1220,82 @@ litryn_result litryn_authored_call_extent(const litryn_authored_text_edit_reques
     return status;
 }
 
+/* From `at`, `step` 1 forward or -1 back: past the spaces and line endings there, *apart when a
+ * blank line is among them or a body's brace ends them, *brace when one does. */
+static litryn_result flow_apart(const litryn_authored_text_edit_request *r, size_t at, int step,
+                                bool *apart, bool *brace, litryn_authored_edit_measurement *work)
+{
+    size_t lf = 0, cr = 0;
+    unsigned char byte = ' ';
+    litryn_result status = LITRYN_OK;
+    while (status == LITRYN_OK && flow_space(byte) && (step > 0 ? at < r->expected_length : at))
+    {
+        status = flow_byte(r, step > 0 ? at : at - 1, &byte, work);
+        lf += byte == '\n';
+        cr += byte == '\r';
+        at = step > 0 ? at + 1 : at - 1;
+    }
+    *brace =
+        status == LITRYN_OK && (step > 0 ? byte == '}' || byte == ']' : byte == '{' || byte == '[');
+    *apart = *brace || lf > 1 || cr > 1;
+    return status;
+}
+
+litryn_result litryn_authored_call_unwrap(const litryn_authored_text_edit_request *r,
+                                          litryn_authored_handle call, litryn_source_edit edits[2],
+                                          size_t *out_count, bool *out_alone)
+{
+    if (!edits || !out_count || !out_alone)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_count = 0;
+    *out_alone = false;
+    size_t whole[2], body[2];
+    bool own = false, apart[2] = {false, false}, brace[2] = {false, false};
+    litryn_authored_edit_measurement work = {0};
+    litryn_result status = litryn_authored_call_extent(r, call, whole, body, &own);
+    size_t before = whole[0];
+    litryn_authored_handle content = litryn_authored_handle_null();
+    status =
+        status == LITRYN_OK ? litryn_authored_result_root_content(r->result, &content) : status;
+    if (status == LITRYN_OK && own)
+    {
+        status = litryn_edit_range_innermost(r->result, content, whole[0], &content, &work);
+        status = status == LITRYN_OK
+                     ? litryn_authored_free_before(r, content, whole[0], &before, &work)
+                     : status;
+    }
+    for (unsigned side = 0; status == LITRYN_OK && own && side < 2; ++side)
+    {
+        status = flow_apart(r, side ? whole[1] : before, side ? 1 : -1, &apart[side], &brace[side],
+                            &work);
+    }
+    if (status != LITRYN_OK || !apart[0] || !apart[1])
+    {
+        return status;
+    }
+    *out_alone = brace[0] && brace[1];
+    unsigned char byte = ' ';
+    while (status == LITRYN_OK && body[0] < body[1] && flow_space(byte))
+    {
+        status = flow_byte(r, body[0], &byte, &work);
+        body[0] += status == LITRYN_OK && flow_space(byte);
+    }
+    byte = ' ';
+    while (status == LITRYN_OK && body[0] < body[1] && flow_space(byte))
+    {
+        status = flow_byte(r, body[1] - 1, &byte, &work);
+        body[1] -= status == LITRYN_OK && flow_space(byte);
+    }
+    const bool blank = body[0] == body[1];
+    edits[0] = (litryn_source_edit){.start = whole[0],
+                                    .delete_length = (blank ? whole[1] : body[0]) - whole[0]};
+    edits[1] = (litryn_source_edit){.start = body[1], .delete_length = whole[1] - body[1]};
+    *out_count = status != LITRYN_OK ? 0 : blank ? 1 : 2;
+    return status;
+}
+
 /* Whether [from, to) holds no line break and no more than BREAK_HEADER bytes: a header or a
  * closing copied to reopen or close a scope is written on one line. */
 litryn_result litryn_edit_range_break_header(const litryn_authored_text_edit_request *r,
@@ -1238,6 +1314,34 @@ litryn_result litryn_edit_range_break_header(const litryn_authored_text_edit_req
         *ok = byte != '\n' && byte != '\r';
     }
     return LITRYN_OK;
+}
+
+/* What a list that closes before one of its items and opens again after it is copied from: its
+ * header to `*opening`, past the spaces before its first item, and its closing from `*closing`,
+ * where those after its last item start, so that both parts are written as the whole was. Spaces
+ * longer than BREAK_HEADER are left out. */
+litryn_result litryn_edit_range_list_split(const litryn_authored_text_edit_request *r,
+                                           const break_step *list, size_t *opening, size_t *closing,
+                                           litryn_authored_edit_measurement *work)
+{
+    size_t first = list->interior_start;
+    size_t last = list->interior_end;
+    litryn_result status = LITRYN_OK;
+    unsigned char byte = ' ';
+    while (status == LITRYN_OK && first < last && flow_space(byte))
+    {
+        status = flow_byte(r, first, &byte, work);
+        first += status == LITRYN_OK && flow_space(byte);
+    }
+    byte = ' ';
+    while (status == LITRYN_OK && last > first && flow_space(byte))
+    {
+        status = flow_byte(r, last - 1, &byte, work);
+        last -= status == LITRYN_OK && flow_space(byte);
+    }
+    *opening = first - list->interior_start <= BREAK_HEADER ? first : list->interior_start;
+    *closing = list->interior_end - last <= BREAK_HEADER ? last : list->interior_end;
+    return status;
 }
 
 /* The spaces and tabs before `at` back to its line's start, or none when other bytes precede it
@@ -2112,6 +2216,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
      * ordinary paragraph after the list, the items after it a list of their own. */
     bool last_item = false, first_item = false;
     size_t next_start = box_end;
+    size_t opening = 0, closing_start = 0; /* The list's copied header and closing. */
     /* An empty heading stands whole before the paragraph that follows it. */
     const bool ends_list = marker && !heading;
     before = before || (marker && heading);
@@ -2139,6 +2244,10 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
             status = litryn_edit_range_break_header(
                 r, outer->interior_end, outer->whole.start + outer->whole.length, &closing, &work);
         }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_range_list_split(r, outer, &opening, &closing_start, &work);
+        }
         if (status != LITRYN_OK || ((!header || !closing) && !(first_item && last_item)))
         {
             return status != LITRYN_OK
@@ -2162,7 +2271,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
     {
         capacity += outer->interior_start - outer->whole.start +
                     (outer->whole.start + outer->whole.length - outer->interior_end) +
-                    (box->whole.start - gap_start);
+                    (size_t)2 * BREAK_HEADER + (box->whole.start - gap_start);
     }
     unsigned char *payload = NULL;
     status = litryn_edit_allocate_counted(allocator, capacity, 1, (void **)&payload, &work);
@@ -2252,12 +2361,12 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
         else
         {
             /* Between items: the list closes before it and opens again after it. */
-            BREAK_COPY(outer->interior_end, list_end - outer->interior_end);
+            BREAK_COPY(closing_start, list_end - closing_start);
             BREAK_SEPARATOR();
             post = gap_start + used;
             BREAK_BLANK();
             BREAK_SEPARATOR();
-            BREAK_COPY(outer->whole.start, outer->interior_start - outer->whole.start);
+            BREAK_COPY(outer->whole.start, opening - outer->whole.start);
             edits[edit_count++] =
                 (litryn_authored_plan_edit){gap_start, next_start - gap_start, payload, used};
         }

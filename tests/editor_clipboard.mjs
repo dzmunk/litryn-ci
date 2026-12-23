@@ -210,13 +210,18 @@ assert(q.begin('2', '1'));
 assert(q.append('a'));
 const beforeCommands = commands.length;
 assert(bridge.continuing(win), 'the page asks whether the continuation holds its input');
-bridge.pending(win, 'paste', 'é\r\n\\strong{x}\r');
+bridge.pending(win, 'paste', { text: 'é\r\n\\strong{x}\r', source: '\\strong{é}' });
 assert(q.active);
 assert.equal(commands.length, beforeCommands, 'capture does not use stale geometry or dispatch');
 bridge.pending(win, 'text', 'next');
 assert.equal(q.pending, 3, 'independent trusted typing follows paste');
 assert.deepEqual(q.takeCommand(), { text: 'a', action: 0 });
-assert.deepEqual(q.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0, paste: true });
+assert.deepEqual(q.takeCommand(), {
+    text: 'é\n\\strong{x}\n',
+    action: 0,
+    paste: true,
+    source: '\\strong{é}',
+});
 assert.deepEqual(q.takeCommand(), { text: 'next', action: 0 });
 q.finish();
 // Another window (a retired frame's) hands nothing over.
@@ -229,7 +234,7 @@ for (const variant of ['document', 'composition', 'invalid']) {
     assert(q.append('retained'));
     if (variant === 'document') ports.current = { ...ports.current, document: '3' };
     ports.sourceComposition = variant === 'composition';
-    bridge.pending(win, 'paste', variant === 'invalid' ? '\0' : 'refused');
+    bridge.pending(win, 'paste', { text: variant === 'invalid' ? '\0' : 'refused', source: '' });
     assert(!q.active);
     assert.equal(q.recovery, 'retained');
     assert.equal(commands.length, beforeCommands);

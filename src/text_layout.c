@@ -345,8 +345,8 @@ static litryn_result hyphenate_zone(const composition_context *c, size_t pi,
     }
     if (zone.em.numerator)
     {
-        const litryn_typography_context *context = litryn_typography_context_at(
-            c->items.typography, litryn_text_paragraph_get(&c->items, pi).context);
+        const litryn_typography_context *context =
+            litryn_text_context_at(&c->items, litryn_text_paragraph_get(&c->items, pi).context);
         if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1344,6 +1344,7 @@ litryn_result litryn_text_layout_continue(litryn_allocator a, litryn_text_layout
     dq.exact_prefix = q->exact_prefix;
     dq.asked_from = q->asked_from;
     dq.asked_end = q->asked_end;
+    dq.exact_given = q->exact_given;
     dq.exact_pending = q->exact_pending;
     dq.exact_sources = q->exact_sources;
     dq.exact_source_count = q->exact_source_count;
@@ -1466,8 +1467,7 @@ static litryn_result capped_scripts(const litryn_text_itemization_view *items,
     for (size_t i = 0; nested && i < items->item_count; ++i)
     {
         const litryn_text_item item = litryn_text_item_at(items, &at, i);
-        const litryn_typography_context *c =
-            litryn_typography_context_at(items->typography, item.context);
+        const litryn_typography_context *c = litryn_text_context_at(items, item.context);
         if (!c || c->script_depth < 2 || item.context == last)
         {
             last = item.context;
@@ -1486,11 +1486,11 @@ static litryn_result capped_scripts(const litryn_text_itemization_view *items,
         bool inside = false;
         for (size_t k = item.context; capped && k != SIZE_MAX;)
         {
-            const litryn_typography_context *up =
-                litryn_typography_context_at(items->typography, k);
-            k = up && up->parent < k ? up->parent : SIZE_MAX;
+            const litryn_typography_context *up = litryn_text_context_at(items, k);
+            const size_t parent = up ? litryn_typography_parent(up, k) : SIZE_MAX;
+            k = parent < k ? parent : SIZE_MAX;
             const litryn_typography_context *holder =
-                k != SIZE_MAX ? litryn_typography_context_at(items->typography, k) : NULL;
+                k != SIZE_MAX ? litryn_text_context_at(items, k) : NULL;
             if (holder && holder->script_depth < c->script_depth)
             {
                 litryn_typesetting_key outer = {.size = holder->values->font_size};
@@ -1583,10 +1583,10 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     {
         return s == LITRYN_OK ? kept_appended(q, stood, placed, out) : s;
     }
-    /* What is found only once the text is composed: a wrap reaching into its column's notes
-     * (WRAP_NOTES) or meeting the lines an object at a column's edge moves (WRAP_ANCHOR), the
-     * text then set as if no wrap reached it, and a table whose repeated rows leave a column no
-     * room (TABLE_ROWS), then set with its header and footer rows standing once, where written.
+    /* What is found only once the text is composed: a wrap meeting the lines an object at a
+     * column's edge moves (WRAP_ANCHOR), the text then set as if no wrap reached it, and a table
+     * whose repeated rows leave a column no room (TABLE_ROWS), then set with its header and footer
+     * rows standing once, where written.
      * Where the caller records stand-ins, the text is set again from the start, the stand-ins the
      * last setting recorded given up for the next's: each clears one more, so this ends. */
     litryn_text_layout_frames frames = *q->frames;
@@ -1601,8 +1601,7 @@ litryn_result litryn_text_layout(litryn_allocator a, const litryn_text_layout_re
     {
         const litryn_text_layout_stand_in refused = {out->refusal, out->logical_start};
         const bool wrap =
-            !frames.wraps_ignored && (refused.refusal == LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES ||
-                                      refused.refusal == LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_ANCHOR);
+            !frames.wraps_ignored && refused.refusal == LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_ANCHOR;
         size_t first = refused.refusal == LITRYN_TEXT_LAYOUT_REFUSAL_TABLE_ROWS &&
                                (frames.inputs_has & LITRYN_PARAGRAPH_HAS_ROW_ROLES)
                            ? paragraph_starting(q, refused.logical_start)
@@ -1926,7 +1925,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     {
         return s;
     }
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     items.near = &near; /* Its passes and its callbacks read paragraphs in order. */
     const litryn_text_display_limits limits = q->limits;
     if (!limits.pages || !limits.lines || !limits.clusters || !limits.glyphs || !limits.mappings ||
@@ -3180,11 +3179,7 @@ shaping:
             goto cleanup;
         }
         litryn_publishing_flow_plan plan;
-        RUN(litryn_layout_flow_plan(&frames, q, &selected, &r, &flow_lines, &selection, &plan));
-        if (r.refusal == LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES)
-        {
-            goto cleanup;
-        }
+        RUN(litryn_layout_flow_plan(&frames, q, &selected, &flow_lines, &selection, &plan));
         litryn_publishing_flow_request flow_request = {.publishing = q->frames->publishing,
                                                        .story = q->frames->story,
                                                        .layout = blocks.result,
@@ -3234,7 +3229,7 @@ shaping:
             }
         }
         r.overset = view.overset;
-        r.body_lines = frames.note_mark_lines ? frames.note_starts[0] : view.line_count;
+        r.body_lines = frames.note_line ? frames.note_line : view.line_count;
         r.placed_lines = view.placed_lines;
         r.grown = view.grown;
         if (view.overset)
@@ -3422,6 +3417,7 @@ shaping:
     dq.exact_prefix = q->exact_prefix;
     dq.asked_from = q->asked_from;
     dq.asked_end = q->asked_end;
+    dq.exact_given = q->exact_given;
     dq.exact_pending = q->exact_pending;
     dq.exact_sources = q->exact_sources;
     dq.exact_source_count = q->exact_source_count;
@@ -3438,7 +3434,7 @@ shaping:
         .verify_take = q->verify_reuse,
         /* Pages past those the capture makes exact are left pending (PUBLISHING "Pending
          * pages"); the continuation builds them. */
-        .stop = q->exact_pages ? litryn_text_display_stop : NULL,
+        .stop = litryn_text_display_stops(&dq) ? litryn_text_display_stop : NULL,
         .stop_user = &dq,
         .pagination = pages.result,
         .flow = frame_flow,

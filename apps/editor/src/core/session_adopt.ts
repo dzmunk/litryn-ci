@@ -76,12 +76,14 @@ function sourceAtoms(next: Snapshot): SourceAtoms {
     return { atoms: next.atoms, bytes: (from, length) => snapshotRange(next, from, length) };
 }
 
-/** The selection a history step names, the atoms and the problems, once the source is settled. */
+/** The selection a command or history step names, unless the person has moved Source's caret since
+ * they gave the setting being written, the atoms and the problems, once the source is settled. */
 function settle({ state, deps }: Session, next: Snapshot) {
     const { source } = deps;
     const settled =
         source.ready && !state.pending.length && !state.following.length && !source.composing;
-    if (settled && next.postSelection && next.revision === next.ackRevision)
+    const elsewhere = state.ahead.length > 0 && state.ahead[0] !== state.sourceMoves;
+    if (settled && !elsewhere && next.postSelection && next.revision === next.ackRevision)
         source.select(next.postSelection.from, next.postSelection.to);
     if (settled) {
         source.showAtoms(sourceAtoms(next));

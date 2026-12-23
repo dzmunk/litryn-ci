@@ -118,102 +118,20 @@ static litryn_result position_body(const litryn_authored_text_edit_request *requ
     return LITRYN_OK;
 }
 
-static litryn_result position_child_info(const litryn_authored_result *result,
-                                         litryn_authored_handle parent, size_t index,
-                                         litryn_authored_handle *out,
-                                         litryn_authored_node_info *info,
-                                         litryn_authored_edit_measurement *work)
-{
-    litryn_result status = litryn_authored_result_child(result, parent, index, out);
-    ++work->authored_records_inspected;
-    if (status == LITRYN_OK)
-    {
-        status = litryn_authored_result_node(result, *out, info);
-        ++work->authored_records_inspected;
-    }
-    return status;
-}
-
-/* A story made of free anchors has one writing position immediately after the last.
- * Recheck each direct owner and all intervening bytes independently of the layout. */
+/* A body made of free anchors has one writing position immediately after the last. Recheck each
+ * direct owner and all intervening bytes independently of the layout. */
 static litryn_result free_anchor_body(const litryn_authored_text_edit_request *r,
                                       const litryn_authored_paragraph_gap *gap, size_t *start,
                                       size_t end, bool *out, litryn_authored_edit_measurement *work)
 {
     size_t cursor = *start;
-    for (size_t i = 0; i + 1 < gap->slot_count; ++i)
+    litryn_result status = litryn_authored_free_run(r, gap->body, end, &cursor, work);
+    if (status != LITRYN_OK || cursor == *start)
     {
-        litryn_authored_handle paragraph;
-        litryn_authored_node_info info;
-        litryn_result status =
-            position_child_info(r->result, gap->body, i, &paragraph, &info, work);
-        if (status != LITRYN_OK || info.flags || info.issue_count ||
-            info.kind != LITRYN_AUTHORED_PARAGRAPH)
-        {
-            return status;
-        }
-        const size_t count = info.child_count;
-        for (size_t j = 0; j < count; ++j)
-        {
-            litryn_authored_handle child;
-            status = position_child_info(r->result, paragraph, j, &child, &info, work);
-            if (status != LITRYN_OK || info.flags || info.issue_count)
-            {
-                return status;
-            }
-            /* Text between the anchors must pass the byte check below. */
-            if (info.kind == LITRYN_AUTHORED_TEXT)
-            {
-                continue;
-            }
-            if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
-            {
-                return LITRYN_OK;
-            }
-            litryn_authored_construct_info construct;
-            status = litryn_authored_result_construct(r->result, child, &construct);
-            ++work->authored_records_inspected;
-            if (status != LITRYN_OK || !construct.complete ||
-                construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED)
-            {
-                return status;
-            }
-            litryn_edit_anchor place;
-            status = litryn_edit_anchor_placement(r, child, info.entry_count, &place, work);
-            if (status != LITRYN_OK || place != LITRYN_EDIT_FREE)
-            {
-                return status;
-            }
-            litryn_authored_origin origin;
-            status = litryn_edit_node_whole(r->result, child, &origin);
-            ++work->authored_records_inspected;
-            if (status != LITRYN_OK || origin.start < cursor || origin.start > end ||
-                origin.length > end - origin.start)
-            {
-                return status;
-            }
-            bool spaces, newline;
-            status =
-                litryn_edit_whitespace_source_range(r->source, r->expected_revision, cursor,
-                                                    origin.start, false, &spaces, &newline, work);
-            if (status != LITRYN_OK || !spaces)
-            {
-                return status;
-            }
-            cursor = origin.start + origin.length;
-        }
+        return status;
     }
-    if (cursor == *start)
-    {
-        return LITRYN_OK;
-    }
-    bool newline;
-    litryn_result status = litryn_edit_whitespace_source_range(
-        r->source, r->expected_revision, cursor, end, false, out, &newline, work);
-    if (status == LITRYN_OK && *out)
-    {
-        *start = cursor;
-    }
+    status = litryn_edit_blank_to_edge(r, cursor, end, out, work);
+    *start = status == LITRYN_OK && *out ? cursor : *start;
     return status;
 }
 
@@ -816,10 +734,22 @@ static litryn_result position_separators(const litryn_authored_text_edit_request
             {
                 return status;
             }
+            /* The spaces of a brace's own line may be a child of the body: no paragraph is there,
+             * so none is parted from the payload. Read only where it decides. */
+            const bool outer = before ? slot == 1 : slot + 2 == gap.slot_count;
+            const size_t edge = bound;
+            bool vacant = false;
             if ((before && origin.start + origin.length > start) || (!before && origin.start < end))
             {
+                status = outer ? litryn_edit_blank_to_edge(request, before ? start : end, edge,
+                                                           &vacant, measurement)
+                               : LITRYN_OK;
+                if (status == LITRYN_OK && vacant)
+                {
+                    continue;
+                }
                 *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-                return LITRYN_OK;
+                return status;
             }
             bound = origin.start;
             bool whitespace;
@@ -865,7 +795,30 @@ static litryn_result position_separators(const litryn_authored_text_edit_request
                     required = 1;
                 }
             }
+            if (before && lines < required)
+            {
+                /* Objects placed free on lines of their own are the body's: the next line is its
+                 * text's. */
+                size_t first;
+                status = litryn_authored_free_before(request, gap.body, start, &first, measurement);
+                if (status != LITRYN_OK)
+                {
+                    return status;
+                }
+                required = first < start ? 1 : required;
+            }
             const size_t missing = lines < required ? required - lines : 0;
+            status = outer && missing ? litryn_edit_blank_to_edge(request, before ? start : end,
+                                                                  edge, &vacant, measurement)
+                                      : LITRYN_OK;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            if (vacant)
+            {
+                continue;
+            }
             if (before)
             {
                 *prefix = missing;

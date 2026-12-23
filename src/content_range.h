@@ -25,15 +25,8 @@ typedef struct litryn_content_range
     litryn_content_base from, to;
     litryn_text_itemization *items;
     litryn_typography_store *store;
-    size_t *restated; /* Counts the chunks' entries written again (litryn_text_build_take). */
+    size_t *restated; /* Counts the entries written again, chunks' and contexts' runs'. */
 } litryn_content_range;
-
-/* Bases displaced by preceding changes. Context and occurrence numbers
- * before the range still refer to the enclosing scope. Deltas are modular. */
-typedef struct litryn_content_shift
-{
-    size_t occurrence, occurrences, context, contexts;
-} litryn_content_shift;
 
 /* Materialize the driver's taken range [first, end). No matching here.
  * Refuse if a held record would refer into a replacement. */

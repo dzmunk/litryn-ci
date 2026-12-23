@@ -802,9 +802,10 @@ litryn_result litryn_line_reconstruct_can_reuse(const litryn_line_reconstruct_re
         return LITRYN_OK;
     }
     const litryn_line_reconstruct_patch *p = r->patches.data;
-    /* The canonical success must itself have required a certified join, not
-     * acceptance at true_floor. All probes descend to p[0].logical_start. With
-     * both floors strictly below it, neither retry clipping nor BOT can change. */
+    /* The canonical success must itself have required a certified join, or have been accepted at
+     * its run's start, not at true_floor where that is its line's. All probes descend to
+     * p[0].logical_start. With both lines and splice floors strictly before it, neither retry
+     * clipping nor BOT can change, and a run's start is the floor of both. */
     if (q->handoff.line_start >= p[0].logical_start ||
         (q->has_left_splice_floor && q->left_splice_floor >= p[0].logical_start))
     {
@@ -822,7 +823,7 @@ litryn_result litryn_line_reconstruct_can_reuse(const litryn_line_reconstruct_re
     const litryn_typesetting_run_view *run = &run_at;
     /* A probe across a margin note began before its run (left_side): never kept. */
     *out = chain_first(b, left) == left && p[0].original_run == left &&
-           p[1].original_run == right && p[0].logical_start > run->logical_start &&
+           p[1].original_run == right && p[0].logical_start >= run->logical_start &&
            p[0].logical_start > r->line_start &&
            (!old->has_left_splice_floor || old->left_splice_floor < p[0].logical_start);
     return LITRYN_OK;

@@ -1,4 +1,4 @@
-/* Retained region inputs, exact prefix and suffix comparisons and placement keys. */
+/* Retained region inputs, their exact comparison with a flow's and placement keys. */
 #include "paragraph_key.h"
 #include "paragraph_optimizer_internal.h"
 
@@ -33,12 +33,17 @@ litryn_result litryn_optimizer_region_store_init(litryn_optimizer_region_store *
 {
     TRY(litryn_vector_init(&store->samples, a, sizeof(litryn_optimizer_region_sample),
                            _Alignof(litryn_optimizer_region_sample)));
-    return litryn_vector_init(&store->ranges, a, sizeof(litryn_paragraph_region_range),
-                              _Alignof(litryn_paragraph_region_range));
+    TRY(litryn_vector_init(&store->ranges, a, sizeof(litryn_paragraph_region_range),
+                           _Alignof(litryn_paragraph_region_range)));
+    TRY(litryn_vector_init(&store->wraps, a, sizeof(litryn_paragraph_wrap),
+                           _Alignof(litryn_paragraph_wrap)));
+    return litryn_vector_init(&store->shapes, a, sizeof(litryn_u64), _Alignof(litryn_u64));
 }
 
 void litryn_optimizer_region_store_destroy(litryn_optimizer_region_store *store)
 {
+    litryn_vector_destroy(&store->shapes);
+    litryn_vector_destroy(&store->wraps);
     litryn_vector_destroy(&store->ranges);
     litryn_vector_destroy(&store->samples);
 }
@@ -72,19 +77,20 @@ static region_span span_at(litryn_paragraph_region_map map, size_t count, size_t
                          .period = map.ranges[k].period};
 }
 
-/* Compare only the overlap of two runs at a time. Equal periods need one
+/* How many regions of a store and a flow are equal from the first on, or `backwards` from the last
+ * that both have. Compare only the overlap of two runs at a time. Equal periods need one
  * cycle. For unequal periods p and q, agreement over p+q positions proves
  * agreement throughout: the q-cycle then agrees with its shift by p. */
-static size_t common(const litryn_optimizer_region_store *a, const litryn_optimizer_region_store *b,
+static size_t common(const litryn_optimizer_region_store *a, const litryn_paragraph_flow *b,
                      bool backwards)
 {
-    const size_t both = a->count < b->count ? a->count : b->count;
+    const size_t both = a->count < b->region_count ? a->count : b->region_count;
     size_t matched = 0;
     while (matched < both)
     {
         const size_t pos = backwards ? both - 1 - matched : matched;
         const region_span x = span_at(mapping(a), a->count, pos);
-        const region_span y = span_at(mapping(b), b->count, pos);
+        const region_span y = span_at(b->region_map, b->region_count, pos);
         const size_t start = x.start > y.start ? x.start : y.start;
         const size_t end = x.end < y.end ? x.end : y.end;
         const size_t length = backwards ? pos - start + 1 : end - pos;
@@ -97,7 +103,9 @@ static size_t common(const litryn_optimizer_region_store *a, const litryn_optimi
         for (size_t j = 0; j < length && j < check; ++j)
         {
             const size_t i = backwards ? pos - j : pos + j;
-            if (!same_region(litryn_optimizer_region_at(a, i), litryn_optimizer_region_at(b, i)))
+            const litryn_optimizer_region_sample now =
+                sample(b, litryn_paragraph_region_slot(b->region_map, i));
+            if (!same_region(litryn_optimizer_region_at(a, i), &now))
             {
                 return matched + j;
             }
@@ -107,22 +115,96 @@ static size_t common(const litryn_optimizer_region_store *a, const litryn_optimi
     return matched;
 }
 
-size_t litryn_optimizer_regions_from(const litryn_optimizer_region_store *a,
-                                     const litryn_optimizer_region_store *b)
+litryn_optimizer_regions_change
+litryn_optimizer_columns_changed(const litryn_optimizer_region_store *was,
+                                 const litryn_paragraph_flow *now)
 {
-    return a->count != b->count ? SIZE_MAX : a->count - common(a, b, true);
+    litryn_optimizer_regions_change c = {.first = SIZE_MAX};
+    const size_t count = now->region_count;
+    const size_t front = common(was, now, false);
+    if (front < count || was->count != count)
+    {
+        c.first = front ? front - 1 : 0;
+        c.end = was->count == count ? count - common(was, now, true) : SIZE_MAX;
+    }
+    return c;
+}
+
+static void widen(litryn_optimizer_regions_change *c, size_t first, size_t end)
+{
+    c->first = first < c->first ? first : c->first;
+    c->end = end > c->end ? end : c->end;
+}
+
+static bool same_wrap(const litryn_paragraph_wrap *x, const litryn_paragraph_wrap *y)
+{
+    return x->region == y->region && x->top == y->top && x->bottom == y->bottom &&
+           x->left == y->left && x->right == y->right && x->column == y->column;
+}
+
+litryn_optimizer_regions_change
+litryn_optimizer_rooms_changed(const litryn_optimizer_region_store *was,
+                               const litryn_paragraph_flow *now,
+                               litryn_optimizer_regions_change columns)
+{
+    litryn_optimizer_regions_change c = columns;
+    /* The blocks between those that both lists start and end with alike. */
+    const litryn_paragraph_wrap *x = was->wraps.data;
+    const litryn_paragraph_wrap *y = now->wraps;
+    const size_t both = was->wraps.length < now->wrap_count ? was->wraps.length : now->wrap_count;
+    size_t front = 0;
+    while (front < both && same_wrap(x + front, y + front))
+    {
+        ++front;
+    }
+    size_t back = 0;
+    while (back < both - front &&
+           same_wrap(x + was->wraps.length - 1 - back, y + now->wrap_count - 1 - back))
+    {
+        ++back;
+    }
+    if (front < was->wraps.length - back)
+    {
+        widen(&c, x[front].region, x[was->wraps.length - back - 1].region + 1);
+    }
+    if (front < now->wrap_count - back)
+    {
+        widen(&c, y[front].region, y[now->wrap_count - back - 1].region + 1);
+    }
+    const litryn_u64 *shapes = was->shapes.data;
+    const size_t shaped = was->shapes.length || now->shaped ? now->region_count : 0;
+    for (size_t i = 0; i < shaped; ++i)
+    {
+        if ((i < was->shapes.length ? shapes[i] : 0) != (now->shaped ? now->shaped[i] : 0))
+        {
+            widen(&c, i, i + 1);
+        }
+    }
+    return c;
+}
+
+bool litryn_optimizer_regions_stand(const litryn_optimizer_region_store *was,
+                                    const litryn_paragraph_flow *now,
+                                    const litryn_optimizer_regions_change *c, size_t from)
+{
+    const size_t count = now->region_count;
+    if (c->first == SIZE_MAX || from < count || !count)
+    {
+        return c->first == SIZE_MAX || from >= c->end;
+    }
+    /* Past the regions only the last one's measure is read. */
+    return was->count == count && litryn_optimizer_region_at(was, count - 1)->measure ==
+                                      litryn_paragraph_flow_region(now, count - 1).measure;
 }
 
 litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *store,
-                                             const litryn_paragraph_flow *f,
-                                             const litryn_optimizer_region_store *old,
-                                             size_t *prefix, size_t *suffix)
+                                             const litryn_paragraph_flow *f)
 {
-    *prefix = 0;
-    *suffix = SIZE_MAX;
     store->count = 0;
     litryn_vector_clear(&store->ranges);
     litryn_vector_clear(&store->samples);
+    litryn_vector_clear(&store->wraps);
+    litryn_vector_clear(&store->shapes);
     if (!f)
     {
         return LITRYN_OK;
@@ -133,6 +215,14 @@ litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *stor
     {
         TRY(litryn_vector_append(&store->ranges, f->region_map.ranges, f->region_map.count));
     }
+    if (f->wrap_count)
+    {
+        TRY(litryn_vector_append(&store->wraps, f->wraps, f->wrap_count));
+    }
+    if (f->shaped)
+    {
+        TRY(litryn_vector_append(&store->shapes, f->shaped, f->region_count));
+    }
     litryn_optimizer_region_sample *rows = store->samples.data;
     for (size_t i = n; i-- > 0;)
     {
@@ -142,14 +232,6 @@ litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *stor
     }
     store->samples.length = n;
     store->count = f->region_count;
-    if (old)
-    {
-        *prefix = common(store, old, false);
-        if (store->count == old->count)
-        {
-            *suffix = *prefix == store->count ? 0 : store->count - common(store, old, true);
-        }
-    }
     return LITRYN_OK;
 }
 

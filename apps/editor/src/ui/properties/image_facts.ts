@@ -26,6 +26,8 @@ export interface ImageFacts {
     ppi: Image['ppi'];
     alt: Image['alt'];
     at: ModelKey;
+    /** The graph it was read on, by which a change pressed on it is planned (commands/pressed.ts). */
+    seen: PublishingState;
     subject: ObjectSubject;
 }
 
@@ -70,6 +72,7 @@ export function imageFacts(state: EditorState): ImageFacts | null {
         ppi: image.ppi,
         alt: image.alt,
         at: read.key,
+        seen: graph,
         subject,
         placement: `Placed on page ${image.page + 1}; it moves only with its page.`,
     };

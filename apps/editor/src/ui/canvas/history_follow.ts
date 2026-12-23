@@ -1,9 +1,13 @@
 // Undo or Redo of an object's step selects the object it changed and shows it, once the publication
 // of that revision is read (edits/history_object): at once when it already is, else after that
 // reading, and never over a choice the person made since (EDITOR_APP "Undo and Redo of an object").
+// A change that wrote an object in text selects it likewise: the object whose call starts where the
+// session wrote it, read in the publication of exactly that revision; a later revision shown first
+// selects nothing (EDITOR_APP "Objects in text").
 import type { Registry } from '../../commands/registry';
 import { restoredTarget, type Restored } from '../../edits/history_object';
-import { objectByKey, type CanvasObject } from '../../edits/object_change';
+import { groupNamed } from '../../edits/group_choice';
+import { objectByKey, type CanvasChoice } from '../../edits/object_change';
 import type { PublishingState } from '../../protocol';
 import type { Events } from '../../state/events';
 import type { TextObject } from '../../state/slices';
@@ -23,47 +27,73 @@ interface FollowPorts {
     textObjects: () => readonly TextObject[] | null;
     /** The object selected now, kept when the step changed it too. */
     held: () => string;
-    select: (object: CanvasObject) => void;
+    select: (object: CanvasChoice) => void;
 }
 
-type Following = Restored & { document: string; choice: ReturnType<typeof watchChoice> };
+// What waits for its publication: the interval a step restored, or where a written object's call
+// starts.
+type Following = { document: string; revision: string; choice: ReturnType<typeof watchChoice> } & (
+    | { restored: Restored }
+    | { written: number }
+);
 
-/** Listens for each object step; the function returned follows the last once its publication is
- * read, and is called again whenever a reading ends. */
+/** Listens for each object step and each object a change wrote; the function returned follows the
+ * last once its publication is read, and is called again whenever a reading ends. */
 export function historyFollower(p: FollowPorts) {
-    // The step waiting for its publication; the one last taken, which a later step supersedes.
-    let restored: Following | null = null,
+    // The one waiting for its publication; the one last taken, which a later one supersedes.
+    let waiting: Following | null = null,
         latest: Following | null = null;
-    const read = (at: Following) =>
-        p.current()?.document === at.document && p.read(at.document, at.revision);
-    async function follow() {
-        const r = restored;
+    // Shown and read at its document's revision: once that revision has gone, it never will be.
+    const read = (at: Following) => {
         const now = p.current();
-        if (r && (now?.document !== r.document || now.revision !== r.revision)) {
+        return (
+            now?.document === at.document &&
+            now.revision === at.revision &&
+            p.read(at.document, at.revision)
+        );
+    };
+    async function follow() {
+        const r = waiting;
+        if (!r) return;
+        const now = p.current();
+        if (now?.document !== r.document || now.revision !== r.revision) {
             r.choice.stop();
-            restored = null;
+            waiting = null;
+            return;
         }
-        if (!r || p.graph()?.outcome !== 0 || !read(r)) return;
-        restored = null;
+        if (p.graph()?.outcome !== 0 || !read(r)) return;
+        waiting = null;
         await p.commands.run('object.read-in-text');
         r.choice.stop();
         const graph = p.graph();
         if (latest !== r || !graph || graph.outcome !== 0 || !read(r) || r.choice.made) return;
         const objects = p.textObjects();
-        const target = restoredTarget(graph, objects, r, p.held());
-        const object = target?.kind === 'object' ? objectByKey(graph, target.key) : undefined;
+        if ('written' in r) {
+            // The one whose call starts there: none, or two, is no object to choose.
+            const at = objects?.filter((o) => o.source[0] === r.written) ?? [];
+            if (at.length === 1)
+                await p.commands.run('object.select-in-text', `${at[0]!.story} ${at[0]!.figure}`);
+            return;
+        }
+        const target = restoredTarget(graph, objects, r.restored, p.held());
+        const object =
+            target?.kind === 'object'
+                ? (objectByKey(graph, target.key) ?? groupNamed(graph, target.key))
+                : undefined;
         if (object) p.select(object);
         else if (target) await p.commands.run('object.select-in-text', target.key);
         const page =
             object?.page ?? objects?.find((o) => `${o.story} ${o.figure}` === target?.key)?.page;
         if (target) requestAnimationFrame(() => showRestored(p.frame(), target, page ?? null));
     }
-    p.events.on('history-object', (r) => {
+    const wait = (what: { restored: Restored } | { written: number }, revision: string) => {
         latest?.choice.stop();
         const view = typeof window === 'undefined' ? null : window;
         const choice = watchChoice([view, p.frame().contentWindow]);
-        restored = latest = { ...r, document: p.current()?.document ?? '', choice };
+        waiting = latest = { ...what, revision, document: p.current()?.document ?? '', choice };
         if (!p.reading()) void follow();
-    });
+    };
+    p.events.on('history-object', (r) => wait({ restored: r }, r.revision));
+    p.events.on('object-written', (w) => wait({ written: w.start }, w.revision));
     return follow;
 }

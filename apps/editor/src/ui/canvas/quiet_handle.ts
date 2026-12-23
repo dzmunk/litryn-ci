@@ -275,6 +275,18 @@ export function textOwns(
     };
 }
 
+/** What the page paints of a shape or a picture, or null where it names none (a frame). */
+export function paintOf(inst: Installation, object: CanvasObject) {
+    const { graph } = inst.context;
+    const shape = 'shape' in object;
+    if (!shape && !('digest' in object)) return null;
+    const source = shape
+        ? paintedSource(graph, 'graphic', graph.graphics.indexOf(object))
+        : paintedSource(graph, 'image', graph.images.indexOf(object));
+    const mark = shape ? `[data-graphic^="1 ${source} "]` : `svg[data-image^="1 ${source} "]`;
+    return source === null ? null : inst.pages[object.page]!.querySelectorAll(mark);
+}
+
 /** A page shape's or picture's quiet handle `layer`, on its page: a line's parts in place of its
  * box, and with `reach` (the Text tool's) its paint the place that takes a press. The line's paths
  * and what says a press is the text's. */
@@ -285,23 +297,12 @@ export function pageReach(
     rect: SVGRectElement,
     reach: boolean,
 ) {
-    const { graph } = inst.context;
     const line = 'shape' in object && object.shape === 'line';
     const lines = line ? lineParts(inst, layer, rect) : [];
     rect.dataset.outline = '';
     layer.style.cursor = 'move';
     if (reach) {
-        const shape = 'shape' in object;
-        const source = shape
-            ? paintedSource(graph, 'graphic', graph.graphics.indexOf(object))
-            : paintedSource(
-                  graph,
-                  'image',
-                  graph.images.indexOf(object as (typeof graph.images)[number]),
-              );
-        const mark = shape ? `[data-graphic^="1 ${source} "]` : `svg[data-image^="1 ${source} "]`;
-        const marks = source === null ? null : inst.pages[object.page]!.querySelectorAll(mark);
-        const hits = line ? [] : paintHits(inst, layer, marks);
+        const hits = line ? [] : paintHits(inst, layer, paintOf(inst, object));
         layer.dataset.reach = hits ? 'paint' : 'box';
         if (hits) layer.prepend(...hits);
     }

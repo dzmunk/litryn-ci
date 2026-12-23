@@ -22,6 +22,14 @@ test('a handle drawn again under a resting pointer shows what a press there does
     const page = document.createElement('iframe');
     root.append(page);
     const doc = page.contentDocument!;
+    // Only this test's pointer: the display's own, resting over the frame wherever it is, moves
+    // nothing here (a browser sends a pointermove under it as the page changes).
+    for (const type of ['pointermove', 'pointerdown', 'pointerout', 'pointerover'])
+        page.contentWindow!.addEventListener(
+            type,
+            (event) => event.isTrusted && event.stopImmediatePropagation(),
+            { capture: true },
+        );
     doc.body.style.margin = '0';
     const svg = doc.createElementNS(SVG, 'svg');
     svg.setAttribute('width', '200');

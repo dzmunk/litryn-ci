@@ -530,7 +530,7 @@ static bool caret_formats(void)
         {B, "a\n\n\\heading{[}\n\nb", "a\n\n\\heading{\\format(font-weight: 400){Zy}}\n\nb"},
         {I, "a\n\n\\heading{[}\n\nb", "a\n\n\\heading{\\emph{Zy}}\n\nb"},
         {B, "\\list{\\item{[}}", "\\list{\\item{\\strong{Zy}}}"},
-        {B, "[", "\\strong{Zy}"},
+        {B, "[", "\n\\strong{Zy}\n"},
         {B, "\\table{\\row{a[|b}}", "\\table{\\row{a\\strong{Zy}|b}}"},
         {B, "\\table{\\row{\\cell{[}|b}}", "\\table{\\row{\\cell{\\strong{Zy}}|b}}"},
         /* At the paragraph's end, after a comment's line, and after a bare command. */
@@ -697,7 +697,7 @@ static bool caret_format_allocations(void)
     } rows[] = {
         {"\\paginate(text){a\\strong{\\emph{bc}}d}\n",
          "\\paginate(text){a\\strong{\\emph{b}}\\emph{Z}\\strong{\\emph{c}}d}\n", 32},
-        {"\\paginate(text){}\n", "\\paginate(text){\\strong{Z}}\n", 16},
+        {"\\paginate(text){}\n", "\\paginate(text){\n\\strong{Z}\n}\n", 16},
     };
 
     for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
@@ -3389,14 +3389,15 @@ static bool paragraph_kinds(void)
         {"\\paginate(text){\\heading(level: 2){T[]wo}}\n", H, 2, NULL},
         /* A list: one item a paragraph, one to a line. */
         {"\\paginate(text){Lead.\n\n[One \\emph{a}.\n\nTwo.\n\nThr]ee.}\n", L, 0,
-         "\\paginate(text){Lead.\n\n\\list{\n\\item{One \\emph{a}.}\n\\item{Two.}\n"
-         "\\item{Three.}\n}}\n"},
+         "\\paginate(text){Lead.\n\n\\list{\n  \\item{One \\emph{a}.}\n  \\item{Two.}\n"
+         "  \\item{Three.}\n}}\n"},
         {"\\paginate(text){On[]e.}\n", N, 0,
-         "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n}}\n"},
+         "\\paginate(text){\\list(kind: numbered){\n  \\item{One.}\n}}\n"},
         /* A \\verbatim is one paragraph: an item or a quote holds it whole, and it is no heading.
          */
         {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", L, 0,
-         "\\paginate(text){\\list{\n\\item{One.}\n\\item{\\verbatim{a {b}}}\n\\item{Three.}\n}}\n"},
+         "\\paginate(text){\\list{\n  \\item{One.}\n  \\item{\\verbatim{a {b}}}\n"
+         "  \\item{Three.}\n}}\n"},
         {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", Q, 0,
          "\\paginate(text){\\quote{One.\n\n\\verbatim{a {b}}\n\nThree.}}\n"},
         {"\\paginate(text){[One.\n\n\\verbatim{a {b}}\n\nThr]ee.}\n", H, 1,
@@ -3448,7 +3449,7 @@ static bool paragraph_kinds(void)
          "\\paginate(text){Lead.\n\n\\quote{One.\n\nTwo.}\n\nEnd.}\n"},
         /* A comment line between two paragraphs stays between their items. */
         {"\\paginate(text){[One.\n-- note\n\nTw]o.}\n", L, 0,
-         "\\paginate(text){\\list{\n\\item{One.}\n-- note\n\n\\item{Two.}\n}}\n"},
+         "\\paginate(text){\\list{\n  \\item{One.}\n-- note\n\n  \\item{Two.}\n}}\n"},
         /* A quote round a heading and the paragraph after it. */
         {"\\paginate(text){\\heading{O[ne}\n\nTw]o.}\n", Q, 0,
          "\\paginate(text){\\quote{\\heading{One}\n\nTwo.}}\n"},
@@ -3456,7 +3457,7 @@ static bool paragraph_kinds(void)
         {"\\paginate(text){\\emph{[One.\n\nTwo.]}}\n", H, 1, NULL},
         /* A story's first and last paragraphs, their body's braces left round them. */
         {"\\paginate(text){F[]irst one.\n\nMiddle.\n\nLast one.}\n", L, 0,
-         "\\paginate(text){\\list{\n\\item{First one.}\n}\n\nMiddle.\n\nLast one.}\n"},
+         "\\paginate(text){\\list{\n  \\item{First one.}\n}\n\nMiddle.\n\nLast one.}\n"},
         {"\\paginate(text){First one.\n\nMiddle.\n\nLa[]st one.}\n", Q, 0,
          "\\paginate(text){First one.\n\nMiddle.\n\n\\quote{Last one.}}\n"},
         /* A paragraph over lines keeps them. */
@@ -3464,7 +3465,7 @@ static bool paragraph_kinds(void)
          "\\paginate(text){\\heading(level: 2){A long\ntitle}}\n"},
         /* Crlf source writes its own line ending. */
         {"\\paginate(text){[One.\r\n\r\nTw]o.}\r\n", L, 0,
-         "\\paginate(text){\\list{\r\n\\item{One.}\r\n\\item{Two.}\r\n}}\r\n"},
+         "\\paginate(text){\\list{\r\n  \\item{One.}\r\n  \\item{Two.}\r\n}}\r\n"},
         /* A Source caret on a heading's header, or at either end of its text. */
         {"\\paginate(text){\\h[]eading{Title}}\n", H, 2,
          "\\paginate(text){\\heading(level: 2){Title}}\n"},
@@ -3490,15 +3491,15 @@ static bool paragraph_kinds(void)
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\nCo[]ver\n}}\n", H, 1,
          "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\n\\heading{Cover}\n}}\n"},
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){Co[]ver}}\n", L, 0,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\list{\n\\item{\\block(lead){"
+         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\list{\n  \\item{\\block(lead){"
          "Cover}}\n}}\n"},
         /* Paragraphs of a block holding several: each its own heading, all of them one list. */
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){[One.\n\nTw]o.}}\n", H, 2,
          "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\heading(level: "
          "2){One.}\n\n\\heading(level: 2){Two.}}}\n"},
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){[One.\n\nTw]o.}}\n", L, 0,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\list{\n\\item{One.}"
-         "\n\\item{Two.}\n}}}\n"},
+         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\list{\n  \\item{One.}"
+         "\n  \\item{Two.}\n}}}\n"},
         /* A list of the kind right beside the paragraphs takes them under its own header; two of
          * different headers stay apart, as does one past a comment or of the other kind. */
         {"\\paginate(text){\\list{\n\\item{A}\n}\n\n[One.\n\nTw]o.}\n", L, 0,
@@ -3510,14 +3511,14 @@ static bool paragraph_kinds(void)
         {"\\paginate(text){\\list(kind: numbered){\\item{A}}\n\nO[]ne.\n\n\\list(kind: numbered, "
          "start: 4){\\item{B}}}\n",
          N, 0,
-         "\\paginate(text){\\list(kind: numbered){\\item{A}\n\\item{One.}\n}\n\n\\list(kind: "
+         "\\paginate(text){\\list(kind: numbered){\\item{A}\n  \\item{One.}\n}\n\n\\list(kind: "
          "numbered, start: 4){\\item{B}}}\n"},
         {"\\paginate(text){\\list{\\item{A\n\n\\list{\\item{B}}}}\n\nO[]ne.}\n", L, 0,
-         "\\paginate(text){\\list{\\item{A\n\n\\list{\\item{B}}}\n\\item{One.}\n}}\n"},
+         "\\paginate(text){\\list{\\item{A\n\n\\list{\\item{B}}}\n  \\item{One.}\n}}\n"},
         {"\\paginate(text){\\list{\\item{A}}\n\nO[]ne.}\n", N, 0,
-         "\\paginate(text){\\list{\\item{A}}\n\n\\list(kind: numbered){\n\\item{One.}\n}}\n"},
+         "\\paginate(text){\\list{\\item{A}}\n\n\\list(kind: numbered){\n  \\item{One.}\n}}\n"},
         {"\\paginate(text){\\list{\\item{A}}\n% Here.\n\nO[]ne.}\n", L, 0,
-         "\\paginate(text){\\list{\\item{A}}\n% Here.\n\n\\list{\n\\item{One.}\n}}\n"},
+         "\\paginate(text){\\list{\\item{A}}\n% Here.\n\n\\list{\n  \\item{One.}\n}}\n"},
         /* A list item or a caption takes no heading. */
         {"\\paginate(text){\\list{\n\\item{O[]ne.}\n}}\n", H, 2, NULL},
     };
@@ -3590,9 +3591,10 @@ static bool properties_over_selection(void)
         {"\\paginate(text){\\block(stroke:none,fill:none,inset:2pt){One []two.}}\n", &show_box, 4,
          4, "\\paginate(text){\\block(stroke:black,fill:none,inset:2pt){One two.}}\n"},
 
-        /* Overrides cleared, or the style removed, from each paragraph that has one. */
+        /* Overrides cleared, or the style removed, from each paragraph that has one, a block
+         * with its last option. */
         {"\\paginate(text){\\block(align: end){One [two.}\n\nThr]ee.}\n", &clear, 4, 11,
-         "\\paginate(text){\\block{One two.}\n\nThree.}\n"},
+         "\\paginate(text){One two.\n\nThree.}\n"},
         {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead, align: end){One "
          "[two.}\n\nThr]ee.}\n",
          &unstyle, 4, 11,

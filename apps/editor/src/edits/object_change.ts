@@ -20,11 +20,15 @@ import {
     ownlyTransformed,
     rational,
 } from './geometry';
+import { followCarried, staysOnPage } from './page_carry';
+import { isGroup, type CanvasGroup } from './group_choice';
 
 export type CanvasFrame = PublishingState['frames'][number];
 type Graphic = PublishingState['graphics'][number];
 type Image = PublishingState['images'][number];
 export type CanvasObject = CanvasFrame | Graphic | Image;
+/** What a press on a page chooses: an object, or a group whole (group_choice.ts). */
+export type CanvasChoice = CanvasObject | CanvasGroup;
 type Signed = ExactInches & { negative?: boolean };
 
 /** A newly drawn frame, continuing the selected thread if one was chosen. */
@@ -94,6 +98,8 @@ export function followObject(
     change: PublishingChange,
     live: { document: string; revision: string },
 ) {
+    const carried = followCarried(graph, change, live);
+    if (carried) return carried;
     const transform =
         change.kind === 'page-tree' && change.action === 'transform' && change.value !== null;
     const from = transform ? change.ids[0] : change.kind === 'image-edit' ? change.imageId : '';
@@ -194,7 +200,9 @@ function displace(value: Signed, delta: number) {
     return { numerator: String(numerator), denominator: String(denominator), negative };
 }
 
-const translation = (key: string, dx: number, dy: number): PublishingChange => ({
+/** The move of the page tree's object `key` by (dx, dy) sixty-fourths of an inch, in its parent's
+ * coordinates, as Layers' Move By writes it. */
+export const translation = (key: string, dx: number, dy: number): PublishingChange => ({
     kind: 'page-tree',
     action: 'translate',
     ids: [key],
@@ -212,6 +220,7 @@ function imageChange(
     dx: number,
     dy: number,
     resize: boolean,
+    page: number,
 ): PublishingChange {
     const fitting = fittingGroup(graph, object);
     if (fitting !== null && !resize)
@@ -225,7 +234,7 @@ function imageChange(
     if (!resize) {
         lengths[0] = displace(object.lengths[0]!, dx);
         lengths[1] = displace(object.lengths[1]!, dy);
-        return imageUpdate(object, graph, lengths);
+        return imageUpdate(object, graph, lengths, page);
     }
     const side = (object.lengths[3] ? dy !== 0 : dx === 0) ? 3 : 2;
     const size = object.lengths[side] ?? object.placed[side];
@@ -245,6 +254,7 @@ function graphicChange(
     dx: number,
     dy: number,
     resize: boolean,
+    page: number,
 ): PublishingChange {
     if (object.shape === 'shape' || object.shape === 'path') {
         if (resize) throw refusal(object.shape === 'path' ? 'edits.path-size' : 'edits.shape-size');
@@ -268,7 +278,7 @@ function graphicChange(
         kind: 'graphic-edit',
         operation: 'update',
         graphicId: objectKey(object),
-        pageId: graph.pages[object.page]!.id,
+        pageId: graph.pages[page]!.id,
         shape: object.shape,
         lengths,
         rgb: [...object.rgb],
@@ -278,7 +288,7 @@ function graphicChange(
 /** The fields a gesture would overwrite that read a shared value. A gesture never replaces a
  * relationship by itself: the author chooses, and the native planners refuse regardless. */
 export function gestureRelationships(
-    object: CanvasObject,
+    object: CanvasChoice,
     graph: PublishingState,
     dx: number,
     dy: number,
@@ -292,14 +302,25 @@ export function gestureRelationships(
 }
 
 /** The change moving (or, with `resize`, resizing) an object by (dx, dy) sixty-fourths of an
- * inch, in the coordinates its source values use. */
+ * inch, in the coordinates its source values use; moved onto another page `page` (by its index),
+ * (dx, dy) reach its place there, in that page's coordinates (`staysOnPage` says which objects
+ * go). A group moves whole, in its parent's coordinates, as Layers' Move By moves it. */
 export function objectChange(
-    object: CanvasObject,
+    object: CanvasChoice,
     graph: PublishingState,
     dx: number,
     dy: number,
     resize: boolean,
+    page = object.page,
 ): PublishingChange {
+    if (isGroup(object)) return translation(objectKey(object), dx, dy);
+    if (page !== object.page && !resize) {
+        const why = staysOnPage(graph, object, page);
+        if (why) throw why;
+        return 'digest' in object
+            ? imageChange(object, graph, dx, dy, false, page)
+            : graphicChange(object as Graphic, graph, dx, dy, false, page);
+    }
     if (!resize && 'node' in object && ownlyTransformed(graph, object.node))
         return translation(objectKey(object), dx, dy);
     if ('story' in object)
@@ -308,8 +329,8 @@ export function objectChange(
             frame: object.id,
             values: frameDisplacement(object, dx, dy, resize),
         };
-    if ('digest' in object) return imageChange(object, graph, dx, dy, resize);
-    return graphicChange(object, graph, dx, dy, resize);
+    if ('digest' in object) return imageChange(object, graph, dx, dy, resize, object.page);
+    return graphicChange(object, graph, dx, dy, resize, object.page);
 }
 
 /** A frame's new x and y (or width and height), preserving each exact fraction. An auto-size

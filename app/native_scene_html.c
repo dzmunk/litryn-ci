@@ -40,14 +40,12 @@ typedef struct style_rule
 } style_rule;
 
 /* A story's text as its evaluated view holds it: the itemization (its paragraphs, mappings and
- * objects) and the typography contexts its records name, whose text values address `pool`. */
+ * objects) and the typography contexts its records name. */
 typedef struct story_text
 {
     litryn_text_itemization_view items;
-    const litryn_typography_context *contexts;
+    const litryn_typography_store *contexts;
     size_t context_count;
-    const unsigned char *pool;
-    size_t pool_length;
 } story_text;
 
 /* What waits to be written at the start of the next paragraph: a list item's label or a note's
@@ -147,8 +145,8 @@ static const litryn_text_itemization_view *items_of(const build *b, size_t story
 /* Context `index` of a story's text, or NULL. */
 static const litryn_typography_context *context_of(const build *b, size_t story, size_t index)
 {
-    const story_text *t = &b->texts[story];
-    return index < t->context_count ? &t->contexts[index] : NULL;
+    litryn_typography_cursor at = {0};
+    return litryn_typography_context_in(b->texts[story].contexts, &at, index);
 }
 
 /* Bytes the output holds, within its limit. */
@@ -724,13 +722,12 @@ static litryn_result rule_css(const build *b, const style_rule *rule, litryn_vec
     const litryn_typography_values *v = rule->context->values;
     if (v)
     {
-        const size_t pool_length = b->texts[rule->story].pool_length;
-        const unsigned char *pool = b->texts[rule->story].pool;
-        if (v->font_family.length && pool && v->font_family.offset <= pool_length &&
-            v->font_family.length <= pool_length - v->font_family.offset)
+        const unsigned char *families =
+            litryn_typography_text_in(b->texts[rule->story].contexts, v->font_family);
+        if (v->font_family.length && families)
         {
             B_TRY(property(out, "font-family"));
-            B_TRY(put_families(b, out, pool + v->font_family.offset, v->font_family.length));
+            B_TRY(put_families(b, out, families, v->font_family.length));
             B_TRY(put(out, ";"));
         }
         if (v->font_size.absolute.numerator || v->font_size.em.numerator)
@@ -943,7 +940,7 @@ static bool within(const build *b, size_t story, size_t context, litryn_authored
         {
             return true;
         }
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     return false;
 }
@@ -988,7 +985,7 @@ static unsigned format_of(const build *b, size_t story, size_t context, size_t p
                 : kind == LITRYN_AUTHORED_SUBSCRIPT   ? FORMAT_SUBSCRIPT
                 : form == LITRYN_AUTHORED_CORE_CODE   ? FORMAT_CODE
                                                       : 0u;
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     return bits;
 }
@@ -1256,7 +1253,7 @@ static size_t note_of(const build *b, size_t story, size_t context)
         {
             return (size_t)c->owner.index + 1;
         }
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     return 0;
 }
@@ -1330,7 +1327,7 @@ static litryn_result entry_elements(build *b)
                 b->info[t].listed = true;
                 break;
             }
-            context = c->parent;
+            context = litryn_typography_parent(c, context);
         }
     }
     return LITRYN_OK;
@@ -1836,7 +1833,7 @@ static bool ordered_list(const build *b, size_t list)
             const litryn_semantic_entry *e = litryn_semantic_find_node(b->semantics, c->owner);
             return e && e->numbered;
         }
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     return false;
 }
@@ -2216,14 +2213,14 @@ static litryn_result read_faces(build *b)
     for (size_t i = 0; i < b->styles.length; ++i)
     {
         const litryn_typography_values *v = rules[i].context->values;
-        const size_t pool_length = b->texts[rules[i].story].pool_length;
-        const unsigned char *pool = b->texts[rules[i].story].pool;
-        if (!v || !v->font_family.length || !pool || v->font_family.offset > pool_length ||
-            v->font_family.length > pool_length - v->font_family.offset)
+        const unsigned char *list =
+            v && v->font_family.length
+                ? litryn_typography_text_in(b->texts[rules[i].story].contexts, v->font_family)
+                : NULL;
+        if (!list)
         {
             continue;
         }
-        const unsigned char *list = pool + v->font_family.offset;
         for (size_t from = 0, at = 0; at <= v->font_family.length; ++at)
         {
             if (at < v->font_family.length && list[at] != 0x1fu)
@@ -2281,8 +2278,6 @@ static litryn_result build_html(build *b, const char *name)
             t->items = snapshot.records;
             t->contexts = snapshot.contexts;
             t->context_count = snapshot.context_count;
-            t->pool = snapshot.context_text;
-            t->pool_length = snapshot.context_text_length;
         }
         /* A story whose paragraphs its lists do not number alike is not one this can read. */
         if (!s->furniture[i] &&

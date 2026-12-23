@@ -15,6 +15,7 @@ import {
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
+import { storySource } from './story_fixture.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
     route === 'wasm'
@@ -66,9 +67,10 @@ try {
             );
         await ready();
         const starter = await source();
-        const emptyStory = '\\paginate(text){}';
-        assert(starter.includes(emptyStory));
-        const inStory = (text) => starter.replace(emptyStory, `\\paginate(text){${text}}`);
+        const inStory = (text) => storySource('', text);
+        assert.equal(starter, inStory(''));
+        // The text deleted, its braces stand together.
+        const emptied = '\\paginate(text){}\n';
         const openedMenus = () =>
             b.evaluate(
                 `document.querySelectorAll(${jsHook('menu.file', '[aria-expanded=true]')}+','+${jsHook('menu.edit', '[aria-expanded=true]')}+','+${jsHook('menu.view', '[aria-expanded=true]')}).length`,
@@ -94,7 +96,7 @@ try {
         await b.wait(async () => (await source()) === inStory('Z'));
         await ready();
         await b.key('Backspace');
-        await b.wait(async () => (await source()) === starter);
+        await b.wait(async () => (await source()) === emptied);
         await ready();
         await b.evaluate(
             `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;let held=false;window.releaseEmpty=null;window.emptyTrace=[];window.fetch=async(...args)=>{const r=await original(...args);if(String(args[0])==='command'){const q=JSON.parse(args[1].body);const s=r.headers.get('Content-Type')==='application/json'?await r.clone().json():{exchange:true};window.emptyTrace.push({action:q.action,text:q.text,status:s.status,committed:s.committed,revision:s.revision});if(!held){held=true;await new Promise(resolve=>window.releaseEmpty=resolve);}}return r;};window.restoreEmpty=()=>{window.__exchangeUpdate=null;window.fetch=original;};return true;})()`,
@@ -122,12 +124,12 @@ try {
         await ready();
         await b.wait(focused);
         await b.key('Backspace');
-        await b.wait(async () => (await source()) === starter);
+        await b.wait(async () => (await source()) === emptied);
         await ready();
         assert.equal((await state()).cursor, beforeEmpty.cursor + 4);
         await b.key('Delete');
         await b.wait(focused);
-        assert.equal(await source(), starter);
+        assert.equal(await source(), emptied);
         await b.evaluate(
             `(()=>{window.propertyTitles=[];window.propertyObserver=new MutationObserver(()=>window.propertyTitles.push(document.querySelector(${jsHook('properties.title')}).textContent));window.propertyObserver.observe(document.querySelector(${jsHook('properties.title')}),{childList:true,subtree:true,characterData:true});return true;})()`,
         );

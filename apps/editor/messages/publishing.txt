@@ -105,6 +105,7 @@ publishing.page-move-empty-paginate A text flow with no pages has no place in th
 publishing.page-no-neighbour This page has no neighbour there.
 publishing.page-not-added No page was added.
 publishing.page-not-deleted No page was deleted.
+publishing.page-gone That page is no longer in the document.
 publishing.page-delete-made A text flow makes this page from its text, or a spread or break leaves it blank: change the text or its flow's settings instead.
 publishing.page-made-by Laid out from the text of {maker}: its pages are set in Properties.
 publishing.page-made-by-paginate Laid out from text flow {paginate}: its pages are set in Properties.

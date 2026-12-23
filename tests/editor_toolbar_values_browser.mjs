@@ -3,14 +3,17 @@
 // list, another font from the font list, Bold from the weight list and the colour from the colour
 // well's swatches, each chosen with the mouse. Each choice writes its exact source and gives the
 // keyboard back to the page, as Word's ribbon does, and each control shows the value again once
-// the caret has left the paragraph and come back to it (read anew, not kept from the click).
+// the caret has left the paragraph and come back to it (read anew, not kept from the click). Then
+// choices made with the keys, each followed at once by typing, never waited for: a heading kind
+// chosen from the style list and Enter, the style already in force, a size entered in its field,
+// and a list level refused outside a list; what is typed lands after each choice, in order.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { pause, withEditorBrowser } from './editor_browser_driver.mjs';
+import { chooseFromMenu, pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -188,7 +191,7 @@ try {
         assert(other, `the font list offers a family besides Tinos: ${JSON.stringify(families)}`);
         await showsBack(jsHook('toolbar.font'), 'Tinos', 'Tinos');
         await pick(jsHook('toolbar.font'), other);
-        wanted = before.replace('\\block(lead){', `\\block(lead,font-family:"${other}"){`);
+        wanted = before.replace('\\block(lead){', `\\block(lead, font-family: "${other}"){`);
         await written(wanted);
         before = await bytes();
         await again();
@@ -197,7 +200,7 @@ try {
         stage = 'the weight list writes Bold';
         await showsBack(jsHook('toolbar.weight'), '400', 'Regular');
         await pick(jsHook('toolbar.weight'), '700');
-        wanted = before.replace('"){', '",font-weight:700){');
+        wanted = before.replace('"){', '", font-weight: 700){');
         await written(wanted);
         before = await bytes();
         await again();
@@ -210,7 +213,7 @@ try {
             `document.querySelector(${jsHook('toolbar.colour')}).querySelector('[data-value="rust"]')`,
         );
         await pageHasKeyboard();
-        wanted = before.replace('font-weight:700){', 'font-weight:700,color:rust){');
+        wanted = before.replace('font-weight: 700){', 'font-weight: 700, color: rust){');
         await written(wanted);
         before = await bytes();
         await again();
@@ -224,7 +227,7 @@ try {
         await b.type('16');
         await b.key('Enter');
         await pageHasKeyboard();
-        wanted = before.replace('color:rust){', 'color:rust,font-size:16pt){');
+        wanted = before.replace('color: rust){', 'color: rust, font-size: 16pt){');
         await written(wanted);
         before = await bytes();
         await again();
@@ -242,6 +245,45 @@ try {
         await showsBack(jsHook('toolbar.weight'), '400', 'Regular');
         await showsBack(jsHook('toolbar.colour'), 'black', 'Colour: black');
         assert.equal(await bytes(), before, 'moving the caret wrote nothing');
+
+        // Each choice below is made with the keys and typed after at once: what is typed waits
+        // for the choice in the text and follows it, never on the control, never before it.
+        stage = 'Heading 2 chosen from the style list with the keys, then Enter and a word at once';
+        await chooseFromMenu(b, hook('toolbar.style'), 'kind:insert.heading-2');
+        await b.key('Enter');
+        await b.type('Costs');
+        wanted = before.replace(
+            'Second paragraph of the report.}',
+            '\\heading(level: 2){Second paragraph of the report.}\n\nCosts}',
+        );
+        await written(wanted);
+        before = await bytes();
+
+        stage = 'the style in force chosen with the keys, then a word at once';
+        await showsBack(jsHook('toolbar.style'), '', 'No style');
+        await chooseFromMenu(b, hook('toolbar.style'), '');
+        await b.type(' rise');
+        wanted = before.replace('Costs}', 'Costs rise}');
+        await written(wanted);
+        before = await bytes();
+
+        stage = 'Enter in the Size field, then a word at once: the size, then the word, no Enter';
+        await press(size);
+        await b.wait(() => b.evaluate(`document.activeElement===${size}`));
+        await b.key('a', ['Control']);
+        await b.type('12');
+        await b.key('Enter');
+        await b.type(' sharply');
+        wanted = before.replace('Costs rise}', '\\block(font-size: 12pt){Costs rise sharply}}');
+        await written(wanted);
+        before = await bytes();
+
+        stage = 'Increase Level pressed with Space outside a list, then a word at once';
+        await b.evaluate(`document.querySelector(${jsHook('toolbar.increase-level')}).focus()`);
+        await b.key(' ');
+        await b.type(' again');
+        wanted = before.replace('sharply}', 'sharply again}');
+        await written(wanted);
     });
     console.log(JSON.stringify({ test: 'editor_toolbar_values_browser', route, ok: true }));
 } catch (error) {

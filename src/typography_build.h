@@ -1,5 +1,6 @@
 #ifndef LITRYN_TYPOGRAPHY_BUILD_H
 #define LITRYN_TYPOGRAPHY_BUILD_H
+#include "blocks.h"
 #include "content_value.h"
 #include "held_text.h"
 #include "litryn/vector.h"
@@ -26,21 +27,47 @@ typedef struct litryn_typography_pool
     const void **table;
     size_t table_size, live, removed;
     bool distinct; /* A control: no record found, each one made anew. */
+    /* What makes two records equal, and a hash equal ones share: NULL, their bytes. */
+    litryn_u64 (*hash)(const void *record);
+    bool (*same)(const void *, const void *);
 } litryn_typography_pool;
 
-/* A string of a store's text (litryn_typography_store.strings); length zero: an empty slot. */
 typedef struct litryn_typography_string
 {
-    size_t offset, length;
+    litryn_typography_text text;
     litryn_u64 hash;
 } litryn_typography_string;
+
+#define LITRYN_TYPOGRAPHY_STRING_BLOCKS (sizeof(size_t) * 8 - 10)
+
+/* The strings a store's contexts name (litryn_typography_text), each distinct one once, by
+ * content: added in the order first asked for and never moved, so an offset names the same bytes
+ * whatever joins them. */
+typedef struct litryn_typography_strings
+{
+    litryn_allocator allocator;
+    /* Each made when the offsets reach it, and twice the last one's size; a string lies in one. */
+    unsigned char *blocks[LITRYN_TYPOGRAPHY_STRING_BLOCKS];
+    size_t length;      /* The offsets given. */
+    litryn_vector each; /* litryn_typography_string, in order. */
+    size_t *slots;      /* One more than a string's place in `each`, by hash: at most half taken. */
+    size_t slot_count;
+} litryn_typography_strings;
+
+litryn_result litryn_typography_strings_init(litryn_typography_strings *, litryn_allocator);
+void litryn_typography_strings_destroy(litryn_typography_strings *);
+size_t litryn_typography_strings_bytes(const litryn_typography_strings *);
+/* The string of these bytes, added where none equals them; {0, 0} for none. */
+litryn_result litryn_typography_string_intern(litryn_typography_strings *, const void *bytes,
+                                              size_t length, litryn_typography_text *out);
+litryn_u64 litryn_typography_hash(const void *bytes, size_t length);
 
 #define LITRYN_TYPOGRAPHY_POOL_BLOCK 256u
 
 /* What a store's contexts point at and name by handle, each distinct record once: the pooled
- * records (properties, paragraph blocks and values), the names they hold, and the tab, dash and
- * protrusion tables they name. Shared by a store and every store derived from it
- * (litryn_typography_store_derive), whose contexts point at the same records: records are only
+ * records (properties, paragraph blocks, their boxes and values), the strings and names they hold,
+ * and the tab, dash and protrusion tables they name. Shared by a store and every store derived from
+ * it (litryn_typography_store_derive), whose contexts point at the same records: records are only
  * added, never moved or removed while another store holds them, so each holder reads what its own
  * contexts name. Held by the stores that read it. */
 struct litryn_typography_records
@@ -48,6 +75,9 @@ struct litryn_typography_records
     litryn_allocator allocator;
     size_t references;
     litryn_typography_pool properties, paragraphs, values;
+    /* The boxes its paragraph blocks hold (litryn_publishing_paragraph.box). */
+    litryn_typography_pool boxes;
+    litryn_typography_strings strings;
     /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
      * graph's, copied, so a handle names the same list in both. */
     litryn_tab_table tab_lists;
@@ -62,6 +92,17 @@ struct litryn_typography_records
     litryn_held_names names;
 };
 
+/* The records a store's contexts name by number, each kind numbered as the text is met. */
+typedef enum litryn_typography_record_kind
+{
+    LITRYN_TYPOGRAPHY_TABLES, /* litryn_table (LANGUAGE §8). */
+    LITRYN_TYPOGRAPHY_TABLE_PARTS,
+    LITRYN_TYPOGRAPHY_TABLE_WIDTHS, /* Each table's columns in order. */
+    LITRYN_TYPOGRAPHY_TABLE_CELLS,  /* Each row's cells in order. */
+    LITRYN_TYPOGRAPHY_GRADIENTS,    /* litryn_gradient, text colours' and lines', distinct. */
+    LITRYN_TYPOGRAPHY_RECORD_KINDS
+} litryn_typography_record_kind;
+
 struct litryn_typography_store
 {
     litryn_allocator allocator;
@@ -70,29 +111,68 @@ struct litryn_typography_store
      * store by it while the store lives. */
     litryn_typography_identity *identity;
     litryn_typography_records *records; /* Held. */
-    litryn_vector contexts, text;
-    /* Its text's strings, each distinct one once, by content (open addressing, at most half
-     * full): an equal string asked again is the one it has, so the text holds each once, in the
-     * order the resolution first asked for them. */
-    litryn_typography_string *strings;
-    size_t string_slots, string_count;
-    /* litryn_paragraph_box, the block scopes' that have one, each named by its contexts'
-     * paragraph defaults (litryn_typography_box_at): with them, so a store taken whole keeps them.
-     */
-    litryn_vector boxes;
-    /* The tables, rows and cells its contexts are in (litryn_typography_context_table) and the
-     * gradients their values name, with them for the same reason. */
-    litryn_vector tables, table_parts; /* litryn_table and litryn_table_part (LANGUAGE §8). */
-    litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
-    litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
-    litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
-    litryn_typography_summary summary;
+    /* Its contexts: the runs between the cuts, `scope` the first of them, borrowed; and those made
+     * since the last cut, whose numbers are whole. */
+    litryn_blocks runs;
+    const struct litryn_typography_run *scope;
+    litryn_vector open;
+    size_t cut; /* The text's occurrences before the last cut. */
+    /* The records its contexts name by number: those made between two cuts in one block, and those
+     * made since the last cut. */
+    litryn_blocks numbered;
+    litryn_vector met[LITRYN_TYPOGRAPHY_RECORD_KINDS];
 };
 
-/* Fresh and retained contexts use the same insertion. Their caller owns
- * interning and reference counts. */
+/* A store's contexts while they are made (typography_contexts.c). Appending one takes the holds
+ * its caller counted on its records. */
+litryn_result litryn_typography_contexts_init(litryn_typography_store *);
+void litryn_typography_contexts_destroy(litryn_typography_store *);
+size_t litryn_typography_contexts_bytes(const litryn_typography_store *);
+/* The next one appended cannot fail. */
+litryn_result litryn_typography_contexts_reserve(litryn_typography_store *);
 litryn_result litryn_typography_context_append(litryn_typography_store *,
                                                const litryn_typography_context *);
+/* Context `at` to read, and one made since the last cut to change. Both stay in place until the
+ * next is made. */
+const litryn_typography_context *litryn_typography_made(const litryn_typography_store *, size_t at);
+litryn_typography_context *litryn_typography_making(litryn_typography_store *, size_t at);
+/* The contexts made since the last cut become a run, the text's occurrences `occurrence` in number
+ * here: those made after name none of them, only what the first run holds. */
+litryn_result litryn_typography_store_cut(litryn_typography_store *, size_t occurrence);
+/* The last cut, after which the store's contexts are read alone. */
+litryn_result litryn_typography_store_finish(litryn_typography_store *, size_t occurrence);
+
+/* The same of the records they name by number (typography_numbered.c), part of the store's
+ * contexts: made, ended and cut with them. */
+litryn_result litryn_typography_numbered_init(litryn_typography_store *);
+void litryn_typography_numbered_destroy(litryn_typography_store *);
+size_t litryn_typography_numbered_bytes(const litryn_typography_store *);
+litryn_result litryn_typography_numbered_cut(litryn_typography_store *);
+litryn_result litryn_typography_numbered_finish(litryn_typography_store *);
+size_t litryn_typography_record_count(const litryn_typography_store *,
+                                      litryn_typography_record_kind);
+litryn_result litryn_typography_record_add(litryn_typography_store *, litryn_typography_record_kind,
+                                           const void *record);
+/* Record `at` of a kind to read, NULL past the last, and one made since the last cut to change:
+ * with those after it made before the next cut. Both stay in place until the next is made. */
+const void *litryn_typography_record_at(const litryn_typography_store *,
+                                        litryn_typography_record_kind, size_t at);
+void *litryn_typography_record_making(litryn_typography_store *, litryn_typography_record_kind,
+                                      size_t at);
+
+/* Where a store's contexts are cut: the contexts and the text's occurrences before it. */
+typedef struct litryn_typography_cut
+{
+    size_t context, occurrence;
+} litryn_typography_cut;
+
+/* The runs of `last` between two of its cuts taken by reference after this store's last cut;
+ * *refused where one names a context or an occurrence outside them that stood elsewhere. *entries
+ * counts the entries written again. */
+litryn_result litryn_typography_store_share(litryn_typography_store *,
+                                            const litryn_typography_store *last,
+                                            litryn_typography_cut from, litryn_typography_cut to,
+                                            size_t *entries, bool *refused);
 
 /* Operation-local staging shared by authored and explicit Content adapters. */
 struct litryn_typography_result
@@ -198,6 +278,8 @@ typedef struct litryn_typography_shape
      * running head among them. */
     unsigned char reference_show;
     litryn_authored_handle reference_target;
+    size_t
+        shared_value; /* A \\let value's name: 1 + the value it shows (typography_value_shown). */
     /* A generated `\\page-number` (doc.page_number) in a text owner's own text: its call, where
      * its page is read and by which its line is found (context.field_call). */
     litryn_authored_origin field_call;
@@ -395,6 +477,7 @@ typedef struct litryn_typography_builder
     /* A generated figure's alternative text, decoded from its picture's spelling: the shape's
      * semantic text until its context is appended (generated_figure). */
     litryn_vector figure_alt;
+    litryn_vector text; /* The string being read, until its store holds it (text_intern). */
     /* The shapes' generated text (litryn_typography_shape), each where its shape names it. */
     litryn_vector generated;
     /* The names its shapes read (an id, a reference's target, a contents kind), held whole for
@@ -420,27 +503,25 @@ litryn_result litryn_typography_build_init(litryn_typography_builder *b, litryn_
 litryn_result litryn_typography_build_init_on(litryn_typography_builder *b,
                                               litryn_allocator allocator, litryn_allocator contexts,
                                               litryn_typography_store *store);
-/* An empty context sequence sharing the base's records. Its text and
- * strings are copied. The builder appends new and retained contexts and
- * their numbered records in current order. Refused with distinct records. */
+/* An empty context sequence sharing the base's records and strings. The builder appends new and
+ * retained contexts and their numbered records in current order. Refused with distinct records. */
 litryn_result litryn_typography_store_derive(const litryn_typography_store *base,
                                              litryn_typography_store **out);
 
-/* How many boxes, tables, table parts, column widths, row cells and gradients a store holds: the
- * records its contexts name by number, each appended as the text that names it is met. */
+/* How many records of each kind a store holds. */
 typedef struct litryn_typography_numbered
 {
-    size_t boxes, tables, table_parts, table_widths, table_cells, gradients;
+    size_t count[LITRYN_TYPOGRAPHY_RECORD_KINDS];
 } litryn_typography_numbered;
 
 litryn_typography_numbered litryn_typography_store_numbered(const litryn_typography_store *store);
-/* `from`'s numbered records [start, end) appended to `store`, which holds `start` of each: those
- * the contexts taken with them name, at the same numbers. Refused, `store` unchanged, unless
- * start <= end <= from's counts and `store` holds `start`. */
+/* `last`'s records [start, end), between two of its cuts, taken by reference after `store`'s, which
+ * holds `start` of each at its last cut: those the contexts taken with them name, at the same
+ * numbers. *refused, `store` unchanged, where they are not so. */
 litryn_result litryn_typography_store_take(litryn_typography_store *store,
-                                           const litryn_typography_store *from,
+                                           const litryn_typography_store *last,
                                            const litryn_typography_numbered *start,
-                                           const litryn_typography_numbered *end);
+                                           const litryn_typography_numbered *end, bool *refused);
 /* Whether `a`'s and `b`'s gradients [start, end) are equal: a gradient is kept once, so a later
  * context names one an earlier one made. */
 bool litryn_typography_gradients_equal(const litryn_typography_store *a,
@@ -473,4 +554,11 @@ litryn_result litryn_typography_build_native(litryn_typography_builder *b,
  * where its title starts, SIZE_MAX for none. The text the typography gives the reference. */
 litryn_result litryn_typography_reference_shown(const litryn_semantic_entry *target, unsigned show,
                                                 litryn_vector *out, size_t *title_at);
+/* What \\let value `value` of the graph, counted through its values and then their fields, shows
+ * where its name stands in text: a string's bytes, or a number's exact spelling, in `number` and
+ * cut there when *length does not fit it. False for a value of any other kind. */
+#define LITRYN_TYPOGRAPHY_NUMBER_SHOWN 256u
+bool litryn_typography_value_shown(const litryn_publishing_view *view, size_t value,
+                                   char number[LITRYN_TYPOGRAPHY_NUMBER_SHOWN], const char **text,
+                                   size_t *length);
 #endif

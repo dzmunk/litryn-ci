@@ -1,12 +1,14 @@
 // A row of the Problems list: the problem, which selects its bytes in Source, and the quick fixes
 // it offers (edits/problem_fixes.ts), each one Undo step: a name that names nothing offers the
-// close names `litryn compile` suggests. Until the fixes and notes are fetched (edits/problem_help.ts)
+// close names `litryn compile` suggests, and an object standing wholly off its page Bring onto
+// Page (edits/on_page.ts). Until the fixes and notes are fetched (edits/problem_help.ts)
 // a row says its problem alone, and the list is drawn again when they arrive. A warning never blocks output
 // (LANGUAGE §12) and is shown apart from errors.
 import './problem_row.css';
 import { EditorView } from '@codemirror/view';
 import type { DeclaredCommand } from '../../edits/close_names';
 import { problemHelp } from '../../edits/problem_help';
+import { OFF_PAGE } from '../../edits/problem_codes';
 import type { Problem } from '../../protocol';
 
 interface ProblemRowPorts {
@@ -21,6 +23,8 @@ interface ProblemRowPorts {
     declared(): readonly DeclaredCommand[];
     /** Draws the list again. */
     redraw(): void;
+    /** Moves the page's own object whose call starts at `from` back onto its page. */
+    ontoPage?(from: number): void;
 }
 
 /** The row for `problem`, read `said`. */
@@ -57,5 +61,18 @@ export function problemRow(problem: Problem, said: string, ports: ProblemRowPort
         b.addEventListener('click', () => act.fix(fix.change, fix.caret));
         return b;
     });
+    if (problem.code === OFF_PAGE && ports.ontoPage) {
+        const b = document.createElement('button');
+        b.className = 'problem-row__fix';
+        b.dataset.test = 'problems.fix';
+        b.dataset.testKey = 'onto-page';
+        b.textContent = 'Bring onto Page';
+        b.title = 'Move it the least way that puts it whole on its page: one Undo step';
+        // Made for this source: a later one shows the list anew.
+        b.addEventListener('click', () => {
+            if (view.state.doc.toString() === text) ports.ontoPage!(problem.from);
+        });
+        fixes.push(b);
+    }
     return [button, ...fixes];
 }

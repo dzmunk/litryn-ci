@@ -1,6 +1,6 @@
 // The canvas draws in each page's own SVG, in its inch user space.
 import type { Box } from './free_drag';
-import type { ExactInches } from '../../protocol';
+import type { ExactInches, PublishingState } from '../../protocol';
 
 export type SvgFactory = <T extends keyof SVGElementTagNameMap>(name: T) => SVGElementTagNameMap[T];
 
@@ -16,9 +16,13 @@ export function setAttributes(element: Element, attributes: Record<string, strin
         element.setAttribute(name, String(value));
 }
 
-/** A pointer's position on a page, in the page's inches. */
-export function pagePoint(svg: SVGSVGElement, at: { clientX: number; clientY: number }) {
-    const matrix = svg.getScreenCTM();
+/** A pointer's position on a page, in the page's inches; with `matrix`, on the page as it stood
+ * when that was its screen transform. */
+export function pagePoint(
+    svg: SVGSVGElement,
+    at: { clientX: number; clientY: number },
+    matrix = svg.getScreenCTM(),
+) {
     if (!matrix) throw Error('Native page transform unavailable.');
     const p = svg.createSVGPoint();
     p.x = at.clientX;
@@ -29,6 +33,15 @@ export function pagePoint(svg: SVGSVGElement, at: { clientX: number; clientY: nu
 /** An exact length as a number of inches, for drawing only. */
 export const inchesOf = (value: ExactInches & { negative?: boolean }) =>
     ((value.negative ? -1 : 1) * Number(value.numerator)) / Number(value.denominator);
+
+/** Page `svg`'s own size in inches, the `index`th of `graph`'s pages, without the overflow its
+ * viewport also shows (text set past the page); its viewport's for a page the graph does not name
+ * yet. */
+export function pageSize(graph: PublishingState, index: number, svg: SVGSVGElement) {
+    const page = graph.pages[index];
+    if (!page) return svg.viewBox.baseVal;
+    return { width: inchesOf(page.width), height: inchesOf(page.height) };
+}
 
 /** A handle's focus, shown by a heavier solid stroke of its box: a CSS outline (the browser's own
  * focus ring too) is drawn in the page's inch user space, a pixel's width an inch wide. */

@@ -11,6 +11,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -26,7 +27,7 @@ const app =
               ),
           });
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
-const inStory = (text) => blank.replace('\\paginate(text){}', `\\paginate(text){${text}}`);
+const inStory = (text) => storySource('', text);
 let stage = 'start';
 try {
     await withEditorBrowser(browser, async (b) => {

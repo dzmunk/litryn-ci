@@ -11,6 +11,8 @@ export type KitSelectField = KitField<KitChoice> & {
     /** Shows the value in force muted while nothing is chosen: its choice's label, or as it is;
      * '' where it is not known, which shows the field's own placeholder. */
     setInForce(value: string): void;
+    /** The choice made last was refused: the value before it is shown again. */
+    back(): void;
 };
 
 export function selectField(
@@ -53,6 +55,10 @@ export function selectField(
             choices = next;
             list.value = list.value;
             return true;
+        },
+        back() {
+            list.back();
+            mixed(list.value === null);
         },
         setInForce: (value: string) =>
             list.setPlaceholder(

@@ -31,12 +31,14 @@ const caretMove = (event) => {
     if (event.altKey || (!unit && (event.ctrlKey || event.metaKey))) return false;
     return { key: event.key, shift: event.shiftKey, unit };
 };
-// The letter pressed with Ctrl alone (Cmd on a Mac), in lower case, or ''.
-const controlLetter = (event) => {
+// The letter pressed with Ctrl (Cmd on a Mac), Shift or not, in lower case, or ''.
+const chordLetter = (event) => {
     const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
     const unit = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    return unit && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';
+    return unit && !event.altKey ? event.key.toLowerCase() : '';
 };
+// The letter pressed with Ctrl alone.
+const controlLetter = (event) => (event.shiftKey ? '' : chordLetter(event));
 // Ctrl+A selects the caret's story: carried in its turn as a caret key's move is.
 const STORY_MOVE = Object.freeze({ key: 'a', shift: false, unit: true });
 // Whether Backspace or Delete deletes by word, as Word does: with Ctrl (Option on a Mac).

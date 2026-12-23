@@ -402,7 +402,7 @@ typedef litryn_result (*litryn_typesetting_strut_fn)(void *user, size_t paragrap
                                                      litryn_typesetting_strut *out);
 
 /* First-line styles (LANGUAGE §4): a paragraph whose scope has one
- * (litryn_publishing_paragraph.first_line_context; not a list's marker, an object or an empty
+ * (litryn_publishing_paragraph.first_line_from_scope; not a list's marker, an object or an empty
  * line) sets its first line's text in its contexts' twins (litryn_typography_context.first_line).
  * The callback gives what chooses that line's break besides the paragraph's shaping inputs, at
  * most LITRYN_TYPESETTING_FIRST_LINE_WORDS words, signed with them, and the styled bytes from the

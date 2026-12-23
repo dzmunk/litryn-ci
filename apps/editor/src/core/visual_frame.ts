@@ -3,16 +3,18 @@
 // each is answered only for the preview the editor currently shows at the session's current
 // publication. The page keeps the keyboard throughout (EDITOR_APP "One keyboard owner").
 import { createInspectionEngine, discardInspectionEngine } from '../inspection_reader';
-import { fault, refusal, say, shown as shownText } from '../messages/say';
+import { Refusal, fault, refusal, say, shown as shownText } from '../messages/say';
+import { writeClipboard } from './copied_source';
 import { carried, continueVisual, continueWhenSettled, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
 import { caretAt } from './caret_formats';
 import { dropBlock } from './visual_block';
 import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
-import { inTurn } from './visual_turns';
+import { inTurn, leave } from './visual_turns';
 import type { MarginField } from '../edits/header_footer_facts';
 import {
     type VisualInput,
+    focusPage,
     interrupt,
     keyboardOnPage,
     notTaken,
@@ -44,6 +46,7 @@ async function submit(
     typed = false,
     word = false,
     release?: () => void,
+    source = '',
 ) {
     const { state, deps } = v;
     if (!shown(v, win) || !currentTarget(v, target)) {
@@ -65,7 +68,7 @@ async function submit(
         if (started && shown(v, win) && settling(v)) {
             state.continuation.moved =
                 preview(v)?.selectionState().nativeSelection?.collapsed === false;
-            state.continuation.hold({ text, action, word, paste: !typed && !action });
+            state.continuation.hold({ text, action, word, paste: !typed && !action, source });
             void continueWhenSettled(v);
             return { committed: false, continuing: true };
         }
@@ -74,7 +77,7 @@ async function submit(
         if (!started || !text) deps.message(say('input.retype'));
         return { committed: false };
     }
-    const result = await visualCommand(v, target, action, text, typed);
+    const result = await visualCommand(v, target, action, text, typed, 0, source);
     // A selection returned by this key belongs to the same page. Release the completed
     // request before asking it to show the selection, ahead of any waiting key.
     if (started && result?.status === 0 && !result.committed && result.reveal) release?.();
@@ -116,7 +119,7 @@ async function selectedStill(v: VisualInput, win: Window, target: string[], why:
     return now;
 }
 
-/** The selected text, extracted at its revision in the host slot. */
+/** The selected text and its source, extracted at its revision in the host slot. */
 async function extract(v: VisualInput, win: Window, target: string[]) {
     const result = await v.deps.session.ask(async () => {
         const now = stillSelected(v, win, target);
@@ -124,8 +127,9 @@ async function extract(v: VisualInput, win: Window, target: string[]) {
         return v.deps.post('extract-text', { document: now[0], revision: now[2], target: now });
     });
     if (result.status || typeof result.clipboard !== 'string') throw refusal('input.copy-failed');
-    if (!result.clipboard.length) throw refusal('input.select-to-copy');
-    return result.clipboard;
+    const source = result.clipboardSource ?? '';
+    if (!result.clipboard.length && !source) throw refusal('input.select-to-copy');
+    return { text: result.clipboard, source };
 }
 
 /** Copy or Cut of the selection the page shows once what is typed before it has landed: its text
@@ -148,11 +152,12 @@ async function clipboard(v: VisualInput, cut: boolean) {
     state.clipboard = operation;
     try {
         await selectedStill(v, win, target, 'input.selection-changed');
-        const text = await extract(v, win, target);
+        const { text, source } = await extract(v, win, target);
         await selectedStill(v, win, target, 'input.selection-changed');
         try {
-            await navigator.clipboard.writeText(text);
+            await writeClipboard(text, source);
         } catch (error) {
+            if (error instanceof Refusal) throw error;
             fault(error);
             throw refusal('input.clipboard-denied');
         }
@@ -220,7 +225,8 @@ function selection(v: VisualInput, win: Window, person: boolean) {
         interrupt(v, 'selection-changed');
     if (person) deps.takePage();
     const p = preview(v);
-    if (!deps.publication.adoptingFrame) caretAt(v, p?.commandSelection(p.publication) ?? null);
+    if (!deps.publication.adoptingFrame || v.state.caretFormats?.over)
+        caretAt(v, p?.commandSelection(p.publication) ?? null, person);
     // A selection the page moves by itself (its caret settling after a click, a publication
     // restoring it) never takes the keyboard from an editing control of the shell the person has
     // gone to since: their keys go where they put them.
@@ -228,6 +234,8 @@ function selection(v: VisualInput, win: Window, person: boolean) {
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));
+    // A move the continuation carries tells this itself, before what follows it.
+    if (!v.state.moving) leave(v);
     return keyboard;
 }
 
@@ -274,6 +282,18 @@ function marginBridge(v: VisualInput) {
     };
 }
 
+/** What was set where nothing is typed yet (EDITING "Settings before any text"): the page's caret
+ * is `dropped`, gone from every text; and whether the page hands its next press over, to be taken
+ * once what the caret left there has gone. */
+function leaveBridge(v: VisualInput) {
+    return {
+        dropped: (win: Window) => {
+            if (shown(v, win) && !v.state.moving) leave(v);
+        },
+        carries: (win: Window) => shown(v, win) && !!v.deps.session.current?.provisional,
+    };
+}
+
 export function installFrameBridge(v: VisualInput) {
     const { state, deps } = v;
     window.litrynEditorFrame = {
@@ -292,7 +312,7 @@ export function installFrameBridge(v: VisualInput) {
             deps.rest.typed('move');
             // The person went to the page: it holds the keyboard from here, a field of the shell
             // they left included (the page's press takes no focus of its own).
-            deps.publication.frame.focus({ preventScroll: true });
+            focusPage(v);
         },
         typed: (win, kind) => {
             if (shown(v, win)) deps.rest.typed(kind);
@@ -301,8 +321,8 @@ export function installFrameBridge(v: VisualInput) {
         report: (win, text) => {
             if (shown(v, win)) deps.message(String(text).slice(0, 512));
         },
-        submit: (win, target, action, text, typed, word, release) =>
-            submit(v, win, target, action, text, typed, word, release),
+        submit: (win, target, action, text, typed, word, release, source) =>
+            submit(v, win, target, action, text, typed, word, release, source),
         clipboard: async (win, cut) => {
             if (shown(v, win)) await inTurn(v, () => clipboard(v, cut));
         },
@@ -310,6 +330,7 @@ export function installFrameBridge(v: VisualInput) {
             if (shown(v, win)) deps.history(redo);
         },
         selection: (win, person) => selection(v, win, person),
+        ...leaveBridge(v),
         keydown: (win, event) => shown(v, win) && pageKey(v, event),
         problem: (win, invocation, x, y) => {
             if (shown(v, win) && deps.publication.upToDate()) deps.problem(invocation, x, y);

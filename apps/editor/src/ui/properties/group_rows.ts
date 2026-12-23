@@ -3,6 +3,7 @@
 import { button } from '../kit/button';
 import { hooked, make } from '../kit/dom';
 import { fieldShell, type KitField } from '../kit/field';
+import { pointed } from '../kit/quantity';
 import { panelSection } from '../kit/section';
 import { align, fits } from './fitting_choices';
 import { titled } from './field_rows';
@@ -149,7 +150,10 @@ export function groupRows(commit: (name: string, flip?: boolean) => void) {
             if (spec.title) field.title = spec.title;
             const row = fieldShell(spec.label, field, undefined);
             rows[spec.name] = row;
-            field.addEventListener('change', () => commit(spec.name));
+            field.addEventListener('change', () => {
+                if (field.type === 'text') field.value = pointed(field.value);
+                commit(spec.name);
+            });
             if (field instanceof HTMLInputElement && field.type === 'text')
                 field.addEventListener('keydown', (event) => {
                     if (event.key !== 'Enter' || event.isComposing) return;

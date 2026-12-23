@@ -1474,12 +1474,12 @@ static bool paragraph_style_range(void)
         {"|Alpha βeta.|", "\\block(caption){Alpha βeta.}"},
         /* The scope closes before the line ending: the blank line after it stays. */
         {"|Alpha βeta.|\n\nNext.", "\\block(caption){Alpha βeta.}\n\nNext."},
-        /* A comment line before the paragraph stays outside its block; one inside it stays a
-         * line of its text, inside the block. */
+        /* A comment line before the paragraph and its indentation stay outside its block; a
+         * comment inside it stays a line of its text, inside the block. */
         {"\n-- [lead]\n \\strong{|Alpha} \\emph{βeta.|}",
-         "\n-- [lead]\n\\block(caption){ \\strong{Alpha} \\emph{βeta.}}"},
+         "\n-- [lead]\n \\block(caption){\\strong{Alpha} \\emph{βeta.}}"},
         {"\n-- [lead]\n \\strong{|Alpha}\n-- [middle]\n \\emph{βeta.|}",
-         "\n-- [lead]\n\\block(caption){ \\strong{Alpha}\n-- [middle]\n \\emph{βeta.}}"},
+         "\n-- [lead]\n \\block(caption){\\strong{Alpha}\n-- [middle]\n \\emph{βeta.}}"},
         {"\\strong{|Alpha} \\emph{βeta.|}", "\\block(caption){\\strong{Alpha} \\emph{βeta.}}"},
         /* A comment line after the paragraph stays outside its block, a comment still. */
         {"|Alpha βeta.|\n-- keep\r\n", "\\block(caption){Alpha βeta.}\n-- keep\r\n"},

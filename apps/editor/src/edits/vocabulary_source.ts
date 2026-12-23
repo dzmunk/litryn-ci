@@ -3,7 +3,6 @@
 // insertion is one ordinary Undo step and the result is plain source.
 // Explicit extension: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
-import { levelChanges } from './heading_source.ts';
 /** An id the editor writes: a letter, then letters and digits, hyphens between them. */
 export const label = /^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*$/;
 
@@ -70,13 +69,46 @@ function innerBounds(source: string, start: number, end: number, at: number) {
 /** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
 const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
 
+/** Where the argument list ending before `at` opens, or `at` where none ends there. */
+function listStart(source: string, at: number) {
+    if (source[at - 1] !== ')') return at;
+    let depth = 0,
+        quoted = false;
+    for (let i = at - 1; i >= 0; --i) {
+        const c = source[i];
+        if (c === '"' && source[i - 1] !== '\\') quoted = !quoted;
+        else if (c === ')' && !quoted) ++depth;
+        else if (c === '(' && !quoted && !--depth) return i;
+    }
+    return at;
+}
+
+/** The braces round the caret when they hold nothing: their inside and their command's name; or
+ * null. */
+function emptyBody(source: string, at: number) {
+    let start = at,
+        end = at;
+    while (/\s/.test(source[start - 1] ?? '')) --start;
+    while (/\s/.test(source[end] ?? '')) ++end;
+    if (source[start - 1] !== '{' || source[end] !== '}') return null;
+    const named = listStart(source, start - 1);
+    const name = source.slice(source.lastIndexOf('\\', named) + 1, named);
+    return /^[A-Za-z][A-Za-z0-9-]*$/.test(name) ? { start, end, name } : null;
+}
+
+/** The commands that hold a text; in any other, empty braces are one empty paragraph of its kind
+ * (EDITING "Empty blocks"). */
+const TEXTS = ['paginate', 'story', 'frame'];
+
 /** Where a block goes: in place of the caret's empty line or empty paragraph (its `\\blankline`
- * marker alone, as the page's Enter writes one), else as a paragraph of its own after the
- * paragraph holding the caret (the page's caret always stands in text), `before` the break that
- * opens it. */
+ * marker alone, as the page's Enter writes one), or in the `\\block` of one with settings (EDITING
+ * "Settings before any text"), else as a paragraph of its own after the paragraph holding the caret
+ * (the page's caret always stands in text), `before` the break that opens it. */
 function blockPlace(source: string, from: number, to: number) {
     const line = lineBounds(source, from, to);
     if (source.slice(line.start, line.end).trim() === '') return { ...line, before: '' };
+    const body = from === to ? emptyBody(source, from) : null;
+    if (body?.name === 'block') return { start: body.start, end: body.end, before: '' };
     const { start, end } = paragraphBounds(source, to);
     if (emptyParagraph(source.slice(start, end))) return { start, end, before: '' };
     const eol = source.includes('\r\n') ? '\r\n' : '\n';
@@ -110,29 +142,9 @@ const EMPTY_KINDS = {
 
 export type ParagraphKind = keyof typeof EMPTY_KINDS;
 
-/** The empty heading or quote whose braces hold `at`: its kind, where its command stands and
- * whether nothing else does in its paragraph; or null. */
-function emptyCall(source: string, at: number) {
-    let body = at,
-        end = at;
-    while (/\s/.test(source[body - 1] ?? '')) --body;
-    while (/\s/.test(source[end] ?? '')) ++end;
-    if (source[body - 1] !== '{' || source[end] !== '}') return null;
-    const { start } = lineBounds(source, body - 1, body - 1);
-    const call = /\\(heading|quote)(?:\([^(){}"\\]*\))?$/.exec(source.slice(start, body - 1));
-    if (!call) return null;
-    const from = start + call.index,
-        to = end + 1;
-    const alone =
-        /(?:^|\{)[ \t]*$/.test(source.slice(start, from)) &&
-        /^[ \t]*(?:\}|$)/.test(source.slice(to, lineBounds(source, to, to).end));
-    return { name: call[1]!, from, to, alone };
-}
-
-/** A caret on an empty line, in an empty paragraph, or in an empty heading or quote, made an
- * empty one of `kind` (a heading of `level`) with the caret in it; null when it
- * stands in text or a range is selected. An empty heading made one of another level keeps its other
- * options; one that already is what is asked changes nothing. */
+/** Source's caret on an empty line or in an empty paragraph's marker, made an empty one of `kind`
+ * (a heading of `level`) with the caret in it; null when it stands in text or in a construct with
+ * none, which take their kind natively, or a range is selected. */
 export function emptyKind(
     source: string,
     from: number,
@@ -142,21 +154,12 @@ export function emptyKind(
 ) {
     checkRange(source, from, to);
     if (from !== to) return null;
+    const body = emptyBody(source, from);
+    if (body && !TEXTS.includes(body.name)) return null;
     const line = lineBounds(source, from, to);
-    const call = emptyCall(source, from);
-    if (call && call.name === kind) {
-        const changes = kind === 'heading' ? levelChanges(source, from, to, level) : [];
-        const moved = changes.reduce((n, c) => n + c.insert.length - (c.to - c.from), 0);
-        return { changes, caret: from + moved };
-    }
-    if (call && !call.alone) return null;
-    const place = call
-        ? { start: call.from, end: call.to }
-        : source.slice(line.start, line.end).trim() === ''
-          ? line
-          : paragraphBounds(source, from);
-    if (!call && place !== line && !emptyParagraph(source.slice(place.start, place.end)))
-        return null;
+    const blank = source.slice(line.start, line.end).trim() === '';
+    const place = blank ? line : paragraphBounds(source, from);
+    if (!blank && !emptyParagraph(source.slice(place.start, place.end))) return null;
     const eol = source.includes('\r\n') ? '\r\n' : '\n';
     const [before, after] = EMPTY_KINDS[kind](level, eol) as [string, string];
     return {

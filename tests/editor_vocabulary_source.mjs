@@ -37,9 +37,10 @@ const apply = (text, changes) =>
 // Text becomes a list or a quote natively (EDITING "Paragraph kinds"); a caret on an empty line,
 // or an empty paragraph's marker, makes an empty one in its place, the caret in it.
 const empty = (text, at, kind, level) => {
-    const { changes, caret } = emptyKind(text, at, at, kind, level);
-    const made = apply(text, changes);
-    return `${made.slice(0, caret)}|${made.slice(caret)}`;
+    const made = emptyKind(text, at, at, kind, level);
+    if (!made) return null;
+    const after = apply(text, made.changes);
+    return `${after.slice(0, made.caret)}|${after.slice(made.caret)}`;
 };
 assert.equal(empty('', 0, 'list'), '\\list{\n  \\item{|}\n}');
 assert.equal(empty('', 0, 'numbered-list'), '\\list(kind: numbered){\n  \\item{|}\n}');
@@ -50,20 +51,19 @@ const blank = 'a\n\n\\blankline\n\nb';
 const marker = blank.indexOf('\\blankline');
 assert.equal(empty(blank, marker, 'list'), 'a\n\n\\list{\n  \\item{|}\n}\n\nb');
 assert.equal(empty(blank, marker, 'quote'), 'a\n\n\\quote{|}\n\nb');
-// An empty heading or quote becomes another kind or level wherever its braces stand: at the end of
-// its story's, in one line with them, or over lines.
-for (const [text, kind, level, made] of [
-    ['a\n\n\\heading{|}}\n', 'heading', 2, 'a\n\n\\heading(level: 2){|}}\n'],
-    ['\\paginate(s){\\heading{|}}', 'heading', 3, '\\paginate(s){\\heading(level: 3){|}}'],
-    ['\\heading(top, level: 2){ |}', 'heading', 1, '\\heading(top){ |}'],
-    ['\\heading(level: 2){\n|\n}\nb', 'quote', 1, '\\quote{|}\nb'],
-    ['\\paginate(s){\\quote{|}}', 'list', 1, '\\paginate(s){\\list{\n  \\item{|}\n}}'],
-    ['a\n\\quote{|}\nb', 'heading', 1, 'a\n\\heading{|}\nb'],
+// A construct with nothing in it takes its kind natively, wherever its braces stand: at the end of
+// its story's, in one line with them, or over lines. A text's own empty line is written here.
+for (const [text, kind, made] of [
+    ['a\n\n\\heading{|}}\n', 'heading', null],
+    ['\\paginate(s){\\quote{|}}', 'list', null],
+    ['\\heading(level: 2){\n|\n}\nb', 'quote', null],
+    ['\\item(style: "a) \\"b"){\n  |\n}', 'heading', null],
+    ['\\paginate(s){\n|\n}', 'heading', '\\paginate(s){\n\\heading{|}\n}'],
+    ['\\frame(x: (0in + 1in)){\n|\n}', 'quote', '\\frame(x: (0in + 1in)){\n\\quote{|}\n}'],
 ]) {
     const at = text.indexOf('|');
-    assert.equal(empty(text.replace('|', ''), at, kind, level), made);
+    assert.equal(empty(text.replace('|', ''), at, kind), made);
 }
-assert.deepEqual(emptyKind('\\heading{}}', 9, 9, 'heading', 1), { changes: [], caret: 9 });
 assert.equal(emptyKind('a \\quote{} b', 9, 9, 'heading', 1), null);
 assert.equal(emptyKind('One\nTwo', 1, 1, 'list'), null);
 assert.equal(emptyKind('\n\n', 0, 2, 'quote'), null);
@@ -97,6 +97,15 @@ assert.equal(
     apply('a\n\nb', contentsChanges('a\n\nb', 2, 2, 'figures')),
     'a\n\\contents(\\figure)\nb',
 );
+// In the \block of a paragraph set before any text, it takes that text's place.
+for (const [before, after] of [
+    ['\\block(font-size: 18pt){', '}'],
+    ['a\n\n\\block(color: (r: 1, g: 0, b: 0)){', '}\n\nb'],
+])
+    assert.equal(
+        apply(before + after, contentsChanges(before + after, before.length, before.length)),
+        `${before}\\contents(depth: 3)${after}`,
+    );
 for (const [doc, at, expected] of [
     ['a\n\n\n\nb', 3, 'a\n\n\\contents(depth: 3)\n\nb'],
     ['\\block{\n\n}', 8, '\\block{\n\\contents(depth: 3)\n}'],
@@ -210,12 +219,17 @@ assert.equal(
     'Text\n\n\\figure(fig-river){\n  \\group(width: 3in, height: 2in, fit: contain, alt: ""){\\image("images/river.png")}\n  \\caption{Caption}\n}\n',
 );
 const draft = '\\figure(river){\n  \\caption{Caption}\n}';
-const emptyStory = '\\paginate(text){}';
-const at = emptyStory.length - 1;
-assert.equal(
-    apply(emptyStory, figureChanges(emptyStory, at, at, null, 'river')),
-    `\\paginate(text){\n${draft}\n}`,
-);
+// Between a story's braces, and on the empty line of one that New opens.
+for (const [open, close] of [
+    ['\\paginate(text){', '}'],
+    ['\\paginate(text){\n', '\n}\n'],
+]) {
+    const empty = open + close;
+    assert.equal(
+        apply(empty, figureChanges(empty, open.length, open.length, null, 'river')),
+        `\\paginate(text){\n${draft}\n${close.trimStart()}`,
+    );
+}
 assert.equal(
     apply('\r\n', figureChanges('\r\n', 0, 0, null, 'river')),
     draft.replaceAll('\n', '\r\n') + '\r\n',

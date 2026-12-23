@@ -1318,7 +1318,7 @@ litryn_result litryn_inspection_capture_bands(
     litryn_evaluated_snapshot s;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     s.records.near = &near; /* Its lines read their paragraphs in order. */
     if ((reuse &&
          (!reuse->pages || !reuse->bases || !reuse->previous_bases || !reuse->previous_display ||

@@ -78,6 +78,8 @@ export interface SessionDeps {
     /** Typing on the page that waits for its caret (VisualContinuation). */
     readonly input: {
         readonly active: boolean;
+        /** Typing there has begun and not ended, also while a command has its turn in it. */
+        readonly open: boolean;
         /** Typed input or its recovery actions are still held. */
         readonly holding: boolean;
         /** The page, not the source pane, holds the keyboard. */
@@ -85,6 +87,9 @@ export interface SessionDeps {
         interrupt(reason: string): void;
         watchInput(): void;
         refreshFormats(): Promise<void>;
+        /** The caret's paragraph was set, which made `revision`: the formats turned there stay,
+         * and its settings are read at once. */
+        paragraphSet(revision: string): void;
     };
     readonly writer: string;
     readonly page: string;
@@ -113,14 +118,21 @@ export interface SessionState {
      * Once its answer is lost, typed text is the page's input to keep (VisualContinuation). */
     unanswered: { readonly text: string } | null;
     pendingBytes: number;
-    /** Source typed while what was typed on the page before it still lands: sent once it has
-     * (core/source_following.ts). */
+    /** Source typed while what was typed on the page before it still lands, or a setting given
+     * before it is written: sent once it has (core/source_following.ts). */
     following: Intent[];
+    /** The settings being written, each where the person was when they gave it, by the
+     * `sourceMoves` made then. */
+    readonly ahead: number[];
+    /** What goes on once the source held is queued. */
+    readonly behind: (() => void)[];
     wantedRender: boolean;
     readonly renderSchedule: RenderSchedule;
     // Counts caret, selection and focus moves, Source's and the page's: typed text names its
     // typing run by it, so a move starts another run (EDITOR_APP "Typing and Undo").
     sourceBoundary: number;
+    /** Counts the moves of Source's caret or selection the person makes. */
+    sourceMoves: number;
     inFlightSource: Intent | null;
     readonly queryWaiters: (() => void)[];
     querying: boolean;
@@ -128,6 +140,8 @@ export interface SessionState {
     trustWaiting: number;
     // The work in flight is a render or a history step, which Undo and Redo wait out.
     busyYields: boolean;
+    // The page held a caret when the last command was given.
+    caretShown: boolean;
     // Completing pages left pending once the session has been quiet a while (session_completion.ts):
     // the timer, whether a wait for installation is already registered, whether the
     // view holds a page left pending (then it does not wait), the publication whose completion
@@ -170,6 +184,8 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
             unanswered: null,
             pendingBytes: 0,
             following: [],
+            ahead: [],
+            behind: [],
             wantedRender: false,
             renderSchedule: new RenderSchedule(
                 {
@@ -183,12 +199,14 @@ export function createSessionState(deps: SessionDeps, eligible: (s: Session) => 
                 },
             ),
             sourceBoundary: 0,
+            sourceMoves: 0,
             inFlightSource: null,
             queryWaiters: [],
             querying: false,
             historyWaiting: 0,
             trustWaiting: 0,
             busyYields: false,
+            caretShown: false,
             completion: {
                 timer: 0,
                 waiting: false,

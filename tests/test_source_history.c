@@ -389,10 +389,11 @@ static bool typed_steps(void)
     return true;
 }
 
-/* Backspace or Delete held (EDITOR_APP "Typing and Undo"): a deletion adjoining the newest step's
- * deletion joins it, one Undo step restoring the bytes in order; a deletion that does not adjoin
- * it, an insertion step, a redo tail or a deletion with an insertion refuses, changing nothing;
- * an allocation failing at each point leaves the history as it was. */
+/* Backspace or Delete held (EDITOR_APP "Typing and Undo"): a deletion that ends or starts at the
+ * place of the newest step's deletion, or goes round it, joins it, one Undo step restoring the
+ * bytes in order; a deletion that does not reach it, an insertion step, a redo tail or a deletion
+ * with an insertion refuses, changing nothing; an allocation failing at each point leaves the
+ * history as it was. */
 static bool deleted(litryn_source_history *h, litryn_source *s, const litryn_source_edit *edit)
 {
     litryn_source_history_entry *entry = NULL;
@@ -472,6 +473,8 @@ static bool deleted_steps(void)
     litryn_source_history_accept(h, first);
     CHECK(deleted(h, s, &(litryn_source_edit){3, 1, NULL, 0}) && matches(s, "onewo t.", 8));
     CHECK(deleted(h, s, &(litryn_source_edit){3, 2, NULL, 0}) && matches(s, "one t.", 6));
+    /* One going round that place: a letter before it and two after. */
+    CHECK(deleted(h, s, &(litryn_source_edit){2, 3, NULL, 0}) && matches(s, "on.", 3));
     CHECK(litryn_source_history_get(h).steps == 2);
     CHECK(replay(h, s, false) && matches(s, "one two t.", 10));
     /* Undone, the step is no longer the newest: nothing joins it. */
@@ -571,10 +574,225 @@ static bool places(void)
     return true;
 }
 
+/* Steps set on an empty paragraph taken back at once (litryn_source_history_withdraw): the edit
+ * gives the bytes and the content before the first of them, whatever each changed and wherever; an
+ * allocation failing at each point changes nothing. */
+static bool withdrawn_steps(void)
+{
+    enum
+    {
+        STEPS = 6,
+        SIZE = 512
+    };
+
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    litryn_u32 random = 0x3c6eu;
+    size_t several = 0;
+    for (size_t round = 0; round < 400; ++round)
+    {
+        unsigned char texts[STEPS + 1][SIZE];
+        size_t lengths[STEPS + 1] = {24};
+        litryn_u64 contents[STEPS + 1];
+        for (size_t i = 0; i < lengths[0]; ++i)
+        {
+            texts[0][i] = (unsigned char)('a' + i);
+        }
+        litryn_source *source = NULL;
+        litryn_source_history *history = NULL;
+        CHECK(litryn_source_create(allocator, texts[0], lengths[0], &source) == LITRYN_OK &&
+              litryn_source_history_create(allocator, 16, 65536, &history) == LITRYN_OK);
+        const size_t lasting = round % 3; /* The first steps that stand for good. */
+        const size_t undone = round % 5 == 4;
+        for (size_t step = 0; step < STEPS; ++step)
+        {
+            /* Up to three changes, each after the one before it. */
+            litryn_source_edit edits[3];
+            unsigned char payload[3][4];
+            size_t count = 0, from = 0, out = 0, at = 0;
+            contents[step] = litryn_source_history_get(history).content;
+            for (size_t i = 0; i < 3 && from < lengths[step]; ++i)
+            {
+                const size_t start = from + next_random(&random) % (lengths[step] - from + 1);
+                const size_t room = lengths[step] - start;
+                const size_t removed = room ? next_random(&random) % (room > 5 ? 5 : room + 1) : 0;
+                const size_t added = next_random(&random) % 4 + !removed;
+                for (size_t k = 0; k < added; ++k)
+                {
+                    payload[i][k % 4] = (unsigned char)('A' + next_random(&random) % 26);
+                }
+                edits[count++] =
+                    (litryn_source_edit){start, removed, payload[i], added > 4 ? 4 : added};
+                from = start + removed + 1;
+            }
+            for (size_t i = 0; i < count; ++i)
+            {
+                memcpy(texts[step + 1] + out, texts[step] + at, edits[i].start - at);
+                out += edits[i].start - at;
+                memcpy(texts[step + 1] + out, edits[i].insert, edits[i].insert_length);
+                out += edits[i].insert_length;
+                at = edits[i].start + edits[i].delete_length;
+            }
+            memcpy(texts[step + 1] + out, texts[step] + at, lengths[step] - at);
+            lengths[step + 1] = out + lengths[step] - at;
+            CHECK(lengths[step + 1] <= SIZE);
+            CHECK(apply(history, source, edits, count) &&
+                  matches(source, texts[step + 1], lengths[step + 1]));
+            litryn_source_history_places(history, contents[step], NULL,
+                                         &(litryn_source_history_place){step, 0, 1}, 0);
+            if (step >= lasting)
+            {
+                litryn_source_history_set_empty(history, texts[step + 1], false);
+            }
+            CHECK(litryn_source_history_get(history).provisional == (step >= lasting));
+        }
+        CHECK(!undone || replay(history, source, false));
+        const size_t top = STEPS - undone;
+        const litryn_source_history_info before = litryn_source_history_get(history);
+        litryn_vector bytes;
+        litryn_source_history_withdrawal gone = {0};
+        CHECK(litryn_vector_init(&bytes, allocator, 1, 1) == LITRYN_OK);
+        for (size_t fail = 1;; ++fail)
+        {
+            state.fail_on_attempt = state.attempts + fail;
+            if (litryn_source_history_withdraw(history, texts[top], &bytes, &gone) == LITRYN_OK)
+            {
+                break;
+            }
+            const litryn_source_history_info now = litryn_source_history_get(history);
+            CHECK(!gone.steps && now.steps == before.steps && now.content == before.content);
+        }
+        state.fail_on_attempt = 0;
+        CHECK(gone.steps == top - lasting && gone.place.start == top - 1);
+        CHECK(gone.same == (lengths[top] == lengths[lasting] &&
+                            !memcmp(texts[top], texts[lasting], lengths[top])));
+        several += gone.steps > 1;
+        CHECK(litryn_source_apply(source, litryn_source_revision(source), &gone.edit, 1) ==
+                  LITRYN_OK &&
+              matches(source, texts[lasting], lengths[lasting]));
+        litryn_source_history_withdraw_accept(history, gone.steps);
+        const litryn_source_history_info after = litryn_source_history_get(history);
+        CHECK(after.steps == lasting && after.cursor == lasting && !after.provisional &&
+              after.content == contents[lasting]);
+        for (size_t step = lasting; step--;)
+        {
+            CHECK(replay(history, source, false) && matches(source, texts[step], lengths[step]));
+        }
+        litryn_vector_destroy(&bytes);
+        litryn_source_history_destroy(history);
+        litryn_source_destroy(source);
+    }
+    CHECK(several > 100);
+    CHECK(!state.live_count && !state.metadata_error);
+    return true;
+}
+
+/* A change to "ab" with an x or a y set in it, by what it writes: the step made, and whether it
+ * lasts by itself. */
+typedef struct set_step
+{
+    litryn_source_edit edit;
+    bool set, lasting;
+    const char *text;
+    bool provisional; /* Whether the newest step stands only until the person goes on elsewhere. */
+    bool memory;      /* Whether the rule needs the bytes the steps before it wrote. */
+} set_step;
+
+/* Which steps set on an empty paragraph stand for good (litryn_source_history_set_empty): the one
+ * that lasts, unless it gives back the bytes before those under it that do not, and one that gives
+ * back what stood for good before a step that lasts. Without memory to tell, a step stands as it
+ * says itself. */
+static bool set_steps_that_stand(void)
+{
+    static const set_step rows[][4] = {
+        /* Held steps go together, and one taking back all of them with them. */
+        {{{1, 0, "x", 1}, true, false, "axb", true, false},
+         {{2, 0, "y", 1}, true, false, "axyb", true, false},
+         {{1, 2, "", 0}, true, true, "ab", true, true}},
+        /* One that lasts stands, with those under it; the ones after it go. */
+        {{{1, 0, "x", 1}, true, false, "axb", true, false},
+         {{2, 0, "y", 1}, true, true, "axyb", false, false},
+         {{2, 1, "", 0}, true, false, "axb", true, false}},
+        /* Taking back the one that lasts gives what stood before it: that stands. */
+        {{{1, 0, "x", 1}, true, true, "axb", false, false},
+         {{1, 1, "", 0}, true, false, "ab", false, true}},
+        {{{1, 0, "x", 1}, true, true, "axb", false, false},
+         {{2, 0, "y", 1}, true, false, "axyb", true, false},
+         {{1, 2, "", 0}, true, false, "ab", false, true}},
+        /* What stood between them goes, with the bytes it gives back. */
+        {{{1, 0, "x", 1}, true, true, "axb", false, false},
+         {{2, 0, "y", 1}, true, false, "axyb", true, false},
+         {{2, 1, "", 0}, true, true, "axb", true, true}},
+        /* Another kind of step ends the run: the bytes before it stand. */
+        {{{1, 0, "x", 1}, true, false, "axb", true, false},
+         {{0, 0, "y", 1}, false, false, "yaxb", false, false},
+         {{0, 1, "", 0}, true, false, "axb", true, false}},
+    };
+    test_allocator_state state = {0};
+    const litryn_allocator allocator = test_allocator_make(&state);
+    for (size_t row = 0; row < 2 * (sizeof(rows) / sizeof(rows[0])); ++row)
+    {
+        const set_step *step = rows[row / 2];
+        const bool failing = row % 2;
+        litryn_source *source = NULL;
+        litryn_source_history *history = NULL;
+        CHECK(litryn_source_create(allocator, "ab", 2, &source) == LITRYN_OK &&
+              litryn_source_history_create(allocator, 16, 65536, &history) == LITRYN_OK);
+        for (size_t i = 0; i < 4 && step[i].text; ++i)
+        {
+            CHECK(apply(history, source, &step[i].edit, 1) &&
+                  matches(source, (const unsigned char *)step[i].text, strlen(step[i].text)));
+            if (step[i].set)
+            {
+                state.fail_on_attempt = failing ? state.attempts + 1 : 0;
+                litryn_source_history_set_empty(history, (const unsigned char *)step[i].text,
+                                                step[i].lasting);
+                state.fail_on_attempt = 0;
+            }
+            CHECK(litryn_source_history_get(history).provisional ==
+                  (failing && step[i].memory ? !step[i].lasting : step[i].provisional));
+        }
+        litryn_source_history_destroy(history);
+        litryn_source_destroy(source);
+    }
+    /* None is taken back where one waits for Redo that stands, or once they are settled. */
+    litryn_source *source = NULL;
+    litryn_source_history *history = NULL;
+    CHECK(litryn_source_create(allocator, "ab", 2, &source) == LITRYN_OK &&
+          litryn_source_history_create(allocator, 16, 65536, &history) == LITRYN_OK);
+    CHECK(!litryn_source_history_get(history).provisional);
+    litryn_source_history_set_empty(history, (const unsigned char *)"ab", false); /* No step yet. */
+    CHECK(apply(history, source, &(litryn_source_edit){1, 0, "x", 1}, 1));
+    litryn_source_history_set_empty(history, (const unsigned char *)"axb", false);
+    CHECK(litryn_source_history_get(history).provisional);
+    CHECK(apply(history, source, &(litryn_source_edit){0, 0, "y", 1}, 1) &&
+          !litryn_source_history_get(history).provisional);
+    CHECK(replay(history, source, false) && !litryn_source_history_get(history).provisional);
+    litryn_vector bytes;
+    litryn_source_history_withdrawal gone = {.steps = 1};
+    CHECK(litryn_vector_init(&bytes, allocator, 1, 1) == LITRYN_OK &&
+          litryn_source_history_withdraw(history, (const unsigned char *)"axb", &bytes, &gone) ==
+              LITRYN_OK &&
+          !gone.steps && gone.place.start == SIZE_MAX);
+    CHECK(replay(history, source, false) &&
+          apply(history, source, &(litryn_source_edit){1, 0, "z", 1}, 1));
+    litryn_source_history_set_empty(history, (const unsigned char *)"azb", false);
+    CHECK(litryn_source_history_get(history).provisional);
+    litryn_source_history_settle(history);
+    CHECK(!litryn_source_history_get(history).provisional &&
+          litryn_source_history_get(history).steps == 1);
+    litryn_vector_destroy(&bytes);
+    litryn_source_history_destroy(history);
+    litryn_source_destroy(source);
+    CHECK(!state.live_count && !state.metadata_error);
+    return true;
+}
+
 int main(void)
 {
     return batches() && failure_and_pruning() && attachments() && typed_steps() &&
-                   deleted_steps() && byte_state_oracle() && places()
+                   deleted_steps() && byte_state_oracle() && places() && withdrawn_steps() &&
+                   set_steps_that_stand()
                ? 0
                : 1;
 }

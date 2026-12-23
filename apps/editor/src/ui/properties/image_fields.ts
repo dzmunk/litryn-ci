@@ -19,13 +19,11 @@ export function fitField(b: Pick<Build<ImageFacts>, 'bound' | 'write'>, hook: Om
     return option(b, 'fit', { label: 'Fit', ...hook }, FIT, (f) => ({ value: f.fit }));
 }
 
-// A picker may return after the publication or selection has changed. Its file
-// belongs only to the image that opened it, even when the new key reads the same.
-export function replacement(
-    ui: UiContext,
-    current: () => ImageFacts | null,
-    hook: { test: string; file: { test: string } },
-) {
+// A picker may return after the publication or selection has changed. Its file belongs to the
+// image that opened it, by the key and the graph it was read on, whatever was selected or read
+// meanwhile: the change waits for what is in flight and is refused only where that key may now
+// name another image (commands/pressed.ts).
+export function replacement(ui: UiContext, hook: { test: string; file: { test: string } }) {
     const root = make('div');
     let presented: ImageFacts | null = null;
     let input: HTMLInputElement | undefined;
@@ -47,8 +45,9 @@ export function replacement(
         picker.addEventListener('change', () => {
             const file = picker.files?.[0];
             picker.value = '';
-            if (!file || picker !== input || !sameImage(current(), target)) return;
-            ui.events.emit('image-replace', { key: target.key, document: target.document, file });
+            if (!file) return;
+            const { key, document, seen } = target;
+            ui.events.emit('image-replace', { key, document, seen, file });
         });
         input = picker;
         root.append(picker);

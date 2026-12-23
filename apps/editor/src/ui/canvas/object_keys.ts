@@ -1,9 +1,16 @@
-// Keys on the focused object: Enter edits a frame's text, Delete removes the object,
-// arrows nudge and Alt+arrows resize. Shift takes an eighth of an inch.
+// Keys on the focused object or group: Enter edits a frame's text, Delete removes it, arrows nudge
+// and Alt+arrows resize. Shift takes an eighth of an inch. Escape inside a group chooses the group
+// (group_handles.ts). An arrow moves an object no farther than keeps a quarter inch of it on its
+// page (on_page.ts); one pressed while the page is drawn anew is taken by the next installation's
+// handle.
 import { objectKey, ordinalShape } from '../../edits/geometry';
+import type { CanvasChoice } from '../../edits/object_change';
+import { keptSteps, moveMatrix } from '../../edits/on_page';
 import { say } from '../../messages/say';
+import { containerOf } from '../../edits/group_choice';
 import type { ObjectHandle } from './object_gestures';
 import type { Handles } from './object_handles';
+import { pageSize } from './svg';
 
 export function objectKeydown(h: Handles, o: ObjectHandle, event: KeyboardEvent) {
     const { inst, gestures } = h;
@@ -22,6 +29,15 @@ export function objectKeydown(h: Handles, o: ObjectHandle, event: KeyboardEvent)
         event.preventDefault();
         // Chosen from the Text tool and still, it gives the text its caret back.
         if (h.reach && !gestures.drag) return inst.ports.leaveInText?.();
+        const up = gestures.drag
+            ? undefined
+            : h.byNode.get(containerOf(inst.context.graph, object));
+        if (up) {
+            event.stopImmediatePropagation();
+            h.choose(up);
+            h.groups.get(objectKey(up))?.focus({ preventScroll: true });
+            return;
+        }
         gestures.drag = null;
         o.draw();
         o.preview?.end();
@@ -45,8 +61,10 @@ export function objectKeydown(h: Handles, o: ObjectHandle, event: KeyboardEvent)
         event.preventDefault();
         event.stopImmediatePropagation();
         if (event.repeat) return;
-        h.choose(object);
-        inst.ports.action?.('delete', object, inst.context);
+        // What is deleted is the selection it then is.
+        void Promise.resolve(h.choose(object)).then((chosen) => {
+            if (chosen !== false) inst.ports.action?.('delete', object, inst.context);
+        });
         return;
     }
 }
@@ -60,7 +78,8 @@ function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent, direction: num
         event.preventDefault();
         event.stopImmediatePropagation();
         h.choose(o.object);
-        h.publish(o.object, dx, dy, event.altKey);
+        const steps = event.altKey ? { dx, dy } : kept(h, o.object, dx, dy);
+        if (steps.dx || steps.dy) h.publish(o.object, steps.dx, steps.dy, event.altKey);
         return;
     }
     const publication = inst.ports.held?.();
@@ -86,4 +105,53 @@ function nudge(h: Handles, o: ObjectHandle, event: KeyboardEvent, direction: num
         dy,
         resize: event.altKey,
     };
+}
+
+// Never send a change from the retired handle. Only a fresh, still focused handle
+// of the same selection and source can take this key, after installation restores focus.
+export function takeNudge(h: Handles, objects: CanvasChoice[]) {
+    const { gestures, inst } = h;
+    const key = gestures.nudge;
+    if (!key) return;
+    queueMicrotask(() => {
+        // A second installation may already be replacing this one (for example,
+        // new in-text handles). Leave the key for that installation.
+        if (gestures.nudge !== key || inst.signal.aborted || !inst.kept()) return;
+        delete gestures.nudge;
+        const { context } = inst;
+        if (
+            context.graph.outcome !== 0 ||
+            key.document !== context.document ||
+            key.revision !== context.revision ||
+            key.publication !== context.key ||
+            key.owners !== ordinalShape(context.graph) ||
+            key.target !== context.selected ||
+            key.target !== gestures.selected ||
+            gestures.waiting ||
+            gestures.drag
+        )
+            return;
+        const layer = h.groups.get(key.target);
+        const host = context.root.defaultView?.frameElement;
+        if (
+            !layer ||
+            context.root.activeElement !== layer ||
+            !host ||
+            host.ownerDocument.activeElement !== host
+        )
+            return;
+        const object = objects.find((o) => objectKey(o) === key.target);
+        const { dx, dy } = !object || key.resize ? key : kept(h, object, key.dx, key.dy);
+        if (object && (dx || dy)) h.publish(object, dx, dy, key.resize);
+    });
+}
+
+/** An arrow's move of `object`, cut to what keeps a quarter inch of it on its page. */
+function kept(h: Handles, object: CanvasChoice, dx: number, dy: number) {
+    const extent = h.extents.get(objectKey(object));
+    const page = h.inst.pages[object.page];
+    if (!extent || !page) return { dx, dy };
+    const { graph } = h.inst.context;
+    const matrix = moveMatrix(graph, object);
+    return keptSteps(extent, pageSize(graph, object.page, page), matrix, dx, dy);
 }

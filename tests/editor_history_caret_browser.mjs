@@ -4,7 +4,8 @@
 // page, each undone and redone: Undo puts the page's caret where it stood before the edit, Redo
 // where the edit left it, the caret visible and the keyboard on the page, for Ctrl+Z on the page
 // and for Edit › Undo pressed while the page held the caret; the source pane's selection takes the
-// same place without the keyboard. Pressed in the source pane, Undo keeps the keyboard there with
+// same place without the keyboard. So does Ctrl+Z pressed again while the page of the step before
+// is on its way. Pressed in the source pane, Undo keeps the keyboard there with
 // the restored place selected, and the page's caret moves there too: F6 to the page and a letter
 // typed lands at that place. Enter before a text's first command, at a list item's end and at a
 // paragraph's end, undone: the caret stands where Enter was pressed. A selection typed over comes
@@ -213,6 +214,22 @@ try {
             undoMenu,
             redoMenu,
         );
+
+        stage = 'Ctrl+Z pressed again before the first one shows its page';
+        for (let round = 1; round <= 4; round++) {
+            await clickBefore(paragraph);
+            await deletion();
+            await b.wait(async () => (await bytes()) !== source);
+            await ready();
+            const once = await bytes();
+            await typing();
+            await b.wait(async () => (await bytes()) !== once);
+            await ready();
+            await undoKey();
+            await undoKey();
+            await until(source);
+            onPage(await placed(), `round ${round}`);
+        }
 
         stage = 'Undo pressed in the source pane';
         const at = source.indexOf('thirty-one') + 'thirty'.length;

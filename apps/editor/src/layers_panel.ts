@@ -692,8 +692,7 @@ export function createLayersPanel(
         const key = layerKey(graph, layer);
         forms.hide();
         if (!adding) chosen.clear();
-        if (chosen.has(key)) chosen.delete(key);
-        else chosen.add(key);
+        if (!chosen.delete(key)) chosen.add(key);
         name.value = layer.node === null ? '' : graph.nodes[layer.node].id;
         const rows = selectionLayers(graph, layer.page);
         const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
@@ -703,12 +702,13 @@ export function createLayersPanel(
         else ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
         render(true);
     }
-    /** Shift+click or Ctrl+click on the page: the object `key` added to the rows chosen, or taken
-     * from them, as the same click on its row. */
-    function toggle(key: string) {
+    /** A click on the page choosing the object `key`, alone or (`adding`) added to the rows chosen
+     * or taken from them, as the same click on its row does; false when it has no row. */
+    function pick(key: string, adding = true) {
         const at = page();
         const layer = at && rowsOf(at.graph, at.page).find((l) => layerKey(at.graph, l) === key);
-        if (at && layer) chooseRow(at.graph, layer, true);
+        if (at && layer) chooseRow(at.graph, layer, adding);
+        return !!layer;
     }
     function row(graph: PublishingState, layer: Layer) {
         const li = document.createElement('li');
@@ -1231,6 +1231,6 @@ export function createLayersPanel(
         plan,
         perform,
         chooseCanvas,
-        toggle,
+        pick,
     };
 }

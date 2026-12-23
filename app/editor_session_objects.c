@@ -5,7 +5,7 @@
 #include "editor_session_internal.h"
 #include "library.h"
 #include "litryn/vector.h"
-#include "preview_policy.h"
+#include "source_trial.h"
 #include "table_edit.h"
 #include "utf8.h"
 #include <stdio.h>
@@ -1029,7 +1029,7 @@ litryn_result litryn_editor_session_frame_thread_command(litryn_editor_session *
  * edit, one Undo step. */
 static litryn_result free_graphic(litryn_editor_session *s, const litryn_editor_command *c,
                                   const litryn_publishing *graph, size_t page,
-                                  litryn_live_update *out)
+                                  litryn_live_update *out, size_t *call_at)
 {
     litryn_publishing_view view;
     litryn_result r = litryn_publishing_get(graph, &view);
@@ -1055,6 +1055,8 @@ static litryn_result free_graphic(litryn_editor_session *s, const litryn_editor_
         r = litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits, plan.count,
                                          out);
     }
+    /* Its call, the one insertion, starts where it is written. */
+    *call_at = r == LITRYN_OK ? place.at : SIZE_MAX;
     return r;
 }
 
@@ -1258,13 +1260,14 @@ static litryn_result call_taken(litryn_editor_session *s, litryn_u64 revision, s
  * planned, where no line of the text stands on the page or the page is no paginate's, and for a
  * move from `was` (not NULL) where the line is in its anchor paragraph or is the line nearest
  * `was`: a nudge along the line it stands by keeps its anchor, a move to another line of another
- * paragraph anchors it there. */
+ * paragraph anchors it there. *call_at, where any parts are planned: the byte the call starts at
+ * once they are applied. */
 static litryn_result
 free_reanchor(litryn_editor_session *s, litryn_u64 revision, litryn_source_id id,
               const litryn_publishing *graph, const litryn_live_text_object *o, bool apart,
               const litryn_quantity_length point[2], const litryn_quantity_length *was,
               const litryn_option_change *changes, size_t count, litryn_vector *bytes,
-              litryn_source_edit edits[2], size_t *parts, bool compact)
+              litryn_source_edit edits[2], size_t *parts, size_t *call_at, bool compact)
 {
     *parts = 0;
     litryn_publishing_view view;
@@ -1342,20 +1345,43 @@ free_reanchor(litryn_editor_session *s, litryn_u64 revision, litryn_source_id id
         edits[0] = place.at < from ? placed : taken;
         edits[1] = place.at < from ? taken : placed;
         *parts = r != LITRYN_OK ? 0 : there ? 1 : 2;
+        /* Written in place of what leaves, or at the line's start, before or after what leaves. */
+        *call_at = there ? from : place.at < from ? place.at : place.at - (until - from);
     }
     litryn_vector_destroy(&planned);
     return r;
+}
+
+/* Where byte `at` of the source stands once `edits`, ordered and apart, are applied: moved by
+ * those before it, SIZE_MAX where one replaces it. */
+static size_t edited_at(const litryn_source_edit *edits, size_t count, size_t at)
+{
+    size_t moved = at;
+    for (size_t k = 0; k < count; ++k)
+    {
+        if (edits[k].start + edits[k].delete_length <= at)
+        {
+            moved = moved - edits[k].delete_length + edits[k].insert_length;
+        }
+        else if (edits[k].start <= at)
+        {
+            return SIZE_MAX;
+        }
+    }
+    return moved;
 }
 
 /* A free object moved or resized with Select (EDITOR_APP "Objects in text"): found by its story
  * and its index among the story's figures in the current publication, its values displaced
  * exactly. A drawn rectangle, ellipse or line is moved or resized as drawn
  * (litryn_publishing_free_graphic_move); any other free object by its options
- * (free_options_move). One structural edit, one Undo step. */
+ * (free_options_move). One structural edit, one Undo step; *call_at, where its call then starts:
+ * where it was, or where it is carried to. */
 litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
                                                       const litryn_editor_command *c,
-                                                      litryn_live_update *out)
+                                                      litryn_live_update *out, size_t *call_at)
 {
+    *call_at = SIZE_MAX;
     if (c->length <= 16 || c->to > 63 || memchr((const char *)c->text + 16, 0, c->length - 16))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1432,6 +1458,7 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
     litryn_vector carried = {0};
     litryn_source_edit edits[2];
     size_t parts = 0;
+    size_t carried_to = SIZE_MAX;
     r = r == LITRYN_OK && !c->to && o.placed ? litryn_vector_init(&carried, s->allocator, 1, 1) : r;
     if (r == LITRYN_OK && !c->to && o.placed)
     {
@@ -1447,22 +1474,28 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
             r = r == LITRYN_OK && outcome != LITRYN_QUANTITY_EVALUATED ? LITRYN_ERROR_LIMIT : r;
             point[k] = sum.as.length;
         }
-        r = r == LITRYN_OK
-                ? free_reanchor(s, c->revision, view.source_id, report.result, &o, false, point,
-                                o.top_left, NULL, 0, &carried, edits, &parts, c->compact_source)
-                : r;
+        r = r == LITRYN_OK ? free_reanchor(s, c->revision, view.source_id, report.result, &o, false,
+                                           point, o.top_left, NULL, 0, &carried, edits, &parts,
+                                           &carried_to, c->compact_source)
+                           : r;
     }
     litryn_publishing_report_destroy(&report);
+    const size_t kept = edit.delete_length || edit.insert_length ? 1 : 0;
     if (r == LITRYN_OK)
     {
         const litryn_live_state state = litryn_live_get(s->live);
         r = parts
                 ? litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, parts, out)
-            : drawn ? litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits,
-                                                   plan.count, out)
-                    : litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit,
-                                                   edit.delete_length || edit.insert_length ? 1 : 0,
-                                                   out);
+            : drawn
+                ? litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits,
+                                               plan.count, out)
+                : litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit, kept, out);
+    }
+    if (r == LITRYN_OK)
+    {
+        *call_at = parts   ? carried_to
+                   : drawn ? edited_at(plan.edits, plan.count, o.at)
+                           : edited_at(&edit, kept, o.at);
     }
     litryn_vector_destroy(&carried);
     litryn_vector_destroy(&spelled);
@@ -1492,11 +1525,14 @@ bool litryn_editor_session_text_object_option(const char *name)
  * gives it; `inline` (written as no anchor) takes no wrap either; `above`, `top` or `bottom`
  * stand on lines of their own, so a blank line parts it from text written before or after it on
  * its lines. An option the person also changes is written as given. One structural edit, one Undo
- * step; an edit that leaves a problem refuses, naming it. */
+ * step; an edit that leaves a problem refuses, naming it. *call_at, where its call then starts. */
 litryn_result litryn_editor_session_text_object_set_command(litryn_editor_session *s,
                                                             const litryn_editor_command *c,
-                                                            litryn_editor_receipt *receipt)
+                                                            litryn_editor_receipt *receipt,
+                                                            size_t *call_at)
 {
+    *call_at = SIZE_MAX;
+
     enum
     {
         MOST = 16
@@ -1583,14 +1619,15 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
     litryn_vector carried = {0};
     litryn_source_edit edits[3];
     size_t parts = 0;
+    size_t carried_to = SIZE_MAX;
     if (r == LITRYN_OK && to_free && !o.free && o.placed && !placed)
     {
         r = written_apart(s, c->revision, id, o.command, &apart_now);
         r = r == LITRYN_OK ? litryn_vector_init(&carried, s->allocator, 1, 1) : r;
-        r = r == LITRYN_OK
-                ? free_reanchor(s, c->revision, id, report.result, &o, apart_now, o.top_left, NULL,
-                                changes, count, &carried, edits, &parts, c->compact_source)
-                : r;
+        r = r == LITRYN_OK ? free_reanchor(s, c->revision, id, report.result, &o, apart_now,
+                                           o.top_left, NULL, changes, count, &carried, edits,
+                                           &parts, &carried_to, c->compact_source)
+                           : r;
     }
     litryn_publishing_report_destroy(&report);
     const bool moved = parts;
@@ -1666,6 +1703,7 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
         const litryn_live_state state = litryn_live_get(s->live);
         r = litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, parts,
                                          &receipt->update);
+        *call_at = r != LITRYN_OK ? SIZE_MAX : moved ? carried_to : edited_at(edits, parts, o.at);
     }
     litryn_vector_destroy(&carried);
     litryn_vector_destroy(&bytes);
@@ -1690,8 +1728,10 @@ static bool name_byte(char byte)
  * refuses. One structural edit, one Undo step. */
 litryn_result litryn_editor_session_text_object_move_command(litryn_editor_session *s,
                                                              const litryn_editor_command *c,
-                                                             litryn_live_update *out)
+                                                             litryn_live_update *out,
+                                                             size_t *call_at)
 {
+    *call_at = SIZE_MAX;
     litryn_publishing_report report = {0};
     litryn_publishing_view view = {0};
     litryn_live_text_object o = {0};
@@ -1787,6 +1827,9 @@ litryn_result litryn_editor_session_text_object_move_command(litryn_editor_sessi
             const litryn_live_state state = litryn_live_get(s->live);
             r = litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, 2, out);
         }
+        /* After what parts it there, written before or after what leaves. */
+        *call_at = r != LITRYN_OK ? SIZE_MAX
+                                  : (place < from ? place : place - (until - from)) + lead_length;
     }
     litryn_vector_destroy(&bytes);
     return r;
@@ -1906,8 +1949,9 @@ litryn_result litryn_editor_session_text_object_delete_command(litryn_editor_ses
 
 litryn_result litryn_editor_session_graphic_command(litryn_editor_session *s,
                                                     const litryn_editor_command *c,
-                                                    litryn_live_update *out)
+                                                    litryn_live_update *out, size_t *call_at)
 {
+    *call_at = SIZE_MAX;
     litryn_publishing_report report = {0};
     litryn_result r = litryn_editor_session_publishing(s, c->revision, &report);
     litryn_publishing_view view;
@@ -1926,7 +1970,7 @@ litryn_result litryn_editor_session_graphic_command(litryn_editor_session *s,
         page < view.page_count &&
         litryn_publishing_page_definition_at(view.order, page)->sequence != SIZE_MAX)
     {
-        r = free_graphic(s, c, report.result, page, out);
+        r = free_graphic(s, c, report.result, page, out, call_at);
         litryn_publishing_report_destroy(&report);
         return r;
     }
@@ -2054,12 +2098,6 @@ litryn_result litryn_editor_session_proposal_edits_resolve(litryn_editor_session
         proposed_length = proposed_length - edits[i].delete_length + edits[i].insert_length;
     }
     litryn_vector proposed = {0};
-    litryn_source *source = NULL;
-    litryn_token_stream *tokens = NULL;
-    litryn_syntax_tree *syntax = NULL;
-    litryn_authored_result *authored = NULL;
-    litryn_publishing_report graph = {0};
-    litryn_library_book book = {0};
     *resolves = false;
     litryn_result r = litryn_vector_init(&proposed, s->allocator, 1, 1);
     if (r == LITRYN_OK)
@@ -2084,80 +2122,26 @@ litryn_result litryn_editor_session_proposal_edits_resolve(litryn_editor_session
             read = upto + edits[i].delete_length;
         }
     }
-    if (r == LITRYN_OK)
+    litryn_source_trial trial = {0};
+    r = r == LITRYN_OK ? litryn_source_trial_create(s->live, s->allocator, proposed.data,
+                                                    proposed_length, &trial)
+                       : r;
+    /* A proposal leaving out more of the document than it does now does not resolve: it adds a
+     * problem (LANGUAGE "Problems and their stand-ins"). */
+    litryn_publishing_view view = {0};
+    *resolves = r == LITRYN_OK && trial.ready &&
+                litryn_publishing_get(trial.graph.result, &view) == LITRYN_OK &&
+                view.problem_count <= litryn_live_graph_problem_count(s->live);
+    litryn_publishing_hint hint = trial.hint;
+    for (size_t i = 0; hint == LITRYN_PUBLISHING_HINT_NONE && i < view.problem_count; i++)
     {
-        r = litryn_source_create(s->allocator, proposed.data, proposed_length, &source);
+        hint = view.problems[i].hint;
     }
-    if (r == LITRYN_OK)
+    if (problem && r == LITRYN_OK && !*resolves && hint != LITRYN_PUBLISHING_HINT_NONE)
     {
-        r = litryn_token_stream_create(s->allocator, &tokens);
+        *problem = LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)hint;
     }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_syntax_tree_create(s->allocator, &syntax);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_token_stream_lex(tokens, source, litryn_source_revision(source));
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_syntax_tree_parse(syntax, source, tokens, litryn_source_revision(source));
-    }
-    if (r == LITRYN_OK && !litryn_syntax_tree_diagnostic_count(syntax))
-    {
-        const litryn_source_id id = {11105};
-        r = litryn_authored_lower_full(s->allocator, source, syntax, id, &authored);
-        /* A book's proposal composes with its other files, as the session does (LANGUAGE
-         * §7): the graph of a document with \\include reads the composed result. */
-        const char *main = NULL;
-        const char *own = NULL;
-        litryn_live_book_paths(s->live, &main, &own);
-        litryn_publishing_report composed = {.outcome = LITRYN_PUBLISHING_READY};
-        if (r == LITRYN_OK)
-        {
-            r = litryn_library_book_compose(s->allocator, source, syntax, id, authored,
-                                            litryn_live_libraries(s->live), main, own, &book,
-                                            &composed);
-        }
-        /* The proposal's Lua runs only when the grant covers its own Lua bytes. */
-        unsigned char lua[32];
-        if (r == LITRYN_OK && composed.outcome == LITRYN_PUBLISHING_READY)
-        {
-            r = litryn_live_lua_digest(s->allocator, source, authored,
-                                       litryn_live_libraries(s->live), lua, NULL);
-        }
-        if (r == LITRYN_OK && composed.outcome == LITRYN_PUBLISHING_READY)
-        {
-            r = litryn_preview_graph(
-                s->allocator, source, id, book.authored ? book.authored : authored, NULL,
-                litryn_live_libraries(s->live), litryn_live_trusts(s->live, lua), &graph);
-        }
-        litryn_publishing_report_destroy(&composed);
-        /* A proposal leaving out more of the document than it does now does not resolve: it adds
-         * a problem (LANGUAGE "Problems and their stand-ins"). */
-        litryn_publishing_view view = {0};
-        *resolves = r == LITRYN_OK && composed.outcome == LITRYN_PUBLISHING_READY &&
-                    graph.outcome == LITRYN_PUBLISHING_READY &&
-                    litryn_publishing_get(graph.result, &view) == LITRYN_OK &&
-                    view.problem_count <= litryn_live_graph_problem_count(s->live);
-        litryn_publishing_hint hint =
-            composed.outcome != LITRYN_PUBLISHING_READY ? composed.hint : graph.hint;
-        for (size_t i = 0; hint == LITRYN_PUBLISHING_HINT_NONE && i < view.problem_count; i++)
-        {
-            hint = view.problems[i].hint;
-        }
-        if (problem && r == LITRYN_OK && !*resolves && hint != LITRYN_PUBLISHING_HINT_NONE)
-        {
-            *problem = LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)hint;
-        }
-    }
-    litryn_publishing_report_destroy(&graph);
-    litryn_library_book_destroy(&book);
-    litryn_authored_result_destroy(authored);
-    litryn_syntax_tree_destroy(syntax);
-    litryn_token_stream_destroy(tokens);
-    litryn_source_destroy(source);
+    litryn_source_trial_destroy(&trial);
     litryn_vector_destroy(&proposed);
     return r;
 }

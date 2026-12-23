@@ -5176,28 +5176,32 @@ static unsigned composition_difference(const litryn_composition_spec *a,
 
 /* A paragraph scope a script made (doc.block): its composition is typography's, resolved where it
  * was made over everything outside it. */
-static bool generated_scope(const litryn_typography_context *contexts, size_t at)
+static bool generated_scope(const litryn_typography_context *c, size_t at)
 {
-    return at && contexts[at].identity.domain == LITRYN_FLOW_GENERATED &&
-           contexts[at].paragraph_composition.present;
+    return at && c && c->identity.domain == LITRYN_FLOW_GENERATED &&
+           c->paragraph_composition.present;
+}
+
+/* The scope enclosing the scope `at`: its parent's, zero for none. */
+static size_t scope_round(const litryn_evaluated_snapshot *v, size_t at)
+{
+    return litryn_evaluated_scope(v, litryn_typography_parent(litryn_evaluated_context(v, at), at));
 }
 
 /* The paragraph scopes enclosing `context`'s own, the outermost first (LANGUAGE §6 step 4),
  * each its style and own options as typography read them; *out is allocated when *count is
  * nonzero. A scope a script made has its style and its resolved composition (generated_scope) in
  * place of own options. */
-static litryn_result enclosing_layers(litryn_allocator a, const litryn_typography_context *contexts,
-                                      size_t context_count, size_t context,
-                                      litryn_composition_layer **out, size_t *count)
+static litryn_result enclosing_layers(litryn_allocator a, const litryn_evaluated_snapshot *v,
+                                      size_t context, litryn_composition_layer **out, size_t *count)
 {
     *out = NULL;
     *count = 0;
-    const size_t own = contexts[context].paragraph_scope;
+    const size_t own = litryn_evaluated_scope(v, context);
     size_t n = 0;
-    for (size_t at = own; at && at < context_count;)
+    for (size_t at = own; at && at < v->context_count;)
     {
-        const size_t parent = contexts[at].parent;
-        const size_t next = parent < context_count ? contexts[parent].paragraph_scope : 0;
+        const size_t next = scope_round(v, at);
         if (next >= at)
         {
             if (next)
@@ -5225,17 +5229,18 @@ static litryn_result enclosing_layers(litryn_allocator a, const litryn_typograph
         return r;
     }
     size_t i = n;
-    for (size_t at = own; i; at = contexts[contexts[at].parent].paragraph_scope)
+    for (size_t at = own; i; at = scope_round(v, at))
     {
         if (at == own)
         {
             continue;
         }
-        const bool made = generated_scope(contexts, at);
+        const litryn_typography_context *c = litryn_evaluated_context(v, at);
+        const bool made = generated_scope(c, at);
         layers[--i] = (litryn_composition_layer){
-            .style = contexts[at].paragraph_style[0] ? contexts[at].paragraph_style : NULL,
-            .local = made ? litryn_authored_handle_null() : contexts[at].local_composition,
-            .generated = made ? &contexts[at].paragraph_composition : NULL};
+            .style = c->paragraph_style[0] ? c->paragraph_style : NULL,
+            .local = made ? litryn_authored_handle_null() : c->local_composition,
+            .generated = made ? &c->paragraph_composition : NULL};
     }
     *out = layers;
     *count = n;
@@ -5316,23 +5321,20 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
             continue;
         }
         seen[context] = true;
-        const litryn_typography_context *c = &proof.view.contexts[context];
+        const litryn_typography_context *c = litryn_evaluated_context(&proof.view, context);
+        const size_t scope = litryn_typography_scope(c, context);
+        const litryn_typography_context *scoped = litryn_evaluated_context(&proof.view, scope);
         litryn_flow_budget budget = {.max_visits = 100000, .max_bytes = 1000000};
         litryn_composition_resolution resolved;
         litryn_composition_layer *layers = NULL;
         size_t layer_count = 0;
-        r = enclosing_layers(s->allocator, proof.view.contexts, proof.view.context_count, context,
-                             &layers, &layer_count);
+        r = enclosing_layers(s->allocator, &proof.view, context, &layers, &layer_count);
         /* Text in a scope a script made has no own options: the script's composition is. */
         const litryn_composition_spec *made =
-            c->paragraph_scope < proof.view.context_count &&
-                    generated_scope(proof.view.contexts, c->paragraph_scope)
-                ? &proof.view.contexts[c->paragraph_scope].paragraph_composition
-                : NULL;
-        const char *own_style =
-            c->paragraph_scope && c->paragraph_style[0] ? c->paragraph_style : NULL;
+            generated_scope(scoped, scope) ? &scoped->paragraph_composition : NULL;
+        const char *own_style = scope && c->paragraph_style[0] ? c->paragraph_style : NULL;
         const litryn_authored_handle own_local =
-            c->paragraph_scope && !made ? c->local_composition : litryn_authored_handle_null();
+            scope && !made ? c->local_composition : litryn_authored_handle_null();
         if (r == LITRYN_OK)
         {
             r = chain && i == first
@@ -5359,13 +5361,13 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
             chain->resolution = resolved;
             chain->story = story;
             chain->heading_level = litryn_text_paragraph_of(&proof.view.records, i)->heading_level;
-            if (c->paragraph_scope)
+            if (scope)
             {
                 chain->named = c->paragraph_style;
             }
         }
         size_t style = 0;
-        for (size_t j = 0; c->paragraph_scope && j < view.style_count; ++j)
+        for (size_t j = 0; scope && j < view.style_count; ++j)
         {
             if (!strcmp(c->paragraph_style, view.styles[j].id))
             {
@@ -5431,16 +5433,17 @@ litryn_result litryn_live_written_scope(litryn_live_session *s,
     {
         return LITRYN_OK;
     }
-    const litryn_typography_context *c = &view->contexts[*scope];
+    const litryn_typography_context *c = litryn_evaluated_context(view, *scope);
     if (c->identity.domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(c->owner))
     {
         return LITRYN_OK;
     }
     litryn_authored_node_info node;
     const litryn_result r = litryn_authored_result_node(document_authored(s), c->owner, &node);
-    if (r == LITRYN_OK && node.kind == LITRYN_AUTHORED_PARAGRAPH && c->parent < view->context_count)
+    const size_t parent = litryn_typography_parent(c, *scope);
+    if (r == LITRYN_OK && node.kind == LITRYN_AUTHORED_PARAGRAPH && parent < view->context_count)
     {
-        *scope = view->contexts[c->parent].paragraph_scope;
+        *scope = litryn_evaluated_scope(view, parent);
     }
     return r;
 }
@@ -5464,7 +5467,6 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
     {
         return LITRYN_OK;
     }
-    const litryn_typography_context *contexts = proof.view.contexts;
     const size_t count = proof.view.context_count;
     const size_t context = index < proof.view.paragraph_count
                                ? litryn_text_paragraph_get(&proof.view.records, index).context
@@ -5475,17 +5477,16 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
     }
     /* Each scope's parent's scope encloses it, nearer the root (enclosing_layers). */
     size_t next = 0;
-    for (size_t at = contexts[context].paragraph_scope, depth = 0; r == LITRYN_OK && at;
+    for (size_t at = litryn_evaluated_scope(&proof.view, context), depth = 0; r == LITRYN_OK && at;
          at = next, ++depth)
     {
-        next = at < count && contexts[at].parent < count
-                   ? contexts[contexts[at].parent].paragraph_scope
-                   : SIZE_MAX;
+        const litryn_typography_context *c = litryn_evaluated_context(&proof.view, at);
+        next =
+            c && litryn_typography_parent(c, at) < count ? scope_round(&proof.view, at) : SIZE_MAX;
         if (next && next >= at)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_typography_context *c = &contexts[at];
         if (c->identity.domain != LITRYN_FLOW_AUTHORED ||
             !litryn_authored_handle_is_valid(c->owner))
         {
@@ -5510,12 +5511,15 @@ litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_e
          * cell's scope is its row's (format_selection). */
         bool shared = depth != 0 || construct.core_form == LITRYN_AUTHORED_CORE_ROW;
         litryn_text_cursor placed = {0};
+        litryn_typography_cursor held = {0};
         for (size_t i = 0; r == LITRYN_OK && !shared && i < proof.view.paragraph_count; ++i)
         {
             const litryn_text_paragraph other =
                 litryn_text_paragraph_at(&proof.view.records, &placed, i);
-            shared = i != index && !other.record->list_marker && other.context < count &&
-                     contexts[other.context].paragraph_scope == at;
+            const litryn_typography_context *of =
+                litryn_typography_context_in(proof.view.contexts, &held, other.context);
+            shared = i != index && !other.record->list_marker && of &&
+                     litryn_typography_scope(of, other.context) == at;
         }
         litryn_live_paragraph_scope scope = {
             .call = c->owner,
@@ -5557,13 +5561,13 @@ static litryn_result paragraph_owner(litryn_live_session *s, litryn_live_edit_ta
     {
         return LITRYN_OK;
     }
-    const litryn_typography_context *contexts = proof.view.contexts;
     const size_t count = proof.view.context_count;
     /* Each context's parent stands nearer the root; the root is its own parent. */
     for (size_t at = litryn_text_paragraph_get(&proof.view.records, index).context, steps = 0;
-         at < count && steps < count; at = contexts[at].parent, ++steps)
+         at < count && steps < count;
+         at = litryn_typography_parent(litryn_evaluated_context(&proof.view, at), at), ++steps)
     {
-        const litryn_typography_context *c = &contexts[at];
+        const litryn_typography_context *c = litryn_evaluated_context(&proof.view, at);
         if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(c->owner))
         {
             /* A context a story, a frame or a page owns is no command's. */
@@ -5576,7 +5580,7 @@ static litryn_result paragraph_owner(litryn_live_session *s, litryn_live_edit_ta
                 return LITRYN_OK;
             }
         }
-        if (c->parent == at)
+        if (litryn_typography_parent(c, at) == at)
         {
             break;
         }
@@ -5623,19 +5627,19 @@ litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const litryn_typography_context *c = &proof.view.contexts[context];
+    const litryn_typography_context *c = litryn_evaluated_context(&proof.view, context);
     const litryn_typography_values *v = c->values;
     const litryn_publishing_paragraph *p = c->paragraph_defaults;
-    if (!v || !p || v->font_family.offset > proof.view.context_text_length ||
-        v->font_family.length > proof.view.context_text_length - v->font_family.offset)
+    const unsigned char *families = v ? litryn_evaluated_text(&proof.view, v->font_family) : NULL;
+    if (!families || !p)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     out->known = true;
-    out->font_family = proof.view.context_text + v->font_family.offset;
+    out->font_family = families;
     out->font_family_length = v->font_family.length;
     out->font_size = v->font_size;
-    out->box_painted = p->box_painted;
+    out->box_painted = p->box && p->box->paint.paints;
     out->baseline_shift = v->baseline_shift;
     out->tracking = v->tracking;
     /* The regular weight is kept as zero (litryn_typography_weight). */
@@ -5953,9 +5957,27 @@ litryn_result litryn_live_config_apply_edits(litryn_live_session *s, litryn_u64 
     return r;
 }
 
-/* Deleting the last text of a story or a note leaves it empty. The planner's persistent marker
- * keeps a paragraph in other Content; `content` has its own caret line, so it would only persist a
- * caret-only marker. Comments or other authored bytes in it keep the marker. */
+litryn_result litryn_live_blank_source(const litryn_live_session *s, size_t at, size_t end,
+                                       bool *out)
+{
+    *out = true;
+    for (; *out && at < end; ++at)
+    {
+        unsigned char byte;
+        const litryn_result r = litryn_source_copy(s->source, s->state.revision, at, 1, &byte);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        *out = byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+    }
+    return LITRYN_OK;
+}
+
+/* Deleting the last text of a story or a note leaves it empty, but for the free anchors it begins
+ * with. The planner's persistent marker keeps a paragraph in other Content; `content` has its own
+ * caret line, so it would only persist a caret-only marker. Comments or other authored bytes in it
+ * keep the marker. */
 static litryn_result empty_story_edit(litryn_live_session *s, const litryn_forward_targets *targets,
                                       litryn_authored_handle content, litryn_source_edit *edit,
                                       litryn_authored_edit_post_selection *post)
@@ -5980,31 +6002,32 @@ static litryn_result empty_story_edit(litryn_live_session *s, const litryn_forwa
         return r;
     }
     if (whole.length < 2 || edit->start <= whole.start ||
-        edit->start + edit->delete_length >= whole.start + whole.length ||
-        whole.length - 2 - edit->delete_length > 256)
+        edit->start + edit->delete_length >= whole.start + whole.length)
     {
         return LITRYN_OK;
     }
-    const size_t first = whole.start + 1;
+    const litryn_authored_text_edit_request request = {.source = s->source,
+                                                       .syntax = s->syntax,
+                                                       .result = document_authored(s),
+                                                       .source_id = targets->identity.source_id,
+                                                       .expected_revision = s->state.revision};
+    litryn_authored_edit_measurement work = {0};
+    const size_t body = whole.start + 1;
     const size_t end = whole.start + whole.length - 1;
-    const size_t gaps[][2] = {{first, edit->start}, {edit->start + edit->delete_length, end}};
-    for (size_t g = 0; g < 2; ++g)
+    const size_t after = edit->start + edit->delete_length;
+    size_t first = body;
+    bool before = false;
+    bool behind = false;
+    r = litryn_authored_free_run(&request, content, edit->start, &first, &work);
+    r = r == LITRYN_OK ? litryn_live_blank_source(s, first, edit->start, &before) : r;
+    r = r == LITRYN_OK && before ? litryn_live_blank_source(s, after, end, &behind) : r;
+    if (r != LITRYN_OK || !behind)
     {
-        for (size_t at = gaps[g][0]; at < gaps[g][1]; ++at)
-        {
-            unsigned char byte;
-            r = litryn_source_copy(s->source, s->state.revision, at, 1, &byte);
-            if (r != LITRYN_OK)
-            {
-                return r;
-            }
-            if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
-            {
-                return LITRYN_OK;
-            }
-        }
+        return r;
     }
-    *edit = (litryn_source_edit){.start = first, .delete_length = end - first};
+    /* Beside the anchors only the text goes, with what stood between it and the last one. */
+    *edit = (litryn_source_edit){.start = first,
+                                 .delete_length = (first == body ? end : after) - first};
     post->start = first;
     post->length = 0;
     post->start_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
@@ -7323,6 +7346,50 @@ static litryn_result empty_line_left(litryn_live_session *s, const native_select
     return LITRYN_OK;
 }
 
+litryn_result litryn_live_edit_range(litryn_live_session *s, const native_selection *proved,
+                                     size_t *from, size_t *to, bool *own)
+{
+    const litryn_forward_targets *targets = &proved->owner->edits;
+    size_t hint = 0;
+    *own = false;
+    const size_t ends[2] = {proved->first_target, proved->last_target};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_authored_origin text;
+        if (ends[i] >= litryn_forward_target_count(targets))
+        {
+            return LITRYN_OK;
+        }
+        const litryn_forward_target edge = litryn_forward_target_at(targets, &hint, ends[i]);
+        if ((edge.kind != LITRYN_FORWARD_TARGET_TEXT && edge.kind != LITRYN_FORWARD_TARGET_OBJECT &&
+             (edge.kind != LITRYN_FORWARD_TARGET_BLANKLINE ||
+              proved->first_target == proved->last_target)) ||
+            litryn_edit_node_whole(document_authored(s), edge.owner, &text) != LITRYN_OK ||
+            text.source_entry)
+        {
+            return LITRYN_OK;
+        }
+        /* A range ending at displayed maths' end stop, past the one line ending its line ends
+         * with, ends at the maths: its paragraph stays, as after any other object. So does a
+         * caret there. */
+        const size_t end = text.start + text.length;
+        /* An empty line the range ends at goes with the paragraph break before it, as the start of
+         * any paragraph joins; the plan writes one again where no text is left. */
+        *to = i && edge.kind == LITRYN_FORWARD_TARGET_BLANKLINE ? end : *to;
+        unsigned char ending[2] = {0, 0};
+        if (i && edge.kind == LITRYN_FORWARD_TARGET_OBJECT && *to > end && *to - end <= 2 &&
+            litryn_source_copy(s->source, s->state.revision, end, *to - end, ending) == LITRYN_OK &&
+            (*to - end == 1 ? ending[0] == '\n' || ending[0] == '\r'
+                            : ending[0] == '\r' && ending[1] == '\n'))
+        {
+            *from = *from == *to ? end : *from;
+            *to = end;
+        }
+    }
+    *own = true;
+    return LITRYN_OK;
+}
+
 /* The general edit (EDITING "The general edit"): a typed edit over a selection, or Backspace or
  * Delete joining a text to the one beside it, that the specialised planners do not take, made by
  * rewriting the affected paragraphs' source and committed when their paragraph-scoped check adds
@@ -7404,40 +7471,11 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
         }
         at += scalar;
     }
-    /* Both ends in this file's own text or objects. */
-    const size_t ends[2] = {proved->first_target, proved->last_target};
-    for (size_t i = 0; i < 2; ++i)
+    bool own = false;
+    litryn_result r = litryn_live_edit_range(s, proved, &from, &to, &own);
+    if (r != LITRYN_OK || !own)
     {
-        litryn_authored_origin text;
-        if (ends[i] >= litryn_forward_target_count(targets))
-        {
-            return LITRYN_OK;
-        }
-        const litryn_forward_target edge = litryn_forward_target_at(targets, &hint, ends[i]);
-        if ((edge.kind != LITRYN_FORWARD_TARGET_TEXT && edge.kind != LITRYN_FORWARD_TARGET_OBJECT &&
-             (edge.kind != LITRYN_FORWARD_TARGET_BLANKLINE ||
-              proved->first_target == proved->last_target)) ||
-            litryn_edit_node_whole(document_authored(s), edge.owner, &text) != LITRYN_OK ||
-            text.source_entry)
-        {
-            return LITRYN_OK;
-        }
-        /* A range ending at displayed maths' end stop, past the one line ending its line ends
-         * with, ends at the maths: its paragraph stays, as after any other object. So does a
-         * caret there. */
-        const size_t end = text.start + text.length;
-        /* An empty line the range ends at goes with the paragraph break before it, as the start of
-         * any paragraph joins; the plan writes one again where no text is left. */
-        to = i && edge.kind == LITRYN_FORWARD_TARGET_BLANKLINE ? end : to;
-        unsigned char ending[2] = {0, 0};
-        if (i && edge.kind == LITRYN_FORWARD_TARGET_OBJECT && to > end && to - end <= 2 &&
-            litryn_source_copy(s->source, s->state.revision, end, to - end, ending) == LITRYN_OK &&
-            (to - end == 1 ? ending[0] == '\n' || ending[0] == '\r'
-                           : ending[0] == '\r' && ending[1] == '\n'))
-        {
-            from = from == to ? end : from;
-            to = end;
-        }
+        return r;
     }
     if (from > to || (from == to && deletion))
     {
@@ -7445,7 +7483,7 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
     }
     /* A grapheme the seam joins takes the caret after it (EDITING "Displayed seams"). */
     size_t joined[2];
-    litryn_result r = displayed_seam(proved, action, bytes, length, joined);
+    r = displayed_seam(proved, action, bytes, length, joined);
     if (r == LITRYN_ERROR_INVALID_ARGUMENT)
     {
         /* No one displayed stream (a range from a note's text into the story, which the plan
@@ -7914,23 +7952,7 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             r = litryn_authored_same_cell(document_authored(s), root, proved.source.start,
                                           proved.source.start + proved.source.length, &same);
         }
-        litryn_authored_handle call = litryn_authored_handle_null();
-        litryn_live_call_facts facts = {0};
-        litryn_vector held = {0};
-        if (r == LITRYN_OK && !same)
-        {
-            r = litryn_vector_init(&held, s->allocator, sizeof(litryn_authored_held_body),
-                                   _Alignof(litryn_authored_held_body));
-            r = r == LITRYN_OK ? litryn_authored_command_body(document_authored(s), root,
-                                                              proved.source.start, &held, &call)
-                               : r;
-            litryn_vector_destroy(&held);
-        }
-        if (r == LITRYN_OK && litryn_authored_handle_is_valid(call))
-        {
-            r = litryn_live_call_declared(s, call, &facts);
-            same = facts.declared && facts.takes == LITRYN_COMMAND_TAKES_INLINE;
-        }
+        r = r == LITRYN_OK && !same ? litryn_live_inline_body(s, proved.source.start, &same) : r;
         if (r != LITRYN_OK)
         {
             return r;
@@ -8356,6 +8378,23 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     {
         r = litryn_live_kept_write(s, keep, id.revision, edits, &post, &styled, &styled_size);
     }
+    /* Written at an empty text's caret, not beside the command it is the text of (Enter in an empty
+     * heading). */
+    unsigned char *first = NULL;
+    size_t first_size = 0;
+    if (r == LITRYN_OK && edit_count == 1 && edits->start == selection.start &&
+        litryn_forward_target_at(&proved.owner->edits, NULL, proved.target).kind ==
+            LITRYN_FORWARD_TARGET_EMPTY_STORY)
+    {
+        const size_t written = edits->insert_length;
+        size_t lead;
+        r = litryn_live_first_text(s, true, edits, &post, &first, &first_size, &lead);
+        if (first && (s->kept_written[0] || s->kept_written[1]))
+        {
+            s->kept_written[0] += lead;
+            s->kept_written[1] += first_size - lead - written;
+        }
+    }
     const bool deleting =
         r == LITRYN_OK && edit_count == 1 && !length && action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK;
     if (deleting)
@@ -8381,6 +8420,10 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
     if (styled)
     {
         litryn_deallocate(s->allocator, styled, styled_size, 1);
+    }
+    if (first)
+    {
+        litryn_deallocate(s->allocator, first, first_size, 1);
     }
     litryn_deallocate(s->allocator, edits, edit_storage, _Alignof(litryn_source_edit));
     litryn_authored_text_edit_plan_destroy(plan);

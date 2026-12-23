@@ -157,7 +157,7 @@ try {
     const before = current.source;
     await command('flow-set', { flow: 'text', field: 'columns', columns: 2 });
     assert.equal(current.status, 0);
-    assert.equal(text(), reportSource.replace('\\paginate(text)', '\\paginate(text,columns:2)'));
+    assert.equal(text(), reportSource.replace('\\paginate(text)', '\\paginate(text, columns: 2)'));
     await render();
     state = await graph();
     assert.equal(state.flows[0].columns, 2);
@@ -168,7 +168,10 @@ try {
     assert.equal(current.status, 0);
     assert.equal(
         text(),
-        reportSource.replace('\\paginate(text)', '\\paginate(text,column-balance:true,columns:2)'),
+        reportSource.replace(
+            '\\paginate(text)',
+            '\\paginate(text, column-balance: true, columns: 2)',
+        ),
     );
     await render();
     state = await graph();
@@ -186,7 +189,7 @@ try {
         );
     await command('flow-set', { flow: 'text', field: 'column-balance', balance: false });
     assert.equal(current.status, 0);
-    assert.equal(text(), reportSource.replace('\\paginate(text)', '\\paginate(text,columns:2)'));
+    assert.equal(text(), reportSource.replace('\\paginate(text)', '\\paginate(text, columns: 2)'));
     state = await graph();
     assert(!state.flows[0].columnBalance);
     await command('flow-set', {
@@ -213,7 +216,7 @@ try {
     // pages take that paper exactly.
     await command('flow-set', { flow: 'text', field: 'size', columns: 3 });
     assert.equal(current.status, 0);
-    assert(text().includes('\\paginate(text,size:a5,'), text());
+    assert(text().includes('\\paginate(text, size: a5,'), text());
     state = await graph();
     assert.deepEqual(
         state.flows[0].lengths.slice(0, 2).map((q) => `${q.numerator}/${q.denominator}`),

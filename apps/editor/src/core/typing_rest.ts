@@ -16,7 +16,9 @@ export type TypedKind = 'insert' | 'delete' | 'move';
 export interface TypingRest {
     /** A key the person pressed; a move rests at once. */
     typed(kind: TypedKind): void;
-    /** When the last key was typed (performance.now()), 0 before any. */
+    /** A command has set the text's paragraph since the last key: it is read at once. */
+    commanded(): void;
+    /** When the last key was typed (performance.now()), 0 before any or since a command. */
     readonly typedAt: number;
     readonly typing: boolean;
     /** Calls `listener` each time typing rests; returns its removal. */
@@ -52,6 +54,7 @@ export function createTypingRest(deps: RestDeps): TypingRest {
             if (deps.root().dataset.typing === undefined) deps.root().dataset.typing = '';
             timer = setTimeout(rest, TYPING_REST_MS);
         },
+        commanded: () => void (typedAt = 0),
         get typedAt() {
             return typedAt;
         },

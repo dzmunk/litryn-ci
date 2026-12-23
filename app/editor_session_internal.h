@@ -66,6 +66,7 @@ struct litryn_editor_session
     size_t ack_count;
     size_t ack_bytes;
     litryn_editor_command_kind command;
+    size_t withdrawn; /* PARAGRAPH_LEAVE: the Undo steps it takes back. */
     checkpoint pending_export;
     checkpoint saved;
     checkpoint exported;
@@ -215,30 +216,37 @@ litryn_result litryn_editor_session_frame_thread_command(litryn_editor_session *
                                                          const litryn_editor_command *c,
                                                          litryn_live_update *out);
 
+/* *call_at: the source byte the moved object's call starts at once committed, else SIZE_MAX. */
 litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
                                                       const litryn_editor_command *c,
-                                                      litryn_live_update *out);
+                                                      litryn_live_update *out, size_t *call_at);
 
 bool litryn_editor_session_text_object_option(const char *name);
 
+/* *call_at: the source byte the object's call starts at once committed, else SIZE_MAX. */
 litryn_result litryn_editor_session_text_object_set_command(litryn_editor_session *s,
                                                             const litryn_editor_command *c,
-                                                            litryn_editor_receipt *receipt);
+                                                            litryn_editor_receipt *receipt,
+                                                            size_t *call_at);
 
 /* An object written in text carried to the text position a drop names (EDITOR_APP "Objects in
- * text"), its anchor kept. */
+ * text"), its anchor kept; *call_at, the source byte its call starts at there once committed,
+ * else SIZE_MAX. */
 litryn_result litryn_editor_session_text_object_move_command(litryn_editor_session *s,
                                                              const litryn_editor_command *c,
-                                                             litryn_live_update *out);
+                                                             litryn_live_update *out,
+                                                             size_t *call_at);
 
 /* An object written in text, a \\figure included, deleted (EDITOR_APP "Objects in text"). */
 litryn_result litryn_editor_session_text_object_delete_command(litryn_editor_session *s,
                                                                const litryn_editor_command *c,
                                                                litryn_live_update *out);
 
+/* A graphic created, updated or deleted; *call_at, a shape drawn on a paginate's page: the source
+ * byte its call starts at once committed, else SIZE_MAX. */
 litryn_result litryn_editor_session_graphic_command(litryn_editor_session *s,
                                                     const litryn_editor_command *c,
-                                                    litryn_live_update *out);
+                                                    litryn_live_update *out, size_t *call_at);
 
 litryn_result litryn_editor_session_decorations_command(litryn_editor_session *s,
                                                         const litryn_editor_command *c,

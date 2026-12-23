@@ -2,9 +2,10 @@
 // buttons do (LANGUAGE "Lists": a list in an item nests, its depth its `level`). Increase puts the
 // item in a list inside the item above it, joining one that ends that item; Decrease takes it out
 // to follow the item its list is in, the items after it in its list going with it as its own
-// nested list, so their order on the page never changes. Each is one edit of the item's bytes,
-// moved exactly; an item holding literal text (`[[…]]`, `\verb`), whose braces need not pair, is
-// refused rather than guessed at.
+// nested list, so their order on the page never changes. Each is one edit of the item's bytes, its
+// lines indented for its new depth, a nested list on lines of its own (EDITING "Written source");
+// an item holding literal text (`[[…]]`, `\verb`), whose braces need not pair, is refused rather
+// than guessed at.
 import { refusal } from '../messages/say.ts';
 import { enclosingHeader } from './heading_source';
 
@@ -78,21 +79,73 @@ const kindOf = (options: string) => {
     return kind ? `(kind: ${kind})` : '';
 };
 
+/** The spaces and line endings before `at`: where they start. */
+const back = (source: string, at: number) => {
+    while (at > 0 && /\s/.test(source[at - 1]!)) --at;
+    return at;
+};
+/** The spaces and line endings that set `item` apart from what stands before it in its list: one
+ * put beside it stands as it does. */
+const apart = (source: string, item: Element) => source.slice(back(source, item.start), item.start);
+/** The indentation of the line `at` stands on. */
+const indentOf = (source: string, at: number) =>
+    /^[ \t]*/.exec(source.slice(source.lastIndexOf('\n', at - 1) + 1, at))![0];
+
+/** `text`, the item written at the indentation `was`, as it stands at `now`: its further lines
+ * moved with it where each stands at `was` or deeper, else its bytes as they are; and where the
+ * place `caret` characters into it then is. */
+function movedTo(text: string, was: string, now: string, caret: number) {
+    const lines = text.split('\n');
+    const moves = lines.slice(1).every((line) => !line.trim() || line.startsWith(was));
+    if (!moves) return { text, caret };
+    let at = lines[0]!.length + 1,
+        moved = caret;
+    const out = lines.map((line, i) => {
+        if (!i || !line.trim()) {
+            at += i ? line.length + 1 : 0;
+            return line;
+        }
+        if (caret >= at + was.length) moved += now.length - was.length;
+        at += line.length + 1;
+        return now + line.slice(was.length);
+    });
+    return { text: out.join('\n'), caret: moved };
+}
+
+/** `items`, written from the first's `\`, as the list a text at the indentation `indent` ends
+ * with: on lines of its own two spaces deeper, its items two deeper again. */
+const nestedList = (options: string, items: string, indent: string, eol: string) =>
+    `${eol}${indent}  \\list${options}{${eol}${indent}    ${items}${eol}${indent}  }${eol}${indent}`;
+
 /** Increase level: the item goes into the item above it, at the end of the list ending it or in
  * a new one of its list's kind. The caret keeps its place in the item's text. */
 export function increaseLevelChanges(source: string, from: number, to: number) {
     const { item, list, siblings, index } = itemAt(source, from, to);
     if (index === 0) throw refusal('edits.level-first-item');
     const above = siblings[index - 1]!;
-    const text = source.slice(item.start, item.close + 1);
-    const removal = { from: above.close + 1, to: item.close + 1, insert: '' };
-    const nested = endingList(source, above);
-    const at = nested ? nested.close : above.close;
-    const before = nested ? '\n' : `\n\\list${kindOf(list.options)}{`;
-    const insert = before + text + (nested ? '' : '}');
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    const indent = indentOf(source, above.start);
+    const nested = endingList(source, above),
+        last = nested && items(source, nested)?.at(-1);
+    // Beside the nested list's last item as that one stands, else two levels deeper.
+    const before = last ? apart(source, last) : '';
+    const deeper = last ? before.slice(before.lastIndexOf('\n') + 1) : `${indent}    `;
+    const moved = movedTo(
+        source.slice(item.start, item.close + 1),
+        indentOf(source, item.start),
+        deeper,
+        from - item.start,
+    );
+    const at = last ? last.close + 1 : above.close;
+    const insert = last
+        ? before + moved.text
+        : nestedList(kindOf(list.options), moved.text, indent, eol);
     return {
-        changes: [{ from: at, to: at, insert }, removal],
-        caret: at + before.length + (from - item.start),
+        changes: [
+            { from: at, to: at, insert },
+            { from: above.close + 1, to: item.close + 1, insert: '' },
+        ],
+        caret: at + insert.indexOf(moved.text) + moved.caret,
     };
 }
 
@@ -103,25 +156,43 @@ export function decreaseLevelChanges(source: string, from: number, to: number) {
     const ownerStart = enclosingHeader(source, list.start, ['list', 'item']);
     const owner = ownerStart < 0 ? null : element(source, ownerStart);
     if (!owner || owner.name !== 'item') throw refusal('edits.level-outermost');
+    const eol = source.includes('\r\n') ? '\r\n' : '\n';
+    const indent = indentOf(source, owner.start);
     const after = siblings.slice(index + 1);
+    const moved = movedTo(
+        source.slice(item.start, item.close + 1),
+        indentOf(source, item.start),
+        indent,
+        from - item.start,
+    );
+    // The items after it stood in a list in this item's owner, as deep as they do in this item.
     const rest = after.length
-        ? `\n\\list${list.options}{\n${source.slice(after[0]!.start, after.at(-1)!.close + 1)}\n}`
+        ? nestedList(
+              list.options,
+              source.slice(after[0]!.start, after.at(-1)!.close + 1),
+              indent,
+              eol,
+          )
         : '';
-    const moved = source.slice(item.start, item.close) + rest + '}';
-    // Before the item, back over the spaces that set it apart; with nothing before it, the
-    // whole list goes, with the spaces before it.
-    const back = (at: number) => {
-        while (at > 0 && /\s/.test(source[at - 1]!)) --at;
-        return at;
-    };
+    // With nothing before it the whole list goes, with the spaces round it that no text of its
+    // owner's follows.
+    let end = list.close + 1;
+    while (end < owner.close && /\s/.test(source[end]!)) ++end;
     const removal =
         index === 0
-            ? { from: back(list.start), to: list.close + 1, insert: '' }
-            : { from: back(item.start), to: list.close, insert: '' };
+            ? {
+                  from: back(source, list.start),
+                  to: end === owner.close ? end : list.close + 1,
+                  insert: '',
+              }
+            : { from: back(source, item.start), to: siblings.at(-1)!.close + 1, insert: '' };
     const at = owner.close + 1;
-    const removed = removal.to - removal.from;
+    const before = apart(source, owner);
     return {
-        changes: [removal, { from: at, to: at, insert: '\n' + moved }],
-        caret: at - removed + 1 + (from - item.start),
+        changes: [
+            removal,
+            { from: at, to: at, insert: before + moved.text.slice(0, -1) + rest + '}' },
+        ],
+        caret: at - (removal.to - removal.from) + before.length + moved.caret,
     };
 }

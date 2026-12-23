@@ -158,7 +158,7 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
     r->selected.consumed_boundary = physical->consumed_boundary;
     r->selected.end = physical->end;
     r->selected.continuation = index != 0;
-    /* Uniform-flow break selection scores against the request's uniform measure. */
+    /* A paragraph set free is searched at one measure, whatever its lines' regions. */
     const bool physical_measure =
         b->request->line_measure_count || (b->request->flow && !b->forced_capture);
     if (physical_measure)
@@ -174,7 +174,7 @@ litryn_result litryn_optimizer_score_line(builder *b, const candidate *c,
      * including direct arithmetic oracles with no derived target field. */
     r->fitting_target = b->request->fitting ? facts->target_advance
                         : physical_measure  ? physical->max_inline_advance
-                        : b->paragraph_indent || b->first_indent
+                        : b->paragraph_indent || b->first_indent || b->free_measure
                             ? (index ? b->following_measure : b->search_measure)
                             : b->request->max_inline_advance;
     r->optical_left = facts->optical_left;
@@ -437,21 +437,25 @@ bool litryn_optimizer_better(const builder *b, const state *a, const state *z)
     {
         return a->lines < z->lines;
     }
-    if (a->cursor.region != z->cursor.region)
+    /* Where a paragraph set free stands has no part in its breaks. */
+    if (!b->free_measure)
     {
-        return a->cursor.region < z->cursor.region;
-    }
-    if (a->cursor.used != z->cursor.used)
-    {
-        return a->cursor.used < z->cursor.used;
-    }
-    if (a->cursor.area != z->cursor.area)
-    {
-        return a->cursor.area < z->cursor.area;
-    }
-    if (a->cursor.pending != z->cursor.pending)
-    {
-        return a->cursor.pending > z->cursor.pending;
+        if (a->cursor.region != z->cursor.region)
+        {
+            return a->cursor.region < z->cursor.region;
+        }
+        if (a->cursor.used != z->cursor.used)
+        {
+            return a->cursor.used < z->cursor.used;
+        }
+        if (a->cursor.area != z->cursor.area)
+        {
+            return a->cursor.area < z->cursor.area;
+        }
+        if (a->cursor.pending != z->cursor.pending)
+        {
+            return a->cursor.pending > z->cursor.pending;
+        }
     }
     if (b->request->start_aligned)
     {

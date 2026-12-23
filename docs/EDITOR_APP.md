@@ -226,6 +226,9 @@ section returned.
 | `edit_refusal`                             | Why a visual edit refused (EDITING "Planners and admission"): 1 `cell-boundary`, a range from a table's cell to text outside the table whose cells the general edit does not clear (part of a block in a cell); 2 `profile`, 3 `source`, the planner's refusal; 4 `caption`, Enter that would put a paragraph between a caption and its picture or table; 5 `problem`, an edit beside text holding a problem (an unfinished form, an error), which Source mends. Zero with an error status is the general edit's check failing, an internal error (EDITING "The general edit"). The selection words hold the source range Source then selects (a caret's byte for a caret). |
 | `tree_refusal`                             | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `refused_file`                             | One more than the index of the file an Open with files refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `written_object_start`                     | The object in text a committed command wrote (a free object moved or resized, one whose options or anchor were set, one carried by a drop, a shape drawn on a paginate's page): one more than the UTF-16 offset its call starts at in the projection of the response's revision, as `text-objects` lists it (`source`); zero for none. |
+| `provisional`                              | 1 while what was last done is a setting that waits for its text (EDITING "Settings before any text"): the client then says where the caret goes, by 128.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `clipboard_source`; `paste_reason`, `paste_from`, `paste_to` | What the last bytes of 30 are; why a paste's source was not taken (its low 8 bits a [reason](EDITING.md#copied-source), a problem's code above them) and the bytes of the source that say so. |
 | `refusal_problem`                          | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `cpu_us_0` to `cpu_us_9`, `command_cpu_us` | Host CPU microseconds per phase and for the source command (zero may mean unavailable); core layout reads no clock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
@@ -241,13 +244,13 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). Bits 24–31 of the action word offer up to 255 [additional keys](#typing-and-undo). The reply names how many it took in `repeated`. |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). Bits 24–31 of the action word offer up to 255 [additional keys](#typing-and-undo). The reply names how many it took in `repeated`. Action 4 pastes [copied source](EDITING.md#copied-source): the plain text's length in a word, the text, then the source. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).                                                            |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run).                                                                                                                                                                                                                                                                                                                            |
 | 13, 14; 24 `publishing_state`; 100                                     | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements).                                                                                                                                                                                                                                                                                                                                                |
 | 125 `find`                                                             | [Find](#find): each match's UTF-16 from and to (16 bytes, in order, at most 10,000); JSON of each counted match's index, pending page and stops.                                                                                                                                                                                                                                                                                                     |
-| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; objects and maths are passed over; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
+| 30 `extract_text`                                                      | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof, objects and maths passed over, then its [copied source](EDITING.md#copied-source), the last `clipboard_source` bytes; cross-story, generated and stale selections refuse.                                                                                                                                                                                                                                                                                        |
 | 60 `command_schema`; 70 `outline`                                      | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. A figure without a visual carries `pictureless: true` and shows **No picture** in Outline. Only figures with pictures count toward the painted figure index. Neither needs trust or evaluates.                                                                                                                                                                                                                                                                             |
 | 71 `label_rename`; 72 `figure_set`; 73 `explain`                       | A label with its references; a figure's width, height, alt, label, `anchor`, `align` or `span`; [layout explanations](TEXT_COMPOSITION.md#layout-explanations).                                                                                                                                                                                                                                                                                      |
 | 113 `table_join`                                                       | Merges the cells of a range's rectangle into its top-left one (`\cell(…, span: w, row-span: h){…}`, contents a blank line apart); refuses a range within one cell or beyond one table, a row left with no cell, a row part neither text nor one `\cell`, a span not a whole number, a comment among moved bytes, another file's bytes, a table with issues (route `command`, `table-join`).                                                          |
@@ -353,7 +356,8 @@ typography shortcuts write through 18 and 59.
 | 25 `story_composition`; 94 `story_settings`                                              | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field: value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | 36 `style_composition`; 56 `paragraph_composition`                                       | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style; and what one paragraph resolves to where it starts (its family, weight, size, tracking and baseline shift, its spaces and indents, and its leading where a rule writes one), which Properties and the Text toolbar show muted in a field nothing round the paragraph writes. Mixed selections are read-only. |
-| 95 `paragraph_fields`                                                                    | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. On one paragraph, box-on sets a black stroke only where no paint is active. Box-off writes both stroke and fill as none. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit` or an empty value removes the paragraph's own option or part, while `none`, `0` and `column` are written; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`, and an inset side the scope's `inset:` alone, one length becoming the record of four sides. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
+| 95 `paragraph_fields`                                                                    | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. On one paragraph, box-on sets a black stroke only where no paint is active. Box-off writes both stroke and fill as none. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit` or an empty value removes the paragraph's own option or part, while `none`, `0` and `column` are written; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`, and an inset side the scope's `inset:` alone, one length becoming the record of four sides. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a paragraph among others in a scope takes a `\block` of its own; a comment in what changes, a library's style and another file's refuse. |
+| 128 `paragraph_leave`                                                                    | The caret or selection has come here (a format's selection), or, with no payload, to no text: what was set on the paragraph it left, with nothing typed there, is taken back with its Undo steps ([EDITING](EDITING.md#settings-before-any-text); route `command`, `paragraph-leave`). Nothing to take back changes nothing. |
 
 #### Styles
 
@@ -474,6 +478,46 @@ letter, and a selection covers the spacing between the letters it holds. Caret s
 `horizontal-scale`'s scaled widths; under any character transform the caret, a selection and a hit
 region keep the line's height and stand upright ([LANGUAGE](LANGUAGE.md#character-transforms)).
 
+### Objects stay on their page
+
+A move with Select or from the Text tool, by the pointer or an arrow key, takes an object on a page
+or standing free in text no farther than leaves a quarter inch of it, or all of it where it is
+smaller, on its page across and down, so a fast flick never loses it: its paint, its handle and the
+lengths Properties shows during the drag stop there, and the release writes that place
+(`edits/on_page.ts`). A page's drawn rectangle, ellipse or line, or its picture, that no group
+turns, scales, places or fits, dragged over another page written in source goes there: its outline
+is drawn on that page where the release puts it, the point pressed under the pointer and a quarter
+inch of it kept on that page as a move keeps one, and the release writes its call, with that `x`
+and `y`, at the end of that page's body, one Undo step, the object staying chosen
+(`ui/canvas/page_drop.ts`; the session's graphic and image edits with that page's id). A text
+frame, a drawn outline, what a group places, and any object dragged over a page a paginate's text
+makes stay on their own page, as far as a move takes them there, and the canvas line says why while
+the pointer is over the other page and after the release (`edits/page_carry.ts` `staysOnPage`). One already farther off moves back toward the page as asked and no farther
+away; a resize and a turn are not held. A value typed in Properties or Source is written as typed.
+Problems names an object of a page's own that stands wholly off its page (4005), and its **Bring
+onto Page** moves it the least way that puts it whole on its page (where it is larger than the
+page, its top left to the page's on that axis), written as a drag of it writes, one Undo step, by
+the [one rule](#a-change-pressed-on-an-object) (`object.onto-page`). An object standing free in
+text moves on its own page only, and one wholly off it is not yet named in Problems.
+
+### Groups on the page
+
+On a page, a press with Select on anything a group holds chooses the outermost group holding it,
+as InDesign does (with the Text tool, a press on its shapes' and pictures' paint): one thin outline
+round all it holds, **Properties** on **Group**, the row chosen in Layers. A drag moves it whole,
+its shapes' and pictures' paint following the pointer, and the release translates it once, as
+Layers' **Move By…** writes it, one Undo step, a quarter inch of it kept on its page
+([above](#objects-stay-on-their-page)); it never goes onto another page. An arrow moves it a
+sixty-fourth of an inch, Shift an eighth; Shift+click or Ctrl+click adds it to the objects chosen.
+A right click opens the group's menu, and Delete removes it whole, once it is the selection (its
+Layers row chosen). A double click goes inside: what the group holds under the pointer is chosen, a group within it
+whole, and from then on a press inside the group chooses what it holds as it is, until a choice
+outside it, or Escape, which chooses the group holding the choice (InDesign's Select Container).
+An object chosen in Layers inside a group stands inside it the same way. A picture's own group,
+the one its fit or crop made round it alone, is the picture's: the picture is chosen as it is. A
+group holding a hidden or locked object draws no handle of its own, and its objects are pressed as
+they are (`edits/group_choice.ts`, `ui/canvas/group_handles.ts`).
+
 ### Gestures and commitment
 
 Gestures use the current native capability; refusals are explicit, change nothing and never fall
@@ -485,12 +529,16 @@ follows would continue its name), an Undo step of its own
 whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
 the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
-whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
-planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
+whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Plain text goes through the checked
+literal planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
 edit lands may join the continuation at the exact relocated caret. Cut and Copy take their turn in
 the [continuation](#one-keyboard-owner), which a drop interrupts; preedit never becomes a paste.
 
-**Clipboard.** Copy in the page writes the text 30 extracts. Cut waits for that write, rechecks the
+**Clipboard.** Copy in the page writes the text 30 extracts and, as HTML of the same text, one element
+whose `data-litryn` attribute carries its [source](EDITING.md#copied-source)
+(`core/copied_source.ts`); where the browser takes no HTML, or refuses it, the text alone. A paste
+sends both; when the session does not take the source, a notice says that the text was pasted and
+why. Ctrl+Shift+V is the browser's paste of the text alone. Cut waits for that write, rechecks the
 exact selection, then submits one native range deletion; denial or a superseded selection changes
 nothing, and a write accepted before the selection changed is reported as copied but not deleted.
 
@@ -523,7 +571,12 @@ handle, a drawing tool's press, and a press in a story's text.
 - **Identity.** A press in text is a place in the text, followed through each edit; one where the
   page the person pressed showed no text taking a caret stays a press on no text, as it would have
   been taken then, whatever a later publication puts there; an object's is
-  its key, an `#N` object only in a graph of the same tree shape. A new graph or publication is what
+  its key, an `#N` object only in a graph of the same tree shape. A drawing tool's is the page it
+  was made on, by that page's key, and its point on that page as it stood; a page drawn before its
+  graph was read names none, and a page numbered by order (`@page2`) is that page only while the
+  pages, paginates, artworks and spreads are the same. A drawing whose page is not so proved is
+  taken on the page the person then sees under the press, where the pointer is on it, and with none
+  there asks to be drawn again, never placed on a guess. A new graph or publication is what
   takes a waiting press: still down, the gesture goes on from where it was pressed; released, it is
   committed once, there.
 - **The pointer, wherever it goes.** A waiting press hears its pointer on the page and around it,
@@ -534,7 +587,8 @@ handle, a drawing tool's press, and a press in a story's text.
   it back, as Chrome does on a new page frame): a move with the button down goes on, its release
   commits there, and a move with no button or another press commits it where the pointer last went.
   The handle losing the pointer ends nothing. One commit or none, never two.
-- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses;
+- **Ending.** Escape gives a waiting press up silently, and so does another tool the person chooses
+  (not the Text tool a press in text goes back to by itself);
   replacing the source or the document ends it. One whose object or text is gone, or that nothing
   takes within ten seconds, is said (an object's on the canvas line), never dropped silently; what
   was typed after a press in text that ended so is kept for recovery, never written elsewhere.
@@ -584,12 +638,27 @@ next letter goes on at the caret, after a list level refused outside a list too.
 reach each control, and a control that opens a field, menu or dialog takes the keyboard itself.
 The Pages and Layers lists keep it, as their choice takes the selection from the text. A list's
 entry or a colour well's swatch chosen with the mouse gives the keyboard back to the text
-(`RETURN_KEYBOARD`), and Enter in a toolbar field (Size, Leading, Tracking, the spaces) writes its
-value and gives it back, as Word's font size box does; a choice made with the keys stays on its
-control. The toolbar's list menus and colour well open over the page against their control, so
-the toolbar's single row neither clips them nor lays their entries out side by side
-(`tests/editor_toolbar_values_browser.mjs`: each list and the well chosen with the mouse writes its
-value, shows it back on returning to the paragraph and leaves the keyboard on the page).
+(`RETURN_KEYBOARD`) before it acts; elsewhere a choice made with the keys stays on its control. In
+the Text toolbar every choice gives it back before its command runs, made with the keys as with
+the mouse, as Word's ribbon does: a list's entry (the value already chosen too), a swatch or a hex
+colour, an item of its menus, a verb or switch pressed, and Enter in one of its fields (Size,
+Leading, Tracking, the spaces), which writes the field's value as Word's font size box does and is
+never typed in the text. What is typed straight after a choice goes to the text and waits there
+for it: the choice's command takes its turn among the keys typed on the page (its `turn`, which
+every setting of the caret's paragraph or text has), so what follows lands after it, in order,
+whether it is written or refused (`ui/shell/text_fields.ts`). A field left with a value typed in it
+writes it on the paragraph it was shown for, wherever the press that leaves it goes: on the page the
+value has its turn first, then the press, then what is typed after it (`focusPage` in
+`core/visual_input_state.ts`, `commands/paragraph_write.ts`); a press in Source leaves the field
+before it moves the caret (`leavesFields` in `core/source_state.ts`), the caret stays there when the
+value is written (`settle` in `core/session_adopt.ts`), and what is typed there shows at once and is
+sent once it is (`ahead` in `core/source_following.ts`, `tests/editor_text_settings_browser.mjs`).
+The toolbar's list menus and colour well open over the page against their control, so the toolbar's
+single row neither clips them nor lays their entries out side by side
+(`tests/editor_toolbar_values_browser.mjs`: each list and the
+well chosen with the mouse writes its value, shows it back on returning to the paragraph and
+leaves the keyboard on the page; a heading kind chosen with the keys, the style in force, a size
+entered and a list level refused outside a list, each typed after at once, land in order).
 
 What is typed belongs in the document wherever the person presses next. Escape, a hidden tab, a lost
 connection or text gone from under it end the continuation, its input kept for recovery; leaving the
@@ -620,7 +689,8 @@ the worker has answered (an outline entry or a figure pressed, an edit made from
 `showOnPage` in `apps/editor/src/commands/text_place.ts`): it moves the caret, and an editing
 control the person went to since keeps the keyboard. A choice made with the mouse in a menu or
 dropdown gives the keyboard back to the pane being edited, as Word does; one made with the keys
-keeps it on the control, and a dialog keeps its own (`tests/editor_select_apply_browser.mjs`). A key
+keeps it on the control, but in the Text toolbar (above), and a dialog keeps its own
+(`tests/editor_select_apply_browser.mjs`). A key
 handed over before the page its last edit brought placed its caret begins a new continuation there.
 So does one typed while the session answers work that leaves the shown text as it is, above all the
 completion of pages an edit left pending (PUBLISHING "Pending pages"), which starts by itself: text,
@@ -669,8 +739,9 @@ changes keyboard or IBus state ([VALIDATION](VALIDATION.md)).
 ### Selection by unit
 
 On page text a double click selects a word, a triple click a paragraph, Ctrl+click (Cmd on a Mac) a
-sentence; presses within half a second and 4 pixels are one multiple click, and a drag or
-Shift+click after one extends by its unit. Keys follow Word: Ctrl+Shift+Left/Right by words,
+sentence; presses within half a second and 4 pixels with no edit between them are one multiple
+click, also where the page is drawn anew between them, and a drag or Shift+click after one extends by
+its unit. Keys follow Word: Ctrl+Shift+Left/Right by words,
 Ctrl+Up/Down by paragraphs (Option on a Mac), Ctrl+Shift+Down to each paragraph's end,
 Shift+Home/End to the line's edge, Ctrl+Shift+Home/End to the story's edge, Shift+PageUp/PageDown
 a view's height, Ctrl+A the caret's story. Units come from the native index
@@ -844,8 +915,8 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
 - An [object in its line](LANGUAGE.md#anchored-objects) is one caret cell: the caret stands before
   and after it, Backspace after it or Delete before it removes its whole command (with a space
   beside it where two would meet), a selection holding it deletes it, and typing beside it types
-  into the text there. Copying a selection holding one is refused (it is no text); Source copies its
-  command.
+  into the text there. A copy holding one carries its command
+  ([copied source](EDITING.md#copied-source)).
 - A figure is no caret position; deleting its source deletes exactly it and leaves the text round
   it.
 - Table cells are their text's: typed into, deleted in and formatted (Strong, Emphasis, Strike,
@@ -900,8 +971,9 @@ With the caret on the page and nothing selected, Strong, Emphasis, Strike, Under
 are turned on or off for the next text inserted there, as in Word
 ([EDITING](EDITING.md#formats-at-a-caret)): the button shows it at once, and Source changes only
 when text comes. Typed and composed text takes it, and pasted text of one line. Typing goes on in
-it; the same key again ends it. A caret move, a deletion, Enter or any other change before the text
-drops it (`apps/editor/src/core/caret_formats.ts`). Pressed while a letter is still landing, it goes
+it; the same key again ends it. A setting of the paragraph (its size, its style, a heading or a list)
+keeps it; a caret move, a deletion, Enter or any other change before the text drops it
+(`apps/editor/src/core/caret_formats.ts`). Pressed while a letter is still landing, it goes
 with the letters typed after it.
 
 The buttons show the marks text typed at the caret would have, read once the caret has stood 120 ms
@@ -920,10 +992,15 @@ with that line. A line whose start the source does not spell (a list marker, a g
 another file's text) or that stands in a turned cell is passed over. On a page holding no line of
 the text it goes at the text's start, inside the braces of an empty one. Frame and Image refuse on
 such a page, naming Page › Add Page. The shape drawn is then the selection, as a word processor selects
-what was just drawn: Properties offers its wrap and paint at once (`publishing.ts` `selectDrawn`,
-which waits for the new page to paint it). A press on the page's own paint, not on a handle or
-other layer the canvas draws, ends that choice and goes back to the Text tool, the caret it places taking the text again
-(`ui/canvas/smart_press.ts` `installInTextRelease`).
+what was just drawn: Properties offers its wrap and paint at once. The session's answer names it by
+where it wrote its call ([Objects in text](#objects-in-text)); a line turned to the run drawn, which
+a second step writes, is found where it is painted (`ui/canvas/drawn_shape.ts` `selectDrawn`). A
+press made before the shape is chosen is the choice instead. A press on the page's own paint, not on
+a handle or other layer the canvas draws, ends that choice and goes back to the Text tool, the caret
+it places taking the text again (`ui/canvas/smart_press.ts` `releaseInText`). On a paginate's page,
+where such a press always places the caret, it does so with Select whatever is chosen, and before
+the shape just drawn is: a shape drawn first in a blank document, then a press beside it and typing
+at once, puts the words in the text.
 
 ### Objects in text
 
@@ -935,7 +1012,9 @@ asked for. With Select or the Text tool, a click on an object in text selects it
 it, as a click on a page's object does. Each object standing free in text takes a box over its paint,
 on any page (a repeated row's copies of one take none), shown as [Selection and
 geometry](#selection-and-geometry) says. A press selects the object and opens its controls, and the
-same press drags it.
+same press drags it. One made while a change or a publication is on its way chooses the object in
+the publication the session settles on, refused only where that holds no such object; a choice
+asked after it, or leaving the object, takes its place (`commands/text_object_choice.ts`).
 The selection toolbar and Properties share the X and Y fields for a free object and the
 Width and Height fields for an object with its own size; a line, which runs to its end (`to:`),
 has none. Each field uses the same
@@ -945,7 +1024,14 @@ in points from the original anchor, including negative positions, and leaves unr
 expressions as written. A rectangle or ellipse drawn directly also previews changes in size.
 Escape or lost capture cancels the gesture and restores the original values and paint.
 Release sends one command on the 1/64-inch grid, one Undo step. The new publication supplies
-the exact values, including any change of anchor. During the read, retained handles and
+the exact values, including any change of anchor. The session's answer names the object it wrote by
+where its call then starts in that revision's projection (`written_object_start`), and the canvas
+chooses the object of exactly that revision's publication whose call starts there, so one carried
+to another line or paragraph stays chosen; a later revision shown first, a choice made since, or a
+start no one object holds chooses nothing (`ui/canvas/history_follow.ts`). An anchor set in
+Properties and a drop into text name it the same way. A move the session refuses puts the object back,
+its paint, its box and its outline where they were, and the canvas line says why (`free_handles.ts`
+`finish`; a line held in a group likewise). During the read, retained handles and
 dimension fields for that selection are inert. Where its own
 options size what it draws, its box has eight grips, at its corners and the middles of its sides, as
 InDesign's have (a side shorter than three grips takes none at its middle): a rectangle or ellipse
@@ -1082,10 +1168,11 @@ applies there. Every publication follows the caret while keys wait, subject to t
 scroll and focus rules as a single press. Each Enter keeps its own Undo step and the
 caret on the new marker, including the intermediate steps of a single transaction.
 
-Backspace or Delete held is one step: a typed deletion adjoining the newest step of typed deletions
-joins it, one Undo restoring both spans (`litryn_source_history_prepare_deleted`). A deletion after
-typing, typing after a deletion and a deletion that also inserts open steps. Past the history's
-limits a typed command is a step of its own, not refused.
+Backspace or Delete held is one step: a typed deletion at or round the place of the newest step of
+typed deletions joins it, one Undo restoring both (`litryn_source_history_prepare_deleted`), so the
+last letter goes with its line or its formatting in the same step. A deletion after typing, typing
+after a deletion and a deletion that also inserts open steps. Past the history's limits a typed
+command is a step of its own, not refused.
 
 ### No blink while a change lands
 
@@ -1169,8 +1256,7 @@ Copy and Paste are also in the Edit menu, the link commands in Insert. They run 
 clipboard route: the page's text input takes the keyboard and the browser performs its Cut, Copy
 or Paste there, so the clipboard event the page hears is the browser's own, never a forwarded one.
 A browser that keeps its clipboard from menus (Chrome's Paste) refuses that, and the item reads
-"Paste (press Ctrl+V)" and the notice names the keys; nothing is written. Paste is plain text, as
-the keys' paste is. Remove Link keeps the link's text as written, one Undo step; Edit Link asks for
+"Paste (press Ctrl+V)" and the notice names the keys; nothing is written. Remove Link keeps the link's text as written, one Undo step; Edit Link asks for
 the target in the Ask dialog and changes only it; Open Link opens an address in a new tab and
 names an id instead. Select All selects the caret's story as Ctrl+A does, through the page's caret
 route. A right click outside the selection first puts the caret where it was pressed, as Word
@@ -1208,14 +1294,22 @@ A change the person makes to an object follows one rule (`commands/pressed.ts`):
 turn or flip, Duplicate, Delete, the Layers verbs, from the menus, the action bar, canvas keys or
 Layers' own buttons, and every change Layers writes by the keys it shows: Rename, Move by, Move
 into, a drag of a row or a declared shape, Convert to Path, Place on Page and a use's inputs
-(`commands/object_actions.ts`). Layers keeps the rows it drew, so a press on them never waits for a
-reading to show them again. It waits for what is in flight and for the reading at the session's
-revision, is planned there by the key the field, menu or rows showed, and is written on that object
-at that revision, whatever was read or selected meanwhile. A relative change (a quarter turn, a
-flip, Bring Forward) is worked out on the object as that reading has it. It is refused, asking to
-select the object again, only where a key holds for one tree shape (`#N`, an ordinal name such as
-`@frame2`) and may now name another object: its tree changed shape, or the reading it was pressed on
-is no longer held, so nothing proves it; Delete never deletes a guess. An object gone by then is
+(`commands/object_actions.ts`). So do Pages' Add Page and Delete Page, an object drawn or a picture
+placed with a drawing tool, Properties' Replace, whose file goes to the picture that opened its
+picker however long it is chosen and read (`publishing.ts` `keyed`), and Problems' [Bring onto
+Page](#objects-stay-on-their-page). Layers keeps the rows it drew,
+so a press on them never waits for a reading to show them again. It waits for what is in flight and
+for the reading at the session's revision (one the page has in flight is waited for, and one
+refused for work that came meanwhile is asked again once that work has landed), is planned there by
+the key the field, menu, rows or page showed, and is written on that object at that revision,
+whatever was read or selected meanwhile. A relative change (a quarter turn, a flip, Bring Forward)
+is worked out on the object as that reading has it, and Delete Page deletes, and Add Page adds
+after, the page its key names there. It is refused, asking to select the object again (a drawing:
+to draw it again), only where a key holds for one tree shape (`#N`, an ordinal name such as
+`@frame2`) and may now name another object: its tree changed shape, or the reading it was pressed on is no longer held,
+so nothing proves it; Delete never deletes a guess. A page's ordinal name (`@page2`, `@paginate1`)
+is numbered against the pages, paginates, artworks and spreads alone, so text typed meanwhile that
+gives a paginate another page leaves it naming the same page. An object or page gone by then is
 said to be gone, and one the object no longer takes (a group field on what is now a picture) is
 refused. What Layers decides (a locked layer, one object to select) it says under its list; the
 session's refusal shows on the page's line, and a value a field or Place on Page asked that the
@@ -1227,7 +1321,9 @@ and Review's **Select Frame** always, wait for what is typed or queued and for t
 session's revision, then choose what they name there: the object pressed, by its key, or the frame
 the story then runs out of. A press while nothing typed lands chooses at once. A key that may now
 name another object asks to select it again, and a frame gone is said to be gone; neither is refused
-because work is in flight.
+because work is in flight. A story's row in Advanced publication chooses that story's controls so
+too, once the reading at the session's revision has it; while the page's own typing lands,
+Properties still refuses a press, which would take focus from the page.
 While the page composes a story again, its row in Problems and in Advanced publication stays where
 it stood, the same element with its button enabled at the rows end, where the rows words do not
 move it, marked as being read (`aria-busy`, muted) and claiming neither fits nor overset until the
@@ -1235,7 +1331,12 @@ page answers (`ui/pages/story_capacity.ts`), so a press on it lands and waits as
 
 `commands/object_fields.test.ts`, `object_tree.test.ts`, `object_actions.test.ts` and
 `ui/canvas/object_picks.test.ts` hold the reading, or what was typed, open while the selection
-changes.
+changes; `ui/canvas/draw_tool.browser-test.ts` takes a drawing on its own page moved, on the page
+under it, or on none, and `ui/properties/image_fields.browser-test.ts` a file chosen after the
+selection moved. `tests/editor_changes_while_typing_browser.mjs` draws a rectangle while typed text
+gives its paginate a page before the one drawn on, and presses Add Page, places and replaces a
+picture and deletes a page while typed text lands (every reply held 600 ms): each writes exactly
+what was asked after that text, and one Undo takes back that change alone.
 
 ### Undo and Redo of an object
 
@@ -1245,7 +1346,8 @@ placed), select that object and scroll the page view to it, as Undo of typing le
 view. The session marks such a step (`history_object`, beside the restored interval) by the kind of
 command that made it; once the publication of the restored revision is read, the editor selects the
 object whose source holds that interval, the smallest that does, found by its owner in that
-publication: a frame, drawn shape or image by its page tree node, an object in text by its call
+publication: a frame, drawn shape, image or group by its page tree node (a group as a press on its
+page chooses it, [above](#groups-on-the-page)), an object in text by its call
 (`edits/history_object.ts`). A step that moved objects past each other, holding no one object, keeps
 the selected one when it is among them, else takes the first. Nothing is chosen by where anything
 was painted. A step that removed its object leaves the selection as it is, and so does any pointer
@@ -1409,7 +1511,7 @@ first they stay, as for an engine that ended. The document stays unsaved, so lea
 A project is packed by the engine: it is refused then, naming the source's Save.
 
 The local host serves only bounded capability routes with Host, Origin and CSP
-protections and no browser-supplied paths. Rich visual paste, collapsed formatting state,
+protections and no browser-supplied paths. Other programs' formatting in a paste, collapsed formatting state,
 cross-authority navigation and colour-managed commercial print are outside the editor; PDF/X-4 is
 its press format.
 
@@ -1639,7 +1741,11 @@ document name field. The page's buttons name their command (`data-run`) and dial
 
 `run` captures `{document, revision}` (and the publication for page geometry) at the press; core
 refuses a stale identity. An outcome stays until its owner's next attempt; queries have no
-`feedback` writer. A field's commit is a command owned by the field. A disabled control's key still
+`feedback` writer. A field's commit is a command owned by the field: a refusal shows in its
+section's alert line, and the field goes back to the value in force
+(`ui/properties/field_commit.ts`). A menu's item and a toolbar's control have no such line, so they
+run their command `aloud`: the [notice](#messages) says the refusal, and a toolbar's field goes back
+likewise. A disabled control's key still
 runs the command, which refuses with the reason. Undo and Redo (Ctrl+Z, Ctrl+Y, Ctrl+Shift+Z) wait
 as [the host's state](#the-hosts-state) says (`apps/editor/src/commands/settle.ts`); the adopted
 `postSelection` is selected and revealed in Source and the publication's relocation places the
@@ -1761,7 +1867,8 @@ Right; a toast leaves after five seconds unless hovered or focused. A number fie
 Litryn writes it (`92mm + 3pt`), works out typed arithmetic exactly (`12pt+2` is `14pt`, `*1.5` and
 `/2` scale its value, a quotient with no exact decimal is written as a division) and steps its last
 term exactly, by the arrows and by one step per wheel notch while focused (Ctrl with the wheel stays
-the zoom). Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
+the zoom). A comma before a digit is a decimal point in it (`10,5`); an entry that is no quantity is
+refused under the field, which shows the value in force again. Given a preview callback, a step, a scrub or a slider drag only previews, Enter or
 leaving the field commits once and Escape ends the preview; an inherited field is empty and shows
 the value in force as its placeholder. A scrub number drags (Shift ten steps, Alt a tenth, Escape
 restores) and commits on release. A colour well shows a fill, stroke, text colour or highlight and

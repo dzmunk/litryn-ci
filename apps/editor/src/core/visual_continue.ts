@@ -5,6 +5,7 @@ import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
 import { formatsAt } from './caret_formats';
+import { pastedPlain } from './copied_source';
 import {
     type VisualInput,
     interrupt,
@@ -13,6 +14,7 @@ import {
     preview,
     settling,
 } from './visual_input_state';
+import { leaving } from './visual_leave';
 import { type PagePress, pressLost, takeText } from './visual_text_press';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
@@ -25,13 +27,14 @@ export function visualCommand(
     text: string,
     typed: boolean,
     repeats = 0,
+    source = '',
 ) {
     const { deps, state } = v;
     if (state.block) {
         if ((action === 2 || action === 3) && !text) return takeBlock(v);
         dropBlock(v);
     }
-    const formats = !action && text && !/[\r\n]/.test(text) ? formatsAt(v, target) : 0;
+    const formats = !action && text && !source && !/[\r\n]/.test(text) ? formatsAt(v, target) : 0;
     // Backspace or Delete over the selection the last key made beside a call standing apart.
     const { apart } = state;
     const taking =
@@ -41,7 +44,8 @@ export function visualCommand(
         target.length === apart.length &&
         target.every((part, i) => part === apart[i]);
     state.apart = null;
-    return deps.session.command('visual', {
+    const { document } = deps.session.current ?? {};
+    const answer = deps.session.command('visual', {
         target,
         action,
         text,
@@ -49,7 +53,16 @@ export function visualCommand(
         ...(taking ? { taking } : {}),
         ...(repeats && !taking ? { repeats } : {}),
         ...(typed && action !== 1 ? { typing: deps.session.sourceBoundary + 1 } : {}),
+        ...(source ? { source } : {}),
     });
+    if (source)
+        void answer.then(async (result) => {
+            if (result?.status !== 0 || !result.paste) return;
+            const why = await pastedPlain(result.paste, text);
+            if (deps.session.current?.document === document)
+                deps.message(why, text ? 'confirmation' : 'refusal');
+        });
+    return answer;
 }
 
 /** An accepted command moves the continuation to its revision; whether it was accepted. */
@@ -217,6 +230,9 @@ function carryMove(v: VisualInput, move: CaretMove) {
     // It waits for a page still pending, and what follows it with it.
     if (v.state.completing) return;
     if (moved) takeText(v, move);
+    // What was set on the paragraph it left goes before what follows it.
+    const run = leaving(v);
+    if (run) return void takeTurn(v, { joins: false, run, dropped() {} });
     // A press on no text took the caret away.
     if (!v.state.continuation.pending && !p?.selectionState().nativeSelection)
         return v.state.continuation.finish();
@@ -331,7 +347,7 @@ async function continueOnce(v: VisualInput) {
 async function carryEdit(v: VisualInput, intention: Intention, target: string[]) {
     const { continuation } = v.state;
     const p = preview(v);
-    const { text, paste, word = false } = intention;
+    const { text, paste, word = false, source } = intention;
     let action = intention.action;
     // Text typed over a range the caret keys made replaces it; Backspace or Delete deletes it.
     const range = !p?.selectionState().nativeSelection?.collapsed;
@@ -366,7 +382,7 @@ async function carryEdit(v: VisualInput, intention: Intention, target: string[])
         (action === 1 || action === 2)
             ? continuation.offerActions(action)
             : null;
-    const result = await visualCommand(v, target, action, text, !paste, offered?.count);
+    const result = await visualCommand(v, target, action, text, !paste, offered?.count, source);
     if (result?.repeated) offered?.accept(result.repeated);
     if (!carried(v, result)) {
         notTaken(v, 'edit-refused', text, document);

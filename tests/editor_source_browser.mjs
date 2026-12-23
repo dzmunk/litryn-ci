@@ -50,7 +50,7 @@ try {
             await b.clickElement(selector);
         };
         const starter = app.snapshot().projection;
-        check(starter.includes('\\paginate(text){}'), 'New holds an empty paginate and no marker');
+        check(starter === storySource('', ''), 'New holds an empty paginate and no marker');
         // F6 takes the keyboard to Source, and F6 again back to the page, where Z is typed.
         await b.key('F6');
         await b.wait(() => b.evaluate('document.activeElement?.classList.contains("cm-content")'));
@@ -58,7 +58,7 @@ try {
         await b.type('Z');
         await b.wait(
             () =>
-                app.snapshot().projection === starter.replace('{}', '{Z}') &&
+                app.snapshot().projection === storySource('', 'Z') &&
                 app.snapshot().preview === 'current',
         );
         await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`));

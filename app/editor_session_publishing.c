@@ -36,7 +36,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                               const litryn_editor_command *c, litryn_vector *out)
 {
     if (!c->sequence || !c->revision || c->kind < LITRYN_EDITOR_SOURCE_EDIT ||
-        c->kind > LITRYN_EDITOR_PARAGRAPH_KIND || (c->count && !c->changes) ||
+        c->kind > LITRYN_EDITOR_PARAGRAPH_LEAVE || (c->count && !c->changes) ||
         (c->length && !c->text) || (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -77,6 +77,12 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
          c->taking || c->formats || c->length || c->target.anchor != c->target.focus ||
          (c->action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
           (c->action != LITRYN_LIVE_EDIT_DELETE_BACKWARD || !c->typing))))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (c->source_length &&
+        (!c->source || c->kind != LITRYN_EDITOR_VISUAL_EDIT || c->repeats || c->taking ||
+         c->typing || c->formats || c->action != LITRYN_LIVE_EDIT_REPLACE_RANGE))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -243,6 +249,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->target.focus,
                                  (litryn_u64)c->action,
                                  c->length,
+                                 c->source_length,
                                  c->format_visual,
                                  c->from,
                                  c->to,
@@ -787,6 +794,10 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
     if (r == LITRYN_OK)
     {
         r = litryn_vector_append(&v, c->text, c->length);
+    }
+    if (r == LITRYN_OK && c->source_length)
+    {
+        r = litryn_vector_append(&v, c->source, c->source_length);
     }
     for (size_t i = 0; r == LITRYN_OK && i < c->count; ++i)
     {

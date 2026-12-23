@@ -42,7 +42,8 @@ function controls<F extends Placement>(ui: UiContext, current: () => F | null) {
             const target = current();
             if (!target) return;
             const { key, document } = target;
-            void ui.commands.run('object.set', { key, document, field, value }).then((result) => {
+            const change = { key, document, field, value };
+            void ui.commands.run('object.set', change, true).then((result) => {
                 if (result.kind !== 'refused' || current() !== target) return;
                 const entry = b.bound.find((entry) => entry.field === marked);
                 if (!entry || (entry.field.value ?? entry.field.control.value) !== value) return;
@@ -66,7 +67,7 @@ function addFields(ui: UiContext, row: HTMLElement, current: () => Placement | n
         return target?.kind === 'image' ? target : null;
     };
     const image = controls(ui, picture);
-    const replace = replacement(ui, picture, {
+    const replace = replacement(ui, {
         test: 'placement.replace',
         file: { test: 'placement.replace-file' },
     });

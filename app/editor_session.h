@@ -134,7 +134,12 @@ typedef enum litryn_editor_command_kind
     /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
      * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
      * SET_FORMAT's. One source edit. */
-    LITRYN_EDITOR_PARAGRAPH_KIND
+    LITRYN_EDITOR_PARAGRAPH_KIND,
+    /* The caret or selection is now where a selection as SET_FORMAT's says, or in no text (`from`
+     * and `to` SIZE_MAX): what was set on the paragraph it left, nothing typed there, is taken back
+     * with its Undo steps (EDITING "Settings before any text"). At most one source edit, and no
+     * step. */
+    LITRYN_EDITOR_PARAGRAPH_LEAVE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -217,6 +222,10 @@ typedef struct litryn_editor_command
      * TEXT_OBJECT_DELETE of the object it chose, nothing done since: it takes what that key chose
      * (litryn_live_take_selected, litryn_live_taken). */
     bool taking;
+    /* A VISUAL_EDIT replacing a range or at a caret, pasted: the source the clipboard carries
+     * beside its text (litryn_live_paste_source). Borrowed for the call. */
+    const void *source;
+    size_t source_length;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;
@@ -277,6 +286,17 @@ typedef struct litryn_editor_receipt
     /* A refused image tool's file, supply or Open with files: the problem its image or font
      * file is (litryn_live_file_problem), else 0. */
     unsigned refusal_problem;
+    /* A paste: why its source is not in the document and its plain text is, and what of the
+     * source is the reason. */
+    litryn_live_paste paste;
+    /* A copy: how many of the clipboard's bytes, its last, are the source beside its text. */
+    size_t copied_source;
+    /* The object in text a committed command wrote (a free object moved or resized, one whose
+     * options or anchor were set, one carried by a drop, a shape drawn on a paginate's page): one
+     * more than the UTF-16 offset its call starts at in the projection of the receipt's revision,
+     * which the objects of that revision's publication list it by; zero when the command committed
+     * none. */
+    size_t written_object_start;
 } litryn_editor_receipt;
 
 /* Source-only layout graph. Caller destroys result before the session allocator
@@ -506,6 +526,9 @@ litryn_result litryn_editor_session_reveal(litryn_editor_session *, const litryn
 /* Current native selection extraction; same bounds/ownership as live_extract. */
 litryn_result litryn_editor_session_extract(litryn_editor_session *, litryn_live_edit_target,
                                             void *destination, size_t capacity, size_t *length);
+/* The source a copy of that selection carries (litryn_live_copy_source). */
+litryn_result litryn_editor_session_copy_source(litryn_editor_session *, litryn_live_edit_target,
+                                                litryn_vector *out);
 litryn_live_state litryn_editor_session_state(const litryn_editor_session *);
 litryn_source_history_info litryn_editor_session_history(const litryn_editor_session *);
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *);

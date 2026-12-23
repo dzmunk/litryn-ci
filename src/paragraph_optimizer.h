@@ -4,6 +4,7 @@
 #include "composition_diagnostics.h"
 #include "discretionary_certificate.h"
 #include "hyphenation.h"
+#include "note_areas.h"
 #include "paragraph_record.h"
 #include "paragraph_starts.h"
 #include "record_ids.h"
@@ -591,12 +592,13 @@ typedef struct litryn_paragraph_flow
      * through its own height, leave: one interval, since each reaches an edge. It is composed at
      * that interval's width less its indents; an interval narrower than a quarter of the region's
      * measure is no room, and the line goes down to the lowest bottom of the blocks meeting it,
-     * or to the next region when a `column` block meets it. No uniform route, no position-free
-     * plan, the plan key holding the blocks from the cursor. Footnotes are placed as without a
-     * wrap: their areas take none (text layout refuses a block reaching into one). Objects at a
-     * region's top or bottom (anchors) move only lines no wrap meets where they were set or where
-     * they move to (LITRYN_PARAGRAPH_OPTIMIZER_ANCHOR_WRAP otherwise). Not with tables, lanes,
-     * spans, the grid, balance, drop caps or first lines (text layout's refusals). Immutable. */
+     * or to the next region when a `column` block meets it. A paragraph whose lines meet no block
+     * is set as without one (PARAGRAPH_OPTIMIZATION "Free and beside"); the plan key of one that
+     * meets some holds the blocks from its cursor. Footnotes are placed as without a wrap: their
+     * areas take none (text layout refuses a block reaching into one). Objects at a region's top or
+     * bottom (anchors) move only lines no wrap meets where they were set or where they move to
+     * (LITRYN_PARAGRAPH_OPTIMIZER_ANCHOR_WRAP otherwise). Not with tables, lanes, spans, the grid,
+     * balance, drop caps or first lines (text layout's refusals). Immutable. */
     const litryn_paragraph_wrap *wraps;
     size_t wrap_count;
     /* Optional shaped frames (LANGUAGE §5): `shaped`, region_count
@@ -693,8 +695,10 @@ static inline litryn_paragraph_keep litryn_paragraph_flow_keep(const litryn_para
                                       : f->keeps[paragraph];
 }
 
-/* Include the whole keep group and, when resizing, paragraphs near
- * the last common region. Placement checks both before taking a splice. */
+/* The first paragraph to place again of a flow whose paragraphs from `at` on may be other than the
+ * store's last generation's (past the last: none is): `at`, or an earlier one that reaches a region
+ * that is other now, with its keep group before it. Placement checks both before taking a splice.
+ */
 size_t litryn_paragraph_reuse_start(const litryn_paragraph_reuse *was,
                                     const litryn_paragraph_flow *flow, size_t at, bool linked,
                                     litryn_stage_count *work);
@@ -914,14 +918,6 @@ enum
     LITRYN_FLOW_ANCHOR_TOP = 1,
     LITRYN_FLOW_ANCHOR_BOTTOM = 2
 };
-
-/* A region's footnote area (litryn_paragraph_flow.note_bodies): its height below the region's
- * text, the gap above it excluded. */
-typedef struct litryn_paragraph_note_area
-{
-    size_t region;
-    litryn_layout_unit height;
-} litryn_paragraph_note_area;
 
 /* A region made as composition proceeds (litryn_paragraph_flow.span_columns): `columns` of the
  * `frame`th frame of the flow from its column `first_column`, from `top` below the frame's top;
@@ -1301,8 +1297,9 @@ typedef struct litryn_paragraph_interactive_work
     size_t reconstruction_spacing_calls;
     size_t bound_prunes;
     /* Fit-first width retirement: predecessor groups retired, destination/group
-     * pairs those retirements left uninspected, segments restarted in full, and midpoints
-     * whose retirements were withdrawn because no state reached them (a tolerance pass). */
+     * pairs those retirements left uninspected, segments restarted in the window of lines, and
+     * midpoints whose retirements were withdrawn because no state reached them (a tolerance
+     * pass). */
     size_t width_retired_groups, width_skipped_edges, width_restarts, width_unreached_midpoints;
     /* Groups a pass refusing an overfull line parked where every line from them to a later base end
      * overflows, the edges it did not compose from them, and passes that ended with no open start
@@ -1403,6 +1400,9 @@ typedef struct litryn_paragraph_optimizer_work
      * searches a group set again took from its first placement (PARAGRAPH_OPTIMIZATION "Uniform
      * breaks kept"). */
     size_t widow_cuts, uniform_breaks_kept;
+    /* Times a paragraph set free did not stand so, and was set again (PARAGRAPH_OPTIMIZATION "Free
+     * and beside"). */
+    size_t unfree_paragraphs;
 } litryn_paragraph_optimizer_work;
 
 typedef enum litryn_paragraph_optimizer_outcome
@@ -1499,8 +1499,9 @@ typedef struct litryn_paragraph_optimizer_view
     const litryn_paragraph_region *regions;
     const litryn_paragraph_band *bands;
     size_t region_count;
-    /* With footnotes, each region's area that holds note lines, in region order. */
-    const litryn_paragraph_note_area *areas;
+    /* With footnotes, the regions' areas (note_areas.h), area_count of them holding note lines;
+     * else NULL. */
+    const litryn_driver_sequence *areas;
     size_t area_count;
 } litryn_paragraph_optimizer_view;
 
@@ -1531,6 +1532,7 @@ typedef struct litryn_paragraph_line_reader
     litryn_driver_reader plans;
     litryn_paragraph_start_reader starts;
     litryn_linebreak_reader breaks;
+    litryn_note_area_place area; /* The area of the note line read last. */
 } litryn_paragraph_line_reader;
 
 const litryn_paragraph_selection *litryn_paragraph_selection_read(litryn_paragraph_line_reader *,
@@ -1546,6 +1548,19 @@ litryn_paragraph_line_position litryn_paragraph_position_read(litryn_paragraph_l
                                                               size_t);
 /* That position's place in the flow alone. */
 litryn_paragraph_flow_line litryn_paragraph_flow_read(litryn_paragraph_line_reader *, size_t);
+/* A footnote area's first line of a note's text, past the label hanging there: SIZE_MAX for
+ * none. */
+size_t litryn_paragraph_area_text(litryn_paragraph_line_reader *, const litryn_note_area_place *);
+
+/* A footnote's lines in a result: the text's line that holds its mark, the logical byte `mark`
+ * (SIZE_MAX for none), and its body's first line. */
+typedef struct litryn_paragraph_note_lines
+{
+    size_t mark, first_line;
+} litryn_paragraph_note_lines;
+
+litryn_paragraph_note_lines litryn_paragraph_note_read(const litryn_paragraph_optimizer_result *,
+                                                       size_t note, size_t mark);
 
 /* Of a local edit's build (litryn_paragraph_optimizer_report.splice), where paragraph `paragraph`
  * starts (*from), and the end, at most `limit`, of the paragraphs from it on that keep their plans

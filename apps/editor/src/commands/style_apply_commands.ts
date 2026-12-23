@@ -134,6 +134,7 @@ export const styleApplySpecs: readonly CommandSpec[] = [
         label: 'Apply Style to Selected Text',
         scope: 'application',
         shows: false,
+        turn: 'waits',
         run: styleText,
     },
     {
@@ -141,6 +142,7 @@ export const styleApplySpecs: readonly CommandSpec[] = [
         label: 'Apply Style to Story',
         scope: 'application',
         shows: false,
+        turn: 'waits',
         run: styleStory,
     },
     {
@@ -148,6 +150,7 @@ export const styleApplySpecs: readonly CommandSpec[] = [
         label: 'Apply Style to Heading, List or Figure',
         scope: 'application',
         shows: false,
+        turn: 'waits',
         run: styleElement,
     },
 ];

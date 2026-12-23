@@ -8,6 +8,7 @@
 #include "problem_text.h"
 #include "publishing_internal.h"
 #include "root_declaration.h"
+#include "source_form.h"
 #include "value_matrix.h"
 #include <limits.h>
 #include <stdio.h>
@@ -92,117 +93,16 @@ size_t litryn_publish_document_layer(const litryn_publishing *m, const char *nam
     return m->document_layers.length;
 }
 
-static unsigned long long gcd_ull(unsigned long long a, unsigned long long b)
-{
-    while (b)
-    {
-        const unsigned long long t = a % b;
-        a = b;
-        b = t;
-    }
-    return a;
-}
-
-/* n/d inches in `unit` (LITRYN_PUBLISHING_UNIT_*, not DERIVED) as a decimal of at most `places`
- * digits after the point (`14pt`, `5.5mm`); -2 when it is no such decimal or past the range. */
-static int unit_decimal(char *out, size_t size, const char *prefix, const char *sign,
-                        unsigned long long n, unsigned long long d, unsigned unit, unsigned places)
-{
-    /* Units per inch as a ratio: in 1, mm 127/5, cm 127/50, pt 72, pc 6. */
-    static const unsigned long long per[][2] = {{1, 1},    {1, 1},  {127, 5},
-                                                {127, 50}, {72, 1}, {6, 1}};
-    static const char *const names[] = {"in", "in", "mm", "cm", "pt", "pc"};
-    if (!d || unit >= sizeof(names) / sizeof(names[0]))
-    {
-        return -2;
-    }
-    unsigned long long a = per[unit][0];
-    unsigned long long b = per[unit][1];
-    unsigned long long g = gcd_ull(n, b);
-    n /= g ? g : 1;
-    b /= g ? g : 1;
-    g = gcd_ull(a, d);
-    a /= g;
-    d /= g;
-    if ((a && n > ULLONG_MAX / a) || d > ULLONG_MAX / b)
-    {
-        return -2;
-    }
-    n *= a;
-    d *= b;
-    g = gcd_ull(n, d);
-    if (g > 1)
-    {
-        n /= g;
-        d /= g;
-    }
-    if (!d)
-    {
-        return -2;
-    }
-    /* d terminates in base ten within `places` digits exactly when scale is a multiple of it. */
-    unsigned long long scale = 1;
-    unsigned digits = 0;
-    while (scale % d && digits < places && scale <= ULLONG_MAX / 10)
-    {
-        scale *= 10;
-        ++digits;
-    }
-    if (scale % d || n % d > ULLONG_MAX / (scale / d))
-    {
-        return -2;
-    }
-    if (!digits)
-    {
-        return snprintf(out, size, "%s%s%llu%s", prefix, sign, n / d, names[unit]);
-    }
-    return snprintf(out, size, "%s%s%llu.%0*llu%s", prefix, sign, n / d, (int)digits,
-                    n % d * (scale / d), names[unit]);
-}
-
-/* A length the editor writes (LANGUAGE §4): in the unit the person typed (`unit`) when the value
- * is a decimal in it; otherwise, as for a length the editor derives, in points when it is a whole
- * or decimal number of them (`36pt`, `10.5pt`), else in millimetres when a decimal of them (a
- * value made from metric lengths: `5.5mm`), else in inches when a decimal (`0.123in`), else as the
- * exact quotient (`1in / 7`). No value is rounded for presentation. */
-int litryn_publish_length_text(char *out, size_t size, const char *prefix, bool negative,
-                               unsigned long long numerator, unsigned long long denominator,
-                               unsigned unit)
-{
-    static const unsigned derived[][2] = {{LITRYN_PUBLISHING_UNIT_PT, 4},
-                                          {LITRYN_PUBLISHING_UNIT_MM, 3},
-                                          {LITRYN_PUBLISHING_UNIT_IN, 9}};
-    const char *sign = negative ? "-" : "";
-    int n = unit != LITRYN_PUBLISHING_UNIT_DERIVED
-                ? unit_decimal(out, size, prefix, sign, numerator, denominator, unit, 6)
-                : -2;
-    for (size_t i = 0; n == -2 && i < sizeof(derived) / sizeof(derived[0]); ++i)
-    {
-        n = unit_decimal(out, size, prefix, sign, numerator, denominator, derived[i][0],
-                         derived[i][1]);
-    }
-    return n != -2 ? n
-                   : snprintf(out, size, "%s%s%lluin / %llu", prefix, sign, numerator, denominator);
-}
-
 /* A length as an explanation shows it, never written to source: in inches, a decimal when one
  * (`0.75in`), else the exact quotient (`1in / 3`). */
 int litryn_publish_inch_spelling(char *out, size_t size, const char *prefix, bool negative,
                                  unsigned long long numerator, unsigned long long denominator)
 {
-    const int n = unit_decimal(out, size, prefix, negative ? "-" : "", numerator, denominator,
-                               LITRYN_PUBLISHING_UNIT_IN, 9);
+    const int n = litryn_form_decimal(out, size, prefix, negative ? "-" : "", numerator,
+                                      denominator, LITRYN_PUBLISHING_UNIT_IN, 9);
     return n != -2 ? n
                    : snprintf(out, size, "%s%s%lluin / %llu", prefix, negative ? "-" : "",
                               numerator, denominator);
-}
-
-/* A length the editor derives (litryn_publish_length_text with no unit typed). */
-int litryn_publish_inches(char *out, size_t size, const char *prefix, bool negative,
-                          unsigned long long numerator, unsigned long long denominator)
-{
-    return litryn_publish_length_text(out, size, prefix, negative, numerator, denominator,
-                                      LITRYN_PUBLISHING_UNIT_DERIVED);
 }
 
 void litryn_publish_inherit_paragraph(litryn_publishing_paragraph *resolved,

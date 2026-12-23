@@ -1389,6 +1389,7 @@ export async function createEditorHost({
                 revision = id(body.revision);
             let op,
                 payload = Buffer.alloc(0),
+                pasted = null,
                 count = 0;
             if (route === 'composition-state') op = OP.composition_state;
             else if (route === 'paragraph-settings') {
@@ -2378,6 +2379,23 @@ export async function createEditorHost({
                 payload = Buffer.alloc(128);
                 fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
                 payload.writeBigUInt64BE(BigInt(kind) | (BigInt(body.level ?? 0) << 8n), 120);
+            } else if (body.kind === 'paragraph-leave' && route === 'command') {
+                // Where the caret or selection now is, as a format's selection; without one, in no
+                // text.
+                op = OP.paragraph_leave;
+                if (body.visual !== undefined) {
+                    if (
+                        typeof body.visual !== 'boolean' ||
+                        !Array.isArray(body.target) ||
+                        body.target.length !== 10
+                    )
+                        throw Error('Invalid caret');
+                    const fields = [body.visual ? 1 : 0, 0, 0, body.from, body.to, ...body.target];
+                    payload = Buffer.alloc(120);
+                    fields.forEach((value, i) =>
+                        payload.writeBigUInt64BE(id(String(value)), i * 8),
+                    );
+                }
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = OP.source_edit;
@@ -2420,15 +2438,31 @@ export async function createEditorHost({
                         (body.taking !== true ||
                             body.formats !== undefined ||
                             body.action === 1 ||
-                            (body.action === 0 && body.text !== '')))
+                            (body.action === 0 && body.text !== ''))) ||
+                    // A paste's source; one unit past the bound is enough to say so.
+                    (body.source !== undefined &&
+                        (typeof body.source !== 'string' ||
+                            !body.source.isWellFormed() ||
+                            !body.source.length ||
+                            body.source.length > LIMIT.pasted_source + 1 ||
+                            body.action !== 0 ||
+                            body.formats !== undefined ||
+                            body.typing !== undefined))
                 )
                     throw Error('Invalid visual intention');
-                const bytes = Buffer.from(body.text, 'utf8');
+                const text = Buffer.from(body.text, 'utf8');
+                let bytes = text;
+                if (body.source !== undefined) {
+                    pasted = Buffer.from(body.source, 'utf8');
+                    const length = Buffer.alloc(8);
+                    length.writeBigUInt64BE(BigInt(text.length));
+                    bytes = Buffer.concat([length, text, pasted]);
+                }
                 payload = Buffer.alloc(88 + bytes.length);
                 // The formats toggled at the caret the text is typed at, a bit for each wrapper, in
                 // the action's word above it; bit 16, a deletion taking what the last key selected.
                 const action = String(
-                    body.action +
+                    (pasted ? 4 : body.action) +
                         256 * (body.formats ?? 0) +
                         (body.taking ? 65536 : 0) +
                         2 ** 24 * (body.repeats ?? 0),
@@ -2484,6 +2518,14 @@ export async function createEditorHost({
                         : {}),
                 };
             }
+            // What of the pasted source is why it is not in the document, by its text.
+            const { paste } = reply;
+            if (paste)
+                reply.paste = {
+                    reason: paste.reason,
+                    problem: paste.problem,
+                    name: pasted?.subarray(paste.from, paste.to).toString('utf8') ?? '',
+                };
             adopt(reply);
         } else if (route === 'project-snapshot') {
             if (!portable) throw Error(projectError);
@@ -2723,7 +2765,12 @@ export async function createEditorHost({
                 id(body.revision),
                 payload,
             );
-            return { ...snapshot(), status: reply.status, clipboard: reply.clipboard };
+            return {
+                ...snapshot(),
+                status: reply.status,
+                clipboard: reply.clipboard,
+                clipboardSource: reply.clipboardSource,
+            };
         } else if (route === 'publishing-state') {
             const reply = await worker.request(OP.publishing_state, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, publishing: reply.publishing };

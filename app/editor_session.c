@@ -54,6 +54,7 @@ static litryn_result mark_snapshot(litryn_editor_session *s, litryn_u64 token, b
     checkpoint_clear(destination);
     *destination = s->pending_export;
     s->pending_export = (checkpoint){0};
+    litryn_source_history_settle(s->history);
     return LITRYN_OK;
 }
 
@@ -530,7 +531,8 @@ static litryn_result prepare(void *user, const litryn_source *source,
 {
     litryn_editor_session *s = user;
     litryn_source_history_entry *entry = NULL;
-    const bool replay = s->command == LITRYN_EDITOR_UNDO || s->command == LITRYN_EDITOR_REDO;
+    const bool replay = s->command == LITRYN_EDITOR_UNDO || s->command == LITRYN_EDITOR_REDO ||
+                        s->command == LITRYN_EDITOR_PARAGRAPH_LEAVE;
     litryn_result r = LITRYN_OK;
     bool typed = false;
     bool deleted = false;
@@ -569,9 +571,8 @@ static litryn_result prepare(void *user, const litryn_source *source,
             r = typed_prepare(s, source, edits, &typing_end, &state, &entry);
         }
         else if (r == LITRYN_OK && deleted && s->typing_run == s->typing && s->typing_deleted &&
-                 info.content == s->typing_content &&
-                 (edits[0].start == s->typing_end ||
-                  edits[0].start + edits[0].delete_length == s->typing_end))
+                 info.content == s->typing_content && edits[0].start <= s->typing_end &&
+                 s->typing_end - edits[0].start <= edits[0].delete_length)
         {
             r = litryn_source_history_prepare_deleted(s->history, source,
                                                       litryn_source_revision(source), edits,
@@ -639,6 +640,10 @@ static void finish(void *user, void *ticket, bool committed)
         if (s->command == LITRYN_EDITOR_UNDO || s->command == LITRYN_EDITOR_REDO)
         {
             litryn_source_history_replay_accept(s->history, s->command == LITRYN_EDITOR_REDO);
+        }
+        else if (s->command == LITRYN_EDITOR_PARAGRAPH_LEAVE)
+        {
+            litryn_source_history_withdraw_accept(s->history, s->withdrawn);
         }
         else
         {
@@ -1139,6 +1144,12 @@ litryn_result litryn_editor_session_extract(litryn_editor_session *s,
              : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
+litryn_result litryn_editor_session_copy_source(litryn_editor_session *s,
+                                                litryn_live_edit_target target, litryn_vector *out)
+{
+    return s ? litryn_live_copy_source(s->live, target, out) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
 litryn_result litryn_editor_session_reveal(litryn_editor_session *s, const litryn_editor_command *c,
                                            litryn_editor_receipt *out)
 {
@@ -1393,6 +1404,7 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_TEXT_STYLE:
         case LITRYN_EDITOR_PARAGRAPH_STYLE:
         case LITRYN_EDITOR_PARAGRAPH_KIND:
+        case LITRYN_EDITOR_PARAGRAPH_LEAVE:
         case LITRYN_EDITOR_PARAGRAPH_COMPOSITION:
         case LITRYN_EDITOR_DOCUMENT_IDENTITY:
         case LITRYN_EDITOR_NON_PRINTING:
@@ -1727,6 +1739,7 @@ static bool plans_from_stand_ins(litryn_editor_session *s, const litryn_editor_c
         case LITRYN_EDITOR_EXPORT_SNAPSHOT:
         case LITRYN_EDITOR_MARK_SNAPSHOT:
         case LITRYN_EDITOR_REPLACE_DOCUMENT:
+        case LITRYN_EDITOR_PARAGRAPH_LEAVE:
             return false;
         default:
             break;
@@ -1851,6 +1864,76 @@ static bool given_in_source(const litryn_editor_session *s, const litryn_editor_
     }
 }
 
+/* The line of `text` holding `at`: its first byte, or with `end` the byte after its last. */
+static size_t line_edge(const litryn_source_text *text, size_t at, bool end)
+{
+    const unsigned char *const bytes = text->bytes;
+    while (end ? at < text->length && bytes[at] != '\n' && bytes[at] != '\r'
+               : at && bytes[at - 1] != '\n' && bytes[at - 1] != '\r')
+    {
+        at = end ? at + 1 : at - 1;
+    }
+    return at;
+}
+
+/* The caret or selection is where `c` says, or in no text. What was set on a paragraph with
+ * nothing typed in it is taken back unless it still stands there: on the page at that paragraph's
+ * one place, in Source on a line those settings are written on. The bytes are those before the
+ * first of them, their steps go, and the page's caret keeps its place in the text. A selection
+ * reaching over them leaves them, as a caret there does. */
+static litryn_result paragraph_leave(litryn_editor_session *s, const litryn_editor_command *c,
+                                     litryn_live_update *update)
+{
+    litryn_vector bytes = {0};
+    litryn_source_history_withdrawal gone = {0};
+    litryn_result r = litryn_vector_init(&bytes, s->allocator, 1, 1);
+    r = r == LITRYN_OK ? litryn_source_history_withdraw(s->history, s->text->bytes, &bytes, &gone)
+                       : r;
+    s->withdrawn = r == LITRYN_OK ? gone.steps : 0;
+    const litryn_live_edit_target *target = c->format_visual ? &c->target : NULL;
+    size_t at[2] = {0, 0};
+    size_t stands[2] = {gone.place.start, gone.place.start};
+    if (r == LITRYN_OK && gone.steps && target)
+    {
+        litryn_authored_edit_selection now = {0};
+        litryn_live_edit_target same;
+        r = litryn_live_reveal(s->live,
+                               (litryn_live_format_selection){.visual = true, .target = *target},
+                               &now, &same);
+        at[0] = now.start;
+        at[1] = now.start + now.length;
+    }
+    else if (r == LITRYN_OK && c->from == SIZE_MAX)
+    {
+        at[0] = at[1] = SIZE_MAX;
+    }
+    else if (r == LITRYN_OK && gone.steps)
+    {
+        const size_t from = gone.edit.start;
+        const size_t to = from + gone.edit.delete_length;
+        r = litryn_source_projection_to_byte(s->projection, c->revision, c->from, &at[0]);
+        r = r == LITRYN_OK
+                ? litryn_source_projection_to_byte(s->projection, c->revision, c->to, &at[1])
+                : r;
+        stands[0] = line_edge(s->text, from < stands[0] ? from : stands[0], false);
+        stands[1] = line_edge(s->text, to > stands[1] ? to : stands[1], true);
+    }
+    if (r == LITRYN_OK && gone.steps && (at[1] < stands[0] || at[0] > stands[1]))
+    {
+        if (gone.same)
+        {
+            litryn_source_history_withdraw_accept(s->history, gone.steps);
+        }
+        else
+        {
+            r = litryn_live_config_apply_edits(s->live, c->revision, &gone.edit, 1, target, update);
+            r = r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
+        }
+    }
+    litryn_vector_destroy(&bytes);
+    return r;
+}
+
 litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                             const litryn_editor_command *c,
                                             litryn_editor_receipt *out)
@@ -1893,6 +1976,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     litryn_editor_receipt receipt = {.sequence = c->sequence};
     const litryn_live_state state = litryn_live_get(s->live);
     receipt.update.revision = state.revision;
+    /* The source byte at which the object in text the command writes starts, once committed. */
+    size_t call_at = SIZE_MAX;
     s->command = c->kind;
     litryn_live_command_begin(s->live);
     litryn_source_history_place source_before;
@@ -1953,8 +2038,12 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                          s->typing_content,
                                  c->formats);
         litryn_live_key_options(s->live, c->taking, c->repeats);
-        receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
-                                          &receipt.update, &work);
+        receipt.status =
+            c->source_length
+                ? litryn_live_paste_source(s->live, c->target, c->text, c->length, c->source,
+                                           c->source_length, &receipt.paste, &receipt.update, &work)
+                : litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
+                                   &receipt.update, &work);
         if (receipt.update.committed)
         {
             receipt.repeated = litryn_live_repeated(s->live).repeats;
@@ -2102,19 +2191,20 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     }
     else if (c->kind == LITRYN_EDITOR_GRAPHIC)
     {
-        receipt.status = litryn_editor_session_graphic_command(s, c, &receipt.update);
+        receipt.status = litryn_editor_session_graphic_command(s, c, &receipt.update, &call_at);
     }
     else if (c->kind == LITRYN_EDITOR_FREE_MOVE)
     {
-        receipt.status = litryn_editor_session_free_move_command(s, c, &receipt.update);
+        receipt.status = litryn_editor_session_free_move_command(s, c, &receipt.update, &call_at);
     }
     else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_SET)
     {
-        receipt.status = litryn_editor_session_text_object_set_command(s, c, &receipt);
+        receipt.status = litryn_editor_session_text_object_set_command(s, c, &receipt, &call_at);
     }
     else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_MOVE)
     {
-        receipt.status = litryn_editor_session_text_object_move_command(s, c, &receipt.update);
+        receipt.status =
+            litryn_editor_session_text_object_move_command(s, c, &receipt.update, &call_at);
     }
     else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_DELETE)
     {
@@ -2159,6 +2249,17 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
              c->kind == LITRYN_EDITOR_PARAGRAPH_FIELDS)
     {
         receipt.status = litryn_editor_session_format_command(s, c, true, &receipt);
+        if (receipt.update.committed && receipt.format.empty)
+        {
+            /* What is given in Source is seen there, whatever the page shows. */
+            litryn_source_history_set_empty(s->history, s->text->bytes,
+                                            receipt.format.empty == LITRYN_LIVE_EMPTY_LASTING ||
+                                                !c->format_visual);
+        }
+    }
+    else if (c->kind == LITRYN_EDITOR_PARAGRAPH_LEAVE)
+    {
+        receipt.status = paragraph_leave(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_TABLE_JOIN)
     {
@@ -2259,7 +2360,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             }
         }
     }
-    if (receipt.update.committed && c->kind != LITRYN_EDITOR_UNDO && c->kind != LITRYN_EDITOR_REDO)
+    if (receipt.update.committed && c->kind != LITRYN_EDITOR_UNDO &&
+        c->kind != LITRYN_EDITOR_REDO && c->kind != LITRYN_EDITOR_PARAGRAPH_LEAVE)
     {
         litryn_authored_edit_post_selection from = litryn_live_before(s->live);
         if (c->kind == LITRYN_EDITOR_VISUAL_EDIT &&
@@ -2298,6 +2400,14 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     if (receipt.update.committed)
     {
         receipt.patch = s->patch;
+    }
+    /* That object by where its call starts in the projection of the revision committed. */
+    size_t units = 0;
+    if (receipt.status == LITRYN_OK && receipt.update.committed && call_at != SIZE_MAX &&
+        litryn_source_projection_to_utf16(s->projection, receipt.update.revision, call_at,
+                                          &units) == LITRYN_OK)
+    {
+        receipt.written_object_start = units + 1;
     }
     s->typing = 0;
     s->typed = NULL;

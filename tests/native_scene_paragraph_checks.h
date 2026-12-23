@@ -1232,6 +1232,90 @@ static bool native_nested_list_first(litryn_font_opentype *fonts)
     return true;
 }
 
+/* A list's marker stands on its item's first line's baseline whatever that line's height (LANGUAGE
+ * §12): items opening with larger text and with an object taller than the text, in a list, opening
+ * with a nested one, in a table's cell and at the top of the thread's next frame; in a flow that
+ * keeps no lines and, a wrap standing below the text, in one that does. */
+static bool native_item_baselines(litryn_font_opentype *fonts)
+{
+    static const char *const tall[] = {"\\format(font-size:40pt){Big} words",
+                                       "\\group(width:5mm,height:20mm,anchor:inline){\\sq} words"};
+
+    static const struct
+    {
+        const char *before, *after, *height;
+        size_t first, depth;
+    } places[] = {
+        {"\\list{\\item{", "}\\item{plain}}", "3in", 0, 1},
+        {"\\list(kind:numbered){\\item{\\list(kind:numbered){\\item{", "}}}\\item{plain}}", "3in",
+         0, 2},
+        {"\\table{\\row{\\cell{\\list{\\item{", "}\\item{plain}}} | x}}", "3in", 0, 1},
+        {"Lead.\n\n\\list{\\item{", "}\\item{plain}}", "0.25in", 1, 1},
+    };
+
+    for (size_t k = 0; k < 2 * 2 * sizeof(places) / sizeof(places[0]); ++k)
+    {
+        const size_t place = k / 4;
+        const bool object = k / 2 % 2;
+        const bool wrap = k & 1;
+        char text[1024];
+        const int n = snprintf(
+            text, sizeof(text),
+            "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n"
+            "\\document(style:basic)\n"
+            "\\artwork(sq){\\rectangle(x:0mm,y:0mm,width:5mm,height:20mm,fill:(r:9,g:9,b:9))}\n"
+            "\\page(p,width:6in,height:9in,bleed:0in){\n"
+            "  \\frame(a,x:1in,y:1in,width:4in,height:%s,inset:0in)\n"
+            "  \\frame(b,x:1in,y:4.5in,width:4in,height:4in,inset:0in)\n%s"
+            "}\n"
+            "\\story(s,through:[a,b]){%s%s%s}\n",
+            places[place].height,
+            wrap ? "  \\rectangle(x:1in,y:8.2in,width:1in,height:0.2in,fill:(r:9,g:9,b:9),"
+                   "wrap:bounds)\n"
+                 : "",
+            places[place].before, tall[object], places[place].after);
+        CHECK(n > 0 && (size_t)n < sizeof(text));
+        fixture f;
+        litryn_publishing_report graph;
+        litryn_document_report document;
+        litryn_native_presentation p;
+        litryn_native_report report;
+        litryn_result result;
+        CHECK(split_capture(fonts, text, &f, &graph, &document, &p, &report, &result));
+        if (result != LITRYN_OK)
+            fprintf(stderr, "item baselines %zu: %d hint %u\n", k, (int)result,
+                    (unsigned)report.hint);
+        CHECK(result == LITRYN_OK && !p.layout.overset);
+        litryn_text_display_view d;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(p.frame), &d) == LITRYN_OK);
+        const size_t first = places[place].first, set = first + places[place].depth;
+        CHECK(d.line_count >= set + 3);
+        /* The markers, then the item's first line, which a tall object makes far taller than their
+         * strut, that of its text; then the second item's marker and line, below it. */
+        const litryn_glyph_geometry_line line = litryn_text_display_line_at(&d, set);
+        for (size_t i = first; i < set; ++i)
+        {
+            const litryn_glyph_geometry_line marker = litryn_text_display_line_at(&d, i);
+            CHECK(marker.baseline == line.baseline && marker.page == line.page);
+            CHECK(!object || (marker.block_end - marker.block_start <
+                                  (line.block_end - line.block_start) / 2 &&
+                              marker.block_start > line.block_start));
+        }
+        const litryn_glyph_geometry_line next = litryn_text_display_line_at(&d, set + 1);
+        const litryn_glyph_geometry_line plain = litryn_text_display_line_at(&d, set + 2);
+        CHECK(next.baseline == plain.baseline && next.block_start >= line.block_end &&
+              next.block_end - next.block_start == plain.block_end - plain.block_start);
+        litryn_native_presentation_destroy(&p);
+        litryn_document_destroy(document.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
+        destroy(&f);
+    }
+    puts("PASS a list's marker stands on its item's first baseline: larger text and tall objects, "
+         "nested, in a cell, at a frame's top, beside a wrap");
+    return true;
+}
+
 static bool native_baseline_grid(litryn_font_opentype *fonts)
 {
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH, step = inch / 4;

@@ -16,7 +16,7 @@ litryn_u32 litryn_text_layout_features(const litryn_text_paragraph_record *parag
         {
             flags |= LITRYN_LAYOUT_WORD_RULES;
         }
-        flags |= d->first_line_context ? LITRYN_LAYOUT_FIRST_LINE : 0u;
+        flags |= d->first_line_from_scope ? LITRYN_LAYOUT_FIRST_LINE : 0u;
         flags |= d->drop_cap ? LITRYN_LAYOUT_CAP : 0u;
     }
     if (!p->present)

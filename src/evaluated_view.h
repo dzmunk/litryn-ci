@@ -155,11 +155,9 @@ typedef struct litryn_evaluated_snapshot
     litryn_text_itemization_view records; /* No typography: the view's contexts are its own. */
     size_t item_count, mapping_count;
     /* The typography's contexts, which the view holds (litryn_typography_store): their text
-     * values (font family, language, maths font) address context_text. */
-    const litryn_typography_context *contexts;
+     * values (font family, language, maths font) are read by litryn_evaluated_text. */
+    const litryn_typography_store *contexts;
     size_t context_count;
-    const unsigned char *context_text;
-    size_t context_text_length;
     /* Occurrences are the text's as well (litryn_evaluated_occurrence_at); each one's placement
      * is here, NULL for a story of no calls (litryn_evaluated_placement_at). */
     const litryn_evaluated_placement *placements;
@@ -208,6 +206,29 @@ void litryn_evaluated_destroy(litryn_evaluated_view *view);
 size_t litryn_evaluated_next_marker(const litryn_evaluated_view *, size_t first, size_t end);
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
                                    litryn_evaluated_snapshot *out);
+
+/* Context `at` of a snapshot in place, and the context of its paragraph scope (zero for none):
+ * NULL and zero past the last. Each read costs the index's depth. */
+static inline const litryn_typography_context *
+litryn_evaluated_context(const litryn_evaluated_snapshot *v, size_t at)
+{
+    litryn_typography_cursor cursor = {0};
+    return litryn_typography_context_in(v->contexts, &cursor, at);
+}
+
+static inline size_t litryn_evaluated_scope(const litryn_evaluated_snapshot *v, size_t at)
+{
+    const litryn_typography_context *c = litryn_evaluated_context(v, at);
+    return c ? litryn_typography_scope(c, at) : 0;
+}
+
+/* The bytes a text value of a snapshot's contexts names, as litryn_typography_text_in. */
+static inline const unsigned char *litryn_evaluated_text(const litryn_evaluated_snapshot *v,
+                                                         litryn_typography_text text)
+{
+    return litryn_typography_text_in(v->contexts, text);
+}
+
 /* The realization a view was made from, as the view holds it: what the driver makes a later
  * realization of the same story from (litryn_content_realize_driven). Borrowed from the view. */
 litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,

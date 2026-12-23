@@ -7,24 +7,31 @@ import { pageGrips } from './box_grips';
 import {
     matrixAttribute,
     objectKey,
-    ordinalShape,
     paintedSource,
     worldOf,
+    type Matrix,
 } from '../../edits/geometry';
 import {
     gestureRelationships,
     objectChange,
+    type CanvasChoice,
     type CanvasFrame,
     type CanvasObject,
 } from '../../edits/object_change';
-import { refusal, say, shown } from '../../messages/say';
+import { enteredGroups, isGroup, pressable } from '../../edits/group_choice';
+import { refusal, shown } from '../../messages/say';
 import type { ExactInches, PublishingState } from '../../protocol';
 import type { Gestures, Installation } from './installation';
 import { turnHandle } from './turn_handle';
 import { bindObject } from './object_gestures';
+import { takeNudge } from './object_keys';
 import { paintedExtent, paintedImage, paintedOutline } from './painted';
 import { focusStroke, inchesOf, setAttributes } from './svg';
+import { pageExtent, type Extent } from '../../edits/on_page';
+import { carriedOutline } from './page_drop';
 import { outlineShown, pageReach, thin } from './quiet_handle';
+import { outlet } from './frame_outlet';
+import { keepHandle, pageGroups, type Member } from './group_handles';
 
 /** The handles of one installation and what their gestures do. */
 export interface Handles {
@@ -33,101 +40,96 @@ export interface Handles {
     /** The Text tool's handles (installHandles). */
     reach: boolean;
     groups: Map<string, SVGGElement>;
+    /** The node of what each handle chooses, by its key, and what it chooses by its node: an
+     * object, or a group whole (group_handles.ts). */
+    nodes: Map<string, number>;
+    byNode: Map<number, CanvasChoice>;
+    /** The groups whose handles are not drawn: the objects they hold are pressed as they are. */
+    closed: number[];
     turn: ReturnType<typeof turnHandle>;
     sides: ReturnType<typeof pageGrips>;
     mount: Map<string, () => ReturnType<typeof turnHandle>>;
-    /** Selects an object, on the canvas and in the workspace. */
-    choose(object: CanvasObject): void;
-    /** Sends the change moving or resizing an object, or asks first when it would replace a
-     * relationship. */
+    /** Each object's bounds on its page, by its key, which a move keeps on it (on_page.ts). */
+    extents: Map<string, Extent>;
+    /** Selects an object or a group, on the canvas and in the workspace; a group's settles once
+     * the workspace has it (`CanvasPorts['select']`). */
+    choose(object: CanvasChoice): void | Promise<boolean>;
+    /** Sends the change moving or resizing an object (moving it onto page `page`, by its index),
+     * or asks first when it would replace a relationship. */
     publish(
-        object: CanvasObject,
+        object: CanvasChoice,
         dx: number,
         dy: number,
         resize: boolean,
         box?: BoxDrag,
-    ): Promise<void> | undefined;
+        page?: number,
+    ): Promise<boolean> | undefined;
+    /** The outline of an object carried onto another page (page_drop.ts). */
+    carried: ReturnType<typeof carriedOutline>;
 }
 export type Box = { x: number; y: number; width: number; height: number; shift: number[] };
 
 const SELECTED = '#a64406',
     UNSELECTED = '#2254a2';
 
-/** Draws a handle over every object the select tool can move, in page and paint order; null when
- * an object's page is not drawn. Generated flow body frames are derived: no handles, only flow
- * edits. Hidden and locked layers are workspace state: no handle, no accidental drag. With
- * `reach`, the Text tool's: no frame's, whose text is the tool's own, and each shape's pressed on
- * its paint alone until it is chosen (quiet_handle.ts). */
+/** Draws a handle over every object the select tool can move, and over each group holding them,
+ * in page and paint order; null when an object's page is not drawn. Generated flow body frames are
+ * derived: no handles, only flow edits. Hidden and locked layers are workspace state: no handle,
+ * no accidental drag. With `reach`, the Text tool's: no frame's, whose text is the tool's own, and
+ * each shape's pressed on its paint alone until it is chosen (quiet_handle.ts). */
 export function installHandles(inst: Installation, gestures: Gestures, reach = false) {
-    const graph = inst.context.graph;
-    const objects: CanvasObject[] = [
-        ...graph.frames.filter((frame) => !frame.generated && !reach),
-        ...graph.graphics,
-        ...graph.images,
-    ]
-        .filter((object) => !inst.ports.layerBlocked?.(objectKey(object)))
-        .sort((a, b) => a.page - b.page || a.paint - b.paint);
+    const { all, objects } = movable(inst, reach);
     if (objects.some((object) => !inst.pages[object.page])) return null;
     const handles: Handles = {
         inst,
         gestures,
         reach,
         groups: new Map(),
+        nodes: new Map(),
+        byNode: new Map(),
+        closed: [],
         turn: null,
         sides: null,
         mount: new Map(),
+        extents: new Map(),
         choose: (object) => choose(handles, object),
-        publish: (object, dx, dy, resize, box) => publish(handles, object, dx, dy, resize, box),
+        publish: (object, dx, dy, resize, box, page) =>
+            publish(handles, object, dx, dy, resize, box, page),
+        carried: carriedOutline(inst, SELECTED),
     };
-    for (const object of objects) objectHandle(handles, object);
+    const groups = pageGroups(handles, objects, all);
+    const members: Member[] = [];
+    for (const object of objects) {
+        groups.before(object);
+        members.push(objectHandle(handles, object));
+    }
+    groups.draw(members);
+    showChosen(handles, inst.context.chosen ?? []);
     return {
         groups: handles.groups,
-        takeNudge: () => takeNudge(handles, objects),
+        takeNudge: () => takeNudge(handles, [...objects, ...handles.byNode.values()]),
         follow: (key: string, rows: readonly string[]) => mark(handles, key, rows),
     };
 }
 
-// Never send a change from the retired handle. Only a fresh, still focused handle
-// of the same selection and source can take this key, after installation restores focus.
-function takeNudge(h: Handles, objects: CanvasObject[]) {
-    const { gestures, inst } = h;
-    const key = gestures.nudge;
-    if (!key) return;
-    queueMicrotask(() => {
-        // A second installation may already be replacing this one (for example,
-        // new in-text handles). Leave the key for that installation.
-        if (gestures.nudge !== key || inst.signal.aborted || !inst.kept()) return;
-        delete gestures.nudge;
-        const { context } = inst;
-        if (
-            context.graph.outcome !== 0 ||
-            key.document !== context.document ||
-            key.revision !== context.revision ||
-            key.publication !== context.key ||
-            key.owners !== ordinalShape(context.graph) ||
-            key.target !== context.selected ||
-            key.target !== gestures.selected ||
-            gestures.waiting ||
-            gestures.drag
-        )
-            return;
-        const layer = h.groups.get(key.target);
-        const host = context.root.defaultView?.frameElement;
-        if (
-            !layer ||
-            context.root.activeElement !== layer ||
-            !host ||
-            host.ownerDocument.activeElement !== host
-        )
-            return;
-        const object = objects.find((o) => objectKey(o) === key.target);
-        if (object) h.publish(object, key.dx, key.dy, key.resize);
-    });
+/** The objects the select tool (with `reach`, the Text tool) could move, and of them those it
+ * draws handles for, in page and paint order. */
+function movable(inst: Installation, reach: boolean) {
+    const { graph } = inst.context;
+    const all: CanvasObject[] = [
+        ...graph.frames.filter((frame) => !frame.generated && !reach),
+        ...graph.graphics,
+        ...graph.images,
+    ];
+    const objects = all
+        .filter((object) => !inst.ports.layerBlocked?.(objectKey(object)))
+        .sort((a, b) => a.page - b.page || a.paint - b.paint);
+    return { all, objects };
 }
 
-function choose(h: Handles, object: CanvasObject) {
+function choose(h: Handles, object: CanvasChoice) {
     mark(h, objectKey(object), []);
-    h.inst.ports.select(object);
+    return h.inst.ports.select(object);
 }
 
 /** The object `key` names drawn chosen, its grips mounted, those chosen with it (`rows`) too. */
@@ -140,32 +142,47 @@ function mark(h: Handles, at: string, rows: readonly string[] = h.inst.context.c
         h.turn = h.mount.get(key)?.() ?? null;
         h.gestures.selected = key;
     }
-    for (const [id, group] of h.groups) {
-        const chosen = id === h.gestures.selected || rows.includes(id);
-        group.setAttribute('aria-pressed', String(chosen));
-        group.setAttribute('stroke', chosen ? SELECTED : UNSELECTED);
-        outlineShown(group);
+    showChosen(h, rows);
+}
+
+/** Draws the object chosen and those chosen with it (`rows`) chosen, and shows the handles a press
+ * takes: inside the groups holding what is chosen, those of what they hold, else each group's
+ * whole (edits/group_choice.ts); a chosen one always. */
+function showChosen(h: Handles, rows: readonly string[]) {
+    const { graph } = h.inst.context;
+    const key = h.gestures.selected;
+    const entered = [...enteredGroups(graph, key ? [key] : rows), ...h.closed];
+    for (const [id, layer] of h.groups) {
+        const chosen = id === key || rows.includes(id);
+        const node = h.nodes.get(id);
+        const shown = chosen || node === undefined || pressable(graph, node, entered);
+        layer.style.display = shown ? '' : 'none';
+        layer.setAttribute('aria-pressed', String(chosen));
+        layer.setAttribute('stroke', chosen ? SELECTED : UNSELECTED);
+        outlineShown(layer);
     }
 }
 
 function publish(
     h: Handles,
-    object: CanvasObject,
+    object: CanvasChoice,
     dx: number,
     dy: number,
     resize: boolean,
     box?: BoxDrag,
+    page = object.page,
 ) {
     const { inst } = h;
     const { context, ports } = inst;
     try {
         if (!inst.kept()) throw refusal('canvas.select-again');
-        const change = box
-            ? resizeBox(context.graph, object, box)
-            : {
-                  intention: objectChange(object, context.graph, dx, dy, resize),
-                  bound: gestureRelationships(object, context.graph, dx, dy, resize),
-              };
+        const change =
+            box && !isGroup(object)
+                ? resizeBox(context.graph, object, box)
+                : {
+                      intention: objectChange(object, context.graph, dx, dy, resize, page),
+                      bound: gestureRelationships(object, context.graph, dx, dy, resize),
+                  };
         if (!change) return;
         const { intention, bound } = change;
         if (context.root.activeElement === h.groups.get(objectKey(object)))
@@ -192,7 +209,7 @@ function outlineRects(rect: SVGRectElement, handle: SVGRectElement, key: string)
     handle.style.cursor = 'nwse-resize';
 }
 
-function objectHandle(h: Handles, object: CanvasObject) {
+function objectHandle(h: Handles, object: CanvasObject): Member {
     const { inst } = h;
     const page = inst.pages[object.page]!;
     const key = objectKey(object);
@@ -215,12 +232,13 @@ function objectHandle(h: Handles, object: CanvasObject) {
     const world = worldOf(inst.context.graph, object.node);
     if (world) layer.setAttribute('transform', matrixAttribute(world));
     const box = objectBox(inst.context.graph, page, object);
+    h.extents.set(key, extentOf(box, world));
     outlineRects(rect, handle, key);
     layer.append(rect, handle);
-    if ('story' in object && inst.ports.action) layer.append(outlet(h, object, box));
+    if ('story' in object && inst.ports.action) layer.append(outlet(h, object, box, SELECTED));
     page.append(layer);
     inst.add(layer);
-    h.groups.set(key, layer);
+    keepHandle(h, object, layer);
     // A shape or picture is quiet; a line has a stroke along it in place of a box.
     const reached = quiet ? pageReach(inst, object, layer, rect, h.reach) : null;
     if (quiet) thin(rect);
@@ -248,7 +266,20 @@ function objectHandle(h: Handles, object: CanvasObject) {
             return current();
         },
     });
+    return { object, box, world };
 }
+
+/** A box's bounds on its page, where its handle draws it. */
+const extentOf = (box: Box, world: Matrix | null) =>
+    pageExtent(
+        {
+            x: box.x + box.shift[0]!,
+            y: box.y + box.shift[1]!,
+            width: box.width,
+            height: box.height,
+        },
+        world,
+    );
 
 // A cancelled drag and a committed drag both drop the transient rotation.
 function resetTurn(
@@ -338,52 +369,4 @@ function drawer(
         setAttributes(handle, { x: left + w - 0.05, y: top + h - 0.05 });
         for (const path of lines) path.setAttribute('d', `M${left} ${top}L${left + w} ${top + h}`);
     };
-}
-
-function outlet(h: Handles, frame: CanvasFrame, box: Box) {
-    const { inst } = h;
-    const outlet = inst.svg('rect');
-    setAttributes(outlet, {
-        x: box.x + box.width - 0.14,
-        y: box.y + box.height / 2,
-        width: '.14',
-        height: '.14',
-        fill: '#315cc7',
-        'stroke-width': '.01',
-        role: 'button',
-        tabindex: '0',
-        'aria-label': 'Draw next threaded frame',
-    });
-    outlet.dataset.publishingOutlet = frame.id;
-    outlet.style.outline = 'none';
-    outlet.addEventListener('focus', () =>
-        setAttributes(outlet, { stroke: SELECTED, 'stroke-width': '.03' }),
-    );
-    outlet.addEventListener('blur', () => outlet.setAttribute('stroke-width', '.01'));
-    const thread = () => {
-        h.choose(frame);
-        inst.ports.action?.('thread', frame, inst.context);
-    };
-    outlet.addEventListener(
-        'pointerdown',
-        (event) => {
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            if (!event.isTrusted) return;
-            if (inst.current()) thread();
-            else inst.report(say('editor.still-updating'));
-        },
-        { capture: true, signal: inst.signal },
-    );
-    outlet.addEventListener(
-        'keydown',
-        (event) => {
-            if (!event.isTrusted || !['Enter', ' '].includes(event.key) || !inst.current()) return;
-            event.preventDefault();
-            event.stopImmediatePropagation();
-            thread();
-        },
-        { signal: inst.signal },
-    );
-    return outlet;
 }

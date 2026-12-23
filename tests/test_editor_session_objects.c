@@ -544,12 +544,12 @@ static bool styled_wraps_follow_their_styles(void)
             unsigned field;
             const char *value, *expected;
         } fields[] = {
-            {11, "4", "\\rectangle(wrap-gap: 4pt, x:1in"},
-            {12, "largest", "\\rectangle(wrap-side: largest, wrap-gap: 4pt, x:1in"},
-            {10, "none", "\\rectangle(wrap: none, x:1in"},
-            {10, "jump", "\\rectangle(wrap: jump, x:1in"},
+            {11, "4", "\\rectangle(wrap-gap:4pt,x:1in"},
+            {12, "largest", "\\rectangle(wrap-side:largest,wrap-gap:4pt,x:1in"},
+            {10, "none", "\\rectangle(wrap:none,x:1in"},
+            {10, "jump", "\\rectangle(wrap:jump,x:1in"},
             {10, "none", "\\rectangle(x:1in"},
-            {10, "none", "\\rectangle(wrap: none, x:1in"},
+            {10, "none", "\\rectangle(wrap:none,x:1in"},
         };
 
         for (size_t k = 0; k < sizeof(fields) / sizeof(*fields); ++k)
@@ -1364,6 +1364,57 @@ static bool nudged_object_editing(void)
     return true;
 }
 
+/* An object placed free or in the margin, on a line of its own, takes no room (LANGUAGE §5): the
+ * text after it stands where it does without the object whatever its leading and size, at its
+ * column's top as below other text, and another leading for that text follows as cold. */
+static bool no_room_before_any_leading(void)
+{
+#define FREE "\\ellipse(anchor: free, x: 1in, y: 1in, width: 2in, height: 1in)\n"
+#define NOTE "\\rectangle(anchor: outside, width: 0.2in, height: 0.3in)\n"
+    static const char *const objects[] = {"", FREE, FREE FREE, NOTE, NOTE FREE};
+#undef FREE
+#undef NOTE
+    static const char *const before[] = {"", "One.\n\n"};
+    static const char *const texts[] = {"x", "\\block(leading: 6em){x}",
+                                        "\\block(font-size: 60pt){x}", "\\heading(leading: 6em){x}",
+                                        "\\list{\n  \\item{\\block(leading: 6em){x}}\n}"};
+    for (size_t row = 0; row < 2 * sizeof(texts) / sizeof(*texts); ++row)
+    {
+        litryn_native_edit_stop plain = {0};
+        for (size_t object = 0; object < sizeof(objects) / sizeof(*objects); ++object)
+        {
+            char source[512];
+            snprintf(source, sizeof(source), "\\paginate(text){\n%s%s%s\n}\n", before[row % 2],
+                     objects[object], texts[row / 2]);
+            litryn_live_policy policy = session_policy();
+            policy.editable = true;
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 1996, &policy,
+                                                          source, strlen(source), NULL, 0, NULL,
+                                                          &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            litryn_live_snapshot snap;
+            litryn_native_edit_view geometry;
+            litryn_native_edit_stop last;
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                  litryn_native_edit_stop_get(snap.interaction, geometry.identity,
+                                              geometry.count * 2 - 1, &last) == LITRYN_OK);
+            plain = object ? plain : last;
+            CHECK(last.page == plain.page && last.x == plain.x && last.top == plain.top &&
+                  last.bottom == plain.bottom);
+            CHECK(!strstr(source, "6em") || (table_source_edit(session, "6em", "1em", 1, &report) &&
+                                             table_source_edit(session, "1em", "4em", 2, &report)));
+            litryn_editor_session_destroy(session);
+        }
+    }
+    puts("PASS an object that takes no room leaves the text after it where it stands, whatever its "
+         "leading");
+    return true;
+}
+
 /* A margin note written in a line (LANGUAGE §5) stands beside the line holding it and moves no
  * text: Backspace removes it whole; text typed before it moves it to a later line; its size, a
  * second note and a nudge follow; each, and Undo, equal to cold, cold and under the worker's
@@ -1895,7 +1946,7 @@ static bool artwork_use_editing(void)
             {"\\style(c,leading:16pt)\n" AU_HEAD "\\block(c){Lead \\mark tail.}}\n", 0, 14, false,
              PARAGRAPH_STYLE, "\\block(b){Lead \\mark tail.}"},
             {"\\style(c,leading:16pt)\n" AU_HEAD "\\block(c){Lead \\mark tail.}}\n", 0, 14, false,
-             COMPOSITION, "\\block(c,hyphenate:false){Lead \\mark tail.}"},
+             COMPOSITION, "\\block(c, hyphenate: false){Lead \\mark tail.}"},
             {AU_HEAD "\\table{\\row{Lead \\mark tail | x}}}\n", 0, 13, false, PARAGRAPH_STYLE,
              "\\row{\\cell(style: b){Lead \\mark tail} | x}"},
             {AU_HEAD "\\table{\\row{Lead \\mark tail | x}}}\n", 0, 13, false, COMPOSITION,
@@ -2057,7 +2108,7 @@ static bool paragraph_scopes_keep_separators(void)
          PS_HEAD "\\block(b){More.}\n\n\\heading{H}}\n"},
         {PS_HEAD "More.\n\nNext.}\n", 0, 4, STYLE, PS_HEAD "\\block(b){More.}\n\nNext.}\n"},
         {PS_HEAD "More. \n-- c\n\n\\endnotes\n}\n", 0, 4, STYLE,
-         PS_HEAD "\\block(b){More. }\n-- c\n\n\\endnotes\n}\n"},
+         PS_HEAD "\\block(b){More.} \n-- c\n\n\\endnotes\n}\n"},
         {PS_HEAD "More.\r\n\r\n\\heading{H}\r\n}\n", 0, 4, COMPOSITION,
          PS_HEAD "\\block(hyphenate: false){More.}\r\n\r\n\\heading{H}\r\n}\n"},
         {PS_HEAD "\\block(c){One.\n\nTwo.}\n\n\\endnotes}\n", 0, 3, STYLE,
@@ -2071,7 +2122,7 @@ static bool paragraph_scopes_keep_separators(void)
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 0, 4, STYLE,
          PS_HEAD "\\block(b){More.}\n\\heading{H}}\n"},
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 0, 4, COMPOSITION,
-         PS_HEAD "\\block(c,hyphenate:false){More.}\n\\endnotes}\n"},
+         PS_HEAD "\\block(c, hyphenate: false){More.}\n\\endnotes}\n"},
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, DELETE,
          PS_HEAD "\\block(c){More.H}}\n"},
         /* Backspace at a heading's start joins its text to the block's paragraph before it, the
@@ -2485,7 +2536,7 @@ static bool inline_object_editing(void)
               hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical == 5);
     }
     /* Copying a selection holding it copies the text round it: it is no text (its U+FFFC would
-     * paste as a character), so alone it is refused. */
+     * paste as a character), so alone it copies as none, its source beside it. */
     {
         litryn_live_edit_target a, b;
         CHECK(stop_target(session, 2, false, &a) && stop_target(session, 10, false, &b));
@@ -2499,7 +2550,12 @@ static bool inline_object_editing(void)
               copied == 5 && !memchr(text, 0xEF, copied));
         CHECK(stop_target(session, 5, false, &a) && stop_target(session, 8, false, &b));
         a.focus = b.anchor;
-        CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) != LITRYN_OK);
+        litryn_vector held = {0};
+        CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) == LITRYN_OK && !copied);
+        CHECK(litryn_vector_init(&held, litryn_allocator_system(), 1, 1) == LITRYN_OK &&
+              litryn_editor_session_copy_source(session, a, &held) == LITRYN_OK && held.length &&
+              *(const char *)held.data == '\\');
+        litryn_vector_destroy(&held);
         CHECK(stop_target(session, 9, false, &a) && stop_target(session, 11, false, &b));
         a.focus = b.anchor;
         CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) == LITRYN_OK &&
@@ -2886,6 +2942,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(drawn_shape_editing());
     SESSION_CASE(repeated_row_objects_editing());
     SESSION_CASE(nudged_object_editing());
+    SESSION_CASE(no_room_before_any_leading());
     SESSION_CASE(margin_note_line_editing());
     SESSION_CASE(styled_wraps_follow_their_styles());
     SESSION_CASE(many_wraps_compose());

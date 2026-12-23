@@ -184,6 +184,32 @@ litryn_result litryn_paragraph_starts_splice(litryn_allocator scratch,
                : status;
 }
 
+size_t litryn_paragraph_start_reaching(const litryn_driver_sequence *starts, size_t region,
+                                       size_t *steps)
+{
+    /* Runs ascend by region, those of the notes' bodies, set past every region, last. */
+    litryn_driver_reader reader = {0};
+    size_t low = 0;
+    size_t high = litryn_driver_sequence_count(starts);
+    while (low < high)
+    {
+        const size_t middle = low + (high - low) / 2;
+        const handed_start *at = litryn_driver_handed_at(starts, &reader, middle);
+        ++*steps;
+        if (at->region < region)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    size_t base[LITRYN_DRIVER_SPACES] = {0};
+    (void)litryn_driver_sequence_bases(starts, low, base);
+    return base[LITRYN_STARTS_PARAGRAPHS] ? base[LITRYN_STARTS_PARAGRAPHS] - 1 : 0;
+}
+
 const litryn_optimizer_cursor *litryn_paragraph_start_read(litryn_paragraph_start_reader *r,
                                                            const litryn_driver_sequence *starts,
                                                            const litryn_driver_sequence *plans,

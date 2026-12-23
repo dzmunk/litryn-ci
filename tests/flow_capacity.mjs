@@ -663,18 +663,22 @@ try {
             assert(result.reference.equal, `objects ${k}`);
         }
     }
-    // Text of lines of many heights (inline objects of many sizes), set in no frame or through
-    // frames of unequal measure: an overfull line closes its start where it overflows the widest
-    // measure, so the search composes a small share of the pairs of breaks the complete search
-    // does, and the same lines: its work is bounded by that count, not by a clock.
-    for (const [name, pages, frames] of [
-        ['objects-unplaced', 0, ''],
-        [
-            'objects-unequal',
-            1,
-            '\\page(p, width: 8in, height: 11in){\n  \\frame(a, x: 1in, y: 1in, width: 3in, ' +
-                'height: 9in)\n  \\frame(b, x: 4.5in, y: 1in, width: 2.5in, height: 9in)\n}\n',
-        ],
+    // Text of lines of many heights (inline objects of many sizes), set in no frame, through frames
+    // of unequal measure or in a frame an outline cuts: an overfull line closes its start where it
+    // overflows the widest measure, so the search composes a small share of the pairs of breaks the
+    // complete search does, and the same lines: its work is bounded by that count, not by a clock.
+    // Where it ends in the first frame it is searched at that one measure.
+    const unequal = (height) =>
+        `\\page(p, width: 8in, height: 11in){\n  \\frame(a, x: 1in, y: 1in, width: 3in, ` +
+        `height: ${height})\n  \\frame(b, x: 4.5in, y: 1in, width: 2.5in, height: 9in)\n}\n`;
+    const outlined =
+        '\\page(p, width: 8in, height: 11in){\n  \\frame(a, x: 1in, y: 1in, width: 5in, height: 9in)\n' +
+        '  \\ellipse(x: 4in, y: 2in, width: 2in, height: 2in, fill: black, wrap: outline)\n}\n';
+    for (const [name, pages, frames, through] of [
+        ['objects-unplaced', 0, '', 'nowhere'],
+        ['objects-unequal', 1, unequal('3in'), 'a, b'],
+        ['objects-first', 1, unequal('9in'), 'a, b'],
+        ['objects-outlined', 1, outlined, 'a'],
     ]) {
         if (!runs(name)) continue;
         const sentence =
@@ -690,7 +694,7 @@ try {
             file,
             '\\artwork(dot){\\ellipse(width: 2mm, height: 2mm, fill: (r: 220, g: 70, b: 50))}\n' +
                 frames +
-                `\\story(s, through: [${pages ? 'a, b' : 'nowhere'}]){${groups.join('\n')}}\n`,
+                `\\story(s, through: [${through}]){${groups.join('\n')}}\n`,
         );
         const result = evaluate(file);
         assert.equal(result.final.status, 0, JSON.stringify(result));

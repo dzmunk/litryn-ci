@@ -284,7 +284,10 @@ try {
             );
             const ticked = (await state()).cursor;
             await b.clickElement(tick);
-            const indented = indents.replace('\\block(pull){', '\\block(pull,indent-after:true){');
+            const indented = indents.replace(
+                '\\block(pull){',
+                '\\block(pull, indent-after: true){',
+            );
             await until(indented);
             assert.equal((await state()).cursor, ticked + 1, 'one history step');
             await drawn(6 * mm, 6 * mm);

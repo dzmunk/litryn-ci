@@ -4243,7 +4243,7 @@ litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_v
     const litryn_text_display_request *q = user;
     REQUIRE(q && g && pages);
     *pages = g->page_count;
-    if (!q->exact_pages)
+    if (!litryn_text_display_stops(q))
     {
         return LITRYN_OK;
     }
@@ -4479,7 +4479,8 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     size_t exact = 0;
     size_t sources_exact = 0;
     bool *holes = NULL;
-    if (q->exact_set && q->exact_pages && g.page_count)
+    if (g.page_count &&
+        (q->exact_given ? q->exact_pending != NULL : q->exact_set && q->exact_pages))
     {
         TRY(litryn_allocate(a, g.page_count * sizeof(bool), _Alignof(bool), (void **)&holes));
         memset(holes, 0, g.page_count * sizeof(bool));

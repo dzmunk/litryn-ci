@@ -2,6 +2,7 @@
 #include "authored_value.h"
 #include "library.h"
 #include "presentation_value.h"
+#include "source_form.h"
 #include "utf8.h"
 #include "value_matrix.h"
 #include <stdio.h>
@@ -2672,7 +2673,9 @@ composition_plan_at(litryn_allocator allocator, const litryn_source *source, lit
     const char *name = composition_names[key];
     const char *group_name = composition_names[parent];
     char nested[128];
-    snprintf(nested, sizeof(nested), "(%s:%s)", name, spelling);
+    snprintf(nested, sizeof(nested), "(%s%s%s)", name,
+             litryn_form_colon(litryn_form_compact(source, revision, owner_arguments, false)),
+             spelling);
     if (!(local->specified & (1u << parent)))
     {
         if (inherit)
@@ -3154,6 +3157,7 @@ typedef struct options_writer
     litryn_u64 revision;
     const litryn_authored_result *authored;
     litryn_allocator allocator;
+    bool compact; /* How a list that has no spacing of its own yet spaces its options. */
     litryn_flow_budget budget;
 } options_writer;
 
@@ -3186,13 +3190,22 @@ static litryn_result put(litryn_vector *out, const void *bytes, size_t length)
     return length ? litryn_vector_append(out, bytes, length) : LITRYN_OK;
 }
 
+/* A value the editor spelled, in the list's spacing. */
+static litryn_result put_value(litryn_vector *out, const void *value, size_t length, bool compact)
+{
+    const size_t at = out->length;
+    TRY(put(out, value, length));
+    out->length = compact ? at + litryn_form_tight((char *)out->data + at, length) : out->length;
+    return LITRYN_OK;
+}
+
 /* A new binding, `name:value` in the list's spacing. */
 static litryn_result put_binding(litryn_vector *out, const char *name, const char *colon,
                                  const void *value, size_t length)
 {
     TRY(put(out, name, strlen(name)));
     TRY(put(out, colon, strlen(colon)));
-    return put(out, value, length);
+    return put_value(out, value, length, !colon[1]);
 }
 
 static litryn_result list_write(options_writer *w, litryn_authored_handle owner,
@@ -3269,12 +3282,41 @@ static litryn_result entry_plans(options_writer *w, const list_entry *items, siz
     return LITRYN_OK;
 }
 
-/* Options and parts not written yet, after the last entry, in the order the changes give them;
- * the parts of one new record together. */
-static litryn_result additions(const list_entry *items, size_t n, const char *record,
-                               const litryn_option_change *changes, size_t count, const char *sep,
-                               const char *colon, litryn_vector *out, bool *any)
+/* How a list parts its options: a comma, or a comma and the bytes that start a line where its last
+ * option starts one; and what follows a name. */
+typedef struct list_spacing
 {
+    const char *comma, *colon;
+    const unsigned char *line;
+    size_t line_length;
+} list_spacing;
+
+/* The length of the line ending and indentation before the option at `at` of a list's bytes, 0 when
+ * it does not start its line. */
+static size_t own_line(const unsigned char *bytes, size_t at)
+{
+    size_t start = at;
+    while (start && (bytes[start - 1] == ' ' || bytes[start - 1] == '\t'))
+    {
+        --start;
+    }
+    if (!start || (bytes[start - 1] != '\n' && bytes[start - 1] != '\r'))
+    {
+        return 0;
+    }
+    --start;
+    start -= start && bytes[start] == '\n' && bytes[start - 1] == '\r' ? 1 : 0;
+    return at - start;
+}
+
+/* Options and parts not written yet, after the last entry, in the order the changes give them; the
+ * parts of one new record together. */
+static litryn_result additions(const list_entry *items, size_t n, const char *record,
+                               const litryn_option_change *changes, size_t count,
+                               const list_spacing *spacing, litryn_vector *out, bool *any)
+{
+    const char *const sep = spacing->comma;
+    const char *const colon = spacing->colon;
     for (size_t c = 0; c < count; ++c)
     {
         const char *key = change_key(&changes[c], record);
@@ -3295,7 +3337,8 @@ static litryn_result additions(const list_entry *items, size_t n, const char *re
         }
         if (*any)
         {
-            TRY(put(out, sep, strlen(sep)));
+            TRY(put(out, sep, spacing->line_length ? 1 : strlen(sep)));
+            TRY(put(out, spacing->line, spacing->line_length));
         }
         *any = true;
         if (key)
@@ -3326,29 +3369,37 @@ static litryn_result additions(const list_entry *items, size_t n, const char *re
 static litryn_result list_body(const unsigned char *bytes, litryn_authored_origin list,
                                const list_entry *items, size_t n, const entry_plan *plans,
                                const unsigned char *pieces, const char *record, const char *subject,
-                               const litryn_option_change *changes, size_t count,
+                               const litryn_option_change *changes, size_t count, bool compact,
                                litryn_vector *out, bool *empty)
 {
     const size_t lo = list.start + 1;
     const size_t hi = list.start + list.length - 1;
-    /* The list's own spacing: `, ` after a comma, `: ` after a name, else none; with no comma
-     * to follow, a comma spaced as its names are. */
-    const char *sep = ",";
-    const char *colon = ":";
+    /* The list's own spacing: `, ` after a comma, `: ` after a name, each as the other is where
+     * only that is written, and as `compact` asks where neither is. */
+    const char *sep = NULL;
+    const char *colon = NULL;
     for (size_t i = 0; i < n; ++i)
     {
         const size_t end = i ? items[i - 1].whole.start + items[i - 1].whole.length : lo;
-        if (i && items[i].whole.start >= end + 2 && bytes[end - list.start] == ',' &&
-            bytes[end + 1 - list.start] == ' ')
+        if (i && !(sep && sep[1]))
         {
-            sep = ", ";
+            sep = litryn_form_comma(items[i].whole.start < end + 2 ||
+                                    bytes[end - list.start] != ',' ||
+                                    bytes[end + 1 - list.start] != ' ');
         }
-        for (size_t k = items[i].whole.start; !items[i].positional && k < items[i].value.start; ++k)
+        if (!items[i].positional && !(colon && colon[1]))
         {
-            colon = bytes[k - list.start] == ' ' ? ": " : colon;
+            bool spaced = false;
+            for (size_t k = items[i].whole.start; k < items[i].value.start; ++k)
+            {
+                spaced = spaced || bytes[k - list.start] == ' ';
+            }
+            colon = litryn_form_colon(!spaced);
         }
     }
-    sep = n < 2 && colon[1] ? ", " : sep;
+    const char *const written_sep = sep;
+    sep = sep ? sep : litryn_form_comma(colon ? !colon[1] : compact);
+    colon = colon ? colon : litryn_form_colon(written_sep ? !written_sep[1] : compact);
     bool any = false; /* An entry or the subject written so far. */
     TRY(put(out, bytes + 1, (n ? items[0].whole.start : hi) - lo));
     if (subject && *subject && !record && (!n || !items[0].positional))
@@ -3400,10 +3451,14 @@ static litryn_result list_body(const unsigned char *bytes, litryn_authored_origi
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         TRY(put(out, at, value_at));
-        TRY(put(out, pieces + plan->start, plan->length));
+        TRY(put_value(out, pieces + plan->start, plan->length, !plan->record && !colon[1]));
         TRY(put(out, at + after, e->whole.length - after));
     }
-    TRY(additions(items, n, record, changes, count, sep, colon, out, &any));
+    const size_t last = n ? items[n - 1].whole.start - list.start : 0;
+    const size_t line = own_line(bytes, last);
+    const list_spacing spacing = {
+        .comma = sep, .colon = colon, .line = bytes + last - line, .line_length = line};
+    TRY(additions(items, n, record, changes, count, &spacing, out, &any));
     const size_t tail = n ? items[n - 1].whole.start + items[n - 1].whole.length : hi;
     TRY(put(out, bytes + (tail - list.start), hi - tail));
     *empty = !any && !code_comment(bytes + 1, list.length - 2);
@@ -3476,7 +3531,7 @@ static litryn_result list_write(options_writer *w, litryn_authored_handle owner,
     if (r == LITRYN_OK)
     {
         r = list_body(bytes, list, items, entries.length, plans.data, pieces.data, record, subject,
-                      changes, count, out, empty);
+                      changes, count, w->compact, out, empty);
     }
     litryn_vector_destroy(&pieces);
     litryn_vector_destroy(&plans);
@@ -3514,6 +3569,7 @@ litryn_result litryn_options_plan(litryn_allocator allocator, const litryn_sourc
         .revision = revision,
         .authored = authored,
         .allocator = allocator,
+        .compact = compact,
         .budget = {
             .max_visits = 65536, .max_bytes = 1048576, .max_depth = 16, .max_records = 65536}};
     litryn_authored_node_info node;
@@ -3546,8 +3602,9 @@ litryn_result litryn_options_plan(litryn_allocator allocator, const litryn_sourc
         }
         if (r == LITRYN_OK)
         {
-            r = additions(NULL, 0, NULL, changes, count, compact ? "," : ", ", compact ? ":" : ": ",
-                          &text, &any);
+            const list_spacing spacing = {.comma = litryn_form_comma(compact),
+                                          .colon = litryn_form_colon(compact)};
+            r = additions(NULL, 0, NULL, changes, count, &spacing, &text, &any);
         }
         if (r == LITRYN_OK && any)
         {

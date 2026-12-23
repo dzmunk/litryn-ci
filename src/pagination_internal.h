@@ -92,6 +92,9 @@ struct litryn_publishing_flow_result
     /* Where the text ended, its lines and how many of them are placed; the footnotes' follow. */
     flow_cursor text_end;
     size_t text_lines, text_placed;
+    /* The thread's columns [changed[0], changed[1]) it placed text in; the others hold the text the
+     * last flow's do. */
+    size_t changed[2];
     litryn_vector rings;  /* Shaped frames' outlines (litryn_publishing_flow_column.outline_*). */
     litryn_vector chords; /* Path frames' paths (litryn_publishing_flow_column.chord_*). */
     litryn_vector wrap_outlines; /* Outline wraps (litryn_publishing_flow_column.wrap_*). */

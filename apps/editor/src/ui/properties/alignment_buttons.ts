@@ -17,5 +17,5 @@ const icons = [
 
 export const alignmentButtons = icons.map(([name, icon]) => {
     const choice = ALIGNMENT_CHOICES.find(({ value }) => ALIGNMENTS[Number(value)] === name)!;
-    return { ...choice, icon };
+    return { ...choice, name, icon };
 });

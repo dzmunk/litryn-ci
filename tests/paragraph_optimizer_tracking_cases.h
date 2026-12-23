@@ -937,7 +937,7 @@ static bool tracking_allocation_free(void)
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     size_t attempts = a.attempts;
     size_t callbacks = p.intrinsic_calls + t.certificates;
@@ -1192,7 +1192,7 @@ static bool tracking_prefix_queries(litryn_font_expansion_policy_fn expansion, v
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
-        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph) == LITRYN_OK);
+        CHECK(litryn_optimizer_fast_paragraph(&b, paragraph, true) == LITRYN_OK);
     }
     litryn_line_plan_line line = {.paragraph = 0,
                                   .logical_start = 0,

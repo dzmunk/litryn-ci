@@ -141,8 +141,7 @@ litryn_result litryn_input_paragraph_length(const litryn_text_itemization_view *
     {
         const litryn_typography_context *context =
             paragraph < iv->paragraph_count
-                ? litryn_typography_context_at(iv->typography,
-                                               litryn_text_paragraph_get(iv, paragraph).context)
+                ? litryn_text_context_at(iv, litryn_text_paragraph_get(iv, paragraph).context)
                 : litryn_typography_body_context(
                       iv->typography,
                       iv->paragraph_count ? litryn_text_paragraph_get(iv, 0).context : 0);
@@ -186,45 +185,58 @@ litryn_result litryn_input_leading_strut(litryn_layout_unit leading,
     return LITRYN_OK;
 }
 
-/* An object at its column's top or bottom, or a margin note, and its caption stand apart from a
- * paragraph box around where they are written: the box holds the text that stays in it. */
+/* Whether paragraph i is an object on lines of its own with a wrap, before more of its text: it
+ * takes no room there (LANGUAGE "Text wrap"). A margin note and a free object take none with or
+ * without one. */
+static bool wrapped_object(const litryn_text_itemization_view *iv, size_t i)
+{
+    const litryn_text_paragraph_record *own = litryn_text_paragraph_of(iv, i);
+    return own->object && own->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
+           !litryn_text_edge_beside(own->edge) && litryn_input_goes_on(iv, i);
+}
+
+/* An object at its column's top or bottom, a margin note or one with a wrap, and its caption stand
+ * apart from a paragraph box around where they are written: the box holds the text that stays in
+ * it. */
 bool litryn_input_apart(const litryn_text_itemization_view *iv, size_t i)
 {
-    return litryn_text_paragraph_of(iv, i)->edge != LITRYN_TEXT_EDGE_NONE;
+    return litryn_text_paragraph_of(iv, i)->edge != LITRYN_TEXT_EDGE_NONE || wrapped_object(iv, i);
+}
+
+/* Whether paragraph i's line takes no room and stands at the place of the line after it, which it
+ * goes with: a list's marker, or an object on lines of its own beside its text or with a wrap. */
+static bool hangs(const litryn_text_itemization_view *iv, size_t i)
+{
+    return litryn_text_paragraph_of(iv, i)->list_marker || wrapped_object(iv, i) ||
+           (litryn_text_edge_beside(litryn_text_paragraph_of(iv, i)->edge) &&
+            litryn_input_goes_on(iv, i));
 }
 
 static litryn_typography_table_place context_table(const litryn_text_itemization_view *iv, size_t i)
 {
     return litryn_typography_context_table(
-        iv->typography,
-        i < iv->paragraph_count
-            ? litryn_typography_context_at(iv->typography, litryn_text_paragraph_get(iv, i).context)
-            : NULL);
+        iv->typography, i < iv->paragraph_count
+                            ? litryn_text_context_at(iv, litryn_text_paragraph_get(iv, i).context)
+                            : NULL);
 }
 
-/* The box row of input paragraph i (LANGUAGE §6): its own, or for a list's marker its item's,
- * in whose run it hangs; zero for none. */
-static size_t box_row(const litryn_text_itemization_view *iv, size_t i)
+/* Input paragraph i's paragraph box (LANGUAGE §6): its own, or for a list's marker its item's, in
+ * whose run it hangs; or NULL. */
+const litryn_paragraph_box *litryn_input_paragraph_box(const litryn_text_itemization_view *iv,
+                                                       size_t i)
 {
     const litryn_text_paragraph_record *p =
         i < iv->paragraph_count ? litryn_text_paragraph_of(iv, i) : NULL;
-    if (!p || p->edge != LITRYN_TEXT_EDGE_NONE)
+    if (!p || litryn_input_apart(iv, i))
     {
-        return 0;
+        return NULL;
     }
     while ((p->list_marker || p->edge != LITRYN_TEXT_EDGE_NONE) && i + 1 < iv->paragraph_count)
     {
         /* Markers in a run (an item opening with a list) share the line after them. */
         p = litryn_text_paragraph_of(iv, ++i);
     }
-    return p->edge != LITRYN_TEXT_EDGE_NONE ? 0 : p->paragraph_defaults->box;
-}
-
-/* Input paragraph i's paragraph box, or NULL. */
-const litryn_paragraph_box *litryn_input_paragraph_box(const litryn_text_itemization_view *iv,
-                                                       size_t i)
-{
-    return litryn_typography_box_at(iv->typography, box_row(iv, i));
+    return p->edge != LITRYN_TEXT_EDGE_NONE ? NULL : p->paragraph_defaults->box;
 }
 
 /* Whether paragraphs i and j share one box: both have one, it is the same box, and both stand in
@@ -233,10 +245,13 @@ static bool same_box(const litryn_text_itemization_view *iv, size_t i, size_t j)
 {
     const litryn_paragraph_box *x = litryn_input_paragraph_box(iv, i);
     const litryn_paragraph_box *y = litryn_input_paragraph_box(iv, j);
+    if (!x || !y || (x != y && !litryn_paragraph_box_equal(x, y)))
+    {
+        return false;
+    }
     const litryn_typography_table_place a = context_table(iv, i);
     const litryn_typography_table_place b = context_table(iv, j);
-    return x && y && a.row == b.row && a.ordinal == b.ordinal &&
-           (box_row(iv, i) == box_row(iv, j) || litryn_paragraph_box_equal(x, y));
+    return a.row == b.row && a.ordinal == b.ordinal;
 }
 
 /* Paragraph i's box insets materialized, top, right, bottom, left (zeros without a box), and
@@ -493,24 +508,35 @@ litryn_result litryn_input_figure_nudge(const litryn_quantity_length nudge[2],
     return LITRYN_OK;
 }
 
-/* Whether a paragraph is a footnote's body: a \\footnote's context holds it. */
-bool litryn_input_footnote_body(const litryn_text_itemization_view *items, size_t paragraph)
+/* The \\footnote whose body holds a paragraph, by its context: LITRYN_TYPOGRAPHY_NONE for none. */
+static size_t footnote_of(const litryn_text_itemization_view *items, size_t paragraph)
 {
     for (size_t at = litryn_text_paragraph_get(items, paragraph).context;
          at != LITRYN_TYPOGRAPHY_NONE;)
     {
-        const litryn_typography_context *c = litryn_typography_context_at(items->typography, at);
-        if (!c || (c->parent != LITRYN_TYPOGRAPHY_NONE && c->parent >= at))
+        const litryn_typography_context *c = litryn_text_context_at(items, at);
+        const size_t parent = c ? litryn_typography_parent(c, at) : at;
+        if (parent != LITRYN_TYPOGRAPHY_NONE && parent >= at)
         {
-            return false;
+            return LITRYN_TYPOGRAPHY_NONE;
         }
         if (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE)
         {
-            return true;
+            return at;
         }
-        at = c->parent;
+        at = parent;
     }
-    return false;
+    return LITRYN_TYPOGRAPHY_NONE;
+}
+
+bool litryn_input_footnote_body(const litryn_text_itemization_view *items, size_t paragraph)
+{
+    return footnote_of(items, paragraph) != LITRYN_TYPOGRAPHY_NONE;
+}
+
+bool litryn_input_goes_on(const litryn_text_itemization_view *iv, size_t i)
+{
+    return i + 1 < iv->paragraph_count && footnote_of(iv, i) == footnote_of(iv, i + 1);
 }
 
 /* A paragraph's immutable frame inputs. The driver owns one reference for each
@@ -625,23 +651,44 @@ static void input_shape(void *user, const litryn_driver_chunk *chunk, litryn_u64
     *shape = chunk->flags ^ (litryn_u64)r->values.indent ^ (litryn_u64)r->strut.above_baseline;
 }
 
+/* Whether paragraph i's line takes no room and stands where the next line of text does: a list's
+ * marker, a margin note, a free object, or an object on lines of its own with a wrap. */
+static bool takes_no_room(const litryn_text_itemization_view *iv, size_t i)
+{
+    const litryn_text_paragraph_record *p = litryn_text_paragraph_of(iv, i);
+    return p->list_marker || litryn_text_edge_beside(p->edge) ||
+           (p->object && p->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE);
+}
+
+/* The paragraph on whose first line paragraph i's stands, as the pages place it: past those that
+ * take no room, and the objects at their column's edge among them, to the text's last; itself
+ * where it takes room. */
+static size_t line_of(const litryn_text_itemization_view *iv, size_t i)
+{
+    size_t at = i;
+    while (at + 1 < iv->paragraph_count &&
+           (takes_no_room(iv, at) || (at != i && litryn_input_apart(iv, at))))
+    {
+        ++at;
+    }
+    return at;
+}
+
 /* The paragraphs paragraph_inputs reads beside paragraph i, [*first, *last]: its neighbours past
- * the list markers and objects standing apart from the text between them (a marker's item, the
- * run a paragraph box spans), and the paragraphs of a table it is in or captions, with their own
- * neighbours. */
+ * those taking no room and the objects standing apart from the text between them (a marker's item,
+ * the run a paragraph box spans), and the paragraphs of a table it is in or captions, with their
+ * own neighbours. */
 static void paragraph_reach(const litryn_text_itemization_view *iv, size_t i, size_t *first,
                             size_t *last)
 {
     const size_t n = iv->paragraph_count;
     size_t before = i;
-    while (before > 0 && (litryn_text_paragraph_of(iv, before - 1)->list_marker ||
-                          litryn_input_apart(iv, before - 1)))
+    while (before > 0 && (takes_no_room(iv, before - 1) || litryn_input_apart(iv, before - 1)))
     {
         --before;
     }
     size_t after = i + 1;
-    while (after < n &&
-           (litryn_text_paragraph_of(iv, after)->list_marker || litryn_input_apart(iv, after)))
+    while (after < n && (takes_no_room(iv, after) || litryn_input_apart(iv, after)))
     {
         ++after;
     }
@@ -867,38 +914,24 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
             s = litryn_input_paragraph_length(iv, i, local->lengths[field], &local_lengths[field]);
         }
     }
-    litryn_line_geometry_strut strut = c->story_strut;
-    if (s == LITRYN_OK && !c->has_story_strut)
-    {
-        /* The default leading, 1.2em of the paragraph's own font size (LANGUAGE §6). */
-        litryn_layout_unit leading = 0;
-        s = litryn_input_paragraph_length(iv, i, litryn_input_default_leading(), &leading);
-        s = s == LITRYN_OK ? litryn_input_leading_strut(leading, &strut) : s;
-    }
-    /* A marker shares its item's first line, and so its strut: the item's leading. The
-     * markers of an item opening with a list (LANGUAGE §12) all share the line after
-     * them, the innermost item's first. */
-    size_t line_of = i + 1;
-    while (own->list_marker && line_of + 1 < iv->paragraph_count &&
-           litryn_text_paragraph_of(iv, line_of)->list_marker)
-    {
-        ++line_of;
-    }
-    const size_t leads_at =
-        own->list_marker && line_of < iv->paragraph_count &&
-                (litryn_text_paragraph_of(iv, line_of)->paragraph_defaults->specified &
-                 (1u << LITRYN_PUBLISHING_LEADING))
-            ? line_of
-            : i;
+    /* A line taking no room has the strut of the line it stands on, so that the two share their
+     * baseline and none of it stands above a column's top. */
+    const size_t line = line_of(iv, i);
     const litryn_publishing_paragraph *leads =
-        litryn_text_paragraph_of(iv, leads_at)->paragraph_defaults;
-    if (s == LITRYN_OK && (leads->specified & (1u << LITRYN_PUBLISHING_LEADING)))
+        litryn_text_paragraph_of(iv, line)->paragraph_defaults;
+    const bool leading_own = (leads->specified & (1u << LITRYN_PUBLISHING_LEADING)) != 0;
+    litryn_line_geometry_strut strut = c->story_strut;
+    if (s == LITRYN_OK && (leading_own || !c->has_story_strut))
     {
+        /* By default 1.2em of the paragraph's own font size (LANGUAGE §6). */
         litryn_layout_unit leading = local_lengths[LITRYN_PUBLISHING_LEADING];
-        if (leads_at != i)
+        if (line != i || !leading_own)
         {
-            s = litryn_input_paragraph_length(iv, line_of,
-                                              leads->lengths[LITRYN_PUBLISHING_LEADING], &leading);
+            s = litryn_input_paragraph_length(iv, line,
+                                              leading_own
+                                                  ? leads->lengths[LITRYN_PUBLISHING_LEADING]
+                                                  : litryn_input_default_leading(),
+                                              &leading);
         }
         s = s == LITRYN_OK ? litryn_input_leading_strut(leading, &strut) : s;
     }
@@ -956,8 +989,7 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
         if (next &&
             (litryn_text_paragraph_of(iv, i + 1)->list_marker || context_table(iv, i + 1).row))
         {
-            const litryn_typography_context *listed =
-                litryn_typography_context_at(iv->typography, stands.context);
+            const litryn_typography_context *listed = litryn_text_context_at(iv, stands.context);
             next = listed && listed->list_item ? listed->paragraph_defaults : NULL;
             item = i;
         }
@@ -989,16 +1021,16 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
     /* An object on lines of its own with a wrap (LANGUAGE "Text wrap") takes no room in
      * its text: its line is placed as a margin note's, sharing its anchor line's place,
      * and its box stands where the text before it ends, or at its column's top or
-     * bottom, the text going around it (collect_figures). */
-    const bool unroomed =
-        own->object && !margin && own->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE;
+     * bottom, the text going around it (collect_figures). One written last in its text
+     * stands as with no wrap. */
+    const bool unroomed = wrapped_object(iv, i);
     if (s == LITRYN_OK && (margin || unroomed))
     {
         /* In the margin, no indent of a list or block around it reaches it. Written last
          * in its text, with no line after it to hang on, it takes its own line there, a
          * problem (collect_figures). */
         indent = 0;
-        hanging = i + 1 < iv->paragraph_count ? 1 : 0;
+        hanging = hangs(iv, i) ? 1 : 0;
         spacing = (litryn_block_layout_spacing){0};
     }
     /* Its first and end indents (LANGUAGE §4), which a marker never takes: the end one
@@ -1261,8 +1293,7 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
     if (s == LITRYN_OK && (local->specified & (1u << LITRYN_PUBLISHING_SPLIT)))
     {
         lanes = local->split;
-        const litryn_typography_context *context =
-            litryn_typography_context_at(iv->typography, stands.context);
+        const litryn_typography_context *context = litryn_text_context_at(iv, stands.context);
         const litryn_quantity_length em = {.absolute = {0, 1, false}, .em = {1, 1, false}};
         litryn_quantity_outcome outcome = LITRYN_QUANTITY_CONTEXT_REQUIRED;
         litryn_quantity_length resolved = {0};
@@ -1411,11 +1442,12 @@ static litryn_result paragraph_inputs(const inputs_context *c, input_row *in, si
                 : next.table && next.table_index + 1 == captioned ? held
                                                                   : keep.with_next;
         }
-        /* A hanging list marker has no extent and shares its item's first line, so a
-         * chain kept into it (a heading's keep with next) goes on to the item: else the
-         * optimizer holds the chain where the marker fits, at a column's very end, and
-         * the marker then stands on its item's line in the next. */
-        if (own->list_marker && !kept_keep.with_next)
+        /* A line that hangs (a list's marker, an object with a wrap) has no extent and
+         * shares the next paragraph's first line, so a chain kept into it (a heading's keep
+         * with next) goes on to that one: else the optimizer holds the chain where the
+         * hanging line fits, at a column's very end, and that line then stands on the next
+         * paragraph's in the next column. */
+        if (hangs(iv, i) && !kept_keep.with_next)
         {
             kept_keep.with_next = 1;
         }
@@ -1454,10 +1486,11 @@ static unsigned char column_edge(const litryn_text_itemization_view *iv, size_t 
     return litryn_text_edge_beside(edge) ? 0 : edge;
 }
 
-/* A list marker or an object standing apart from the text: the paragraphs a break moves across. */
+/* A line that hangs or an object standing apart from the text: the paragraphs a break moves
+ * across. */
 static bool moves_break(const litryn_text_itemization_view *iv, size_t i)
 {
-    return litryn_text_paragraph_of(iv, i)->list_marker || litryn_input_apart(iv, i);
+    return hangs(iv, i) || litryn_input_apart(iv, i);
 }
 
 /* Paragraphs [lo, hi) of `in`, made with their own breaks and `first`s (paragraph_inputs), take
@@ -1465,13 +1498,14 @@ static bool moves_break(const litryn_text_itemization_view *iv, size_t i)
  * - a break before an object's anchor line is the object's: the two stand in one column, so the
  *   first object of a run at one column edge takes the break of the paragraph past the run when
  *   it has none (that paragraph then has none);
- * - then a break before a list item is its marker's, which shares the item's first line, so a
- *   marker without one takes the break of the paragraph after it (the outer marker of nested ones
- *   last), and that paragraph, after a page break (3 to 5, the plan's), keeps its before-space at
- *   that top, as any paragraph after an explicit page break does (LANGUAGE §7);
+ * - then a break before a paragraph is its hanging line's (a list item's marker's, an object's
+ *   with a wrap), which shares its first line, so a hanging line without one takes the break of
+ *   the paragraph after it (the outer marker of nested ones last), and that paragraph, after a page
+ *   break (3 to 5, the plan's), keeps its before-space at that top, as any paragraph after an
+ *   explicit page break does (LANGUAGE §7);
  * - a break ends a keep with next (LANGUAGE §7): the paragraph it starts opens its column, frame
  *   or page whatever stands before it, so a paragraph before one that has a break keeps nothing
- *   with it, unless it is a list marker or an object at its column's edge, which go where their
+ *   with it, unless its line hangs or it is an object at its column's edge, which go where their
  *   line goes.
  * A `first` goes where its break goes. So a paragraph's placed values read the paragraphs a
  * break moves across before it and after it, and the one past those (paragraph_reach reads
@@ -1526,8 +1560,7 @@ static litryn_result place_moves(const inputs_context *c, input_row **rows, litr
     }
     for (size_t k = to; k-- > from + 1;)
     {
-        if (litryn_text_paragraph_of(iv, k - 1)->list_marker && breaks[k - from] &&
-            !breaks[k - 1 - from])
+        if (breaks[k - from] && !breaks[k - 1 - from] && hangs(iv, k - 1))
         {
             if (k >= lo && k < hi && breaks[k - from] >= 3 &&
                 rows[k - lo]->values.spacing.before > rows[k - lo]->values.kept_before)
@@ -1545,8 +1578,7 @@ static litryn_result place_moves(const inputs_context *c, input_row **rows, litr
     {
         rows[k - lo]->values.break_before = breaks[k - from];
         rows[k - lo]->values.opens_first = firsts[k - from];
-        if (k + 1 < n && breaks[k + 1 - from] && !litryn_text_paragraph_of(iv, k)->list_marker &&
-            !litryn_text_paragraph_of(iv, k)->edge)
+        if (k + 1 < n && breaks[k + 1 - from] && !moves_break(iv, k))
         {
             rows[k - lo]->values.keep.with_next = 0;
         }

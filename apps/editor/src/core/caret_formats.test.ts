@@ -52,6 +52,37 @@ test('a caret that goes elsewhere drops them, and they do not come back with it'
     assert.deepEqual(c.landed, ['x']);
 });
 
+test('a setting of the paragraph keeps them for the text typed there after it', async () => {
+    // The setting has made a revision, and the page put the caret back in the paragraph.
+    const set = async () => {
+        const c = await completing(commandsOver, true);
+        await c.commands.run('format.strong');
+        c.shown.revision += 1;
+        c.setAt('its paragraph');
+        c.input.formatsOver(String(c.shown.revision));
+        return c;
+    };
+    const typed = await set();
+    typed.type('x');
+    await typed.end();
+    assert.deepEqual(typed.landed, [`x in formats ${STRONG} at its paragraph`]);
+    // Shown there by the page itself, they are that caret's.
+    const shown = await set();
+    shown.bridge.selection(shown.win, false);
+    shown.bridge.selection(shown.win, true);
+    shown.type('x');
+    await shown.end();
+    assert.equal(shown.landed.at(-1), `x in formats ${STRONG} at its paragraph`);
+    // The person goes elsewhere before anything is typed.
+    const left = await set();
+    left.shown.set = '';
+    left.shown.caret = 4;
+    left.bridge.selection(left.win, true);
+    left.type('x');
+    await left.end();
+    assert.equal(left.landed.at(-1), 'x at its paragraph');
+});
+
 test('a deletion at the caret takes none, and drops them', async () => {
     const c = await completing(commandsOver, true);
     await c.commands.run('format.strong');

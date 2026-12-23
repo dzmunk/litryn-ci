@@ -877,27 +877,32 @@ static const char kinds_chapter[] =
     "\\artwork(mark-b){\\rectangle(x: 0in, y: 0in, width: 1in, height: 0.5in, fill: (r: 9, g: 9, "
     "b: 9))}\n";
 
-static litryn_result kinds_session(bool within, test_allocator_state *memory,
-                                   litryn_editor_session **out)
+/* A session on a book of two files: the main file's, or `within` it the chapter's. */
+static litryn_result two_files(bool within, const char *main, const char *chapter,
+                               test_allocator_state *memory, litryn_editor_session **out)
 {
     if (!within)
     {
-        return open_book(kinds_main, kinds_chapter, NULL, memory, out);
+        return open_book(main, chapter, NULL, memory, out);
     }
     litryn_live_policy policy = session_policy();
     litryn_result r = litryn_editor_session_create_with_files(
-        test_allocator_make(memory), 44, &policy, kinds_chapter, strlen(kinds_chapter), NULL, 0,
-        NULL, out);
+        test_allocator_make(memory), 44, &policy, chapter, strlen(chapter), NULL, 0, NULL, out);
     if (r == LITRYN_OK)
     {
-        r = litryn_editor_session_library_supply(*out, "book.litryn", kinds_main,
-                                                 strlen(kinds_main));
+        r = litryn_editor_session_library_supply(*out, "book.litryn", main, strlen(main));
     }
     if (r == LITRYN_OK)
     {
         r = litryn_editor_session_book_context(*out, "book.litryn", "ch/one.litryn");
     }
     return r;
+}
+
+static litryn_result kinds_session(bool within, test_allocator_state *memory,
+                                   litryn_editor_session **out)
+{
+    return two_files(within, kinds_main, kinds_chapter, memory, out);
 }
 
 /* The session's own bytes, and the other file's as its bank holds them. */
@@ -1471,6 +1476,71 @@ static bool non_printing_both_ways(void)
         litryn_editor_session_destroy(s);
     }
     CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+/* The page's caret at `at` in the session's own file, as the command's selection. */
+static bool caret_on_page(litryn_editor_session *s, size_t at, litryn_editor_command *c)
+{
+    const litryn_editor_command source = {.revision = c->revision, .from = at, .to = at};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_reveal(s, &source, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    c->format_visual = true;
+    c->target = receipt.reveal;
+    return true;
+}
+
+/* A setting on an empty paragraph of the session's own file, and what the caret leaving takes back
+ * of it (EDITING "Settings before any text"), gone to the page's other text or to none: the other
+ * file unchanged, the own one as before it. */
+static bool empty_paragraph_both_ways(void)
+{
+    static const char opening[] = "\\paginate(opening){\nOpening.\n\n\\blankline\n}\n"
+                                  "\\include(\"ch/one.litryn\")\n";
+    static const char river[] = "\\paginate(river){\nRiver.\n\n\\blankline\n}\n";
+    test_allocator_state memory = {0};
+    for (int row = 0; row < 4; ++row)
+    {
+        const bool within = row % 2;
+        litryn_editor_session *s = NULL;
+        CHECK(two_files(within, opening, river, &memory, &s) == LITRYN_OK);
+        litryn_vector first = {0};
+        CHECK(facts_of(s, &first));
+        litryn_vector_destroy(&first);
+        char own[256], held[256], own_after[256], held_after[256];
+        CHECK(both_files(s, within, own, held, sizeof(own)));
+        const char *const text = within ? river : opening;
+        litryn_editor_command c = {.sequence = 100,
+                                   .revision = litryn_editor_session_state(s).revision,
+                                   .kind = LITRYN_EDITOR_PARAGRAPH_KIND,
+                                   .paragraph_kind = LITRYN_LIVE_KIND_HEADING,
+                                   .level = 2};
+        CHECK(caret_on_page(s, (size_t)(strstr(text, "\\blankline") - text), &c));
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(both_files(s, within, own_after, held_after, sizeof(own)) &&
+              strstr(own_after, "\\heading") && !strcmp(held, held_after));
+        CHECK(kinds_warm_equals_cold(s, within, &memory) &&
+              litryn_editor_session_history(s).provisional);
+        c = (litryn_editor_command){.sequence = 101,
+                                    .revision = litryn_editor_session_state(s).revision,
+                                    .kind = LITRYN_EDITOR_PARAGRAPH_LEAVE,
+                                    .from = SIZE_MAX,
+                                    .to = SIZE_MAX};
+        if (row / 2)
+        {
+            CHECK(caret_on_page(s, (size_t)(strchr(text, '\n') - text) + 1, &c));
+        }
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(both_files(s, within, own_after, held_after, sizeof(own)) &&
+              !strcmp(own, own_after) && !strcmp(held, held_after));
+        CHECK(!litryn_editor_session_history(s).steps);
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
     return true;
 }
 
@@ -2612,9 +2682,10 @@ static bool caption_counter_both_ways(void)
 static bool audited_kinds_both_ways(void)
 {
     CHECK(kinds_both_ways(false) && kinds_both_ways(true) && caption_counter_both_ways() &&
-          non_printing_both_ways() && font_added_in_own_file() && new_objects_both_ways() &&
-          new_pages_both_ways() && new_page_copies_own_decorations() && page_order_both_ways() &&
-          fit_both_ways() && page_tree_both_ways() && page_tree_tools_both_ways());
+          non_printing_both_ways() && empty_paragraph_both_ways() && font_added_in_own_file() &&
+          new_objects_both_ways() && new_pages_both_ways() && new_page_copies_own_decorations() &&
+          page_order_both_ways() && fit_both_ways() && page_tree_both_ways() &&
+          page_tree_tools_both_ways());
     puts("PASS every audited kind both ways in a book: the session's own record commits warm "
          "equal to cold, the other file's refuses included with every file unchanged");
     return true;
@@ -3761,7 +3832,7 @@ static bool bundled_book_identity(void)
     CHECK(length < sizeof(main));
     memcpy(main, bytes, length);
     main[length] = 0;
-    CHECK(strstr(main, "\\document(author:\"Someone\",size: a6"));
+    CHECK(strstr(main, "\\document(author: \"Someone\", size: a6"));
     litryn_editor_session_destroy(s);
     CHECK(!memory.live_count && !memory.metadata_error);
     return true;

@@ -89,8 +89,14 @@ function createSource(root: ServiceRoot, parts: Parts) {
         },
         views: root.sourceViews,
         stepHistory: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
-        focused: () => (root.ui().activePane = 'source'),
-        caretMoved: () => root.showSourceCaret(),
+        focused() {
+            root.ui().activePane = 'source';
+            parts.input.leave();
+        },
+        caretMoved() {
+            parts.input.leave();
+            root.showSourceCaret();
+        },
         get rest() {
             return parts.rest;
         },
@@ -216,6 +222,9 @@ function createSession(root: ServiceRoot, parts: Parts) {
             get active() {
                 return continuation.active;
             },
+            get open() {
+                return continuation.open;
+            },
             get holding() {
                 return !!continuation.kept;
             },
@@ -225,6 +234,10 @@ function createSession(root: ServiceRoot, parts: Parts) {
             interrupt: (reason) => parts.input.interrupt(reason),
             watchInput: () => parts.input.watchInput(),
             refreshFormats: () => parts.input.refreshFormats(),
+            paragraphSet(revision) {
+                parts.rest.commanded();
+                parts.input.formatsOver(revision);
+            },
         },
         writer: parts.transport.writer,
         page: parts.transport.page,

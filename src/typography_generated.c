@@ -794,8 +794,31 @@ litryn_result litryn_typography_collect_endnotes(builder *b, litryn_authored_han
     return LITRYN_OK;
 }
 
-/* \\page-number and \\page-count: the label of the field's page, or of the last page. In repeated
- * text, the page it is painted on; in a text owner's own text, settled (page_read). */
+bool litryn_typography_value_shown(const litryn_publishing_view *view, size_t value,
+                                   char number[LITRYN_TYPOGRAPHY_NUMBER_SHOWN], const char **text,
+                                   size_t *length)
+{
+    if (value >= view->value_count + view->field_count)
+    {
+        return false;
+    }
+    const litryn_publishing_value *v =
+        value < view->value_count ? &view->values[value] : &view->fields[value - view->value_count];
+    if (v->kind == LITRYN_PUBLISHING_VALUE_STRING)
+    {
+        *text = view->strings + v->string;
+        *length = strlen(*text);
+        return true;
+    }
+    const int n =
+        v->kind == LITRYN_PUBLISHING_VALUE_QUANTITY && v->value.kind == LITRYN_QUANTITY_SCALAR
+            ? litryn_publishing_value_spell(&v->value, number, LITRYN_TYPOGRAPHY_NUMBER_SHOWN)
+            : -1;
+    *text = number;
+    *length = n < 0 ? 0 : (size_t)n;
+    return n >= 0;
+}
+
 /* A \\let string or number written as a command is shown as text (LANGUAGE §12, "Names in
  * use"): `\\edition`, a generated read-only leaf with no options and no body. A value of any other
  * kind written so is refused where it stands. */
@@ -853,14 +876,17 @@ litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_
     TRY(litryn_publishing_get(b->request->publishing, &view));
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS,
                            view.value_count + view.field_count));
-    const litryn_publishing_value *v = NULL;
-    for (size_t i = 0; !v && i < view.value_count + view.field_count; ++i)
+    const size_t count = view.value_count + view.field_count;
+    size_t value = 0;
+    while (value < count &&
+           strcmp((value < view.value_count ? &view.values[value]
+                                            : &view.fields[value - view.value_count])
+                      ->id,
+                  name))
     {
-        const litryn_publishing_value *at =
-            i < view.value_count ? &view.values[i] : &view.fields[i - view.value_count];
-        v = strcmp(at->id, name) ? NULL : at;
+        ++value;
     }
-    if (!v)
+    if (value == count)
     {
         return LITRYN_OK;
     }
@@ -874,28 +900,22 @@ litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_
             return structure_error(b, node); /* An option or a body, `{}` included. */
         }
     }
-    if (v->kind == LITRYN_PUBLISHING_VALUE_STRING)
-    {
-        out->leaf = true;
-        return litryn_typography_generated_text(b, out, view.strings + v->string, "");
-    }
-    char text[256]; /* A number's exact spelling. */
-    const int n =
-        v->kind == LITRYN_PUBLISHING_VALUE_QUANTITY && v->value.kind == LITRYN_QUANTITY_SCALAR
-            ? litryn_publishing_value_spell(&v->value, text, sizeof(text))
-            : -1;
-    if (n < 0)
+    char number[LITRYN_TYPOGRAPHY_NUMBER_SHOWN];
+    const char *text = NULL;
+    size_t bytes = 0;
+    if (!litryn_typography_value_shown(&view, value, number, &text, &bytes))
     {
         return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, node,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
-    if ((size_t)n >= sizeof(text))
+    if (text == number && bytes >= sizeof(number))
     {
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, node,
                       LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
     out->leaf = true;
-    return litryn_typography_generated_bytes(b, out, text, (size_t)n, "");
+    out->shared_value = value + 1;
+    return litryn_typography_generated_bytes(b, out, text, bytes, "");
 }
 
 /* The date \\today and doc.today write (LANGUAGE "\\today"): the document's `date:`, else the
@@ -981,16 +1001,15 @@ litryn_result litryn_typography_collect_today(builder *b, litryn_authored_handle
 litryn_result litryn_typography_today_text(builder *b, shape *out, size_t context)
 {
     const litryn_typography_text language =
-        ((const litryn_typography_context *)b->result->store->contexts.data)[context]
-            .values->language;
+        litryn_typography_made(b->result->store, context)->values->language;
     char text[1024]; /* A 64-byte format's twelve placeholders, each a month's longest name. */
     size_t length = 0;
     bool named = false;
     const char *format =
         out->today_format ? (const char *)b->generated.data + out->today_format_at : NULL;
     const litryn_date_text_outcome written = litryn_date_text(
-        out->today, (const char *)b->result->store->text.data + language.offset, language.length,
-        format, out->today_format_length, text, sizeof(text), &length, &named);
+        out->today, (const char *)litryn_typography_text_in(b->result->store, language),
+        language.length, format, out->today_format_length, text, sizeof(text), &length, &named);
     if (written != LITRYN_DATE_TEXT_OK)
     {
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, litryn_authored_handle_null(),

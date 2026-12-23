@@ -2,44 +2,45 @@
 // resize), the drag shows its exact displacement, and the release commits it once. A read in
 // flight changes neither the publication nor the source, so a press starts through it. While the
 // publication is not current a press waits for the next one with the drag made meanwhile
-// (installation.ts `ObjectPress`), on the new page too. A double click edits a frame's text.
+// (installation.ts `ObjectPress`), on the new page too. A double click edits a frame's text, or
+// goes into a group (group_handles.ts). A move stops where a quarter inch of the object is still on
+// its page (on_page.ts), unless it is dropped on another page it can go to (page_drop.ts).
 import { objectKeydown } from './object_keys';
-import {
-    fittingGroup,
-    localSteps,
-    moveWorld,
-    objectKey,
-    ordinalShape,
-    treeShape,
-    type Matrix,
-} from '../../edits/geometry';
+import { localSteps, objectKey, ordinalShape, treeShape, type Matrix } from '../../edits/geometry';
 import type { BoxDrag } from '../../edits/box_resize';
 import { sentDisplacement } from './free_drag';
-import { objectChange, type CanvasObject } from '../../edits/object_change';
+import { objectChange, type CanvasChoice } from '../../edits/object_change';
+import { staysOnPage } from '../../edits/page_carry';
+import { isGroup } from '../../edits/group_choice';
 import { refusal, say, shown } from '../../messages/say';
 import type { previewPlacement } from './placement_preview';
 import type { ObjectPress } from './installation';
 import type { turnHandle } from './turn_handle';
 import type { Handles } from './object_handles';
 import { pageObjectMenu } from './object_menu_keys';
-import { pagePoint } from './svg';
+import { pagePoint, pageSize } from './svg';
 import { captured, carryPress, followPress, pressLife } from './waiting_press';
+import { keptOn, keptPoint, moveMatrix, type Extent } from '../../edits/on_page';
+import { otherPageUnder } from './page_drop';
 
 type At = { clientX: number; clientY: number; shiftKey?: boolean; altKey?: boolean };
 type Grip = Pick<ObjectPress, 'resize' | 'turn' | 'edge'>;
 
 export type ObjectHandle = {
-    object: CanvasObject;
+    object: CanvasChoice;
     page: SVGSVGElement;
     layer: SVGGElement;
     rect: SVGRectElement;
-    handle: SVGRectElement;
+    /** The corner that resizes it; a group has none. */
+    handle?: SVGRectElement;
     world: Matrix | null;
     turn: ReturnType<typeof turnHandle>;
     preview: ReturnType<typeof previewPlacement>;
     draw(dx?: number, dy?: number, resize?: boolean, drag?: BoxDrag): void;
     /** From the Text tool: whether a press is the text's (quiet_handle.ts `textOwns`). */
     owns?: (event: PointerEvent) => boolean;
+    /** What a double click on it does, besides editing a frame's text. */
+    open?: (event: MouseEvent) => void;
 };
 
 export function bindObject(h: Handles, o: ObjectHandle) {
@@ -60,14 +61,16 @@ export function bindObject(h: Handles, o: ObjectHandle) {
         o.layer.addEventListener(type, (event) => lost(h, o, type, event as PointerEvent), {
             signal,
         });
-    if ('story' in o.object)
+    const object = o.object;
+    const open = 'story' in object ? () => inst.ports.edit?.(object, inst.context) : o.open;
+    if (open)
         o.layer.addEventListener(
             'dblclick',
             (event) => {
                 if (!event.isTrusted) return;
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                inst.ports.edit?.(o.object, inst.context);
+                open(event);
             },
             { signal },
         );
@@ -123,7 +126,7 @@ function begin(
 
 function grab(h: Handles, o: ObjectHandle, pointer: number, at: At, grip: Grip) {
     const p = pagePoint(o.page, at);
-    const edge = grip.edge ?? (grip.resize ? h.sides?.grips.get(o.handle) : undefined);
+    const edge = grip.edge ?? (grip.resize && o.handle ? h.sides?.grips.get(o.handle) : undefined);
     if ((grip.edge && !h.sides) || (grip.turn && !o.turn)) throw refusal('canvas.select-again');
     h.gestures.drag = {
         pointer,
@@ -177,8 +180,9 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, grip: Grip) {
     const { gestures } = h;
     const context = h.inst.context;
     gestures.release();
-    const cursors: [string, string] = [o.rect.style.cursor, o.handle.style.cursor];
-    o.rect.style.cursor = o.handle.style.cursor = 'progress';
+    const parts = [o.layer, o.rect, ...(o.handle ? [o.handle] : [])];
+    const cursors = parts.map((part) => part.style.cursor);
+    for (const part of parts) part.style.cursor = 'progress';
     o.layer.setAttribute('aria-busy', 'true');
     // A control the person focuses outside the page while the press waits keeps the keyboard
     // (the press, taken, only selects); the page's frame taking focus is the press's own.
@@ -207,7 +211,7 @@ function wait(h: Handles, o: ObjectHandle, event: PointerEvent, grip: Grip) {
         }, 10000),
         restore() {
             outside?.removeEventListener('focusin', moved, true);
-            [o.rect.style.cursor, o.handle.style.cursor] = cursors;
+            parts.forEach((part, at) => (part.style.cursor = cursors[at]!));
             o.layer.removeAttribute('aria-busy');
             if (o.layer.hasPointerCapture(waiting.pointer))
                 o.layer.releasePointerCapture(waiting.pointer);
@@ -244,8 +248,8 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
             drag.angle = o.turn.preview(drag, at, !!to.shiftKey);
             return;
         }
-        const { dx, dy } = localSteps(o.world, drag, at);
         if (drag.box) {
+            const { dx, dy } = localSteps(o.world, drag, at);
             drag.box = {
                 grip: drag.box.grip,
                 dx,
@@ -259,10 +263,25 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
             return;
         }
         // A move is committed in its parent's coordinates, shown in its own: an image's fitting
-        // group's parent's when that group is what moves.
-        const mover =
-            'digest' in o.object ? (fittingGroup(graph, o.object) ?? o.object.node) : o.object.node;
-        const moved = drag.resize ? { dx, dy } : localSteps(moveWorld(graph, mover), drag, at);
+        // group's parent's when that group is what moves. It goes no farther than keeps a
+        // quarter inch of the object on its page, unless the pointer is over another page it
+        // can go to; over one it cannot, it says why. A group stays on its page.
+        const extent = h.extents.get(objectKey(o.object));
+        const leaf = isGroup(o.object) ? null : o.object;
+        const under = drag.resize || !extent || !leaf ? -1 : otherPageUnder(h.inst, leaf.page, to);
+        const why = under < 0 ? null : staysOnPage(graph, leaf!, under);
+        if (under >= 0 && !why) return carry(h, o, extent!, under, to);
+        if (drag.page !== undefined) home(h, o);
+        delete drag.page;
+        if ((why?.message ?? '') !== (drag.stays ?? '')) h.inst.report(why?.message ?? '');
+        if (why) drag.stays = why.message;
+        else delete drag.stays;
+        const page = pageSize(graph, o.object.page, o.page);
+        const stop = drag.resize || !extent ? at : keptPoint(extent, page, drag, at);
+        const { dx, dy } = localSteps(o.world, drag, stop);
+        const moved = drag.resize
+            ? { dx, dy }
+            : localSteps(moveMatrix(graph, o.object), drag, stop);
         const change = objectChange(o.object, graph, moved.dx, moved.dy, drag.resize);
         o.preview?.show(change);
         drag.dx = moved.dx;
@@ -270,10 +289,38 @@ function follow(h: Handles, o: ObjectHandle, to: At) {
         o.draw(dx, dy, drag.resize);
     } catch (error) {
         h.gestures.drag = null;
+        if (drag.page !== undefined) home(h, o);
         o.draw();
         o.preview?.end();
         h.inst.report(shown(error));
     }
+}
+
+// Over another page the object can go to: its outline drawn there, the point pressed still under
+// the pointer, and as much of it on that page as a move keeps (on_page.ts); its own outline hidden.
+function carry(h: Handles, o: ObjectHandle, extent: Extent, page: number, to: At) {
+    const drag = h.gestures.drag!;
+    const { graph } = h.inst.context;
+    const target = h.inst.pages[page]!;
+    const p = pagePoint(target, to);
+    const at = keptOn(extent, pageSize(graph, page, target), {
+        x: p.x - (drag.x - extent.x),
+        y: p.y - (drag.y - extent.y),
+    });
+    drag.page = page;
+    drag.dx = Math.round((at.x - extent.x) * 64);
+    drag.dy = Math.round((at.y - extent.y) * 64);
+    delete drag.stays;
+    o.preview?.show(objectChange(o.object, graph, drag.dx, drag.dy, false, page));
+    o.draw();
+    o.layer.setAttribute('visibility', 'hidden');
+    h.carried(page, { ...extent, x: extent.x + drag.dx / 64, y: extent.y + drag.dy / 64 });
+}
+
+// The object's own outline shown again, none drawn on another page.
+function home(h: Handles, o: ObjectHandle) {
+    h.carried(-1);
+    o.layer.removeAttribute('visibility');
 }
 
 function finish(h: Handles, o: ObjectHandle, event: PointerEvent) {
@@ -297,15 +344,24 @@ function commit(h: Handles, o: ObjectHandle, pointer?: number) {
         } catch (error) {
             h.inst.report(shown(error));
         }
-    } else if (drag.dx || drag.dy) {
-        const sent = h.publish(o.object, drag.dx, drag.dy, drag.resize, drag.box);
+    } else if (drag.dx || drag.dy || drag.page !== undefined) {
+        const sent = h.publish(o.object, drag.dx, drag.dy, drag.resize, drag.box, drag.page);
+        // Held on its own page, it still says why it did not go onto the other.
+        if (sent && drag.stays) h.inst.report(drag.stays);
         o.preview?.end(sent);
         const restore = () => {
-            if (!h.inst.signal.aborted && !h.gestures.drag) o.draw();
+            if (h.inst.signal.aborted) return;
+            if (drag.page !== undefined) home(h, o);
+            if (!h.gestures.drag) o.draw();
         };
-        // Keep a painted preview with its grips through adoption. A frame's
-        // outline alone is temporary and drops when its pointer is released.
-        if (sent && h.sides && !('story' in o.object)) void sent.then(restore, restore);
+        // Keep a painted preview with its grips through adoption, a group's paint too, and an
+        // outline carried onto another page until the publication drawing it there replaces it:
+        // refused, it comes back. A frame's outline alone is temporary and drops when its pointer
+        // is released.
+        const painted = (h.sides && !('story' in o.object)) || isGroup(o.object);
+        if (sent && drag.page !== undefined)
+            void sent.then((landed) => (!landed || h.inst.kept()) && restore(), restore);
+        else if (sent && painted) void sent.then(restore, restore);
         else restore();
         return;
     }
@@ -316,7 +372,9 @@ function commit(h: Handles, o: ObjectHandle, pointer?: number) {
 function lost(h: Handles, o: ObjectHandle, type: string, event: PointerEvent) {
     const { gestures } = h;
     if (gestures.drag?.frame !== o.object || gestures.drag.pointer !== event.pointerId) return;
+    const { page } = gestures.drag;
     gestures.drag = null;
+    if (page !== undefined) home(h, o);
     o.draw();
     o.preview?.end();
     h.inst.report(say('canvas.drag-interrupted'));

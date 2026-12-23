@@ -180,9 +180,9 @@ static bool set_outside(const litryn_evaluated_snapshot *v, size_t context,
     bool other = false;   /* Something else sets the mark, inside it or with none. */
     bool above = false;   /* The mark of the context round the outermost wrapper passed. */
     for (size_t at = context, visits = 0; at < v->context_count && visits <= v->context_count;
-         at = v->contexts[at].parent, ++visits)
+         at = litryn_typography_parent(litryn_evaluated_context(v, at), at), ++visits)
     {
-        const litryn_typography_context *c = &v->contexts[at];
+        const litryn_typography_context *c = litryn_evaluated_context(v, at);
         const bool on = shows(c->values, kind);
         above = on;
         if (!on || c->properties[own[kind].field].route != LITRYN_TYPOGRAPHY_LOCAL)
@@ -192,7 +192,9 @@ static bool set_outside(const litryn_evaluated_snapshot *v, size_t context,
         if (c->properties[own[kind].field].contribution == own[kind].wrapper)
         {
             wrapped = true;
-            above = c->parent < v->context_count && shows(v->contexts[c->parent].values, kind);
+            const litryn_typography_context *up =
+                litryn_evaluated_context(v, litryn_typography_parent(c, at));
+            above = up && shows(up->values, kind);
             if (!above)
             {
                 break;
@@ -251,7 +253,7 @@ litryn_result litryn_live_typing_marks(litryn_live_session *s, const native_sele
     {
         litryn_authored_wrapper_facts facts;
         const litryn_authored_wrapper_kind kind = (litryn_authored_wrapper_kind)k;
-        const bool on = shows(p->view.contexts[context].values, kind) ||
+        const bool on = shows(litryn_evaluated_context(&p->view, context)->values, kind) ||
                         (kept && litryn_authored_wrapper_description(kind, &facts) &&
                          kept_holds(s, &facts, false));
         *marks |= on ? 1u << k : 0;
@@ -297,7 +299,7 @@ static litryn_result toggled_formats(litryn_live_session *s, const native_select
         {
             (void)kept_holds(s, &facts, true);
         }
-        if (shows(p->view.contexts[context].values, kind))
+        if (shows(litryn_evaluated_context(&p->view, context)->values, kind))
         {
             /* Beside a style kept from a deletion, nothing around the caret is left. */
             *(kept || set_outside(&p->view, context, kind) ? &formats->clear : &formats->leave) |=

@@ -21,8 +21,8 @@ export function queueSource(
     places?: Places,
 ) {
     const { state, deps } = s;
-    // What was typed on the page before it lands first (core/source_following.ts).
-    const follows = deps.input.active,
+    // What was typed on the page or set before it lands first (core/source_following.ts).
+    const follows = deps.input.active || state.ahead.length > 0,
         queue = follows ? state.following : state.pending;
     let { items, bytes } = deps.source.changes(changes);
     if (!items.length) return;

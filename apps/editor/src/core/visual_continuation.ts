@@ -33,6 +33,8 @@ export type Intention = {
     /** A deletion by word: the word is found in its turn, in the text as it then is. */
     word?: boolean;
     paste?: boolean;
+    /** The source a paste carries beside its text (core/copied_source.ts). */
+    source?: string;
     move?: CaretMove;
     /** The page still pending a deletion reaches, asked for before it is made. */
     ask?: number;
@@ -61,6 +63,7 @@ export class VisualContinuation {
     private values: (ActionEntry & {
         bytes?: number;
         separate?: boolean;
+        source?: string;
         move?: CaretMove;
         turn?: Turn;
     })[] = [];
@@ -96,17 +99,17 @@ export class VisualContinuation {
     append(text: string) {
         return this.appendText(text, false);
     }
-    appendPaste(text: string) {
-        return this.appendText(text, true);
+    appendPaste(text: string, source = '') {
+        return this.appendText(text, true, source);
     }
     // Shift+Enter: a line break, a command of its own as a paste is.
     appendBreak() {
         return this.appendText('\n', true);
     }
-    private appendText(text: string, separate: boolean) {
+    private appendText(text: string, separate: boolean, source = '') {
         if (
             !this.open ||
-            !text.length ||
+            !(text.length || source) ||
             !text.isWellFormed() ||
             (separate ? /[\x00-\x08\x0b-\x1f\x7f]/ : /[\r\n\0]/).test(text)
         )
@@ -114,7 +117,7 @@ export class VisualContinuation {
         const bytes = new TextEncoder().encode(text).length;
         if (this.values.length === this.maxEntries || bytes > this.maxBytes - this.bytes)
             return false;
-        this.values.push({ text, bytes, action: 0, separate });
+        this.values.push({ text, bytes, action: 0, separate, ...(source ? { source } : {}) });
         this.bytes += bytes;
         return true;
     }
@@ -209,7 +212,8 @@ export class VisualContinuation {
         if (this.values[0].separate) {
             const value = this.values.shift()!;
             this.bytes -= value.bytes!;
-            return { text: value.text, action: 0, paste: true };
+            const { text, source } = value;
+            return { text, action: 0, paste: true, ...(source ? { source } : {}) };
         }
         let text = '',
             bytes = 0;

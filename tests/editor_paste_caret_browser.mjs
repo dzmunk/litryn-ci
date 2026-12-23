@@ -107,9 +107,13 @@ try {
         await b.key('ArrowDown');
         await b.key('Home');
         await ready();
-        await b.wait(async () => !!(await drawn()));
+        // The keys' caret, drawn where the page has it: a frame draws it after the page moves it.
+        const settled = async () => {
+            const [now, page] = [await drawn(), await placed()];
+            return !!now && !!page && now.x === page.x && now.y === page.y;
+        };
+        await b.wait(settled);
         const start = await drawn();
-        assert.deepEqual(start, await placed(), `the caret is drawn where the page has it`);
         // Each frame's drawn caret from the paste's dispatch, and the view's scroll.
         await b.evaluate(
             `(()=>{const w=${frame}.contentWindow;w.litrynPasteFrames=[];w.addEventListener('paste',()=>{const t0=w.performance.now();const tick=()=>{const c=w.litrynCaret.state();w.litrynPasteFrames.push({ms:Math.round(w.performance.now()-t0),caret:c&&{x:Math.round(c.x),y:Math.round(c.y)},scroll:Math.round(w.scrollY)});if(w.litrynPasteFrames.length<600)w.requestAnimationFrame(tick)};w.requestAnimationFrame(tick)},{capture:true,once:true})})()`,
@@ -118,10 +122,11 @@ try {
         await b.key('v', ['Control']);
         await b.wait(async () => (await bytes()).split('Paragraph 1 runs').length === 3);
         await ready();
-        await b.wait(async () => {
-            const [now, page] = [await drawn(), await placed()];
-            return !!now && !!page && now.x === page.x && now.y === page.y;
-        });
+        await b.wait(settled);
+        // The frames up to the first that draws the caret: a fast paste is shown before the next.
+        await b.wait(() =>
+            b.evaluate(`${frame}.contentWindow.litrynPasteFrames.some((f) => f.caret)`),
+        );
         const end = await drawn();
         assert.notDeepEqual(end, start, `the paste moved the caret`);
         assert(end.y > start.y, `the caret stands below where the paste began`);

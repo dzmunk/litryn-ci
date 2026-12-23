@@ -2519,7 +2519,7 @@ static bool copy_keeps_every_option(void)
                        "\\to(x:1in,y:0in)}\n"
                        "  \\union(fill:black){\\rectangle(width:1in,height:1in) "
                        "\\ellipse(x:0.5in,width:1in,height:1in)}\n"
-                       "  \\union(x: 18pt, y: 0pt, fill:black){\\rectangle(width:1in,height:1in) "
+                       "  \\union(x:18pt,y:0pt,fill:black){\\rectangle(width:1in,height:1in) "
                        "\\ellipse(x:0.5in,width:1in,height:1in)}\n"
                        "}\n"));
     doc_close(&d);
@@ -2572,10 +2572,10 @@ static bool translate_writes_unstated_positions(void)
         (action){.kind = LITRYN_PUBLISHING_TREE_TRANSLATE, .ids = {key}, .dx = zero, .dy = half}));
     CHECK(doc_is(&d, "\\artwork(m){\\rectangle(width:1in,height:1in)}\n"
                      "\\story(s,through:[t,u]){x}\n" PAGE "{\n"
-                     "  \\frame(t,x: 36pt, y: 36pt, width:2in,height:2in)\n"
-                     "  \\frame(u,x: 36pt, width:1in,height:1in -- its note\n)\n"
+                     "  \\frame(t,x:36pt,y:36pt,width:2in,height:2in)\n"
+                     "  \\frame(u,x:36pt,width:1in,height:1in -- its note\n)\n"
                      "  \\rectangle(-- [a]\nwidth:1in,height:1in,fill:(r:1,g:2,b:3))\n"
-                     "  \\rectangle(x: 36pt, -- [b]\ny:1in,width:1in,height:1in,"
+                     "  \\rectangle(x:36pt,-- [b]\ny:1in,width:1in,height:1in,"
                      "fill:(r:1,g:2,b:3))\n"
                      "  \\m(y: 36pt)\n"
                      "}\n"));

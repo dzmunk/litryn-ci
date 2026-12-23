@@ -70,7 +70,8 @@ function install(c: Canvas, key: string) {
         key,
         document: 'd',
         revision: key,
-        graph: { frames: [], stories: [], graphics: [], images: [], layers: [] },
+        // A page the graph does not name: its size is its viewport's.
+        graph: { frames: [], stories: [], graphics: [], images: [], layers: [], pages: [] },
         root: document,
         guidesOnly: true,
         // Each reading of the objects in text is a new map, as the session's is.
@@ -85,7 +86,7 @@ function install(c: Canvas, key: string) {
         signal: c.lifetime.signal,
         svg: svgFactory(document),
         ports: {
-            change: async (change: Canvas['sent'][number]) => void c.sent.push(change),
+            change: async (change: Canvas['sent'][number]) => (c.sent.push(change), true),
             selectInText() {},
         } as unknown as Installation['ports'],
         report: (message) => void c.reported.push(message),
@@ -207,3 +208,34 @@ test('in its line, a press during a refresh and a read landing mid-drag keep the
 
 test('free, a press during a refresh and a read landing mid-drag keep the drag', (root) =>
     onText(() => pressedThroughRefreshes(root, 'body 2', 'free-move')));
+
+test('free, a move the session refuses goes back as it was', async (root) => {
+    const c = canvas(root);
+    const shape = c.svg.querySelector<SVGGElement>('g[data-object="body 2"]')!;
+    let answer: (landed: boolean) => void = () => {};
+    onText(() => {
+        const layer = c.svg.querySelector<SVGGElement>('[data-publishing-free="body 2"]')!;
+        const at = client(c.svg, 1.5, 4.5);
+        const event = new PointerEvent('pointerdown', { pointerId: POINTER, ...at, buttons: 1 });
+        pressHandle(c.g, c.inst, layer, 'in-text/body 2', event, () => null);
+        c.kept = true;
+        again(c, 'second');
+        // The session answers later: here, that it refused the move.
+        c.inst.ports.change = (change) => {
+            c.sent.push(change as Canvas['sent'][number]);
+            return new Promise<boolean>((done) => (answer = done));
+        };
+        pointer('pointermove', client(c.svg, 2.5, 4.5), 1);
+        pointer('pointerup', client(c.svg, 2.5, 4.5), 0);
+    });
+    assert.equal(c.sent.map((s) => s.kind).join(), 'free-move', 'one change, sent at the release');
+    assert.equal(box(c.svg, 'body 2'), 2, 'its box stands where it was dropped meanwhile');
+    assert.ok(shape.style.transform, 'and its paint');
+    // Refused while the session holds its context a moment: the publication shown is still the
+    // one the drop was drawn on.
+    c.kept = false;
+    answer(false);
+    await new Promise((done) => setTimeout(done));
+    assert.equal(box(c.svg, 'body 2'), 1, 'refused, its box goes back');
+    assert.equal(shape.style.transform, '', 'and its paint');
+});

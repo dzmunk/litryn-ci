@@ -22,23 +22,43 @@ typedef struct litryn_optimizer_region_sample
 } litryn_optimizer_region_sample;
 
 /* A staged generation owns the same region samples and range partition
- * supplied by its flow, independently of the borrowed input's lifetime. */
+ * supplied by its flow, independently of the borrowed input's lifetime; and its wraps' blocks, as
+ * the flow lists them, and where a region of it is shaped, every region's shape. */
 typedef struct litryn_optimizer_region_store
 {
-    litryn_vector samples, ranges;
+    litryn_vector samples, ranges, wraps, shapes;
     size_t count;
 } litryn_optimizer_region_store;
 
 litryn_result litryn_optimizer_region_store_init(litryn_optimizer_region_store *, litryn_allocator);
 void litryn_optimizer_region_store_destroy(litryn_optimizer_region_store *);
 litryn_result litryn_optimizer_regions_stage(litryn_optimizer_region_store *,
-                                             const litryn_paragraph_flow *,
-                                             const litryn_optimizer_region_store *old,
-                                             size_t *prefix, size_t *suffix);
-/* From which region on two stores' regions are equal; SIZE_MAX for as many in one as in the other
- * not. */
-size_t litryn_optimizer_regions_from(const litryn_optimizer_region_store *,
-                                     const litryn_optimizer_region_store *);
+                                             const litryn_paragraph_flow *);
+
+/* The regions [first, end) where text may be placed otherwise than a store's flow placed it from
+ * the same cursor: first SIZE_MAX for none, end SIZE_MAX where the two have not as many. */
+typedef struct litryn_optimizer_regions_change
+{
+    size_t first, end;
+} litryn_optimizer_regions_change;
+
+/* As their columns differ: measures, extents, page starts and first baselines. Text in a region
+ * reads the extent of the one after it too, which a keep asks (litryn_optimizer_keep_violation). */
+litryn_optimizer_regions_change
+litryn_optimizer_columns_changed(const litryn_optimizer_region_store *was,
+                                 const litryn_paragraph_flow *now);
+/* As those do, given, or their wraps' blocks or shapes. */
+litryn_optimizer_regions_change
+litryn_optimizer_rooms_changed(const litryn_optimizer_region_store *was,
+                               const litryn_paragraph_flow *now,
+                               litryn_optimizer_regions_change columns);
+
+/* Whether text from region `from` on, the virtual suffix past the last, reads of the regions what
+ * the store's flow had there, `c` being how the two differ. */
+bool litryn_optimizer_regions_stand(const litryn_optimizer_region_store *was,
+                                    const litryn_paragraph_flow *now,
+                                    const litryn_optimizer_regions_change *c, size_t from);
+
 const litryn_optimizer_region_sample *
 litryn_optimizer_region_at(const litryn_optimizer_region_store *, size_t position);
 litryn_result litryn_optimizer_region_key(const litryn_optimizer_region_store *,
@@ -75,8 +95,13 @@ struct litryn_paragraph_optimizer_result
     litryn_paragraph_balance balance;
     /* With spans: the regions as composition made them, and their bands (view.regions). */
     litryn_vector regions, bands;
-    /* With footnotes: each region's area holding note lines (view.areas). */
-    litryn_vector areas, note_positions;
+    /* With footnotes: each region's area (view.areas), from which a note line's place follows with
+     * the notes' own measurements. The first notes_placed of their lines fill the areas in order;
+     * the others stack in the virtual suffix past region_count from notes_virtual. */
+    litryn_driver_sequence *areas;
+    struct litryn_note_measurements *notes;
+    size_t notes_placed, region_count;
+    litryn_layout_unit notes_virtual;
 };
 
 static inline size_t litryn_optimizer_paragraph_count(const litryn_paragraph_optimizer_result *r)
@@ -200,25 +225,76 @@ typedef struct litryn_optimizer_span
 typedef struct litryn_optimizer_group_breaks
 {
     size_t paragraph, forced_at, forced_count, plan_at, plan_count, found_at, found_count;
+    litryn_layout_unit measure; /* builder.free_measure. */
     struct litryn_optimizer_resume *resume;
     unsigned pass;
     size_t peak_active_states, states, edges, refused_edges, materialized_edges, safe;
 } litryn_optimizer_group_breaks;
 
+/* A note line where bodies are split (`split`): its lane, how far the lane is filled above it, and
+ * the heights of the lines before it stacked in one lane, as the virtual suffix sets them. */
+typedef struct litryn_note_lane
+{
+    litryn_u64 lane;
+    litryn_layout_unit used, stacked;
+} litryn_note_lane;
+
 typedef struct litryn_note_measurements
 {
     litryn_allocator allocator;
     size_t references;
-    /* The bodies' lines' heights, in order, and each note's first line among them (note_count + 1
-     * entries), known after their phase; a short drop cap's missing lines are its last line's,
-     * and a split paragraph's lanes' band is its last line's, its other lines' zero.
-     * note_joins: per line, nonzero where it and the next are placed as one (a drop cap's, a split
-     * paragraph's). */
-    litryn_vector heights, first, joins;
-    litryn_layout_unit gap, measure;
-    bool uniform;
+    /* The heights of the bodies' lines summed, in order, from zero (one more than the lines), and
+     * each note's first line among them (note_count + 1 entries), known after their phase; a short
+     * drop cap's missing lines are its last line's, and a split paragraph's lanes' band is its last
+     * line's, its other lines' zero. joins: per line, a litryn_note_join to the next. lanes: per
+     * line where some paragraph is split, else empty. */
+    litryn_vector tops, first, joins, lanes;
+    litryn_layout_unit gap, measure; /* The bodies' (litryn_optimizer_body_measure). */
     litryn_vector request, groups;
 } litryn_note_measurements;
+
+static inline size_t litryn_note_line_count(const litryn_note_measurements *m)
+{
+    return m->tops.length ? m->tops.length - 1 : 0;
+}
+
+/* The height of the notes' lines [from, to), of the one line `line`, and whether it goes with the
+ * next. */
+static inline litryn_layout_unit litryn_note_extent(const litryn_note_measurements *m, size_t from,
+                                                    size_t to)
+{
+    const litryn_layout_unit *tops = m->tops.data;
+    return tops[to] - tops[from];
+}
+
+static inline litryn_layout_unit litryn_note_height(const litryn_note_measurements *m, size_t line)
+{
+    return litryn_note_extent(m, line, line + 1);
+}
+
+/* How a note's line goes with the next: not, as its paragraph's keeps ask (`orphans`, `widows`,
+ * `keep-together`), which can give way, or placed as one (a drop cap's, a split paragraph's). */
+typedef enum litryn_note_join
+{
+    LITRYN_NOTE_PARTS,
+    LITRYN_NOTE_KEPT,
+    LITRYN_NOTE_ONE
+} litryn_note_join;
+
+static inline litryn_note_join litryn_note_joined(const litryn_note_measurements *m, size_t line)
+{
+    return (litryn_note_join)((const unsigned char *)m->joins.data)[line];
+}
+
+/* The notes marked in what is placed as one (a line, a table's row, a lane part): the notes
+ * [first, last), the end of the last one's lines that stand with it, what they add to the region's
+ * area, the gap included where it was empty, and whether its keeps hold there or give way. */
+typedef struct litryn_note_claim
+{
+    size_t first, last, end;
+    litryn_layout_unit demand;
+    bool kept;
+} litryn_note_claim;
 
 typedef struct litryn_optimizer_builder
 {
@@ -249,12 +325,14 @@ typedef struct litryn_optimizer_builder
     /* The runs shared by composition, justification and expansion until the next build. */
     litryn_vector kept_takes;
     /* Every paragraph outside the runs reuse_changes states has the signature of the one it was of
-     * the store's last generation's reuse_was (reuse_keep), and so its plan inputs. Regions from
-     * reuse_regions_from on equal the last generation's (SIZE_MAX: none known); with as many
-     * regions as it had or not, the first reuse_regions_same of both are equal. */
+     * the store's last generation's reuse_was (reuse_keep), and so its plan inputs. */
     litryn_edit_index reuse_changes;
-    size_t reuse_was, reuse_regions_from, reuse_regions_same;
-    size_t reuse_partner_from; /* As reuse_regions_from, of the store's partner. */
+    size_t reuse_was;
+    /* The regions other than the last generation's, by their columns and by their room, and other
+     * than its partner's by their columns. */
+    litryn_optimizer_regions_change reuse_columns, reuse_rooms, reuse_partner_columns;
+    /* The last region a line of the keep group being placed was tried in, in any of its tries. */
+    size_t reached;
     /* One offset for each changed run. A single splice needs no allocation. */
     size_t reuse_offset;
     litryn_vector reuse_offsets;
@@ -326,18 +404,26 @@ typedef struct litryn_optimizer_builder
      * before a column, frame or page turn it may not end (litryn_optimizer_hyphen_barred). */
     size_t across_barred[LITRYN_OPTIMIZER_ACROSS_BARS];
     size_t across_count;
-    /* Uniform-measure flow: every region (and the virtual suffix) has the same
-     * measure, so paragraph-wide breaks do not depend on vertical placement.
-     * The fast uniform search selects the breaks; the exact flow search then
-     * places exactly that candidate path. forced holds ascending candidate
-     * indices; forced_plan the selected lines it must reproduce. */
-    bool uniform_flow, forced_capture;
+    /* The measure every region has, the virtual suffix too; zero where two differ. uniform_flow:
+     * besides, none is shaped and no wrap blocks any, so that a paragraph set free is set. */
+    litryn_layout_unit one_measure;
+    bool uniform_flow;
+    /* The paragraph being set free (PARAGRAPH_OPTIMIZATION "Free and beside"): its lines have this
+     * measure wherever they stand, as if every region had it and nothing stood in any, so its
+     * breaks do not depend on its placement. The fast uniform search selects them; the exact flow
+     * search then places exactly that candidate path: forced holds ascending candidate indices,
+     * forced_plan the selected lines it must reproduce. Zero: it is set beside what its lines
+     * meet, each at the measure its place leaves. */
+    litryn_layout_unit free_measure;
+    bool forced_capture;
+    /* Some region of the flow is shaped; its lines' measures differ (scaled_unequal). */
+    bool shaped_flow, unequal_lines;
     /* A quarter-turned cell's paragraph (litryn_paragraph_flow.cell_measures): its lines end only
      * at its mandatory breaks, every other candidate barred (litryn_optimizer_turn_barred). */
     bool unbroken;
-    /* Flow searched through the index with certified vertical metrics: unequal measures, or a
-     * story with a drop cap, whose paragraph's lines have their own measures; a uniform story's
-     * other paragraphs keep the uniform route. */
+    /* Flow searched through the index with certified vertical metrics: unequal measures or wraps,
+     * or a story with a drop cap, whose paragraph's lines have their own measures; a paragraph set
+     * free without one keeps the uniform route. */
     bool indexed_flow;
     /* A flow with a paragraph composed line by line (litryn_optimizer_line_segment), whose
      * candidate lines are measured through the index, certified vertical metrics placing them,
@@ -442,12 +528,15 @@ typedef struct litryn_optimizer_builder
      * which were splice_paragraphs[1] of the last generation's, with splice_lines[2] lines. */
     size_t splice_lines[3], splice_paragraphs[2];
     litryn_paragraph_splice splice;
-    /* The splice places every paragraph after the edited ones: the flow's regions are not the last
-     * generation's, so a cursor equal to its own proves no later paragraph stands as it stood. */
-    bool splice_to_end;
     /* Placing inside the local edit's walk (litryn_optimizer_walk). */
     bool walking;
 } litryn_optimizer_builder;
+
+/* A line of the keep group being placed is tried in `region`. */
+static inline void litryn_optimizer_reached(litryn_optimizer_builder *b, size_t region)
+{
+    b->reached = region > b->reached ? region : b->reached;
+}
 
 /* The line-break opportunity a candidate at a base opportunity (line.source_index) ends at: read
  * from its own paragraph in a step. */
@@ -613,19 +702,28 @@ litryn_result litryn_optimizer_place_lanes(litryn_optimizer_builder *, unsigned 
  * the lanes so filled reach it exactly. */
 litryn_result litryn_optimizer_least_band(const litryn_paragraph_optimizer_line *, size_t first,
                                           size_t end, unsigned lanes, litryn_layout_unit *);
-/* Footnotes (litryn_paragraph_flow.note_bodies, paragraph_notes.c). The room a line has in the
- * cursor's region below what it holds and above its area; a line's notes, as [first, end) and
- * what it adds to the area; whether the line waits for an unfinished carry; placing them after
- * the line; the next region, its carried note lines placed first; and, after the paragraph loop,
- * the note lines' places, recomputed from the placed lines by the same rules. */
+/* Footnotes (litryn_paragraph_flow.note_bodies, paragraph_notes.c). A line's claim, false where it
+ * waits for an unfinished carry; whether the line fits with it; placing its notes after the line;
+ * the next region, its carried note lines placed first; and, after the paragraph loop, the regions'
+ * areas, filled again from the placed lines by the same rules: after a local edit's walk only those
+ * of the regions it placed text in, the others the last generation's. */
 litryn_result litryn_optimizer_notes_begin(litryn_optimizer_builder *);
 /* First mark at or past a logical byte, or note_count. notes_begin checked the order. */
 size_t litryn_optimizer_note_lower_bound(const litryn_paragraph_flow *, size_t start);
-bool litryn_optimizer_note_demand(const litryn_optimizer_builder *, const litryn_optimizer_cursor *,
-                                  size_t start, size_t end, size_t *first, size_t *last,
-                                  litryn_layout_unit *demand);
+/* The claim of the logical bytes [start, end): the last note's lines as its keeps ask, or, not
+ * `kept`, as few as are placed as one. */
+bool litryn_optimizer_note_claimed(const litryn_optimizer_builder *,
+                                   const litryn_optimizer_cursor *, size_t start, size_t end,
+                                   bool kept, litryn_note_claim *);
+/* Whether what holds those bytes, `height` high from `top` in the cursor's region, fits there with
+ * its notes. Their keeps give way for what `opens` its region, where moving on gains nothing, and
+ * in a region less than twice as high as they ask for. */
+litryn_result litryn_optimizer_note_fits(litryn_optimizer_builder *,
+                                         const litryn_optimizer_cursor *, litryn_layout_unit top,
+                                         litryn_layout_unit height, size_t start, size_t end,
+                                         bool opens, litryn_note_claim *, bool *fits);
 void litryn_optimizer_note_place(litryn_optimizer_builder *, litryn_optimizer_cursor *,
-                                 size_t first, size_t last, litryn_layout_unit demand);
+                                 const litryn_note_claim *);
 /* The most any region's area holds, its gap included, while lines from `c` up to the logical
  * byte `end` are placed: the lines owed at c and those of every note marked before `end`, with
  * the gap (zero without footnotes, INT64_MAX past the unit's range); c's own region's area may
@@ -634,12 +732,31 @@ litryn_layout_unit litryn_optimizer_note_bound(const litryn_optimizer_builder *,
                                                const litryn_optimizer_cursor *, size_t end);
 void litryn_optimizer_next_region(litryn_optimizer_builder *, litryn_optimizer_cursor *);
 litryn_result litryn_optimizer_notes_finish(litryn_optimizer_builder *);
+/* The areas of the generation a build goes on from, if any, and what makes this one's. */
+const litryn_driver_sequence *litryn_optimizer_reuse_areas(const litryn_optimizer_builder *,
+                                                           litryn_allocator *);
 /* Objects at their column's top or bottom (litryn_paragraph_flow.anchors, paragraph_anchors.c):
  * after the paragraph loop, each region's blocks moved to its top or foot and its other lines past
  * them. */
 litryn_result litryn_optimizer_anchors_finish(litryn_optimizer_builder *);
+
+/* The measure the notes' bodies are set at, wherever their areas stand. */
+static inline litryn_layout_unit litryn_optimizer_body_measure(const litryn_paragraph_flow *f)
+{
+    return f->note_measure ? f->note_measure
+                           : litryn_paragraph_flow_region(f, f->region_count - 1).measure;
+}
+
+/* Whether a paragraph set free (litryn_optimizer_builder.free_measure) stands as set, a line of it
+ * in the band [top, top + height) of `region`: the region has that measure, and there all of it. */
+bool litryn_optimizer_line_free(const litryn_optimizer_builder *, size_t region,
+                                litryn_layout_unit top, litryn_layout_unit height);
 /* Whether a wrap's block, or a shaped region's outline, meets the band [top, top + height) of
  * `region` (litryn_paragraph_flow.wraps, .shaped): a line there is set to its stretch. */
+/* Down to where lines from `from` on in `region` meet no wrap's block: none do in a shaped region,
+ * all do past the last. */
+litryn_layout_unit litryn_optimizer_free_to(const litryn_optimizer_builder *, size_t region,
+                                            litryn_layout_unit from);
 bool litryn_optimizer_meets_wrap(const litryn_optimizer_builder *, size_t region,
                                  litryn_layout_unit top, litryn_layout_unit height);
 /* The footnotes' bodies composed alone (begin) take and give plans through a scratch store whose
@@ -708,8 +825,10 @@ bool litryn_optimizer_fast_uniform_vertical(const litryn_optimizer_builder *, si
  * fixed letter spacing (LANGUAGE §6), which the line's last letter gives back as it grows. */
 bool litryn_optimizer_fast_widening(const litryn_optimizer_builder *);
 litryn_result litryn_optimizer_fast_create(litryn_optimizer_builder *);
-/* Writes one paragraph's index entries, once, before it first searches. */
-litryn_result litryn_optimizer_fast_paragraph(litryn_optimizer_builder *, size_t paragraph);
+/* Writes one paragraph's index entries, each once, before a search first reads them: with
+ * `vertical`, its lines' vertical metrics too, which the uniform search reads none of. */
+litryn_result litryn_optimizer_fast_paragraph(litryn_optimizer_builder *, size_t paragraph,
+                                              bool vertical);
 /* Read-only indexed query: no allocator, callback, composition or bidi work. */
 litryn_result litryn_optimizer_fast_facts(litryn_optimizer_builder *,
                                           const litryn_optimizer_candidate *, size_t,
@@ -796,6 +915,9 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *, size_t, bo
 litryn_result litryn_optimizer_reuse_forced(litryn_optimizer_builder *, size_t);
 litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *, size_t,
                                           const litryn_paragraph_optimizer_paragraph *);
+/* A keep group is placed, up to the cursor: how far past there it read (builder.reached) is within
+ * the generation's bound, and the next group starts. */
+void litryn_optimizer_reuse_read(litryn_optimizer_builder *);
 /* A line of a plan composed before placed from *cursor as the exact search places it, or *placed
  * false where that search would compose it again or decide more (litryn_optimizer_place_kept_line
  * in paragraph_optimizer.c). */

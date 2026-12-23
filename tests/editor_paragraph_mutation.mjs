@@ -120,11 +120,10 @@ try {
             String.raw`\block(hyphenate: false){${paragraph}}` + '\n',
         ),
     );
-    // Resetting the block's only option leaves an option-less paragraph scope, still a target;
-    // setting it again writes the option alone, with no stray comma.
+    // Resetting the block's only option takes the block with it; setting it again writes both.
     const blocked = current;
     await change(COMPOSITION_FIELD.hyphenate, 0, true);
-    assert.equal(current, blocked.replace('\\block(hyphenate: false){', '\\block{'));
+    assert.equal(current, initial);
     await change(COMPOSITION_FIELD.hyphenate, 0);
     assert.equal(current, blocked);
     await target();

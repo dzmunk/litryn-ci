@@ -1,19 +1,37 @@
 #include "text_layout_internal.h"
 
-/* Whether a mark's or body's contexts are one note's: an authored \\footnote's by its call, a
- * generated one's by its key (litryn_typography_context.note). */
-static bool same_note(const litryn_typography_context *a, const litryn_typography_context *b)
+/* The context of a note's mark or body, NULL for none, and its key: one the note's own
+ * (litryn_typography_note_of), zero for an authored \\footnote's. */
+typedef struct note_part
 {
-    if (!a || !b)
+    const litryn_typography_context *context;
+    size_t key;
+} note_part;
+
+/* Context `at` as a part of a note where it has the `semantic` of one, a mark's or a body's. */
+static note_part part_of(const litryn_typography_store *s, litryn_typography_cursor *cursor,
+                         size_t at, litryn_typography_semantic semantic)
+{
+    const litryn_typography_context *context = litryn_typography_context_in(s, cursor, at);
+    return context && context->semantic == semantic
+               ? (note_part){.context = context, .key = litryn_typography_note_of(s, cursor, at)}
+               : (note_part){0};
+}
+
+/* Whether a mark and a body are one note's: an authored \\footnote's by its call, a generated
+ * one's by its key. */
+static bool same_note(note_part a, note_part b)
+{
+    if (!a.context || !b.context)
     {
         return false;
     }
-    if (a->note || b->note)
+    if (a.key || b.key)
     {
-        return a->note == b->note;
+        return a.key == b.key;
     }
-    return litryn_authored_handle_is_valid(a->owner) &&
-           litryn_authored_handle_equal(a->owner, b->owner);
+    return litryn_authored_handle_is_valid(a.context->owner) &&
+           litryn_authored_handle_equal(a.context->owner, b.context->owner);
 }
 
 /* A supplier binds all its mappings to the same current context. In supplier order only
@@ -22,11 +40,11 @@ typedef struct mark_cursor
 {
     size_t chunk, entry;
     litryn_text_cursor at;
-    const litryn_typography_context *previous;
+    litryn_typography_cursor context;
+    note_part previous;
 } mark_cursor;
 
-static const litryn_typography_context *next_mark(const litryn_text_itemization_view *v,
-                                                  mark_cursor *cursor, size_t *at)
+static note_part next_mark(const litryn_text_itemization_view *v, mark_cursor *cursor, size_t *at)
 {
     while (cursor->chunk < v->chunk_count)
     {
@@ -62,10 +80,10 @@ static const litryn_typography_context *next_mark(const litryn_text_itemization_
             {
                 continue;
             }
-            const litryn_typography_context *c = litryn_typography_context_at(
-                v->typography, litryn_text_place_context(place, supplier));
-            if (c && c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK &&
-                !same_note(cursor->previous, c))
+            const note_part c =
+                part_of(v->contexts, &cursor->context, litryn_text_place_context(place, supplier),
+                        LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK);
+            if (c.context && !same_note(cursor->previous, c))
             {
                 cursor->previous = c;
                 *at = place->logical + logical;
@@ -76,7 +94,7 @@ static const litryn_typography_context *next_mark(const litryn_text_itemization_
         cursor->entry = 0;
     }
     *at = SIZE_MAX;
-    return NULL;
+    return (note_part){0};
 }
 
 /* Independent flat oracle, including each mark's current binding. */
@@ -85,22 +103,24 @@ static bool marks_match(const litryn_text_itemization_view *v)
     litryn_text_cursor cursor = {0};
     size_t at;
     mark_cursor marks = {0};
-    const litryn_typography_context *previous = NULL;
+    litryn_typography_cursor contexts = {0};
+    note_part previous = {0};
     for (size_t i = 0; i < v->mapping_count; ++i)
     {
         const litryn_text_mapping m = litryn_text_mapping_at(v, &cursor, i);
-        const litryn_typography_context *c = litryn_typography_context_at(v->typography, m.context);
-        if (m.owner.domain == LITRYN_FLOW_GENERATED && m.logical_length && c &&
-            c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK && !same_note(previous, c))
+        const note_part c =
+            part_of(v->contexts, &contexts, m.context, LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK);
+        if (m.owner.domain == LITRYN_FLOW_GENERATED && m.logical_length && c.context &&
+            !same_note(previous, c))
         {
-            if (next_mark(v, &marks, &at) != c || at != m.logical_start)
+            if (next_mark(v, &marks, &at).context != c.context || at != m.logical_start)
             {
                 return false;
             }
             previous = c;
         }
     }
-    return !next_mark(v, &marks, &at);
+    return !next_mark(v, &marks, &at).context;
 }
 
 litryn_result litryn_layout_first_footnote(const litryn_text_layout_request *q, size_t *out)
@@ -131,23 +151,25 @@ litryn_result litryn_layout_first_footnote(const litryn_text_layout_request *q, 
     } while (0)
 
 /* The note whose body a paragraph is (LANGUAGE §8): the \\footnote its context is inside,
- * else null. */
-static const litryn_typography_context *note_body(const litryn_typography_result *t, size_t context)
+ * else none. */
+static note_part note_body(const litryn_typography_store *s, litryn_typography_cursor *cursor,
+                           size_t context)
 {
     for (size_t at = context; at != LITRYN_TYPOGRAPHY_NONE;)
     {
-        const litryn_typography_context *c = litryn_typography_context_at(t, at);
-        if (!c || (c->parent != LITRYN_TYPOGRAPHY_NONE && c->parent >= at))
+        const litryn_typography_context *c = litryn_typography_context_in(s, cursor, at);
+        const size_t parent = c ? litryn_typography_parent(c, at) : at;
+        if (parent != LITRYN_TYPOGRAPHY_NONE && parent >= at)
         {
-            return NULL;
+            break;
         }
         if (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE)
         {
-            return c;
+            return part_of(s, cursor, at, LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE);
         }
-        at = c->parent;
+        at = parent;
     }
-    return NULL;
+    return (note_part){0};
 }
 
 /* Footnotes (LANGUAGE §8; litryn_paragraph_flow.note_bodies): the bodies' paragraphs, which the
@@ -173,7 +195,7 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
     mark_cursor cursor = {0};
     size_t marks = 0;
     size_t logical;
-    while (next_mark(&iv, &cursor, &logical))
+    while (next_mark(&iv, &cursor, &logical).context)
     {
         ++marks;
     }
@@ -192,16 +214,17 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
     cursor = (mark_cursor){0};
     /* The bodies, notes in their marks' order. */
     size_t note = 0;
-    const litryn_typography_context *open = NULL;
+    note_part open = {0};
+    litryn_typography_cursor contexts = {0};
     bool paired = true;
     size_t first_body = f->paragraphs;
     litryn_text_cursor placed = {0};
     for (size_t i = 0; i < f->paragraphs; ++i)
     {
-        const litryn_typography_context *owner =
-            note_body(iv.typography, litryn_text_paragraph_at(&iv, &placed, i).context);
+        const note_part owner =
+            note_body(iv.contexts, &contexts, litryn_text_paragraph_at(&iv, &placed, i).context);
         bodies[i] = 0;
-        if (!owner)
+        if (!owner.context)
         {
             paired &= first_body == f->paragraphs; /* The bodies are the last paragraphs. */
             continue;
@@ -257,6 +280,7 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
         }
         return LITRYN_OK;
     }
+    f->note_paragraph = first_body;
     f->flow.note_measure = narrowest;
     /* The bodies: no spacing, no keep; the gap above an area is the first body's before-space. */
     /* The gap: the first body paragraph's before-space that is no marker's (a marker has none). */
@@ -272,76 +296,26 @@ litryn_result litryn_frame_notes(frame_composition *f, const litryn_typesetting_
     return LITRYN_OK;
 }
 
-/* The plan's footnotes from composition (litryn_publishing_flow_plan.areas): the areas, each
- * mark's line and each note's first line. */
+/* The plan's footnotes from composition (litryn_publishing_flow_plan.areas): the areas, and where
+ * the bodies' lines begin. */
 litryn_result litryn_frame_notes_plan(frame_composition *f,
                                       const litryn_paragraph_optimizer_view *selected)
 {
-    const size_t count = f->flow.note_count;
     f->area_count = selected->area_count;
     FRAME_TRY(litryn_frame_allocate(f, f->area_count, sizeof(*f->areas),
                                     _Alignof(litryn_publishing_flow_area), (void **)&f->areas));
     for (size_t k = 0; k < f->area_count; ++k)
     {
-        f->areas[k] = (litryn_publishing_flow_area){.column = selected->areas[k].region,
-                                                    .height = selected->areas[k].height};
-    }
-    FRAME_TRY(litryn_frame_allocate(f, count, sizeof(size_t), _Alignof(size_t),
-                                    (void **)&f->note_mark_lines));
-    FRAME_TRY(litryn_frame_allocate(f, count, sizeof(size_t), _Alignof(size_t),
-                                    (void **)&f->note_starts));
-    /* The bodies' first paragraph, and each note's first line: its first paragraph's. */
-    f->note_paragraph = f->paragraphs;
-    litryn_paragraph_line_reader choices = {.result = selected->result};
-    unsigned note = 0;
-    for (size_t i = 0; i < selected->paragraph_count; ++i)
-    {
-        const litryn_paragraph_selection *choice = litryn_paragraph_selection_read(&choices, i);
-        const size_t pi = choice->input_paragraph;
-        if (pi != i || pi >= f->flow.note_body_count)
+        litryn_note_area_place area;
+        if (!litryn_note_area_nth(selected->areas, k, &area))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const unsigned body = f->flow.note_bodies[pi];
-        if (body && f->note_paragraph == f->paragraphs)
-        {
-            f->note_paragraph = pi;
-        }
-        if (body && body != note)
-        {
-            if (note >= count || body != note + 1 || !choice->line_count)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            f->note_starts[note] = choice->first_line;
-            note = body;
-        }
+        f->areas[k] =
+            (litryn_publishing_flow_area){.column = area.region, .height = area.fill.height};
     }
-    if (note != count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Each mark's line: the text line whose bytes hold it. */
-    litryn_paragraph_line_reader reader = {.result = selected->result};
-    size_t line = 0;
-    for (size_t k = 0; k < count; ++k)
-    {
-        const size_t mark = f->flow.note_marks[k];
-        while (line < f->note_starts[0])
-        {
-            const litryn_paragraph_line_position l = litryn_paragraph_position_read(&reader, line);
-            if (l.logical_start <= mark && mark < l.consumed_boundary)
-            {
-                break;
-            }
-            ++line;
-        }
-        if (line == f->note_starts[0])
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        f->note_mark_lines[k] = line;
-    }
+    f->note_line =
+        litryn_paragraph_note_read(selected->result, 0, f->flow.note_marks[0]).first_line;
     return LITRYN_OK;
 }
 

@@ -8,6 +8,17 @@ import { editRefusal } from './session_refusals';
 import { type Session, phase, renderAsked, waitQuery, waitTurn } from './session_state';
 
 const READ_ONLY = ['export', 'mark'];
+/** Nobody presses this one: where the caret stands now (core/visual_leave.ts). It says nothing. */
+const LEAVE = 'paragraph-leave';
+/** Made over the page as it stands, which is drawn anew only for what they commit. */
+const OVER_PAGE = ['visual', LEAVE];
+/** Settings of whole paragraphs. */
+const PARAGRAPH = [
+    'paragraph-fields',
+    'paragraph-composition',
+    'paragraph-style',
+    'paragraph-kind',
+];
 const isHistory = (kind: string) => kind === 'undo' || kind === 'redo';
 
 /** Whether the press still waits. Undo and Redo show the press taken at once; they wait out a
@@ -62,15 +73,23 @@ function report(s: Session, kind: string, next: Snapshot, onPage: boolean) {
         const { from, to, object } = next.postSelection;
         if (object) deps.events.emit('history-object', { from, to, revision: next.revision });
     }
-    if (next.status)
-        deps.message(
-            next.editRefusal ? editRefusal(next.editRefusal) : say('session.change-refused'),
-        );
-    else {
-        deps.message('');
-        if (!READ_ONLY.includes(kind) && (kind !== 'visual' || next.committed))
-            scheduleRender(s, true);
+    // An object in text the change wrote is selected by where its call now starts, once the
+    // publication of exactly this revision is read.
+    if (!next.status && next.committed && typeof next.writtenObjectStart === 'number')
+        deps.events.emit('object-written', {
+            start: next.writtenObjectStart,
+            revision: next.revision,
+        });
+    if (next.status) {
+        if (kind !== LEAVE)
+            deps.message(
+                next.editRefusal ? editRefusal(next.editRefusal) : say('session.change-refused'),
+            );
+        return;
     }
+    if (kind !== LEAVE) deps.message('');
+    if (!READ_ONLY.includes(kind) && (!OVER_PAGE.includes(kind) || next.committed))
+        scheduleRender(s, true);
 }
 
 async function send(s: Session, kind: string, extra: Record<string, unknown>, onPage: boolean) {
@@ -80,7 +99,7 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
     state.busyYields = isHistory(kind);
     if (!READ_ONLY.includes(kind))
         state.unanswered = { text: kind === 'visual' ? String(extra.text ?? '') : '' };
-    const retiring = !['visual', ...READ_ONLY].includes(kind);
+    const retiring = ![...OVER_PAGE, ...READ_ONLY].includes(kind);
     if (retiring)
         deps.publication.retire(
             kind === 'composition' || kind === 'composition-record' || kind === 'language',
@@ -101,6 +120,7 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
         state.unanswered = null;
         state.reinstall = retiring && !!next.status && !next.committed;
         adopt(s, next);
+        if (next.committed && PARAGRAPH.includes(kind)) deps.input.paragraphSet(next.revision);
         if (!state.disconnected) report(s, kind, next, onPage);
         if (exchange) await adoptCarried(s, exchange);
         return next;
@@ -119,17 +139,23 @@ async function send(s: Session, kind: string, extra: Record<string, unknown>, on
     }
 }
 
+/** Where the press was: Undo and Redo keep the keyboard on the page when it held the caret there
+ * (report); the page with no caret (a frame or a setting chosen) leaves it to Source. A page
+ * another command is replacing shows none, and held one if it did when that was given. */
+function caretOnPage({ state, deps }: Session) {
+    const page = deps.publication.frame.contentWindow?.litrynPreview;
+    state.caretShown =
+        !!page?.selectionState().nativeSelection || (state.caretShown && !page?.isActive());
+    return deps.input.onPage && state.caretShown;
+}
+
 export async function command(s: Session, kind: string, extra: Record<string, unknown> = {}) {
     const { state, deps } = s;
     const intended = state.current && {
         document: state.current.document,
         revision: state.current.revision,
     };
-    // Where the press was: Undo and Redo keep the keyboard on the page when it held the caret
-    // there (report); the page with no caret (a frame or a setting chosen) leaves it to Source.
-    const onPage =
-        deps.input.onPage &&
-        !!deps.publication.frame.contentWindow?.litrynPreview?.selectionState().nativeSelection;
+    const onPage = caretOnPage(s);
     // Trust is bound to the Lua bytes (LANGUAGE §9): a press trusts the source it was pressed
     // on, its revision, or with unacknowledged input the text shown.
     const shown =
@@ -165,7 +191,7 @@ export async function command(s: Session, kind: string, extra: Record<string, un
     }
     const refused = refusal(s, kind, intended, shown);
     if (refused) {
-        deps.message(refused);
+        if (kind !== LEAVE) deps.message(refused);
         if (isHistory(kind) || kind === 'trust') {
             deps.status();
             void pump(s);

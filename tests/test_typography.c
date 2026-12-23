@@ -792,16 +792,16 @@ static bool properties_and_provenance(void)
     /* An inherited property is its parent's: up the parents to where it is set, its basis that
      * context's parent. */
     CHECK(pb.route == LITRYN_TYPOGRAPHY_INHERITED &&
-          litryn_typography_get_context(result.result, b.parent, &inherited) == LITRYN_OK);
-    size_t id = b.parent;
+          litryn_typography_get_context(result.result, b.parent.held, &inherited) == LITRYN_OK);
+    size_t id = b.parent.held;
     do
     {
         CHECK(litryn_typography_get_context(result.result, id, &local) == LITRYN_OK);
-        id = local.parent;
+        id = local.parent.held;
     } while (local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].route == LITRYN_TYPOGRAPHY_INHERITED);
     CHECK(local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].route == LITRYN_TYPOGRAPHY_LOCAL &&
           local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].parent_basis &&
-          local.parent != LITRYN_TYPOGRAPHY_NONE);
+          local.parent.held != LITRYN_TYPOGRAPHY_NONE);
     litryn_typography_destroy(result.result);
     destroy(&f);
     return true;
@@ -1546,7 +1546,7 @@ static bool document_defaults(void)
                               LITRYN_OK);
                         CHECK(litryn_typography_get_context(result.result, 1, &root_context) ==
                               LITRYN_OK);
-                        CHECK(root_context.parent == 0 &&
+                        CHECK(root_context.parent.held == 0 &&
                               size_is(baseline_context.values->font_size, scale * 5u, 36));
                         for (size_t i = 0; i < litryn_typography_fragment_count(result.result); ++i)
                         {
@@ -2054,13 +2054,15 @@ static litryn_result resolve_text(const char *text, litryn_allocator allocator, 
     return status;
 }
 
-/* Whether `b` holds `a`'s strings at their offsets (litryn_typography_store_strings). */
+/* Whether `b` holds `a`'s strings, or as many of them as it holds, at their offsets
+ * (litryn_typography_store_strings). */
 static bool same_strings(const litryn_typography_store *a, const litryn_typography_store *b)
 {
     litryn_vector bytes;
+    size_t count = 0;
     CHECK(litryn_vector_init(&bytes, litryn_allocator_system(), 1, 1) == LITRYN_OK &&
-          litryn_typography_store_strings(a, &bytes) == LITRYN_OK);
-    const bool same = litryn_typography_store_same_strings(b, bytes.data, bytes.length);
+          litryn_typography_store_strings(a, &count, &bytes) == LITRYN_OK && count != 0);
+    const bool same = litryn_typography_store_same_strings(b, bytes.data, bytes.length, count);
     litryn_vector_destroy(&bytes);
     return same;
 }
@@ -2068,21 +2070,22 @@ static bool same_strings(const litryn_typography_store *a, const litryn_typograp
 /* Whether every context of `a` reads its strings at the offsets its counterpart in `b` does. */
 static bool same_offsets(const litryn_typography_store *a, const litryn_typography_store *b)
 {
-    size_t na = 0;
-    size_t nb = 0;
-    const litryn_typography_context *ca = litryn_typography_store_contexts(a, &na);
-    const litryn_typography_context *cb = litryn_typography_store_contexts(b, &nb);
-    CHECK(na == nb && na != 0);
-    for (size_t i = 0; i < na; ++i)
+    const size_t count = litryn_typography_store_count(a);
+    litryn_typography_cursor at_a = {0};
+    litryn_typography_cursor at_b = {0};
+    CHECK(count == litryn_typography_store_count(b) && count != 0);
+    for (size_t i = 0; i < count; ++i)
     {
-        const litryn_typography_values *u = ca[i].values;
-        const litryn_typography_values *v = cb[i].values;
+        const litryn_typography_context *ca = litryn_typography_context_in(a, &at_a, i);
+        const litryn_typography_context *cb = litryn_typography_context_in(b, &at_b, i);
+        const litryn_typography_values *u = ca->values;
+        const litryn_typography_values *v = cb->values;
         CHECK(!memcmp(&u->font_family, &v->font_family, sizeof(u->font_family)) &&
               !memcmp(&u->language, &v->language, sizeof(u->language)) &&
               !memcmp(&u->features, &v->features, sizeof(u->features)) &&
               !memcmp(&u->math_font, &v->math_font, sizeof(u->math_font)) &&
-              ca[i].semantic_text == cb[i].semantic_text &&
-              ca[i].semantic_text_length == cb[i].semantic_text_length);
+              ca->semantic_text == cb->semantic_text &&
+              ca->semantic_text_length == cb->semantic_text_length);
     }
     return true;
 }
@@ -2119,18 +2122,21 @@ static bool store_strings(void)
         s[i] = litryn_typography_store_of(r[i].result);
     }
     /* Each distinct string once: "Alpha Sans", asked for twice, is held once. */
-    size_t length = 0;
-    const unsigned char *text = litryn_typography_store_text(s[0], &length);
+    litryn_vector told;
+    size_t count = 0;
+    CHECK(litryn_vector_init(&told, system, 1, 1) == LITRYN_OK &&
+          litryn_typography_store_strings(s[0], &count, &told) == LITRYN_OK);
     size_t found = 0;
-    for (size_t at = 0; at + 10 <= length; ++at)
+    for (size_t at = 0; at + 10 <= told.length; ++at)
     {
-        found += !memcmp(text + at, "Alpha Sans", 10);
+        found += !memcmp((const char *)told.data + at, "Alpha Sans", 10);
     }
+    litryn_vector_destroy(&told);
     CHECK(found == 1);
     CHECK(same_strings(s[0], s[1]) && same_offsets(s[0], s[1]));
     CHECK(same_strings(s[0], s[2]));
     CHECK(!same_strings(s[0], s[3]));
-    CHECK(!litryn_typography_store_same_strings(s[0], NULL, 0));
+    CHECK(!litryn_typography_store_same_strings(s[0], NULL, 0, 1));
     /* Distinct records change nothing of the strings. */
     fixture fd;
     CHECK(create(&fd, base, 0));

@@ -229,7 +229,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
         assert(r.committed);
         assert.equal(r.steps, 1);
         const arranged = Buffer.from(
-            source.toString().replace('\\frame(frame,', '\\frame(frame,columns:2,'),
+            source.toString().replace('\\frame(frame,', '\\frame(frame, columns: 2,'),
         ).toString('base64');
         assert.equal(r.source, arranged);
         r = await w.request(50, 1, 8, 7, properties);

@@ -2729,8 +2729,10 @@ assert.equal(scopeResult.composition.scopes[3], 4);
         /Invalid composition scope/,
     );
 }
-// Words 220..239 are the 20 field suppliers (0 engine to 5 enclosing); 240..242, 200..202, 209..214
-// and 123..125 are reserved zero; word 121 is a refused reveal's pending page, one-based.
+// Words 220..239 are the 20 field suppliers (0 engine to 5 enclosing); 240..242, 200..202 and
+// 210..214 are reserved zero; word 121 is a refused reveal's pending page, one-based. Words 123 to
+// 125 and 209 are the clipboard's: a copy's source length, and why a paste's source gave way to its
+// text, with the bytes of it that is.
 // Words 191..198 are the origins of fields 16 to 19 (the scoring's penalties, the direction and
 // the composer), after the first sixteen's at 80..111; word 199 is the composer, 1 line.
 // Word 203 is a closed tree refusal; word 204 names a refused Open's file, one-based.
@@ -2788,15 +2790,19 @@ for (const [at, v] of [
     // Field 206 is a refused change's problem: a code outside 3001-3999 is
     // refused.
     [206, 1],
-    // Words 123-125 are reserved zero.
+    // A copy's source is within its clipboard's bytes, a paste's reason is a closed one, and the
+    // bytes it names run forward.
     [123, 1],
+    [124, 255],
+    [124, 2999 * 256],
     [125, 1],
+    [209, 65537],
 ]) {
     const bad = Buffer.from(scoped);
     bad.writeBigUInt64BE(BigInt(v), at * 8);
     assert.throws(
         () => decodeResponse(bad, { protocol: 35, op: 57 }),
-        /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage/,
+        /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage|Invalid paste/,
     );
 }
 {

@@ -1,7 +1,7 @@
 // An object's menu opened on the page (EDITOR_APP "Object menu"): a right click, the Menu key or
 // Shift+F10 choose the object and open its menu, at the pointer or, from the keys, below the
 // object. During a gesture, or while the page is about to change, they do nothing.
-import type { CanvasObject } from '../../edits/object_change';
+import type { CanvasChoice } from '../../edits/object_change';
 import type { Installation } from './installation';
 import type { Handles } from './object_handles';
 
@@ -42,16 +42,19 @@ function onMenu(layer: SVGGElement, open: (at: At, pointed: boolean) => void, si
     );
 }
 
-/** A page object's menu: the object chosen first. */
-export function pageObjectMenu(h: Handles, object: CanvasObject, layer: SVGGElement) {
+/** A page object's or group's menu: it is chosen first. */
+export function pageObjectMenu(h: Handles, object: CanvasChoice, layer: SVGGElement) {
     const { inst } = h;
     onMenu(
         layer,
         (at, pointed) => {
             if (h.gestures.drag || !inst.kept()) return;
-            h.choose(object);
+            const choosing = h.choose(object);
             if (pointed) layer.focus({ preventScroll: true });
-            inst.ports.menu?.(at, layer);
+            // Its menu offers the commands of the selection it then is.
+            void Promise.resolve(choosing).then((chosen) => {
+                if (chosen !== false) inst.ports.menu?.(at, layer);
+            });
         },
         inst.signal,
     );

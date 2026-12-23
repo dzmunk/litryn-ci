@@ -97,6 +97,9 @@ litryn_result litryn_input_paragraph_length(const litryn_text_itemization_view *
 litryn_quantity_length litryn_input_default_leading(void);
 litryn_result litryn_input_leading_strut(litryn_layout_unit leading,
                                          litryn_line_geometry_strut *out);
+/* Whether paragraph `i` has another after it in its own text: a footnote's body is a text of its
+ * own, after the text its mark stands in. */
+bool litryn_input_goes_on(const litryn_text_itemization_view *iv, size_t i);
 bool litryn_input_apart(const litryn_text_itemization_view *iv, size_t i);
 const litryn_paragraph_box *litryn_input_paragraph_box(const litryn_text_itemization_view *iv,
                                                        size_t i);
@@ -115,6 +118,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                                             const litryn_publishing *publishing);
 litryn_result litryn_input_figure_nudge(const litryn_quantity_length nudge[2],
                                         litryn_layout_unit out[2]);
+/* Whether a paragraph is a footnote's body: a \\footnote's context holds it. */
 bool litryn_input_footnote_body(const litryn_text_itemization_view *items, size_t paragraph);
 void litryn_layout_inputs_drop(layout_inputs *in);
 litryn_result litryn_input_declared_strut(void *user,

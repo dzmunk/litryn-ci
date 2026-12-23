@@ -93,6 +93,8 @@ typedef enum edit_class
                              rewrote the separator */
     CLASS_BLANK_ENDPOINT, /* a range starting or ending at a `\blankline` marker: the marker goes
                              with what is taken there (EDITING "The general edit") */
+    CLASS_OWN_LINE,       /* an empty text's first words stand on a line of their own (EDITING
+                             "Written source"); the former route wrote them between the braces */
     /* The former route admitted what the contract refuses: */
     CLASS_INSIDE_GRAPHEME, /* the caret stood inside a grapheme: between a space (an explicit
                               one too) and the combining mark shaped apart from it, as the
@@ -111,9 +113,9 @@ typedef enum edit_class
 } edit_class;
 
 static const char *const class_names[CLASS_COUNT] = {
-    "same",           "line ending",     "story emptied", "no vacancy",  "gap target",
-    "no stop",        "visible no-op",   "admits",        "seam spaces", "marker side",
-    "blank endpoint", "inside grapheme", "across texts",  "joined"};
+    "same",           "line ending",   "story emptied",   "no vacancy",   "gap target",
+    "no stop",        "visible no-op", "admits",          "seam spaces",  "marker side",
+    "blank endpoint", "own line",      "inside grapheme", "across texts", "joined"};
 
 typedef struct edit_case
 {

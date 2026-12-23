@@ -41,5 +41,6 @@ export function lineTurner(commands: Registry, refused: (reason: string) => void
             })
             .then((outcome) => {
                 if (outcome.kind === 'refused') refused(outcome.reason);
+                return outcome.kind !== 'refused';
             });
 }

@@ -8,7 +8,9 @@ import { mountOutline } from './outline_mount';
 import { showAdded } from './ui/canvas/show_object';
 import { historyFollower } from './ui/canvas/history_follow';
 import { listenToPageObjects } from './commands/page_objects';
-import { drawnFrame, objectByKey, followObject, type CanvasObject } from './edits/object_change';
+import { type KeyedChange, whyNot } from './commands/object_actions';
+import { drawnFrame, objectByKey, followObject, type CanvasChoice } from './edits/object_change';
+import { isGroup } from './edits/group_choice';
 import { objectPreviews } from './ui/canvas/object_previews';
 import { inTextOutline } from './ui/canvas/in_text_outline';
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
@@ -29,7 +31,7 @@ import type { DrawnRequest } from './ui/canvas/drawn_shape';
 import { lineTurner, objectMenuPort } from './ui/canvas/menu_ports';
 import { textMenuPress } from './ui/canvas/text_menu_press';
 import { flowStatus, lastFrame, showCapacity, storyCapacity } from './ui/pages/story_capacity';
-import type { PageAction } from './state/events';
+import type { ImageReplace, PageAction } from './state/events';
 import {
     frameTextStates,
     signedInches,
@@ -368,7 +370,7 @@ export function createPublishing(
         }
         // The controls follow the graph of the current source: a read of it (a publication's, the
         // selection's typography once typing rests) leaves them as they are, so a click then is
-        // not lost. What they ask waits the read out (workspaceChange, the source barrier).
+        // not lost. What they ask waits the read out (`keyed`, the source barrier).
         const available = key === sourceKey() && graph?.outcome === 0;
         const hasStory = available && !!graph?.stories.length;
         // Steady while a key lands and the graph is read again (an action meanwhile is refused).
@@ -430,14 +432,26 @@ export function createPublishing(
             guidesOnly: !frameMode,
         });
     }
+    // The graph the stories' rows were drawn from, which a press on one names its story on.
+    let capacityGraph: PublishingState | null = null;
+    /** Chooses story `id`'s controls; '' (nothing to say). */
+    function chooseStory(id: string) {
+        choice.value = id;
+        if (graph?.outcome === 0) sync();
+        void composer.request();
+        choice.focus();
+        return '';
+    }
     const capacityLists = {
         stories: $('publishing-story-status'),
-        pick: (story: string) => {
-            if (!idle() || pendingInput()) return text('publishing-action-error', busy().message);
-            choice.value = story;
-            if (graph?.outcome === 0) sync();
-            void composer.request();
-            choice.focus();
+        // A row chooses its story at once on the graph it was drawn from while nothing is in
+        // flight; else once the reading at the session's revision has it (commands/object_pick.ts).
+        pick(story: string) {
+            const now = key === sourceKey() && graph === capacityGraph && graph;
+            if (now && idle() && !pendingInput()) return void chooseStory(story);
+            const find = (read: PublishingState) => read.stories.find((s) => s.id === story)?.id;
+            const take = async (id: string) => (await graphOf(sourceKey()), chooseStory(id));
+            void picks.later({ find, seen: capacityGraph, take });
         },
         show: (story: string) => void picks.later({ find: (read) => lastFrame(read, story) }),
     };
@@ -451,6 +465,8 @@ export function createPublishing(
                 ? ports.frame.contentWindow?.litrynPreview?.publishing?.()
                 : null;
         const reports = storyCapacity(currentGraph, native);
+        // The rows stand for this graph too when it lists the same stories.
+        capacityGraph = currentGraph;
         const signature = JSON.stringify(reports);
         if (signature === capacityKey) return;
         capacityKey = signature;
@@ -679,12 +695,16 @@ export function createPublishing(
         },
         say: (why) => text('publishing-canvas-error', why),
     });
-    function selectOnCanvas(frame: CanvasObject, open = true) {
+    function selectOnCanvas(frame: CanvasChoice, open = true) {
         if (!graph) return;
         selectedRows = null;
         selectedObject = objectKey(frame);
-        ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
         selectedPage = graph.pages[frame.page].id;
+        // A group pressed on its page is chosen as a press on its row in Layers chooses it.
+        const key = selectedObject;
+        if (isGroup(frame))
+            return loadLayers().then(() => key === selectedObject && !!layers?.pick(key, false));
+        ports.showObject(objectSubject(graph, selectedObject, readPublication), true);
         layers?.chooseCanvas(selectedObject);
         if (open) {
             // Closed and hidden at once (its toggle event, which hides it too, comes a task later).
@@ -712,9 +732,9 @@ export function createPublishing(
         select: (frame) => {
             if ((reached = !frameMode))
                 ports.frame.contentWindow?.litrynPreview?.clearSelection?.();
-            selectOnCanvas(frame);
+            return selectOnCanvas(frame);
         },
-        toggleChosen: (object) => void loadLayers().then(() => layers?.toggle(objectKey(object))),
+        toggleChosen: (object) => void loadLayers().then(() => layers?.pick(objectKey(object))),
         // The Text tool's press on a shape or picture, or Escape in a frame's text: the Select
         // tool with it chosen, the caret dropped (EDITOR_APP "One tool for text and objects").
         pick: picks.pick,
@@ -737,14 +757,14 @@ export function createPublishing(
             openProperties();
             return ports.commands.run('object.select-in-text', key);
         },
-        leaveInText: (after) => {
+        leaveInText: (after, stays) => {
             // The press goes to the text, as a click beside a drawn shape does in a word processor:
             // the Text tool, and the caret the press placed told again once the object is chosen
             // no more (it was kept beside the object while it stood chosen).
             const left = reached && !frameMode;
             if (left) [reached, selectedObject] = [false, ''];
-            if (!after && ports.store.get().selection.subject.kind !== 'in-text')
-                return left ? refreshPublishing() : undefined;
+            const chosen = after || ports.store.get().selection.subject.kind === 'in-text';
+            if (!chosen && (stays || !frameMode)) return left ? refreshPublishing() : undefined;
             frameMode = false;
             tool = 'select';
             void ports.commands.run('object.leave-in-text', after).then(() => refreshPublishing());
@@ -759,14 +779,8 @@ export function createPublishing(
                 text('publishing-canvas-error', message);
         },
         refusedText: (frame) => textRefused(frame),
-        relationship(bound, intention, captured) {
-            pendingRelationship = {
-                bound,
-                intention,
-                document: captured.document,
-                revision: captured.revision,
-                key: captured.key,
-            };
+        relationship(bound, intention, { document, revision, key }) {
+            pendingRelationship = { bound, intention, document, revision, key };
             relationshipsRender();
         },
         async change(intention, captured) {
@@ -776,10 +790,12 @@ export function createPublishing(
                 if (canvasKey() !== captured.key) throw refusal('publishing.select-again');
                 followWrap(intention);
                 await ports.changePublishing(intention, captured.document, captured.revision);
+                return true;
             } catch (error) {
                 follow = null;
                 if (ports.current?.document === captured.document && action === attempt)
                     text('publishing-canvas-error', shown(error));
+                return false;
             } finally {
                 sync();
                 void read();
@@ -997,14 +1013,12 @@ export function createPublishing(
                 for (const name of ['pointerdown', 'keydown', 'pointerup', 'keyup'])
                     root.addEventListener(
                         name,
-                        () => {
+                        (event) => {
                             userInteraction();
+                            if (name === 'pointerdown') canvas.pressed(event);
                             if (name.endsWith('up')) queueMicrotask(() => sync());
                         },
-                        {
-                            capture: true,
-                            signal: focusLifetime!.signal,
-                        },
+                        { capture: true, signal: focusLifetime!.signal },
                     );
         }
         if (
@@ -1097,7 +1111,7 @@ export function createPublishing(
     /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
      * read or a publication on its way to the page is waited for, not lost to; a source changed
      * since the handle stood is said. */
-    async function editFrame(frame: CanvasObject, captured: string) {
+    async function editFrame(frame: CanvasChoice, captured: string) {
         if (!('story' in frame)) return;
         try {
             for (let turns = 0; !idle() || !ports.upToDate() || pendingInput(); ) {
@@ -1135,63 +1149,33 @@ export function createPublishing(
             if (sourceKey() !== captured) throw changed();
         }
     }
-    /** Bind the picker before reading the file, and check the same selection after it. */
-    async function replaceImage(asked: { key: string; document: string; file: File }) {
+    /** A change pressed on the page or in Pages, written by the one rule (commands/pressed.ts): it
+     * waits for what is in flight and for the reading at the session's revision, is planned there
+     * by the keys it names, and says on the canvas line why it did nothing, while its document is
+     * the one shown. Whether it was written. */
+    async function keyed(asked: KeyedChange) {
+        const on = asked.document ?? documentId;
+        const here = () => on === ports.current?.document;
+        for (const line of here() ? ['publishing-action-error', 'publishing-canvas-error'] : [])
+            text(line, '');
         try {
-            const subject = ports.store.get().selection.subject;
-            const captured = canvasKey();
-            if (!captured) throw busy();
-            const current = () =>
-                ports.current?.document === asked.document &&
-                ports.store.get().selection.subject === subject &&
-                canvasKey() === captured;
-            if (subject.kind !== 'object' || subject.key !== asked.key || !current())
-                throw refusal('publishing.select-again');
-            const plan = await replacementPlan(asked.file, asked.key);
-            if (!plan) return;
-            if (!current() || graph?.outcome !== 0) throw refusal('publishing.select-again');
-            await workspaceChange(plan(graph));
-        } catch (error) {
-            text('publishing-canvas-error', shown(error));
-        }
-    }
-    async function workspaceChange(
-        change: PublishingChange,
-        context?: CanvasContext,
-        handed?: () => void,
-    ) {
-        const current = ports.current,
-            captured = sourceKey();
-        try {
-            // changePublishing waits out a background query behind its source barrier; a
-            // control's change waits for the graph of the source it was asked on.
-            if (
-                !current ||
-                ports.disconnected ||
-                ports.sourceComposition ||
-                ports.pending.length ||
-                pendingInput() ||
-                (context && canvasKey() !== context.key)
-            )
-                throw busy();
-            if (!context) await graphOf(captured);
-            if (key !== captured || graph?.outcome !== 0 || ports.pending.length || pendingInput())
-                throw busy();
-            text('publishing-action-error', '');
-            text('publishing-canvas-error', '');
-            // Handed once asked, not once done: the change waits on the source barrier behind a
-            // completion, which waits for the canvas to let it go.
-            const changed = ports.changePublishing(change, current.document, current.revision);
-            handed?.();
-            await changed;
-            return true;
-        } catch (error) {
-            if (current?.document === ports.current?.document)
-                text('publishing-canvas-error', shown(error));
-            return false;
+            const why = await whyNot(ports.commands.run('object.change', asked));
+            if (why && here()) text('publishing-canvas-error', why);
+            return !why;
         } finally {
             sync();
             void read();
+        }
+    }
+    /** Replace: the file goes to the picture whose picker it was chosen in, by the key and graph
+     * it was read on, whatever was selected or read while it was chosen and read. */
+    async function replaceImage({ key, document, seen, file }: ImageReplace) {
+        try {
+            const plan = await replacementPlan(file, key);
+            if (!plan) return;
+            await keyed({ document, seen, keys: [key], plan });
+        } catch (error) {
+            if (document === ports.current?.document) text('publishing-canvas-error', shown(error));
         }
     }
     /** A line drawn in text across, up or left was written as the box it takes (the engine writes
@@ -1223,13 +1207,15 @@ export function createPublishing(
         frameMode = true;
         refreshPublishing();
     }
-    function beginThread(object: CanvasObject) {
+    function beginThread(object: CanvasChoice) {
         if (!('story' in object)) return;
         threadAfter = object.id;
         setTool('frame');
     }
-    // `handed` is called once the session has the change: until then a completion's publication,
-    // which would refuse it, waits.
+    // An object drawn or placed on page `page` of `context`, written by the one rule (`keyed`) on
+    // that page, by its key: it waits for what is in flight, and is refused only where that key
+    // may now name another page. `handed` is called once it no longer needs the publication it
+    // was drawn on, before it waits, so a completion's publication meanwhile is adopted.
     async function createObject(
         page: number,
         bounds: number[],
@@ -1250,13 +1236,12 @@ export function createPublishing(
         const pageId = original.pages[page]?.id;
         if (!pageId) return text('publishing-canvas-error', say('editor.changed-meanwhile'));
         try {
-            let change: PublishingChange;
-            if (activeTool === 'frame') {
-                change = drawnFrame(original, pageId, q, after);
-            } else if (activeTool === 'image') {
+            let change: PublishingChange | null = null;
+            if (activeTool === 'image') {
                 const data = await imageData(file);
-                // A background read in flight is no change: workspaceChange waits it out.
-                if (canvasKey() !== context.key || tool !== activeTool || placing !== file)
+                // Another tool or file chosen while its bytes were read cancels it; work in flight
+                // does not.
+                if (tool !== activeTool || placing !== file)
                     throw refusal('publishing.place-cancelled');
                 change = {
                     kind: 'image-edit',
@@ -1290,9 +1275,18 @@ export function createPublishing(
                     ],
                     rgb: [0, 0, 0],
                 };
-            } else return;
-            const drawnFrom = run && inText ? ports.view.state.doc.toString() : '';
-            if (await workspaceChange(change, context, handed)) {
+            } else if (activeTool !== 'frame') return;
+            // A frame threads after the one it continues, as the graph at the session's revision
+            // has it; the source before the change is where a line in text is written.
+            let drawnFrom = '';
+            const plan = (now: PublishingState) => {
+                if (run && inText) drawnFrom = ports.view.state.doc.toString();
+                return change ?? drawnFrame(now, pageId, q, after);
+            };
+            handed();
+            const keys = after ? [pageId, after] : [pageId];
+            const again = 'canvas.draw-again';
+            if (await keyed({ document: context.document, seen: original, keys, plan, again })) {
                 if (run && inText) await turnDrawnLine(drawnFrom, bounds);
                 threadAfter = '';
                 placing = null;
@@ -1321,9 +1315,10 @@ export function createPublishing(
                 frameMode = activeTool !== 'frame';
                 tool = 'select';
                 refreshPublishing();
-                // A shape drawn into text is selected, as a word processor selects what was just
-                // drawn, so Properties offers its wrap and paint at once.
-                if (inText && activeTool !== 'frame' && activeTool !== 'image')
+                // A shape drawn into text is selected with Properties open (history_follow.ts); a
+                // line turned to its run in a second step is found where it is painted.
+                if (inText && activeTool !== 'frame' && activeTool !== 'image') openProperties();
+                if (inText && run)
                     void drawnShapes().then(({ selectDrawn }) =>
                         selectDrawn(
                             () => ports.frame,
@@ -1332,10 +1327,7 @@ export function createPublishing(
                                 ports.current?.document === context.document &&
                                 frameMode &&
                                 tool === 'select',
-                            (key) => {
-                                openProperties();
-                                return ports.commands.run('object.select-in-text', key);
-                            },
+                            (key) => ports.commands.run('object.select-in-text', key),
                         ),
                     );
                 return true;
@@ -1411,25 +1403,28 @@ export function createPublishing(
         $('publishing-canvas-error').textContent || say(key);
     async function addPage() {
         if (!selectedPage) return say('editor.no-document');
-        const add = () => workspaceChange({ kind: 'page-create', pageId: selectedPage });
+        const asked = { kind: 'page-create', pageId: selectedPage } as const;
+        const add = () => keyed({ asked, seen: graph });
         const read = () => graphOf(sourceKey());
         const added = await showAdded(() => ports.frame, add, read);
         return added ? '' : refusedWith('publishing.page-not-added');
     }
     $('pages-add').addEventListener('click', () => void addPage());
-    /** Deletes the selected designed page with all it holds, one Undo step; '' or why not. */
+    /** Deletes the selected designed page with all it holds, one Undo step; '' or why not. It
+     * waits for what is in flight and deletes that page as the reading at the session's revision
+     * has it. */
     async function deletePage() {
-        const page = graph?.pages.find((p) => p.id === selectedPage);
-        if (!graph || !page) return say('editor.still-updating');
-        // A paginate's page is its text's; the blank before a spread is none of the source's.
-        if (page.flow !== null || page.opening === 'blank')
-            return say('publishing.page-delete-made');
-        return (await workspaceChange({
-            kind: 'page-tree',
-            action: 'page-delete',
-            ids: [],
-            target: page.id,
-        }))
+        const target = selectedPage;
+        if (!target) return say('editor.no-document');
+        const plan = (now: PublishingState): PublishingChange => {
+            const page = now.pages.find((p) => p.id === target);
+            if (!page) throw refusal('publishing.page-gone');
+            // A paginate's page is its text's; the blank before a spread is none of the source's.
+            if (page.flow !== null || page.opening === 'blank')
+                throw refusal('publishing.page-delete-made');
+            return { kind: 'page-tree', action: 'page-delete', ids: [], target };
+        };
+        return (await keyed({ seen: graph, keys: [target], plan }))
             ? ''
             : refusedWith('publishing.page-not-deleted');
     }

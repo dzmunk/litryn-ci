@@ -76,6 +76,9 @@ typedef struct litryn_publishing_flow_position
     litryn_layout_unit block_start; /* Column-local; virtual suffix has its own origin. */
     size_t
         lane; /* A split paragraph's lane in the column (litryn_publishing_flow_split); else 0. */
+    /* A list's marker's line: how many lines after it the line it marks is, whose position this
+     * is and whose baseline it stands on; else 0. */
+    size_t marks;
 } litryn_publishing_flow_position;
 
 /* A paragraph's lanes (`split`, LANGUAGE §4): `lanes` (zero: none, else 2 or more) of one width,
@@ -162,6 +165,12 @@ typedef struct litryn_publishing_flow_area
     size_t column;
     litryn_layout_unit height;
 } litryn_publishing_flow_area;
+
+/* A footnote in a plan's lines: the text's line its mark stands in, and its own first line. */
+typedef struct litryn_publishing_flow_note
+{
+    size_t mark_line, first_line;
+} litryn_publishing_flow_note;
 
 /* Where composition had a paragraph start, in the coordinates of its positions (`column`, `from`),
  * and, when it kept the paragraphs [paragraph, end), `end` at most the limit asked for, as its last
@@ -284,14 +293,15 @@ typedef struct litryn_publishing_flow_plan
      * wide as the thread's narrowest column from its left, note_gap and then `height` of note
      * lines, which holds its text above it; the notes' lines
      * name those columns (the thread's columns and then the areas, the virtual suffix after both),
-     * each line's block_start counted from the area's top, the gap included. note_count notes: the
-     * line holding each one's mark (note_mark_lines) and its first line (note_starts). A note's
+     * each line's block_start counted from the area's top, the gap included. note_count notes,
+     * asked for by number (note_at), both of their lines ascending. A note's
      * first line, placed, stands in the area of its mark's line's column, and the notes' lines
      * follow one another through the areas; all of them are unplaced when any text line is. */
     const litryn_publishing_flow_area *areas;
     size_t area_count;
     litryn_layout_unit note_gap;
-    const size_t *note_mark_lines, *note_starts;
+    litryn_publishing_flow_note (*note_at)(const void *user, size_t note);
+    const void *note_user;
     size_t note_count;
     size_t note_paragraph; /* The bodies' first paragraph, the text's paragraphs before it. */
 } litryn_publishing_flow_plan;

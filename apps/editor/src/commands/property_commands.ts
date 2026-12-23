@@ -1,7 +1,7 @@
 // The commands Properties' fields run: each committed field is one checked source edit and one
 // Undo step, refused with a reason the field shows under itself.
 import { ChangeRefused } from '../core/session_publishing';
-import { refusal, say, shown } from '../messages/say';
+import { Refusal, refusal, say, shown } from '../messages/say';
 import type { IdentityField } from '../protocol';
 import type { Outcome } from '../state/slices';
 import { admit } from './document_commands';
@@ -10,9 +10,16 @@ import { base64Encode } from '../edits/base64';
 
 export const refused = (reason: string): Outcome => ({ kind: 'refused', reason });
 
+/** How often a reading is asked, each once the work before it has landed, before the change
+ * says the document is still updating: typing that goes on lands between them. */
+const READS = 8;
+
 /** The publishing graph of `document` at the session's revision, read again when the one held is
  * older: a change that rewrites a whole list or call (a shape's lengths, a page's decorations)
- * is planned on what the source now says. Throws when it cannot be read. */
+ * is planned on what the source now says. A reading another owner has in flight (the page's own,
+ * once an edit lands) is waited for, and taken when it is of that revision; one refused or left
+ * behind by work that came meanwhile is asked again once that work has landed. Throws when it
+ * cannot be read. */
 export async function currentGraph(context: CommandContext, document: string) {
     const { session, queries } = context.services;
     const at = () => {
@@ -25,11 +32,22 @@ export async function currentGraph(context: CommandContext, document: string) {
             ? read.graph
             : null;
     };
-    if (session.current?.document !== document) throw refusal('editor.other-document');
-    if (!at()) await queries.publishing();
-    const graph = at();
-    if (!graph) throw refusal('editor.still-updating');
-    return graph;
+    for (let reads = 0; ; reads++) {
+        if (session.current?.document !== document) throw refusal('editor.other-document');
+        const graph = at();
+        if (graph) return graph;
+        if (reads === READS) throw refusal('editor.still-updating');
+        await session.waitSlot();
+        if (at()) continue;
+        const failed = await queries.publishing().then(
+            () => null,
+            (error: unknown) => error,
+        );
+        if (at()) continue;
+        if (failed && reads + 1 === READS) throw failed;
+        const blocked = await admit(context.services, true);
+        if (blocked) throw new Refusal(blocked);
+    }
 }
 
 /** The edit, once the document admits a command, as an outcome. A refusal that says why shows

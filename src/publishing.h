@@ -981,7 +981,8 @@ bool litryn_publishing_text_places_equal(const litryn_publishing_text_place *a,
  * `link`th (from zero) of story `story`'s frames, on that frame's page, and its wrap (kind, side
  * and gap; `value` where it is written). The text of every frame on that page whose columns the
  * box meets goes around it, as around a page object's (litryn_publishing_wraps). `frame` is that
- * frame's row, which a graph keeping the place finds (and the scene finding it gives). */
+ * frame's row, which a graph keeping the place finds (and the scene finding it gives): SIZE_MAX in
+ * a graph with too few pages to have it. */
 typedef struct litryn_publishing_anchor_wrap
 {
     size_t story, link, frame;
@@ -1278,12 +1279,12 @@ typedef struct litryn_publishing_paragraph
     /* Its drop cap (LANGUAGE §4): its first drop_cap_letters (1 to 8, default 1) grapheme
      * clusters set drop_cap lines deep (1 to 10; zero: none), in the style named drop_cap_style
      * (NULL for none; held in the names of the record's owner, its graph or typography's store,
-     * so equal names are one pointer). drop_cap_context is typography's: one more than the context
-     * that style gives the cap in this scope, zero without one. Not a style field: it never
-     * inherits. */
+     * so equal names are one pointer). cap_from_scope is typography's: how far past its block
+     * scope's context the one that style gives the cap stands (litryn_typography_cap_context), zero
+     * without one. Not a style field: it never inherits. */
     unsigned drop_cap, drop_cap_letters;
     const char *drop_cap_style;
-    size_t drop_cap_context;
+    size_t cap_from_scope;
     /* Its lanes (`split`, LANGUAGE §4): split (2 or more; zero: none) lanes side by side in its
      * column, split_gutter apart, a nonnegative length or em (1 em of its own font size when
      * omitted). */
@@ -1293,12 +1294,13 @@ typedef struct litryn_publishing_paragraph
      * one of its frame's; zero: none. */
     unsigned span;
     /* Its first line's style (LANGUAGE §4): the style named first_line_style (NULL for none)
-     * sets the text of the paragraph's first line, as composition breaks it. first_line_context
-     * is typography's: one more than the context that style gives this scope's text (each inline
-     * context inside the scope has its own, litryn_typography_context.first_line), zero without
-     * one. Not a style field: it never inherits. */
+     * sets the text of the paragraph's first line, as composition breaks it.
+     * first_line_from_scope is typography's: how far past its block scope's context the one that
+     * style gives the scope's text stands (each inline context inside the scope has its own,
+     * litryn_typography_context.first_line), zero without one. Not a style field: it never
+     * inherits. */
     const char *first_line_style;
-    size_t first_line_context;
+    size_t first_line_from_scope;
     /* Its lines stand on the document's baseline grid (`baseline-grid-align`, LANGUAGE §4). */
     bool baseline_grid_align;
     /* A list item's `marker:` (LANGUAGE §6), UTF-8 and NUL-terminated, for a bulleted list's
@@ -1318,14 +1320,12 @@ typedef struct litryn_publishing_paragraph
      * hyphenate_capitals_whole is `hyphenate-capitalized: false`. */
     unsigned hyphenate_min_word, hyphenate_before, hyphenate_after, hyphenate_limit;
     bool hyphenate_capitals_whole;
-    /* Whether the resolved paragraph box paints a fill or a line. The context can
-     * outlive the typography result that owns the box row. */
-    bool box_painted;
     litryn_quantity_length hyphenate_zone;
-    /* Its paragraph box (LANGUAGE §6), resolved by typography for its block scope: one more
-     * than its row in that typography result's boxes (litryn_typography_box_at), the innermost
-     * enclosing scope's that has one, or zero. Not a style field: it never inherits. */
-    size_t box;
+    /* Its paragraph box (LANGUAGE §6), resolved by typography for its block scope, the innermost
+     * enclosing scope's that has one, or NULL. Paragraphs of equal boxes hold one record, which
+     * the block they share holds (litryn_typography_paragraph_hold). Not a style field: it never
+     * inherits. */
+    const struct litryn_paragraph_box *box;
 } litryn_publishing_paragraph;
 
 /* Whether an element of `core` takes `indent-after` (LANGUAGE §4): a heading, \\block, \\quote,
@@ -3012,8 +3012,9 @@ typedef struct litryn_publishing_view
     size_t text_uses;
     const litryn_publishing_text_place *places;
     size_t place_count;
-    /* The places of objects in text with a wrap this graph was built with and kept
-     * (litryn_publishing_occurrences.anchor_wraps). */
+    /* The places of objects in text with a wrap this graph was built with
+     * (litryn_publishing_occurrences.anchor_wraps), those past its pages too: a graph of the same
+     * document with more pages is built with them all. */
     const litryn_publishing_anchor_wrap *anchor_wraps;
     size_t anchor_wrap_count;
     size_t furniture_count, instance_count;
@@ -3295,8 +3296,8 @@ typedef struct litryn_publishing_occurrences
     const litryn_publishing_text_place *places;
     size_t place_count;
     /* Where composition stood each object written in text with a wrap
-     * (litryn_publishing_anchor_wrap), in the order it found them: each one naming a frame of
-     * this graph is kept and wraps its page's text. NULL: none, the first composition's. */
+     * (litryn_publishing_anchor_wrap), in the order it found them: all are kept, and each one
+     * naming a frame of this graph wraps its page's text. NULL: none, the first composition's. */
     const litryn_publishing_anchor_wrap *anchor_wraps;
     size_t anchor_wrap_count;
 } litryn_publishing_occurrences;

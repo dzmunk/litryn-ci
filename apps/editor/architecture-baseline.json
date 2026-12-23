@@ -11,10 +11,10 @@
         "layers_panel.ts": {"lines":1236,"function":1198,"dom":42},
         "outline_mount.ts": {"dom":2},
         "outline_panel.ts": {"lines":536,"function":466,"dom":24},
-        "publishing.ts": {"lines":1534,"function":1475,"dom":35},
+        "publishing.ts": {"lines":1529,"function":1468,"dom":35},
         "style.css": {"pixels":5},
         "testing/text_properties_fixture.ts": {"writers":4},
-        "ui.ts": {"lines":643,"function":582,"dom":34},
+        "ui.ts": {"lines":637,"function":576,"dom":34},
         "ui/dialogs/dependencies.css": {"pixels":2,"selectors":3},
         "ui/pages/layers.css": {"pixels":6,"selectors":22},
         "ui/shell/menu_bar.css": {"pixels":1}

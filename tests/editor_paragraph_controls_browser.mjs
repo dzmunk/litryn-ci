@@ -166,7 +166,7 @@ try {
         stage = 'relative leading at the page caret';
         await click(hook('menu.type'));
         await click(hook('type.one-half'));
-        const spaced = source.replace('\\block(Body', '\\block(Body,leading:1.8em');
+        const spaced = source.replace('\\block(Body', '\\block(Body, leading: 1.8em');
         await b.wait(async () => (await state()).projection === spaced);
         await ready();
         await b.wait(() => b.evaluate(shown));
@@ -185,7 +185,7 @@ try {
         // The style paints only the top rule. Turning off writes both overrides.
         // The inset and the style keep their bytes. Each switch is one Undo.
         await paint(true);
-        const noPaint = source.replace('\\block(Body', '\\block(Body,stroke:none,fill:none');
+        const noPaint = source.replace('\\block(Body', '\\block(Body, stroke: none, fill: none');
         await flip(hook('paragraph.box'));
         await b.wait(async () => (await state()).projection === noPaint);
         await ready();
@@ -193,7 +193,7 @@ try {
         await flip(hook('paragraph.box'));
         await b.wait(
             async () =>
-                (await state()).projection === noPaint.replace('stroke:none', 'stroke:black'),
+                (await state()).projection === noPaint.replace('stroke: none', 'stroke: black'),
         );
         await ready();
         await paint(true);
@@ -212,7 +212,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,hyphenate:false'),
+            source.replace('\\block(Body', '\\block(Body, hyphenate: false'),
         );
         await b.wait(async () => b.evaluate(shown));
         assert.equal(await origin('hyphenate'), 'Written on this paragraph');
@@ -258,7 +258,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,direction:rtl'),
+            source.replace('\\block(Body', '\\block(Body, direction: rtl'),
         );
         await b.wait(async () => b.evaluate(shown));
         assert.equal(await origin('direction'), 'Written on this paragraph');
@@ -278,7 +278,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,align:full-justify'),
+            source.replace('\\block(Body', '\\block(Body, align: full-justify'),
         );
         await b.wait(async () => b.evaluate(shown));
         const beforeEnd = await state();
@@ -287,7 +287,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,align:end-justify'),
+            source.replace('\\block(Body', '\\block(Body, align: end-justify'),
         );
         await b.wait(async () => b.evaluate(shown));
         for (const [value, name] of [
@@ -300,7 +300,7 @@ try {
             await ready();
             assert.equal(
                 (await state()).projection,
-                source.replace('\\block(Body', '\\block(Body,align:' + name),
+                source.replace('\\block(Body', '\\block(Body, align: ' + name),
             );
             await b.wait(async () => b.evaluate(shown));
         }
@@ -322,7 +322,9 @@ try {
         await b.wait(async () => (await state()).revision !== unwritten.revision);
         await ready();
         assert(
-            (await state()).projection.includes('\\block(Body,scoring:(auto-hyphen-penalty:70)){'),
+            (await state()).projection.includes(
+                '\\block(Body, scoring: (auto-hyphen-penalty: 70)){',
+            ),
         );
         await b.wait(async () =>
             b.evaluate(`!document.querySelector(${JSON.stringify(penalty)}).disabled`),
@@ -370,16 +372,16 @@ try {
         await type('orphans', '1+2');
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,orphans:3'),
+            source.replace('\\block(Body', '\\block(Body, orphans: 3'),
         );
         await b.key('ArrowUp');
         await b.wait(
             async () =>
                 (await state()).projection ===
-                source.replace('\\block(Body', '\\block(Body,orphans:4'),
+                source.replace('\\block(Body', '\\block(Body, orphans: 4'),
         );
         await ready();
-        for (const before of [source.replace('\\block(Body', '\\block(Body,orphans:3'), source]) {
+        for (const before of [source.replace('\\block(Body', '\\block(Body, orphans: 3'), source]) {
             await click(hook('edit.undo'));
             await b.wait(async () => (await state()).projection === before);
             await ready();
@@ -390,7 +392,7 @@ try {
         await type('font-size', '0.2in');
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,font-size:0.2in'),
+            source.replace('\\block(Body', '\\block(Body, font-size: 0.2in'),
         );
         assert.equal(await origin('font-size'), 'Written on this paragraph');
         const sized = await state();
@@ -414,7 +416,7 @@ try {
             (await state()).projection,
             source.replace(
                 '\\block(Body',
-                '\\block(Body,font-size:0.2in,keep-together:true,fill:white',
+                '\\block(Body, font-size: 0.2in, keep-together: true, fill: white',
             ),
         );
         assert.equal(await origin('fill'), 'Written on this paragraph');
@@ -427,7 +429,7 @@ try {
             (await state()).projection,
             source.replace(
                 '\\block(Body',
-                '\\block(Body,stroke:(bottom:(paint:black,width:2pt)),font-size:0.2in,keep-together:true,fill:white',
+                '\\block(Body, stroke: (bottom: (paint: black, width: 2pt)), font-size: 0.2in, keep-together: true, fill: white',
             ),
         );
         assert.equal(
@@ -442,7 +444,7 @@ try {
         await reset('rule-bottom-width');
         await b.wait(async () => (await state()).revision !== wide.revision);
         await ready();
-        assert((await state()).projection.includes('\\block(Body,stroke:(bottom:black),'));
+        assert((await state()).projection.includes('\\block(Body, stroke: (bottom: black),'));
         for (let i = 0; i < 6; i++) {
             const old = (await state()).revision;
             await click(hook('edit.undo'));
@@ -472,7 +474,7 @@ try {
         await type('inset-left', '1+2');
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,inset:(left:3pt)'),
+            source.replace('\\block(Body', '\\block(Body, inset: (left: 3pt)'),
         );
         assert.equal(await origin('inset-left'), 'Written on this paragraph');
         assert.equal(await origin('inset-top'), 'From the style Body');
@@ -506,7 +508,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,first-line-style:Lead'),
+            source.replace('\\block(Body', '\\block(Body, first-line-style: Lead'),
         );
         // The paragraph is read again after the change lands.
         await b.wait(
@@ -795,7 +797,7 @@ try {
         await ready();
         assert.equal(
             (await state()).projection,
-            source.replace('\\block(Body', '\\block(Body,hyphenate:false'),
+            source.replace('\\block(Body', '\\block(Body, hyphenate: false'),
         );
         was = await state();
         await click(hook('edit.undo'));

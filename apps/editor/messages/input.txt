@@ -22,3 +22,19 @@ input.cut Cut to the clipboard.
 input.atom-byte invalid byte {bytes}
 input.atom-bytes invalid bytes {bytes}
 input.atom-kept These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.
+
+# A paste that carried more than its text (EDITING "Copied source"), with why only the text of it,
+# or nothing where it had none, is in the document.
+
+input.pasted-plain Pasted as plain text: {why}.
+input.pasted-nothing Not pasted: {why}.
+input.paste-limit what was copied is longer than 64 KiB
+input.paste-damaged what was copied is not whole
+input.paste-declaration it holds \{name}, which belongs outside the text
+input.paste-lua \{name} runs Lua, which a paste does not bring in
+input.paste-file this document has no file named {name}
+input.paste-command this document has no command named \{name}
+input.paste-target nothing in this document has the id {name}, which a reference in it names
+input.paste-address one of its links runs a script
+input.paste-place what was copied cannot stand here
+input.paste-problem {name}: {problem}

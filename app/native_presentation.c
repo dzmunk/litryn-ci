@@ -130,7 +130,8 @@ static litryn_result place_boxes(litryn_native_presentation *p,
     size_t *line_runs = p->line_runs.data;
     bool *line_apart = p->line_apart.data;
     /* A footnote area (LANGUAGE §8) is a box of its own: the rule over its notes stands at
-     * the top of each area, a carried note's too. */
+     * the top of each area, a carried note's too, once however many runs its notes were read
+     * in. */
     size_t area_run = 0;
     size_t area_of = 0;
     litryn_line_box area = {0};
@@ -144,17 +145,16 @@ static litryn_result place_boxes(litryn_native_presentation *p,
         if (run && display->framed && litryn_input_footnote_body(items, line.paragraph))
         {
             const litryn_line_box column = litryn_text_display_line_column(display, l);
-            if (!area_run || area_of != run || column.page != area.page ||
+            litryn_native_box_run copy = ((const litryn_native_box_run *)p->box_runs.data)[run - 1];
+            if (!area_run || area_of != copy.box || column.page != area.page ||
                 column.frame != area.frame || column.left != area.left || column.top != area.top)
             {
-                litryn_native_box_run copy =
-                    ((const litryn_native_box_run *)p->box_runs.data)[run - 1];
                 copy.first = SIZE_MAX;
                 copy.text_left = INT64_MAX;
                 copy.text_right = INT64_MIN;
                 TRY(litryn_vector_append(&p->box_runs, &copy, 1));
                 area_run = p->box_runs.length;
-                area_of = run;
+                area_of = copy.box;
                 area = column;
             }
             run = area_run;
@@ -197,7 +197,7 @@ static litryn_result collect_boxes(litryn_allocator a, litryn_native_presentatio
     litryn_text_display_view display;
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items));
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     items.near = &near;
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
     bool any =
@@ -1653,6 +1653,7 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     litryn_live_native_policy cold = *policy;
     cold.exact_pages = 0;
     cold.exact_set = false;
+    cold.exact_given = false;
     cold.exact_pending = NULL;
     cold.previous = NULL;
     cold.reuse = NULL;
@@ -1965,7 +1966,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         const litryn_text_itemization *items =
             litryn_content_realization_items(litryn_document_realization(document));
         litryn_text_itemization_view iv;
-        litryn_text_cursor near = {0};
+        litryn_text_near near = {0};
         if (s == LITRYN_OK)
         {
             s = litryn_text_itemization_get(items, &iv);
@@ -2227,6 +2228,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
 #endif
         request.exact_pages = serialize ? 0 : policy->exact_pages;
         request.exact_set = policy->exact_set;
+        request.exact_given = policy->exact_given && !serialize;
         request.exact_pending = policy->exact_pending;
         request.exact_from = policy->exact_from;
         request.exact_prefix = policy->exact_prefix;
@@ -2294,10 +2296,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * display, which the cold one has none of. */
             litryn_text_display_view warm;
             s = litryn_text_display_get(layout->display, &warm);
-            cold.exact_pages =
-                warm.exact_pages < warm.page_count || warm.pending ? warm.exact_pages : 0;
-            cold.exact_set = warm.pending != NULL;
-            cold.exact_pending = warm.pending;
+            cold.exact_given = s == LITRYN_OK && litryn_text_display_stopped(&warm);
+            cold.exact_pages = cold.exact_given ? warm.exact_pages : 0;
+            cold.exact_set = false;
+            cold.exact_pending = cold.exact_given ? warm.pending : NULL;
             cold.observe_phase = NULL;
             cold.placements = NULL;
             /* And sets the same paragraphs without lanes or a span. */
@@ -3297,6 +3299,7 @@ litryn_native_presentation_capture(litryn_allocator a, const litryn_document_res
         *out = (litryn_native_presentation){0};
         litryn_live_native_policy whole = *policy;
         whole.exact_pages = 0;
+        whole.exact_given = false;
         whole.exact_pending = NULL;
         r = create(a, document, source, syntax, authored, publication, &whole, projection, 0, NULL,
                    out, report, false);

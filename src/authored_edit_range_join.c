@@ -866,6 +866,11 @@ static litryn_result item_paragraph(litryn_allocator allocator,
     }
     const bool first = gap_start == outer->interior_start;
     const bool last = next_start == outer->interior_end;
+    size_t opening = 0, closing_start = 0; /* The list's copied header and closing. */
+    if (status == LITRYN_OK)
+    {
+        status = litryn_edit_range_list_split(r, outer, &opening, &closing_start, &work);
+    }
     bool header = true, closing = true;
     if (status == LITRYN_OK && !last)
     {
@@ -894,19 +899,15 @@ static litryn_result item_paragraph(litryn_allocator allocator,
     size_t width;
     litryn_edit_single_line_ending_bytes(ending, &separator, &width);
     const size_t indent = outer->whole.start - indent_start;
-    unsigned char before[2 * BREAK_HEADER + 8];
-    unsigned char after[2 * BREAK_HEADER + 8];
+    unsigned char before[3 * BREAK_HEADER + 8];
+    unsigned char after[3 * BREAK_HEADER + 8];
     size_t before_length = 0;
     size_t after_length = 0;
     if (!first)
     {
-        /* The list closes before the text, which starts a line of its own after a blank one; the
-         * last item's text takes the list's closing with the spaces written before it, which a
-         * second Backspace gives back. */
-        const size_t from =
-            last && list_end - box_end <= BREAK_HEADER ? box_end : outer->interior_end;
-        const size_t n = list_end - from;
-        status = litryn_source_copy(r->source, r->expected_revision, from, n, before);
+        /* The list closes before the text, which starts a line of its own after a blank one. */
+        const size_t n = list_end - closing_start;
+        status = litryn_source_copy(r->source, r->expected_revision, closing_start, n, before);
         before_length = n;
         for (int k = 0; k < 2; ++k)
         {
@@ -933,7 +934,7 @@ static litryn_result item_paragraph(litryn_allocator allocator,
                                         after + after_length);
             after_length += indent;
         }
-        const size_t n = outer->interior_start - outer->whole.start;
+        const size_t n = opening - outer->whole.start;
         if (status == LITRYN_OK)
         {
             status = litryn_source_copy(r->source, r->expected_revision, outer->whole.start, n,
@@ -1262,6 +1263,7 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
     /* The text that joins: the heading's, or the list's first item's. */
     break_step item = block;
     size_t rest = SIZE_MAX; /* The list's next item's start, if any. */
+    size_t opening = block.interior_start, closing = 0;
     if (list)
     {
         litryn_authored_handle items = litryn_authored_handle_null();
@@ -1298,6 +1300,11 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
             return status;
         }
         rest = rest < block.interior_end ? rest : SIZE_MAX;
+        status = litryn_edit_range_list_split(r, &block, &opening, &closing, &work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
     }
     /* The item's or heading's text must be one paragraph of text. */
     bool blank = false;
@@ -1323,7 +1330,7 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
     size_t width;
     litryn_edit_single_line_ending_bytes(ending, &separator, &width);
     const size_t header = block.interior_start - block.whole.start;
-    unsigned char tail[2 * 2 + BREAK_HEADER];
+    unsigned char tail[2 * 2 + 2 * BREAK_HEADER];
     size_t tail_length = 0;
     const size_t lines = rest != SIZE_MAX ? 2 : trail;
     for (size_t i = 0; i < lines; ++i)
@@ -1339,10 +1346,11 @@ paragraph_next_join(litryn_allocator allocator, const litryn_authored_text_edit_
                                            work, out_plan, out_disposition, out_capability,
                                            out_measurement);
         }
-        status = litryn_source_copy(r->source, r->expected_revision, block.whole.start, header,
+        const size_t n = opening - block.whole.start;
+        status = litryn_source_copy(r->source, r->expected_revision, block.whole.start, n,
                                     tail + tail_length);
-        tail_length += header;
-        work.source_bytes_copied += header;
+        tail_length += n;
+        work.source_bytes_copied += n;
         if (status != LITRYN_OK)
         {
             return status;

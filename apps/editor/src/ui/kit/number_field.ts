@@ -47,6 +47,8 @@ export type KitNumberField = KitField<HTMLInputElement> & {
     preview(value: string): void;
     /** Restores the committed value and ends a preview. */
     cancel(): void;
+    /** The value reported last was refused: the one before it is shown again. */
+    back(): void;
     /** No value written here: the field is empty and shows the value in force, from `source`. */
     showInherited(value: string, source: string): void;
 };
@@ -116,6 +118,13 @@ function keys(input: HTMLInputElement, state: State, step: number) {
 
 type State = ReturnType<typeof fieldState>;
 
+/** The value committed last and how it is shown, for the field to go back to. */
+const asShown = (input: HTMLInputElement, field: KitField<HTMLInputElement>, value: string) => ({
+    value,
+    inherited: 'inherited' in field.element.dataset,
+    title: input.title,
+});
+
 /** Start at the value shown. A hint such as “0 for no limit” is not a count. */
 function nextStep(
     input: HTMLInputElement,
@@ -134,7 +143,22 @@ function nextStep(
     return input.value && next === value ? null : String(next);
 }
 
-/** The field's committed value and its preview: commit, cancel, preview and step. */
+/** The entry as the field takes it: a quantity spelled out, anything where the field takes any
+ * entry, else null, and why. */
+function entered(
+    typed: string,
+    committed: string,
+    units: readonly string[],
+    options: NumberOptions,
+) {
+    const entry = typed.trim();
+    const evaluated = entry ? evaluateEntry(entry, committed, units, options.unit) : '';
+    const spelled = evaluated === null && options.anyEntry ? entry : evaluated;
+    return { spelled, why: `Not a ${units.length ? 'length' : 'number'}: ${entry}` };
+}
+
+/** The field's committed value and its preview: commit, cancel, preview and step. An entry that is
+ * no quantity is refused: the message says so, and the value in force is shown again. */
 function fieldState(
     input: HTMLInputElement,
     field: KitField<HTMLInputElement>,
@@ -142,6 +166,7 @@ function fieldState(
 ) {
     const units = options.units ?? (options.unit ? [options.unit] : []);
     let committed = input.value;
+    let before = asShown(input, field, committed);
     let previewing = false;
     const endPreview = () => {
         if (previewing) options.onPreview?.(null);
@@ -150,7 +175,7 @@ function fieldState(
     const state = {
         units,
         committed: () => committed,
-        changed: () => previewing || input.value !== committed,
+        changed: () => previewing || input.value !== committed || 'error' in field.element.dataset,
         set(value: string, inherited: boolean) {
             committed = value;
             setValue(input, value);
@@ -160,22 +185,24 @@ function fieldState(
             endPreview();
         },
         commit() {
-            const entry = input.value.trim();
-            const evaluated = entry ? evaluateEntry(entry, committed, units, options.unit) : '';
-            const spelled = evaluated === null && options.anyEntry ? entry : evaluated;
-            if (spelled === null) {
-                field.setError(`Not a ${units.length ? 'length' : 'number'}: ${entry}`);
-                return;
-            }
+            // Nothing typed since, as when leaving the field follows Enter: a refusal stays said.
+            if (!previewing && input.value === committed) return;
+            const { spelled, why } = entered(input.value, committed, units, options);
+            if (spelled === null) return state.cancel(why);
             const display = bare(spelled, options);
             const changed = display !== committed;
+            if (changed) before = asShown(input, field, committed);
             state.set(display, false);
             if (changed) options.onCommit?.(named(spelled, options));
         },
-        cancel() {
+        cancel(why: string | null = null) {
             input.value = committed;
-            field.setError(null);
+            field.setError(why);
             endPreview();
+        },
+        back() {
+            state.set(before.value, before.inherited);
+            setAttribute(input, 'title', before.title);
         },
         preview(value: string) {
             input.value = value;
@@ -237,7 +264,8 @@ export function numberField(options: NumberOptions): KitNumberField {
     wheelSteps(input, (direction) => state.stepBy(direction * (options.step ?? 1)));
     const extended = Object.assign(field, {
         preview: state.preview,
-        cancel: state.cancel,
+        cancel: () => state.cancel(),
+        back: state.back,
         showInherited(value: string, source: string) {
             state.set('', true);
             setAttribute(input, 'placeholder', value);

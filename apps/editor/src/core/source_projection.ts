@@ -38,7 +38,14 @@ export interface SourceDeps {
     readonly host: HTMLElement;
     readonly session: Pick<
         SessionService,
-        'current' | 'busy' | 'pending' | 'following' | 'sourceBoundary' | 'queueSource' | 'pump'
+        | 'current'
+        | 'busy'
+        | 'pending'
+        | 'following'
+        | 'sourceBoundary'
+        | 'sourceMoves'
+        | 'queueSource'
+        | 'pump'
     >;
     readonly publication: { retire(): void };
     /** Typing on the page that waits for its caret, and the selection's format states. */

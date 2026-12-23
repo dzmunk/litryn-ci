@@ -6,7 +6,7 @@ import { ChangeSet, Text } from '@codemirror/state';
 import { adopt } from './session_adopt';
 import { queueSource } from './session_queue';
 import { createSessionState } from './session_state';
-import { follow, touches, typedOver } from './source_following';
+import { ahead, follow, followed, touches, typedOver } from './source_following';
 import { continueVisual } from './visual_continue';
 import { createVisualInputState } from './visual_input_state';
 import { pendingInput } from './visual_pending';
@@ -37,18 +37,18 @@ function shownDocument(text: string) {
         source: '',
         atoms: [],
     });
-    return { pane, held, apply, snapshot };
+    return { pane, held, apply, snapshot, selected: [] as number[][] };
 }
 type Shown = ReturnType<typeof shownDocument>;
 
 /** The source pane, as the session uses it. */
-const sourcePane = ({ pane, apply }: Shown) => ({
+const sourcePane = ({ pane, apply, selected }: Shown) => ({
     ready: true,
     composing: false,
     text: () => pane.text,
     position() {},
     applyRemote: apply,
-    select() {},
+    select: (from: number, to: number) => void selected.push([from, to]),
     showAtoms() {},
     showProblems() {},
     changes(set: ChangeSet) {
@@ -86,6 +86,9 @@ function heldSession(shown: Shown, sent: Body[], caret: number, waits: () => boo
             },
             input: {
                 get active() {
+                    return waits();
+                },
+                get open() {
                     return waits();
                 },
                 onPage: true,
@@ -170,6 +173,7 @@ function editor(text: string, caret: number) {
         s,
         sent,
         pane: shown.pane,
+        shown,
         type: (value: string) => pendingInput(input.v, 'text', value),
         /** Typed in Source, as its editor tells the session. */
         write(from: number, to: number, insert: string) {
@@ -219,6 +223,45 @@ test('letters whose paragraph was typed over in Source are refused and kept, the
     assert.match(e.messages.join(), /is kept/);
     assert.equal(e.pane.text, 'Onea\n\ntwo');
     assert.equal(e.sent.length, 1, 'what was typed in Source goes');
+});
+
+test('source typed after a setting is given is sent after it, and what follows it goes on then', async () => {
+    const e = editor('one\n\ntwo', 3);
+    const done: string[] = [];
+    let write = () => {};
+    const given = ahead(e.s, () => new Promise<void>((resolve) => (write = resolve)));
+    e.write(8, 8, '!');
+    void followed(e.s).then(() => done.push('followed'));
+    await pause();
+    assert.equal(e.pane.text, 'one\n\ntwo!', 'shown at once');
+    assert.deepEqual([e.sent, e.s.state.following.length, done], [[], 1, []]);
+    // A letter typed on the page since holds it too.
+    e.type('a');
+    write();
+    await given;
+    assert.deepEqual([e.sent, done], [[], []]);
+    await e.land();
+    assert.deepEqual([e.landed, e.sent.length, done], [['a'], 1, ['followed']]);
+    assert.match(JSON.stringify(e.sent[0]), /"from":9,"to":9,"insert":"!"/);
+    assert.deepEqual(e.messages, []);
+});
+
+test('the place a setting names is selected in Source unless the person has moved its caret since', async () => {
+    const e = editor('one\n\ntwo', 3);
+    const answer = () => {
+        const postSelection = { from: 5, to: 5 };
+        adopt(e.s, { ...e.shown.snapshot({ visits: 0 }), postSelection } as never);
+    };
+    await ahead(e.s, async () => answer());
+    assert.deepEqual(e.shown.selected, [[5, 5]]);
+    await ahead(e.s, async () => {
+        e.s.state.sourceMoves++;
+        answer();
+    });
+    assert.deepEqual(e.shown.selected, [[5, 5]], 'the caret stays where it was put');
+    // A move made before the setting was given is where it was given.
+    await ahead(e.s, async () => answer());
+    assert.equal(e.shown.selected.length, 2);
 });
 
 test('what touches a paragraph', () => {

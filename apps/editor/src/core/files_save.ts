@@ -124,7 +124,7 @@ const LOOK = 25;
 async function typedSent({ deps: { continuation, session } }: Files, patience: number) {
     const until = performance.now() + patience;
     const typing = () =>
-        continuation.active && (continuation.pending > 0 || session.following() > 0);
+        session.following() > 0 || (continuation.active && continuation.pending > 0);
     while (typing() && !session.lost()) {
         if (performance.now() > until) return;
         await new Promise((resolve) => setTimeout(resolve, LOOK));

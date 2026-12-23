@@ -71,11 +71,13 @@ static litryn_result in_text_alt(const litryn_source *source, litryn_source_id i
 }
 
 /* A generated footnote's key in a story path and its Note, never a context's index (one of those
- * names the Note of a generated element otherwise), from its context's `note`; SIZE_MAX for an
+ * names the Note of a generated element otherwise), from context `at`'s `note`; SIZE_MAX for an
  * authored one's. */
-static size_t note_key(const litryn_typography_context *c)
+static size_t note_key(const litryn_typography_result *typography, size_t at)
 {
-    return c->note ? SIZE_MAX - 1 - c->note : SIZE_MAX;
+    litryn_typography_cursor c = {0};
+    const size_t note = litryn_typography_note_of(litryn_typography_store_of(typography), &c, at);
+    return note ? SIZE_MAX - 1 - note : SIZE_MAX;
 }
 
 /* The list and item constructs a paragraph sits in, outermost first, and its figure and caption. */
@@ -149,7 +151,9 @@ static litryn_result path_levels(const litryn_typography_result *typography,
              * generated one's by its mark's key, as its mark's Note was made (note_key). */
             const bool made = c->identity.domain != LITRYN_FLOW_AUTHORED;
             out->nodes[out->depth] = made ? litryn_authored_handle_null() : c->owner;
-            out->generated[out->depth] = !made ? SIZE_MAX : c->note ? note_key(c) : context;
+            out->generated[out->depth] = !made          ? SIZE_MAX
+                                         : c->note.held ? note_key(typography, context)
+                                                        : context;
             out->items[out->depth] = out->quotes[out->depth] = false;
             out->contexts[out->depth] = context;
             out->roles[out->depth++] = LITRYN_TEXT_SVG_ROLE_NOTE;
@@ -187,7 +191,7 @@ static litryn_result path_levels(const litryn_typography_result *typography,
                 }
             }
         }
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     for (size_t i = 0; i < out->depth / 2; ++i)
     {
@@ -687,8 +691,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
     const litryn_authored_result *authored = w->authored;
     const litryn_text_paragraph q_at = litryn_text_paragraph_get(items, i);
     const litryn_text_paragraph *q = &q_at;
-    const litryn_typography_context *context =
-        litryn_typography_context_at(items->typography, q->context);
+    const litryn_typography_context *context = litryn_text_context_at(items, q->context);
     if (!context)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -698,12 +701,13 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
     if (!i)
     {
         /* The story's language: its outermost context below the baseline. */
-        litryn_typography_context top = *context;
-        while (top.parent != LITRYN_TYPOGRAPHY_NONE)
+        litryn_typography_context top;
+        TRY(litryn_typography_get_context(items->typography, q->context, &top));
+        while (top.parent.held != LITRYN_TYPOGRAPHY_NONE)
         {
             litryn_typography_context up;
-            TRY(litryn_typography_get_context(items->typography, top.parent, &up));
-            if (up.parent == LITRYN_TYPOGRAPHY_NONE)
+            TRY(litryn_typography_get_context(items->typography, top.parent.held, &up));
+            if (up.parent.held == LITRYN_TYPOGRAPHY_NONE)
             {
                 break;
             }
@@ -878,7 +882,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
             w->figure_tag = made;
             /* In the figure's own language, whichever of its paragraphs opens it. */
             const litryn_typography_context *own =
-                litryn_typography_context_at(items->typography, path.figure_context);
+                litryn_text_context_at(items, path.figure_context);
             if (own)
             {
                 TRY(keep_language(p, items->typography, own,
@@ -1064,8 +1068,7 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
          ++j)
     {
         const litryn_text_mapping m = litryn_text_mapping_at(items, &mapping_at, j);
-        const litryn_typography_context *c =
-            litryn_typography_context_at(items->typography, m.context);
+        const litryn_typography_context *c = litryn_text_context_at(items, m.context);
         if (!c)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1123,13 +1126,14 @@ static litryn_result semantic_paragraph(semantic_walk *w, size_t i)
                     : NULL;
             if (placed && after && last->tag == placed->label &&
                 litryn_authored_handle_equal(placed->owner, c->owner) &&
-                placed->generated == note_key(c))
+                placed->generated == note_key(items->typography, m.context))
             {
                 w->crossed |= p->spans.length - 1 < w->first_span;
                 last->logical_length += m.logical_length; /* One mark of several runs. */
                 continue;
             }
-            note_place note = {c->owner, note_key(c), SIZE_MAX, SIZE_MAX};
+            note_place note = {c->owner, note_key(items->typography, m.context), SIZE_MAX,
+                               SIZE_MAX};
             TRY(add_tag(p, w->base[SEMANTIC_TAGS], LITRYN_TEXT_SVG_ROLE_NOTE, 0, parent,
                         &note.tag));
             tag_at(w, note.tag)->key = m.logical_start;
@@ -2553,7 +2557,7 @@ litryn_result litryn_native_semantics_collect(litryn_allocator a, litryn_native_
     litryn_text_display_view display;
     TRY(litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items));
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     items.near = &near;
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &display));
     if (!display.framed || !policy->publishing || !items.typography || !authored || !source)

@@ -284,7 +284,7 @@ typedef struct litryn_typography_provenance
     litryn_typography_contribution contribution; /* Ultimate supplying contribution. */
     /* An INHERITED route is the context's parent's property, its other fields the parent's
      * record. Otherwise (LOCAL), whether the font size was resolved against the context's
-     * parent's (an em or relative size): litryn_typography_basis finds that context. */
+     * parent's (an em or relative size): litryn_typography_bases finds that context. */
     bool parent_basis;
     litryn_u64 baseline_origin;
     litryn_authored_handle supplier;
@@ -612,6 +612,38 @@ typedef struct litryn_table_part
     litryn_paragraph_box box;
 } litryn_table_part;
 
+/* A context's or an occurrence's number as a context holds it: as it is where it names what
+ * encloses every chunk of the text, or none (SIZE_MAX, or zero where zero is none), else from where
+ * the context stands, a context's from the context itself and an occurrence's from its run's first
+ * (litryn_typography_store). Contexts held by reference so read right wherever they stand. */
+typedef struct litryn_typography_number
+{
+    size_t held;
+} litryn_typography_number;
+
+#define LITRYN_TYPOGRAPHY_NUMBER_MOVES (SIZE_MAX / 2 + 1)
+#define LITRYN_TYPOGRAPHY_NUMBER_HERE \
+    (LITRYN_TYPOGRAPHY_NUMBER_MOVES + LITRYN_TYPOGRAPHY_NUMBER_MOVES / 2)
+
+/* The number `n` holds, read where `from` stands now. */
+static inline size_t litryn_typography_number_at(litryn_typography_number n, size_t from)
+{
+    /* Modular: exact either way. */
+    return n.held < LITRYN_TYPOGRAPHY_NUMBER_MOVES || n.held == SIZE_MAX
+               ? n.held
+               : n.held - LITRYN_TYPOGRAPHY_NUMBER_HERE + from;
+}
+
+/* What made a context: a litryn_flow_owner, read by litryn_typography_owner_of. */
+typedef struct litryn_typography_owner
+{
+    litryn_flow_domain domain;
+    litryn_typography_number occurrence;
+    size_t construction;
+} litryn_typography_owner;
+
+/* Its numbers of contexts are read from its own index: litryn_typography_parent,
+ * litryn_typography_scope and litryn_typography_twin. */
 typedef struct litryn_typography_context
 {
     litryn_typography_semantic semantic;
@@ -621,7 +653,7 @@ typedef struct litryn_typography_context
     /* A link's url or a figure's alt, through litryn_typography_semantic_text. */
     size_t semantic_text, semantic_text_length;
     bool semantic_has_text;
-    litryn_flow_owner identity;
+    litryn_typography_owner identity;
     litryn_authored_handle owner; /* Only meaningful for AUTHORED identity. */
     /* A generated `\\page-number`'s call (doc.page_number), which reads its page as an authored
      * one's invocation does; zero length otherwise. */
@@ -629,11 +661,11 @@ typedef struct litryn_typography_context
     size_t field_ordinal; /* Its place among its call's page fields, from zero. */
     /* A generated note's mark or body (doc.footnote): 1 + its mark's occurrence, by which the two
      * pair as an authored note's pair by `owner`; zero otherwise. */
-    size_t note;
-    size_t parent;
+    litryn_typography_number note;
+    litryn_typography_number parent;
     /* Explicit block scope context; zero means ordinary flow. Copied resolved
      * values retain no graph/source pointers and grant no editing authority. */
-    size_t paragraph_scope;
+    litryn_typography_number paragraph_scope;
     bool list_item; /* A list item or \quote: nested block scopes are admitted, indented. */
     bool container; /* A \block: nested block scopes are admitted, not indented. */
     /* A block that may stand inside a paragraph, which goes on after it (LANGUAGE §12):
@@ -682,7 +714,7 @@ typedef struct litryn_typography_context
      * text with that style over it, an inline context's its own properties over its parent's
      * twin, as CSS ::first-line stands between a block and its inline elements. A twin has none:
      * read for its values alone, never for structure. */
-    size_t first_line;
+    litryn_typography_number first_line;
     /* Its values, and where each came from (LITRYN_TYPOGRAPHY_PROPERTY_COUNT records): shared,
      * read-only and interned with the records equal to them in its result's store
      * (litryn_typography_store), so contexts with the same values or provenance cost one copy
@@ -693,6 +725,22 @@ typedef struct litryn_typography_context
     const litryn_typography_values *values;
     const litryn_typography_provenance *properties;
 } litryn_typography_context;
+
+/* Context `at`'s parent, paragraph scope and (as first_line holds it) twin. */
+static inline size_t litryn_typography_parent(const litryn_typography_context *c, size_t at)
+{
+    return litryn_typography_number_at(c->parent, at);
+}
+
+static inline size_t litryn_typography_scope(const litryn_typography_context *c, size_t at)
+{
+    return litryn_typography_number_at(c->paragraph_scope, at);
+}
+
+static inline size_t litryn_typography_twin(const litryn_typography_context *c, size_t at)
+{
+    return litryn_typography_number_at(c->first_line, at);
+}
 
 typedef struct litryn_typography_fragment
 {
@@ -721,13 +769,19 @@ typedef struct litryn_typography_result litryn_typography_result;
  * context: hold and drop count its holders, the last drop frees it. Its allocator must outlive
  * every holder.
  *
+ * Its contexts lie in runs, each what was made between two cuts of the text
+ * (litryn_typography_store_cut), immutable and counted: a store derived from another holds the
+ * runs an edit left by reference. What encloses the whole text is the first run, and one
+ * resolved without a cut has no other.
+ *
  * Every resolution builds its store anew, and its strings are interned: a string asked for again
- * is the one already held, so the text holds each distinct string once, in the order the
- * resolution first asked for it. An offset is thereby determined by content: resolutions asking
- * for the same strings in the same order hold the same text, and an offset names the same bytes
- * in both. Two stores holding the same strings (litryn_typography_store_same_strings) therefore
- * read any litryn_typography_text of either the same, and give an equal string the same offset,
- * whatever else differs between them; an address, though, is no identity across stores. */
+ * is the one already held, each distinct string once, in the order the resolution first asked for
+ * it. An offset is thereby determined by content: resolutions asking for the same strings in the
+ * same order give each the same offset. Two stores the strings of one of which begin the other's
+ * (litryn_typography_store_same_strings) therefore read any litryn_typography_text of either the
+ * same, and give an equal string the same offset, whatever else differs between them; an address,
+ * though, is no identity across stores. A store derived from another shares its strings, to which
+ * it adds its own. */
 typedef struct litryn_typography_store litryn_typography_store;
 const litryn_typography_store *litryn_typography_store_of(const litryn_typography_result *);
 void litryn_typography_store_hold(const litryn_typography_store *);
@@ -740,7 +794,8 @@ void litryn_typography_store_drop(const litryn_typography_store *);
  * holder keeps is never another store's while another holds it. Holders share an identity only
  * when their allocators are the same. */
 typedef struct litryn_typography_identity litryn_typography_identity;
-/* The identity `store` has now, NULL if none: not held. */
+/* Test hook: the identity `store` has now, NULL if none, not held: the tests of who holds one check
+ * which store it names. */
 const litryn_typography_identity *litryn_typography_store_identity(const litryn_typography_store *);
 /* What litryn_typography_identity_take needs to give the caller `store`'s identity: made with
  * `allocator` into *spare only when the store has none and `own` (the caller's, or NULL) has
@@ -759,23 +814,75 @@ litryn_typography_identity_take(litryn_allocator allocator, const litryn_typogra
                                 litryn_typography_identity *spare);
 void litryn_typography_identity_drop(const litryn_typography_identity *);
 /* Whether the store `identity` names now reads its contexts' records as `store` does: it is
- * `store`, or it lives and shares `store`'s records (litryn_typography_store_derive), and `store`
- * holds its text at the same offsets. A record one of its contexts points at is then the same
+ * `store`, or it lives and shares `store`'s records and strings (litryn_typography_store_derive). A
+ * record one of its contexts points at is then the same
  * record of `store` at the same address, and reads the same strings, so a reader that remembered
  * the records a context pointed at, not its index, finds them in `store` unchanged. */
 bool litryn_typography_identity_shares(const litryn_typography_identity *identity,
                                        const litryn_typography_store *store);
-/* Its strings at their offsets, as bytes appended to `out` (of bytes), for a reader keeping
- * offsets past the store's life; and whether a store holds the strings such bytes describe, at
- * the same offsets. */
-litryn_result litryn_typography_store_strings(const litryn_typography_store *, litryn_vector *out);
+/* Its strings from the one numbered *count on, in order, as bytes appended to `out` (of bytes)
+ * after those before it, for a reader keeping offsets past the store's life: *count is then how
+ * many `out` tells. And whether a store holds the strings such bytes tell, or as many of them as it
+ * holds strings, in the same order: at the same offsets. */
+litryn_result litryn_typography_store_strings(const litryn_typography_store *, size_t *count,
+                                              litryn_vector *out);
 bool litryn_typography_store_same_strings(const litryn_typography_store *, const void *strings,
-                                          size_t bytes);
-/* Its contexts in order (litryn_typography_context_at's) and its string pool, by which a
- * litryn_typography_text's offset and length are read. */
-const litryn_typography_context *litryn_typography_store_contexts(const litryn_typography_store *,
-                                                                  size_t *count);
-const unsigned char *litryn_typography_store_text(const litryn_typography_store *, size_t *length);
+                                          size_t bytes, size_t count);
+/* The bytes a text value of its contexts names, which stay in place while it is held; NULL where
+ * the value names none of its strings. */
+const unsigned char *litryn_typography_text_in(const litryn_typography_store *,
+                                               litryn_typography_text);
+/* How many contexts it holds. */
+size_t litryn_typography_store_count(const litryn_typography_store *);
+
+/* A reader's place among a store's contexts: the run it read last, and those lying beside it. */
+typedef struct litryn_typography_cursor
+{
+    const litryn_typography_store *of;
+    const litryn_typography_context *contexts; /* The run's, `first` the store's number of its
+                                                * first. */
+    size_t first, count;
+    size_t occurrence;  /* The occurrences before the run. */
+    const void *beside; /* The entries [low, high) of the store's runs, the run's own `index`. */
+    size_t index, low, high;
+    const litryn_typography_context *scope; /* What encloses the text: the first `enclosing`. */
+    size_t enclosing;
+} litryn_typography_cursor;
+
+/* Context `at` in place, NULL past the last: at once in the cursor's run, or one a few before or
+ * after it, or what encloses the text, else the index's depth. A context made since the last cut
+ * stays in place only until the next is made. */
+const litryn_typography_context *litryn_typography_context_find(const litryn_typography_store *,
+                                                                litryn_typography_cursor *,
+                                                                size_t at);
+
+static inline const litryn_typography_context *
+litryn_typography_context_in(const litryn_typography_store *s, litryn_typography_cursor *c,
+                             size_t at)
+{
+    if (c->of == s && at - c->first < c->count)
+    {
+        return &c->contexts[at - c->first];
+    }
+    return c->of == s && at < c->enclosing ? &c->scope[at]
+                                           : litryn_typography_context_find(s, c, at);
+}
+
+/* A copy of context `at`, each of its numbers whole. Refused past the last. */
+litryn_result litryn_typography_context_whole(const litryn_typography_store *, size_t at,
+                                              litryn_typography_context *out);
+/* What made context `at`, its occurrence the text's; and its `note` as one of the text's. */
+litryn_flow_owner litryn_typography_owner_of(const litryn_typography_store *,
+                                             litryn_typography_cursor *, size_t at);
+size_t litryn_typography_note_of(const litryn_typography_store *, litryn_typography_cursor *,
+                                 size_t at);
+/* How many contexts from `x` and from `y` on two stores hold by reference in one run, each the same
+ * record, whose numbers name others of the run or what encloses the text, which is one run too:
+ * they read alike but for where they stand. Zero where they are not so held. The cursors are left
+ * at the run (`first` its first context), unless it is what encloses the text. */
+size_t litryn_typography_shared(const litryn_typography_store *, litryn_typography_cursor *,
+                                size_t x, const litryn_typography_store *,
+                                litryn_typography_cursor *, size_t y);
 /* The tab stop lists its paragraph records name by handle (litryn_publishing_tab_stops). */
 const litryn_tab_table *litryn_typography_tab_lists(const litryn_typography_result *);
 /* The `protrusion-amounts` tables its paragraph compositions name by digest
@@ -799,10 +906,6 @@ litryn_result litryn_typography_paragraph_intern(const litryn_typography_result 
                                                  const litryn_publishing_paragraph *block,
                                                  const litryn_publishing_paragraph **out);
 void litryn_typography_paragraph_hold(const litryn_publishing_paragraph *block);
-/* One more context points at `context`'s records: a context copied into another store of the same
- * records (litryn_typography_store_derive), whose builder may release them as it releases its
- * own. */
-void litryn_typography_context_hold(const litryn_typography_context *context);
 /* The pool a result's store keeps its paragraph blocks in, held past the store's life, and the
  * end of that hold with `block`'s. */
 typedef struct litryn_typography_records litryn_typography_records;
@@ -815,11 +918,11 @@ void litryn_typography_paragraph_release(const litryn_typography_result *,
  * pointing at it, once a build has finished (each holds exactly once). */
 size_t litryn_typography_store_holders(const void *record);
 
-/* The context `property` of context `at` was resolved against (the font size's basis): up the
+/* The context each property of context `at` was resolved against (the font size's basis): up the
  * parents from `at` while the property is inherited, then that context's parent if its record
- * says so; NONE for none, or for an index or chain outside `count` contexts. */
-size_t litryn_typography_basis(const litryn_typography_context *contexts, size_t count, size_t at,
-                               litryn_typography_property property);
+ * says so; NONE for none, or for an index or chain outside the store's contexts. */
+void litryn_typography_bases(const litryn_typography_store *, litryn_typography_cursor *, size_t at,
+                             size_t out[LITRYN_TYPOGRAPHY_PROPERTY_COUNT]);
 
 typedef struct litryn_typography_resolution
 {
@@ -866,16 +969,18 @@ litryn_result litryn_typography_get_context(const litryn_typography_result *resu
                                             litryn_typography_context *out);
 /* The same context in place, borrowed from the result: no copy of its two kilobytes or so. NULL
  * invalid index. Per-item readers use this. */
-/* A paragraph's box: `box` as litryn_publishing_paragraph.box holds it; NULL for zero. */
-const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *, size_t box);
-/* How many boxes its store holds: litryn_typography_box_at takes 1 to this. */
-size_t litryn_typography_box_count(const litryn_typography_result *);
 const litryn_typography_context *litryn_typography_context_at(const litryn_typography_result *,
                                                               size_t);
+/* The context the drop cap of a paragraph with block `block` takes, its text in context `at` of
+ * the block's scope; NULL where the block names none, or none of the result's. */
+const litryn_typography_context *
+litryn_typography_cap_context(const litryn_typography_result *,
+                              const litryn_publishing_paragraph *block, size_t at);
 /* Whether text in context `before` and text in context `after` beside it are inside the same
  * \\nobreak body (LANGUAGE "its edges stay as they are"), so no optional line break stands between
  * them: a body's edges are free, only the breaks strictly inside it are removed. */
-bool litryn_typography_nobreak_joins(const litryn_typography_result *, size_t before, size_t after);
+bool litryn_typography_nobreak_joins(const litryn_typography_result *, litryn_typography_cursor *,
+                                     size_t before, size_t after);
 /* A table (an index of the result's tables) and a row's or cell's part (1 + an index, as
  * litryn_typography_table_place holds it); NULL when out of range. */
 /* The gradients of text colours and text lines (values.gradient, a line's gradient), each once,

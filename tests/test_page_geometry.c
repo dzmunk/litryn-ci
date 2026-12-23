@@ -466,7 +466,7 @@ static bool anchored_columns(litryn_allocator a, const litryn_source *source,
                              const litryn_authored_result *authored, size_t story, size_t body,
                              size_t page, const litryn_publishing_column_box first[3])
 {
-    /* Out of page order, two on the same page, one past the thread.
+    /* Out of page order, two on the same page, one past the thread: kept, on no page.
      * A wrapped page splits the body, while the paper remains one range. */
     litryn_publishing_anchor_wrap wraps[4] = {0};
     const size_t links[] = {5, 2, SIZE_MAX, 2};
@@ -490,13 +490,14 @@ static bool anchored_columns(litryn_allocator a, const litryn_source *source,
     CHECK(litryn_publishing_build_libraries(a, source, (litryn_source_id){1}, authored, &placed,
                                             NULL, &graph) == LITRYN_OK &&
           graph.outcome == LITRYN_PUBLISHING_READY);
-    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.anchor_wrap_count == 3);
+    CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK && view.anchor_wrap_count == 4);
     CHECK(view.wrap_sources.blocks && !view.wrap_sources.outlines);
     const litryn_publishing_anchor_range pair =
         litryn_publishing_page_anchors(graph.result, page + 2);
     CHECK(pair.count == 2 && pair.next == page + 5 && pair.entries[0].row == 1 &&
-          pair.entries[1].row == 2);
-    CHECK(view.anchor_wraps[0].frame == body + 5 && view.anchor_wraps[1].frame == body + 2);
+          pair.entries[1].row == 3);
+    CHECK(view.anchor_wraps[0].frame == body + 5 && view.anchor_wraps[1].frame == body + 2 &&
+          view.anchor_wraps[2].frame == SIZE_MAX);
     const litryn_publishing_geometry_range paper = litryn_publishing_geometry_at(
         graph.result, LITRYN_PUBLISHING_PAPER_GEOMETRY, page, &boundary);
     CHECK(paper.count == long_flow[0] && paper.period == 2);

@@ -165,7 +165,9 @@ try {
         const caret = () => b.evaluate(`!!${frame}.querySelector('[data-native-edit=caret]')`);
         await b.wait(caret);
         await b.type('Q');
-        await b.wait(async () => (await source()) === alone.replace(')}', ')Q}'));
+        // Its first text stands on the line after the ellipse.
+        const typed = alone.replace(/\)\n*\}/, ')\nQ\n}');
+        await b.wait(async () => (await source()) === typed);
         await ready();
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === alone);

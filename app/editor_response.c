@@ -2792,6 +2792,15 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_EDIT_REFUSAL * 8, 8, receipt->edit_refusal);
     /* A refused image file's problem: 3000 and its hint, zero otherwise. */
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_REFUSAL_PROBLEM * 8, 8, receipt->refusal_problem);
+    /* A copy's source, the last of the clipboard's bytes, and why a paste's is not in the document
+     * and what of it is the reason. */
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_CLIPBOARD_SOURCE * 8, 8,
+           clipboard_length ? receipt->copied_source : 0);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PASTE_REASON * 8, 8,
+           (litryn_u64)receipt->paste.reason | (litryn_u64)receipt->paste.problem << 8);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PASTE_FROM * 8, 8, receipt->paste.start);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PASTE_TO * 8, 8,
+           receipt->paste.start + receipt->paste.length);
     /* Fit and Extend: outcome, added pages and compositions run, one byte each. */
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_FIT_RESULT * 8, 8,
            (litryn_u64)receipt->fit_outcome | (litryn_u64)receipt->fit_added << 8 |
@@ -2880,6 +2889,9 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
         encode(header + 4 + i * 8, 8, fields[i]);
     }
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_HISTORY_OBJECT * 8, 8, receipt->history_object);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_WRITTEN_OBJECT_START * 8, 8,
+           receipt->written_object_start);
+    encode(header + 4 + (size_t)LITRYN_APP_FIELD_PROVISIONAL * 8, 8, history.provisional);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOMS_KEPT_START * 8, 8, atoms_start);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOMS_KEPT_END * 8, 8, atoms_end);
     encode(header + 4 + (size_t)LITRYN_APP_FIELD_ATOM_COUNT * 8, 8, atoms_sent);

@@ -32,6 +32,7 @@ export interface CommandServices {
         | 'busy'
         | 'pending'
         | 'following'
+        | 'ahead'
         | 'wantedRender'
         | 'renderSchedule'
         | 'command'
@@ -59,13 +60,14 @@ export interface CommandServices {
         | 'formats'
         | 'refreshFormats'
         | 'readFormat'
+        | 'keyboard'
         | 'turnAtCaret'
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;
     queries: Pick<
         QueriesService,
-        'publishing' | 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'
+        'publishing' | 'composition' | 'paragraph' | 'paragraphHeld' | 'textObjects'
     >;
     source: CommandSource;
     post: SessionDeps['post'];

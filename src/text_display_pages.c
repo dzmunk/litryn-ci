@@ -454,14 +454,17 @@ litryn_result litryn_text_display_exact_pages(const litryn_text_display_request 
                                               size_t *exact_pages, size_t *sources_exact,
                                               bool *pending)
 {
-    size_t exact =
-        q->exact_pages && q->exact_pages < g->page_count ? q->exact_pages : g->page_count;
+    size_t exact = litryn_text_display_stops(q) && q->exact_pages < g->page_count ? q->exact_pages
+                                                                                  : g->page_count;
     const litryn_text_display_view *last =
         q->previous ? litryn_text_display_view_of(q->previous) : NULL;
     *sources_exact = 0;
-    if (pending && q->exact_set && q->exact_pending && q->exact_pages)
+    if (q->exact_given)
     {
-        memcpy(pending, q->exact_pending, exact * sizeof(bool));
+        if (pending && q->exact_pending)
+        {
+            memcpy(pending, q->exact_pending, exact * sizeof(bool));
+        }
         *exact_pages = exact;
         return LITRYN_OK;
     }

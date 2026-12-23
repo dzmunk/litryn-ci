@@ -289,9 +289,11 @@ typedef struct litryn_text_display_request
     /* With exact_set: pages [asked_from, asked_end) are exact too, the pages a request asks for
      * before it shows them (EDITOR_APP "Protocol"), wherever they stand. */
     size_t asked_from, asked_end;
-    /* Optional, with exact_set: the pending pages before exact_pages, given rather than decided
-     * (page_count flags), as an oracle stops where another display stopped
-     * (litryn_text_display_view.pending). */
+    /* Optional, in place of exact_set: the exact pages are given, not decided, as a capture made
+     * again stops where another display stopped (litryn_text_display_stopped): pages
+     * [0, exact_pages), zero for none, but those `exact_pending` marks (page_count flags, or
+     * NULL). */
+    bool exact_given;
     const bool *exact_pending;
     /* Optional, with exact_pages: byte offsets of the caller's own Source (authored entry 0), the
      * edit's end and the caret's ends, each of whose page is exact too: the furthest page of a line
@@ -1100,6 +1102,18 @@ static inline bool litryn_text_display_text_is(const litryn_text_display_view *d
         length -= n;
     }
     return true;
+}
+
+/* Whether a capture of q may leave pages pending. */
+static inline bool litryn_text_display_stops(const litryn_text_display_request *q)
+{
+    return q->exact_given || q->exact_pages;
+}
+
+/* Whether a display's capture stopped: it leaves pages pending. */
+static inline bool litryn_text_display_stopped(const litryn_text_display_view *d)
+{
+    return d->pending || d->exact_pages < d->page_count;
 }
 
 /* Whether page p of a display is exact (litryn_text_display_view.exact_pages). */

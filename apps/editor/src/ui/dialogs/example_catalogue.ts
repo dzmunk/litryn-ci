@@ -60,6 +60,7 @@ import footnotes from '../../../../../examples/footnotes.litryn';
 import desiredSpacing from '../../../../../examples/desired-spacing.litryn';
 import tables from '../../../../../examples/tables.litryn';
 import figureDrafts from '../../../../../examples/figure-drafts.litryn';
+import copying from '../../../../../examples/copying.litryn';
 import anchoredObjects from '../../../../../examples/anchored-objects.litryn';
 import textWrap from '../../../../../examples/text-wrap.litryn';
 import shapedFrames from '../../../../../examples/shaped-frames.litryn';
@@ -776,6 +777,14 @@ export const examples: Example[] = [
         source: formatting,
         tryThis:
             'Select a word and press Strike (Ctrl+Shift+X) or Underline (Ctrl+U): Source writes \\strike{…} or \\underline{…}, and pressing it again takes it away. In Source change the numbers in \\color(r: 160, g: 40, b: 20), or change thin in \\space(thin) to em: the page follows.',
+    },
+    {
+        name: 'Copying and pasting',
+        filename: 'Copying and pasting.litryn',
+        source: copying,
+        assets: [{ path: 'resources/star.png', bytes: star }],
+        tryThis:
+            'Select an hour later on the page, press Ctrl+C, click after Paste here. and press Ctrl+V: the bold comes along. Copy the formula, the star, the list or the table the same way, or paste them into another document; press Ctrl+Shift+V for the text alone.',
     },
     {
         name: 'English spacing',

@@ -1286,7 +1286,7 @@ static bool own_options(void)
     CHECK(options_case("\\block(hyphenate:false){T}", NULL, &hyphenate_off, 1, "\\block{T}"));
     CHECK(options_case("\\block{T}", NULL, &size, 1, "\\block(font-size: 12pt){T}"));
     CHECK(options_case("\\block{T}", NULL, &hyphenate_off, 1, "\\block{T}"));
-    /* The list's spacing is followed. */
+    /* The list's spacing is followed; a subject alone has none. */
     const litryn_option_change both[] = {size, leading_off};
     CHECK(options_case("\\block(Body, leading: 14pt){T}", NULL, both, 2,
                        "\\block(Body, font-size: 12pt){T}"));
@@ -1304,7 +1304,9 @@ static bool own_options(void)
     const litryn_option_change added[] = {{"word-spacing", "min", SPELLED("90%")},
                                           {"word-spacing", "max", SPELLED("110%")}};
     CHECK(options_case("\\block(Body){T}", NULL, added, 2,
-                       "\\block(Body,word-spacing:(min:90%,max:110%)){T}"));
+                       "\\block(Body, word-spacing: (min: 90%, max: 110%)){T}"));
+    CHECK(options_case("\\block(Body,leading:2pt){T}", NULL, added, 2,
+                       "\\block(Body,leading:2pt,word-spacing:(min:90%,max:110%)){T}"));
     CHECK(options_case("\\block(Body,word-spacing:100%){T}", NULL, added, 2, NULL));
     /* The subject replaced or written first. */
     CHECK(options_case("\\block(Body,hyphenate:false){T}", "New", &hyphenate_off, 1,

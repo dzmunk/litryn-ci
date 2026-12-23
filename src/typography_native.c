@@ -1137,13 +1137,13 @@ static bool same_length(litryn_quantity_length a, litryn_quantity_length b)
 }
 
 /* Two lines that paint alike: paint, width, dash, cap, join and alignment. */
-static bool same_line(const litryn_line_value *a, unsigned rgb_a, const litryn_line_value *b,
-                      unsigned rgb_b, litryn_quantity_length width_a,
-                      litryn_quantity_length width_b)
+static bool same_line(const litryn_line_value *a, unsigned rgb_a, const litryn_ink *ink_a,
+                      const litryn_line_value *b, unsigned rgb_b, const litryn_ink *ink_b,
+                      litryn_quantity_length width_a, litryn_quantity_length width_b)
 {
-    if (rgb_a != rgb_b || !same_length(width_a, width_b) || a->cap != b->cap ||
-        a->join != b->join || a->align != b->align || a->dash_count != b->dash_count ||
-        a->dash != b->dash)
+    if (rgb_a != rgb_b || !litryn_ink_equal(ink_a, ink_b) || !same_length(width_a, width_b) ||
+        a->cap != b->cap || a->join != b->join || a->align != b->align ||
+        a->dash_count != b->dash_count || a->dash != b->dash)
     {
         return false;
     }
@@ -1203,7 +1203,7 @@ bool litryn_paragraph_box_equal(const litryn_paragraph_box *a, const litryn_para
     }
     if (p->paints & LITRYN_PUBLISHING_FILLED)
     {
-        if (memcmp(p->rgb, q->rgb, sizeof(p->rgb)) ||
+        if (memcmp(p->rgb, q->rgb, sizeof(p->rgb)) || !litryn_ink_equal(&p->ink, &q->ink) ||
             !litryn_gradient_equal(&a->parts.gradients.fill, &b->parts.gradients.fill))
         {
             return false;
@@ -1216,7 +1216,7 @@ bool litryn_paragraph_box_equal(const litryn_paragraph_box *a, const litryn_para
             const litryn_line_value *l = &a->edges.edge[k].line, *m = &b->edges.edge[k].line;
             const bool on = (a->edges.written >> k & 1u) && l->painted;
             if (on != ((b->edges.written >> k & 1u) && m->painted) ||
-                (on && (!same_line(l, l->rgb, m, m->rgb, l->width, m->width) ||
+                (on && (!same_line(l, l->rgb, &l->ink, m, m->rgb, &m->ink, l->width, m->width) ||
                         !litryn_gradient_equal(&l->gradient, &m->gradient))))
             {
                 return false;
@@ -1231,56 +1231,56 @@ bool litryn_paragraph_box_equal(const litryn_paragraph_box *a, const litryn_para
     const unsigned rgb_p = p->stroke_rgb[0] << 16 | p->stroke_rgb[1] << 8 | p->stroke_rgb[2];
     const unsigned rgb_q = q->stroke_rgb[0] << 16 | q->stroke_rgb[1] << 8 | q->stroke_rgb[2];
     return litryn_gradient_equal(&a->parts.gradients.stroke, &b->parts.gradients.stroke) &&
-           same_line(&a->parts.line.line, rgb_p, &b->parts.line.line, rgb_q, p->lengths[4],
-                     q->lengths[4]);
+           same_line(&a->parts.line.line, rgb_p, &p->stroke_ink, &b->parts.line.line, rgb_q,
+                     &q->stroke_ink, p->lengths[4], q->lengths[4]);
+}
+
+/* The result's record a context names by `name`, its number and one; NULL for zero or past the
+ * last. Those made together lie together from it. */
+static const void *record(const litryn_typography_result *result,
+                          litryn_typography_record_kind kind, size_t name)
+{
+    return result && result->store && name
+               ? litryn_typography_record_at(result->store, kind, name - 1)
+               : NULL;
 }
 
 const litryn_gradient *litryn_typography_gradient_at(const litryn_typography_result *result,
                                                      litryn_u32 gradient)
 {
-    if (!result || !result->store || !gradient || gradient > result->store->gradients.length)
-    {
-        return NULL;
-    }
-    return &((const litryn_gradient *)result->store->gradients.data)[gradient - 1];
+    return record(result, LITRYN_TYPOGRAPHY_GRADIENTS, gradient);
 }
 
 size_t litryn_typography_gradient_count(const litryn_typography_result *result)
 {
-    return result && result->store ? result->store->gradients.length : 0;
+    return result && result->store
+               ? litryn_typography_record_count(result->store, LITRYN_TYPOGRAPHY_GRADIENTS)
+               : 0;
 }
 
 const litryn_table *litryn_typography_table_at(const litryn_typography_result *result, size_t table)
 {
-    if (!result || !result->store || table >= result->store->tables.length)
-    {
-        return NULL;
-    }
-    return &((const litryn_table *)result->store->tables.data)[table];
+    return record(result, LITRYN_TYPOGRAPHY_TABLES, table + 1);
 }
 
 const litryn_table_part *litryn_typography_table_part_at(const litryn_typography_result *result,
                                                          size_t part)
 {
-    if (!result || !result->store || !part || part > result->store->table_parts.length)
-    {
-        return NULL;
-    }
-    return &((const litryn_table_part *)result->store->table_parts.data)[part - 1];
+    return record(result, LITRYN_TYPOGRAPHY_TABLE_PARTS, part);
 }
 
 const litryn_table_width *litryn_typography_table_widths(const litryn_typography_result *result,
                                                          const litryn_table *table)
 {
     return table->widths_written
-               ? (const litryn_table_width *)result->store->table_widths.data + table->first_width
+               ? record(result, LITRYN_TYPOGRAPHY_TABLE_WIDTHS, table->first_width + 1)
                : NULL;
 }
 
 const litryn_table_cell *litryn_typography_row_cells(const litryn_typography_result *result,
                                                      const litryn_table_part *row)
 {
-    return (const litryn_table_cell *)result->store->table_cells.data + row->first_cell;
+    return record(result, LITRYN_TYPOGRAPHY_TABLE_CELLS, row->first_cell + 1);
 }
 
 litryn_typography_table_place
@@ -1309,9 +1309,10 @@ litryn_typography_body_context(const litryn_typography_result *result, size_t fi
 {
     size_t at = first;
     const litryn_typography_context *context = litryn_typography_context_at(result, at);
-    while (context && at && context->parent && context->parent < at)
+    for (size_t parent = context ? litryn_typography_parent(context, at) : 0; parent && parent < at;
+         parent = context ? litryn_typography_parent(context, at) : 0)
     {
-        at = context->parent;
+        at = parent;
         context = litryn_typography_context_at(result, at);
     }
     return context;
@@ -1322,7 +1323,8 @@ static const litryn_typography_context *title_scope(const litryn_typography_resu
                                                     size_t at)
 {
     const litryn_typography_context *c = litryn_typography_context_at(result, at);
-    c = c && c->paragraph_scope ? litryn_typography_context_at(result, c->paragraph_scope) : NULL;
+    const size_t scope = c ? litryn_typography_scope(c, at) : 0;
+    c = scope ? litryn_typography_context_at(result, scope) : NULL;
     return c && (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_TITLE ||
                  c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_AUTHOR)
                ? c
@@ -1333,21 +1335,6 @@ bool litryn_typography_title_end(const litryn_typography_result *result, size_t 
 {
     const litryn_typography_context *title = title_scope(result, at);
     return title && title->title_after && !title_scope(result, next);
-}
-
-const litryn_paragraph_box *litryn_typography_box_at(const litryn_typography_result *result,
-                                                     size_t box)
-{
-    if (!result || !result->store || !box || box > result->store->boxes.length)
-    {
-        return NULL;
-    }
-    return &((const litryn_paragraph_box *)result->store->boxes.data)[box - 1];
-}
-
-size_t litryn_typography_box_count(const litryn_typography_result *result)
-{
-    return result && result->store ? result->store->boxes.length : 0;
 }
 
 /* The shape's box property k is what the last style chain set (collect_named_id_as), over what

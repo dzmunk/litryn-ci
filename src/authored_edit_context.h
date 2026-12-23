@@ -154,6 +154,12 @@ litryn_result litryn_edit_position_child(const litryn_authored_text_edit_request
                                          litryn_authored_edit_capability *capability,
                                          litryn_authored_edit_measurement *measurement);
 
+/* Whether only spaces and line endings stand between `at` and `bound`, the body's edge before it or
+ * after it: read from `at`, no further than the first other byte. */
+litryn_result litryn_edit_blank_to_edge(const litryn_authored_text_edit_request *request, size_t at,
+                                        size_t bound, bool *out,
+                                        litryn_authored_edit_measurement *measurement);
+
 /* The source extent clearing all of a paragraph's visible text takes: its scopes whole, each a
  * fixed wrapper, or with `spans` a span or a link too (litryn_edit_span_scope_header). */
 litryn_result litryn_edit_clear_extent(const litryn_authored_paragraph_text_request *request,

@@ -241,10 +241,6 @@ void litryn_frame_destroy(frame_composition *f)
                       _Alignof(size_t));
     litryn_deallocate(f->allocator, f->areas, f->area_count * sizeof(*f->areas),
                       _Alignof(litryn_publishing_flow_area));
-    litryn_deallocate(f->allocator, f->note_mark_lines, f->flow.note_count * sizeof(size_t),
-                      _Alignof(size_t));
-    litryn_deallocate(f->allocator, f->note_starts, f->flow.note_count * sizeof(size_t),
-                      _Alignof(size_t));
 }
 
 litryn_result litryn_frame_strut(void *user, const litryn_line_geometry_strut_request *q,

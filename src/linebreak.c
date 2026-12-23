@@ -29,7 +29,8 @@ typedef struct builder
     /* The paragraph's records, relative to its start, before they become its chunk. */
     litryn_vector records, scalars, breaks, run, starts, marks;
     size_t cluster, start;
-    litryn_text_cursor items; /* Near the last item read. */
+    litryn_text_cursor items;
+    litryn_typography_cursor contexts; /* Near the last item read. */
 } builder;
 
 /* The block takes a reference on successful append. Drop the builder's on either outcome. */
@@ -167,7 +168,7 @@ static bool nobreak_at(builder *b, size_t item, size_t next)
         return false;
     }
     const size_t before = litryn_text_item_at(&view, &b->items, item).context;
-    return litryn_typography_nobreak_joins(view.typography, before,
+    return litryn_typography_nobreak_joins(view.typography, &b->contexts, before,
                                            litryn_text_item_at(&view, &b->items, next).context);
 }
 

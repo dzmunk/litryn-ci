@@ -1,6 +1,7 @@
 // How a Properties field commits: its command runs after the ones committed before it (so each
 // lands on the revision the one before it made, one Undo step each), and a refusal shows in the
-// section's alert line, moved under the field that failed and tied to it.
+// section's alert line, moved under the field that failed and tied to it, the value typed giving
+// way to the one before it.
 import './properties.css';
 import { make, uid } from '../kit/dom';
 import type { UiContext } from '../shell/context';
@@ -9,6 +10,8 @@ import type { UiContext } from '../shell/context';
 export interface Marked {
     readonly element: HTMLElement;
     readonly control: HTMLElement;
+    /** Shows the value before the one it reported last. */
+    back?(): void;
 }
 
 /** A section's refusal line (the element, with its hook), moved under whichever of its fields
@@ -38,15 +41,21 @@ export function refusal(element: HTMLElement) {
 }
 export type Refusal = ReturnType<typeof refusal>;
 
-/** Runs each committed field's command after the ones committed before it. */
+/** Runs each committed field's command after the ones committed before it, at once when none is
+ * under way: a press on the page that leaves the field is taken after it. */
 export function committer(ui: UiContext) {
-    let chain = Promise.resolve();
+    let last: Promise<void> | null = null;
     return (field: Marked, command: string, arg: unknown, error: Refusal) => {
-        chain = chain.then(async () => {
+        const run = async () => {
             const outcome = await ui.commands.run(command, arg);
-            if (outcome.kind === 'refused') error.show(field, outcome.reason);
-            else error.clear(field);
-        });
+            if (outcome.kind === 'refused') {
+                field.back?.();
+                error.show(field, outcome.reason);
+            } else error.clear(field);
+        };
+        const mine = last ? last.then(run) : run();
+        last = mine;
+        void mine.finally(() => last === mine && (last = null));
     };
 }
 export type Commit = ReturnType<typeof committer>;

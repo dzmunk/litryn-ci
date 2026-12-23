@@ -26,16 +26,12 @@ const heading = (text, level) => empty(text, 'heading', level);
 assert.equal(heading('Lead.\n\n|\nBody.', 2), 'Lead.\n\n\\heading(level: 2){|}\nBody.');
 assert.equal(heading('|', 1), '\\heading{|}');
 assert.equal(heading('a\n\n\\bl|ankline\n\nb', 1), 'a\n\n\\heading{|}\n\nb');
-// An empty heading takes another level, its other options kept, or becomes another kind.
-assert.equal(heading('\\heading{|}', 3), '\\heading(level: 3){|}');
-assert.equal(
-    heading('a\n\\heading(level: 2, style: aside){|}\nb', 1),
-    'a\n\\heading(style: aside){|}\nb',
-);
-assert.equal(heading('\\heading(level: 2){|}', 2), '\\heading(level: 2){|}');
-assert.equal(empty('a\n\\heading(level: 2){ |}', 'quote'), 'a\n\\quote{|}');
-assert.equal(heading('\\quote{|}\n\nb', 1), '\\heading{|}\n\nb');
-// Text, or a selected range, is the native command's.
+// Text, a selected range or an empty heading, quote or block is the native command's.
+assert.equal(heading('\\heading{|}', 3), null);
+assert.equal(heading('a\n\\heading(level: 2, style: aside){|}\nb', 1), null);
+assert.equal(empty('a\n\\heading(level: 2){ |}', 'quote'), null);
+assert.equal(heading('\\quote{|}\n\nb', 1), null);
+assert.equal(heading('\\block(lead, color: (r: 1, g: 0, b: 0)){\n|\n}', 1), null);
 assert.equal(heading('Body|', 3), null);
 assert.equal(heading('\\heading{a|}', 3), null);
 assert.equal(emptyKind('\n\n', 0, 1, 'heading', 1), null);
@@ -45,9 +41,7 @@ assert.equal(
     "the list round an item's text, past a format",
 );
 assert.equal(enclosingHeader('\\list{x} y', 10, ['list']), -1, 'none after its body');
-console.log(
-    'PASS an empty heading with the caret in it on an empty line, in an empty paragraph or in an empty block',
-);
+console.log('PASS an empty heading with the caret in it on an empty line or in an empty paragraph');
 
 // A heading's own style: set, replace or clear `style:` in the header at the caret, one change.
 for (const [text, style, expected] of [

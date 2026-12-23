@@ -1,3 +1,71 @@
+static bool same_change(litryn_optimizer_regions_change c, size_t first, size_t end)
+{
+    return c.first == first && c.end == end;
+}
+
+/* What a wrap's blocks and shapes change is the regions they stand in, and with the columns' change
+ * one range. Past the regions only the last one's measure is read. */
+static bool changed_rooms(void)
+{
+    enum
+    {
+        REGIONS = 9
+    };
+
+    litryn_paragraph_region regions[REGIONS];
+    litryn_u64 shaped[REGIONS] = {0};
+    for (size_t i = 0; i < REGIONS; ++i)
+        regions[i] = (litryn_paragraph_region){35, 25};
+    litryn_paragraph_wrap was[] = {{1, 2, 9, 0, 10, false},
+                                   {4, 2, 9, 0, 10, false},
+                                   {6, 2, 9, 0, 10, false},
+                                   {6, 4, 9, 20, 30, true}};
+    litryn_paragraph_wrap now[4];
+    memcpy(now, was, sizeof(now));
+    litryn_paragraph_flow f = {
+        .regions = regions, .region_count = REGIONS, .wraps = was, .wrap_count = 4};
+    const litryn_optimizer_regions_change none = {.first = SIZE_MAX};
+    litryn_optimizer_region_store s = {0};
+    CHECK(litryn_optimizer_region_store_init(&s, litryn_allocator_system()) == LITRYN_OK);
+    CHECK(litryn_optimizer_regions_stage(&s, &f) == LITRYN_OK);
+    f.wraps = now;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), SIZE_MAX, 0));
+    now[1].top = 3;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 4, 5));
+    now[1].region = 5; /* From one region to the next. */
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 4, 6));
+    now[1] = was[1];
+    now[3].column = false;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 6, 7));
+    now[3] = was[3];
+    f.wrap_count = 3; /* The last taken away. */
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 6, 7));
+    f.wrap_count = 0;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 1, 7));
+    f.wrap_count = 4;
+    f.shaped = shaped;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), SIZE_MAX, 0));
+    shaped[3] = 7;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 3, 4));
+    CHECK(litryn_optimizer_regions_stage(&s, &f) == LITRYN_OK);
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), SIZE_MAX, 0));
+    f.shaped = NULL;
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, none), 3, 4));
+    f.shaped = shaped;
+    /* The last region's extent moves no text past it, its measure does. */
+    regions[REGIONS - 1].extent = 24;
+    now[0].left = 1;
+    litryn_optimizer_regions_change c = litryn_optimizer_columns_changed(&s, &f);
+    CHECK(same_change(c, REGIONS - 2, REGIONS));
+    CHECK(!litryn_optimizer_regions_stand(&s, &f, &c, REGIONS - 1) &&
+          litryn_optimizer_regions_stand(&s, &f, &c, REGIONS));
+    CHECK(same_change(litryn_optimizer_rooms_changed(&s, &f, c), 1, REGIONS));
+    regions[REGIONS - 1].measure = 34;
+    CHECK(!litryn_optimizer_regions_stand(&s, &f, &c, REGIONS));
+    litryn_optimizer_region_store_destroy(&s);
+    return true;
+}
+
 /* A page inserted at 5 reverses the side through 10. The next boundary
  * restores the original phase. The final four samples repeat two sides. */
 static bool repeated_regions(void)
@@ -18,7 +86,6 @@ static bool repeated_regions(void)
                                .first_lengths = lengths,
                                .first_metrics = metrics,
                                .first_count = 1};
-    size_t prefix, suffix;
     litryn_optimizer_region_store a = {0}, b = {0};
     CHECK(litryn_optimizer_region_store_init(&a, litryn_allocator_system()) == LITRYN_OK);
     CHECK(litryn_optimizer_region_store_init(&b, litryn_allocator_system()) == LITRYN_OK);
@@ -27,16 +94,19 @@ static bool repeated_regions(void)
     {
         f.region_count = sizes[k];
         f.region_map = (litryn_paragraph_region_map){old, 1};
-        CHECK(litryn_optimizer_regions_stage(&a, &f, NULL, &prefix, &suffix) == LITRYN_OK);
+        CHECK(litryn_optimizer_regions_stage(&a, &f) == LITRYN_OK);
+        /* Text in a region reads the extent of the one after it. */
         f.region_map = (litryn_paragraph_region_map){ranges, 3};
-        CHECK(litryn_optimizer_regions_stage(&b, &f, &a, &prefix, &suffix) == LITRYN_OK);
-        CHECK(prefix == 5 && suffix == 11 && b.count == sizes[k] && b.ranges.length == 3 &&
-              b.samples.length == 8);
-        CHECK(litryn_optimizer_regions_stage(&a, &f, &b, &prefix, &suffix) == LITRYN_OK);
-        CHECK(prefix == sizes[k] && suffix == 0);
+        litryn_optimizer_regions_change c = litryn_optimizer_columns_changed(&a, &f);
+        CHECK(c.first == 4 && c.end == 11);
+        CHECK(litryn_optimizer_regions_stage(&b, &f) == LITRYN_OK);
+        CHECK(b.count == sizes[k] && b.ranges.length == 3 && b.samples.length == 8);
+        c = litryn_optimizer_columns_changed(&b, &f);
+        CHECK(c.first == SIZE_MAX && litryn_optimizer_regions_stand(&b, &f, &c, 0));
         --f.region_count;
-        CHECK(litryn_optimizer_regions_stage(&b, &f, &a, &prefix, &suffix) == LITRYN_OK);
-        CHECK(prefix == f.region_count && suffix == SIZE_MAX);
+        c = litryn_optimizer_columns_changed(&b, &f);
+        CHECK(c.first == f.region_count - 1 && c.end == SIZE_MAX &&
+              !litryn_optimizer_regions_stand(&b, &f, &c, f.region_count));
     }
     litryn_optimizer_region_store_destroy(&a);
     litryn_optimizer_region_store_destroy(&b);
@@ -46,8 +116,7 @@ static bool repeated_regions(void)
         test_allocator_state mem = {.fail_on_attempt = fail};
         litryn_optimizer_region_store trial = {0};
         CHECK(litryn_optimizer_region_store_init(&trial, test_allocator_make(&mem)) == LITRYN_OK);
-        CHECK(litryn_optimizer_regions_stage(&trial, &f, NULL, &prefix, &suffix) ==
-              LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_optimizer_regions_stage(&trial, &f) == LITRYN_ERROR_OUT_OF_MEMORY);
         litryn_optimizer_region_store_destroy(&trial);
         CHECK(!mem.live_count && !mem.metadata_error);
     }

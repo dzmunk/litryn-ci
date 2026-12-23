@@ -127,9 +127,9 @@ static bool nobreak_inside(builder *b, size_t boundary)
         }
         else
         {
-            return mid + 1 < end &&
-                   litryn_typography_nobreak_joins(b->items.typography, grapheme_context(b, mid),
-                                                   grapheme_context(b, mid + 1));
+            return mid + 1 < end && litryn_typography_nobreak_joins(
+                                        b->items.typography, &b->items.near->contexts,
+                                        grapheme_context(b, mid), grapheme_context(b, mid + 1));
         }
     }
     return false;
@@ -446,8 +446,7 @@ static litryn_result discover_paragraph(builder *b, size_t pi)
         const litryn_text_item item_value = litryn_text_item_get(
             &b->items, litryn_typesetting_scalar_at(&b->text, g->first_scalar).item);
         const litryn_text_item *item = &item_value;
-        const litryn_typography_context *context =
-            litryn_typography_context_at(b->items.typography, item->context);
+        const litryn_typography_context *context = litryn_text_context_at(&b->items, item->context);
         if (!context)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -634,7 +633,7 @@ litryn_result litryn_hyphenation_discover(litryn_allocator allocator,
     TRY(litryn_linebreak_get(request->linebreak, &b.breaks));
     TRY(litryn_typesetting_get(b.breaks.typesetting, &b.text));
     TRY(litryn_text_itemization_get(b.text.itemization, &b.items));
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     b.items.near = &near; /* Its graphemes read their items in order. */
     TRY(litryn_allocate(allocator, sizeof(*b.result), _Alignof(litryn_hyphenation_result),
                         (void **)&b.result));
@@ -732,8 +731,7 @@ litryn_result litryn_hyphenation_span_language(const litryn_hyphenation_view *vi
     }
     const litryn_text_item item =
         litryn_text_item_get(&items, litryn_typesetting_scalar_at(&text, span->first_scalar).item);
-    const litryn_typography_context *context =
-        litryn_typography_context_at(items.typography, item.context);
+    const litryn_typography_context *context = litryn_text_context_at(&items, item.context);
     if (!context)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;

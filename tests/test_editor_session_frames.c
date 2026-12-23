@@ -119,7 +119,7 @@ static bool text_wrap_follows_edits(void)
         CHECK(wrap_command(session, 11, "6", 2, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\rectangle(wrap: bounds, wrap-gap: 6pt, x:2in"));
+        CHECK(strstr(bytes, "\\rectangle(wrap:bounds,wrap-gap:6pt,x:2in"));
         CHECK(equals_reference(session, &report));
         for (size_t k = 0; k < 4; ++k)
         {
@@ -162,7 +162,7 @@ static bool text_wrap_follows_edits(void)
         CHECK(table_source_edit(session, "x:0.5in,y:1.5in", "x:1.6in,y:1.5in", 30, &report));
         CHECK(wrap_command(session, 12, "both", 31, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "wrap: bounds, wrap-side: both, wrap-gap: 6pt"));
+        CHECK(strstr(bytes, "wrap:bounds,wrap-side:both,wrap-gap:6pt"));
         CHECK(equals_reference(session, &report));
         if (!mode) /* The worker's queries are elsewhere. */
         {
@@ -315,7 +315,7 @@ static bool nested_wrap_follows_edits(void)
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\rectangle(wrap: bounds, x:1.5in"));
+        CHECK(strstr(bytes, "\\rectangle(wrap:bounds,x:1.5in"));
         CHECK(equals_reference(session, &report));
         CHECK(table_source_edit(session, "\\group(x:0.5in,y:0.25in)",
                                 "\\group(x:0.25in,y:0.75in,rotation:10deg)", 2, &report));
@@ -343,7 +343,7 @@ static bool nested_wrap_follows_edits(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "wrap-gap: 9pt"));
+        CHECK(strstr(bytes, "wrap-gap:9pt"));
         CHECK(equals_reference(session, &report));
         CHECK(table_source_edit(session, "clip:\\rectangle(x:1.5in,", "clip:\\rectangle(x:3.5in,",
                                 7, &report));
@@ -408,8 +408,8 @@ static bool nested_wrap_follows_edits(void)
             CHECK(body);
             char own[256] = {0};
             memcpy(own, options, (size_t)(body - options) < 255 ? (size_t)(body - options) : 255);
-            static const char *const written[] = {"wrap: bounds", "wrap-gap: 9pt",
-                                                  "wrap-side: both", "wrap: jump", NULL};
+            static const char *const written[] = {"wrap:bounds", "wrap-gap:9pt", "wrap-side:both",
+                                                  "wrap:jump", NULL};
             CHECK(written[k] ? strstr(own, written[k]) != NULL : !strstr(own, "wrap"));
             if (k == 2 || k == 4)
             {
@@ -442,12 +442,12 @@ static bool nested_wrap_follows_edits(void)
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
             bytes = (const char *)litryn_editor_session_bytes(session, &length);
-            CHECK(!k == !!strstr(bytes, "\\tag(wrap: bounds, x:1.5in"));
+            CHECK(!k == !!strstr(bytes, "\\tag(wrap:bounds,x:1.5in"));
             if (!k)
             {
                 CHECK(equals_reference(session, &report));
-                CHECK(table_source_edit(session, "\\tag(wrap: bounds, x:1.5in,y:2.2in)",
-                                        "\\tag(wrap: bounds, x:1.25in,y:2.2in,w:1in)", sequence++,
+                CHECK(table_source_edit(session, "\\tag(wrap:bounds,x:1.5in,y:2.2in)",
+                                        "\\tag(wrap:bounds,x:1.25in,y:2.2in,w:1in)", sequence++,
                                         &report));
                 CHECK(equals_reference(session, &report));
             }
@@ -471,7 +471,7 @@ static bool nested_wrap_follows_edits(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\lens(wrap: bounds, x:2in,y:2.6in)"));
+        CHECK(strstr(bytes, "\\lens(wrap:bounds,x:2in,y:2.6in)"));
         CHECK(equals_reference(session, &report));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
@@ -705,8 +705,7 @@ static bool shaped_frames_follow_edits(void)
         CHECK(shape_command(session, "b", "ellipse", sequence++, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(
-            strstr(bytes, "\\frame(b,x:0.5in,y:0.5in,shape: \\ellipse(width: 3in, height: 3in))"));
+        CHECK(strstr(bytes, "\\frame(b,x:0.5in,y:0.5in,shape:\\ellipse(width:3in,height:3in))"));
         CHECK(equals_reference(session, &report));
         /* Words and paragraph breaks at the start push the text into the ellipse's narrow top. */
         for (size_t k = 0; k < 3; ++k)
@@ -744,13 +743,13 @@ static bool shaped_frames_follow_edits(void)
                                 sequence++, &report));
         CHECK(shape_command(session, "b", "lens", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\frame(b,x:0.25in,y:0.75in,shape: lens)"));
+        CHECK(strstr(bytes, "\\frame(b,x:0.25in,y:0.75in,shape:lens)"));
         CHECK(equals_reference(session, &report));
         CHECK(shape_command(session, "b", "rectangle", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
         /* The lens's bounds reach its curve's extreme, 169/48in (89.4292mm), not its control point
          * at 4.25in: rounded up to a hundredth of a millimetre where it has no plain spelling. */
-        CHECK(session_holds(session, "\\frame(b,x:0.25in,y:0.75in,width: 89.43mm, height: 180pt)"));
+        CHECK(session_holds(session, "\\frame(b,x:0.25in,y:0.75in,width:89.43mm,height:180pt)"));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
@@ -827,7 +826,7 @@ static bool frame_alignment_follows_edits(void)
             bytes = (const char *)litryn_editor_session_bytes(session, &length);
             char written[64];
             /* After the frame's id, as the inspector's other options are. */
-            snprintf(written, sizeof(written), "\\frame(b,vertical-align: %s, x:0.5in", aligns[a]);
+            snprintf(written, sizeof(written), "\\frame(b,vertical-align:%s,x:0.5in", aligns[a]);
             CHECK(strstr(bytes, written));
             CHECK(equals_reference(session, &report));
             /* Words and a paragraph break at the start push text into the aligned frame. */
@@ -851,7 +850,7 @@ static bool frame_alignment_follows_edits(void)
         /* Top, the default, removes the option. */
         CHECK(frame_text_command(session, "b", 0, "top", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(!strstr(bytes, "vertical-align") && strstr(bytes, "\\frame(b, x:0.5in,y:0.5in,"));
+        CHECK(!strstr(bytes, "vertical-align") && strstr(bytes, "\\frame(b,x:0.5in,y:0.5in,"));
         /* Undo: justify again, in one step, then the typing before it. */
         litryn_editor_command undo = {.sequence = sequence++,
                                       .revision = litryn_editor_session_state(session).revision,
@@ -862,7 +861,7 @@ static bool frame_alignment_follows_edits(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\frame(b,vertical-align: justify, x:0.5in"));
+        CHECK(strstr(bytes, "\\frame(b,vertical-align:justify,x:0.5in"));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
@@ -1122,7 +1121,7 @@ static bool first_baseline_follows_edits(void)
             CHECK(frame_text_command(session, "b", 1, values[v], sequence++, &report));
             bytes = (const char *)litryn_editor_session_bytes(session, &length);
             char spelled[64];
-            snprintf(spelled, sizeof(spelled), "\\frame(b,first-baseline: %s, x:0.5in", written[v]);
+            snprintf(spelled, sizeof(spelled), "\\frame(b,first-baseline:%s,x:0.5in", written[v]);
             CHECK(strstr(bytes, spelled));
             CHECK(equals_reference(session, &report));
             CHECK(type_at(session, 0, 0, "Inside the quay ", sequence++));
@@ -1155,7 +1154,7 @@ static bool first_baseline_follows_edits(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\frame(b,first-baseline: leading, x:0.5in"));
+        CHECK(strstr(bytes, "\\frame(b,first-baseline:leading,x:0.5in"));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
@@ -1209,8 +1208,7 @@ static bool shaped_frame_in_group_edits(void)
         CHECK(shape_command(session, "b", "ellipse", sequence++, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(
-            strstr(bytes, "\\frame(b,x:0.5in,y:0.5in,shape: \\ellipse(width: 3in, height: 3in))"));
+        CHECK(strstr(bytes, "\\frame(b,x:0.5in,y:0.5in,shape:\\ellipse(width:3in,height:3in))"));
         CHECK(equals_reference(session, &report));
         for (size_t k = 0; k < 2; ++k)
         {
@@ -1237,7 +1235,7 @@ static bool shaped_frame_in_group_edits(void)
         CHECK(equals_reference(session, &report));
         CHECK(shape_command(session, "b", "rectangle", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\frame(b,x:0.25in,y:0.75in,width: 3in, height: 3in)"));
+        CHECK(strstr(bytes, "\\frame(b,x:0.25in,y:0.75in,width:3in,height:3in)"));
         CHECK(equals_reference(session, &report));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
@@ -1440,7 +1438,7 @@ static bool path_text_follows_edits(void)
         CHECK(shape_command(session, "b", "along:arc", sequence++, &report));
         size_t length = 0;
         const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "\\frame(b,x:0.5in,y:1.5in,along: arc)"));
+        CHECK(strstr(bytes, "\\frame(b,x:0.5in,y:1.5in,along:arc)"));
         CHECK(equals_reference(session, &report));
         for (size_t k = 0; k < 3; ++k)
         {
@@ -1477,7 +1475,7 @@ static bool path_text_follows_edits(void)
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
             bytes = (const char *)litryn_editor_session_bytes(session, &length);
-            CHECK((strstr(bytes, "along: arc, path-side: bottom)") == NULL) == (side == 1));
+            CHECK((strstr(bytes, "along:arc,path-side:bottom)") == NULL) == (side == 1));
         }
         /* Its alignment and effect from the inspector: written after its path,
          * replaced where written, and the default removing it, each one step; equal to cold with
@@ -1500,11 +1498,10 @@ static bool path_text_follows_edits(void)
                   report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
             bytes = (const char *)litryn_editor_session_bytes(session, &length);
             char written[64];
-            snprintf(written, sizeof(written), "along: arc, path-%s: %s)",
-                     a < 4 ? "align" : "effect", aligns[a]);
-            CHECK(a != 3 && a != 8
-                      ? strstr(bytes, written) != NULL
-                      : strstr(bytes, "path-") == NULL && strstr(bytes, "along: arc)"));
+            snprintf(written, sizeof(written), "along:arc,path-%s:%s)", a < 4 ? "align" : "effect",
+                     aligns[a]);
+            CHECK(a != 3 && a != 8 ? strstr(bytes, written) != NULL
+                                   : strstr(bytes, "path-") == NULL && strstr(bytes, "along:arc)"));
             if (a == 7)
             {
                 CHECK(equals_reference(session, &report));
@@ -1539,15 +1536,14 @@ static bool path_text_follows_edits(void)
                   receipt.status == LITRYN_OK && receipt.update.committed);
         }
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(
-            strstr(bytes, "along: arc, path-effect: skew, path-align: center, path-side: bottom)"));
+        CHECK(strstr(bytes, "along:arc,path-effect:skew,path-align:center,path-side:bottom)"));
         static char optioned[4096];
         CHECK(length < sizeof(optioned));
         memcpy(optioned, bytes, length);
         const size_t optioned_length = length;
         CHECK(shape_command(session, "b", "rectangle", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(session_holds(session, "\\frame(b,x:0.5in,y:1.5in,width: 216pt, height: 72pt)") &&
+        CHECK(session_holds(session, "\\frame(b,x:0.5in,y:1.5in,width:216pt,height:72pt)") &&
               !strstr(bytes, "path-"));
         {
             litryn_editor_command undo = {.sequence = sequence++,
@@ -1579,7 +1575,7 @@ static bool path_text_follows_edits(void)
         CHECK(shape_command(session, "b", "rectangle", sequence++, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
         /* Its bounds reach the curve's apex, its `via` point, not the control point beyond it. */
-        CHECK(session_holds(session, "\\frame(b,x:0.25in,y:1.75in,width: 216pt, height: 72pt)"));
+        CHECK(session_holds(session, "\\frame(b,x:0.25in,y:1.75in,width:216pt,height:72pt)"));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
@@ -2096,7 +2092,7 @@ static bool path_text_in_group_edits(void)
               bends_equal_cold(session));
         size_t length = 0;
         CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
-                     "along: arc, path-effect: skew)"));
+                     "along: arc,path-effect:skew)"));
         CHECK(bent_carets(session, true, !mode));
         litryn_live_edit_target at;
         litryn_native_edit_stop stop;

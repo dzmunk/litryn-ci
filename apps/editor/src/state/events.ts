@@ -87,6 +87,10 @@ export type PlacementPreview = {
     lengths: Readonly<Record<string, string>> | null;
 };
 
+/** Properties' Replace: the picture `key`, read on `seen`, takes `file`, kept in place (one Undo
+ * step). */
+export type ImageReplace = { key: string; document: string; seen: PublishingState; file: File };
+
 type EditorEvents = {
     'placement-preview': PlacementPreview;
     'placement-preview-ready': undefined;
@@ -101,6 +105,10 @@ type EditorEvents = {
     /** Undo or Redo took an object's step: select the object whose source holds the restored
      * interval once the publication of that revision is read, and show it (edits/history_object). */
     'history-object': { from: number; to: number; revision: string };
+    /** A change wrote an object in text (a free one moved, one set or dropped, a shape drawn on a
+     * paginate's page): select the one whose call starts at `start` once the publication of that
+     * revision is read (the session's `writtenObjectStart`, EDITOR_APP "Objects in text"). */
+    'object-written': { start: number; revision: string };
     'open-dialog': DialogName;
     'close-dialog': DialogName;
     'toggle-panel': PanelName;
@@ -117,8 +125,7 @@ type EditorEvents = {
     /** An object's change Properties is about to send, so an object with no id that a new
      * group wraps stays selected (`#N` becomes `#N+1`); null when it was refused. */
     'object-change': PublishingChange | null;
-    /** Properties' Replace: the picture `key` takes `file`, kept in place (one Undo step). */
-    'image-replace': { key: string; document: string; file: File };
+    'image-replace': ImageReplace;
     /** Layers' Isolate, on the rows selected. */
     'object-action': Verb<'isolate'>;
     /** What plans a press on objects (`rows`: Layers rows, else one object). */

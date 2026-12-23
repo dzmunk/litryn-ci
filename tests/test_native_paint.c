@@ -427,12 +427,13 @@ static bool main_example(const char *text)
         for (size_t i = 0; i < s.item_count; ++i)
         {
             const litryn_typography_values *v =
-                s.contexts[litryn_evaluated_item_at(&s, &(litryn_text_cursor){0}, i).context]
-                    .values;
+                litryn_evaluated_context(
+                    &s, litryn_evaluated_item_at(&s, &(litryn_text_cursor){0}, i).context)
+                    ->values;
             CHECK(v->language.length == 5 &&
-                  !memcmp(s.context_text + v->language.offset, "en-gb", 5));
+                  !memcmp(litryn_evaluated_text(&s, v->language), "en-gb", 5));
             CHECK(v->font_family.length == 5 &&
-                  !memcmp(s.context_text + v->font_family.offset, "Tinos", 5));
+                  !memcmp(litryn_evaluated_text(&s, v->font_family), "Tinos", 5));
         }
         CHECK(d.line_count == 6 && d.page_count == 1 && d.draw_count == 103);
         size_t sizes = 0;
@@ -3224,7 +3225,7 @@ int main(int argc, char **argv)
 #ifdef LITRYN_TEXT_LIANG
 #ifdef LITRYN_TEXT_OPTIMIZER
     if (argc == 2 && !strcmp(argv[1], "--reconstruction-space"))
-        return reconstruction_space_metrics() ? 0 : 1;
+        return reconstruction_space_metrics(false) && reconstruction_space_metrics(true) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--profiles"))
         return profiles_pipeline(false) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--profiles-auto"))

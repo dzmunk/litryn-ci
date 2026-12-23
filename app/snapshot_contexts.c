@@ -4,12 +4,13 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Whether context i of x writes what context j of y does: every value contexts_data writes. */
-static bool context_values_equal(const litryn_evaluated_snapshot *x, size_t i,
-                                 const litryn_evaluated_snapshot *y, size_t j)
+/* Whether a context of x with values `a` writes what one of y with values `b` does: every value
+ * contexts_data writes. */
+static bool context_values_equal(const litryn_evaluated_snapshot *x,
+                                 const litryn_typography_values *a,
+                                 const litryn_evaluated_snapshot *y,
+                                 const litryn_typography_values *b)
 {
-    const litryn_typography_values *a = x->contexts[i].values;
-    const litryn_typography_values *b = y->contexts[j].values;
     const litryn_quantity_rational p = a->font_size.absolute;
     const litryn_quantity_rational q = b->font_size.absolute;
     return p.numerator == q.numerator && p.denominator == q.denominator &&
@@ -19,12 +20,10 @@ static bool context_values_equal(const litryn_evaluated_snapshot *x, size_t i,
            (a->weight == LITRYN_TYPOGRAPHY_BOLD) == (b->weight == LITRYN_TYPOGRAPHY_BOLD) &&
            (a->style == LITRYN_TYPOGRAPHY_ITALIC) == (b->style == LITRYN_TYPOGRAPHY_ITALIC) &&
            ((a->decoration ^ b->decoration) & LITRYN_TYPOGRAPHY_STRIKE) == 0 &&
-           (!a->font_family.length ||
-            !memcmp(x->context_text + a->font_family.offset,
-                    y->context_text + b->font_family.offset, a->font_family.length)) &&
-           (!a->language.length ||
-            !memcmp(x->context_text + a->language.offset, y->context_text + b->language.offset,
-                    a->language.length));
+           !memcmp(litryn_evaluated_text(x, a->font_family),
+                   litryn_evaluated_text(y, b->font_family), a->font_family.length) &&
+           !memcmp(litryn_evaluated_text(x, a->language), litryn_evaluated_text(y, b->language),
+                   a->language.length);
 }
 
 /* Whether two contexts' properties have the same provenance, field by field: a provenance's
@@ -54,24 +53,37 @@ static bool same_properties(const litryn_typography_provenance *a,
     return same;
 }
 
+/* A story's contexts as they are read in order. */
+typedef struct context_side
+{
+    const litryn_evaluated_snapshot *v;
+    litryn_typography_cursor at;
+} context_side;
+
+static const litryn_typography_context *context_at(context_side *x, size_t i)
+{
+    return litryn_typography_context_in(x->v->contexts, &x->at, i);
+}
+
 /* Whether context i of x and context j of y write the same suppliers in units from x_first and
  * y_first: each basis inside its unit at the same place there, any other the same index. */
-static bool context_suppliers_written_equal(const litryn_evaluated_snapshot *x, size_t i,
-                                            size_t x_first, const litryn_evaluated_snapshot *y,
-                                            size_t j, size_t y_first)
+static bool context_suppliers_written_equal(context_side *x, size_t i, size_t x_first,
+                                            context_side *y, size_t j, size_t y_first)
 {
+    const litryn_typography_provenance *s = context_at(x, i)->properties;
+    const litryn_typography_provenance *u = context_at(y, j)->properties;
+    size_t of_x[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
+    size_t of_y[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
+    litryn_typography_bases(x->v->contexts, &x->at, i, of_x);
+    litryn_typography_bases(y->v->contexts, &y->at, j, of_y);
     for (size_t k = 0; k < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++k)
     {
-        const litryn_typography_provenance *s = &x->contexts[i].properties[k];
-        const litryn_typography_provenance *u = &y->contexts[j].properties[k];
-        const size_t from = litryn_typography_basis(x->contexts, x->context_count, i,
-                                                    (litryn_typography_property)k);
-        const size_t to = litryn_typography_basis(y->contexts, y->context_count, j,
-                                                  (litryn_typography_property)k);
+        const size_t from = of_x[k];
+        const size_t to = of_y[k];
         const bool in_x = from != SIZE_MAX && from >= x_first;
         const bool in_y = to != SIZE_MAX && to >= y_first;
-        if (s->owner.domain != u->owner.domain || s->rank != u->rank ||
-            s->contribution != u->contribution || in_x != in_y ||
+        if (s[k].owner.domain != u[k].owner.domain || s[k].rank != u[k].rank ||
+            s[k].contribution != u[k].contribution || in_x != in_y ||
             (in_x ? from - x_first != to - y_first : from != to))
         {
             return false;
@@ -81,20 +93,13 @@ static bool context_suppliers_written_equal(const litryn_evaluated_snapshot *x, 
 }
 
 /* Whether every property's basis found from context a of x is the one found from b of y. */
-static bool context_bases_equal(const litryn_evaluated_snapshot *x, size_t a,
-                                const litryn_evaluated_snapshot *y, size_t b)
+static bool context_bases_equal(context_side *x, size_t a, context_side *y, size_t b)
 {
-    for (size_t k = 0; k < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++k)
-    {
-        if (litryn_typography_basis(x->contexts, x->context_count, a,
-                                    (litryn_typography_property)k) !=
-            litryn_typography_basis(y->contexts, y->context_count, b,
-                                    (litryn_typography_property)k))
-        {
-            return false;
-        }
-    }
-    return true;
+    size_t of_x[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
+    size_t of_y[LITRYN_TYPOGRAPHY_PROPERTY_COUNT];
+    litryn_typography_bases(x->v->contexts, &x->at, a, of_x);
+    litryn_typography_bases(y->v->contexts, &y->at, b, of_y);
+    return !memcmp(of_x, of_y, sizeof(of_x));
 }
 
 /* Whether the contexts [x_first, + count) of x write in their unit the bytes [y_first, + count)
@@ -103,9 +108,11 @@ static bool context_bases_equal(const litryn_evaluated_snapshot *x, size_t a,
  * other's writes the same suppliers without walking them when its parent is the other's: inside
  * the unit at the same place, whose bases were compared before it (a parent stands before its
  * child), or outside at the same index, with the same bases found from there, compared once for
- * the parents of a run of contexts. */
-static bool context_unit_equal(const litryn_evaluated_snapshot *x, size_t x_first,
-                               const litryn_evaluated_snapshot *y, size_t y_first, size_t count)
+ * the parents of a run of contexts. Contexts both hold by reference (litryn_typography_shared)
+ * write the same unread, where what encloses the text lies before both units: a story's second unit
+ * may begin among it and name it by its place in the unit. */
+static bool context_unit_equal(context_side *x, size_t x_first, context_side *y, size_t y_first,
+                               size_t count)
 {
     size_t outside = SIZE_MAX; /* The last outside parent compared, and whether it was equal. */
     bool outside_equal = false;
@@ -113,27 +120,39 @@ static bool context_unit_equal(const litryn_evaluated_snapshot *x, size_t x_firs
     {
         const size_t i = x_first + t;
         const size_t j = y_first + t;
-        if (!context_values_equal(x, i, y, j))
+        const size_t shared =
+            litryn_typography_shared(x->v->contexts, &x->at, i, y->v->contexts, &y->at, j);
+        const size_t enclosing = x->at.enclosing;
+        if (shared &&
+            (i == j || (x->at.first >= x_first && x_first >= enclosing && y_first >= enclosing)))
+        {
+            /* What they name lies in the unit, or encloses the text and lies before both. */
+            t += (shared < count - t ? shared : count - t) - 1;
+            continue;
+        }
+        const litryn_typography_context *a = context_at(x, i);
+        const litryn_typography_context *b = context_at(y, j);
+        if (!context_values_equal(x->v, a->values, y->v, b->values))
         {
             return false;
         }
-        const litryn_typography_context *a = &x->contexts[i];
-        const litryn_typography_context *b = &y->contexts[j];
+        const size_t a_parent = litryn_typography_parent(a, i);
+        const size_t b_parent = litryn_typography_parent(b, j);
         const bool record =
             a->properties == b->properties || same_properties(a->properties, b->properties);
-        if (record && a->parent < i && b->parent < j)
+        if (record && a_parent < i && b_parent < j)
         {
-            const bool in_x = a->parent >= x_first;
-            if (in_x && b->parent >= y_first && a->parent - x_first == b->parent - y_first)
+            const bool in_x = a_parent >= x_first;
+            if (in_x && b_parent >= y_first && a_parent - x_first == b_parent - y_first)
             {
                 continue;
             }
-            if (!in_x && a->parent == b->parent && b->parent < y_first)
+            if (!in_x && a_parent == b_parent && b_parent < y_first)
             {
-                if (outside != a->parent)
+                if (outside != a_parent)
                 {
-                    outside = a->parent;
-                    outside_equal = context_bases_equal(x, a->parent, y, b->parent);
+                    outside = a_parent;
+                    outside_equal = context_bases_equal(x, a_parent, y, b_parent);
                 }
                 if (outside_equal)
                 {
@@ -173,6 +192,8 @@ litryn_result litryn_snapshot_context_units_match(const litryn_evaluated_view *l
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    context_side was_side = {.v = &x};
+    context_side now_side = {.v = &y};
     for (size_t k = 0; k < now_count; ++k)
     {
         match[k] = SIZE_MAX;
@@ -195,7 +216,7 @@ litryn_result litryn_snapshot_context_units_match(const litryn_evaluated_view *l
             const size_t was = last_firsts[u];
             const size_t was_end = u + 1 < last_count ? last_firsts[u + 1] : x.context_count;
             if (was <= was_end && was_end <= x.context_count && was_end - was == end - first &&
-                context_unit_equal(&x, was, &y, first, end - first))
+                context_unit_equal(&was_side, was, &now_side, first, end - first))
             {
                 match[k] = u;
             }

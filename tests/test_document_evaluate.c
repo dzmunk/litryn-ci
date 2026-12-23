@@ -5070,8 +5070,9 @@ static bool paragraph_boxes(void)
               &view) == LITRYN_OK);
     /* Each paragraph's box, in order: none, the callout block's (its list too), the second
      * block's, the heading's, the last block's, none. */
-    size_t boxes[8] = {0};
-    size_t distinct = 0, last = 0;
+    const litryn_paragraph_box *boxes[8] = {0};
+    const litryn_paragraph_box *last = NULL;
+    size_t distinct = 0;
     CHECK(view.paragraph_count >= 7);
     CHECK(!litryn_text_paragraph_of(&view, 0)->paragraph_defaults->box &&
           !litryn_text_paragraph_of(&view, view.paragraph_count - 1)->paragraph_defaults->box);
@@ -5080,7 +5081,8 @@ static bool paragraph_boxes(void)
         /* A list's generated marker is no scope of its own: layout hangs it in its item's box. */
         if (litryn_text_paragraph_of(&view, p)->list_marker)
             continue;
-        const size_t box = litryn_text_paragraph_of(&view, p)->paragraph_defaults->box;
+        const litryn_paragraph_box *box =
+            litryn_text_paragraph_of(&view, p)->paragraph_defaults->box;
         if (box && box != last)
         {
             CHECK(distinct < 8);
@@ -5089,11 +5091,11 @@ static bool paragraph_boxes(void)
         last = box;
     }
     CHECK(distinct == 4);
-    const litryn_paragraph_box *callout = litryn_typography_box_at(view.typography, boxes[0]);
-    const litryn_paragraph_box *own = litryn_typography_box_at(view.typography, boxes[1]);
-    const litryn_paragraph_box *ruled = litryn_typography_box_at(view.typography, boxes[2]);
-    const litryn_paragraph_box *plain = litryn_typography_box_at(view.typography, boxes[3]);
-    CHECK(callout && own && ruled && plain && !litryn_typography_box_at(view.typography, 0));
+    const litryn_paragraph_box *callout = boxes[0];
+    const litryn_paragraph_box *own = boxes[1];
+    const litryn_paragraph_box *ruled = boxes[2];
+    const litryn_paragraph_box *plain = boxes[3];
+    CHECK(callout && own && ruled && plain);
     /* The style's: a sand fill, a rust half-point stroke, 3mm insets, 2mm corners, the column. */
     CHECK(callout->paint.paints == 3u && callout->paint.rgb[0] == 222 &&
           callout->paint.stroke_rgb[0] == 180 &&
@@ -5134,13 +5136,14 @@ static bool paragraph_boxes(void)
               litryn_content_realization_items(litryn_document_realization(report.result)),
               &view) == LITRYN_OK);
     CHECK(view.paragraph_count == 3);
-    const litryn_paragraph_box *a = litryn_typography_box_at(
-        view.typography, litryn_text_paragraph_of(&view, 0)->paragraph_defaults->box);
-    const litryn_paragraph_box *b = litryn_typography_box_at(
-        view.typography, litryn_text_paragraph_of(&view, 1)->paragraph_defaults->box);
-    const litryn_paragraph_box *c = litryn_typography_box_at(
-        view.typography, litryn_text_paragraph_of(&view, 2)->paragraph_defaults->box);
-    CHECK(a && b && c && litryn_paragraph_box_equal(a, b) && litryn_paragraph_box_equal(b, c));
+    const litryn_paragraph_box *a = litryn_text_paragraph_of(&view, 0)->paragraph_defaults->box;
+    const litryn_paragraph_box *b = litryn_text_paragraph_of(&view, 1)->paragraph_defaults->box;
+    const litryn_paragraph_box *c = litryn_text_paragraph_of(&view, 2)->paragraph_defaults->box;
+    /* Equal boxes are one record, whatever wrote them; another ink of one colour is another box. */
+    CHECK(a && a == b && b == c && litryn_paragraph_box_equal(a, b));
+    litryn_paragraph_box inked = *a;
+    ++inked.paint.ink.value[0];
+    CHECK(!litryn_paragraph_box_equal(a, &inked));
     litryn_document_destroy(report.result);
     litryn_document_report_release(&report);
     litryn_publishing_report_destroy(&graph);
@@ -5173,8 +5176,7 @@ static bool paragraph_boxes(void)
     const litryn_paragraph_box *named_box[4];
     for (size_t p = 0; p < 4; ++p)
     {
-        named_box[p] = litryn_typography_box_at(
-            view.typography, litryn_text_paragraph_of(&view, p)->paragraph_defaults->box);
+        named_box[p] = litryn_text_paragraph_of(&view, p)->paragraph_defaults->box;
         CHECK(named_box[p] && named_box[p]->edged &&
               named_box[p]->parts.corner.corner.radius[0].absolute.numerator);
     }
@@ -5230,12 +5232,8 @@ static bool same_length_value(litryn_quantity_length a, litryn_quantity_length b
     return same_rational(a.absolute, b.absolute) && same_rational(a.em, b.em);
 }
 
-/* Every field of two tables and of their rows and cells that layout and paint read. */
-/* Each shared record of a story's typography is held exactly by the contexts and text paragraphs
- * pointing at it: none is released while pointed at (its place reused under its holders), and
- * none is held by no one. */
-/* Two stores' paragraph records alike: their style names equal by their bytes (each store holds
- * its own), every other field byte for byte. */
+/* Two stores' paragraph records alike: their style names equal by their bytes and their boxes by
+ * their values (each store holds its own), every other field byte for byte. */
 static bool same_block(const litryn_publishing_paragraph *x, const litryn_publishing_paragraph *y)
 {
     litryn_publishing_paragraph block[2] = {*x, *y};
@@ -5248,17 +5246,25 @@ static bool same_block(const litryn_publishing_paragraph *x, const litryn_publis
             return false;
         }
     }
+    if (!x->box != !y->box || (x->box && !litryn_paragraph_box_equal(x->box, y->box)))
+    {
+        return false;
+    }
     for (int k = 0; k < 2; ++k)
     {
         block[k].drop_cap_style = block[k].first_line_style = NULL;
+        block[k].box = NULL;
     }
     return !memcmp(&block[0], &block[1], sizeof(block[0]));
 }
 
+/* Each shared record of a story's typography is held exactly by the contexts and text paragraphs
+ * pointing at it, a box by the paragraph records that name it, each once: none is released while
+ * pointed at (its place reused under its holders), and none is held by no one. */
 static bool holders_exact(const litryn_typography_context *contexts, size_t count,
                           const litryn_text_itemization_view *text)
 {
-    const size_t records = 3 * count + text->paragraph_count;
+    const size_t records = 4 * count + 2 * text->paragraph_count;
     const void **all = calloc(records, sizeof(*all));
     CHECK(all != NULL);
     size_t n = 0;
@@ -5272,6 +5278,20 @@ static bool holders_exact(const litryn_typography_context *contexts, size_t coun
     {
         CHECK(litryn_text_paragraph_of(text, i)->paragraph_defaults != NULL);
         all[n++] = litryn_text_paragraph_of(text, i)->paragraph_defaults;
+    }
+    const size_t blocks = n;
+    for (size_t i = 0; i < blocks; ++i)
+    {
+        const bool block = i >= 3 * count || i % 3 == 2;
+        size_t before = 0;
+        while (block && before < i && all[before] != all[i])
+        {
+            ++before;
+        }
+        if (block && before == i && all[i])
+        {
+            all[n++] = ((const litryn_publishing_paragraph *)all[i])->box;
+        }
     }
     bool exact = true;
     for (size_t i = 0; i < n && exact; ++i)
@@ -5296,7 +5316,6 @@ static bool holders_exact(const litryn_typography_context *contexts, size_t coun
     return exact;
 }
 
-/* The contexts of a story's text, from its realization's store. */
 /* The distinct shared records a store holds: provenance arrays, paragraph blocks and values. */
 static void store_records(const litryn_typography_store *s, size_t *provenance, size_t *paragraphs,
                           size_t *values)
@@ -5306,9 +5325,11 @@ static void store_records(const litryn_typography_store *s, size_t *provenance, 
     *values = s ? s->records->values.live : 0;
 }
 
-static const litryn_typography_context *story_contexts(const litryn_document_result *r,
-                                                       const litryn_typography_store **store,
-                                                       size_t *count)
+/* The contexts of a story's text, from its realization's store: each whole
+ * (litryn_typography_get_context), the caller's to free. */
+static litryn_typography_context *story_contexts(const litryn_document_result *r,
+                                                 const litryn_typography_store **store,
+                                                 size_t *count)
 {
     litryn_text_itemization_view view;
     if (litryn_text_itemization_get(
@@ -5317,7 +5338,17 @@ static const litryn_typography_context *story_contexts(const litryn_document_res
         return NULL;
     }
     *store = litryn_typography_store_of(view.typography);
-    return litryn_typography_store_contexts(*store, count);
+    *count = litryn_typography_store_count(*store);
+    litryn_typography_context *all = calloc(*count, sizeof(*all));
+    for (size_t i = 0; all && i < *count; ++i)
+    {
+        if (litryn_typography_get_context(view.typography, i, &all[i]) != LITRYN_OK)
+        {
+            free(all);
+            return NULL;
+        }
+    }
+    return all;
 }
 
 /* Contexts share equal provenance arrays and paragraph blocks (litryn_typography_store, DEVELOPMENT
@@ -5367,13 +5398,15 @@ static bool shared_contexts(void)
          * spacing), so blocks hold computed rationals. */
         STYLED_SETUP "\\paginate(s){One.\n\n\\block(quote){Two \\emph{two}.}\n\nThree.\n\n"
                      "\\block(quote){Four.}}\n",
+        ("\\style(callout, fill: black)\n\\paginate(s){\\block(callout){One \\emph{two}.}\n\n"
+         "\\block(fill: black){Three.}\n\n\\block(fill: white){Four.}\n\nFive.}\n"),
     };
     for (size_t d = 0; d < sizeof(documents) / sizeof(*documents); ++d)
     {
         fixture f[2];
         litryn_publishing_report graph[2];
         litryn_document_report report[2];
-        const litryn_typography_context *contexts[2];
+        litryn_typography_context *contexts[2];
         const litryn_typography_store *store[2];
         size_t count[2];
         for (int distinct = 0; distinct < 2; ++distinct)
@@ -5443,6 +5476,7 @@ static bool shared_contexts(void)
         }
         for (int k = 0; k < 2; ++k)
         {
+            free(contexts[k]);
             litryn_document_destroy(report[k].result);
             litryn_publishing_report_destroy(&graph[k]);
             destroy(&f[k]);
@@ -5469,7 +5503,9 @@ static bool shared_contexts(void)
             CHECK(story_report(&f, text, &graph, &report) && report.result);
             const litryn_typography_store *store = NULL;
             size_t count = 0, records[3];
-            CHECK(story_contexts(report.result, &store, &count) != NULL);
+            litryn_typography_context *all = story_contexts(report.result, &store, &count);
+            CHECK(all != NULL);
+            free(all);
             store_records(store, &records[0], &records[1], &records[2]);
             printf(
                 "shared contexts styled=%d paragraphs=%zu contexts=%zu provenance=%zu blocks=%zu "
@@ -5910,19 +5946,19 @@ static bool say_paragraph(const evaluated *e, const char *text, spelled *s)
         const litryn_publishing_paragraph *d = q->record->paragraph_defaults;
         CHECK(say_length(s, "size", true, c.values->font_size) &&
               (c.values->weight != LITRYN_TYPOGRAPHY_BOLD || spell(s, " bold")));
-        size_t held;
-        const unsigned char *store = litryn_typography_store_text(v->typography->store, &held);
-        const litryn_typography_text family = c.values->font_family;
-        CHECK(family.offset + family.length <= held);
-        if (family.length >= 4 && !memcmp(store + family.offset, "Code", 4))
+        const size_t length = c.values->font_family.length;
+        const char *family;
+        CHECK(litryn_typography_get_text(v->typography, c.values->font_family, &family) ==
+              LITRYN_OK);
+        if (length >= 4 && !memcmp(family, "Code", 4))
         {
-            CHECK(spell(s, " code over %.*s", (int)(family.length - 5),
-                        (const char *)store + family.offset + 5));
+            CHECK(spell(s, " code over %.*s", (int)(length - 5), family + 5));
         }
-        const litryn_typography_text features = c.values->features;
-        CHECK(features.offset + features.length <= held &&
-              (!features.length ||
-               spell(s, " %.*s", (int)features.length, (const char *)store + features.offset)));
+        const char *features;
+        CHECK(litryn_typography_get_text(v->typography, c.values->features, &features) ==
+                  LITRYN_OK &&
+              (!c.values->features.length ||
+               spell(s, " %.*s", (int)c.values->features.length, features)));
         CHECK(say_length(s, "start", d->specified & (1u << LITRYN_PUBLISHING_START_INDENT),
                          d->start_indent) &&
               say_length(s, "end", d->specified & (1u << LITRYN_PUBLISHING_END_INDENT),
@@ -5933,7 +5969,7 @@ static bool say_paragraph(const evaluated *e, const char *text, spelled *s)
                          d->lengths[LITRYN_PUBLISHING_SPACE_AFTER]));
         if (d->box)
         {
-            const litryn_paragraph_box *box = litryn_typography_box_at(v->typography, d->box);
+            const litryn_paragraph_box *box = d->box;
             static const char *const sides[] = {"inset", ",", ",", ","};
             for (unsigned side = 0; side < 4; ++side)
             {

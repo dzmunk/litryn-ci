@@ -82,6 +82,12 @@ litryn_result litryn_edit_range_child_before(const litryn_authored_result *resul
                                              size_t start, size_t *out,
                                              litryn_authored_edit_measurement *work);
 
+/* The innermost Content or Paragraph in `content` holding source position `at`. */
+litryn_result litryn_edit_range_innermost(const litryn_authored_result *result,
+                                          litryn_authored_handle content, size_t at,
+                                          litryn_authored_handle *out,
+                                          litryn_authored_edit_measurement *work);
+
 litryn_result litryn_edit_range_flow_cut(const litryn_authored_text_edit_request *r,
                                          litryn_authored_handle text, size_t at, bool *out,
                                          litryn_authored_edit_measurement *work);
@@ -109,6 +115,10 @@ litryn_result litryn_edit_range_break_interior(const litryn_authored_text_edit_r
 litryn_result litryn_edit_range_break_header(const litryn_authored_text_edit_request *r,
                                              size_t from, size_t to, bool *ok,
                                              litryn_authored_edit_measurement *work);
+
+litryn_result litryn_edit_range_list_split(const litryn_authored_text_edit_request *r,
+                                           const break_step *list, size_t *opening, size_t *closing,
+                                           litryn_authored_edit_measurement *work);
 
 litryn_result litryn_edit_range_break_indent(const litryn_authored_text_edit_request *r, size_t at,
                                              size_t *out, litryn_authored_edit_measurement *work);

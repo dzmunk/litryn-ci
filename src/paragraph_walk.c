@@ -10,13 +10,15 @@
 
 /* The paragraph-local fast path's composition (PUBLISHING "The paragraph-local edit"): the caller
  * proved one range of paragraphs changed since the store's last generation (request.local_edit) and
- * the shaping kept every other one from it. Placement is a function of the cursor and the
- * paragraphs' own inputs alone, so from the edited range on every paragraph is one of three:
+ * the shaping kept every other one from it. Placement is a function of the cursor, the
+ * paragraphs' own inputs and the regions they reach, so from the edited range on every paragraph is
+ * one of three:
  * - it stands as it stood, with every later one, once a keep group starts from the cursor the last
- *   generation started it from;
+ *   generation started it from, past every region that is other now;
  * - it moves inside its region with the paragraphs around it, which one comparison of the region's
- *   ends settles for them all (moved);
- * - it is placed: at a region's end, where a break or a note's lines go on, or before the grid.
+ *   ends and its wraps settles for them all (moved);
+ * - it is placed: at a region's end, where a break or a note's lines go on, before the grid, or
+ *   beside a wrap.
  * The first two keep their plans, whatever their number, and are held by range. */
 
 /* Why the edit's generation cannot be taken from the last one, or that it can, from *paragraph. */
@@ -56,25 +58,21 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
      * the last group it touches, including a keep across the right edge. */
     const bool keeps =
         f && p && p <= f->keep_count && litryn_paragraph_flow_keep(f, p - 1).with_next;
-    /* A flow with regions added or taken away past those both have equal (a page more or fewer):
-     * the paragraphs before the range stand as they stood where they and the region after the
-     * one the range starts in are equal, and every later paragraph is placed. */
-    const size_t both = f && was->regions.count < f->region_count ? was->regions.count
-                        : f                                       ? f->region_count
-                                                                  : 0;
+    /* The paragraphs before the range stand as they stood where what they read of the regions is
+     * as it was: they end where the range starts, and a keep group may have read a few past its
+     * end. */
     litryn_paragraph_start_reader reader = {0};
+    const size_t other = b->reuse_rooms.first;
     const bool regions =
-        f &&
-        (was->regions.count == f->region_count
-             ? b->reuse_regions_from == 0
-             : b->reuse_regions_same == both &&
-                   litryn_paragraph_start_read(&reader, was->begins, was->plans, p)->region + 1 <
-                       both);
+        f && (!p || other == SIZE_MAX ||
+              (was->reads_on < other &&
+               litryn_paragraph_start_read(&reader, was->begins, was->plans, p)->region <
+                   other - was->reads_on));
     /* Without a flow no paragraph places another. With footnotes, a range of the text whose
      * bodies set the lines they did: the cursor holds the notes owed, the placement of a later
      * paragraph reads its own notes' lines, and their places are made again after the text
      * (litryn_optimizer_notes_finish). */
-    if (!litryn_optimizer_simple_flow(b) ||
+    if (!litryn_optimizer_simple_flow(b) || was->indexed != (b->fast != NULL) ||
         (b->notes_from != now &&
          (p + n > b->notes_from || !litryn_note_measurements_equal(notes, was->notes))) ||
         (f && (!regions || keeps)))
@@ -93,13 +91,13 @@ static litryn_paragraph_splice splice_refusal(const litryn_optimizer_builder *b,
  * of the virtual suffix independent of text placement. Use exactly
  * the placement walk's change and dependency checks before taking it.
  * The virtual cursor and the plans it measures still name the end
- * of the regions. A resize must establish them again. */
+ * of the regions. As many of them must be there, whatever they are. */
 litryn_result litryn_optimizer_measure_bodies(litryn_optimizer_builder *b, bool *held)
 {
     const litryn_paragraph_optimizer_request *q = b->request;
     const litryn_paragraph_reuse *was = q->reuse;
     *held = false;
-    if (q->local_edit && was && was->plans && b->reuse_regions_from == 0 &&
+    if (q->local_edit && was && was->plans && was->regions.count == q->flow->region_count &&
         litryn_note_measurements_match(b, was->notes))
     {
         size_t first;
@@ -235,10 +233,10 @@ static bool body_starts(const litryn_optimizer_builder *b, size_t i)
 }
 
 /* As many of the next paragraphs as move with the cursor inside its region: whole keep groups that
- * the last generation set without a break, a cut or a floor above, from a start alike, and that end
- * before the region does from both. On the baseline grid a paragraph moves by whole increments
- * only, both starts past the grid's start by the tolerance, where litryn_layout_grid_place repeats
- * with the grid. */
+ * the last generation set free without a break, a cut or a floor above, from a start alike, and
+ * that end before the region does from both and here before a wrap's block they could meet. On the
+ * baseline grid a paragraph moves by whole increments only, both starts past the grid's start by
+ * the tolerance, where litryn_layout_grid_place repeats with the grid. */
 static litryn_result moved(walker *w, bool *held)
 {
     litryn_optimizer_builder *b = w->b;
@@ -259,6 +257,9 @@ static litryn_result moved(walker *w, bool *held)
     }
     const bool suffix = at.region >= f->region_count;
     const litryn_layout_unit distance = at.used - from.used;
+    /* A region's first line may stand above its top (litryn_optimizer_grid_top). */
+    const litryn_layout_unit free_to =
+        litryn_optimizer_free_to(b, at.region, at.used ? at.used : INT64_MIN);
     for (size_t k = 0, more = 0, taken = 0; w->now + k < now; ++k)
     {
         const size_t pi = w->now + k;
@@ -277,7 +278,7 @@ static litryn_result moved(walker *w, bool *held)
         }
         at = litryn_optimizer_cursor_after(&at, &e->step);
         from = litryn_optimizer_cursor_after(&from, &e->step);
-        if (at.used >= extent - at.area || from.used >= extent - from.area)
+        if (at.used >= extent - at.area || from.used >= extent - from.area || at.used > free_to)
         {
             break;
         }
@@ -526,9 +527,12 @@ static litryn_result walk(walker *w, litryn_optimizer_place_fn place, void *user
         {
             b->cursor = (litryn_optimizer_cursor){.region = f->region_count};
         }
-        /* With other regions than the last generation's, a cursor equal to its own proves no later
-         * paragraph stands as it stood, but each region is compared as paragraphs move in it. */
-        if (!b->splice_to_end && litryn_optimizer_same_cursor(&b->cursor, stood(w, w->was)))
+        /* Before a region that is other than the last generation's, a cursor equal to its own
+         * proves no later paragraph stands as it stood, but each region is compared as paragraphs
+         * move in it. */
+        if (litryn_optimizer_same_cursor(&b->cursor, stood(w, w->was)) &&
+            (!f || litryn_optimizer_regions_stand(&q->reuse->regions, f, &b->reuse_rooms,
+                                                  b->cursor.region)))
         {
             break;
         }
@@ -587,7 +591,6 @@ litryn_result litryn_optimizer_walk(litryn_optimizer_builder *b, litryn_optimize
     {
         return LITRYN_OK;
     }
-    b->splice_to_end = q->flow && was->regions.count != q->flow->region_count;
     walker w = {.b = b};
     litryn_paragraph_reuse *whole = NULL;
     litryn_result s =
@@ -604,6 +607,8 @@ litryn_result litryn_optimizer_walk(litryn_optimizer_builder *b, litryn_optimize
     }
     if (s == LITRYN_OK && held)
     {
+        b->reuse_staging->reads_on =
+            was->reads_on > b->reuse_staging->reads_on ? was->reads_on : b->reuse_staging->reads_on;
         s = commit(&w, whole);
     }
     litryn_paragraph_reuse_destroy(whole);

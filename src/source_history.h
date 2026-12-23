@@ -2,6 +2,7 @@
 #define LITRYN_SOURCE_HISTORY_H
 
 #include "litryn/source.h"
+#include "litryn/vector.h"
 
 /* Private reversible byte journal. No source owner, semantic handle or render
  * frame is retained. Caller serializes operations and applies batches to its
@@ -17,6 +18,7 @@ typedef struct litryn_source_history_info
     size_t storage_bytes;
     size_t truncated;
     litryn_u64 content;
+    bool provisional; /* The text stands on provisional steps, and nothing else waits for Redo. */
 } litryn_source_history_info;
 
 litryn_result litryn_source_history_create(litryn_allocator, size_t steps, size_t bytes,
@@ -58,9 +60,10 @@ litryn_result litryn_source_history_prepare_typed(litryn_source_history *, const
 /* A typed deletion joined to the newest step (EDITOR_APP "Typing and Undo"): Backspace or Delete
  * held, its deletions one Undo step. `edit` deletes and inserts nothing, and the newest step
  * must be the current one (no redo tail), one edit with no attachment that only deleted, and
- * `edit` must adjoin it: ending where it started (Backspace) or starting there (Delete). The
- * joined step deletes both spans at once. INVALID_ARGUMENT (no such step) and LIMIT (past the
- * bytes) change nothing; the caller then prepares the deletion as a step of its own. */
+ * `edit` must reach its place: ending there (Backspace), starting there (Delete), or going round
+ * it, as the deletion of a last letter takes its line or its formatting. The joined step deletes
+ * both spans at once. INVALID_ARGUMENT (no such step) and LIMIT (past the bytes) change nothing;
+ * the caller then prepares the deletion as a step of its own. */
 litryn_result litryn_source_history_prepare_deleted(litryn_source_history *, const litryn_source *,
                                                     litryn_u64 revision,
                                                     const litryn_source_edit *edit,
@@ -113,5 +116,32 @@ bool litryn_source_history_replay_place(const litryn_source_history *, bool redo
                                         litryn_source_history_place *out);
 /* The attachment of the step replay would apply, or NULL (none, or no such step). */
 const void *litryn_source_history_replay_attachment(const litryn_source_history *, bool redo);
+
+/* The newest step, which gave `text`, was set on a paragraph with nothing typed in it. It stands
+ * only until the person goes on elsewhere, or for good where it is `lasting`. Where it gives back
+ * the bytes before the steps under it that do not last, it goes with them; where it gives back
+ * bytes that stood for good before that, so do these. Without memory to tell, `lasting` holds. */
+void litryn_source_history_set_empty(litryn_source_history *, const unsigned char *text,
+                                     bool lasting);
+/* Every step stands for good from here: the bytes were saved with them. */
+void litryn_source_history_settle(litryn_source_history *);
+
+/* The newest steps that stand only until the person goes on elsewhere, taken back at once. */
+typedef struct litryn_source_history_withdrawal
+{
+    size_t steps; /* None where the newest stands for good, or one that does waits for Redo. */
+    litryn_source_edit edit; /* What gives the bytes before them. */
+    bool same;               /* The bytes are those as they stand. */
+    litryn_source_history_place
+        place; /* Where the newest left the caret; start SIZE_MAX, unknown. */
+} litryn_source_history_withdrawal;
+
+/* What withdrawing changes in `text`, the bytes as they stand; what the edit inserts is in `bytes`.
+ * Once it is made, withdraw_accept drops its steps, and what waits for Redo with them, without
+ * allocating. */
+litryn_result litryn_source_history_withdraw(const litryn_source_history *,
+                                             const unsigned char *text, litryn_vector *bytes,
+                                             litryn_source_history_withdrawal *out);
+void litryn_source_history_withdraw_accept(litryn_source_history *, size_t steps);
 
 #endif

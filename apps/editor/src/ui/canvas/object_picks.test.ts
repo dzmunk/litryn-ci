@@ -118,3 +118,19 @@ test('a choice is refused where its key may name another object now, and said go
         assert.deepEqual([at.chosen, at.said], [[], [say(why)]]);
     }
 });
+
+test('a story’s row, pressed while typed text lands, chooses that story once the reading has it', async () => {
+    const at = typing(page(1));
+    const stories: string[] = [];
+    const pressed = at.picks.later({
+        find: (graph) => (graph.stories.some((s) => s.id === 'notes') ? 'notes' : undefined),
+        seen: at.graph(),
+        take: async (story) => (stories.push(story), ''),
+    });
+    at.landTyping();
+    await Promise.race([at.asked, pressed]);
+    assert.deepEqual(stories, [], 'nothing is chosen before the reading lands');
+    at.land();
+    assert.equal(await pressed, true);
+    assert.deepEqual([stories, at.chosen, at.said], [['notes'], [], []]);
+});

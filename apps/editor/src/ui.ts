@@ -94,6 +94,7 @@ export function createUi(
         | 'queryComposition'
         | 'sourceBarrier'
         | 'interruptContinuation'
+        | 'focusPage'
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
@@ -161,7 +162,7 @@ export function createUi(
     }
     const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
     const declared = declaredCommands(ports, () => status());
-    const problemPorts = {
+    const statusList = statusLists($('problem-list'), $<HTMLSelectElement>('diagnostic-line'), {
         get view() {
             return ports.view;
         },
@@ -169,12 +170,8 @@ export function createUi(
         showSource: () => showSource(true, 'source'),
         declared,
         redraw: () => status(),
-    };
-    const statusList = statusLists(
-        $('problem-list'),
-        $<HTMLSelectElement>('diagnostic-line'),
-        problemPorts,
-    );
+        ontoPage: (from) => void ports.commands.run('object.onto-page', from),
+    });
     function statusNow() {
         ports.mirror();
         syncMenuFrame();
@@ -328,13 +325,10 @@ export function createUi(
         if (pane === 'source') return ports.focusSource();
         const p = ports.frame.contentWindow?.litrynPreview;
         activePane = 'document';
-        if (ports.upToDate() && p) {
-            ports.frame.focus({ preventScroll: true });
-            if (p.focusInput(p.publication)) return;
-        }
         // Never leave a hidden source widget receiving keys after Document mode.
         // Focusing the frame creates no caret or editing permission.
-        ports.frame.focus({ preventScroll: true });
+        ports.focusPage();
+        if (ports.upToDate()) p?.focusInput(p.publication);
     }
     keepKeyboardInText(document, () => focusEditor());
     // In a narrow window an open source pane fills the centre: the page shows when it closes.

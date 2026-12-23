@@ -116,6 +116,11 @@ litryn_result litryn_paragraph_starts_splice(litryn_allocator scratch,
                                              size_t past, const litryn_driver_sequence *cold,
                                              litryn_driver_sequence **out);
 
+/* The first paragraph that ends in `region` or past it, which the next one starts in: where none
+ * does, the last that starts before it. Each run read adds to *steps. */
+size_t litryn_paragraph_start_reaching(const litryn_driver_sequence *starts, size_t region,
+                                       size_t *steps);
+
 /* Reads starts in either direction: the next paragraph's takes one step. Start it at zero. It
  * borrows both sequences until reset. */
 typedef struct litryn_paragraph_start_reader

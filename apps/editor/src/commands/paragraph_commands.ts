@@ -4,14 +4,8 @@
 // list; resets one to what the paragraph would otherwise take, gives the paragraph a named style or
 // removes the one it takes itself; the style bar moves every field the paragraph writes itself into
 // its style or into a new style it then takes, or removes them all. Each is one checked edit and
-// one Undo step. The paragraph is the one the page holds when the command runs, once typed input
-// has landed, and its settings are read there first.
-import type {
-    CompositionField,
-    CompositionState,
-    CounterField,
-    PublishingChange,
-} from '../protocol';
+// one Undo step (paragraph_write.ts).
+import type { CompositionField, CounterField } from '../protocol';
 import type { Outcome } from '../state/slices';
 import { say, shown } from '../messages/say';
 import { compositionValue } from '../edits/typography_units';
@@ -20,7 +14,7 @@ import { LIST_FIELDS, type ListField, listSpelling } from '../edits/list_change'
 import { loadPart } from '../state/code_parts';
 import { rangeOrder, settled } from './composition_commands';
 import { refused } from './property_commands';
-import { ChangeRefused } from '../core/session_publishing';
+import { here, write, writeEach } from './paragraph_write';
 import type { CommandContext, CommandSpec } from './registry';
 
 /** A field as Properties commits it, with the document it was shown for. */
@@ -48,62 +42,10 @@ const FIELDS = new Set([
     'scoring.auto-hyphen-penalty',
 ]);
 
-/** The paragraph the caret is in, on the page or in Source (the page's target Source's caret
- * maps to), with its settings, or why there is none to write. */
-async function caretParagraph(
-    context: CommandContext,
-    document: string,
-    many: boolean,
-): Promise<{ target: string[]; state: CompositionState } | string> {
-    const blocked = await settled(context, document);
-    if (blocked) return blocked;
-    const { services } = context;
-    const selection = services.input.selectionCommand();
-    if (!selection) return say('text.no-caret');
-    const state = await services.queries.paragraph();
-    // Source's caret writes the page's target its reading mapped it to.
-    const place = selection.visual ? selection.target : services.queries.paragraphPlace();
-    if (!state || !place) return say('paragraph.unread');
-    if (state.paragraphs !== 1 && !many) return say('paragraph.select-one');
-    return { target: [...place], state };
-}
-
-/** The change `make` builds for the caret's paragraph, made at the current revision; `check`
- * may refuse it against the paragraph's settings first. */
-async function write(
-    context: CommandContext,
-    document: string,
-    make: (target: string[]) => PublishingChange,
-    check: (state: CompositionState) => string | null = () => null,
-    reason?: string,
-    many = false,
-): Promise<Outcome> {
-    try {
-        const at = await caretParagraph(context, document, many);
-        if (typeof at === 'string') return refused(at);
-        const reason = check(at.state);
-        if (reason) return refused(reason);
-        const { session } = context.services;
-        const live = session.current;
-        if (!live) return refused(say('editor.no-document'));
-        await session.changePublishing(make(at.target), live.document, live.revision);
-        return { kind: 'ok' };
-    } catch (error) {
-        return refused(error instanceof ChangeRefused && reason ? reason : shown(error));
-    }
-}
-
-/** As write, on every paragraph the selection touches (EDITING "Properties over a selection"). */
-const writeEach = (
-    context: CommandContext,
-    document: string,
-    make: (target: string[]) => PublishingChange,
-    check?: (state: CompositionState) => string | null,
-) => write(context, document, make, check, undefined, true);
-
 /** A text property, paragraph field or box option set or removed on the caret's paragraph. */
 async function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     const { field, value, document } = arg as ParagraphSetting;
+    const given = here(context);
     // The text properties panel already uses these checks. Keep them out of the first view.
     const { paragraphSetting } = await loadPart(() => import('../edits/paragraph_change'));
     // The shared values the document declares: a field typed as one's name reads it.
@@ -114,12 +56,12 @@ async function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     const set = paragraphSetting(field, reset, value, values);
     if (typeof set === 'string') return refused(set);
     // A text property on selected text is its \format.
-    return writeEach(context, document, (target) => ({
-        kind: 'paragraph-fields',
-        target,
-        action: 'set',
-        ...set,
-    }));
+    return writeEach(
+        context,
+        document,
+        (target) => ({ kind: 'paragraph-fields', target, action: 'set', ...set }),
+        { given },
+    );
 }
 
 /** The list option a field names, `list.marker`, or null for any other field. */
@@ -221,7 +163,7 @@ export function setParagraph(context: CommandContext, arg: unknown): Promise<Out
             inherit: false,
             value,
         }),
-        (state) => rangeOrder(state, field, String(value)),
+        { check: (state) => rangeOrder(state, field, String(value)) },
     );
 }
 
@@ -253,9 +195,12 @@ function styleParagraph(context: CommandContext, arg: unknown): Promise<Outcome>
         context,
         document,
         (target) => ({ kind: 'paragraph-fields', target, action: 'remove-style' }),
-        (state) => (!state.styleMixed && !state.style ? say('paragraph.no-style') : null),
-        say('paragraph.style-round-it'),
-        true,
+        {
+            check: (state) =>
+                !state.styleMixed && !state.style ? say('paragraph.no-style') : null,
+            reason: say('paragraph.style-round-it'),
+            many: true,
+        },
     );
 }
 
@@ -273,12 +218,13 @@ function ownFields(action: 'clear' | 'update-style' | 'new-style') {
                 action === 'new-style'
                     ? { kind: 'paragraph-fields', target, action, style: style! }
                     : { kind: 'paragraph-fields', target, action },
-            (state) =>
-                action === 'update-style' && (state.styleMixed || !state.style)
-                    ? say('paragraph.no-own-style')
-                    : null,
-            undefined,
-            action === 'clear',
+            {
+                check: (state) =>
+                    action === 'update-style' && (state.styleMixed || !state.style)
+                        ? say('paragraph.no-own-style')
+                        : null,
+                many: action === 'clear',
+            },
         );
     };
 }
@@ -342,14 +288,24 @@ async function showValueSource(context: CommandContext, arg: unknown): Promise<O
     return { kind: 'ok' };
 }
 
-/** A setting of the paragraph or its text: the view stays where the person looks. */
-const setting = (id: string, label: string, run: CommandSpec['run']): CommandSpec => ({
-    id,
-    label,
-    scope: 'application',
-    shows: false,
-    run,
-});
+/** A setting of the paragraph or its text: the view stays where the person looks. One on the
+ * caret's paragraph (`atCaret`) takes its turn among the keys typed, on the page (`turn`) and in
+ * Source (`ahead`), so what is typed after it follows it, written or refused (EDITOR_APP "One
+ * keyboard owner"). */
+const setting = (
+    id: string,
+    label: string,
+    run: (context: CommandContext, arg: unknown) => Promise<Outcome> | Outcome,
+    atCaret = true,
+): CommandSpec => {
+    const spec = { id, label, scope: 'application', shows: false } as const;
+    if (!atCaret) return { ...spec, run };
+    return {
+        ...spec,
+        turn: 'waits',
+        run: (context, arg) => context.services.session.ahead(async () => run(context, arg)),
+    };
+};
 
 export const paragraphSpecs: readonly CommandSpec[] = [
     setting('paragraph.set', 'Set Paragraph Setting', setParagraph),
@@ -363,30 +319,12 @@ export const paragraphSpecs: readonly CommandSpec[] = [
             target,
         }));
     }),
-    {
-        id: 'paragraph.update-style',
-        label: 'Update Style from Selection',
-        scope: 'application',
-        shows: false,
-        run: ownFields('update-style'),
-    },
-    {
-        id: 'paragraph.clear-overrides',
-        label: 'Clear Overrides',
-        scope: 'application',
-        shows: false,
-        run: ownFields('clear'),
-    },
-    {
-        id: 'paragraph.new-style',
-        label: 'New Style from Selection',
-        scope: 'application',
-        shows: false,
-        run: ownFields('new-style'),
-    },
-    setting('value.set', 'Change Shared Value for All Readers', setValue),
-    setting('value.fix', 'Replace with Fixed Value', fixValue),
-    setting('value.show-source', 'Show Expression in Source', showValueSource),
+    setting('paragraph.update-style', 'Update Style from Selection', ownFields('update-style')),
+    setting('paragraph.clear-overrides', 'Clear Overrides', ownFields('clear')),
+    setting('paragraph.new-style', 'New Style from Selection', ownFields('new-style')),
+    setting('value.set', 'Change Shared Value for All Readers', setValue, false),
+    setting('value.fix', 'Replace with Fixed Value', fixValue, false),
+    setting('value.show-source', 'Show Expression in Source', showValueSource, false),
     {
         id: 'paragraph.new-style-dialog',
         label: 'New Style from Selection…',

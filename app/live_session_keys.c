@@ -1,4 +1,6 @@
+#include "edit_general.h"
 #include "live_session_internal.h"
+#include "source_form.h"
 #include <string.h>
 
 litryn_result litryn_live_story_break(litryn_live_session *s, const native_selection *proved,
@@ -18,9 +20,21 @@ litryn_result litryn_live_story_break(litryn_live_session *s, const native_selec
     {
         litryn_authored_origin whole;
         r = litryn_edit_node_whole(document_authored(s), targets->story_content, &whole);
-        if (r == LITRYN_OK && !whole.source_entry &&
-            edits[0].start == whole.start + whole.length - 1)
+        size_t indent = 0;
+        bool alone = false;
+        const bool ends = r == LITRYN_OK && !whole.source_entry &&
+                          edits[0].start == whole.start + whole.length - 1;
+        if (ends)
         {
+            r = litryn_form_indent_width(s->source, s->state.revision, edits[0].start, &indent,
+                                         &alone);
+        }
+        if (r == LITRYN_OK && ends && alone && edits[0].start > indent)
+        {
+            /* An indented brace keeps its indentation too: the marker goes before it. */
+            edits[0].start -= indent;
+            post->start -= indent;
+            position -= indent;
             const size_t back = edits[0].start >= 2 ? 2 : 1;
             r = litryn_source_copy(s->source, s->state.revision, edits[0].start - back, back,
                                    story_last + 2 - back);
@@ -64,6 +78,48 @@ litryn_result litryn_live_story_break(litryn_live_session *s, const native_selec
     return r;
 }
 
+litryn_result litryn_live_first_text(litryn_live_session *s, bool story, litryn_source_edit *edit,
+                                     litryn_authored_edit_post_selection *post,
+                                     unsigned char **buffer, size_t *size, size_t *lead)
+{
+    *buffer = NULL;
+    *size = 0;
+    *lead = 0;
+    size_t place = edit->start;
+    bool own = false;
+    litryn_result r = edit->insert_length
+                          ? litryn_general_edit_vacant(s->source, s->state.revision, s->syntax,
+                                                       edit->start, story, &place, &own)
+                          : LITRYN_OK;
+    if (r != LITRYN_OK || !own)
+    {
+        return r;
+    }
+    const unsigned char *const text = edit->insert;
+    size_t length = edit->insert_length;
+    while (length && (text[length - 1] == '\n' || text[length - 1] == '\r') &&
+           post->start < edit->start + length)
+    {
+        --length; /* The line ending it goes before is the line's own. */
+    }
+    litryn_vector bytes;
+    r = litryn_vector_init(&bytes, s->allocator, 1, 1);
+    r = r == LITRYN_OK ? litryn_form_line(s->source, s->state.revision, s->allocator, place, false,
+                                          (const char *)text, length, &bytes, lead)
+                       : r;
+    r = r == LITRYN_OK ? litryn_allocate(s->allocator, bytes.length, 1, (void **)buffer) : r;
+    if (r == LITRYN_OK)
+    {
+        memcpy(*buffer, bytes.data, bytes.length);
+        *size = bytes.length;
+        post->start = post->start - edit->start + place + *lead;
+        /* What it replaced, the spaces and line endings of the body, stays. */
+        *edit = (litryn_source_edit){.start = place, .insert = *buffer, .insert_length = *size};
+    }
+    litryn_vector_destroy(&bytes);
+    return r;
+}
+
 /* A run of identical structural keys is offered with a single current caret. The first
  * key goes through the normal planner. Extend its edit only while the result of the next
  * key is proved on that same publication. All remaining keys await a fresh caret. */
@@ -103,16 +159,21 @@ void litryn_live_extend_key(litryn_live_session *s, litryn_live_edit_target id,
     const size_t position = selection->source.start;
     const litryn_forward_targets *targets = &selection->owner->edits;
     litryn_authored_origin body;
+    bool last = false;
     if (post->kind != LITRYN_AUTHORED_EDIT_POST_BLANKLINE || !bare(selection, position) ||
         litryn_edit_node_whole(targets->story_authored, targets->story_content, &body) !=
             LITRYN_OK ||
-        body.source_entry || !body.length || body.start + body.length - 1 != position + width)
+        body.source_entry || !body.length || body.start + body.length - 1 < position + width ||
+        litryn_live_blank_source(s, position + width, body.start + body.length - 1, &last) !=
+            LITRYN_OK ||
+        !last)
     {
         return;
     }
-    /* At the closing brace, each Enter appends exactly this separator and marker.
-     * Each Backspace removes one such unit, leaving the marker before it in place.
-     * Keep the last marker for its own key, which restores the empty body. */
+    /* At the end of its text, whose closing brace may stand on a line of its own, each Enter
+     * appends exactly this separator and marker. Each Backspace removes one such unit, leaving the
+     * marker before it in place. Keep the last marker for its own key, which restores the empty
+     * body. */
     static const char *const units[] = {"\n\n\\blankline", "\r\n\r\n\\blankline",
                                         "\r\r\\blankline"};
     const char *unit = units[s->policy.line_ending - LITRYN_AUTHORED_EDIT_LINE_LF];

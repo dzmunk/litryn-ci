@@ -842,9 +842,9 @@ static bool empty_bodies_typing(void)
 
 #define ELLIPSE \
     "\\ellipse(anchor: free, x: 129.375pt, y: 165.375pt, width: 176.625pt, height: 141.75pt)"
-        {"\\paginate(text){" ELLIPSE "}", "\\paginate(text){" ELLIPSE "X}"},
+        {"\\paginate(text){" ELLIPSE "}", "\\paginate(text){" ELLIPSE "\nX\n}"},
         {"\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "  }",
-         "\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "X  }"},
+         "\\paginate(text){  " ELLIPSE "\r\n" ELLIPSE "  \r\nX\r\n}"},
         {"\\paginate(text){" ELLIPSE "\n-- keep this comment\n}", NULL},
 #undef ELLIPSE
         {"\\paginate(s){Lead.\n\n\\list{\\item{a}\n\\item{}}}\n",

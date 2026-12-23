@@ -308,7 +308,7 @@ for (const [extra, expected] of [
         const set = await own.request(OP.non_printing, 1, 2, opened.revision, notes, 1);
         assert.equal(set.status, 0);
         assert(set.committed);
-        assert(Buffer.from(set.source, 'base64').includes('non-printing:notes'));
+        assert(Buffer.from(set.source, 'base64').includes('non-printing: notes'));
         const after = await listed(set.revision);
         assert.deepEqual(
             after.flatMap((l, k) => (l.nonPrinting ? [k] : [])),

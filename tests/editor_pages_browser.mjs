@@ -286,7 +286,7 @@ try {
             // An omitted default becomes one new field; every other byte stays.
             const edited = example.replace(
                 '\\paginate(guide, width: 6in,',
-                '\\paginate(guide,margin:(top:4in), width: 6in,',
+                '\\paginate(guide, margin: (top: 4in), width: 6in,',
             );
             assert.notEqual(edited, example);
             await b.wait(async () => (await source()) === edited);
@@ -308,7 +308,7 @@ try {
             await length('bleed.right', '0.125in');
             const bled = example.replace(
                 '\\paginate(guide, width: 6in,',
-                '\\paginate(guide,bleed:(right:0.125in), width: 6in,',
+                '\\paginate(guide, bleed: (right: 0.125in), width: 6in,',
             );
             await b.wait(async () => (await source()) === bled);
             await ready();
@@ -318,7 +318,7 @@ try {
             await b.key('Enter');
             const papered = bled.replace(
                 '\\document(font-size: 11pt)',
-                '\\document(paper:black,font-size: 11pt)',
+                '\\document(paper: black, font-size: 11pt)',
             );
             await b.wait(async () => (await source()) === papered);
             await ready();

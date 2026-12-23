@@ -13,38 +13,56 @@ function apply(edit: typeof increaseLevelChanges, marked: string) {
     return out.slice(0, caret) + '|' + out.slice(caret);
 }
 
-test('Increase level puts the item in a new list in the item above it, of its list’s kind', () => {
-    assert.equal(
-        apply(
-            increaseLevelChanges,
-            '\\list(kind: numbered){\n\\item{One}\n\\item{T|wo}\n\\item{Three}\n}',
-        ),
-        '\\list(kind: numbered){\n\\item{One\n\\list(kind: numbered){\\item{T|wo}}}\n\\item{Three}\n}',
-    );
-});
+const flat = '\\list(kind: numbered){\n  \\item{One}\n  \\item{T|wo}\n  \\item{Three}\n}';
+const nested =
+    '\\list(kind: numbered){\n  \\item{One\n    \\list(kind: numbered){\n      \\item{T|wo}\n    }\n  }\n  \\item{Three}\n}';
 
-test('Increase level joins the list that ends the item above', () => {
+test('Increase level puts the item in a new list in the item above it, of its list’s kind', () => {
+    assert.equal(apply(increaseLevelChanges, flat), nested);
+    // Items written without an indentation keep theirs; the nested list is as deep below them.
     assert.equal(
-        apply(increaseLevelChanges, '\\list{\n\\item{One\n\\list{\\item{A}}}\n\\item{|B}\n}'),
-        '\\list{\n\\item{One\n\\list{\\item{A}\n\\item{|B}}}\n}',
+        apply(increaseLevelChanges, '\\list{\n\\item{One}\n\\item{T|wo}\n}'),
+        '\\list{\n\\item{One\n  \\list{\n    \\item{T|wo}\n  }\n}\n}',
     );
 });
 
 test('Decrease level undoes Increase level exactly', () => {
-    const nested = '\\list{\n\\item{One\n\\list{\\item{T|wo}}}\n\\item{Three}\n}';
+    assert.equal(apply(decreaseLevelChanges, nested), flat);
+    const lines = (source: string) => source.replaceAll('\n', '\r\n');
+    assert.equal(apply(increaseLevelChanges, lines(flat)), lines(nested));
+    assert.equal(apply(decreaseLevelChanges, lines(nested)), lines(flat));
+});
+
+test('Increase level joins the list that ends the item above, as its items stand', () => {
     assert.equal(
-        apply(decreaseLevelChanges, nested),
-        '\\list{\n\\item{One}\n\\item{T|wo}\n\\item{Three}\n}',
+        apply(
+            increaseLevelChanges,
+            '\\list{\n  \\item{One\n    \\list{\n      \\item{A}\n    }\n  }\n  \\item{|B}\n}',
+        ),
+        '\\list{\n  \\item{One\n    \\list{\n      \\item{A}\n      \\item{|B}\n    }\n  }\n}',
     );
+    assert.equal(
+        apply(increaseLevelChanges, '\\list{\n\\item{One\n\\list{\\item{A}}}\n\\item{|B}\n}'),
+        '\\list{\n\\item{One\n\\list{\\item{A}\\item{|B}}}\n}',
+    );
+});
+
+test('an item’s own nested list moves with it', () => {
+    const own =
+        '\\list{\n  \\item{One}\n  \\item{Two\n    \\list{\n      \\item{A}\n    }\n    a|fter\n  }\n}';
+    const moved =
+        '\\list{\n  \\item{One\n    \\list{\n      \\item{Two\n        \\list{\n          \\item{A}\n        }\n        a|fter\n      }\n    }\n  }\n}';
+    assert.equal(apply(increaseLevelChanges, own), moved);
+    assert.equal(apply(decreaseLevelChanges, moved), own);
 });
 
 test('Decrease level keeps the items after it after it, as its nested list', () => {
     assert.equal(
         apply(
             decreaseLevelChanges,
-            '\\list{\n\\item{One\n\\list{\\item{A}\n\\item{|B}\n\\item{C}}}\n}',
+            '\\list{\n  \\item{One\n    \\list{\n      \\item{A}\n      \\item{|B}\n      \\item{C}\n    }\n  }\n}',
         ),
-        '\\list{\n\\item{One\n\\list{\\item{A}}}\n\\item{|B\n\\list{\n\\item{C}\n}}\n}',
+        '\\list{\n  \\item{One\n    \\list{\n      \\item{A}\n    }\n  }\n  \\item{|B\n    \\list{\n      \\item{C}\n    }\n  }\n}',
     );
 });
 

@@ -270,15 +270,14 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    /* An inline object (LANGUAGE §5) is no text (its U+FFFC would paste as a character), so the
-     * text round it is copied; one with none round it is not. Source copies its command. */
+    /* An inline object (LANGUAGE §5) is no text (its U+FFFC would paste as a character): the text
+     * round it is copied, and one alone copies as none, beside its source
+     * (litryn_live_copy_source). */
     unsigned char *out = destination;
     litryn_text_cursor chunk = {0};
     litryn_text_cursor placed = {0};
     size_t probes = 0;
     size_t count = 0;
-    bool text = false;
-    bool object = false;
     size_t item = litryn_text_item_search(&view->records, &chunk, LITRYN_TEXT_ITEM_ENDS_PAST,
                                           proof.logical, 0, &probes);
     for (size_t i = first; i <= last; ++i)
@@ -302,7 +301,6 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
                 {
                     stop = held.logical_start > at ? held.logical_start : at;
                     next = held.logical_start + held.logical_length;
-                    object = true;
                     break;
                 }
             }
@@ -324,7 +322,6 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
                     memcpy(out + count, shown, stop - at);
                 }
                 count += stop - at;
-                text = true;
             }
             at = next;
         }
@@ -336,14 +333,11 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
             }
             if (out)
             {
-                out[count] = '\n';
+                /* An item's marker and its text are one line. */
+                out[count] = p.record->list_marker ? '\t' : '\n';
             }
             ++count;
         }
-    }
-    if (object && !text)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *length = count;
     return LITRYN_OK;

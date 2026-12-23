@@ -32,8 +32,9 @@ static bool flat_style_writers(void)
          .composition_field = LITRYN_COMPOSITION_HYPHENATION,
          .composition_amount = 0}};
     static const char *const after[4] = {
-        "\\style(body,font-size:", "\\style(body,leading:18pt,font-size:",
-        "\\style(body,composer:line,leading:", "\\style(body,hyphenate:false,composer:line,"};
+        "\\style(body, font-size: ", "\\style(body, leading: 18pt, font-size: ",
+        "\\style(body, composer: line, leading: ",
+        "\\style(body, hyphenate: false, composer: line,"};
     for (unsigned i = 0; i < 4; ++i)
     {
         c[i].sequence = i + 1;
@@ -334,8 +335,8 @@ static bool tracking_writer_and_caret(void)
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(session_holds(session,
-                            k ? "\\style(body,tracking:0.1em)" : "\\style(body,tracking:0.25em)"));
+        CHECK(session_holds(session, k ? "\\style(body, tracking: 0.1em)"
+                                       : "\\style(body, tracking: 0.25em)"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
         if (report.status != LITRYN_OK)
             fprintf(stderr, "tracking %u: status %d %.*s\n", k, (int)report.status,
@@ -434,19 +435,20 @@ static bool transforms_writer_and_caret(void)
         litryn_presentation_property field;
         const char *value, *written, *edited, *style;
     } cases[] = {
-        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "50%", "\\style(body,horizontal-scale:50%)", NULL,
+        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "50%", "\\style(body, horizontal-scale: 50%)", NULL,
          NULL},
-        {LITRYN_PRESENTATION_BASELINE_SHIFT, "3pt", "\\style(body,baseline-shift:3pt)", NULL, NULL},
-        {LITRYN_PRESENTATION_VERTICAL_SCALE, "150%", "\\style(body,vertical-scale:150%)", NULL,
+        {LITRYN_PRESENTATION_BASELINE_SHIFT, "3pt", "\\style(body, baseline-shift: 3pt)", NULL,
          NULL},
-        {LITRYN_PRESENTATION_SLANT, "-12deg", "\\style(body,slant:-12deg)", NULL, NULL},
-        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "80%", "\\style(body,horizontal-scale:80%)", "120%",
+        {LITRYN_PRESENTATION_VERTICAL_SCALE, "150%", "\\style(body, vertical-scale: 150%)", NULL,
          NULL},
-        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "90%", "\\style(body,horizontal-scale:90%)", "110%",
-         NULL},
-        {LITRYN_PRESENTATION_SLANT, "12deg", "\\style(body,slant:12deg)", "-6deg", NULL},
-        {LITRYN_PRESENTATION_BASELINE_SHIFT, "-0.2em", "\\style(body,baseline-shift:-0.2em)", "2pt",
-         NULL},
+        {LITRYN_PRESENTATION_SLANT, "-12deg", "\\style(body, slant: -12deg)", NULL, NULL},
+        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "80%", "\\style(body, horizontal-scale: 80%)",
+         "120%", NULL},
+        {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "90%", "\\style(body, horizontal-scale: 90%)",
+         "110%", NULL},
+        {LITRYN_PRESENTATION_SLANT, "12deg", "\\style(body, slant: 12deg)", "-6deg", NULL},
+        {LITRYN_PRESENTATION_BASELINE_SHIFT, "-0.2em", "\\style(body, baseline-shift: -0.2em)",
+         "2pt", NULL},
         /* A first line's style: its own words scaled, the rest of the paragraph not. */
         {LITRYN_PRESENTATION_HORIZONTAL_SCALE, "80%", "horizontal-scale:80%", "120%", "lead"}};
 
@@ -656,8 +658,8 @@ static bool desired_writer_and_caret(void)
             CHECK(style_part(session, sequence++, LITRYN_COMPOSITION_WORD_SPACING_MAX, 200, true));
             CHECK(style_part(session, sequence++, LITRYN_COMPOSITION_WORD_SPACING_DESIRED,
                              k ? 200 : 150, true));
-            CHECK(session_holds(session, k ? "word-spacing:(desired:200%,max:200%)"
-                                           : "word-spacing:(desired:150%,max:200%)"));
+            CHECK(session_holds(session, k ? "word-spacing: (desired: 200%, max: 200%)"
+                                           : "word-spacing: (desired: 150%, max: 200%)"));
         }
         else if (k == 1)
         {
@@ -726,9 +728,9 @@ static bool desired_writer_and_caret(void)
             /* A Source edit of the value alone. */
             size_t length = 0;
             const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-            const char *at = strstr((const char *)bytes, k == 2 ? "desired:200%" : "desired:90%");
+            const char *at = strstr((const char *)bytes, k == 2 ? "desired: 200%" : "desired: 90%");
             CHECK(at);
-            const size_t from = (size_t)(at - (const char *)bytes) + 8;
+            const size_t from = (size_t)(at - (const char *)bytes) + 9;
             const litryn_editor_source_change change = {from, from + (k == 2 ? 4 : 3),
                                                         k == 2 ? "110%" : "95%", k == 2 ? 4 : 3};
             litryn_editor_command source_edit = {.sequence = sequence++,
@@ -1262,7 +1264,7 @@ static bool capitals_writer_and_typing(void)
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
         char written[64];
-        snprintf(written, sizeof(written), "\\style(body,caps:%s)", value);
+        snprintf(written, sizeof(written), "\\style(body, caps: %s)", value);
         CHECK(session_holds(session, written));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
@@ -1330,7 +1332,7 @@ static bool italic_toggle_writer(void)
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(session_holds(session, "\\style(flip,italic:toggle)"));
+        CHECK(session_holds(session, "\\style(flip, italic: toggle)"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
         CHECK(equals_cold(session, &report) && equals_reference(session, &report));
@@ -1397,7 +1399,7 @@ static bool features_writer_and_typing(void)
         c.style = "slashed";
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(session_holds(session, "\\style(slashed,features:[\"zero\"])"));
+        CHECK(session_holds(session, "\\style(slashed, features: [\"zero\"])"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
         CHECK(variable_equals_cold(session, &report, &font));
@@ -2297,13 +2299,13 @@ static bool text_stroke_editing(void)
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(session_holds(s, "\\style(lead,text-stroke:(width: 1pt),color:(r:180,g:80,b:40))"));
+        CHECK(session_holds(s, "\\style(lead,text-stroke:(width:1pt),color:(r:180,g:80,b:40))"));
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
         CHECK(pdf_equals_cold(s, &report, &policy) && equals_cold(s, &report));
         CHECK(litryn_editor_session_proof(s, report.revision, report.publication, true, SIZE_MAX,
                                           64 * 1024 * 1024, false, &proofs[1]) == LITRYN_OK);
-        CHECK(table_source_edit(s, "(width: 1pt)", "(paint: black, width: 2pt, join: round)", 2,
+        CHECK(table_source_edit(s, "(width:1pt)", "(paint: black, width: 2pt, join: round)", 2,
                                 &report));
         CHECK(pdf_equals_cold(s, &report, &policy) && equals_cold(s, &report));
         CHECK(litryn_editor_session_proof(s, report.revision, report.publication, true, SIZE_MAX,
@@ -2380,7 +2382,7 @@ static bool skip_ink_editing(void)
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(session_holds(s, "\\style(lead,underline:(skip: false))"));
+        CHECK(session_holds(s, "\\style(lead,underline:(skip:false))"));
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
         CHECK(pdf_equals_cold(s, &report, &policy) && equals_cold(s, &report));
@@ -2390,7 +2392,7 @@ static bool skip_ink_editing(void)
         CHECK(pdf_equals_cold(s, &report, &policy) && equals_cold(s, &report));
         CHECK(litryn_editor_session_proof(s, report.revision, report.publication, true, SIZE_MAX,
                                           64 * 1024 * 1024, false, &proofs[2]) == LITRYN_OK);
-        CHECK(table_source_edit(s, "(skip: false)", "(skip: true, offset: 2pt)", 3, &report));
+        CHECK(table_source_edit(s, "(skip:false)", "(skip: true, offset: 2pt)", 3, &report));
         CHECK(pdf_equals_cold(s, &report, &policy) && equals_cold(s, &report));
         CHECK(litryn_editor_session_proof(s, report.revision, report.publication, true, SIZE_MAX,
                                           64 * 1024 * 1024, false, &proofs[3]) == LITRYN_OK);
@@ -2833,11 +2835,11 @@ static bool shape_stroke_and_copy_editing(void)
                                               SIZE_MAX, 64 * 1024 * 1024, false,
                                               &proofs[k + 1]) == LITRYN_OK);
         }
-        CHECK(session_holds(s, "  \\rectangle(stroke: black, x:0.5in,y:0.5in,width:1in,height:1in,"
+        CHECK(session_holds(s, "  \\rectangle(stroke:black,x:0.5in,y:0.5in,width:1in,height:1in,"
                                "fill:(r:200,g:180,b:120),corner:6pt)\n"
-                               "  \\rectangle(stroke: black, x:54pt,y:54pt,width:1in,"
+                               "  \\rectangle(stroke:black,x:54pt,y:54pt,width:1in,"
                                "height:1in,fill:(r:200,g:180,b:120),corner:6pt)\n"
-                               "  \\ellipse(stroke: black, x:2in,"));
+                               "  \\ellipse(stroke:black,x:2in,"));
         for (size_t i = 0; i < 3; ++i)
         {
             CHECK(proofs[i].length != proofs[i + 1].length ||
@@ -2891,7 +2893,7 @@ static bool rounded_edges_editing(void)
         {
             const char *box, *value, *holds;
             unsigned field;
-        } edits[2] = {{"f", "black", "stroke:(top:black,bottom:black, left: black)", 7},
+        } edits[2] = {{"f", "black", "stroke:(top:black,bottom:black,left:black)", 7},
                       {"#0", "4", "corner:4pt", 3}};
 
         for (size_t k = 0; k < 2; ++k)
@@ -2983,17 +2985,14 @@ static bool corner_and_styled_editing(void)
             const char *box, *value, *holds;
             unsigned field;
         } edits[5] = {{"#0", "3",
-                       "corner:(top-left: 12pt, top-right: 3pt, bottom-right: 12pt, "
-                       "bottom-left: 12pt))",
+                       "corner:(top-left:12pt,top-right:3pt,bottom-right:12pt,bottom-left:12pt))",
                        34},
                       /* Empty takes a corner the box writes away. */
                       {"f", "", "corner:(bottom-right:6pt),fill", 33},
-                      {"g", "2", "\\frame(g,stroke: (width: 2pt), x:2.2in", 2},
-                      {"g", "16", "\\frame(g,corner: (top-left: 16pt), stroke:", 33},
+                      {"g", "2", "\\frame(g,stroke:(width:2pt),x:2.2in", 2},
+                      {"g", "16", "\\frame(g,corner:(top-left:16pt),stroke:", 33},
                       {"boxed", "",
-                       "width:1pt),corner:(top-left: 8pt, bottom-right: 8pt, bottom-left: "
-                       "8pt))\n",
-                       38}};
+                       "width:1pt),corner:(top-left:8pt,bottom-right:8pt,bottom-left:8pt))\n", 38}};
 
         for (size_t k = 0; k < 5; ++k)
         {

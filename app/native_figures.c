@@ -51,12 +51,13 @@ typedef struct margin_reach
     litryn_layout_unit bottom;
 } margin_reach;
 
-/* `in_line`: a note written in a line of text (litryn_text_object.margin), whose anchor line is
- * the line holding it; `outside` its side. One that does not fit is marked in *unfit, its box
- * where it would stand, within its paper (LANGUAGE "Problems and their stand-ins"). */
+/* `own_line`: its anchor line is the line holding it, as of a note written in a line of text
+ * (litryn_text_object.margin) or last in its text; `outside` its side. One that does not fit is
+ * marked in *unfit, its box where it would stand, within its paper (LANGUAGE "Problems and their
+ * stand-ins"). */
 static litryn_result margin_place(const litryn_publishing *publishing,
                                   const litryn_text_display_view *display, size_t line,
-                                  bool in_line, bool outside, litryn_vector *lowest,
+                                  bool own_line, bool outside, litryn_vector *lowest,
                                   litryn_native_figure *figure, bool *fits,
                                   litryn_publishing_problem *unfit)
 {
@@ -76,7 +77,7 @@ static litryn_result margin_place(const litryn_publishing *publishing,
     }
     /* Its anchor line: the next paragraph's first line, on its page. */
     litryn_layout_unit top = litryn_text_display_line_placed(display, line)->block_start;
-    const size_t anchor = in_line ? SIZE_MAX : anchor_line(display, line);
+    const size_t anchor = own_line ? SIZE_MAX : anchor_line(display, line);
     if (anchor != SIZE_MAX && litryn_text_display_line_frame(display, anchor) < model.frame_count &&
         litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
                 .page == f_position.page)
@@ -151,11 +152,12 @@ static litryn_result margin_place(const litryn_publishing *publishing,
 /* A free object's place (`anchor: free`, LANGUAGE §5): its box's top left at the left edge of the
  * column its anchor line stands in and at that line's top, paper-local, taking no room; its
  * nudge moves it from there. Its anchor line is a margin note's (margin_place): the line holding
- * it when written in a line of text (`in_line`), else the first line of the paragraph after it on
- * its page, else its own line. The column is its frame's that holds the line's start, not a
- * wrap's stretch, so a wrap moving the line's text leaves it where it stands. */
+ * it when written in a line of text or last in its text (`own_line`), else the first line of the
+ * paragraph after it on its page, else its own line. The column is its frame's that holds the
+ * line's start, not a wrap's stretch, so a wrap moving the line's text leaves it where it stands.
+ */
 static litryn_result free_place(const litryn_publishing *publishing,
-                                const litryn_text_display_view *display, size_t line, bool in_line,
+                                const litryn_text_display_view *display, size_t line, bool own_line,
                                 litryn_native_figure *figure)
 {
     litryn_publishing_view model;
@@ -164,7 +166,7 @@ static litryn_result free_place(const litryn_publishing *publishing,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    size_t anchor = in_line ? SIZE_MAX : anchor_line(display, line);
+    size_t anchor = own_line ? SIZE_MAX : anchor_line(display, line);
     anchor = anchor == SIZE_MAX ? line : anchor;
     if (litryn_text_display_line_frame(display, anchor) >= model.frame_count ||
         litryn_publishing_frame_at(model.order, litryn_text_display_line_frame(display, anchor))
@@ -333,7 +335,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
     litryn_held_text_init(&p->names, a);
     litryn_result s = litryn_text_itemization_get(
         litryn_content_realization_items(litryn_document_realization(document)), &items);
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     items.near = &near;
     if (s == LITRYN_OK)
     {
@@ -400,7 +402,7 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
             if (s == LITRYN_OK && q->record->object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
                 !litryn_text_edge_beside(q->record->edge))
             {
-                if (paragraph + 1 < items.paragraph_count)
+                if (litryn_input_goes_on(&items, paragraph))
                 {
                     s = stand_place(publishing, &display, &items, i, q, &columns, &figure);
                 }
@@ -421,7 +423,8 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
             {
                 /* A free object stands at its anchor line, written last in its text at its own
                  * line, wherever that is on its page. */
-                s = free_place(publishing, &display, i, false, &figure);
+                s = free_place(publishing, &display, i, !litryn_input_goes_on(&items, paragraph),
+                               &figure);
             }
             if (s == LITRYN_OK && (q->record->edge == LITRYN_TEXT_EDGE_OUTSIDE ||
                                    q->record->edge == LITRYN_TEXT_EDGE_INSIDE))
@@ -430,13 +433,14 @@ litryn_result litryn_native_collect_figures(litryn_allocator a, litryn_native_pr
                 litryn_publishing_problem unfit = {.outcome = LITRYN_PUBLISHING_UNSUPPORTED,
                                                    .hint = LITRYN_PUBLISHING_HINT_MARGIN_NOTE,
                                                    .origin = q->marker_origin};
-                s = margin_place(publishing, &display, i, false,
+                const bool last = !litryn_input_goes_on(&items, paragraph);
+                s = margin_place(publishing, &display, i, last,
                                  q->record->edge == LITRYN_TEXT_EDGE_OUTSIDE, &margins, &figure,
                                  &fits, &unfit);
                 /* One that would leave its page or its margin is left out, marked where it would
                  * stand; one written last in its text, with no anchor line, stands beside its own
                  * line, listed (LANGUAGE "Problems and their stand-ins"). */
-                if (s == LITRYN_OK && (!fits || paragraph + 1 == items.paragraph_count))
+                if (s == LITRYN_OK && (!fits || last))
                 {
                     s = litryn_vector_append(&p->stand_ins, &unfit, 1);
                 }

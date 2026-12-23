@@ -1199,9 +1199,10 @@ static bool wrap_stand_ins_equal_cold(bool reuse)
     return true;
 }
 
-/* A wrap found only once the text is composed stands in as the others do, the text set again
- * as if no wrap reached it: one reaching into its column's footnotes (3159), at the note's text,
- * and lines an object at a column's top moves into a wrap (3160), at the object. An object at a
+/* A wrap found only once the text is composed stands in as the others do: one reaching into its
+ * column's footnotes (3159), at the note's text, the notes standing as if it did not and the text
+ * above going around it; and lines an object at a column's top moves into a wrap (3160), at the
+ * object, the text set again as if no wrap reached it. An object at a
  * column's top in text with footnotes (3096), and one at a column's top or bottom written in a
  * footnote (3305) or a table's cell (3419), at its `anchor`, stands at its anchor line; a list
  * nested past eight levels (2002) stands as its bytes, and a footnote's paragraph with a break or

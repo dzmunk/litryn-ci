@@ -4128,6 +4128,8 @@ static bool empty_block_carets(void)
                                              .length = 1};
             litryn_editor_receipt receipt;
             size_t length = 0;
+            /* Its place: a body written over several lines takes it on one of its own. */
+            const size_t typed_at = at + (source[at] == '\n');
             if (litryn_editor_session_execute(session, &c, &receipt) != LITRYN_OK ||
                 receipt.status != LITRYN_OK || !receipt.update.committed)
             {
@@ -4138,14 +4140,15 @@ static bool empty_block_carets(void)
             {
                 wrong = "differs from cold";
             }
-            else if (litryn_editor_session_bytes(session, &length)[at] != 'H')
+            else if (litryn_editor_session_bytes(session, &length)[typed_at] != 'H')
             {
                 wrong = "writes the letter elsewhere";
             }
             else
             {
                 const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-                CHECK(byte_stop(session, at, &letter) && stop_place(session, &letter, &after) &&
+                CHECK(byte_stop(session, typed_at, &letter) &&
+                      stop_place(session, &letter, &after) &&
                       stop_ends(session, &after, ends_after) &&
                       byte_stop(session, (size_t)(strstr(bytes, "Two.") - bytes), &two) &&
                       stop_place(session, &two, &below_after));
@@ -4154,8 +4157,8 @@ static bool empty_block_carets(void)
                 {
                     litryn_live_edit_target typed;
                     litryn_native_edit_stop end;
-                    CHECK(byte_stop(session, at + 1, &typed) && stop_place(session, &typed, &end) &&
-                          end.x > after.x);
+                    CHECK(byte_stop(session, typed_at + 1, &typed) &&
+                          stop_place(session, &typed, &end) && end.x > after.x);
                     place += (end.x - after.x) / 2;
                 }
                 wrong = before.page != after.page || before.line != after.line
@@ -4251,15 +4254,16 @@ static bool edit_long_body(void)
 }
 
 /* Repeated structural keys. The batch has the bytes, cursor and Undo stops of
- * separate Enter presses. Deletion stops before the last marker, and a full
+ * separate Enter presses, in a body whose braces stand beside its text and in one whose braces
+ * stand on lines of their own. Deletion stops before the last marker, and a full
  * Backspace run undoes together. The same receipt is safe to recover exactly. */
 static bool repeated_structural_keys(void)
 {
     static const char *const endings[] = {"\n", "\r\n", "\r"};
-    for (size_t trial = 0; trial < 4; ++trial)
+    for (size_t trial = 0; trial < 8; ++trial)
     {
-        const bool full = trial == 3;
-        const size_t e = full ? 1 : trial;
+        const bool full = trial % 4 == 3;
+        const size_t e = full ? 1 : trial % 4;
         test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
@@ -4269,18 +4273,22 @@ static bool repeated_structural_keys(void)
         const unsigned extra = full ? LITRYN_LIVE_MAX_REPEATS : 3;
         const size_t presses = extra + 1;
         char source[64 + (LITRYN_LIVE_MAX_REPEATS + 1) * (sizeof("\r\n\r\n\\blankline") - 1)];
-        const char head[] = "\\paginate(text){";
-        const size_t at = sizeof(head) - 1;
-        snprintf(source, sizeof(source), "%s\\blankline}%s", head, ending);
+        const char *line = trial < 4 ? "" : ending;
+        char head[32], tail[8];
+        const size_t at = (size_t)snprintf(head, sizeof(head), "\\paginate(text){%s", line);
+        snprintf(tail, sizeof(tail), "%s}%s", line, ending);
+        snprintf(source, sizeof(source), "%s\\blankline%s", head, tail);
         litryn_editor_session *s;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2114 + e,
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2114 + trial,
                                                       &policy, source, strlen(source), NULL, 0,
                                                       NULL, &s) == LITRYN_OK);
         litryn_live_report report;
         CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY);
         litryn_editor_receipt receipt;
-        const litryn_editor_command q = {.revision = 1, .from = at, .to = at};
+        /* A line ending is one place of the projection. */
+        const size_t from = trial < 4 ? at : at - strlen(line) + 1;
+        const litryn_editor_command q = {.revision = 1, .from = from, .to = from};
         CHECK(litryn_editor_session_reveal(s, &q, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK);
         litryn_editor_command c = {.sequence = 1,
@@ -4311,7 +4319,7 @@ static bool repeated_structural_keys(void)
                 end += (size_t)snprintf(source + end, sizeof(source) - end, "%s%s\\blankline",
                                         i ? ending : "", i ? ending : "");
             }
-            snprintf(source + end, sizeof(source) - end, "}%s", ending);
+            snprintf(source + end, sizeof(source) - end, "%s", tail);
             CHECK(bytes_are(s, source));
             litryn_live_edit_target caret;
             CHECK(relocated_caret(s, &caret));
@@ -4332,8 +4340,12 @@ static bool repeated_structural_keys(void)
                   receipt.repeated == (i ? 0u : extra));
             CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
                   equals_cold(s, &report));
+            /* The last marker gone, the braces stand together. */
             char expected[64];
-            snprintf(expected, sizeof(expected), "%s%s}%s", head, i ? "" : "\\blankline", ending);
+            if (i)
+                snprintf(expected, sizeof(expected), "\\paginate(text){}%s", ending);
+            else
+                snprintf(expected, sizeof(expected), "%s\\blankline%s", head, tail);
             CHECK(bytes_are(s, expected));
         }
         CHECK(litryn_editor_session_history(s).steps == presses + 1);

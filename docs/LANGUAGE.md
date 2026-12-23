@@ -501,7 +501,8 @@ the wraps meeting it, or to the next column past a `jump-column` one. With one s
 there at its width less its indents. With more, it is set in the first and opens a row: the
 paragraph's next lines take the row's next stretches in turn at the row's baseline, while no taller
 above or below it than the opening line, then the text goes on below the row. A row ends with its
-paragraph.
+paragraph. A paragraph is first broken into lines as if its first line's column went on for ever with
+nothing in it; it keeps those lines where they meet no wrap and no column of another width.
 
 **In an artwork** a wrap reaches every page a use or a decoration places the artwork, as what it
 shows there through the use and within the clips above it, and every frame on that page, the
@@ -524,8 +525,10 @@ only the outlines reaching it. An image's outline is its rectangle or, for a PNG
 last, rounded outward. A group's outline joins its images' and its shapes'.
 
 **Objects in text.** An object anchored off its line ([Anchored objects](#anchored-objects))
-takes no room in its text: its line shares the place of its anchor line, and the text of its frame
-and of every frame on its page whose columns its box meets goes around it, unless the frame has
+takes no room in its text: its line shares the place of its anchor line and goes where that line
+goes (a break written between them comes before both, and a heading before it keeps with that
+line), and the text of its frame and of every frame on its page whose columns its box meets goes
+around it, unless the frame has
 `wrap-ignore: true`. Across, it stands at its column's start, centre or end by its `align`; down,
 `above` stands its top gap below where the text before it ends in its column (the column's top
 when none does), and `top` and `bottom` at the column's top or foot, beyond the wrapping objects
@@ -538,8 +541,10 @@ the fourth is kept, with a warning. One written last in its text, with no line a
 in: it takes its own line, its wrap moving no text.
 
 **Footnotes beside a wrap** are set as anywhere else: a column's note area stands at its foot and
-takes no wrap. An object at a column's top or bottom beside a wrap moves its column's lines only
-where no wrap meets a moved line, where it was set or where it moves to.
+takes no wrap. A wrap reaching into it is a problem at the notes, which the object then stands
+over; the text above goes around it as anywhere. An object at a column's top or bottom beside a
+wrap moves its column's lines only where no wrap meets a moved line, where it was set or where it
+moves to.
 
 #### Refusals
 
@@ -3498,18 +3503,21 @@ of its own text written before it (since the previous `\endnotes`) in order, eac
 hanging in an item's step. In PDF they are a list of labelled items.
 
 **Footnotes.** A footnote is set at the foot of the column holding its mark, after its label, in
-that column's footnote area, in mark order, each paragraph without space before or after or keeps.
+that column's footnote area, in mark order, each paragraph without space before or after or
+`keep-with-next`.
 The area's `footnote-space:` and `footnote-rule:` come from the text's owner, part by part from
 `\document`'s; the rule is drawn over every column's area, and not for a mark in a paragraph box. A
 note takes styles but no box. Notes are set at the thread's narrowest column's measure, never on the
 baseline grid.
 
 The text gives way: a line holding marks stands only where it, all its notes' lines but the last
-note's, and that note's first line fit above the column's foot with what the area holds. The last
+note's, and that note's first lines fit above the column's foot with what the area holds. The last
 note's other lines follow while they fit, the rest carried to the next column's foot before that
-column's own notes, so a note's first line always shares its mark's column. A note carried past a
-paginate's last page adds pages; past a story's last frame it is overset, and an overset story sets
-no note.
+column's own notes, so a note's first line always shares its mark's column. A note parts where its
+`orphans`, `widows` and `keep-together` let a paragraph part, so one of three lines stays whole
+unless they say otherwise; where the line and what its notes' keeps ask for are more than half a
+column, or the line opens one, the keeps give way. A note carried past a paginate's last page adds
+pages; past a story's last frame it is overset, and an overset story sets no note.
 
 A footnote stands in a story's or paginate's text, or in a frame's own, set at that frame's foot. A
 table row places its cells' notes as a line does, moving on with them; a cell spanning rows places
@@ -4013,10 +4021,11 @@ text no declared face sets), each image naming it left out, or standing as its b
 for a file that is no CMYK profile, the option naming it left out; and for a paragraph that cannot
 take its lanes (3082, 3083) or its span (3085, 3086), set without them, which composition decides
 as it sets the paragraph, so only that paragraph changes; and for text beside a wrap holding what a
-wrap cannot be set beside (3122 outside a shaped or path frame, 3161 to 3164), or a wrap reaching
-into its column's footnotes (3159) or meeting the lines an object at a column's top or bottom moves
-(3160), set as if no wrap reached it, the problem at the first paragraph that could not take it (for
-3159 the note, for 3160 the object); and for an object at a column's top or bottom in text that
+wrap cannot be set beside (3122 outside a shaped or path frame, 3161 to 3164), or a wrap meeting the
+lines an object at a column's top or bottom moves (3160), set as if no wrap reached it, the problem
+at the first paragraph that could not take it (for 3160 the object); and for a column's footnotes a
+wrap reaches into (3159), standing as if it did not, the text above them going around it, the
+problem at the first of them; and for an object at a column's top or bottom in text that
 cannot take one (3096), standing at its anchor line, the problem at the object, and one written in a
 footnote (3305) or a table's cell (3419), standing at its anchor line, the problem at its
 `anchor`; and for a list nested past eight levels (2002), standing as its bytes; and for a prose

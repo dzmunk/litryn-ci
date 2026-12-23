@@ -1,5 +1,10 @@
 import type { ProjectionPatch } from './core/source_queue';
-import { COMPOSITION_FIELDS, EDIT_REFUSALS, FLOW_OUTCOMES } from '../host/protocol_constants.mjs';
+import {
+    COMPOSITION_FIELDS,
+    EDIT_REFUSALS,
+    FLOW_OUTCOMES,
+    PASTE_REASONS,
+} from '../host/protocol_constants.mjs';
 import type {
     BLENDS,
     BOX_PROPERTIES,
@@ -918,6 +923,7 @@ type GroupFit = Exclude<(typeof FITS)[number], null>;
 type BlendMode = Exclude<(typeof BLENDS)[number], null>;
 // The names a refused visual edit gives, past its null.
 const EDIT_REFUSAL_NAMES: ReadonlySet<unknown> = new Set(EDIT_REFUSALS.slice(1));
+const PASTE_REASON_NAMES: ReadonlySet<unknown> = new Set(PASTE_REASONS.slice(1));
 type ContentAlign =
     | 'top-left'
     | 'top'
@@ -995,6 +1001,10 @@ export type Snapshot = {
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
+    /** The object in text a committed change wrote (a free object moved or resized, one set,
+     * carried by a drop or drawn on a paginate's page): where its call starts in this revision's
+     * projection, as the objects of its publication list it (`source`); null for none. */
+    writtenObjectStart?: number | null;
     // A refused image tool's file, supply or Open with files: its image file's problem code.
     refusalProblem?: number | null;
     commandSchema?: string | null;
@@ -1029,6 +1039,11 @@ export type Snapshot = {
     selectedStory?: string | null;
     publishing?: PublishingState | null;
     clipboard?: string | null;
+    /** The source a copy carries beside its text (EDITING "Copied source"); null for none. */
+    clipboardSource?: string | null;
+    /** Why a paste's source is not in the document and its plain text is (PASTE_REASONS), what of
+     * the source is the reason ('' for no one thing) and a problem's code; null otherwise. */
+    paste?: { reason: string; name: string; problem: number | null } | null;
     compositionView?: string;
     commandCpuUs: number;
     liveBytes: string;
@@ -1119,6 +1134,9 @@ export type Snapshot = {
     cursor: number;
     steps: number;
     truncated: number;
+    /** What was last set stands on a paragraph with nothing typed in it, and goes as the caret
+     * does (`paragraph-leave`). */
+    provisional: boolean;
     status: number;
     committed: boolean;
     trusted: boolean;
@@ -1284,6 +1302,20 @@ export function parseSnapshot(value: unknown, encodedSource?: () => string): Sna
     )
         throw Error('Invalid native clipboard text');
     if (
+        item.clipboardSource !== undefined &&
+        item.clipboardSource !== null &&
+        (typeof item.clipboardSource !== 'string' || !item.clipboardSource.isWellFormed())
+    )
+        throw Error('Invalid native clipboard source');
+    const paste = item.paste as Record<string, unknown> | null | undefined;
+    if (
+        paste &&
+        (!PASTE_REASON_NAMES.has(paste.reason) ||
+            typeof paste.name !== 'string' ||
+            (paste.problem !== null && !Number.isSafeInteger(paste.problem)))
+    )
+        throw Error('Invalid paste reason');
+    if (
         item.filesGeneration !== undefined &&
         (!Number.isSafeInteger(item.filesGeneration) || Number(item.filesGeneration) < 0)
     )
@@ -1308,6 +1340,15 @@ export function parseSnapshot(value: unknown, encodedSource?: () => string): Sna
         (typeof item.refusedFile !== 'string' || !item.refusedFile.length)
     )
         throw Error('Invalid refused file');
+    if (
+        item.writtenObjectStart !== undefined &&
+        item.writtenObjectStart !== null &&
+        (!Number.isSafeInteger(item.writtenObjectStart) ||
+            Number(item.writtenObjectStart) < 0 ||
+            Number(item.writtenObjectStart) > (item.projection as string).length ||
+            item.committed !== true)
+    )
+        throw Error('Invalid written object');
     if (item.recoveryFiles !== undefined && item.recoveryFiles !== null) {
         if (!Array.isArray(item.recoveryFiles)) throw Error('Invalid recovery files');
         const paths = new Set<string>();

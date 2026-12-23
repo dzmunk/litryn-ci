@@ -499,6 +499,7 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     litryn_vector_destroy(&r->starts);
     litryn_driver_sequence_drop(r->plans);
     litryn_driver_sequence_drop(r->begins);
+    litryn_driver_sequence_drop(r->areas);
     litryn_paragraph_reuse_destroy(r->undo);
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_paragraph_reuse));
 }
@@ -536,14 +537,18 @@ static litryn_result bytes(litryn_vector *v, size_t cap, const void *data, size_
     TRY(litryn_paragraph_key_number(v, key_room(b->reuse_staging), (litryn_u64)(value)))
 
 /* Paragraph pi's widow cut (litryn_optimizer_cut), none without keeps. */
+/* One cut or none: a cut taken back names no region. */
 static litryn_optimizer_cut reuse_cut(const litryn_optimizer_builder *b, size_t pi)
 {
-    return pi < b->cuts.length ? ((const litryn_optimizer_cut *)b->cuts.data)[pi]
-                               : (litryn_optimizer_cut){.line = SIZE_MAX};
+    const litryn_optimizer_cut none = {.line = SIZE_MAX};
+    const litryn_optimizer_cut cut =
+        pi < b->cuts.length ? ((const litryn_optimizer_cut *)b->cuts.data)[pi] : none;
+    return cut.line == SIZE_MAX ? none : cut;
 }
 
-/* Both composers choose breaks at the same measure throughout a uniform flow.
- * The key includes the selected composer. Placement alone can change with the cursor. */
+/* Both composers choose a paragraph's breaks at one measure while it is set free
+ * (builder.free_measure). The key includes the selected composer. Placement alone can change with
+ * the cursor. */
 static bool litryn_optimizer_position_free(const litryn_optimizer_builder *b, size_t pi)
 {
     const litryn_paragraph_flow *f = b->request->flow;
@@ -556,7 +561,7 @@ static bool litryn_optimizer_position_free(const litryn_optimizer_builder *b, si
      * the placement's (placing_inputs), which a plan placed elsewhere applies afresh. Under span
      * bands a band closes at the notes placed in its columns, which the cursor does not hold. A
      * hyphen kept from a column's end (scoring.across) depends on where its lines fall. */
-    return f && b->uniform_flow && b->fast && !(f->note_count && b->band_flow) &&
+    return f && b->free_measure && b->fast && !(f->note_count && b->band_flow) &&
            !b->request->scoring.across && !litryn_paragraph_flow_cap_at(f, pi).lines &&
            !litryn_paragraph_flow_cell_measure(f, pi) && !(litryn_paragraph_flow_span(f, pi) > 1) &&
            litryn_paragraph_flow_first_line_end(f, pi) == SIZE_MAX;
@@ -658,8 +663,8 @@ static litryn_result own_notes(litryn_optimizer_builder *b, size_t pi)
         N(firsts[k + 1] - firsts[k]);
         for (size_t line = firsts[k]; line < firsts[k + 1]; ++line)
         {
-            N(((const litryn_layout_unit *)b->notes->heights.data)[line]);
-            N(((const unsigned char *)b->notes->joins.data)[line]);
+            N(litryn_note_height(b->notes, line));
+            N(litryn_note_joined(b->notes, line));
         }
     }
     N(f->note_gap);
@@ -675,8 +680,8 @@ static litryn_result note_placement(litryn_optimizer_builder *b, size_t pi)
     N(b->cursor.due);
     for (size_t line = b->cursor.pending; line < b->cursor.due; ++line)
     {
-        N(((const litryn_layout_unit *)b->notes->heights.data)[line]);
-        N(((const unsigned char *)b->notes->joins.data)[line]);
+        N(litryn_note_height(b->notes, line));
+        N(litryn_note_joined(b->notes, line));
     }
     return own_notes(b, pi);
 }
@@ -813,13 +818,14 @@ static litryn_result key_settings(litryn_optimizer_builder *b, litryn_vector *v)
 }
 
 /* What every paragraph's key reads of the build's request, its first bytes: the identity, the
- * measures' presence, and the settings when they are the build's. */
+ * measure where no region gives one, the measures' presence, and the settings when they are the
+ * build's. */
 static litryn_result key_request(litryn_optimizer_builder *b, litryn_vector *v)
 {
     const litryn_paragraph_optimizer_request *q = b->request;
     N(q->reuse_identity_length);
     TRY(bytes(v, key_room(b->reuse_staging), q->reuse_identity, q->reuse_identity_length));
-    N(q->max_inline_advance);
+    N(q->flow && q->flow->region_count ? 0 : q->max_inline_advance);
     N(q->line_measure_count != 0);
     N(q->flow != NULL);
     N(q->settings_count != 0);
@@ -827,15 +833,11 @@ static litryn_result key_request(litryn_optimizer_builder *b, litryn_vector *v)
 }
 
 /* Then whether the paragraph's breaks are position-free, and for one that is, what its key reads
- * of the flow wherever the paragraph stands: one measure everywhere (the breaks depend on it,
- * never on the cursor or the regions' heights, which the exact placement applies afresh). */
+ * of the flow wherever the paragraph stands. */
 static litryn_result key_free_request(litryn_optimizer_builder *b, litryn_vector *v)
 {
     const litryn_paragraph_flow *f = b->request->flow;
     N(true);
-    N(f->region_count ? litryn_paragraph_flow_region(f, 0).measure
-                      : 0); /* A position-free flow has one. */
-    N(f->note_count ? f->note_measure : 0);
     N(f->opens_page);
     N(f->identity_words);
     return LITRYN_OK;
@@ -879,14 +881,16 @@ static litryn_result key_measures(litryn_optimizer_builder *b, litryn_vector *v)
     return LITRYN_OK;
 }
 
-/* A position-free paragraph's own part of its key, after the head (key_head): what of the flow
- * is its own. */
+/* A position-free paragraph's own part of its key, after the head (key_head): the measure it is
+ * set free at (the breaks depend on it, never on the cursor or the regions' heights, which the
+ * exact placement applies afresh), and what of the flow is its own. */
 static litryn_result key_free_paragraph(litryn_optimizer_builder *b, size_t pi, litryn_vector *v)
 {
     const litryn_paragraph_flow *f = b->request->flow;
+    N(b->free_measure);
     TRY(b->request->settings_count ? key_settings(b, v) : LITRYN_OK);
     TRY(key_measures(b, v));
-    N(f->note_count && f->note_bodies[pi] != 0); /* A body is set at the notes' measure. */
+    N(f->note_count && f->note_bodies[pi] != 0);
     N(litryn_paragraph_flow_break(f, pi));
     N(litryn_paragraph_flow_spacing(f, pi).before);
     N(litryn_paragraph_flow_spacing(f, pi).after);
@@ -918,6 +922,7 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_pla
     {
         TRY(bytes(v, key_room(b->reuse_staging), head, b->reuse_request_common));
         N(false);
+        N(b->fast != NULL); /* Without the index one set free has no other key. */
         TRY(q->settings_count ? key_settings(b, v) : LITRYN_OK);
         TRY(key_measures(b, v));
         N(q->flow ? litryn_paragraph_flow_line_oriented(q->flow, pi, q->line_oriented)
@@ -974,7 +979,7 @@ static litryn_result key(litryn_optimizer_builder *b, size_t pi, const reuse_pla
             /* Its widow cut: where its lines stand, and beside a wrap, their breaks. */
             const litryn_optimizer_cut cut = reuse_cut(b, pi);
             N(cut.line);
-            N(cut.line == SIZE_MAX ? 0 : cut.region);
+            N(cut.region);
         }
         N(litryn_paragraph_flow_spacing(f, pi).before);
         N(litryn_paragraph_flow_spacing(f, pi).after);
@@ -1109,6 +1114,7 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
     staging->generation = litryn_typesetting_generation(b->breaks.typesetting);
     staging->paragraphs = now;
     staging->shaped = b->breaks.typesetting != NULL;
+    staging->indexed = b->fast != NULL;
     const litryn_typesetting_report *shaped = b->request->shaped;
     /* A key reads the defaults for a paragraph without composition of its own, which the shaping
      * does not sign: a kept paragraph keeps its inputs only under the same defaults. */
@@ -1139,20 +1145,21 @@ litryn_result litryn_optimizer_reuse_begin(litryn_optimizer_builder *b)
                                     offsets, &b->reuse_changes, &kept));
         b->reuse_keep = kept != 0;
     }
-    /* The regions, and from which one on they equal the last generation's. */
-    b->reuse_regions_from = SIZE_MAX;
-    b->reuse_regions_same = 0;
-    TRY(litryn_optimizer_regions_stage(&staging->regions, b->request->flow,
-                                       was->shaped ? &was->regions : NULL, &b->reuse_regions_same,
-                                       &b->reuse_regions_from));
-    b->reuse_partner_from =
-        was->partner && was->partner->shaped
-            ? litryn_optimizer_regions_from(&staging->regions, &was->partner->regions)
-            : SIZE_MAX;
-    if (b->band_flow)
+    /* The regions, and which are other than the last generation's and its partner's: all of them
+     * where bands are made as composition proceeds, whose plans are placed again, never kept in
+     * place. */
+    const litryn_paragraph_flow *f = b->request->flow;
+    const litryn_optimizer_regions_change every = {.end = SIZE_MAX};
+    b->reuse_columns = b->reuse_rooms = b->reuse_partner_columns = every;
+    TRY(litryn_optimizer_regions_stage(&staging->regions, f));
+    if (f && !b->band_flow && was->shaped)
     {
-        /* Bands are made as composition proceeds: a plan is placed again, never kept in place. */
-        b->reuse_regions_from = b->reuse_partner_from = SIZE_MAX;
+        b->reuse_columns = litryn_optimizer_columns_changed(&was->regions, f);
+        b->reuse_rooms = litryn_optimizer_rooms_changed(&was->regions, f, b->reuse_columns);
+    }
+    if (f && !b->band_flow && was->partner && was->partner->shaped)
+    {
+        b->reuse_partner_columns = litryn_optimizer_columns_changed(&was->partner->regions, f);
     }
     /* A whole build knows its final size. A local walk stages only its fresh entries. */
     if (!b->request->local_edit || !was->complete)
@@ -1316,17 +1323,17 @@ static bool own_lines(const litryn_optimizer_builder *b, const litryn_paragraph_
 }
 
 /* Whether plan x's paragraph would be placed from the cursor just as it stood from `start` in
- * `store`: the same cursor, equal regions from there on (`regions_from`: from which one on the
- * store's equal the build's, SIZE_MAX for none), and carried note lines as high. Its keep floor and
- * widow cut, and what is its own (placing_inputs), the caller compares. */
+ * `store`, the last generation or its partner: the same cursor, columns equal from there on, and
+ * carried note lines as high. Its keep floor and widow cut, what is its own (placing_inputs) and
+ * the wraps it meets (stays_free), the caller compares. */
 static bool stands(const litryn_optimizer_builder *b, const litryn_paragraph_reuse *store,
-                   const litryn_optimizer_cursor *start, size_t regions_from)
+                   const litryn_optimizer_cursor *start)
 {
     const litryn_optimizer_cursor *at = &b->cursor;
-    const litryn_paragraph_flow *f = b->request->flow;
-    const size_t first = at->region < f->region_count ? at->region : 0;
-    if (!litryn_optimizer_same_cursor(start, at) || regions_from == SIZE_MAX ||
-        first < regions_from)
+    if (!litryn_optimizer_same_cursor(start, at) ||
+        !litryn_optimizer_regions_stand(
+            &store->regions, b->request->flow,
+            store == b->request->reuse ? &b->reuse_columns : &b->reuse_partner_columns, at->region))
     {
         return false;
     }
@@ -1335,14 +1342,29 @@ static bool stands(const litryn_optimizer_builder *b, const litryn_paragraph_reu
         return true;
     }
     const litryn_note_measurements *was = store->notes;
-    const size_t count = at->due - at->pending;
-    return was && b->notes && at->due <= was->heights.length &&
-           at->due <= b->notes->heights.length &&
-           !memcmp((const litryn_layout_unit *)was->heights.data + at->pending,
-                   (const litryn_layout_unit *)b->notes->heights.data + at->pending,
-                   count * sizeof(litryn_layout_unit)) &&
-           !memcmp((const unsigned char *)was->joins.data + at->pending,
-                   (const unsigned char *)b->notes->joins.data + at->pending, count);
+    bool same = was && b->notes && at->due <= litryn_note_line_count(was) &&
+                at->due <= litryn_note_line_count(b->notes);
+    for (size_t line = at->pending; same && line < at->due; ++line)
+    {
+        same = litryn_note_height(was, line) == litryn_note_height(b->notes, line) &&
+               litryn_note_joined(was, line) == litryn_note_joined(b->notes, line);
+    }
+    return same;
+}
+
+/* Whether paragraph pi's lines, set free as plan x sets them, stand so from the cursor
+ * (litryn_optimizer_line_free); a note's body does in any area. */
+static bool stays_free(const litryn_optimizer_builder *b, size_t pi, const reuse_plan *x)
+{
+    bool held = true;
+    for (size_t i = 0; !b->uniform_flow && pi < b->notes_from && held && i < plan_lines(x); ++i)
+    {
+        const litryn_paragraph_flow_line *l = &plan_line(x, i)->value.flow;
+        held = litryn_optimizer_line_free(
+            b, b->cursor.region + l->region,
+            l->region ? l->block_start : b->cursor.used + l->block_start, l->above + l->below);
+    }
+    return held;
 }
 
 /* What the staged plan `e` has in the store's `keys` from `tail_at`, against plan x: its keep floor
@@ -1382,7 +1404,7 @@ static bool candidate(void *user, size_t i, const void *record)
 /* Whether paragraph i of `store` stood where this one is placed (`e` staged for it, its tail at
  * `tail_at` in the store's `keys`), its key compared by the caller. */
 static bool stood_here(litryn_optimizer_builder *b, const litryn_paragraph_reuse *store, size_t i,
-                       const reuse_plan *e, size_t tail_at)
+                       size_t pi, const reuse_plan *e, size_t tail_at)
 {
     const reuse_plan *x = i < last_count(store) ? read_plan(b, store, i) : NULL;
     if (!x || !x->ready || !x->body->length || !placed_alike(b->reuse_staging, e, tail_at, x))
@@ -1390,8 +1412,7 @@ static bool stood_here(litryn_optimizer_builder *b, const litryn_paragraph_reuse
         return false;
     }
     const litryn_optimizer_cursor start = read_start(b, store, i);
-    return stands(b, store, &start,
-                  store == b->request->reuse ? b->reuse_regions_from : b->reuse_partner_from);
+    return stands(b, store, &start) && stays_free(b, pi, x);
 }
 
 /* A paragraph of `store` with the staged key, SIZE_MAX for none: the one at this one's place from
@@ -1409,7 +1430,7 @@ static size_t found_in(plan_lookup *q, const litryn_paragraph_reuse *store, size
     *stood = true;
     for (size_t k = 0; e->free && k < 2; ++k)
     {
-        if ((!k || places[k] != own) && stood_here(b, store, places[k], e, tail_at) &&
+        if ((!k || places[k] != own) && stood_here(b, store, places[k], pi, e, tail_at) &&
             candidate(q, places[k], read_plan(b, store, places[k])))
         {
             return places[k];
@@ -1418,7 +1439,7 @@ static size_t found_in(plan_lookup *q, const litryn_paragraph_reuse *store, size
     const size_t i = any ? litryn_driver_sequence_lookup(store->plans, q->key->hash,
                                                          b->walking ? own : SIZE_MAX, candidate, q)
                          : SIZE_MAX;
-    *stood = i != SIZE_MAX && (!e->free || stood_here(b, store, i, e, tail_at));
+    *stood = i != SIZE_MAX && (!e->free || stood_here(b, store, i, pi, e, tail_at));
     return i;
 }
 
@@ -1598,6 +1619,8 @@ static litryn_result plan_take(litryn_optimizer_builder *b, size_t pi, reuse_pla
     const litryn_optimizer_cursor start = b->cursor;
     e->identity = shown(r, e, tail_at, x);
     e->step = x->step;
+    e->reach = x->reach;
+    litryn_optimizer_reached(b, start.region + x->reach);
     ++b->report.reuse_hits;
     TRY(restore(b, pi, x, e->identity));
     reuse_origins *origins;
@@ -1627,19 +1650,13 @@ static litryn_result plan_take(litryn_optimizer_builder *b, size_t pi, reuse_pla
                  : LITRYN_OK;
 }
 
-litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi, bool *hit,
-                                          bool *replayed)
+/* The plan of paragraph pi as the builder now sets it (free_measure). `peek`: only one placed as it
+ * stands is taken, and nothing is staged where the stores have none. */
+static litryn_result load(litryn_optimizer_builder *b, size_t pi, bool peek, bool *hit,
+                          bool *replayed)
 {
-    *hit = *replayed = false;
-    b->reuse_replayed = 0;
-    b->reuse_replayed_from = NULL;
-    if (!b->reuse_staging)
-    {
-        return LITRYN_OK;
-    }
     litryn_paragraph_reuse *r = b->reuse_staging;
     r->keys.length = 0;
-    ++b->report.counted.compared;
     const bool free = litryn_optimizer_position_free(b, pi);
     reuse_plan e = {
         .free = free,
@@ -1649,6 +1666,10 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
     const litryn_paragraph_reuse *was = b->request->reuse;
     size_t from = SIZE_MAX;
     reuse_plan *kept = kept_entry(b, pi, &from);
+    if (peek && ((kept && kept->free) || r->saturated))
+    {
+        return LITRYN_OK;
+    }
     const litryn_optimizer_cursor stood =
         kept ? read_start(b, was, from) : (litryn_optimizer_cursor){0};
     litryn_result s = r->saturated ? LITRYN_ERROR_LIMIT : numbers_of(b, pi);
@@ -1693,7 +1714,7 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
                 : t;
         e.digits_length = b->reuse_digits.length;
         if (t == LITRYN_OK && placed_alike(r, &e, tail_at, kept) &&
-            (stands(b, was, &stood, b->reuse_regions_from) || shifts(b, pi, kept, was, &stood)))
+            (stands(b, was, &stood) || shifts(b, pi, kept, was, &stood)) && stays_free(b, pi, kept))
         {
             b->report.reuse_key_bytes += kept->body->length;
             ++b->report.reuse_kept;
@@ -1722,6 +1743,10 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         e.digits_length = b->reuse_digits.length;
     }
     b->report.reuse_key_bytes += k.length;
+    if (peek && s == LITRYN_ERROR_LIMIT)
+    {
+        return LITRYN_OK;
+    }
     if (s == LITRYN_ERROR_LIMIT)
     {
         r->saturated = true;
@@ -1736,8 +1761,8 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
      * inside one region from both starts: moved, not placed again (an edit that adds a line moves
      * every later paragraph by one line). */
     if (same && k.length && placed_alike(r, &e, k.length, kept) &&
-        (!free || stands(b, was, &stood, b->reuse_regions_from) ||
-         (!notes && shifts(b, pi, kept, was, &stood))))
+        (!free || ((stands(b, was, &stood) || (!notes && shifts(b, pi, kept, was, &stood))) &&
+                   stays_free(b, pi, kept))))
     {
         ++b->report.reuse_kept;
         *hit = true;
@@ -1771,6 +1796,10 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
         equal = found;
         equal_in = stores[at];
     }
+    if (peek)
+    {
+        return LITRYN_OK;
+    }
     k.identity = r->identities + 1 < r->identity_end ? ++r->identities : 0;
     reuse_plan *made = NULL;
     TRY(plan_make(r, &e, &k, k.length, NULL, &b->cursor, &made));
@@ -1786,6 +1815,33 @@ litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi
     }
     ++b->report.reuse_misses;
     return LITRYN_OK;
+}
+
+litryn_result litryn_optimizer_reuse_load(litryn_optimizer_builder *b, size_t pi, bool *hit,
+                                          bool *replayed)
+{
+    *hit = *replayed = false;
+    b->reuse_replayed = 0;
+    b->reuse_replayed_from = NULL;
+    if (!b->reuse_staging)
+    {
+        return LITRYN_OK;
+    }
+    ++b->report.counted.compared;
+    const litryn_layout_unit measure = b->free_measure;
+    if (measure && !b->uniform_flow)
+    {
+        /* A plan that set it beside what its lines met, where it meets all of it again (its key
+         * holds what the regions from the cursor on hold): set free it would meet it too. */
+        b->free_measure = 0;
+        const litryn_result s = load(b, pi, true, hit, replayed);
+        b->free_measure = measure;
+        if (s != LITRYN_OK || *hit)
+        {
+            return s;
+        }
+    }
+    return load(b, pi, false, hit, replayed);
 }
 
 litryn_result litryn_optimizer_reuse_restack(litryn_optimizer_builder *b, size_t pi,
@@ -1915,6 +1971,8 @@ litryn_result litryn_optimizer_reuse_save(litryn_optimizer_builder *b, size_t pi
     x->ready = true;
     e->ready = true;
     e->step = litryn_optimizer_cursor_step(&stands_at, &b->cursor);
+    const size_t reach = b->reached > stands_at.region ? b->reached - stands_at.region : 0;
+    e->reach = reach < UINT32_MAX ? (litryn_u32)reach : UINT32_MAX;
     r->line_total += x->line_count;
     /* A replay that selected exactly the lines it replayed is that plan: it keeps the identity. */
     const litryn_paragraph_reuse *old = b->reuse_replayed_from;
@@ -2327,13 +2385,16 @@ static void swap_generation(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y
     SWAP(litryn_vector, x->keys, y->keys);
     SWAP(litryn_driver_sequence *, x->plans, y->plans);
     SWAP(litryn_driver_sequence *, x->begins, y->begins);
+    SWAP(litryn_driver_sequence *, x->areas, y->areas);
     SWAP(size_t, x->key_bytes, y->key_bytes);
     SWAP(size_t, x->line_total, y->line_total);
+    SWAP(size_t, x->reads_on, y->reads_on);
     SWAP(bool, x->complete, y->complete);
     SWAP(litryn_paragraph_reuse_splice, x->last_splice, y->last_splice);
     SWAP(litryn_optimizer_region_store, x->regions, y->regions);
     SWAP(litryn_note_measurements *, x->notes, y->notes);
     SWAP(bool, x->shaped, y->shaped);
+    SWAP(bool, x->indexed, y->indexed);
     SWAP(litryn_u64, x->generation, y->generation);
     SWAP(size_t, x->paragraphs, y->paragraphs);
     SWAP(litryn_composition_spec, x->defaults, y->defaults);
@@ -2375,6 +2436,11 @@ void litryn_optimizer_reuse_finish(litryn_optimizer_builder *b, bool success)
     {
         staging->notes = b->notes;
         b->notes = NULL;
+        if (b->result->areas)
+        {
+            litryn_driver_sequence_hold(b->result->areas);
+            staging->areas = b->result->areas;
+        }
         const litryn_paragraph_optimizer_request *q = b->request;
         staging->last_splice =
             b->splice == LITRYN_PARAGRAPH_SPLICE_TAKEN
@@ -2454,26 +2520,43 @@ void litryn_paragraph_reuse_restore(litryn_paragraph_reuse *r)
 
 #undef SWAP
 
+const litryn_driver_sequence *litryn_optimizer_reuse_areas(const litryn_optimizer_builder *b,
+                                                           litryn_allocator *allocator)
+{
+    const litryn_paragraph_reuse *was = b->request->reuse;
+    *allocator = was ? was->allocator : b->result->allocator;
+    return was ? was->areas : NULL;
+}
+
+void litryn_optimizer_reuse_read(litryn_optimizer_builder *b)
+{
+    litryn_paragraph_reuse *r = b->reuse_staging;
+    if (r && b->reached > b->cursor.region && b->reached - b->cursor.region > r->reads_on)
+    {
+        r->reads_on = b->reached - b->cursor.region;
+    }
+    b->reached = b->cursor.region;
+}
+
 size_t litryn_paragraph_reuse_start(const litryn_paragraph_reuse *was,
                                     const litryn_paragraph_flow *flow, size_t at, bool linked,
                                     litryn_stage_count *work)
 {
-    if (!was || !was->complete)
+    if (!was || !was->complete || !last_count(was))
     {
         return at;
     }
-    const size_t regions = flow->region_count;
-    const size_t both = regions < was->regions.count ? regions : was->regions.count;
+    const litryn_optimizer_regions_change rooms = litryn_optimizer_rooms_changed(
+        &was->regions, flow, litryn_optimizer_columns_changed(&was->regions, flow));
     size_t i = at;
-    litryn_paragraph_start_reader reader = {0};
-    while (i && both > 1 && regions != was->regions.count)
+    if (rooms.first != SIZE_MAX || at >= last_count(was))
     {
-        ++work->walked;
-        if (litryn_paragraph_start_read(&reader, was->begins, was->plans, i)->region < both - 1)
-        {
-            break;
-        }
-        --i;
+        const size_t from = rooms.first > was->reads_on ? rooms.first - was->reads_on : 0;
+        const size_t reaches = litryn_paragraph_start_reaching(
+            was->begins,
+            rooms.first != SIZE_MAX && from < was->regions.count ? from : was->regions.count,
+            &work->walked);
+        i = reaches < i ? reaches : i;
     }
     while (linked && i && i <= flow->keep_count)
     {
@@ -2544,14 +2627,25 @@ static litryn_result plans_sequence(litryn_optimizer_builder *b, litryn_paragrap
     return s;
 }
 
+/* Whether two plans have one key. That of a paragraph set beside what its lines met names every
+ * region from its start on, and one held keeps the key it was made with, whatever has changed
+ * since past the regions it read: of it only the paragraph's own part is compared. */
+static bool same_key(const reuse_plan *x, const reuse_plan *y)
+{
+    const size_t at = x->free ? 0 : x->body->input_at;
+    const size_t length = x->body->length - at;
+    const size_t other = y->free ? 0 : y->body->input_at;
+    return x->free == y->free && y->body->length - other == length &&
+           !memcmp(plan_key(x) + at, plan_key(y) + other, length);
+}
+
 bool litryn_optimizer_plans_equal(const litryn_optimizer_builder *b, const reuse_plan *x,
                                   const reuse_plan *y)
 {
     if (!x || !y || x->ready != y->ready || x->floor != y->floor || x->cut.line != y->cut.line ||
         x->cut.region != y->cut.region || x->digits_length != y->digits_length ||
         memcmp(plan_digits(x), plan_digits(y), x->digits_length) ||
-        !litryn_optimizer_same_cursor(&x->step, &y->step) || x->body->length != y->body->length ||
-        memcmp(plan_key(x), plan_key(y), x->body->length))
+        !litryn_optimizer_same_cursor(&x->step, &y->step) || !same_key(x, y))
     {
         return false;
     }

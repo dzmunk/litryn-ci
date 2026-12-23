@@ -264,6 +264,19 @@ try {
             command('visual', { target, text: 'x', ...extra }),
             /Invalid visual intention/,
         );
+    // A paste's source is text, and only a paste has one.
+    for (const extra of [
+        { action: 0, source: '' },
+        { action: 0, source: 7 },
+        { action: 0, source: '\ud800' },
+        { action: 0, source: 'x'.repeat(65538) },
+        { action: 2, source: 'x' },
+        { action: 0, source: 'x', formats: 1 },
+    ])
+        await assert.rejects(
+            command('visual', { target, text: 'x', ...extra }),
+            /Invalid visual intention/,
+        );
     await command('undo');
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');
@@ -1928,11 +1941,11 @@ try {
     const ruleText = () => Buffer.from(current.source, 'base64').toString('utf8');
     await command('graphic-line', { graphic: ruleKey, part: 'width', value: '0.5' });
     assert.equal(current.status, 0);
-    assert(ruleText().includes('\\line(stroke: (width: 0.5pt), x:1in'), ruleText());
+    assert(ruleText().includes('\\line(stroke:(width:0.5pt),x:1in'), ruleText());
     await command('graphic-line', { graphic: ruleKey, part: 'dash', value: 'dashed' });
     await command('graphic-line', { graphic: ruleKey, part: 'end', value: 'arrow' });
     assert.equal(current.status, 0);
-    assert(ruleText().includes('stroke: (width: 0.5pt, dash: [3pt, 2pt], end: arrow)'), ruleText());
+    assert(ruleText().includes('stroke:(width:0.5pt,dash:[3pt,2pt],end:arrow)'), ruleText());
     const drawnRule = (await post('publishing-state')).publishing.graphics[0];
     assert.deepEqual(
         [drawnRule.stroke.form, drawnRule.stroke.dash, drawnRule.stroke.end],
@@ -1967,10 +1980,10 @@ try {
     const inkText = () => Buffer.from(current.source, 'base64').toString('utf8');
     await command('graphic-line', { graphic: inkKey, part: 'cmyk', value: '80 10 0 20.5' });
     assert.equal(current.status, 0);
-    assert(inkText().includes('fill:(c: 80%, m: 10%, y: 0%, k: 20.5%)'), inkText());
+    assert(inkText().includes('fill:(c:80%,m:10%,y:0%,k:20.5%)'), inkText());
     await command('graphic-line', { graphic: inkKey, part: 'overprint', value: 'both' });
     assert.equal(current.status, 0);
-    assert(inkText().includes('\\rectangle(overprint: both, x:1in'), inkText());
+    assert(inkText().includes('\\rectangle(overprint:both,x:1in'), inkText());
     const reinked = (await post('publishing-state')).publishing.graphics[0];
     assert.deepEqual(
         [reinked.ink, reinked.cmyk, reinked.overprint],
@@ -2020,7 +2033,7 @@ try {
     assert.equal(current.status, 0);
     assert(
         boxText().includes(
-            '\\frame(boxed,corner: 4pt, stroke: (paint: white, width: 2pt), fill: black, x:1in',
+            '\\frame(boxed,corner:4pt,stroke:(paint:white,width:2pt),fill:black,x:1in',
         ),
         boxText(),
     );
@@ -2032,7 +2045,7 @@ try {
     );
     const square = boxed.graphics.find((g) => g.shape === 'rectangle');
     await command('box-edit', { box: `#${square.node}`, field: 'corner', value: '6' });
-    assert(boxText().includes('\\rectangle(corner: 6pt, x:1in,y:3in'), boxText());
+    assert(boxText().includes('\\rectangle(corner:6pt,x:1in,y:3in'), boxText());
     const beforeCorner = host.snapshot().source;
     assert.notEqual(
         (await command('box-edit', { box: 'boxed', field: 'corner', value: 'soft' })).status,
@@ -2068,9 +2081,7 @@ try {
     await command('box-edit', { box: 'edged', field: 'edge-paint', edge: 'right', value: '' });
     assert.equal(current.status, 0);
     assert(
-        boxText().includes(
-            'stroke:(top: white, bottom: (paint: black, width: 2pt), left: none)){Edged}',
-        ),
+        boxText().includes('stroke:(top:white,bottom:(paint:black,width:2pt),left:none)){Edged}'),
         boxText(),
     );
     const edgedState = (await post('publishing-state')).publishing;
@@ -2129,7 +2140,7 @@ try {
     assert.equal(current.status, 0);
     assert(
         boxText().includes(
-            '\\style(aside,box-width: text, inset: 4.5pt, stroke: (top: black), fill: white, font-size:9pt)',
+            '\\style(aside,box-width:text,inset:4.5pt,stroke:(top:black),fill:white,font-size:9pt)',
         ),
         boxText(),
     );
@@ -2141,13 +2152,13 @@ try {
     // a side takes it away; a side is a style's only.
     await command('box-edit', { box: 'aside', field: 'inset-top', value: '6', style: true });
     await command('box-edit', { box: 'aside', field: 'inset-left', value: '', style: true });
-    assert(boxText().includes('inset: (top: 6pt, right: 4.5pt, bottom: 4.5pt), stroke'), boxText());
+    assert(boxText().includes('inset:(top:6pt,right:4.5pt,bottom:4.5pt),stroke'), boxText());
     await assert.rejects(command('box-edit', { box: 'edged', field: 'inset-top', value: '2' }));
     await command('undo');
     await command('undo');
     // `column` is written as typed, standing over what a base style gives.
     await command('box-edit', { box: 'aside', field: 'box-width', value: 'column', style: true });
-    assert(boxText().includes('\\style(aside,box-width: column, inset'), boxText());
+    assert(boxText().includes('\\style(aside,box-width:column,inset'), boxText());
     // Edit Style's Reset: an empty value takes each option the style writes away.
     await command('box-edit', { box: 'aside', field: 'box-width', value: '', style: true });
     await command('box-edit', { box: 'aside', field: 'inset', value: '', style: true });
@@ -2825,7 +2836,8 @@ try {
                 ...change,
             });
             assert.equal(reply.status, 0, told);
-            assert.equal(text(), `${head}\\rectangle(stroke: ${stroke}, ${tail}`, told);
+            // On a line of its own, as the options written there are.
+            assert.equal(text(), `${head}\\rectangle(\n    stroke: ${stroke},${tail}`, told);
             await command('undo');
             assert.equal(text(), drawn, told);
         };

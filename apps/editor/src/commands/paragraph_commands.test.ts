@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { textSpecs } from './text_specs';
 import type { CommandContext } from './registry';
 import { ChangeRefused } from '../core/session_publishing';
-import { run, settings, setup } from '../testing/paragraph_commands_fixture';
+import { run, setup } from '../testing/paragraph_commands_fixture';
 
 test('a field is written on the caret’s paragraph at the current revision', async () => {
     const { context, changes } = setup();
@@ -78,6 +78,22 @@ test('None removes the style the paragraph names itself; one written round it st
     };
     const outcome = await run('paragraph.set-style', context, { style: '', document: '1' });
     assert.match((outcome as { reason: string }).reason, /written round it/);
+});
+
+test('a field left by a press writes on the paragraph it was shown for, else on the caret’s', async () => {
+    const set = { field: 'font-size', value: '18pt', document: '1' };
+    const pressed = setup();
+    const done = run('paragraph.set', pressed.context, set);
+    pressed.held.target = ['elsewhere']; // The press that took the keyboard from the field.
+    assert.deepEqual(await done, { kind: 'ok' });
+    assert.deepEqual((pressed.changes[0]!.change as { target: string[] }).target, ['t']);
+    // What was typed before it lands first, and names the caret anew.
+    const typed = setup();
+    const waits = run('paragraph.set', typed.context, set);
+    Object.assign(typed.session.current, { revision: '5' });
+    Object.assign(typed.held, { revision: '5', target: ['moved'] });
+    assert.deepEqual(await waits, { kind: 'ok' });
+    assert.deepEqual((typed.changes[0]!.change as { target: string[] }).target, ['moved']);
 });
 
 test("Source's caret writes the paragraph its reading maps it to on the page", async () => {
@@ -174,10 +190,7 @@ test('composition or typing still under way refuses', async () => {
 });
 
 test('the paragraph’s own fields go into its style, into a new style, or away', async () => {
-    const { context, changes } = setup();
-    const styled = { ...settings, style: 2, styleMixed: false };
-    (context.services.queries as { paragraph: () => Promise<unknown> }).paragraph = async () =>
-        styled;
+    const { context, changes } = setup({ style: 2 });
     await run('paragraph.update-style', context, { document: '1' });
     await run('paragraph.clear-overrides', context, { document: '1' });
     await run('paragraph.new-style', context, { style: 'Lead', document: '1' });
@@ -192,13 +205,10 @@ test('the paragraph’s own fields go into its style, into a new style, or away'
     const refusedName = await run('paragraph.new-style', context, { style: '9x', document: '1' });
     assert.equal((refusedName as { kind: string }).kind, 'refused');
     // A paragraph without a style of its own has none to update.
-    (context.services.queries as { paragraph: () => Promise<unknown> }).paragraph = async () => ({
-        ...settings,
-        style: 0,
-    });
-    const none = await run('paragraph.update-style', context, { document: '1' });
+    const bare = setup();
+    const none = await run('paragraph.update-style', bare.context, { document: '1' });
     assert.equal((none as { kind: string }).kind, 'refused');
-    assert.equal(changes.length, 3);
+    assert.deepEqual([changes.length, bare.changes.length], [3, 0]);
 });
 
 test('a text property, a paragraph field and a box option are set or removed on the paragraph', async () => {

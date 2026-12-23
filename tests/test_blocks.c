@@ -447,6 +447,57 @@ static bool append_after_share(void)
     return true;
 }
 
+/* A unit's place is found while entries still wait to join the index, behind shared ones or with
+ * nothing before them. */
+static bool unfinished_places(void)
+{
+    enum
+    {
+        SHARED = 700,
+        WAITING = 300
+    };
+
+    litryn_blocks old;
+    CHECK(build_records(&old, litryn_allocator_system(), 0, SHARED));
+    for (size_t shared = 0; shared <= SHARED; shared += SHARED)
+    {
+        litryn_blocks blocks;
+        CHECK(litryn_blocks_init(&blocks, litryn_allocator_system(), sizeof(test_record),
+                                 measure_record) == LITRYN_OK &&
+              litryn_blocks_share(&blocks, &old, 0, shared) == LITRYN_OK);
+        for (size_t count = shared + 1; count <= shared + WAITING; ++count)
+        {
+            const test_record next = make_record(count - 1);
+            CHECK(litryn_blocks_append(&blocks, &next) == LITRYN_OK);
+            size_t before[LITRYN_BLOCK_METRICS] = {0};
+            for (size_t i = 0; (count % 37 == 0 || count == shared + WAITING) && i < count; ++i)
+            {
+                const test_record record = make_record(i);
+                for (size_t metric = 0; metric < LITRYN_BLOCK_SUMS; ++metric)
+                {
+                    if (record.metric.sum[metric] == 0)
+                    {
+                        continue;
+                    }
+                    litryn_blocks_place place;
+                    litryn_blocks_place_of(&blocks, metric,
+                                           before[metric] + record.metric.sum[metric] - 1, &place);
+                    CHECK(place.index == i && i - place.first < place.count &&
+                          ((const test_record *)place.run)[i - place.first].id == i &&
+                          !memcmp(place.prefix, before, sizeof(before)));
+                }
+                for (size_t k = 0; k < LITRYN_BLOCK_METRICS; ++k)
+                {
+                    before[k] += record.metric.sum[k];
+                }
+            }
+        }
+        litryn_blocks_destroy(&blocks);
+    }
+    litryn_blocks_destroy(&old);
+    return true;
+}
+
 static bool locality_and_history(void)
 {
     enum
@@ -698,6 +749,7 @@ static bool test_blocks(void)
     CHECK(metric_queries());
     CHECK(slices_and_ownership());
     CHECK(append_after_share());
+    CHECK(unfinished_places());
     CHECK(locality_scaling());
     CHECK(locality_and_history());
     CHECK(failures());

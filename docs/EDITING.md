@@ -119,16 +119,18 @@ never a fallback for a refused visual command. Undo restores exact bytes as a ne
 while syntax is broken; no-op and refused commands keep redo
 ([typing and Undo](EDITOR_APP.md#typing-and-undo)).
 
-A story with no Content has one transient caret line and no marker; typing there inserts between
-its braces through the gap planner. A paginate or story holding only directly written free
-anchors and whitespace keeps that first writing line. The one insertion position follows the
-last anchor, before trailing whitespace. The planner checks each complete anchored command,
-its explicit `anchor: free` and every intervening byte. Comments, indirect calls and generated
-objects give no such authority. The anchor takes no blank hit region over the writing line.
-Deleting a story's last `\blankline` or last text, leaving
-only whitespace, empties its braces (comments keep the marker). The caret line is no Paragraph: a
-paragraph style there refuses. A `\document` declaration is protected non-rendering source; a
-document with no story has no editable target, and no clearing removes metadata.
+A story with no Content has one transient caret line and no marker; typing there inserts between its
+braces through the gap planner, [on a line of its own](#written-source). A paginate or story holding
+only directly written free anchors and whitespace keeps that first writing line. The one insertion
+position follows the last anchor, before trailing whitespace. The planner checks each complete
+anchored command, in a line with others or on its own (`litryn_authored_free_run`), its explicit
+`anchor: free` and every intervening byte. Comments, indirect calls and generated objects give no
+such authority. The anchor takes no blank hit region over the writing line. Deleting a story's last
+`\blankline` or last text, leaving only whitespace, empties its braces (comments keep the marker).
+The caret line is no Paragraph: what is set there is written round what will be typed
+([settings before any text](#settings-before-any-text)). A `\document` declaration is
+protected non-rendering source; a document with no story has no editable target, and no clearing
+removes metadata.
 
 ## The edit contract
 
@@ -238,6 +240,38 @@ in `a {b}` a space at 2/AFTER_PREVIOUS or 1/BEFORE_NEXT refuses. Spaces, tabs an
 physical line ending still allow a brace to attach. A gap before a literal opener, a blank
 line or a comment prevents attachment. Deleting X from `a X {b}` refuses, from `a X{b}`
 gives `a {b}`. Text, formatting commands, escaped braces, opaque owners and EOF are safe.
+
+### Written source
+
+What the editor writes reads as a person would write it, and the bytes already there are never
+reformatted. One writer owns the form (`src/source_form.h`): the file's own line ending (its first
+line's), the indentation of the place written at, and two spaces more for what a construct holds on
+lines of its own.
+
+The first text of an empty body, typed or pasted, stands on a line of its own where the body is a
+`\paginate`'s or is written over several lines, the closing brace on the next line:
+`\paginate(text){}` and `\paginate(text){⏎⏎}` both give `\paginate(text){⏎Typed⏎}`, and Enter and
+more text `\paginate(text){⏎Typed⏎⏎Next⏎}`. It goes to the end of the first line there that holds
+nothing, so none is added where one waits (`litryn_general_edit_vacant`, `litryn_live_first_text`).
+After free anchors, which take no room, it goes on the line after the last one's. A body written on
+one line (`\footnote{}`, `\cell{}`, a frame's) takes it inline. Deleting the last text empties the
+braces, or leaves those anchors alone, and the next is written in the same form.
+
+A `\list` stands where its first paragraph stood, each `\item` on a line of its own two spaces
+deeper, or as deep as the items of the list it joins, and its brace on a line at the list's own
+indentation. An item made deeper goes into a `\list` that ends the item before it, on lines two
+spaces deeper than that item, and brought back up leaves the bytes before (`list_level.ts`). Where an
+item leaves its list and others follow, the list closes before it and opens again after it with the
+spaces it is written with inside its braces, so both parts stand as the whole did.
+
+An option is written `name: value` with `, ` between two, or `name:value` and `,` when compact source
+is asked for (`source_format`). One written into a list that has options follows their spacing, the
+list's first separator within a line deciding, for every part of a record too, and takes a line of
+its own where the option beside it starts its line (`litryn_form_compact`, `litryn_form_option`,
+`litryn_form_tight`). An option taken away takes its separator and its line with it, so that one
+added and taken away leaves the bytes before.
+
+`litryn.written_source` holds each form to its bytes, key by key, and Undo to those before.
 
 ### Formatting
 
@@ -356,18 +390,19 @@ paragraph in a `\block` takes its heading inside the block, which passes it its 
 among others in a `\block` or `\format` body is the bytes between its separators there.
 
 A list makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own
-scope whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
-become one line ending, and anything else there (a comment line) stays between their items. List and
-Numbered list are switches, as Word's buttons are. Over items and paragraphs together, or items of
-the other kind, everything becomes that list: a list touched changes its `kind:` whole, losing the
-options its new kind does not take (`start:` and `numbering:`, or `marker:`), and the paragraphs
-beside it become its items under its own header; two lists of different headers stay apart. The
-switch is ON where every paragraph is an item of that kind already, and the items then leave their
-list as [Backspace at an item's start](#ranges) takes one out: the list closes before them and opens
-again after them, its header copied, a blank line between; an item's own options but its id stay on
-its text in a `\block`, and a nested item becomes a paragraph of the item round its list. A quote
-writes one `\quote{…}` round all of the paragraphs, what lies between kept. Line endings follow the
-source's, and a closer after a comment goes on a line of its own.
+scope whole, one `\item{…}` on [a line of its own](#written-source); the spaces and line endings
+between two paragraphs become one line ending, and anything else there (a comment line) stays
+between their items. List and Numbered list are switches, as Word's buttons are. Over items and
+paragraphs together, or items of the other kind, everything becomes that list: a list touched
+changes its `kind:` whole, losing the options its new kind does not take (`start:` and `numbering:`,
+or `marker:`), and the paragraphs beside it become its items under its own header; two lists of
+different headers stay apart. The switch is ON where every paragraph is an item of that kind
+already, and the items then leave their list as [Backspace at an item's start](#ranges) takes one
+out: the list closes before them and opens again after them, its header copied, a blank line
+between; an item's own options but its id stay on its text in a `\block`, and a nested item becomes
+a paragraph of the item round its list. A quote writes one `\quote{…}` round all of the paragraphs,
+what lies between kept. Line endings follow the source's, and a closer after a comment goes on a
+line of its own.
 
 Paragraphs made into a list right beside one of the same kind, only spaces and line endings
 between, become items of it under its header, and one between two such lists of the same header
@@ -384,9 +419,10 @@ A paragraph that cannot take the kind is passed over and the others take it, a l
 it and opening again after it: a paragraph in a table cell or a caption, for a heading a
 `\verbatim`, and for a heading or a quote a list item. The command refuses only where no paragraph can
 (UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_PROFILE), or where the result would not parse as cleanly
-as the source (a heading inside a `\emph` across paragraphs), nothing written. A caret on an empty line
-or in an empty paragraph makes it an [empty one](#empty-blocks), the caret in it (`emptyKind` in
-`vocabulary_source.ts`).
+as the source (a heading inside a `\emph` across paragraphs), nothing written. A caret in an empty
+paragraph makes it an [empty one](#empty-blocks), the caret in it
+([settings before any text](#settings-before-any-text)); so does Source's on a blank line, which is no
+paragraph yet (`emptyKind` in `vocabulary_source.ts`).
 
 ### Properties over a selection
 
@@ -697,9 +733,9 @@ with no text are [empty blocks'](#empty-blocks).
 
 A block that shows nothing is one empty line ([LANGUAGE](LANGUAGE.md#empty-blocks)) with one caret
 stop, an EMPTY_STORY target and a BLANK_PARAGRAPH cell whatever the kind: after its number, label or
-marker, else at the line's start. Typing writes in the braces, any spaces they hold kept after the
-text and any line endings before it. The edits that empty a block (above) leave the caret at that
-stop.
+marker, else at the line's start. Typing writes in the braces, on a line of its own or inline as the
+body is written ([written source](#written-source)), the spaces they hold kept. The edits that empty
+a block (above) leave the caret at that stop.
 
 | Empty                             | Enter                                                    | Backspace, Delete                                |
 | --------------------------------- | -------------------------------------------------------- | ------------------------------------------------ |
@@ -728,6 +764,42 @@ it.
 One case has no caret: a bare cell whose only text is deleted while a drawn object stands in it
 (`Mark \ellipse(anchor: free, …)` in a `\row`). The deletion commits and Undo restores the text;
 new text there is typed in Source.
+
+### Settings before any text
+
+A paragraph with nothing typed in it takes every setting that one with text takes, and what is typed
+there next has it: its style, each paragraph, composition and text property, its box, and its kind (a
+heading, a list, a quote). `empty_paragraph` (`app/live_session_format.c`) writes each at once, as
+typing the words first and then setting it would. It goes among the options of what the paragraph
+is already: a heading, an item, a caption, a cell, a quote or a `\block` of its own. Any other, a
+text's first line, a note's, or one among others in an item, a `\cell` or a `\block`, takes a
+`\block` in the place of its marker:
+
+| Before (`<>` the caret) | Size 18 set                                      |
+| ----------------------- | ------------------------------------------------ |
+| `\paginate(text){<>}`   | `\paginate(text){⏎\block(font-size: 18pt){<>}⏎}` |
+| `One⏎⏎<>\blankline`     | `One⏎⏎\block(font-size: 18pt){<>}`               |
+| `\heading{<>}`          | `\heading(font-size: 18pt){<>}`                  |
+| `\footnote{<>}`         | `\footnote{\block(font-size: 18pt){<>}}`         |
+
+Further settings go on the same construct. Reset takes the option away, and a `\block` goes with its
+last one. A setting refuses where it would for text, for the same reason.
+
+A setting made on the page waits for its text. When the caret goes elsewhere, on the page or in
+Source, or to no text, with nothing typed there, the setting is taken back: the bytes are those
+before it, and its Undo steps go (`paragraph_leave` in `app/editor_session.c`,
+`litryn_source_history_withdraw`). It stands as any edit does once something is typed there or
+changed after it, and once the document is saved or exported. Some changes stand from the start, as
+they show without text or are not the paragraph's alone:
+
+- one to a paragraph that draws a box before or after it;
+- one that takes away the paragraph's own `\block`, or takes the paragraph out of its list;
+- the kind of a list that holds anything else;
+- a style made or changed from the paragraph;
+- a kind given at Source's caret.
+
+`litryn.empty_paragraph` makes every setting at every empty place, alone and after others, and
+compares each with typing first and setting then.
 
 ### Fixed-format leaves
 
@@ -991,8 +1063,9 @@ declaration, moves no caret: the page keeps its selection, so Properties and Set
 they show, and only the source pane selects the restored range. An object's step reveals its object.
 
 Undo and Redo keep the keyboard where the person was. Pressed on the page while it holds a caret
-(its keys, or the Edit menu while the page last held the caret), the page keeps the keyboard with
-its caret at that place; the source pane's selection moves without taking focus. Pressed in
+(its keys, or the Edit menu while the page last held the caret), also again while the page of the
+step before is on its way, the page keeps the keyboard with its caret at that place; the source
+pane's selection moves without taking focus. Pressed in
 the source pane, or on a page holding no caret (a frame chosen with the selection tool, a setting
 changed), the source pane takes the keyboard with that place selected, and the page's caret
 moves too where the restored text has one, so switching views later shows the same place.
@@ -1096,10 +1169,12 @@ deletion the platform names no key for (an Android keyboard's `Unidentified`/229
 `deleteContentBackward`, `deleteContentForward`, `deleteWordBackward` or `deleteWordForward`) is the
 page's Backspace or Delete, by character or by word.
 
-Trusted paste reads only synchronous `clipboardData.getData('text/plain')`: at most 65,536 UTF-16
-units, then 65,536 UTF-8 bytes after CR/CRLF become LF; LF becomes a hard break, other controls but
-tab refuse, empty paste deletes nothing, and no HTML, DOM text or asynchronous read supplies
-authority.
+Trusted paste reads the clipboard's `text/plain` synchronously: at most 65,536 UTF-16 units, then
+65,536 UTF-8 bytes after CR/CRLF become LF; LF becomes a hard break, other controls but tab refuse,
+and an empty paste deletes nothing. Of `text/html` it reads one attribute, `data-litryn`, in a
+document that loads and runs nothing: the source it carries is a proposal the session admits, and it
+grants nothing ([copied source](#copied-source)). No other HTML, DOM text or asynchronous read
+supplies a paste.
 
 The IME adapter (IDLE, COMPOSING, FINALIZING, CANCELLED; one per page) keeps bounded transient
 preedit and commits as [EDITOR_APP](EDITOR_APP.md#composition-and-platform-input) states: no
@@ -1112,6 +1187,58 @@ ends and legacy `textInput` refuse; pointer, focus and selection changes, and po
 during preedit, give a composition up; empty, cancelled or invalid completion never deletes a
 selection; duplicates cannot recommit; candidate Enter cannot split a Paragraph
 ([VALIDATION](VALIDATION.md)).
+
+### Copied source
+
+A copy carries the selection's source beside its plain text, so a paste in Litryn brings its
+formats, formulas, pictures, notes, lists and tables back, and a paste anywhere else is the text
+(`src/edit_fragment.h`, `app/live_session_paste.c`).
+
+**What a copy carries** (`litryn_general_edit_copy`) stands alone as text of a story: the selected
+bytes inside the headers of the wrappers and blocks the selection crosses or takes whole, closed and
+opened as Enter closes and opens them. Within one heading, item, cell or block it is the text without
+them; a block it takes nothing of is left out, a cell of a row it does not reach is written empty so
+that the others keep their columns, and comments are left out. Where the plain text says all of it
+(one paragraph of plain characters, part of a listing) or the source would pass 65,536 bytes, the
+copy is its plain text alone. An object alone has no plain text and copies its command.
+
+**A proposal.** The clipboard's source is some page's, so the session admits it or pastes the plain
+text in its place: one edit and one Undo step either way, and the reply names the reason. In order,
+source is refused that
+
+| Reason | It |
+| --- | --- |
+| `limit` | is longer than 65,536 bytes, of which nothing is parsed |
+| `damaged` | is not well-formed UTF-8, holds a NUL or a comment, or does not stand alone as text |
+| `declaration` | holds what only the root declares (`\command`, `\style`, `\include`, `\paginate`) or only Source writes |
+| `lua` | holds Lua, in a `\lua` or a value, or calls a command that runs Lua itself or through another |
+| `file`, `address` | names a file the project does not hold, or an address that runs a script |
+| `command` | calls a command the document does not declare |
+| `target` | refers to an id that neither it nor the document has once pasted |
+| `place` | does not fit where it goes: a block in a heading, caption or cell, formatting in literal text or maths |
+| `problem` | would have a problem here (a style the document has not, an `\endnote` that no `\endnotes` collects), whose code goes with it |
+
+The first four are read from the source alone, before anything of the document. The last is found by a
+trial: the document's declarations and one text holding the source inside the headers of its place are
+lowered and evaluated with no Lua run, and any problem within the source refuses it. Nothing pasted
+runs and no grant of trust changes ([SCRIPTING](SCRIPTING.md#trust)).
+
+**Ids.** An id the document already has is left out of the pasted copy; one it has not stays. So an
+element cut and pasted keeps its id and what refers to it, a copy never makes a second element of one
+id, a reference pasted with it reaches the first, and no id is invented.
+
+**Where it goes** (`litryn_general_edit_paste_plan`). Text goes in at the caret, inside the wrappers
+there and without those it repeats: `\strong{a}` pasted in `\strong{b}` is `\strong{ba}`. The first of
+several paragraphs joins the text before the caret and the last goes on before the text after it,
+each half keeping its own kind; blocks stand between them, a blank line apart, and a heading or a
+block in an empty paragraph takes its place. Items pasted in an item are items of its list, and a
+list, quote or `\block` at the edge of the paste goes on in one of the same kind it meets. The caret
+stands after the last character pasted, or on the empty paragraph after a block that ends it.
+
+Witnesses: `test_copied_source.c` (copies, pastes, names, each allocation failed in turn),
+`test_editor_session_paste.c` (what is copied in one document pasted in another, crafted source, the
+bounds, replay), the matrix's `paste-over` and `paste-below` (`test_selection_matrix.c`) and
+`tests/editor_copied_source_browser.mjs`.
 
 ## Whitespace and line breaks
 

@@ -6,6 +6,7 @@ import { say } from '../messages/say';
 import { takeTurn } from './visual_continue';
 import type { Turn } from './visual_continuation';
 import { type VisualInput, interrupt, keyboardOnPage } from './visual_input_state';
+import { leaving } from './visual_leave';
 import { beginHere } from './visual_pending';
 
 /** How long a command waits for its turn before the person is told it waits. */
@@ -36,16 +37,13 @@ export function inTurn<T>(
 ): Promise<T | null> {
     const { state } = v,
         { continuation } = state;
+    const { session } = v.deps;
     const waits = continuation.open && (continuation.pending > 0 || (onPage && !joins));
     // Pressed in Source after source typed there that still waits: it follows both.
-    if (continuation.open && !onPage && v.deps.session.following.length)
-        return new Promise((resolve, reject) => {
-            const waited = awaiting(v);
-            state.after.push(() => {
-                waited();
-                void run().then(resolve, reject);
-            });
-        });
+    if (!onPage && session.following.length) {
+        const waited = awaiting(v);
+        return session.followed().then(() => (waited(), run()));
+    }
     if (!waits && !(onPage && (continuation.open || beginHere(v)))) return run();
     return new Promise((resolve, reject) => {
         const waited = awaiting(v);
@@ -63,4 +61,11 @@ export function inTurn<T>(
             turn.dropped();
         }
     });
+}
+
+/** The caret or selection the person works at has come somewhere: what was set on the paragraph it
+ * left, with nothing typed there, goes in its turn, ahead of what is typed next. */
+export function leave(v: VisualInput) {
+    const run = leaving(v);
+    if (run) void inTurn(v, run);
 }

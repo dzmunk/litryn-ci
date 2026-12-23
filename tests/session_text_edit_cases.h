@@ -4050,14 +4050,15 @@ static const edit_case edit_cases[] = {
     /* Typing into an empty story: the former root planner's empty-body cases. A run of hyphens
      * is spelled so that none opens a comment; a space alone is kept as `\\space()`, where the
      * former route refused an empty block's lone space. */
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "{", 1, true, 0, 0, "\\{", 2, CLASS_SAME},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "a--b", 4, true, 0, 0, "a\\--b", 5, CLASS_SAME},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "---", 3, true, 0, 0, "-\\--", 4, CLASS_SAME},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "-- x ----", 9, true, 0, 0, "\\-- x \\--\\--", 12,
-     CLASS_SAME},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "a-b", 3, true, 0, 0, "a-b", 3, CLASS_SAME},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, " ", 1, true, 0, 0, "\\space", 6, CLASS_ADMITS},
-    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "x  ", 3, true, 0, 0, "x\\space\\space", 13, CLASS_SAME},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "{", 1, true, 0, 0, "\n\\{\n", 4, CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "a--b", 4, true, 0, 0, "\na\\--b\n", 7, CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "---", 3, true, 0, 0, "\n-\\--\n", 6, CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "-- x ----", 9, true, 0, 0, "\n\\-- x \\--\\--\n", 14,
+     CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "a-b", 3, true, 0, 0, "\na-b\n", 5, CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, " ", 1, true, 0, 0, "\n\\space\n", 8, CLASS_OWN_LINE},
+    {1060, EDIT_TYPE, 0, 0, AT_BEFORE, "x  ", 3, true, 0, 0, "\nx\\space\\space\n", 15,
+     CLASS_OWN_LINE},
     /* Not from the former route: Strong beside `\\page-count`, as the session writes it. */
     {1061, EDIT_FORMAT, 17, 22, AT_RANGE, "\000\001", 2, true, 17, 5, "\\strong{total}", 14,
      CLASS_SAME},

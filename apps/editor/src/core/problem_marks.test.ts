@@ -125,7 +125,7 @@ function fixture() {
     };
     const marks = createProblemMarks({
         frame: () => frame,
-        rest: { typedAt: 0, typing: false, typed() {}, onRest: () => () => {} },
+        rest: { typedAt: 0, typing: false, typed() {}, commanded() {}, onRest: () => () => {} },
         upToDate: () => owner !== null,
         owner: () => owner,
         problems: () => [{ code: 2005, from: 0, to: 7 }],

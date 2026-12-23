@@ -5,6 +5,7 @@
 #include "integer_ratio.h"
 #include "litryn/vector.h"
 #include "publishing_internal.h"
+#include "source_form.h"
 #include "value_matrix.h"
 #include <limits.h>
 #include <stdio.h>
@@ -353,8 +354,8 @@ static litryn_result tree_spell_length(tree_stage *t, litryn_quantity_length val
                                        size_t size)
 {
     (void)t;
-    const int n = litryn_publish_inches(out, size, "", value.absolute.negative,
-                                        value.absolute.numerator, value.absolute.denominator);
+    const int n = litryn_form_length(out, size, "", value.absolute.negative,
+                                     value.absolute.numerator, value.absolute.denominator);
     return n < 0 || (size_t)n >= size ? LITRYN_ERROR_LIMIT : LITRYN_OK;
 }
 
@@ -420,11 +421,10 @@ static litryn_result tree_set_binding(tree_stage *t, litryn_authored_origin whol
             return LITRYN_ERROR_LIMIT;
         }
         memcpy(value, text, value_length + 1);
-        if (t->compact)
+        const bool compact = litryn_form_compact(t->p->source, t->revision, whole, t->compact);
+        if (compact)
         {
-            TRY(litryn_publish_format_generated_options(
-                t->p->allocator, value, value_length, sizeof(value),
-                litryn_publish_declaration_newline(t->p), true, &value_length));
+            value[litryn_form_tight(value, value_length)] = 0;
         }
         /* Into an empty option list, `()`, with no separator after it; with no list at all, in
          * a list of its own. A list this plan already removed with its last option counts as
@@ -435,14 +435,15 @@ static litryn_result tree_set_binding(tree_stage *t, litryn_authored_origin whol
         {
             removed = removed || (planned[i].delete_length && planned[i].start == whole.start);
         }
-        const litryn_publish_option_place place =
-            binding.length ? (litryn_publish_option_place){.before = "", .after = ""}
-                           : litryn_publish_first_option(
-                                 (litryn_authored_origin){.start = whole.start,
-                                                          .length = removed ? 0 : whole.length},
-                                 t->compact);
-        const int n = snprintf(spelled, sizeof(spelled), t->compact ? "%s%s:%s%s" : "%s%s: %s%s",
-                               place.before, field, value, place.after);
+        const litryn_form_place place =
+            binding.length
+                ? (litryn_form_place){.before = "", .after = ""}
+                : litryn_form_option(t->p->source, t->revision,
+                                     (litryn_authored_origin){.start = whole.start,
+                                                              .length = removed ? 0 : whole.length},
+                                     whole.start + 1, compact);
+        const int n = snprintf(spelled, sizeof(spelled), "%s%s%s%s%s", place.before, field,
+                               litryn_form_colon(compact), value, place.after);
         if (n < 0 || (size_t)n >= sizeof(spelled))
         {
             return LITRYN_ERROR_LIMIT;
@@ -521,6 +522,7 @@ static litryn_result tree_move_xy(tree_stage *t, litryn_authored_origin list,
                                   litryn_quantity_length sum[2])
 {
     static const char *const axes[] = {"x", "y"};
+    const bool compact = litryn_form_compact(t->p->source, t->revision, list, t->compact);
     char added[300];
     size_t used = 0;
     for (size_t axis = 0; axis < 2; ++axis)
@@ -542,9 +544,9 @@ static litryn_result tree_move_xy(tree_stage *t, litryn_authored_origin list,
         }
         char text[128];
         TRY(tree_spell_length(t, sum[axis], text, sizeof(text)));
-        const int n =
-            snprintf(added + used, sizeof(added) - used, t->compact ? "%s%s:%s" : "%s%s: %s",
-                     used ? (t->compact ? "," : ", ") : "", axes[axis], text);
+        const int n = snprintf(added + used, sizeof(added) - used, "%s%s%s%s",
+                               used ? litryn_form_comma(compact) : "", axes[axis],
+                               litryn_form_colon(compact), text);
         if (n < 0 || (size_t)n >= sizeof(added) - used)
         {
             return LITRYN_ERROR_LIMIT;
@@ -569,24 +571,15 @@ static litryn_result tree_move_xy(tree_stage *t, litryn_authored_origin list,
     /* Where its options start, after a subject (as a new field goes, litryn_publish_field_edit):
      * parsed, so a comment is never written into. Before `)` when the subject is all the list
      * holds. */
-    size_t place = list.start + 1;
-    bool closing = false;
-    TRY(litryn_publish_after_subject(t->p->source, t->revision, list, &place, &closing));
-    char next = 0;
-    if (!closing && place < list.start + list.length)
-    {
-        TRY(litryn_source_copy(t->p->source, t->revision, place, 1, &next));
-    }
-    const bool alone = !closing && next == ')'; /* An empty list. */
-    const char *gap = t->compact ? "," : ", ";
-    char spelled[320];
-    const int n = snprintf(spelled, sizeof(spelled), "%s%s%s", closing ? gap : "", added,
-                           closing || alone ? "" : gap);
+    litryn_form_place place;
+    TRY(litryn_publish_next_option(t->p->source, t->revision, list, compact, &place));
+    char spelled[320 + LITRYN_FORM_AFTER_SIZE];
+    const int n = snprintf(spelled, sizeof(spelled), "%s%s%s", place.before, added, place.after);
     if (n < 0 || (size_t)n >= sizeof(spelled))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    return tree_edit(t, place, 0, spelled, (size_t)n);
+    return tree_edit(t, place.start, 0, spelled, (size_t)n);
 }
 
 /* Several bindings removed in one transaction: a run of them separated only by one comma and
@@ -664,7 +657,7 @@ static litryn_result tree_set_position(tree_stage *t, const litryn_publishing_no
     if (!e->y_binding.length && x && y)
     {
         char both[300];
-        const int n = snprintf(both, sizeof(both), t->compact ? "%s,y:%s" : "%s, y: %s", x, y);
+        const int n = snprintf(both, sizeof(both), "%s, y: %s", x, y);
         if (n < 0 || (size_t)n >= sizeof(both))
         {
             return LITRYN_ERROR_LIMIT;
@@ -762,14 +755,16 @@ static litryn_result tree_translate_subtree(tree_stage *t, size_t first, litryn_
                 TRY(add_lengths(t, row->lengths[1], dy, &sum[1]));
                 char x[128];
                 char y[128];
-                char both[280];
+                char both[280 + LITRYN_FORM_AFTER_SIZE];
                 TRY(tree_spell_length(t, sum[0], x, sizeof(x)));
                 TRY(tree_spell_length(t, sum[1], y, sizeof(y)));
-                const litryn_publish_option_place place =
-                    litryn_publish_first_option(row->whole, t->compact);
-                const int n =
-                    snprintf(both, sizeof(both), t->compact ? "%sx:%s,y:%s%s" : "%sx: %s, y: %s%s",
-                             place.before, x, y, place.after);
+                const bool compact =
+                    litryn_form_compact(t->p->source, t->revision, row->whole, t->compact);
+                const litryn_form_place place = litryn_form_option(
+                    t->p->source, t->revision, row->whole, row->whole.start + 1, compact);
+                const int n = snprintf(both, sizeof(both), "%sx%s%s%sy%s%s%s", place.before,
+                                       litryn_form_colon(compact), x, litryn_form_comma(compact),
+                                       litryn_form_colon(compact), y, place.after);
                 if (n < 0 || (size_t)n >= sizeof(both))
                 {
                     return LITRYN_ERROR_LIMIT;
@@ -1194,23 +1189,23 @@ static litryn_result tree_move(tree_stage *t, size_t at, const char *target, con
     {
         r = tree_edit(t, gone.start, gone.length, NULL, 0);
     }
-    const char *eol = litryn_publish_declaration_newline(t->p);
+    const char *eol = litryn_form_line_ending(t->p->source, t->p->revision);
     if (r == LITRYN_OK && next != SIZE_MAX)
     {
         const litryn_authored_origin place = t->nodes[next].declaration;
         char *indent = NULL;
         size_t width = 0;
         bool blank = false;
-        r = litryn_publish_line_indent(t->p, t->bytes.allocator, place.start, &indent, &width,
-                                       &blank);
+        r = litryn_form_indent(t->p->source, t->p->revision, t->bytes.allocator, place.start,
+                               &indent, &width, &blank);
         litryn_vector placed;
         litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
-        r = r == LITRYN_OK ? litryn_publish_put(&placed, moved, length) : r;
-        r = r == LITRYN_OK && blank ? litryn_publish_put(&placed, eol, strlen(eol)) : r;
-        r = r == LITRYN_OK && blank ? litryn_publish_put(&placed, indent, width) : r;
+        r = r == LITRYN_OK ? litryn_form_put(&placed, moved, length) : r;
+        r = r == LITRYN_OK && blank ? litryn_form_put(&placed, eol, strlen(eol)) : r;
+        r = r == LITRYN_OK && blank ? litryn_form_put(&placed, indent, width) : r;
         r = r == LITRYN_OK ? tree_edit(t, place.start, 0, placed.data, placed.length) : r;
         litryn_vector_destroy(&placed);
-        litryn_publish_indent_release(t->bytes.allocator, indent, width);
+        litryn_form_indent_release(t->bytes.allocator, indent, width);
     }
     else if (r == LITRYN_OK)
     {
@@ -1221,8 +1216,8 @@ static litryn_result tree_move(tree_stage *t, size_t at, const char *target, con
         litryn_vector placed;
         litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
         size_t start = 0;
-        r = litryn_publish_body_insertion(t->p, declaration, body, moved, length, false, &placed,
-                                          &start);
+        r = litryn_form_body_insertion(t->p->source, t->p->revision, t->p->allocator, declaration,
+                                       body, moved, length, false, &placed, &start);
         r = r == LITRYN_OK ? tree_edit(t, start, 0, placed.data, placed.length) : r;
         litryn_vector_destroy(&placed);
     }
@@ -1299,22 +1294,23 @@ static litryn_result tree_group_action(tree_stage *t, const litryn_publishing_tr
     char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    TRY(litryn_publish_line_indent(t->p, t->bytes.allocator, from.start, &indent, &width, &blank));
-    const char *eol = litryn_publish_declaration_newline(t->p);
+    TRY(litryn_form_indent(t->p->source, t->p->revision, t->bytes.allocator, from.start, &indent,
+                           &width, &blank));
+    const char *eol = litryn_form_line_ending(t->p->source, t->p->revision);
     litryn_vector open;
     litryn_vector_init(&open, t->bytes.allocator, 1, 1);
-    litryn_result r = litryn_publish_put(&open, "\\group{", 7);
-    r = r == LITRYN_OK && blank ? litryn_publish_put(&open, eol, strlen(eol)) : r;
-    r = r == LITRYN_OK && blank ? litryn_publish_put(&open, indent, width) : r;
+    litryn_result r = litryn_form_put(&open, "\\group{", 7);
+    r = r == LITRYN_OK && blank ? litryn_form_put(&open, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? litryn_form_put(&open, indent, width) : r;
     r = r == LITRYN_OK ? tree_edit(t, from.start, 0, open.data, open.length) : r;
     /* The closing line: the same line ending and indentation, then the brace. */
     open.length = 0;
-    r = r == LITRYN_OK && blank ? litryn_publish_put(&open, eol, strlen(eol)) : r;
-    r = r == LITRYN_OK && blank ? litryn_publish_put(&open, indent, width) : r;
-    r = r == LITRYN_OK ? litryn_publish_put(&open, "}", 1) : r;
+    r = r == LITRYN_OK && blank ? litryn_form_put(&open, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? litryn_form_put(&open, indent, width) : r;
+    r = r == LITRYN_OK ? litryn_form_put(&open, "}", 1) : r;
     r = r == LITRYN_OK ? tree_edit(t, to.start + to.length, 0, open.data, open.length) : r;
     litryn_vector_destroy(&open);
-    litryn_publish_indent_release(t->bytes.allocator, indent, width);
+    litryn_form_indent_release(t->bytes.allocator, indent, width);
     return r;
 }
 
@@ -1401,7 +1397,7 @@ static litryn_result tree_ungroup(tree_stage *t, size_t at)
     /* The closing brace leaves with its blank line, as its line ending precedes it. */
     size_t width;
     bool blank;
-    TRY(litryn_publish_indent_width(t->p, close, &width, &blank));
+    TRY(litryn_form_indent_width(t->p->source, t->p->revision, close, &width, &blank));
     size_t start = close - width;
     size_t length = width + 1;
     if (blank && start)
@@ -1904,19 +1900,19 @@ static litryn_result tree_copy(tree_stage *t, const litryn_publishing_tree_reque
     char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    r = r == LITRYN_OK ? litryn_publish_line_indent(t->p, t->bytes.allocator, after.start, &indent,
-                                                    &width, &blank)
+    r = r == LITRYN_OK ? litryn_form_indent(t->p->source, t->p->revision, t->bytes.allocator,
+                                            after.start, &indent, &width, &blank)
                        : r;
-    const char *eol = litryn_publish_declaration_newline(t->p);
+    const char *eol = litryn_form_line_ending(t->p->source, t->p->revision);
     litryn_vector placed;
     litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
-    r = r == LITRYN_OK ? litryn_publish_put(&placed, eol, strlen(eol)) : r;
-    r = r == LITRYN_OK && blank ? litryn_publish_put(&placed, indent, width) : r;
-    r = r == LITRYN_OK ? litryn_publish_put(&placed, moved, length) : r;
+    r = r == LITRYN_OK ? litryn_form_put(&placed, eol, strlen(eol)) : r;
+    r = r == LITRYN_OK && blank ? litryn_form_put(&placed, indent, width) : r;
+    r = r == LITRYN_OK ? litryn_form_put(&placed, moved, length) : r;
     r = r == LITRYN_OK ? tree_edit(t, after.start + after.length, 0, placed.data, placed.length)
                        : r;
     litryn_vector_destroy(&placed);
-    litryn_publish_indent_release(t->bytes.allocator, indent, width);
+    litryn_form_indent_release(t->bytes.allocator, indent, width);
     litryn_deallocate(t->bytes.allocator, moved, capacity, 1);
     return r;
 }
@@ -2165,11 +2161,12 @@ static litryn_result object_binding(tree_stage *t, const litryn_publishing_node 
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    const bool compact = litryn_form_compact(t->p->source, t->revision, whole, t->compact);
     litryn_spelling added;
     litryn_spelling_init(&added, t->allocator);
-    litryn_result r = litryn_spelling_add(&added, t->compact ? "," : ", ");
+    litryn_result r = litryn_spelling_add(&added, litryn_form_comma(compact));
     r = r == LITRYN_OK ? litryn_spelling_add(&added, field) : r;
-    r = r == LITRYN_OK ? litryn_spelling_add(&added, t->compact ? ":" : ": ") : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&added, litryn_form_colon(compact)) : r;
     r = r == LITRYN_OK ? litryn_spelling_add(&added, text) : r;
     if (r == LITRYN_OK)
     {
@@ -2382,8 +2379,9 @@ static litryn_result tree_wrap_node(tree_stage *t, size_t at, const char *option
     char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    TRY(litryn_publish_line_indent(t->p, t->bytes.allocator, whole.start, &indent, &width, &blank));
-    const char *eol = litryn_publish_declaration_newline(t->p);
+    TRY(litryn_form_indent(t->p->source, t->p->revision, t->bytes.allocator, whole.start, &indent,
+                           &width, &blank));
+    const char *eol = litryn_form_line_ending(t->p->source, t->p->revision);
     /* Its options whole, however long the names they hold, and its indentation however wide. */
     litryn_spelling open;
     litryn_spelling_init(&open, t->bytes.allocator);
@@ -2402,7 +2400,7 @@ static litryn_result tree_wrap_node(tree_stage *t, size_t at, const char *option
     r = r == LITRYN_OK ? litryn_spelling_add(&open, "}") : r;
     r = r == LITRYN_OK ? tree_edit(t, whole.start + whole.length, 0, open.bytes, open.length) : r;
     litryn_spelling_destroy(&open);
-    litryn_publish_indent_release(t->bytes.allocator, indent, width);
+    litryn_form_indent_release(t->bytes.allocator, indent, width);
     return r;
 }
 
@@ -2797,7 +2795,7 @@ static litryn_result tree_set(tree_stage *t, size_t at, const litryn_publishing_
             TRY(tree_spell_length(t, q->height, b, sizeof(b)));
             if (!e->width_binding.length && !e->height_binding.length)
             {
-                snprintf(text, sizeof(text), t->compact ? "%s,height:%s" : "%s, height: %s", a, b);
+                snprintf(text, sizeof(text), "%s, height: %s", a, b);
                 return tree_set_binding(t, node->whole, e->width_binding, "width", text);
             }
             TRY(tree_set_binding(t, node->whole, e->width_binding, "width", a));
@@ -3069,9 +3067,10 @@ static litryn_result tree_image_place(tree_stage *t, const litryn_publishing_ima
         return tree_set_binding(t, row->whole, row->bindings[3], "width", text[2]);
     }
     /* After y, which every image writes. */
+    const bool compact = litryn_form_compact(t->p->source, t->revision, row->whole, t->compact);
     char spelled[160];
-    const int n =
-        snprintf(spelled, sizeof(spelled), t->compact ? ",width:%s" : ", width: %s", text[2]);
+    const int n = snprintf(spelled, sizeof(spelled), "%swidth%s%s", litryn_form_comma(compact),
+                           litryn_form_colon(compact), text[2]);
     if (n < 0 || (size_t)n >= sizeof(spelled))
     {
         return LITRYN_ERROR_LIMIT;
@@ -3205,9 +3204,9 @@ static litryn_result tree_group_fields(tree_stage *t, const litryn_publishing_no
         {
             continue;
         }
-        const int n = first ? snprintf(added + used, sizeof(added) - used,
-                                       t->compact ? ",%s:%s" : ", %s: %s", names[i], values[i])
-                            : snprintf(added, sizeof(added), "%s", values[i]);
+        const int n =
+            first ? snprintf(added + used, sizeof(added) - used, ", %s: %s", names[i], values[i])
+                  : snprintf(added, sizeof(added), "%s", values[i]);
         if (n < 0 || (size_t)n >= sizeof(added) - used)
         {
             return LITRYN_ERROR_LIMIT;
@@ -3236,8 +3235,7 @@ static litryn_result tree_group_fields(tree_stage *t, const litryn_publishing_no
         {
             char joined[1200];
             const int n =
-                values[i] ? snprintf(joined, sizeof(joined), t->compact ? "%s,%s:%s" : "%s, %s: %s",
-                                     values[i], first, added)
+                values[i] ? snprintf(joined, sizeof(joined), "%s, %s: %s", values[i], first, added)
                           : snprintf(joined, sizeof(joined), "%s", added);
             if (n < 0 || (size_t)n >= sizeof(joined))
             {
@@ -4012,7 +4010,7 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
     const litryn_publishing_owner *source = t->owners + from;
     const litryn_publishing_owner *target = t->owners + to;
     const litryn_publishing_frame *frames = p->frames.data;
-    const char *eol = litryn_publish_declaration_newline(p);
+    const char *eol = litryn_form_line_ending(p->source, p->revision);
     /* Names first, so each record spells them all. */
     for (size_t k = source->first; k < source->end; ++k)
     {
@@ -4034,11 +4032,10 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
     char *indent = NULL;
     size_t width = 0;
     bool blank = false;
-    TRY(litryn_publish_line_indent(p, t->bytes.allocator,
-                                   target->body.length > 2
-                                       ? target->body.start + target->body.length - 1
-                                       : target->declaration.start,
-                                   &indent, &width, &blank));
+    TRY(litryn_form_indent(p->source, p->revision, t->bytes.allocator,
+                           target->body.length > 2 ? target->body.start + target->body.length - 1
+                                                   : target->declaration.start,
+                           &indent, &width, &blank));
     /* A child's indentation: the body's and two spaces, or two spaces alone. */
     const char *const child = blank ? indent : indent + width;
     litryn_vector last;
@@ -4130,18 +4127,18 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
             char *at_indent = NULL;
             size_t at_width = 0;
             bool at_blank = false;
-            r = litryn_publish_line_indent(p, t->bytes.allocator, place.start, &at_indent,
-                                           &at_width, &at_blank);
+            r = litryn_form_indent(p->source, p->revision, t->bytes.allocator, place.start,
+                                   &at_indent, &at_width, &at_blank);
             litryn_vector placed;
             litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
-            r = r == LITRYN_OK ? litryn_publish_put(&placed, record, length) : r;
+            r = r == LITRYN_OK ? litryn_form_put(&placed, record, length) : r;
             r = r == LITRYN_OK
-                    ? litryn_publish_put(&placed, at_blank ? eol : " ", at_blank ? strlen(eol) : 1)
+                    ? litryn_form_put(&placed, at_blank ? eol : " ", at_blank ? strlen(eol) : 1)
                     : r;
-            r = r == LITRYN_OK && at_blank ? litryn_publish_put(&placed, at_indent, at_width) : r;
+            r = r == LITRYN_OK && at_blank ? litryn_form_put(&placed, at_indent, at_width) : r;
             r = r == LITRYN_OK ? tree_edit(t, place.start, 0, placed.data, placed.length) : r;
             litryn_vector_destroy(&placed);
-            litryn_publish_indent_release(t->bytes.allocator, at_indent, at_width);
+            litryn_form_indent_release(t->bytes.allocator, at_indent, at_width);
         }
         else if (r == LITRYN_OK)
         {
@@ -4162,13 +4159,14 @@ static litryn_result copy_children(tree_stage *t, copy_names *c, size_t from, si
         litryn_vector placed;
         litryn_vector_init(&placed, t->bytes.allocator, 1, 1);
         size_t start = 0;
-        r = litryn_publish_body_insertion(p, target->declaration, target->body, last.data,
-                                          last.length, false, &placed, &start);
+        r = litryn_form_body_insertion(p->source, p->revision, p->allocator, target->declaration,
+                                       target->body, last.data, last.length, false, &placed,
+                                       &start);
         r = r == LITRYN_OK ? tree_edit(t, start, 0, placed.data, placed.length) : r;
         litryn_vector_destroy(&placed);
     }
     litryn_vector_destroy(&last);
-    litryn_publish_indent_release(t->bytes.allocator, indent, width);
+    litryn_form_indent_release(t->bytes.allocator, indent, width);
     return r;
 }
 

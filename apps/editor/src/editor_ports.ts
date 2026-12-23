@@ -131,6 +131,7 @@ export interface EditorPorts
     readComposition: QueriesService['composition'];
     interruptContinuation(reason: string, uncertain?: string): void;
     selectionKey(): string;
+    focusPage: VisualInputService['focusPage'];
     /** Gives Source the keyboard as the editor's own focus: its caret does not become the
      * subject, as a caret the person places does. */
     focusSource(): void;
@@ -170,6 +171,7 @@ function forward(
 export function editorPorts({ root, services: parts, owners }: PortParts): EditorPorts {
     const ports = {
         selectionKey: () => parts.input.selectionKey(),
+        focusPage: () => parts.input.focusPage(),
         interruptContinuation: (reason: string, uncertain?: string) =>
             parts.input.interrupt(reason, uncertain),
         readPublishing: () => parts.queries.publishing(),

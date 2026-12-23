@@ -881,7 +881,7 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, litryn_allocator 
     litryn_evaluated_snapshot s;
     TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
     TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
-    litryn_text_cursor near = {0};
+    litryn_text_near near = {0};
     s.records.near = &near; /* Its lines read their paragraphs in order. */
     if (targets->view != litryn_render_frame_semantics(frame) ||
         targets->mapping_count != s.mapping_count)

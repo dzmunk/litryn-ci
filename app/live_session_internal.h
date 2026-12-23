@@ -313,6 +313,19 @@ litryn_result litryn_live_story_break(litryn_live_session *, const native_select
                                       litryn_source_edit *, litryn_authored_edit_post_selection *,
                                       litryn_live_key_storage *);
 
+/* Whether only spaces and line endings stand in the source's [at, end), read no further than the
+ * first other byte. */
+litryn_result litryn_live_blank_source(const litryn_live_session *, size_t at, size_t end,
+                                       bool *out);
+
+/* An insertion that is an empty body's first text, written on a line of its own there
+ * (litryn_general_edit_vacant): *buffer, `*size` bytes of the session's, holds it when it is, what
+ * was given `*lead` bytes in. `story`: at an empty text's caret line, which shapes that take no
+ * room may stand before. */
+litryn_result litryn_live_first_text(litryn_live_session *, bool story, litryn_source_edit *,
+                                     litryn_authored_edit_post_selection *, unsigned char **buffer,
+                                     size_t *size, size_t *lead);
+
 /* Extend a planned key through the proved prefix of its repetitions. */
 bool litryn_live_previous_stop(litryn_live_session *, litryn_live_edit_target *,
                                native_selection *);
@@ -447,6 +460,10 @@ litryn_result litryn_live_kept_write(litryn_live_session *, bool keep, litryn_u6
 litryn_result litryn_live_kept_record(litryn_live_session *, litryn_authored_edit_selection,
                                       const litryn_source_edit *edit);
 size_t litryn_live_selection_paragraph(const native_selection *proof, size_t target);
+/* The source bytes [*from, *to) a typed edit over `proved` replaces, given its own: *own when both
+ * its ends stand in this file's text, objects or, for a range, empty lines. */
+litryn_result litryn_live_edit_range(litryn_live_session *, const native_selection *proved,
+                                     size_t *from, size_t *to, bool *own);
 
 /* What the \\command declaring a call says of it: nothing (`declared` false) for a built-in's or
  * an undeclared one's. */
@@ -459,6 +476,9 @@ typedef struct litryn_live_call_facts
 
 litryn_result litryn_live_call_declared(litryn_live_session *, litryn_authored_handle call,
                                         litryn_live_call_facts *);
+/* Whether the source position `at` stands in the body of a command that `takes: inline`, which
+ * holds no second paragraph. */
+litryn_result litryn_live_inline_body(litryn_live_session *, size_t at, bool *inline_body);
 /* The scope `*scope` as written: a bare cell's paragraph stands in its row's. */
 litryn_result litryn_live_written_scope(litryn_live_session *s,
                                         const litryn_evaluated_snapshot *view, size_t *scope);

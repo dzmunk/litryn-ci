@@ -28,6 +28,7 @@ static bool marker_at(const litryn_frame_selection *s, size_t i)
 static litryn_publishing_flow_position position_at(const void *user, size_t i)
 {
     const litryn_frame_selection *s = user;
+    const size_t from = i;
     while (s->frames && marker_at(s, i) && i + 1 < s->line_count)
     {
         ++i;
@@ -36,7 +37,16 @@ static litryn_publishing_flow_position position_at(const void *user, size_t i)
     return (litryn_publishing_flow_position){.column = column_of(s, line.region, line.area),
                                              .block_start =
                                                  line.block_start + (line.area ? s->note_gap : 0),
-                                             .lane = line.lane};
+                                             .lane = line.lane,
+                                             .marks = i - from};
+}
+
+static litryn_publishing_flow_note note_at(const void *user, size_t note)
+{
+    const litryn_frame_selection *s = user;
+    const litryn_paragraph_note_lines n =
+        litryn_paragraph_note_read(s->lines->result, note, s->marks[note]);
+    return (litryn_publishing_flow_note){.mark_line = n.mark, .first_line = n.first_line};
 }
 
 static litryn_publishing_flow_carry carried_at(const void *user, size_t paragraph, size_t limit)
@@ -55,11 +65,12 @@ static size_t start_region_at(const void *user, size_t i)
     return litryn_paragraph_selection_read(s->lines, i)->start_region_floor;
 }
 
-litryn_result
-litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_request *q,
-                        const litryn_paragraph_optimizer_view *selected,
-                        litryn_text_layout_report *report, litryn_paragraph_line_reader *lines,
-                        litryn_frame_selection *selection, litryn_publishing_flow_plan *plan)
+litryn_result litryn_layout_flow_plan(frame_composition *frames,
+                                      const litryn_text_layout_request *q,
+                                      const litryn_paragraph_optimizer_view *selected,
+                                      litryn_paragraph_line_reader *lines,
+                                      litryn_frame_selection *selection,
+                                      litryn_publishing_flow_plan *plan)
 {
     *lines = (litryn_paragraph_line_reader){.result = selected->result};
     *selection = (litryn_frame_selection){
@@ -68,6 +79,7 @@ litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_requ
         .areas = selected->area_count,
         .note_gap = frames->flow.note_gap,
         .notes = frames->flow.note_count != 0,
+        .marks = frames->flow.note_marks,
         .line_count = selected->line_count,
         /* Only an indented paragraph has a marker. */
         .frames = frames->set.rows.sequence && (frames->record_has & LITRYN_PARAGRAPH_HAS_INDENTS)
@@ -77,19 +89,23 @@ litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_requ
     {
         TRY(litryn_frame_notes_plan(frames, selected));
     }
-    /* Beside a wrap, a note area takes none: a wrap reaching below the
-     * top of its column's area, the gap included, refuses the notes there, at the text of the
+    /* Beside a wrap, a note area takes none: where a wrap reaches below the top of its column's
+     * area, the gap included, the notes stand as if it did not, recorded at the text of the
      * area's first note line (a label is generated). */
-    for (size_t k = 0; k < selected->area_count && (frames->flow.wrap_count || frames->rooms); ++k)
+    for (size_t k = 0;
+         q->stand_ins && k < selected->area_count && (frames->flow.wrap_count || frames->rooms);
+         ++k)
     {
-        const size_t region = selected->areas[k].region;
+        litryn_note_area_place area;
+        const size_t region =
+            litryn_note_area_nth(selected->areas, k, &area) ? area.region : SIZE_MAX;
         if (region >= frames->flow.region_count)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_layout_unit extent =
             litryn_paragraph_flow_region(&frames->flow, region).extent;
-        const litryn_layout_unit top = extent - selected->areas[k].height - frames->flow.note_gap;
+        const litryn_layout_unit top = extent - area.fill.height - frames->flow.note_gap;
         bool reached = false;
         for (size_t w = 0; w < frames->flow.wrap_count; ++w)
         {
@@ -106,20 +122,15 @@ litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_requ
         }
         if (reached)
         {
-            size_t at = SIZE_MAX;
-            for (size_t i = 0; i < selected->line_count && at == SIZE_MAX; ++i)
+            const size_t line = litryn_paragraph_area_text(lines, &area);
+            if (line >= selected->line_count)
             {
-                const litryn_paragraph_optimizer_line chosen =
-                    litryn_paragraph_optimizer_line_at(selected->result, i);
-                const litryn_paragraph_flow_line *line = &chosen.flow;
-                if (line->area == k + 1 && line->above + line->below > 0)
-                {
-                    at = chosen.selected.logical_start;
-                }
+                return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            report->refusal = LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES;
-            report->logical_start = at == SIZE_MAX ? 0 : at;
-            return LITRYN_OK;
+            const litryn_text_layout_stand_in stood = {
+                LITRYN_TEXT_LAYOUT_REFUSAL_WRAP_NOTES,
+                litryn_paragraph_position_read(lines, line).logical_start};
+            TRY(litryn_vector_append(q->stand_ins, &stood, 1));
         }
     }
     if (q->placements)
@@ -199,9 +210,9 @@ litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_requ
         .areas = frames->areas,
         .area_count = frames->area_count,
         .note_gap = frames->flow.note_gap,
-        .note_mark_lines = frames->note_mark_lines,
-        .note_starts = frames->note_starts,
-        .note_count = frames->note_mark_lines ? frames->flow.note_count : 0,
+        .note_at = note_at,
+        .note_user = selection,
+        .note_count = frames->flow.note_count,
         .note_paragraph = frames->note_paragraph};
     return LITRYN_OK;
 }

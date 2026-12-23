@@ -3,7 +3,19 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 // Synthetic state/negative controls. Real OS traces and native source histories
 // are separate acceptance requirements; these objects cannot prove browser trust.
-const sandbox = { window: {}, TextEncoder, Intl };
+const sandbox = {
+    window: {},
+    TextEncoder,
+    Intl,
+    // The clipboard HTML of a copy made here: the one attribute the adapter asks it for.
+    DOMParser: class {
+        parseFromString(html, type) {
+            assert.equal(type, 'text/html');
+            const [, copied] = /data-litryn="([^"]*)"/.exec(html);
+            return { querySelector: () => ({ getAttribute: () => copied }) };
+        }
+    },
+};
 vm.runInNewContext(fs.readFileSync('app/native_input.js', 'utf8'), sandbox);
 let sequences = 0;
 const fixture = (editContext = false, signal) => {
@@ -43,8 +55,8 @@ const fixture = (editContext = false, signal) => {
         signal,
         eligible: () => active,
         selection: () => selected,
-        submit: (text, selection, bytes, typing = false) => {
-            requests.push({ text, selection, bytes: [...bytes] });
+        submit: (text, selection, bytes, typing = false, source = '') => {
+            requests.push({ text, selection, bytes: [...bytes], source });
             typed.push(typing);
         },
         report: (title) => reports.push(title),
@@ -224,23 +236,38 @@ for (const end of [null, { isTrusted: false, data: '日本' }, { data: '' }]) {
 }
 for (const trusted of [false, true]) {
     const f = fixture();
-    let reads = 0;
+    const reads = [];
     const e = f.event('paste', {
         isTrusted: trusted,
         clipboardData: {
             getData: (type) => {
-                reads++;
-                assert.equal(type, 'text/plain');
-                return 'é';
+                reads.push(type);
+                return type === 'text/plain' ? 'é' : '';
             },
         },
     });
     assert.equal(e.prevented, true);
-    assert.equal(reads, Number(trusted));
+    assert.deepEqual(reads, trusted ? ['text/html', 'text/plain'] : []);
     assert.equal(f.requests.length, Number(trusted));
     f.event('beforeinput', { inputType: 'insertFromPaste', data: 'é' });
     f.event('input');
     assert.equal(f.requests.length, Number(trusted));
+    sequences++;
+}
+// The source a copy made here carries goes beside its text, with the clipboard's endings made one;
+// the HTML of any other copy proposes nothing.
+for (const [html, plain, source] of [
+    ['<p data-litryn="\\strong{a}\r\nb">a b</p>', 'a\nb', '\\strong{a}\nb'],
+    ['<p data-litryn="\\image(1)"></p>', '', '\\image(1)'],
+    ['<p><strong>a</strong></p>', 'a', ''],
+]) {
+    const f = fixture();
+    f.event('paste', {
+        clipboardData: { getData: (type) => (type === 'text/html' ? html : plain) },
+    });
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].text, plain);
+    assert.equal(f.requests[0].source, source);
     sequences++;
 }
 // Clipboard normalization is distinct from composition admission. The real
@@ -647,9 +674,9 @@ for (const editContext of [false, true]) {
     if (editContext) ecType(f, 'a');
     else f.event('beforeinput', { inputType: 'insertText', data: 'a' });
     f.event('paste', { clipboardData: { getData: () => 'river\r\n' } });
-    assert.deepEqual(f.forwarded, [
+    assert.deepEqual(structuredClone(f.forwarded), [
         ['text', 'a'],
-        ['paste', 'river\r\n'],
+        ['paste', { text: 'river\r\n', source: '' }],
     ]);
     assert.equal(f.requests.length + f.reports.length, 0, 'nothing sent at a stale caret');
 }

@@ -1,67 +1,514 @@
-/* Contexts of the current typography store, including retained ranges. */
+/* The contexts of a typography store: runs of them between the cuts of a text, held by reference
+ * (litryn_typography_store), and those made since the last. */
 #include "typography_build.h"
+#include <assert.h>
+#include <string.h>
 
-/* The value record may later acquire a script position, which leaves paint
- * unchanged. Fresh contexts finish their own semantic role and script
- * depth after insertion. A retained context already has both. */
+#define TRY(expr) \
+    do \
+    { \
+        const litryn_result s_ = (expr); \
+        if (s_ != LITRYN_OK) \
+            return s_; \
+    } while (0)
+
+/* What was made between two cuts: immutable and counted, its contexts' records those of the stores
+ * holding it, which share them. */
+typedef struct litryn_typography_run
+{
+    litryn_allocator allocator;
+    size_t references;
+    size_t count, bytes;
+    uint64_t flags;
+    /* Of the store's first run: the text's occurrences before the cut that ended it. */
+    size_t occurrences;
+    litryn_typography_context contexts[];
+} litryn_typography_run;
+
+/* A run where a store holds it: `gap` occurrences after the run before it, and `occurrences` more
+ * to its end. */
+typedef struct run_entry
+{
+    const litryn_typography_run *run;
+    size_t gap, occurrences;
+} run_entry;
+
+enum
+{
+    SUM_CONTEXTS,
+    SUM_OCCURRENCES,
+    SUM_BYTES
+};
+
+/* How many runs from its own a cursor walks to a context before it asks the index. */
+#define STEPS 8u
+
+/* A run's flags, folded over the runs: its contexts' decorations as they are, then what else the
+ * summary tells, then whether a number of its contexts names neither the run's own nor the first
+ * run's. */
+#define RUN_COLORED ((uint64_t)1 << 32)
+#define RUN_STROKED ((uint64_t)1 << 33)
+#define RUN_NESTED_SCRIPTS ((uint64_t)1 << 34)
+#define RUN_FOOTNOTE_MARKS ((uint64_t)1 << 35)
+#define RUN_BOUND ((uint64_t)1 << 36)
+
+static litryn_block_metric entry_measure(const void *entry)
+{
+    const run_entry *e = entry;
+    return (litryn_block_metric){.sum = {[SUM_CONTEXTS] = e->run->count,
+                                         [SUM_OCCURRENCES] = e->gap + e->occurrences,
+                                         [SUM_BYTES] = e->run->bytes},
+                                 .minimum = UINT64_MAX,
+                                 .flags = e->run->flags};
+}
+
+static litryn_typography_run *counted(const litryn_typography_run *run)
+{
+    return (litryn_typography_run *)(uintptr_t)run;
+}
+
+static void run_drop(const litryn_typography_run *held)
+{
+    litryn_typography_run *run = counted(held);
+    if (run && !--run->references)
+    {
+        litryn_deallocate(run->allocator, run, run->bytes, _Alignof(litryn_typography_run));
+    }
+}
+
+static void entry_hold(void *entry)
+{
+    ++counted(((run_entry *)entry)->run)->references;
+}
+
+static void entry_let_go(void *entry)
+{
+    run_drop(((run_entry *)entry)->run);
+}
+
+litryn_result litryn_typography_contexts_init(litryn_typography_store *s)
+{
+    TRY(litryn_blocks_init_held(&s->runs, s->allocator, sizeof(run_entry), entry_measure,
+                                entry_hold, entry_let_go));
+    TRY(litryn_typography_numbered_init(s));
+    return litryn_vector_init(&s->open, s->allocator, sizeof(litryn_typography_context),
+                              _Alignof(litryn_typography_context));
+}
+
+void litryn_typography_contexts_destroy(litryn_typography_store *s)
+{
+    litryn_blocks_destroy(&s->runs);
+    litryn_vector_destroy(&s->open);
+    litryn_typography_numbered_destroy(s);
+}
+
 litryn_result litryn_typography_context_append(litryn_typography_store *s,
                                                const litryn_typography_context *c)
 {
-    const litryn_result r = litryn_vector_push(&s->contexts, c, sizeof(*c));
-    if (r == LITRYN_OK)
+    return litryn_vector_push(&s->open, c, sizeof(*c));
+}
+
+size_t litryn_typography_contexts_bytes(const litryn_typography_store *s)
+{
+    return s->runs.total[SUM_BYTES] + s->runs.count * sizeof(run_entry) +
+           s->open.capacity * s->open.element_size + litryn_typography_numbered_bytes(s);
+}
+
+litryn_result litryn_typography_contexts_reserve(litryn_typography_store *s)
+{
+    return litryn_vector_reserve(&s->open, s->open.length + 1);
+}
+
+size_t litryn_typography_store_count(const litryn_typography_store *s)
+{
+    return s ? s->runs.total[SUM_CONTEXTS] + s->open.length : 0;
+}
+
+/* The cursor at run entry `e`, entry `index` of the store, its first context `first` and
+ * `occurrence` occurrences before it. */
+static const litryn_typography_context *stand(litryn_typography_cursor *c, const run_entry *e,
+                                              size_t index, size_t first, size_t occurrence,
+                                              size_t at)
+{
+    c->contexts = e->run->contexts;
+    c->first = first;
+    c->count = e->run->count;
+    c->occurrence = occurrence;
+    c->index = index;
+    return &c->contexts[at - first];
+}
+
+const litryn_typography_context *litryn_typography_context_find(const litryn_typography_store *s,
+                                                                litryn_typography_cursor *c,
+                                                                size_t at)
+{
+    if (!s)
     {
-        s->summary.decorations |= c->values->decoration;
-        s->summary.colored |= c->values->color || c->values->overprint;
-        s->summary.stroked |= c->values->stroked;
-        s->summary.nested_scripts |= c->script_depth > 1;
-        s->summary.footnote_marks |= c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK;
+        return NULL;
     }
-    return r;
+    const size_t cut = s->runs.total[SUM_CONTEXTS];
+    if (at >= cut)
+    {
+        return at - cut < s->open.length
+                   ? (const litryn_typography_context *)s->open.data + (at - cut)
+                   : NULL;
+    }
+    if (at < s->scope->count)
+    {
+        return &s->scope->contexts[at];
+    }
+    if (c->of == s)
+    {
+        const run_entry *e = (const run_entry *)c->beside + (c->index - c->low);
+        size_t index = c->index;
+        size_t first = c->first;
+        size_t occurrence = c->occurrence;
+        for (size_t k = 0; k < STEPS && index + 1 < c->high && at >= first + e->run->count; ++k)
+        {
+            first += e->run->count;
+            occurrence += e->occurrences + e[1].gap;
+            ++e;
+            ++index;
+        }
+        for (size_t k = 0; k < STEPS && index > c->low && at < first; ++k)
+        {
+            occurrence -= e->gap + e[-1].occurrences;
+            --e;
+            --index;
+            first -= e->run->count;
+        }
+        if (at - first < e->run->count)
+        {
+            return stand(c, e, index, first, occurrence, at);
+        }
+    }
+    litryn_blocks_place p;
+    litryn_blocks_place_of(&s->runs, SUM_CONTEXTS, at, &p);
+    *c = (litryn_typography_cursor){.of = s,
+                                    .beside = p.run,
+                                    .low = p.first,
+                                    .high = p.first + p.count,
+                                    .scope = s->scope->contexts,
+                                    .enclosing = s->scope->count};
+    const run_entry *e = (const run_entry *)p.run + (p.index - p.first);
+    return stand(c, e, p.index, p.prefix[SUM_CONTEXTS], p.prefix[SUM_OCCURRENCES] + e->gap, at);
+}
+
+/* The occurrences context `at`, read by the cursor last, counts from. */
+static size_t occurrences_before(const litryn_typography_store *s,
+                                 const litryn_typography_cursor *c, size_t at)
+{
+    return c->of == s && at - c->first < c->count ? c->occurrence : 0;
+}
+
+litryn_flow_owner litryn_typography_owner_of(const litryn_typography_store *s,
+                                             litryn_typography_cursor *c, size_t at)
+{
+    const litryn_typography_context *x = litryn_typography_context_in(s, c, at);
+    return x ? (litryn_flow_owner){.domain = x->identity.domain,
+                                   .occurrence = litryn_typography_number_at(
+                                       x->identity.occurrence, occurrences_before(s, c, at)),
+                                   .construction = x->identity.construction}
+             : (litryn_flow_owner){.occurrence = SIZE_MAX};
+}
+
+size_t litryn_typography_note_of(const litryn_typography_store *s, litryn_typography_cursor *c,
+                                 size_t at)
+{
+    const litryn_typography_context *x = litryn_typography_context_in(s, c, at);
+    return x && x->note.held ? litryn_typography_number_at(x->note, occurrences_before(s, c, at))
+                             : 0;
+}
+
+size_t litryn_typography_shared(const litryn_typography_store *s, litryn_typography_cursor *c,
+                                size_t x, const litryn_typography_store *t,
+                                litryn_typography_cursor *d, size_t y)
+{
+    /* A run's contexts are its own: one address is one context of one run. */
+    const litryn_typography_context *a = litryn_typography_context_in(s, c, x);
+    if (!a || a != litryn_typography_context_in(t, d, y) || s->scope != t->scope)
+    {
+        return 0;
+    }
+    if (x < s->scope->count)
+    {
+        return s->scope->count - x;
+    }
+    const size_t from = x - c->first;
+    const litryn_typography_run *run =
+        (const litryn_typography_run *)(const void *)((const char *)c->contexts -
+                                                      offsetof(litryn_typography_run, contexts));
+    return run->flags & RUN_BOUND ? 0 : c->count - from;
+}
+
+const litryn_typography_context *litryn_typography_made(const litryn_typography_store *s, size_t at)
+{
+    return litryn_typography_context_in(s, &(litryn_typography_cursor){0}, at);
+}
+
+litryn_typography_context *litryn_typography_making(litryn_typography_store *s, size_t at)
+{
+    const size_t cut = s->runs.total[SUM_CONTEXTS];
+    assert(at >= cut && at - cut < s->open.length);
+    return (litryn_typography_context *)s->open.data + (at - cut);
+}
+
+/* A number as a run holds it: whole below `scope`, which counts what the first run encloses, or
+ * for none; from `from` where made since `cut`; else whole, and *bound. `one` is one where the
+ * number is one more than what it names. */
+static litryn_typography_number held(litryn_typography_number n, size_t one, size_t scope,
+                                     size_t cut, size_t from, bool *bound)
+{
+    const size_t whole = n.held;
+    if (whole == SIZE_MAX || whole < one || whole - one < scope)
+    {
+        return n;
+    }
+    if (whole - one < cut)
+    {
+        *bound = true;
+        return n;
+    }
+    /* Modular: exact either way. */
+    return (litryn_typography_number){LITRYN_TYPOGRAPHY_NUMBER_HERE + (whole - from)};
+}
+
+static uint64_t context_flags(const litryn_typography_context *c)
+{
+    return c->values->decoration | (c->values->color || c->values->overprint ? RUN_COLORED : 0) |
+           (c->values->stroked ? RUN_STROKED : 0) | (c->script_depth > 1 ? RUN_NESTED_SCRIPTS : 0) |
+           (c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK ? RUN_FOOTNOTE_MARKS : 0);
+}
+
+litryn_result litryn_typography_store_cut(litryn_typography_store *s, size_t occurrence)
+{
+    TRY(litryn_typography_numbered_cut(s));
+    const size_t count = s->open.length;
+    const size_t first = s->runs.total[SUM_CONTEXTS];
+    if (!count)
+    {
+        s->cut = occurrence;
+        return LITRYN_OK;
+    }
+    if (count > (SIZE_MAX - sizeof(litryn_typography_run)) / sizeof(litryn_typography_context))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    const size_t bytes = sizeof(litryn_typography_run) + count * sizeof(litryn_typography_context);
+    litryn_typography_run *run = NULL;
+    TRY(litryn_allocate(s->allocator, bytes, _Alignof(litryn_typography_run), (void **)&run));
+    *run = (litryn_typography_run){.allocator = s->allocator,
+                                   .references = 1,
+                                   .count = count,
+                                   .bytes = bytes,
+                                   .occurrences = occurrence};
+    memcpy(run->contexts, s->open.data, count * sizeof(*run->contexts));
+    const size_t contexts = s->scope ? s->scope->count : SIZE_MAX;
+    const size_t occurrences = s->scope ? s->scope->occurrences : SIZE_MAX;
+    bool bound = false;
+    for (size_t k = 0; k < count; ++k)
+    {
+        litryn_typography_context *c = &run->contexts[k];
+        run->flags |= context_flags(c);
+        if (s->scope)
+        {
+            const size_t at = first + k;
+            c->parent = held(c->parent, 0, contexts, first, at, &bound);
+            c->paragraph_scope = held(c->paragraph_scope, 0, contexts, first, at, &bound);
+            c->first_line = held(c->first_line, 1, contexts, first, at, &bound);
+            c->identity.occurrence =
+                held(c->identity.occurrence, 0, occurrences, s->cut, s->cut, &bound);
+            c->note = held(c->note, 1, occurrences, s->cut, s->cut, &bound);
+        }
+    }
+    run->flags |= bound ? RUN_BOUND : 0;
+    /* Modular: exact either way. */
+    const run_entry e = {.run = run,
+                         .gap = s->cut - s->runs.total[SUM_OCCURRENCES],
+                         .occurrences = occurrence - s->cut};
+    const litryn_result appended = litryn_blocks_append(&s->runs, &e);
+    run_drop(run); /* The store's own now, or no one's. */
+    TRY(appended);
+    s->scope = s->scope ? s->scope : run;
+    s->cut = occurrence;
+    litryn_vector_clear(&s->open);
+    return LITRYN_OK;
+}
+
+litryn_result litryn_typography_store_finish(litryn_typography_store *s, size_t occurrence)
+{
+    TRY(litryn_typography_store_cut(s, occurrence));
+    TRY(litryn_blocks_finish(&s->runs));
+    TRY(litryn_typography_numbered_finish(s));
+    litryn_vector_destroy(&s->open);
+    return litryn_vector_init(&s->open, s->allocator, sizeof(litryn_typography_context),
+                              _Alignof(litryn_typography_context));
+}
+
+/* The entry whose run begins at context `at`, a cut of the store's; *whole false where none does.
+ * `occurrence` receives the occurrences before the entry. */
+static size_t run_from(const litryn_typography_store *s, size_t at, size_t *occurrence, bool *whole)
+{
+    if (at == s->runs.total[SUM_CONTEXTS])
+    {
+        return s->runs.count;
+    }
+    litryn_blocks_place p;
+    litryn_blocks_place_of(&s->runs, SUM_CONTEXTS, at, &p);
+    *whole = *whole && p.prefix[SUM_CONTEXTS] == at;
+    *occurrence = p.prefix[SUM_OCCURRENCES];
+    return p.index;
+}
+
+litryn_result litryn_typography_store_share(litryn_typography_store *s,
+                                            const litryn_typography_store *last,
+                                            litryn_typography_cut from, litryn_typography_cut to,
+                                            size_t *entries, bool *refused)
+{
+    const size_t now = s->runs.total[SUM_CONTEXTS];
+    bool whole = !s->open.length && s->records == last->records && from.context <= to.context &&
+                 from.occurrence <= to.occurrence && to.context <= last->runs.total[SUM_CONTEXTS] &&
+                 litryn_blocks_can_share(&s->runs, &last->runs);
+    if (!whole)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t before = 0;
+    size_t unread = 0;
+    const size_t first = run_from(last, from.context, &before, &whole);
+    const size_t end = run_from(last, to.context, &unread, &whole);
+    const bool moved = now != from.context || s->cut != from.occurrence;
+    *refused = !whole || (moved && litryn_blocks_find_flagged(&last->runs, first, RUN_BOUND) < end);
+    if (*refused)
+    {
+        return LITRYN_OK;
+    }
+    /* Modular from here on: exact either way. */
+    if (first < end)
+    {
+        run_entry e = *(const run_entry *)litryn_blocks_get(&last->runs, first);
+        e.gap += before - from.occurrence + s->cut - s->runs.total[SUM_OCCURRENCES];
+        TRY(litryn_blocks_append(&s->runs, &e));
+        s->scope = s->scope ? s->scope : e.run;
+        ++*entries;
+        TRY(litryn_blocks_share(&s->runs, &last->runs, first + 1, end - first - 1));
+    }
+    s->cut += to.occurrence - from.occurrence;
+    return LITRYN_OK;
+}
+
+static litryn_typography_summary summary_of(uint64_t flags)
+{
+    return (litryn_typography_summary){.decorations = (litryn_u32)flags,
+                                       .colored = (flags & RUN_COLORED) != 0,
+                                       .stroked = (flags & RUN_STROKED) != 0,
+                                       .nested_scripts = (flags & RUN_NESTED_SCRIPTS) != 0,
+                                       .footnote_marks = (flags & RUN_FOOTNOTE_MARKS) != 0};
 }
 
 litryn_typography_summary litryn_typography_summary_of(const litryn_typography_result *result)
 {
-    return result ? result->store->summary : (litryn_typography_summary){0};
+    return summary_of(result ? result->store->runs.flags : 0);
 }
 
 bool litryn_typography_summary_matches(const litryn_typography_result *result)
 {
-    const litryn_typography_summary held = litryn_typography_summary_of(result);
-    litryn_typography_summary found = {0};
-    for (size_t i = 0; i < litryn_typography_context_count(result); ++i)
+    const litryn_typography_store *s = result->store;
+    uint64_t found = 0;
+    litryn_typography_cursor c = {0};
+    for (size_t i = 0; i < litryn_typography_store_count(s); ++i)
     {
-        const litryn_typography_context *c = litryn_typography_context_at(result, i);
-        found.decorations |= c->values->decoration;
-        found.colored |= c->values->color || c->values->overprint;
-        found.stroked |= c->values->stroked;
-        found.nested_scripts |= c->script_depth > 1;
-        found.footnote_marks |= c->semantic == LITRYN_TYPOGRAPHY_SEMANTIC_FOOTNOTE_MARK;
+        found |= context_flags(litryn_typography_context_in(s, &c, i));
     }
-    return found.decorations == held.decorations && found.colored == held.colored &&
-           found.stroked == held.stroked && found.nested_scripts == held.nested_scripts &&
-           found.footnote_marks == held.footnote_marks;
+    return found == (s->runs.flags & ~RUN_BOUND);
 }
 
 size_t litryn_typography_context_count(const litryn_typography_result *result)
 {
-    return result == NULL ? 0 : result->store->contexts.length;
+    return result ? litryn_typography_store_count(result->store) : 0;
+}
+
+litryn_result litryn_typography_context_whole(const litryn_typography_store *s, size_t at,
+                                              litryn_typography_context *out)
+{
+    litryn_typography_cursor c = {0};
+    const litryn_typography_context *held = litryn_typography_context_in(s, &c, at);
+    if (!held || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = *held;
+    out->parent.held = litryn_typography_parent(held, at);
+    out->paragraph_scope.held = litryn_typography_scope(held, at);
+    out->first_line.held = litryn_typography_twin(held, at);
+    out->identity.occurrence.held = litryn_typography_owner_of(s, &c, at).occurrence;
+    out->note.held = litryn_typography_note_of(s, &c, at);
+    return LITRYN_OK;
 }
 
 litryn_result litryn_typography_get_context(const litryn_typography_result *result, size_t index,
                                             litryn_typography_context *out)
 {
-    if (result == NULL || out == NULL || index >= result->store->contexts.length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = ((const litryn_typography_context *)result->store->contexts.data)[index];
-    return LITRYN_OK;
+    return result ? litryn_typography_context_whole(result->store, index, out)
+                  : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 const litryn_typography_context *
 litryn_typography_context_at(const litryn_typography_result *result, size_t index)
 {
-    return result && index < result->store->contexts.length
-               ? &((const litryn_typography_context *)result->store->contexts.data)[index]
+    return litryn_typography_context_in(result ? result->store : NULL,
+                                        &(litryn_typography_cursor){0}, index);
+}
+
+const litryn_typography_context *
+litryn_typography_cap_context(const litryn_typography_result *result,
+                              const litryn_publishing_paragraph *block, size_t at)
+{
+    const litryn_typography_context *own =
+        block->cap_from_scope ? litryn_typography_context_at(result, at) : NULL;
+    return own ? litryn_typography_context_at(result, litryn_typography_scope(own, at) +
+                                                          block->cap_from_scope)
                : NULL;
+}
+
+void litryn_typography_bases(const litryn_typography_store *s, litryn_typography_cursor *c,
+                             size_t at, size_t out[LITRYN_TYPOGRAPHY_PROPERTY_COUNT])
+{
+    unsigned char open[LITRYN_TYPOGRAPHY_PROPERTY_COUNT]; /* The properties inherited so far. */
+    size_t count = LITRYN_TYPOGRAPHY_PROPERTY_COUNT;
+    for (size_t k = 0; k < count; ++k)
+    {
+        open[k] = (unsigned char)k;
+        out[k] = LITRYN_TYPOGRAPHY_NONE;
+    }
+    /* A parent stands before its child, so each step goes down and the walk ends. */
+    while (count)
+    {
+        const litryn_typography_context *x = litryn_typography_context_in(s, c, at);
+        if (!x)
+        {
+            return;
+        }
+        const size_t parent = litryn_typography_parent(x, at);
+        const litryn_typography_provenance *properties = x->properties;
+        size_t inherited = 0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const unsigned char k = open[i];
+            if (properties[k].route == LITRYN_TYPOGRAPHY_INHERITED)
+            {
+                open[inherited++] = k;
+            }
+            else if (properties[k].parent_basis)
+            {
+                out[k] = parent;
+            }
+        }
+        if (parent >= at)
+        {
+            return;
+        }
+        count = inherited;
+        at = parent;
+    }
 }

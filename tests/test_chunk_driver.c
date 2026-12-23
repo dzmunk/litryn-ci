@@ -509,7 +509,7 @@ static size_t one_letter(size_t n, litryn_driver_report *report)
 static void a_walk_follows_its_made_chunks(void)
 {
     /* A letter in a sequence 64 times longer: the same runs, one chunk made, the index shared,
-     * every read compared once. */
+     * the name every fiftieth chunk reads compared once. */
     litryn_driver_report shorter;
     litryn_driver_report longer;
     const size_t few = one_letter(512, &shorter);
@@ -518,7 +518,7 @@ static void a_walk_follows_its_made_chunks(void)
     CHECK(many >= few && many - few <= 2 * 6);
     CHECK(shorter.made == 1 && longer.made == 1 && shorter.runs == 2 && longer.runs == 2);
     CHECK(longer.taken == 32767 && longer.index_shared && longer.replaced == 1);
-    CHECK(longer.reads == 32768 / 50 + (32768 % 50 > 7));
+    CHECK(shorter.reads == 1 && longer.reads == 1);
 }
 
 static void a_changed_node_list_makes_a_new_index(void)

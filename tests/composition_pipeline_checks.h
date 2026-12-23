@@ -4677,15 +4677,20 @@ static litryn_result probe_fitting(void *user, const litryn_fitting_intrinsic_re
 }
 
 /* Real-font counterexample to replacing reconstructed LEFT metrics with original
- * metrics, even though the changed final space will be suppressed. */
-static bool reconstruction_space_metrics(void)
+ * metrics, even though the changed final space will be suppressed. After a `bold` word the first
+ * space begins its run, and its patch serves every line that starts before the run. */
+static bool reconstruction_space_metrics(bool bold)
 {
-    const char *source =
+    char source[512];
+    const int written = snprintf(
+        source, sizeof(source),
         "\\style(basic,font-family:\"Tinos\",font-size:12pt,language:\"en-us\")\n\\document(style:"
         "basic)\n\n"
-        "Typography begins with words and spaces. A paragraph can choose its lines together "
+        "Typography begins with words and %s A paragraph can choose its lines together "
         "so that a short word on one line leaves more room for the next sentence. "
-        "The native engine measures every glyph from the supplied font.";
+        "The native engine measures every glyph from the supplied font.",
+        bold ? "\\strong{spaces.}" : "spaces.");
+    CHECK(written > 0 && (size_t)written < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_document_report document;
@@ -4751,6 +4756,8 @@ static bool reconstruction_space_metrics(void)
          * concatenate (typesetting_harfbuzz.c pair_kerning): the space alone is reshaped. */
         CHECK(left->logical_start == boundaries[i] - 1 && left->logical_length == 1 &&
               left->cluster_count == 1);
+        CHECK((litryn_typesetting_run_at(&original, left->original_run).logical_start ==
+               left->logical_start) == (bold && i == 0));
         const litryn_typesetting_cluster *space = &view.clusters[left->first_cluster];
         CHECK(space->logical_start == boundaries[i] - 1 && space->glyph_count == 1);
         CHECK(view.glyphs[space->first_glyph].x_advance == 512);

@@ -47,7 +47,7 @@ litryn_result litryn_native_enclosing(const litryn_typography_result *typography
                 }
             }
         }
-        context = c->parent;
+        context = litryn_typography_parent(c, context);
     }
     return LITRYN_OK;
 }
@@ -437,8 +437,8 @@ static litryn_result form_entry(const places *pl, unsigned f, size_t paragraph,
     {
         litryn_typography_context made;
         TRY(litryn_typography_get_context(pl->items->typography, generated, &made));
-        entry =
-            litryn_semantic_find_generated(pl->ranked, pl->policy->story, made.identity.occurrence);
+        entry = litryn_semantic_find_generated(pl->ranked, pl->policy->story,
+                                               made.identity.occurrence.held);
     }
     if (entry && entry->story == pl->policy->story && entry->kind == placed_kinds[f] &&
         litryn_semantic_place(pl->ranked, entry) - pl->first < pl->entries)

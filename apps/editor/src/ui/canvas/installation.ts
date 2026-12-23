@@ -1,7 +1,7 @@
 // What every part of the canvas works from: the publication it is installed on, the ports to the
 // session, and the gesture state the parts share. The native graph is read-only; the session's
 // checked command owns all source and history work.
-import type { CanvasFrame, CanvasObject } from '../../edits/object_change';
+import type { CanvasChoice, CanvasFrame, CanvasObject } from '../../edits/object_change';
 import type { PublishingChange, PublishingState } from '../../protocol';
 import type { FreePreview, PlacementPreview } from '../../state/events';
 import type { SvgFactory } from './svg';
@@ -35,16 +35,21 @@ export interface CanvasPorts {
     /** The key of the publication and source the controls stand on while a read alone holds the
      * session (no context then), else ''. A gesture under way on that key goes on. */
     held?: () => string;
-    select: (object: CanvasObject) => void;
-    /** Shift+click or Ctrl+click on an object: added to the objects chosen, or taken from them. */
-    toggleChosen?: (object: CanvasObject) => void;
+    /** A press on an object or a group: it is the selection. A group's is once Layers has chosen
+     * its row: true then, false when a later choice came first or its row is gone. */
+    select: (object: CanvasChoice) => void | Promise<boolean>;
+    /** Shift+click or Ctrl+click on an object or a group: added to the objects chosen, or taken
+     * from them. */
+    toggleChosen?: (object: CanvasChoice) => void;
     layerBlocked?: (id: string) => boolean;
     /** The Text tool's press on an object, or Escape in a frame's text: chooses it in the
      * Select tool, at once or (a promise of whether it did) once typed input has landed. */
     pick?: (object: CanvasObject) => boolean | Promise<boolean>;
     /** Enters a frame's text from its handle, standing on `context` (perhaps no longer current). */
     edit?: (object: CanvasObject, context: CanvasContext) => void;
-    change: (intention: PublishingChange, context: CanvasContext) => Promise<void>;
+    /** Sends a gesture's change; resolves whether the session took it: false when it was refused
+     * or `context` is no longer the session's, whose publication then still shows. */
+    change: (intention: PublishingChange, context: CanvasContext) => Promise<boolean>;
     /** A gesture that would overwrite these fields: nothing is sent until the author chooses. */
     relationship?: (
         bound: PublishingState['bindings'],
@@ -76,9 +81,10 @@ export interface CanvasPorts {
     /** Selects the object in text `story figure`, '' none; settled once it is the selection. */
     selectInText?: (key: string) => unknown;
     /** A press on the page's text, not on an object in it: the object in text chosen is chosen no
-     * more, and the caret the press places takes the text back; Escape on the handle of the object
-     * in text `after` puts the caret just after its call. */
-    leaveInText?: (after?: string) => void;
+     * more, and the caret the press places takes the text back, Select giving way to the Text tool;
+     * Escape on the handle of the object in text `after` puts the caret just after its call. With
+     * none chosen a press on no text (`stays`) leaves the tool as it is. */
+    leaveInText?: (after?: string, stays?: boolean) => void;
     deleteInText?: (key: string) => void;
     /** A free line `story figure` dragged where written alone it would not stand, by how far its
      * start and end moved (inches), on `context`: written held in a group sized to it. */
@@ -86,8 +92,8 @@ export interface CanvasPorts {
         key: string,
         move: { sx: number; sy: number; ex: number; ey: number },
         context: CanvasContext,
-    ) => Promise<unknown>;
-    action?: (action: 'delete' | 'thread', object: CanvasObject, context: CanvasContext) => void;
+    ) => Promise<boolean>;
+    action?: (action: 'delete' | 'thread', object: CanvasChoice, context: CanvasContext) => void;
     /** A right click on the object just selected, at `at` in the page's window: its menu, which
      * gives `layer` the keyboard when it closes. */
     menu?: (at: { clientX: number; clientY: number }, layer: SVGElement) => void;
@@ -109,6 +115,9 @@ export interface Installation {
     kept(): boolean;
     /** Keeps a layer to remove when the installation ends. */
     add(layer: SVGGElement): void;
+    /** Drawn again on pages a publication painted before its graph is read (overlay.ts `standIn`):
+     * the graph it holds does not name them. */
+    readonly standIn?: boolean;
 }
 
 /** A gesture a new publication would end or refuse: a drag, crop or drawing under way, or a
@@ -118,7 +127,7 @@ export const holding = (g: Gestures) => !!g.drag || !!g.crop || g.drawing || g.p
 /** An object gesture under way: where the press started and the steps it has moved. */
 type Drag = {
     pointer: number;
-    frame: CanvasObject;
+    frame: CanvasChoice;
     resize: boolean;
     angle?: number;
     box?: BoxDrag;
@@ -126,6 +135,12 @@ type Drag = {
     y: number;
     dx: number;
     dy: number;
+    /** A move carried onto another page (page_drop.ts), by its index: (dx, dy) reach its place
+     * there, in that page's coordinates. */
+    page?: number;
+    /** The pointer stands over another page the object cannot go to: why, said at the release,
+     * which leaves it where it was. */
+    stays?: string;
 };
 
 /** A press made while earlier work is pending (EDITOR_APP "A press that meets pending work"),
@@ -170,6 +185,9 @@ export type ObjectPress = PressLife & {
     resize: boolean;
     turn?: boolean;
     edge?: BoxGrip;
+    /** A drawing's page as it stood when pressed (its screen transform): where on it the press and
+     * its drag were, wherever the page is when the press is taken. */
+    drawnOn?: DOMMatrix;
 };
 
 /** A press in the page's text while what was typed before it lands (text_press.ts): the typing's

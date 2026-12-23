@@ -3,7 +3,7 @@
 // pointer made and released meanwhile. The press owns its lifetime, never an installation: it is
 // heard on every page drawn while it lasts, and ends when it is released, cancelled or given up
 // (Escape, another tool, its wait's ten seconds) or its document is replaced.
-import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
+import { ordinalKey, ordinalsOf, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
 import type {
     CanvasContext,
@@ -13,6 +13,20 @@ import type {
     ObjectPress,
     Press,
 } from './installation';
+
+/** The tool a press is made with: a press waits only for an installation of the same tool. */
+export const toolOf = (context: Pick<CanvasContext, 'tool' | 'guidesOnly'>) =>
+    context.guidesOnly ? 'guides' : context.tool || 'select';
+
+/** Whether the page's text takes a press with `tool`: Select's beside its handles, the Text tool's. */
+export const takesText = (tool: string) => tool === 'select' || tool === 'guides';
+
+/** Whether another tool, `now`, ends the press `waiting`. A press in text goes on from Select to the
+ * Text tool, which the press itself brings (`leaveInText`). */
+export function superseded(waiting: Press, now: string) {
+    if (waiting.kind === 'object') return toolOf(waiting.context) !== now;
+    return waiting.tool !== now && !(takesText(waiting.tool) && takesText(now));
+}
 
 /** A new press's own lifetime, first heard on `page`. */
 export const pressLife = (page: Document) => ({
@@ -137,14 +151,19 @@ export function endPress(gestures: Gestures, press: Press) {
 }
 
 /** Holds `event`'s press on `layer` for the next installation's start of `key`: `edge` is the grip
- * it was made on, and with `keyboard` the handle it is taken by takes the keyboard. */
+ * it was made on, with `keyboard` the handle it is taken by takes the keyboard, and `drawnOn` is a
+ * drawing's page as it stood. */
 export function waitPress(
     gestures: Gestures,
     inst: Installation,
     layer: SVGGraphicsElement,
     key: string,
     event: PointerEvent,
-    { edge, keyboard = false }: { edge?: ObjectPress['edge']; keyboard?: boolean } = {},
+    {
+        edge,
+        keyboard = false,
+        drawnOn,
+    }: Pick<ObjectPress, 'edge' | 'drawnOn'> & { keyboard?: boolean } = {},
 ) {
     const { context } = inst;
     gestures.release();
@@ -153,7 +172,7 @@ export function waitPress(
         kind: 'object',
         key,
         shape: treeShape(context.graph),
-        ordinals: ordinalShape(context.graph),
+        ordinals: ordinalsOf(context.graph, key),
         document: context.document,
         context,
         layer,
@@ -162,6 +181,7 @@ export function waitPress(
         y: event.clientY,
         resize: false,
         ...(edge ? { edge } : {}),
+        ...(drawnOn ? { drawnOn } : {}),
         down: true,
         keyboard,
         timer: setTimeout(() => {
@@ -233,7 +253,7 @@ export function pressHandle(
         kind: 'object',
         key,
         shape: treeShape(context.graph),
-        ordinals: ordinalShape(context.graph),
+        ordinals: ordinalsOf(context.graph, key),
         document: context.document,
         context,
         layer,
@@ -291,7 +311,9 @@ export function waitAgain(gestures: Gestures) {
 
 /** Gives the waiting `press` to the part of its key that `context`'s installation drew (its
  * `gestures.starts`): taken still down, that part carries it on; otherwise it ends here. An object
- * found by a shape the graph no longer has, or none drawn, is refused with `report`. */
+ * found by a shape the graph no longer has, or none drawn, is refused with `report`. A drawing
+ * whose page cannot be proved the one it was made on is taken by the page the person sees under
+ * it now, where the pointer is on that page; with none there it is said. */
 export function takePress(
     gestures: Gestures,
     press: ObjectPress,
@@ -304,12 +326,25 @@ export function takePress(
     if (press.document === context.document) {
         const reshaped =
             (press.key.startsWith('#') && treeShape(context.graph) !== press.shape) ||
-            (ordinalKey(press.key) && ordinalShape(context.graph) !== press.ordinals);
+            (ordinalKey(press.key) && ordinalsOf(context.graph, press.key) !== press.ordinals);
         const start = reshaped ? undefined : gestures.starts.get(press.key);
+        const drawing = press.key.startsWith('draw/');
+        const under = !start && drawing ? pageUnder(gestures, press, context) : undefined;
         if (start) start(press);
-        else report(say('canvas.select-again'));
+        else if (under) {
+            delete press.drawnOn;
+            under(press);
+        } else report(say(drawing ? 'canvas.draw-again' : 'canvas.select-again'));
     }
     if (!press.carrier) endPress(gestures, press);
+}
+
+/** The drawing surface of the page under `press` on `context`'s pages, if one takes it. */
+function pageUnder(gestures: Gestures, press: ObjectPress, context: CanvasContext) {
+    const page = context.root.elementFromPoint(press.x, press.y)?.closest('svg.page');
+    const at = [...context.root.querySelectorAll('svg.page')].indexOf(page as SVGSVGElement);
+    const key = at < 0 ? undefined : context.graph.pages[at]?.id;
+    return key ? gestures.starts.get(`draw/${key}`) : undefined;
 }
 
 /** A pointer event as the page sees it: at `x`, `y` in its coordinates. */

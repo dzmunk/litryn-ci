@@ -470,9 +470,17 @@ void litryn_native_publication_take_change(litryn_document_request *request,
     }
 }
 
+/* Whether two contexts' paragraph blocks (NULL none) have equal boxes, or none. */
+static bool same_boxes(const litryn_publishing_paragraph *a, const litryn_publishing_paragraph *b)
+{
+    const litryn_paragraph_box *x = a ? a->box : NULL;
+    const litryn_paragraph_box *y = b ? b->box : NULL;
+    return x && y ? litryn_paragraph_box_equal(x, y) : x == y;
+}
+
 /* A realization that took the last one's occurrences and contexts names the same ones a full
- * realization makes: each occurrence's node, place and context, and each context's place, owner
- * and paragraph style. */
+ * realization makes: each occurrence's node, place and context, and each context's place, owner,
+ * paragraph style and box. */
 static bool same_realized(const litryn_content_realization *x, const litryn_content_realization *y)
 {
     const size_t count = litryn_content_realization_occurrence_count(x);
@@ -500,33 +508,24 @@ static bool same_realized(const litryn_content_realization *x, const litryn_cont
     {
         return false;
     }
-    size_t n = 0;
-    size_t m = 0;
-    const litryn_typography_context *c =
-        litryn_typography_store_contexts(litryn_typography_store_of(u.typography), &n);
-    const litryn_typography_context *d =
-        litryn_typography_store_contexts(litryn_typography_store_of(v.typography), &m);
-    const size_t boxes = litryn_typography_box_count(u.typography);
-    if (n != m || boxes != litryn_typography_box_count(v.typography))
+    const size_t n = litryn_typography_context_count(u.typography);
+    if (n != litryn_typography_context_count(v.typography))
     {
         return false;
     }
-    for (size_t i = 1; i <= boxes; ++i)
-    {
-        if (!litryn_paragraph_box_equal(litryn_typography_box_at(u.typography, i),
-                                        litryn_typography_box_at(v.typography, i)))
-        {
-            return false;
-        }
-    }
     for (size_t i = 0; i < n; ++i)
     {
-        if (c[i].semantic != d[i].semantic || c[i].parent != d[i].parent ||
-            c[i].identity.domain != d[i].identity.domain ||
-            c[i].identity.occurrence != d[i].identity.occurrence ||
-            !litryn_authored_handle_equal(c[i].owner, d[i].owner) ||
-            c[i].paragraph_scope != d[i].paragraph_scope ||
-            strcmp(c[i].paragraph_style, d[i].paragraph_style) != 0)
+        litryn_typography_context c;
+        litryn_typography_context d;
+        if (litryn_typography_get_context(u.typography, i, &c) != LITRYN_OK ||
+            litryn_typography_get_context(v.typography, i, &d) != LITRYN_OK ||
+            c.semantic != d.semantic || c.parent.held != d.parent.held ||
+            c.identity.domain != d.identity.domain ||
+            c.identity.occurrence.held != d.identity.occurrence.held ||
+            !litryn_authored_handle_equal(c.owner, d.owner) ||
+            c.paragraph_scope.held != d.paragraph_scope.held ||
+            !same_boxes(c.paragraph_defaults, d.paragraph_defaults) ||
+            strcmp(c.paragraph_style, d.paragraph_style) != 0)
         {
             return false;
         }
@@ -2121,9 +2120,8 @@ litryn_result litryn_native_publication_story_current(litryn_native_publication 
             .publishing = request.document.publishing,
             .story = story,
             .semantics = request.document.semantics,
-            .exact_pages =
-                shown.pending || shown.exact_pages < shown.page_count ? shown.exact_pages : 0,
-            .exact_set = shown.pending != NULL,
+            .exact_pages = litryn_text_display_stopped(&shown) ? shown.exact_pages : 0,
+            .exact_given = litryn_text_display_stopped(&shown),
             .exact_pending = shown.pending,
             .source_records = request.text.chunks,
             .direct_story = true,

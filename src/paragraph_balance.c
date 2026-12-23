@@ -47,9 +47,7 @@ static litryn_result place_line(builder *b, size_t paragraph, size_t ordinal,
 {
     litryn_paragraph_flow_line *line = &selected->flow;
     const litryn_layout_unit height = line->above + line->below; /* Checked by the loop. */
-    size_t first = 0;
-    size_t last = 0;
-    litryn_layout_unit demand = 0;
+    litryn_note_claim claim;
     litryn_optimizer_cut_cursor(b, paragraph, ordinal, &b->cursor);
     for (;;)
     {
@@ -59,15 +57,11 @@ static litryn_result place_line(builder *b, size_t paragraph, size_t ordinal,
             .above = line->above, .below = line->below, .ascent = line->ascent};
         TRY(litryn_optimizer_grid_top(b, paragraph, ordinal, b->cursor.region, b->cursor.used, v,
                                       &top));
-        const bool placeable = litryn_optimizer_note_demand(
-            b, &b->cursor, selected->selected.logical_start, selected->selected.consumed_boundary,
-            &first, &last, &demand);
-        if (demand > INT64_MAX - height || (top > 0 && b->cursor.area > INT64_MAX - top))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        if (placeable &&
-            litryn_optimizer_fits(b, b->cursor.region, top + b->cursor.area, height + demand))
+        bool fits;
+        TRY(litryn_optimizer_note_fits(b, &b->cursor, top, height, selected->selected.logical_start,
+                                       selected->selected.consumed_boundary, !b->cursor.used,
+                                       &claim, &fits));
+        if (fits)
         {
             b->cursor.used = top;
             break;
@@ -83,7 +77,7 @@ static litryn_result place_line(builder *b, size_t paragraph, size_t ordinal,
     line->block_start = b->cursor.used;
     b->cursor.used += height;
     b->limit_cut = false;
-    litryn_optimizer_note_place(b, &b->cursor, first, last, demand);
+    litryn_optimizer_note_place(b, &b->cursor, &claim);
     return LITRYN_OK;
 }
 

@@ -45,4 +45,6 @@ test('a caret move rests at once while typing, and is no rest otherwise', () => 
     assert.equal(rests, 1);
     assert.equal(signal.typing, false);
     assert.equal(signal.typedAt, at, 'a move is no key typed');
+    signal.commanded();
+    assert.equal(signal.typedAt, 0, 'what a command set is no typing');
 });

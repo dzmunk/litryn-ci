@@ -749,6 +749,60 @@ static bool inspection_parts_typing(void)
     return true;
 }
 
+/* Paragraphs written before a footnote's in a text that begins on a line of its own, whose first
+ * unit of contexts so begins with one that encloses the text: where a paragraph's bytes end a unit
+ * and as many contexts, written alike, follow it as that unit held, the footnote's size is still of
+ * the enclosing context, by its number and not by its place in the unit. Every prepare's sections
+ * are the cold output's. */
+static bool contexts_named_from_a_later_unit(void)
+{
+    static const char doc[] =
+        "\\style(basic,font-size:12pt)\n\\document(style:basic)\n\\paginate(t){\nFirst.\n\n"
+        "\\ellipse(anchor:top,width:1in,height:1in,fill:black)\nBeside it.\n\nNext.\n\nFurther.\n\n"
+        "Last\\footnote{Small.} of the text.\n}\n";
+    test_allocator_state memory = {0};
+    /* As the worker runs it, what it reuses verified. */
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = test_allocator_make(&memory);
+    litryn_live_policy policy = session_policy();
+    policy.native = &worker;
+    litryn_editor_session *session = NULL;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 793, &policy, doc,
+                                                  strlen(doc), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    /* A paragraph in 32 ends a unit by its own bytes: written, then taken away again. */
+    const size_t at = (size_t)(strstr(doc, "Next") - doc);
+    for (unsigned k = 0; k < 128; ++k)
+    {
+        char added[64];
+        const int length =
+            snprintf(added, sizeof(added), "Paragraph %u.\n\nOne.\n\nTwo.\n\nThree.\n\n", k / 2);
+        CHECK(length > 0 && (size_t)length < sizeof(added));
+        const litryn_editor_source_change change = {at, k % 2 ? at + (size_t)length : at, added,
+                                                    k % 2 ? 0 : (size_t)length};
+        const litryn_editor_command edit = {.sequence = 2 + k,
+                                            .revision =
+                                                litryn_editor_session_state(session).revision,
+                                            .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                            .changes = &change,
+                                            .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS contexts of a later unit name what encloses the text as a cold output does");
+    return true;
+}
+
 static const char publication_document[] =
     "\357\273\277-- keep exact\r\n"
     "\\style(basic,align:justify)\n"
@@ -2714,6 +2768,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(margin_typed());
     SESSION_CASE(deleted_page_object_repaints());
     SESSION_CASE(inspection_parts_typing());
+    SESSION_CASE(contexts_named_from_a_later_unit());
     SESSION_CASE(decorations_by_page());
     SESSION_CASE(released_units_restored());
     return passed;

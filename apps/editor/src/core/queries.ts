@@ -3,7 +3,7 @@
 // publishing graph, the publication) it was read under, only while those are still current. A panel
 // reads the slice; it never asks the session itself.
 import type { CompositionState, PublishingState, Snapshot } from '../protocol';
-import type { CompositionReading, ModelKey, ModelState } from '../state/slices';
+import type { CompositionReading, ModelKey, ModelState, ParagraphReading } from '../state/slices';
 import { say, shown } from '../messages/say';
 import { withAmounts } from './amounts_reading';
 import type { Writer } from '../state/store';
@@ -44,9 +44,8 @@ export interface QueriesService {
      * are current. Null without a page selection, while input is unfinished, or when the
      * reading was refused or overtaken. */
     paragraph(): Promise<CompositionState | null>;
-    /** The page's native target of the reading held for the current selection: the page
-     * selection's own, or the one Source's caret maps to; null without one. A write targets it. */
-    paragraphPlace(): readonly string[] | null;
+    /** The reading held for the current selection, or null. A write targets its `place`. */
+    paragraphHeld(): ParagraphReading | null;
     /** The page's caret was shown: the paragraph it is in is read again at once when the caret
      * moved to another paragraph, and once typing rests while it stays in the same one; the last
      * reading stands meanwhile. */
@@ -163,7 +162,7 @@ export function createQueriesService(deps: QueriesDeps): QueriesService {
         },
         composition: compositionReader(deps),
         paragraph: paragraph.now,
-        paragraphPlace: paragraph.place,
+        paragraphHeld: paragraph.held,
         followParagraph: paragraph.follow,
         style: styleReader({ ...deps, graph: () => read }),
         textObjects: lazyTextObjects(deps),

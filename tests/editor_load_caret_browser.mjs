@@ -13,6 +13,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { storySource } from './story_fixture.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -175,7 +176,7 @@ try {
             // The browser route starts again from its starter, a new document: its text's start.
             const starter = await bytes();
             assert.equal(starter, blank, `${stage}: the starter opens`);
-            await typed('in the starter', 'W', starter, blank.replace('{}', '{W}'));
+            await typed('in the starter', 'W', starter, storySource('', 'W'));
         } else {
             assert.equal(await bytes(), first, `${stage}: the host keeps the document`);
             await typed('where it rested', 'Y', first, first.replace('ends it.}', 'ends it.Y}'));

@@ -233,8 +233,8 @@ typedef struct frame_composition
     size_t first_mark;
     litryn_publishing_flow_area *areas;
     size_t area_count;
-    size_t *note_mark_lines, *note_starts;
-    size_t note_paragraph;
+    size_t note_paragraph; /* Their bodies' first paragraph, and its first line. */
+    size_t note_line;
     /* Text wrap: the flow's blocks (wrap_count), and one column's as the graph gives them, room
      * for the most any column has (wrap_read_count). */
     litryn_paragraph_wrap *wraps;
@@ -297,15 +297,17 @@ typedef struct litryn_frame_selection
     size_t thread, areas;
     litryn_layout_unit note_gap;
     bool notes;
+    const size_t *marks; /* Each footnote's mark in the text (litryn_paragraph_flow.note_marks). */
     size_t line_count;
     frame_composition *frames; /* Whose records say which lines are markers; NULL for none. */
 } litryn_frame_selection;
 
-litryn_result
-litryn_layout_flow_plan(frame_composition *frames, const litryn_text_layout_request *q,
-                        const litryn_paragraph_optimizer_view *selected,
-                        litryn_text_layout_report *report, litryn_paragraph_line_reader *lines,
-                        litryn_frame_selection *selection, litryn_publishing_flow_plan *plan);
+litryn_result litryn_layout_flow_plan(frame_composition *frames,
+                                      const litryn_text_layout_request *q,
+                                      const litryn_paragraph_optimizer_view *selected,
+                                      litryn_paragraph_line_reader *lines,
+                                      litryn_frame_selection *selection,
+                                      litryn_publishing_flow_plan *plan);
 
 /* What text set without what it cannot take leaves of the request (LANGUAGE "Problems and their
  * stand-ins"): the request with its frames' paragraph inputs copied (count of them), in storage

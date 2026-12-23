@@ -132,8 +132,8 @@ interface ParagraphReader {
     /** Reads the selection's typography, or returns the reading held for it; null while there is
      * no page selection, input is unfinished, or the reading was refused or overtaken. */
     now(): Promise<CompositionState | null>;
-    /** The page's target of the reading held for the selection now, or null. */
-    place(): readonly string[] | null;
+    /** The reading held for the selection now, or null. */
+    held(): ParagraphReading | null;
     /** The page's caret moved or the document changed under it: reads again at once in another
      * paragraph or with the revision unchanged, and once typing rests within the same one. */
     follow(): void;
@@ -248,9 +248,9 @@ export function paragraphReader(
     const held: Held = { reading: null, asking: null, resting: null };
     return {
         now: () => readNow(deps, held),
-        place() {
+        held() {
             const key = keyNow(deps);
-            return key && held.reading && sameKey(held.reading, key) ? held.reading.place : null;
+            return key && held.reading && sameKey(held.reading, key) ? held.reading : null;
         },
         follow: () => follow(deps, held, rest),
     };

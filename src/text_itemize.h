@@ -42,9 +42,17 @@ static inline bool litryn_text_paragraph_caret_line(const litryn_text_paragraph 
  * for none: supplied by whoever knows the domain, so that itemization does not. */
 typedef bool (*litryn_text_locate_fn)(void *user, litryn_authored_handle text, litryn_u64 *token);
 
+/* Where a reader's last reads of a view stood: among its chunks, and among their contexts. */
+typedef struct litryn_text_near
+{
+    litryn_text_cursor text;
+    litryn_typography_cursor contexts;
+} litryn_text_near;
+
 typedef struct litryn_text_itemization_view
 {
     const litryn_typography_result *typography;
+    const litryn_typography_store *contexts; /* The typography's, read by litryn_text_context_at. */
     bool has_source;
     litryn_authored_source_entry source;
     size_t utf8_length;     /* Read through litryn_text_bytes_at. */
@@ -56,9 +64,9 @@ typedef struct litryn_text_itemization_view
     const litryn_text_sequence *chunks;
     size_t chunk_count;
     /* Optional, a reader's own, which must outlive this copy of the view: where its last read
-     * without a cursor of its own stood (litryn_text_view_cursor), so that the next one near it
-     * costs a constant. */
-    litryn_text_cursor *near;
+     * without a cursor of its own stood (litryn_text_view_cursor, litryn_text_context_at), so that
+     * the next one near it costs a constant. */
+    litryn_text_near *near;
     /* What its chunks were made with, which outlives every holder of them: also what records
      * held across views beside them are made with. Invalid in a view's records of it. */
     litryn_allocator chunk_allocator;
@@ -68,7 +76,16 @@ typedef struct litryn_text_itemization_view
 static inline litryn_text_cursor *litryn_text_view_cursor(const litryn_text_itemization_view *v,
                                                           litryn_text_cursor *own)
 {
-    return v->near ? v->near : own;
+    return v->near ? &v->near->text : own;
+}
+
+/* Context `at` of the view's typography in place (litryn_typography_context_in), by the view's own
+ * cursor (near), or without one. */
+static inline const litryn_typography_context *
+litryn_text_context_at(const litryn_text_itemization_view *v, size_t at)
+{
+    litryn_typography_cursor own = {0};
+    return litryn_typography_context_in(v->contexts, v->near ? &v->near->contexts : &own, at);
 }
 
 /* Paragraph i, every number the itemization's; one past the last (its last chunk's, which ends
@@ -83,23 +100,15 @@ static inline litryn_text_paragraph litryn_text_paragraph_at(const litryn_text_i
 static inline litryn_text_paragraph litryn_text_paragraph_get(const litryn_text_itemization_view *v,
                                                               size_t i)
 {
-    if (v->near)
-    {
-        return litryn_text_paragraph_at(v, v->near, i);
-    }
     litryn_text_cursor at = {0};
-    return litryn_text_paragraph_at(v, &at, i);
+    return litryn_text_paragraph_at(v, litryn_text_view_cursor(v, &at), i);
 }
 
 static inline const litryn_text_paragraph_record *
 litryn_text_paragraph_of(const litryn_text_itemization_view *v, size_t i)
 {
-    if (v->near)
-    {
-        return litryn_text_cursor_paragraph(v->near, v->chunks, i);
-    }
     litryn_text_cursor at = {0};
-    return litryn_text_cursor_paragraph(&at, v->chunks, i);
+    return litryn_text_cursor_paragraph(litryn_text_view_cursor(v, &at), v->chunks, i);
 }
 
 /* The bytes [at, at + length) of the text, which lie together where one paragraph holds them; NULL

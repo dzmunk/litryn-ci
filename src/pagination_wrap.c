@@ -67,30 +67,16 @@ litryn_result litryn_flow_wrap_room(litryn_publishing_flow_result *r, size_t col
         &((const litryn_publishing_flow_column *)r->columns.data)[column];
     *count = 0;
     *below = used;
+    if (c->area_of)
+    {
+        *out = PLACE_WRAP_NONE; /* A footnote area takes no wrap. */
+        return LITRYN_OK;
+    }
     const litryn_publishing_wrap_block *reaching = NULL;
     size_t block_count = 0;
     TRY(column_wrap_blocks(r, column, &reaching, &block_count));
-    if (c->area_of)
-    {
-        /* A footnote area takes no wrap; one reaching into it, which text layout refuses
-         * (3159), is the plan's error. Its blocks are its column's, from that column's top. */
-        const litryn_publishing_flow_column *owner =
-            &((const litryn_publishing_flow_column *)r->columns.data)[c->area_of - 1];
-        const litryn_layout_unit top = c->box.top - owner->box.top;
-        for (size_t k = 0; k < block_count; ++k)
-        {
-            if (reaching[k].bottom > top && reaching[k].top < top + (c->box.bottom - c->box.top))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-        }
-        *out = PLACE_WRAP_NONE;
-        return LITRYN_OK;
-    }
     const litryn_layout_unit width = c->box.right - c->box.left;
     const litryn_layout_unit band = height > 0 ? height : 1;
-    *count = 0;
-    *below = used;
     bool met = false;
     bool next = false;
     /* Only the blocks meeting the band count from here on. */

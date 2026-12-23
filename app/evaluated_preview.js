@@ -124,13 +124,18 @@ const litrynPress = (event, count, place = null, drag = false) => {
     return { key: 'press', shift: shiftKey, unit: false, press };
 };
 // Presses in a row: within half a second and 4 pixels of the one before, as a double click
-// counts (a pointerdown's own `detail` is 0 in some browsers), in the same revision (`text`, its
-// source and revision): the one before is kept across the publications of that revision this page
-// installs, so a double click a completion of pending pages lands between still counts two, and an
-// edit between two presses makes the second a press of its own.
+// counts (a pointerdown's own `detail` is 0 in some browsers), in the same `revision` of its
+// source: the one before is kept across the publications of that revision this page installs, so
+// a double click a completion of pending pages lands between still counts two, and an edit between
+// two presses makes the second a press of its own, but for the one a press brought itself.
 let litrynLastPress = null;
-const litrynPressCount = (event, text) => {
+// The revision a press brought (EDITING "Settings before any text"), and the one it was made in,
+// whose text it still is to a press.
+let litrynBrought = null;
+window.litrynPressBrought = (from, to) => (litrynBrought = { from, to });
+const litrynPressCount = (event, revision) => {
     const last = litrynLastPress;
+    const text = revision === litrynBrought?.to ? litrynBrought.from : revision;
     const near =
         last &&
         last.text === text &&
@@ -172,6 +177,12 @@ const litrynBuildPreview = async (
               // False when the editor leaves the keyboard in a field the person went to.
               selection: (win, person) =>
                   associated() ? rawEditorHost.selection(win, person) : undefined,
+              // The caret was taken away.
+              dropped: (win) => {
+                  if (associated()) rawEditorHost.dropped?.(win);
+              },
+              // Whether a press goes to the editor though nothing typed waits.
+              carries: (win) => associated() && !!rawEditorHost.carries?.(win),
               history: (win, redo) => {
                   if (associated()) rawEditorHost.history(win, redo);
               },
@@ -665,6 +676,7 @@ const litrynBuildPreview = async (
             places: null,
             column: null,
         };
+        editorHost?.dropped(window);
     };
     // Copy, or Cut, of the selection through the editor (Ctrl+C/X, the sink's own copy and cut, a
     // finger's menu).
@@ -863,6 +875,7 @@ const litrynBuildPreview = async (
         selection = expected,
         typed = false,
         word = false,
+        source = '',
     ) => {
         if (!active) return;
         if (!nativeSelection || editController || nativeSelection !== expected) {
@@ -882,7 +895,7 @@ const litrynBuildPreview = async (
                   (action !== 1 &&
                       selection === expected &&
                       (!selection.collapsed || selection.anchor !== selection.focus))
-                : selection.collapsed && !bytes.length
+                : selection.collapsed && !bytes.length && !source
         )
             return;
         if (!action) window.litrynCaret?.inserted(value);
@@ -921,6 +934,7 @@ const litrynBuildPreview = async (
                     () => {
                         if (editController === sending) editController = null;
                     },
+                    source,
                 );
                 continuing = reply.continuing === true;
                 if (reply.committed) {
@@ -1060,14 +1074,14 @@ const litrynBuildPreview = async (
                 // An empty margin holds the same opaque selection through committed input
                 // as a text caret. A keydown alone never supplies its first text.
                 selection: () => nativeSelection ?? marginPlace,
-                submit: (value, selection, bytes, typed = false) => {
+                submit: (value, selection, bytes, typed = false, source = '') => {
                     if (marginPlace && selection === marginPlace) {
                         const { page, field } = marginPlace;
                         dropCaret();
                         editorHost.marginTyped(window, page, field, value);
                         return;
                     }
-                    void submit(value, 0, selection, bytes, selection, typed);
+                    void submit(value, 0, selection, bytes, selection, typed, false, source);
                 },
                 report: line,
                 pending: () => !marginPlace && handOverEdit(),
@@ -1192,8 +1206,9 @@ const litrynBuildPreview = async (
                 return;
             }
             if (event.ctrlKey || event.altKey || event.metaKey) {
+                // The browser's paste, and with Shift its paste of the text alone.
+                if (chordLetter(event) === 'v') return;
                 const letter = controlLetter(event);
-                if (letter === 'v') return;
                 event.preventDefault();
                 if (letter === 'a') {
                     if (!event.isTrusted || event.isComposing || !active) return;
@@ -1579,12 +1594,15 @@ const litrynBuildPreview = async (
         // A press at a point: the caret there, the unit `count` presses select, or Shift's
         // extension; `drag` lets a held button go on extending it. On a pending page it waits.
         // One made while what was typed before it lands waits for that, and goes then to the same
-        // place in the text.
+        // place in the text; so does one the editor carries.
         const pressAt = (event, count, drag = true) => {
             inputTransport?.moved();
-            if (pendingInput()) {
-                const press = litrynPress(event, count, pressed(event), drag);
-                if (press) editorHost.pending(window, 'move', press);
+            const waits = pendingInput();
+            const press =
+                (waits || editorHost?.carries(window)) &&
+                litrynPress(event, count, pressed(event), drag);
+            if (press) editorHost.pending(window, 'move', press);
+            if (press || waits) {
                 // The press took focus, but the selection has not moved yet. Reporting a
                 // selection here would cancel the continuation that just took the press.
                 focusSink();

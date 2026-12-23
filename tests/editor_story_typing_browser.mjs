@@ -20,7 +20,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { openSourcePane, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
-import { caretAtOffset } from './story_fixture.mjs';
+import { caretAtOffset, storySource } from './story_fixture.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -92,7 +92,7 @@ try {
             const point = await pagePoint(page, x, y);
             await b.click(point.x, point.y);
         };
-        const inStory = (text) => blank.replace('\\paginate(text){}', `\\paginate(text){${text}}`);
+        const inStory = (text) => storySource('', text);
         const undoTo = async (expected, limit = 200) => {
             for (let i = 0; i < limit && (await source()) !== expected; i++) {
                 const before = (await state()).cursor;
@@ -133,7 +133,7 @@ try {
         await b.wait(() => preview(`?.selectionState().story==='text'`));
         assert.equal((await state()).cursor, 0, 'opening writes nothing');
 
-        stage = 'the first character goes between the braces';
+        stage = 'the first character goes on a line of its own between the braces';
         await clickPage(0, 2, 1.1);
         await b.type('H');
         await until(inStory('H'));
@@ -161,7 +161,7 @@ try {
         await b.key('Delete');
         await b.wait(async () => !(await source()).includes('world.\n\nSec'));
         await ready();
-        assert((await source()).includes('{H') && (await source()).includes('d}'));
+        assert((await source()).includes('{\nH') && (await source()).includes('d\n}'));
         await undoTo(inStory('Hello world.\n\nSecond'));
 
         stage = 'formatting';
@@ -193,10 +193,9 @@ try {
         await clickPage(0, 2, 1.1);
         await b.key('End');
         for (let i = 0; i < 12; i++) await b.key('Backspace');
-        await until(inStory(''));
+        await until('\\paginate(text){}\n');
         await b.type('Again');
         await until(inStory('Again'));
-        // The emptied story's bytes are the opening bytes; history reaches them again at its start.
         await undoTo(blank);
         while ((await state()).cursor) {
             const before = (await state()).cursor;
@@ -230,7 +229,7 @@ try {
         await b.key('z', ['Control']);
         await until(emptyLines);
 
-        stage = 'Enter on a split empty story keeps its closing brace on its line';
+        stage = 'Enter in an empty story of several lines keeps those after the text';
         const split = inStory('\n');
         await open('split.litryn', split);
         await ready();
@@ -239,19 +238,19 @@ try {
         await b.key('Enter');
         await b.wait(async () => (await source()).includes('\\blankline'));
         await ready();
-        assert((await source()).includes('\\blankline\n}'), await source());
+        assert.equal(await source(), inStory('\\blankline\n\n\\blankline\n'));
         await undoTo(split);
 
         stage = 'Enter at the end of a story keeps the line ending before its brace';
-        const lined = inStory('\nHello.\n');
+        const lined = inStory('Hello.');
         await open('lined.litryn', lined);
         await ready();
         await clickPage(0, 2, 1.1);
         await b.key('End');
         await b.key('Enter');
-        await until(inStory('\nHello.\n\n\\blankline\n'));
+        await until(inStory('Hello.\n\n\\blankline'));
         await b.type('Next');
-        await until(inStory('\nHello.\n\nNext\n'));
+        await until(inStory('Hello.\n\nNext'));
         await undoTo(lined);
 
         // Enter beside a space: the caret stands at the new paragraph's text (past the whitespace
@@ -522,11 +521,8 @@ try {
 
         stage = 'End before a line-final inline picture lands after it, Home before a first one';
         const picture = '\\group(width: 0.15in, height: 0.15in, alt: "Dot"){\\dot}';
-        const pictured = blank.replace(
-            '\\paginate(text){}',
-            '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n' +
-                `\\paginate(text){${picture} Lead ${picture}\\newline()Next}`,
-        );
+        const dot = '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n';
+        const pictured = storySource(dot, `${picture} Lead ${picture}\\newline()Next`);
         await open('picture.litryn', pictured);
         await ready();
         // A click on "Lead" places the caret in the line (one inside a dot, where no glyph stands,
@@ -543,7 +539,7 @@ try {
         await clickPage(0, 1.35, 1.1);
         await b.key('Home');
         await b.key('Delete');
-        await until(pictured.replace(`{${picture} Lead`, '{Lead'));
+        await until(pictured.replace(`\n${picture} Lead`, '\nLead'));
         await ready();
         await undoTo(pictured);
         await ready();
@@ -565,24 +561,20 @@ try {
         stage = 'End after a paragraph-final picture types after it, Home before a first one';
         // No text beside either end of the paragraph: the typed word is written after the last
         // picture's construct, or before the first one's, and the next keys follow it.
-        const edged = blank.replace(
-            '\\paginate(text){}',
-            '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n' +
-                `\\paginate(text){${picture} Lead ${picture}}`,
-        );
+        const edged = storySource(dot, `${picture} Lead ${picture}`);
         await open('edged.litryn', edged);
         await ready();
         await clickPage(0, 1.35, 1.1);
         await b.key('End');
         await b.type('Zed');
-        await until(edged.replace(`Lead ${picture}}`, `Lead ${picture}Zed}`));
+        await until(edged.replace(`Lead ${picture}`, `Lead ${picture}Zed`));
         await ready();
         await undoTo(edged);
         await ready();
         await clickPage(0, 1.35, 1.1);
         await b.key('Home');
         await b.type('Ab');
-        await until(edged.replace(`{${picture} Lead`, `{Ab${picture} Lead`));
+        await until(edged.replace(`\n${picture} Lead`, `\nAb${picture} Lead`));
         await ready();
         await undoTo(edged);
         await ready();
@@ -591,23 +583,20 @@ try {
         // A field in text is one object of its paragraph: End lands after it, typing there ends
         // its name with an empty body first, Enter there writes a paragraph after it, and Enter
         // at its start splits its paragraph before it.
-        const numbered = blank.replace(
-            '\\paginate(text){}',
-            '\\paginate(text){Page \\page-number}',
-        );
+        const numbered = inStory('Page \\page-number');
         await open('numbered.litryn', numbered);
         await ready();
         await clickPage(0, 1.6, 1.1);
         await b.key('End');
         await b.type('Z');
-        await until(numbered.replace('\\page-number}', '\\page-number()Z}'));
+        await until(numbered.replace('\\page-number', '\\page-number()Z'));
         await ready();
         await undoTo(numbered);
         await ready();
         await clickPage(0, 1.6, 1.1);
         await b.key('End');
         await b.key('Enter');
-        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline}'));
+        await until(numbered.replace('\\page-number', '\\page-number\n\n\\blankline'));
         await ready();
         await undoTo(numbered);
         await ready();
@@ -703,11 +692,7 @@ try {
         const longText =
             'Lead tail words run over the measure and on, written long enough that this ' +
             'paragraph wraps onto a second line, where the picture';
-        const wrapped = blank.replace(
-            '\\paginate(text){}',
-            '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n' +
-                `\\paginate(text){${longText} ${picture}}`,
-        );
+        const wrapped = storySource(dot, `${longText} ${picture}`);
         await open('wrapped.litryn', wrapped);
         await ready();
         await clickPage(0, 1.6, 1.1);

@@ -349,6 +349,7 @@ const filesDeps = (fake) => ({
         setBusy: (busy) => (fake.busy = busy),
         turn: () => fake.turn(),
         pending: () => fake.pending,
+        following: () => fake.following ?? 0,
         lost: () => !!fake.lost,
         unjoined: () => fake.unjoined ?? null,
         unanswered: () => fake.unanswered ?? null,
@@ -526,11 +527,19 @@ const ports = {
     },
 };
 const owner = createFilesService(filesDeps(ports));
+// What `work` first posts; it fails where the work ends without posting.
+const posted = async (work) => {
+    let ended = false;
+    const end = () => (ended = true);
+    work.then(end, end);
+    while (!posts.length && !ended) await Promise.resolve();
+    assert(posts.length, `nothing was posted: ${messages.at(-1)}`);
+};
 try {
     const packageBytes = await encodeProject(portable);
     query = deferred();
     const saving = owner.save(true, true);
-    while (!posts.length) await Promise.resolve();
+    await posted(saving);
     assert(ports.busy);
     assert(owner.saving);
     const captured = { ...ports.current, project: packageBytes.toString('base64') };
@@ -552,7 +561,7 @@ try {
     ports.current = fresh();
     query = deferred();
     const oldSave = owner.save(true, true);
-    while (!posts.length) await Promise.resolve();
+    await posted(oldSave);
     const oldCapture = { ...ports.current, project: packageBytes.toString('base64') };
     ports.current = { ...fresh(), document: '2' };
     query.resolve(oldCapture);
@@ -569,7 +578,7 @@ try {
     query = deferred();
     const count = downloads.length;
     const badSave = owner.save(true, true);
-    while (!posts.length) await Promise.resolve();
+    await posted(badSave);
     query.reject(Error('Fixture missing resource'));
     await badSave;
     assert.equal(downloads.length, count);
