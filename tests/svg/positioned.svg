@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="20mm" viewBox="0 0 60 20">
+  <title>A banner whose characters take their own places</title>
+  <g font-family="'Litryn Serif', serif" font-size="6">
+    <text x="4 10 16 22" y="8" rotate="-5 5" dy="0 1 -1">WAVE</text>
+    <text x="30" y="17" text-anchor="middle" dx="1">rising <tspan fill="#7a2e1d" dy="-1 1">and</tspan> falling</text>
+  </g>
+</svg>

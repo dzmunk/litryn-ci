@@ -1,0 +1,16 @@
+\paginate(text){
+\heading{Field notes from the estuary}
+
+We marked the route on \ref(route) and counted the birds at the lookout in \ref(lookout).
+
+\figure(route){}
+
+\figure(lookout){
+\caption{The east bank at low tide.}
+}
+
+\figure(water){
+\rectangle(width: 2in, height: 0.3in, fill: (r: 39, g: 106, b: 128))
+\caption{Water level at the jetty.}
+}
+}
