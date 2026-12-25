@@ -1,0 +1,44 @@
+-- A cover letter to send with the Modern CV, in the same type and colours. Click any line to
+-- type over it; say why this job, why you, and what happens next.
+\document(font-family: "Inter", font-size: 10pt, leading: 15.5pt, space-after: 9pt,
+  margin: (top: 20mm, bottom: 22mm, left: 24mm, right: 24mm))
+\let(ink: (r: 28, g: 32, b: 40), accent: (r: 0, g: 112, b: 120), muted: (r: 104, g: 112, b: 122))
+
+\style(name, font-size: 24pt, leading: 28pt, font-weight: 650, color: ink, tracking: -0.01em,
+  space-after: 2pt)
+\style(role, font-size: 11pt, color: accent, font-weight: 500, space-after: 4pt)
+\style(contact, font-size: 8.5pt, color: muted, stroke: (bottom: (paint: (gray: 25%), width: 0.5pt)),
+  inset: (bottom: 10pt), space-after: 26pt)
+\style(recipient, space-after: 20pt)
+\style(date, color: muted, space-after: 20pt)
+\style(subject, font-weight: 650, color: accent, space-after: 12pt)
+\style(closing, space-before: 12pt, space-after: 26pt)
+\style(signature, font-weight: 650, color: ink)
+
+\paginate(letter){
+\block(name){Maya Lindqvist}
+
+\block(role){Product designer}
+
+\block(contact){maya@lindqvist.example · +46 70 555 01 23 · Gothenburg, Sweden · lindqvist.example}
+
+\block(recipient){Hiring team\newline
+Fjällräven Digital\newline
+Kungsgatan 12, 411 19 Gothenburg}
+
+\block(date){2 February 2027}
+
+\block(subject){Application for Head of Product Design}
+
+Dear hiring team,
+
+I was delighted to see your opening for a Head of Product Design. For nine years I have designed services that people use every day, from ferry tickets to bank accounts, and I would love to bring that experience to a brand I have long admired.
+
+At Northwind Studio I lead a team of six designers and run the design system shared by four product teams. Last year our redesign of a booking app raised completed bookings by 18%, and I am proudest of how we got there: with weekly research, small releases and a team that enjoyed the work.
+
+I would welcome the chance to talk about how I could help your team grow. My CV is attached, and I am free to meet at any time in the next few weeks.
+
+\block(closing){Kind regards,}
+
+\block(signature){Maya Lindqvist}
+}

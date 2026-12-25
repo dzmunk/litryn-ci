@@ -1,0 +1,1117 @@
+#include "authored_reuse_query.h"
+#include "authored_reuse_sequence.h"
+#include <stdlib.h>
+#include <string.h>
+
+litryn_result litryn_reuse_query_lookup_node_ref(const litryn_authored_reuse_result *reuse,
+                                                 reuse_ref ref, reuse_view **out_view,
+                                                 reuse_node **out_node)
+{
+    reuse_view *view;
+    const litryn_u32 slot = ref_slot(ref);
+    if (ref == REUSE_REF_NONE || out_view == NULL || out_node == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    view = catalog_get(reuse, ref_page(ref));
+    if (view == NULL || slot >= view->page->node_count || !bitmap_get(view->occupied_nodes, slot))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_view = view;
+    *out_node = &page_nodes(view->page)[slot];
+    return LITRYN_OK;
+}
+
+litryn_result litryn_reuse_query_public_to_node_ref(const litryn_authored_reuse_result *reuse,
+                                                    litryn_authored_handle handle,
+                                                    reuse_ref *out_ref, reuse_view **out_view,
+                                                    reuse_node **out_node)
+{
+    reuse_ref ref;
+    if (reuse == NULL || handle.index == LITRYN_AUTHORED_INDEX_NONE ||
+        handle.index >= reuse->node_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    ref = pv_get(&reuse->forward_nodes, handle.index);
+    if (ref == 0 || ref == REUSE_REF_NONE ||
+        litryn_reuse_query_lookup_node_ref(reuse, ref, out_view, out_node) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (*out_view == NULL || (*out_view)->reverse_nodes[ref_slot(ref)] != handle.index)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (out_ref != NULL)
+    {
+        *out_ref = ref;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_reuse_query_ref_to_public(const litryn_authored_reuse_result *reuse,
+                                               reuse_ref ref, litryn_authored_handle *out)
+{
+    reuse_view *view;
+    reuse_node *node;
+    const litryn_u32 slot = ref_slot(ref);
+    if (out == NULL || litryn_reuse_query_lookup_node_ref(reuse, ref, &view, &node) != LITRYN_OK ||
+        view->reverse_nodes[slot] == LITRYN_AUTHORED_INDEX_NONE)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)node;
+    out->index = view->reverse_nodes[slot];
+    return LITRYN_OK;
+}
+
+bool litryn_authored_result_has_locators(const litryn_authored_result *result)
+{
+    return result != NULL && result->backend == LITRYN_AUTHORED_BACKEND_REUSE_PROOF &&
+           result->reuse != NULL;
+}
+
+litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *result,
+                                                  litryn_authored_handle handle,
+                                                  litryn_authored_locator *out_locator)
+{
+    if (!litryn_authored_result_has_locators(result) || out_locator == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    reuse_ref ref;
+    reuse_view *view;
+    reuse_node *node;
+    litryn_result status =
+        litryn_reuse_query_public_to_node_ref(result->reuse, handle, &ref, &view, &node);
+    if (status == LITRYN_OK)
+    {
+        *out_locator = (litryn_authored_locator){.domain = result->reuse->domain, .token = ref};
+    }
+    return status;
+}
+
+size_t litryn_authored_reuse_source_count(const litryn_authored_result *result)
+{
+    return result != NULL && result->reuse != NULL ? 1 : 0;
+}
+
+size_t litryn_authored_reuse_node_count(const litryn_authored_result *result)
+{
+    return result != NULL && result->reuse != NULL ? result->reuse->node_count : 0;
+}
+
+bool litryn_authored_reuse_node_live(const litryn_authored_result *result, size_t index)
+{
+    return result != NULL && result->reuse != NULL && index < result->reuse->node_count &&
+           pv_get(&result->reuse->forward_nodes, index) != 0;
+}
+
+litryn_authored_handle litryn_authored_reuse_root(const litryn_authored_result *result)
+{
+    return result != NULL && result->reuse != NULL ? result->reuse->root
+                                                   : litryn_authored_handle_null();
+}
+
+litryn_result litryn_authored_reuse_source(const litryn_authored_result *result, size_t index,
+                                           litryn_authored_source_entry *out_entry)
+{
+    if (result == NULL || result->reuse == NULL || index != 0 || out_entry == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_entry = result->reuse->source;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_reuse_query_group_base(const litryn_authored_reuse_result *reuse,
+                                            litryn_u32 group, litryn_u64 *out_key,
+                                            reuse_rope_item *out_item, size_t *out_base)
+{
+    size_t base = 0;
+    litryn_u32 at = group;
+    /* From the item out: its place in its body, that body's in the item it stands in, and so on. */
+    for (size_t bodies = 0; bodies <= reuse->bodies.count; ++bodies)
+    {
+        const litryn_u64 key = pv_get(&reuse->locators, at);
+        const litryn_u32 id = (litryn_u32)pv_get(&reuse->parents, at);
+        const reuse_body *body = id == 0 ? NULL : body_get(reuse, id);
+        reuse_rope_item item;
+        size_t prefix;
+        if (key == 0 || (id != 0 && body == NULL) ||
+            litryn_reuse_sequence_find_key(body == NULL ? reuse->root_children : body->items, key,
+                                           &item, &prefix, NULL) != LITRYN_OK ||
+            item.group != at || !add_size(base, prefix, &base) ||
+            !add_size(base, item.gap_before, &base) ||
+            (body != NULL && !add_size(base, body->start, &base)))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (bodies == 0)
+        {
+            *out_key = key;
+            *out_item = item;
+        }
+        if (body == NULL)
+        {
+            *out_base = base;
+            return LITRYN_OK;
+        }
+        at = body->group;
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT; /* A body inside itself. */
+}
+
+static litryn_result expand_reuse_origin(const litryn_authored_reuse_result *reuse,
+                                         reuse_origin origin, litryn_authored_origin *out_origin)
+{
+    size_t base = 0;
+    size_t start;
+    if (reuse == NULL || out_origin == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (origin.group != 0)
+    {
+        reuse_rope_item item;
+        litryn_u64 key;
+        if (litryn_reuse_query_group_base(reuse, origin.group, &key, &item, &base) != LITRYN_OK ||
+            origin.relative_start > item.extent ||
+            origin.length > item.extent - origin.relative_start)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    else if (origin.relative_start > reuse->source.length ||
+             origin.length > reuse->source.length - origin.relative_start)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!add_size(base, origin.relative_start, &start))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    *out_origin = (litryn_authored_origin){
+        .source_entry = 0,
+        .start = start,
+        .length = origin.length,
+        .role = origin.role,
+        .occurrence = origin.occurrence,
+    };
+    return LITRYN_OK;
+}
+
+/* Whether a node's children are a body's items (NULL for the document's own when it has none). */
+static bool in_body(const litryn_authored_reuse_result *reuse, const reuse_node *node,
+                    const reuse_rope **out)
+{
+    const bool held = node->children.start == REUSE_BODY_CHILDREN;
+    *out = held ? body_items(reuse, (litryn_u32)node->children.count) : NULL;
+    return held;
+}
+
+size_t litryn_reuse_query_child_count(const litryn_authored_reuse_result *reuse,
+                                      const reuse_node *node)
+{
+    const reuse_rope *items;
+    return !in_body(reuse, node, &items) ? node->children.count
+           : items == NULL               ? 0
+                                         : items->item_count;
+}
+
+litryn_result litryn_reuse_query_body(const litryn_authored_reuse_result *reuse,
+                                      litryn_authored_handle content, litryn_u32 *out)
+{
+    reuse_view *view;
+    reuse_node *node;
+    const litryn_result status =
+        litryn_reuse_query_public_to_node_ref(reuse, content, NULL, &view, &node);
+    if (status == LITRYN_OK)
+    {
+        *out = node->children.start == REUSE_BODY_CHILDREN ? (litryn_u32)node->children.count : 0;
+    }
+    return status;
+}
+
+litryn_result litryn_reuse_query_bytes(const litryn_authored_result *result,
+                                       litryn_authored_handle node, size_t *out_start,
+                                       size_t *out_end)
+{
+    litryn_authored_node_info info;
+    bool found = false;
+    litryn_result status = litryn_authored_result_node(result, node, &info);
+    for (size_t i = 0; status == LITRYN_OK && i < info.origin_count; ++i)
+    {
+        litryn_authored_origin origin;
+        status = litryn_authored_result_origin(result, node, i, &origin);
+        const bool whole = status == LITRYN_OK && origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE &&
+                           origin.occurrence == 0;
+        if (status != LITRYN_OK || (!whole && i != 0))
+        {
+            continue;
+        }
+        if (origin.source_entry != 0 || origin.length > SIZE_MAX - origin.start)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const size_t end = origin.start + origin.length;
+        *out_start = found && *out_start < origin.start ? *out_start : origin.start;
+        *out_end = found && *out_end > end ? *out_end : end;
+        found = found || whole;
+    }
+    return status == LITRYN_OK && info.origin_count == 0 ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+}
+
+litryn_result litryn_authored_reuse_node(const litryn_authored_result *result,
+                                         litryn_authored_handle handle,
+                                         litryn_authored_node_info *out_info)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ref;
+    if (result == NULL || result->reuse == NULL || out_info == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, handle, &ref, &view, &node) !=
+            LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out_info->kind = node->kind;
+    out_info->flags = node->flags;
+    out_info->child_count = litryn_reuse_query_child_count(result->reuse, node);
+    out_info->entry_count = node->entries.count;
+    out_info->reference_count = node->references.count;
+    out_info->origin_count = node->origins.count;
+    out_info->issue_count = node->issues.count;
+    return LITRYN_OK;
+}
+
+/* Reading a leaf skips only the descent. Resolve each child's reference in
+ * the current result even when a whole leaf is shared with another result. */
+static litryn_result sequence_child(const litryn_authored_result *result,
+                                    litryn_authored_handle owner, const reuse_rope *sequence,
+                                    size_t index, litryn_authored_child_reader *reader,
+                                    litryn_authored_handle *out_child)
+{
+    const reuse_rope *leaf;
+    size_t slot;
+    if (litryn_reuse_sequence_leaf(sequence, index, &leaf, &slot, NULL) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (reader)
+    {
+        *reader = (litryn_authored_child_reader){.result = result,
+                                                 .owner = owner,
+                                                 .sequence = sequence,
+                                                 .leaf = leaf,
+                                                 .first = index - slot};
+    }
+    return litryn_reuse_query_ref_to_public(result->reuse, leaf->items[slot].child, out_child);
+}
+
+litryn_result litryn_authored_reuse_child(const litryn_authored_result *result,
+                                          litryn_authored_handle owner, size_t index,
+                                          litryn_authored_child_reader *reader,
+                                          litryn_authored_handle *out_child)
+{
+    if (!result || !result->reuse || !out_child)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (reader && reader->result == result && litryn_authored_handle_equal(reader->owner, owner))
+    {
+        const reuse_rope *leaf = reader->leaf;
+        if (index >= reader->first && index - reader->first < leaf->item_count)
+        {
+            const reuse_ref ref = leaf->items[index - reader->first].child;
+            return litryn_reuse_query_ref_to_public(result->reuse, ref, out_child);
+        }
+        return sequence_child(result, owner, reader->sequence, index, reader, out_child);
+    }
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref owner_ref;
+    if (litryn_reuse_query_public_to_node_ref(result->reuse, owner, &owner_ref, &view, &node) !=
+        LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const reuse_rope *items;
+    if (in_body(result->reuse, node, &items))
+    {
+        return sequence_child(result, owner, items, index, reader, out_child);
+    }
+    if (index >= node->children.count || node->children.start + index >= view->page->child_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const reuse_ref target = page_children(view->page)[node->children.start + index];
+    return litryn_reuse_query_ref_to_public(result->reuse, target, out_child);
+}
+
+litryn_result litryn_authored_reuse_entry(const litryn_authored_result *result,
+                                          litryn_authored_handle owner, size_t index,
+                                          litryn_authored_entry *out_entry)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    reuse_entry entry;
+    if (result == NULL || result->reuse == NULL || out_entry == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, owner, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        index >= node->entries.count || node->entries.start + index >= view->page->entry_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    entry = page_entries(view->page)[node->entries.start + index];
+    out_entry->kind = entry.kind;
+    return litryn_reuse_query_ref_to_public(result->reuse, entry.target, &out_entry->target);
+}
+
+litryn_result litryn_authored_reuse_reference(const litryn_authored_result *result,
+                                              litryn_authored_handle owner, size_t index,
+                                              litryn_authored_reference *out_reference)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    reuse_reference reference;
+    if (result == NULL || result->reuse == NULL || out_reference == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, owner, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        index >= node->references.count ||
+        node->references.start + index >= view->page->reference_count_records)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    reference = page_references(view->page)[node->references.start + index];
+    out_reference->kind = reference.kind;
+    return litryn_reuse_query_ref_to_public(result->reuse, reference.target,
+                                            &out_reference->target);
+}
+
+litryn_result litryn_authored_reuse_origin(const litryn_authored_result *result,
+                                           litryn_authored_handle owner, size_t index,
+                                           litryn_authored_origin *out_origin)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_origin == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, owner, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        index >= node->origins.count || node->origins.start + index >= view->page->origin_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return expand_reuse_origin(result->reuse, page_origins(view->page)[node->origins.start + index],
+                               out_origin);
+}
+
+litryn_result litryn_authored_reuse_issue(const litryn_authored_result *result,
+                                          litryn_authored_handle owner, size_t index,
+                                          litryn_authored_issue *out_issue)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    reuse_issue issue;
+    if (result == NULL || result->reuse == NULL || out_issue == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, owner, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        index >= node->issues.count || node->issues.start + index >= view->page->issue_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    issue = page_issues(view->page)[node->issues.start + index];
+    out_issue->domain = issue.domain;
+    out_issue->code = issue.code;
+    out_issue->has_origin = issue.origin != LITRYN_AUTHORED_INDEX_NONE;
+    out_issue->origin = (litryn_authored_origin){0};
+    return !out_issue->has_origin
+               ? LITRYN_OK
+               : expand_reuse_origin(result->reuse, page_origins(view->page)[issue.origin],
+                                     &out_issue->origin);
+}
+
+static litryn_result fragment_count(const litryn_authored_result *result,
+                                    litryn_authored_handle handle, litryn_authored_kind kind,
+                                    size_t *out_count)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_count == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, handle, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->kind != kind)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_count = node->payload.fragments.fragments_count;
+    return LITRYN_OK;
+}
+
+static litryn_result fragment_get(const litryn_authored_result *result,
+                                  litryn_authored_handle handle, litryn_authored_kind kind,
+                                  size_t index, bool string, void *out_fragment)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    reuse_fragment fragment;
+    litryn_authored_origin primary;
+    litryn_authored_origin secondary = {0};
+    if (result == NULL || result->reuse == NULL || out_fragment == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, handle, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->kind != kind || index >= node->payload.fragments.fragments_count ||
+        node->payload.fragments.fragments_start + index >= view->page->fragment_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    fragment = page_fragments(view->page)[node->payload.fragments.fragments_start + index];
+    if (fragment.primary_origin >= view->page->origin_count ||
+        expand_reuse_origin(result->reuse, page_origins(view->page)[fragment.primary_origin],
+                            &primary) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (fragment.secondary_origin != LITRYN_AUTHORED_INDEX_NONE &&
+        (fragment.secondary_origin >= view->page->origin_count ||
+         expand_reuse_origin(result->reuse, page_origins(view->page)[fragment.secondary_origin],
+                             &secondary) != LITRYN_OK))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (string)
+    {
+        litryn_authored_string_fragment *out = out_fragment;
+        *out = (litryn_authored_string_fragment){
+            .kind = (litryn_authored_string_fragment_kind)fragment.kind,
+            .value = fragment.value,
+            .origin = primary,
+            .has_secondary_origin = fragment.secondary_origin != LITRYN_AUTHORED_INDEX_NONE,
+            .secondary_origin = secondary,
+        };
+    }
+    else
+    {
+        litryn_authored_text_fragment *out = out_fragment;
+        *out = (litryn_authored_text_fragment){
+            .kind = (litryn_authored_text_fragment_kind)fragment.kind,
+            .value = fragment.value,
+            .origin = primary,
+            .has_secondary_origin = fragment.secondary_origin != LITRYN_AUTHORED_INDEX_NONE,
+            .secondary_origin = secondary,
+        };
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_text_fragment_count(const litryn_authored_result *result,
+                                                        litryn_authored_handle text,
+                                                        size_t *out_count)
+{
+    return fragment_count(result, text, LITRYN_AUTHORED_TEXT, out_count);
+}
+
+litryn_result litryn_authored_reuse_text_fragment(const litryn_authored_result *result,
+                                                  litryn_authored_handle text, size_t index,
+                                                  litryn_authored_text_fragment *out_fragment)
+{
+    return fragment_get(result, text, LITRYN_AUTHORED_TEXT, index, false, out_fragment);
+}
+
+litryn_result litryn_authored_reuse_string_fragment_count(const litryn_authored_result *result,
+                                                          litryn_authored_handle string,
+                                                          size_t *out_count)
+{
+    return fragment_count(result, string, LITRYN_AUTHORED_STRING_LITERAL, out_count);
+}
+
+litryn_result litryn_authored_reuse_string_fragment(const litryn_authored_result *result,
+                                                    litryn_authored_handle string, size_t index,
+                                                    litryn_authored_string_fragment *out_fragment)
+{
+    return fragment_get(result, string, LITRYN_AUTHORED_STRING_LITERAL, index, true, out_fragment);
+}
+
+litryn_result litryn_authored_reuse_configuration(const litryn_authored_result *result,
+                                                  litryn_authored_handle document,
+                                                  litryn_authored_configuration_info *out_info)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_info == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, document, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->kind != LITRYN_AUTHORED_DOCUMENT)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_info = node->payload.configuration;
+    return LITRYN_OK;
+}
+
+static litryn_result public_name_to_ref(const litryn_authored_reuse_result *reuse,
+                                        litryn_authored_name name, reuse_view **out_view,
+                                        reuse_name **out_name)
+{
+    reuse_ref ref;
+    reuse_view *view;
+    litryn_u32 slot;
+    if (reuse == NULL || out_view == NULL || out_name == NULL ||
+        name.index == LITRYN_AUTHORED_INDEX_NONE || name.index >= reuse->name_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    ref = pv_get(&reuse->forward_names, name.index);
+    if (ref == 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    view = catalog_get(reuse, ref_page(ref));
+    if (view == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    slot = ref_slot(ref);
+    if (slot >= view->page->name_count || !bitmap_get(view->occupied_names, slot) ||
+        view->reverse_names[slot] != name.index)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_view = view;
+    *out_name = &page_names(view->page)[slot];
+    return LITRYN_OK;
+}
+
+static litryn_result local_name_to_public(const litryn_authored_reuse_result *reuse,
+                                          reuse_view *view, litryn_u32 local,
+                                          litryn_authored_name *out_name)
+{
+    if (reuse == NULL || view == NULL || out_name == NULL || local >= view->page->name_count ||
+        !bitmap_get(view->occupied_names, local) ||
+        view->reverse_names[local] == LITRYN_AUTHORED_INDEX_NONE)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out_name->index = view->reverse_names[local];
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_name(const litryn_authored_result *result,
+                                         litryn_authored_handle handle,
+                                         litryn_authored_name *out_name)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    litryn_u32 local = LITRYN_AUTHORED_INDEX_NONE;
+    if (result == NULL || result->reuse == NULL || out_name == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, handle, &ignored, &view, &node) !=
+            LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    switch (node->payload_family)
+    {
+        case LITRYN_AUTHORED_PAYLOAD_CONSTRUCT:
+            local = node->payload.construct.name;
+            break;
+        case LITRYN_AUTHORED_PAYLOAD_BINDING:
+        case LITRYN_AUTHORED_PAYLOAD_NAMED:
+            local = node->payload.named.name;
+            break;
+        default:
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return local_name_to_public(result->reuse, view, local, out_name);
+}
+
+litryn_result litryn_authored_reuse_name_segment_count(const litryn_authored_result *result,
+                                                       litryn_authored_name name, size_t *out_count)
+{
+    reuse_view *view;
+    reuse_name *stored;
+    if (result == NULL || result->reuse == NULL || out_count == NULL ||
+        public_name_to_ref(result->reuse, name, &view, &stored) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_count = stored->segments.count;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_name_segment(const litryn_authored_result *result,
+                                                 litryn_authored_name name, size_t index,
+                                                 litryn_authored_origin *out_origin)
+{
+    reuse_view *view;
+    reuse_name *stored;
+    reuse_name_segment segment;
+    if (result == NULL || result->reuse == NULL || out_origin == NULL ||
+        public_name_to_ref(result->reuse, name, &view, &stored) != LITRYN_OK ||
+        index >= stored->segments.count ||
+        stored->segments.start + index >= view->page->name_segment_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    segment = page_name_segments(view->page)[stored->segments.start + index];
+    if (segment.origin >= view->page->origin_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return expand_reuse_origin(result->reuse, page_origins(view->page)[segment.origin], out_origin);
+}
+
+litryn_result litryn_authored_reuse_lua(const litryn_authored_result *result,
+                                        litryn_authored_handle raw,
+                                        litryn_authored_lua_info *out_info)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_info == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, raw, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_LUA)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out_info->complete = node->payload.lua.complete;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_construct(const litryn_authored_result *result,
+                                              litryn_authored_handle construct,
+                                              litryn_authored_construct_info *out_info)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_info == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, construct, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_CONSTRUCT)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out_info->has_name = node->payload.construct.name != LITRYN_AUTHORED_INDEX_NONE;
+    out_info->name = (litryn_authored_name){LITRYN_AUTHORED_INDEX_NONE};
+    out_info->core_form = node->payload.construct.core_form;
+    out_info->complete = (node->flags & LITRYN_AUTHORED_NODE_INCOMPLETE) == 0;
+    return !out_info->has_name
+               ? LITRYN_OK
+               : local_name_to_public(result->reuse, view, node->payload.construct.name,
+                                      &out_info->name);
+}
+
+litryn_result litryn_authored_reuse_number(const litryn_authored_result *result,
+                                           litryn_authored_handle number,
+                                           litryn_authored_number_info *out_info)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_info == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, number, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_NUMBER)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_info = node->payload.number.info;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_scalar(const litryn_authored_result *result,
+                                           litryn_authored_handle scalar, litryn_u32 *out_value)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_value == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, scalar, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_SCALAR)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_value = node->payload.scalar.value;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_operator(const litryn_authored_result *result,
+                                             litryn_authored_handle expression,
+                                             litryn_authored_operator *out_operator)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_operator == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, expression, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_EXPRESSION)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_operator = node->payload.expression.operator_kind;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_missing(const litryn_authored_result *result,
+                                            litryn_authored_handle missing,
+                                            litryn_authored_missing_kind *out_kind,
+                                            bool *out_has_expected_byte,
+                                            unsigned char *out_expected_byte)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_kind == NULL ||
+        out_has_expected_byte == NULL || out_expected_byte == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, missing, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_MISSING)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_kind = node->payload.missing.kind;
+    *out_has_expected_byte = node->payload.missing.has_expected_byte;
+    *out_expected_byte = node->payload.missing.expected_byte;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_invalid(const litryn_authored_result *result,
+                                            litryn_authored_handle invalid,
+                                            litryn_authored_invalid_kind *out_kind)
+{
+    reuse_view *view;
+    reuse_node *node;
+    reuse_ref ignored;
+    if (result == NULL || result->reuse == NULL || out_kind == NULL ||
+        litryn_reuse_query_public_to_node_ref(result->reuse, invalid, &ignored, &view, &node) !=
+            LITRYN_OK ||
+        node->payload_family != LITRYN_AUTHORED_PAYLOAD_INVALID)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    (void)view;
+    *out_kind = node->payload.invalid.kind;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_reuse_query_between(const litryn_authored_result *result,
+                                         litryn_authored_handle content, litryn_authored_range *out)
+{
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(result, content, &info);
+    for (size_t i = 0; status == LITRYN_OK && i < info.origin_count; ++i)
+    {
+        litryn_authored_origin origin;
+        status = litryn_authored_result_origin(result, content, i, &origin);
+        if (status == LITRYN_OK && origin.role == LITRYN_AUTHORED_ORIGIN_BODY)
+        {
+            *out = (litryn_authored_range){.start = origin.start, .count = origin.length};
+            return LITRYN_OK;
+        }
+    }
+    return status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+}
+
+litryn_result litryn_authored_reuse_children_before(const litryn_authored_result *result,
+                                                    litryn_authored_handle owner, size_t position,
+                                                    size_t *out)
+{
+    reuse_view *view;
+    reuse_node *node = NULL;
+    const reuse_rope *items;
+    litryn_authored_node_info info;
+    if (out == NULL || litryn_authored_result_node(result, owner, &info) != LITRYN_OK ||
+        (result->reuse != NULL && litryn_reuse_query_public_to_node_ref(result->reuse, owner, NULL,
+                                                                        &view, &node) != LITRYN_OK))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (node != NULL && in_body(result->reuse, node, &items))
+    {
+        /* From where the body's items start: the document's own at byte 0. */
+        const reuse_body *body = body_get(result->reuse, (litryn_u32)node->children.count);
+        size_t from = 0;
+        if (body != NULL)
+        {
+            litryn_u64 key;
+            reuse_rope_item item;
+            if (litryn_reuse_query_group_base(result->reuse, body->group, &key, &item, &from) !=
+                LITRYN_OK)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            from += body->start; /* Inside the item. */
+        }
+        *out = position <= from ? 0 : litryn_reuse_sequence_count_before(items, position - from);
+        return LITRYN_OK;
+    }
+    size_t low = 0;
+    size_t high = info.child_count;
+    while (low < high)
+    {
+        const size_t middle = low + (high - low) / 2;
+        litryn_authored_child_span child;
+        const litryn_result status =
+            litryn_authored_reuse_child_span(result, owner, middle, &child);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        low = child.start < position ? middle + 1 : low;
+        high = child.start < position ? high : middle;
+    }
+    *out = low;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_reuse_child_span(const litryn_authored_result *result,
+                                               litryn_authored_handle owner, size_t index,
+                                               litryn_authored_child_span *out)
+{
+    litryn_authored_child_span span = {0};
+    litryn_authored_node_info info;
+    if (out == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result status = litryn_authored_result_child(result, owner, index, &span.child);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(result, span.child, &info);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_reuse_query_bytes(result, span.child, &span.start, &span.end);
+    }
+    if (status == LITRYN_OK)
+    {
+        span.issues = (info.flags & (LITRYN_AUTHORED_NODE_HAS_ISSUES |
+                                     LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES)) != 0;
+        *out = span;
+    }
+    return status;
+}
+
+litryn_result litryn_authored_reuse_call(const litryn_authored_result *result,
+                                         litryn_authored_handle node, litryn_authored_origin *out)
+{
+    litryn_authored_node_info info;
+    if (out == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result status = litryn_authored_result_node(result, node, &info);
+    for (size_t i = 0; status == LITRYN_OK && i < info.origin_count; ++i)
+    {
+        litryn_authored_origin origin;
+        status = litryn_authored_result_origin(result, node, i, &origin);
+        if (status == LITRYN_OK && origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
+        {
+            *out = origin;
+            return LITRYN_OK;
+        }
+    }
+    return status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+}
+
+litryn_result litryn_authored_reuse_child_at(const litryn_authored_result *result,
+                                             litryn_authored_handle owner, size_t position,
+                                             size_t *index, litryn_authored_handle *child)
+{
+    litryn_authored_node_info info;
+    if (index == NULL || child == NULL || position == SIZE_MAX ||
+        litryn_authored_result_node(result, owner, &info) != LITRYN_OK)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *index = info.child_count;
+    *child = litryn_authored_handle_null();
+    size_t end = 0;
+    litryn_authored_handle last;
+    litryn_authored_origin own = {0};
+    litryn_result status = litryn_authored_reuse_children_before(result, owner, position + 1, &end);
+    if (status != LITRYN_OK || end == 0)
+    {
+        return status;
+    }
+    status = litryn_authored_result_child(result, owner, end - 1, &last);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_reuse_call(result, last, &own);
+    }
+    if (status == LITRYN_OK && own.start == position)
+    {
+        *index = end - 1;
+        *child = last;
+    }
+    return status;
+}
+
+litryn_result litryn_authored_reuse_content_path(const litryn_authored_result *result, size_t start,
+                                                 size_t length, litryn_vector *out)
+{
+    litryn_authored_body body = {0};
+    if (result == NULL || result->reuse == NULL || out == NULL ||
+        out->element_size != sizeof(body) || start > result->reuse->source.length ||
+        length > result->reuse->source.length - start)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    body.content = result->reuse->content;
+    body.end = result->reuse->source.length;
+    litryn_result status = litryn_vector_append(out, &body, 1);
+    litryn_authored_handle at = body.content;
+    for (bool inside = true; status == LITRYN_OK && inside;)
+    {
+        /* The child or entry of `at` around the bytes: the last one starting before them. */
+        litryn_authored_node_info info;
+        size_t before = 0;
+        inside = false;
+        status = litryn_authored_result_node(result, at, &info);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_reuse_children_before(result, at, start, &before);
+        }
+        for (size_t i = before == 0; status == LITRYN_OK && !inside && i <= info.entry_count; ++i)
+        {
+            litryn_authored_entry inner = {0};
+            status = i == 0 ? litryn_authored_result_child(result, at, before - 1, &inner.target)
+                            : litryn_authored_result_entry(result, at, i - 1, &inner);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_reuse_query_bytes(result, inner.target, &body.start, &body.end);
+            }
+            inside = status == LITRYN_OK && body.start < start && start + length < body.end;
+            at = inside ? inner.target : at;
+        }
+        if (inside)
+        {
+            status = litryn_authored_result_node(result, at, &info);
+        }
+        litryn_authored_range between = {0};
+        if (status == LITRYN_OK && inside && info.kind == LITRYN_AUTHORED_CONTENT &&
+            litryn_reuse_query_between(result, at, &between) == LITRYN_OK &&
+            start >= between.start && start - between.start <= between.count &&
+            length <= between.count - (start - between.start))
+        {
+            body.content = at;
+            status = litryn_vector_append(out, &body, 1);
+        }
+    }
+    return status;
+}
+
+reuse_ref litryn_reuse_query_name(const reuse_view *view, const reuse_node *node)
+{
+    litryn_u32 local = LITRYN_AUTHORED_INDEX_NONE;
+    if (node->payload_family == LITRYN_AUTHORED_PAYLOAD_CONSTRUCT)
+    {
+        local = node->payload.construct.name;
+    }
+    else if (node->payload_family == LITRYN_AUTHORED_PAYLOAD_BINDING ||
+             node->payload_family == LITRYN_AUTHORED_PAYLOAD_NAMED)
+    {
+        local = node->payload.named.name;
+    }
+    return local == LITRYN_AUTHORED_INDEX_NONE ? REUSE_REF_NONE : make_ref(view->page->id, local);
+}
+
+/* A node's children and then its entries' targets on a stack, the first on top. */
+static litryn_result push_inner(const litryn_authored_reuse_result *reuse, const reuse_view *view,
+                                const reuse_node *node, litryn_vector *stack)
+{
+    const size_t mark = stack->length;
+    const reuse_rope *items;
+    litryn_result status = LITRYN_OK;
+    if (in_body(reuse, node, &items))
+    {
+        reuse_rope_cursor cursor;
+        reuse_rope_item item;
+        status = litryn_reuse_sequence_cursor_init(items, &cursor);
+        while (status == LITRYN_OK &&
+               litryn_reuse_sequence_cursor_next(&cursor, &item) == LITRYN_OK)
+        {
+            status = litryn_vector_append(stack, &item.child, 1);
+        }
+    }
+    else if (node->children.count != 0)
+    {
+        status = litryn_vector_append(stack, page_children(view->page) + node->children.start,
+                                      node->children.count);
+    }
+    for (size_t i = 0; status == LITRYN_OK && i < node->entries.count; ++i)
+    {
+        const reuse_ref target = page_entries(view->page)[node->entries.start + i].target;
+        status = litryn_vector_append(stack, &target, 1);
+    }
+    for (size_t low = mark, high = stack->length; status == LITRYN_OK && low + 1 < high; ++low)
+    {
+        reuse_ref *refs = stack->data;
+        const reuse_ref last = refs[--high];
+        refs[high] = refs[low];
+        refs[low] = last;
+    }
+    return status;
+}
+
+litryn_result litryn_reuse_query_collect_subtree(const litryn_authored_reuse_result *reuse,
+                                                 reuse_ref root, litryn_vector *nodes,
+                                                 litryn_vector *names, litryn_vector *bodies)
+{
+    litryn_vector stack;
+    litryn_result status =
+        litryn_vector_init(&stack, reuse->domain->allocator, sizeof(reuse_ref), alignof(reuse_ref));
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    status = litryn_vector_append(&stack, &root, 1);
+    while (status == LITRYN_OK && stack.length != 0)
+    {
+        const reuse_ref ref = ((const reuse_ref *)stack.data)[--stack.length];
+        reuse_view *view;
+        reuse_node *node;
+        status = litryn_reuse_query_lookup_node_ref(reuse, ref, &view, &node);
+        if (status != LITRYN_OK)
+        {
+            break;
+        }
+        const reuse_ref name = litryn_reuse_query_name(view, node);
+        status = litryn_vector_append(nodes, &ref, 1);
+        if (status == LITRYN_OK && name != REUSE_REF_NONE)
+        {
+            status = litryn_vector_append(names, &name, 1);
+        }
+        if (status == LITRYN_OK && node->children.start == REUSE_BODY_CHILDREN)
+        {
+            const litryn_u32 body = (litryn_u32)node->children.count;
+            status = litryn_vector_append(bodies, &body, 1);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = push_inner(reuse, view, node, &stack);
+        }
+    }
+    litryn_vector_destroy(&stack);
+    return status;
+}

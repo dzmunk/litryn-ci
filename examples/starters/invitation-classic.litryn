@@ -1,0 +1,38 @@
+-- A classic invitation on an A5 card. Click the names, the date or the place to type over them;
+-- the text stays centred in its frame as it grows or shrinks.
+\document(size: a5, font-family: "Crimson Pro", align: center, hyphenate: false)
+\let(cream: (r: 251, g: 247, b: 238), sage: (r: 108, g: 128, b: 104), ink: (r: 52, g: 50, b: 46))
+
+\style(opening, font-size: 10pt, caps: all, tracking: 0.3em, color: sage, space-after: 18pt)
+\style(names, font-size: 40pt, leading: 46pt, italic: true, font-weight: 300, color: ink,
+  space-after: 0pt)
+\style(and, font-size: 18pt, leading: 26pt, italic: true, color: sage, space-after: 0pt)
+\style(invite, font-size: 12pt, leading: 18pt, color: ink, space-before: 20pt, space-after: 20pt)
+\style(date, font-size: 13pt, leading: 18pt, caps: all, tracking: 0.16em, color: ink, space-after: 4pt)
+\style(place, font-size: 12pt, leading: 17pt, color: ink, space-after: 24pt)
+\style(reply, font-size: 9.5pt, leading: 14pt, italic: true, color: sage)
+
+\page(card){
+  \rectangle(area: page, fill: cream)
+  \rectangle(x: 8mm, y: 8mm, width: 132mm, height: 194mm, stroke: (paint: sage, width: 0.6pt))
+  \line(x: 48mm, y: 29mm, to: (x: 18mm, y: 0mm), stroke: (paint: sage, width: 0.6pt))
+  \ellipse(x: 71mm, y: 26mm, width: 6mm, height: 6mm, fill: sage)
+  \line(x: 82mm, y: 29mm, to: (x: 18mm, y: 0mm), stroke: (paint: sage, width: 0.6pt))
+  \frame(invitation, x: 18mm, y: 40mm, width: 112mm, height: 150mm, vertical-align: center){\block(opening){Together with their families}
+
+\block(names){Clara Bennett}
+
+\block(and){and}
+
+\block(names){Tomas Reyes}
+
+\block(invite){request the pleasure of your company\newline at the celebration of their marriage}
+
+\block(date){Saturday 18 September 2027}
+
+\block(date){at three o’clock}
+
+\block(place){St Mary’s Church, Little Hadham\newline and afterwards at Hadham Hall}
+
+\block(reply){Kindly reply by 1 August\newline to clara.tomas@wedding.example}}
+}

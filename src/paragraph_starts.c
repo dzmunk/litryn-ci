@@ -1,0 +1,238 @@
+#include "paragraph_starts.h"
+#include <string.h>
+
+#define TRY(call) \
+    do \
+    { \
+        litryn_result status_ = (call); \
+        if (status_ != LITRYN_OK) \
+            return status_; \
+    } while (0)
+
+/* The start handed to a run, whose equal values are equal bytes: no row is open between two
+ * paragraphs, and it has no padding. */
+typedef struct handed_start
+{
+    litryn_u64 region, pending, due;
+    litryn_layout_unit used, area;
+} handed_start;
+
+static handed_start handed(const litryn_optimizer_cursor *at)
+{
+    return (handed_start){.region = at->region,
+                          .pending = at->pending,
+                          .due = at->due,
+                          .used = at->used,
+                          .area = at->area};
+}
+
+static litryn_optimizer_cursor cursor_of(const handed_start *h)
+{
+    return (litryn_optimizer_cursor){.region = (size_t)h->region,
+                                     .used = h->used,
+                                     .area = h->area,
+                                     .pending = (size_t)h->pending,
+                                     .due = (size_t)h->due};
+}
+
+litryn_result litryn_paragraph_start_runs_init(litryn_paragraph_start_runs *r, litryn_allocator a)
+{
+    r->end = (litryn_optimizer_cursor){0};
+    return litryn_vector_init(&r->runs, a, sizeof(litryn_paragraph_start),
+                              _Alignof(litryn_paragraph_start));
+}
+
+litryn_result litryn_paragraph_start_note(litryn_paragraph_start_runs *r, size_t paragraph,
+                                          const litryn_optimizer_cursor *at,
+                                          const litryn_optimizer_cursor *end)
+{
+    const litryn_paragraph_start *runs = r->runs.data;
+    if (!r->runs.length || runs[r->runs.length - 1].at.region != at->region ||
+        !litryn_optimizer_same_cursor(at, &r->end))
+    {
+        const litryn_paragraph_start run = {.paragraph = paragraph, .at = *at};
+        TRY(litryn_vector_append(&r->runs, &run, 1));
+    }
+    r->end = *end;
+    return LITRYN_OK;
+}
+
+/* The runs found, up to paragraph `past`, the last handing on `next`. */
+static litryn_result append(litryn_driver_build *build, const litryn_paragraph_start_runs *r,
+                            size_t past, handed_start next)
+{
+    const litryn_paragraph_start *runs = r->runs.data;
+    for (size_t k = 0; k < r->runs.length; ++k)
+    {
+        const bool last = k + 1 == r->runs.length;
+        const size_t end = last ? past : runs[k + 1].paragraph;
+        if (end <= runs[k].paragraph)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const size_t count[LITRYN_DRIVER_SPACES] = {[LITRYN_STARTS_PARAGRAPHS] =
+                                                        end - runs[k].paragraph};
+        const handed_start on = last ? next : handed(&runs[k + 1].at);
+        TRY(litryn_driver_build_chunk(build, 0, count, &on));
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_paragraph_starts_build(litryn_allocator allocator,
+                                            const litryn_paragraph_start_runs *r, size_t paragraphs,
+                                            litryn_driver_sequence **out)
+{
+    const litryn_paragraph_start *runs = r->runs.data;
+    const litryn_optimizer_cursor none = {0};
+    const handed_start top = handed(r->runs.length ? &runs[0].at : &none);
+    litryn_driver_build build;
+    TRY(litryn_driver_build_init(&build, allocator, sizeof(top), &top));
+    litryn_result s = append(&build, r, paragraphs, handed(&r->end));
+    s = s == LITRYN_OK ? litryn_driver_build_commit(&build, out) : s;
+    litryn_driver_build_destroy(&build);
+    return s;
+}
+
+typedef struct splicer
+{
+    const litryn_paragraph_start_runs *runs;
+    size_t first, end, past;
+    handed_start next;
+    const litryn_driver_sequence *cold;
+} splicer;
+
+static litryn_result splice_read(void *user, litryn_u64 name, const unsigned char **value,
+                                 size_t *length, bool *known)
+{
+    (void)user;
+    (void)name;
+    *value = NULL;
+    *length = 0;
+    *known = false;
+    return LITRYN_OK;
+}
+
+static litryn_result splice_make(void *user, litryn_driver_build *build, size_t at, size_t *end,
+                                 unsigned why, const void *prefix, const size_t *bases, bool *made)
+{
+    const splicer *s = user;
+    (void)prefix;
+    (void)bases;
+    *made = why == LITRYN_DRIVER_NAMED && at == s->first && *end == s->end;
+    return *made ? append(build, s->runs, s->past, s->next) : LITRYN_OK;
+}
+
+static litryn_result splice_cold(void *user, litryn_allocator allocator,
+                                 litryn_driver_sequence **cold)
+{
+    const splicer *s = user;
+    (void)allocator;
+    litryn_driver_sequence_hold(s->cold);
+    *cold = (litryn_driver_sequence *)(void *)s->cold;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_paragraph_starts_splice(litryn_allocator scratch,
+                                             const litryn_driver_sequence *last, size_t first,
+                                             size_t end, const litryn_paragraph_start_runs *runs,
+                                             size_t past, const litryn_driver_sequence *cold,
+                                             litryn_driver_sequence **out)
+{
+    const size_t count = litryn_driver_sequence_count(last);
+    if (first >= end || end > count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_driver_reader reader = {0};
+    /* The first run found starts where the runs before it, unchanged, hand on. */
+    const litryn_paragraph_start *found = runs->runs.data;
+    const handed_start *into = litryn_driver_handed_at(last, &reader, first);
+    const handed_start start = handed(runs->runs.length ? &found[0].at : &runs->end);
+    if (!into || memcmp(into, &start, sizeof(start)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    splicer s = {.runs = runs, .first = first, .end = end, .past = past, .cold = cold};
+    if (end < count)
+    {
+        memcpy(&s.next, litryn_driver_handed_at(last, &reader, end), sizeof(s.next));
+    }
+    else
+    {
+        s.next = handed(&runs->end);
+    }
+    litryn_vector positions;
+    TRY(litryn_vector_init(&positions, scratch, sizeof(size_t), _Alignof(size_t)));
+    litryn_result status = litryn_vector_reserve_exact(&positions, end - first);
+    for (size_t k = first; status == LITRYN_OK && k < end; ++k)
+    {
+        status = litryn_vector_append(&positions, &k, 1);
+    }
+    const litryn_driver_change change = {.positions = positions.data,
+                                         .position_count = positions.length};
+    const litryn_driver_stage stage = {.user = &s,
+                                       .read = splice_read,
+                                       .make = splice_make,
+                                       .verify = cold != NULL,
+                                       .cold = splice_cold};
+    litryn_driver_report report = {0};
+    status = status == LITRYN_OK ? litryn_driver_walk(scratch, last, &change, &stage, &report, out)
+                                 : status;
+    litryn_vector_destroy(&positions);
+    return status == LITRYN_OK && report.outcome != LITRYN_DRIVER_TAKEN
+               ? LITRYN_ERROR_INVALID_ARGUMENT
+               : status;
+}
+
+size_t litryn_paragraph_start_reaching(const litryn_driver_sequence *starts, size_t region,
+                                       size_t *steps)
+{
+    /* Runs ascend by region, those of the notes' bodies, set past every region, last. */
+    litryn_driver_reader reader = {0};
+    size_t low = 0;
+    size_t high = litryn_driver_sequence_count(starts);
+    while (low < high)
+    {
+        const size_t middle = low + (high - low) / 2;
+        const handed_start *at = litryn_driver_handed_at(starts, &reader, middle);
+        ++*steps;
+        if (at->region < region)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    size_t base[LITRYN_DRIVER_SPACES] = {0};
+    (void)litryn_driver_sequence_bases(starts, low, base);
+    return base[LITRYN_STARTS_PARAGRAPHS] ? base[LITRYN_STARTS_PARAGRAPHS] - 1 : 0;
+}
+
+const litryn_optimizer_cursor *litryn_paragraph_start_read(litryn_paragraph_start_reader *r,
+                                                           const litryn_driver_sequence *starts,
+                                                           const litryn_driver_sequence *plans,
+                                                           size_t i)
+{
+    if (r->starts != starts || i < r->paragraph || i >= r->end)
+    {
+        size_t k = litryn_driver_sequence_find(starts, LITRYN_STARTS_PARAGRAPHS, i);
+        litryn_driver_chunk run = {0};
+        const handed_start *top = litryn_driver_handed_at(starts, &r->runs, k);
+        const bool past = litryn_driver_sequence_chunk(starts, k, &run) != LITRYN_OK;
+        r->starts = starts;
+        r->at = top ? cursor_of(top) : (litryn_optimizer_cursor){0};
+        /* Past the last paragraph no step is taken, and the next read finds its run. */
+        r->paragraph = past ? i : run.base[LITRYN_STARTS_PARAGRAPHS];
+        r->end = past ? i : r->paragraph + run.count[LITRYN_STARTS_PARAGRAPHS];
+    }
+    while (r->paragraph < i)
+    {
+        const struct litryn_optimizer_plan *plan =
+            litryn_driver_record_at(plans, &r->plans, r->paragraph++);
+        r->at =
+            plan ? litryn_optimizer_cursor_after(&r->at, litryn_optimizer_plan_step(plan)) : r->at;
+    }
+    return &r->at;
+}

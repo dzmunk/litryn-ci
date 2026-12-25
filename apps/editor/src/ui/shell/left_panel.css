@@ -1,0 +1,50 @@
+/* The Layers tab shows once its part has adopted its stylesheet (ui/pages/layers.css). */
+#layers:not([data-styled]) {
+    visibility: hidden;
+}
+#pages-panel {
+    flex: 0 0 var(--col-left);
+    width: var(--col-left);
+    overflow: hidden;
+    border-right: var(--line-width) solid var(--c-line);
+    background: var(--c-panel);
+}
+/* The left panel's tabs fill it; each tab scrolls, its row of icons kept at the foot. */
+#pages-panel:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+}
+.left-panel__tabs {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.left-panel__tabs > [role='tabpanel'] {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden auto;
+    /* What is scrolled into view stands clear of the icon row at the foot. */
+    scroll-padding-bottom: calc(var(--h-control) + 2 * var(--s-2) + var(--line-width));
+}
+.left-panel__tabs > [role='tabpanel'] > * {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    padding: var(--s-4) var(--s-4) 0;
+}
+/* Each tab's row of icons; Delete stands apart at its end. */
+.left-panel__icons {
+    position: sticky;
+    bottom: 0;
+    order: 1;
+    display: flex;
+    gap: var(--s-1);
+    margin: auto calc(-1 * var(--s-4)) 0;
+    padding: var(--s-2) var(--s-3);
+    border-top: var(--line-width) solid var(--c-line);
+    background: var(--c-panel-head);
+}
+.left-panel__icons [data-icon='trash'] {
+    margin-left: auto;
+}
