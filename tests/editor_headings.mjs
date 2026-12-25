@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import {
+    headingStepChanges,
+    elementStyleChanges,
+    enclosingHeader,
+} from '../apps/editor/src/edits/heading_source.ts';
+import { emptyKind } from '../apps/editor/src/edits/vocabulary_source.ts';
+import { say } from '../apps/editor/src/messages/say.ts';
+const apply = (text, changes) =>
+    changes
+        .slice()
+        .reverse()
+        .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
+
+// Text becomes a heading natively (EDITING "Paragraph kinds"); a caret on an empty line or in an
+// empty paragraph makes it an empty heading with the caret in it, level 1 not written.
+const empty = (text, kind, level) => {
+    const at = text.indexOf('|');
+    const source = text.replace('|', '');
+    const made = emptyKind(source, at, at, kind, level);
+    if (!made) return null;
+    const after = apply(source, made.changes);
+    return `${after.slice(0, made.caret)}|${after.slice(made.caret)}`;
+};
+const heading = (text, level) => empty(text, 'heading', level);
+assert.equal(heading('Lead.\n\n|\nBody.', 2), 'Lead.\n\n\\heading(level: 2){|}\nBody.');
+assert.equal(heading('|', 1), '\\heading{|}');
+assert.equal(heading('a\n\n\\bl|ankline\n\nb', 1), 'a\n\n\\heading{|}\n\nb');
+// Text, a selected range or an empty heading, quote or block is the native command's.
+assert.equal(heading('\\heading{|}', 3), null);
+assert.equal(heading('a\n\\heading(level: 2, style: aside){|}\nb', 1), null);
+assert.equal(empty('a\n\\heading(level: 2){ |}', 'quote'), null);
+assert.equal(heading('\\quote{|}\n\nb', 1), null);
+assert.equal(heading('\\block(lead, color: (r: 1, g: 0, b: 0)){\n|\n}', 1), null);
+assert.equal(heading('Body|', 3), null);
+assert.equal(heading('\\heading{a|}', 3), null);
+assert.equal(emptyKind('\n\n', 0, 1, 'heading', 1), null);
+assert.equal(
+    enclosingHeader('\\list{\\item{a \\strong{b} c}}', 22, ['list']),
+    0,
+    "the list round an item's text, past a format",
+);
+assert.equal(enclosingHeader('\\list{x} y', 10, ['list']), -1, 'none after its body');
+console.log('PASS an empty heading with the caret in it on an empty line or in an empty paragraph');
+
+// A heading's own style: set, replace or clear `style:` in the header at the caret, one change.
+for (const [text, style, expected] of [
+    ['\\heading(level: 2){T}', 'appendix', '\\heading(level: 2, style: appendix){T}'],
+    ['\\heading{T}', 'appendix', '\\heading(style: appendix){T}'],
+    ['\\heading{T}', 'a', '\\heading(style: a){T}'],
+    [
+        '\\heading(level: 2, style: old){T}',
+        'house.lead',
+        '\\heading(level: 2, style: house.lead){T}',
+    ],
+    ['\\heading(level: 2, style: old){T}', '', '\\heading(level: 2){T}'],
+    ['\\heading(style: old, level: 2){T}', '', '\\heading(level: 2){T}'],
+    ['\\heading(style: old){T}', '', '\\heading{T}'],
+    ['x\n  \\heading(level: 1){T}\ny', 's', 'x\n  \\heading(level: 1, style: s){T}\ny'],
+]) {
+    const at = text.indexOf('\\heading') + 3;
+    assert.equal(apply(text, elementStyleChanges(text, at, at, style)), expected);
+}
+for (const [text, at] of [
+    ['\\heading(level: 2){T}', 19],
+    ['plain', 2],
+    ['\\heading(alt: "x"){T}', 3],
+    ['\\heading(level: 2) -- note\n{T}', 3],
+    ['\\listing{T}', 3],
+])
+    assert.throws(() => elementStyleChanges(text, at, at, 's'));
+assert.throws(() => elementStyleChanges('\\heading{T}', 3, 3, '#1'));
+console.log("PASS a heading's own style set, replaced and cleared at the header caret");
+
+// A list's and an item's own style, at the caret in its header; the innermost header holding it.
+for (const [text, find, style, expected] of [
+    ['\\list(kind: numbered){', '\\list', 'steps', '\\list(kind: numbered, style: steps){'],
+    ['\\list{\\item{a}}', '\\list', 'steps', '\\list(style: steps){\\item{a}}'],
+    ['\\list{\\item{a}}', '\\item', 'lead', '\\list{\\item(style: lead){a}}'],
+    ['\\list(style: steps){', '\\list', '', '\\list{'],
+    // A figure's (LANGUAGE §6): its counter options before its kind's `for:` style.
+    ['\\figure{\\image("a.png")}', '\\figure', 'chart', '\\figure(style: chart){\\image("a.png")}'],
+    ['\\figure(kind: plate, style: old){\\a}', '\\figure', '', '\\figure(kind: plate){\\a}'],
+]) {
+    const at = text.indexOf(find) + 2;
+    assert.equal(apply(text, elementStyleChanges(text, at, at, style)), expected);
+}
+console.log("PASS a list's, an item's and a figure's own style at the header caret");
+
+// Promote and Demote step the heading's level by one, at the caret in its text or header; level 1
+// is unwritten, and the ends, a level that is not a number and a caret off a heading refuse.
+const step = (text, at, by) => apply(text, headingStepChanges(text, at, at, by));
+assert.equal(step('\\heading{Title}', 10, 1), '\\heading(level: 2){Title}');
+assert.equal(step('\\heading(level: 2){Title}', 22, -1), '\\heading{Title}');
+assert.equal(
+    step('Body.\n\\heading(method, level: 3){Title}\n', 33, 1),
+    'Body.\n\\heading(method, level: 4){Title}\n',
+);
+assert.equal(step('\\heading(level: 5, style: a){T}', 2, -1), '\\heading(level: 4, style: a){T}');
+for (const [text, by, id] of [
+    ['\\heading{T}', -1, 'edits.heading-top'],
+    ['\\heading(level: 6){T}', 1, 'edits.heading-bottom'],
+    ['\\heading(level: deep){T}', 1, 'edits.heading-level'],
+    ['Plain text.', 1, 'edits.heading-caret'],
+])
+    assert.throws(() => headingStepChanges(text, text.length - 2, text.length - 2, by), {
+        message: say(id),
+    });
+console.log('PASS Promote and Demote step a heading by one level, within 1 to 6');

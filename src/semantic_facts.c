@@ -1,0 +1,422 @@
+/* What one item of a text gives a semantic index (litryn_semantic_facts): its records gathered, a
+ * list of each kind, then one immutable piece of memory that every index of a text holding the
+ * item shares. */
+#include "semantic_index.h"
+#include <stddef.h>
+#include <string.h>
+
+#define TRY(expr) \
+    do \
+    { \
+        const litryn_result status_ = (expr); \
+        if (status_ != LITRYN_OK) \
+            return status_; \
+    } while (0)
+
+/* The lists, in the order they lie in the facts' memory; the names are after them. */
+enum
+{
+    LIST_ENTRIES,
+    LIST_ISSUES,
+    LIST_REFERENCES,
+    LIST_EMPTY_BODIES,
+    LIST_BYLINES,
+    LIST_CALLS,
+    LIST_NOTES,
+    LIST_COLLECTS,
+    LIST_DRAWN,
+    LISTS
+};
+
+litryn_result litryn_semantic_gathering_init(litryn_semantic_gathering *g, litryn_allocator a)
+{
+    *g = (litryn_semantic_gathering){.allocator = a};
+    litryn_held_text_init(&g->text, a);
+#define INIT(list, type) TRY(litryn_vector_init(&g->list, a, sizeof(type), _Alignof(type)))
+    INIT(entries, litryn_semantic_entry);
+    INIT(issues, litryn_semantic_found);
+    INIT(references, litryn_semantic_reference);
+    INIT(empty_bodies, litryn_semantic_empty);
+    INIT(bylines, litryn_semantic_byline);
+    INIT(calls, litryn_semantic_call);
+    INIT(notes, litryn_semantic_note);
+    INIT(collects, litryn_semantic_mark);
+    INIT(drawn, litryn_semantic_drawing);
+#undef INIT
+    return LITRYN_OK;
+}
+
+void litryn_semantic_gathering_destroy(litryn_semantic_gathering *g)
+{
+    litryn_vector_destroy(&g->entries);
+    litryn_vector_destroy(&g->issues);
+    litryn_vector_destroy(&g->references);
+    litryn_vector_destroy(&g->empty_bodies);
+    litryn_vector_destroy(&g->bylines);
+    litryn_vector_destroy(&g->calls);
+    litryn_vector_destroy(&g->notes);
+    litryn_vector_destroy(&g->collects);
+    litryn_vector_destroy(&g->drawn);
+    litryn_held_text_destroy(&g->text);
+}
+
+static bool counted(const litryn_vector *list, litryn_u32 *out)
+{
+    *out = (litryn_u32)list->length;
+    return list->length <= UINT32_MAX;
+}
+
+litryn_result litryn_semantic_gathered(const litryn_semantic_gathering *g,
+                                       litryn_semantic_mark *out)
+{
+    litryn_semantic_mark at = {0};
+    const bool fits = counted(&g->entries, &at.entries) && counted(&g->issues, &at.issues) &&
+                      counted(&g->references, &at.references) &&
+                      counted(&g->empty_bodies, &at.empty_bodies) &&
+                      counted(&g->bylines, &at.bylines) && counted(&g->calls, &at.calls);
+    if (!fits)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    *out = at;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_semantic_gather_note(litryn_semantic_gathering *g, litryn_authored_handle node,
+                                          size_t entry, bool footnote)
+{
+    if (g->collects.length > UINT32_MAX || entry > UINT32_MAX)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    const litryn_semantic_note note = {.node = node,
+                                       .part = (litryn_u32)g->collects.length,
+                                       .entry = (litryn_u32)entry,
+                                       .footnote = footnote};
+    return litryn_vector_append(&g->notes, &note, 1);
+}
+
+litryn_result litryn_semantic_gather_collector(litryn_semantic_gathering *g)
+{
+    litryn_semantic_mark at;
+    TRY(litryn_semantic_gathered(g, &at));
+    return litryn_vector_append(&g->collects, &at, 1);
+}
+
+litryn_result litryn_semantic_gather_bodies(litryn_semantic_gathering *g)
+{
+    if (!g->bodies)
+    {
+        TRY(litryn_semantic_gathered(g, &g->item));
+        g->bodies = true;
+    }
+    return LITRYN_OK;
+}
+
+/* The names of some records laid one after another from `to` on, `used` bytes of them so far; only
+ * counted while `to` is null. */
+typedef struct name_room
+{
+    char *to;
+    size_t used;
+    bool fits;
+} name_room;
+
+/* `*name`, of `length` bytes, laid down NUL-ended and named there. */
+static void lay(name_room *n, const char **name, size_t length)
+{
+    n->fits = n->fits && length < SIZE_MAX - n->used;
+    if (!length || !n->fits)
+    {
+        *name = n->to && *name ? "" : *name;
+        return;
+    }
+    if (n->to)
+    {
+        char *at = n->to + n->used;
+        memcpy(at, *name, length);
+        at[length] = '\0';
+        *name = at;
+    }
+    n->used += length + 1;
+}
+
+/* A name laid down, or the one laid for the record before where it is the same: a list's items
+ * share its style. */
+static void lay_name(name_room *n, const char **name, const char *before)
+{
+    if (before && *name && !strcmp(before, *name))
+    {
+        *name = n->to ? before : *name;
+        return;
+    }
+    lay(n, name, *name ? strlen(*name) : 0);
+}
+
+static void lay_format(name_room *n, litryn_semantic_numbering *format,
+                       const litryn_semantic_numbering *before)
+{
+    if (before && format->length && before->length == format->length &&
+        !memcmp(before->format, format->format, format->length))
+    {
+        format->format = n->to ? before->format : format->format;
+        return;
+    }
+    lay(n, &format->format, format->length);
+}
+
+static void lay_names(void *const list[LISTS], const size_t count[LISTS], name_room *n)
+{
+    litryn_semantic_entry *entries = list[LIST_ENTRIES];
+    for (size_t i = 0; i < count[LIST_ENTRIES]; ++i)
+    {
+        litryn_semantic_entry *e = entries + i;
+        const litryn_semantic_entry *before = i ? e - 1 : NULL;
+        lay_name(n, &e->label, before ? before->label : NULL);
+        lay_name(n, &e->number, before ? before->number : NULL);
+        lay_name(n, &e->style, before ? before->style : NULL);
+        lay_name(n, &e->title, before ? before->title : NULL);
+        lay_name(n, &e->figure_kind, before ? before->figure_kind : NULL);
+        lay_format(n, &e->numbering, before ? &before->numbering : NULL);
+    }
+    litryn_semantic_found *issues = list[LIST_ISSUES];
+    for (size_t i = 0; i < count[LIST_ISSUES]; ++i)
+    {
+        lay_name(n, &issues[i].issue.label, i ? issues[i - 1].issue.label : NULL);
+    }
+    litryn_semantic_reference *references = list[LIST_REFERENCES];
+    for (size_t i = 0; i < count[LIST_REFERENCES]; ++i)
+    {
+        lay_name(n, &references[i].label, i ? references[i - 1].label : NULL);
+    }
+    litryn_semantic_byline *bylines = list[LIST_BYLINES];
+    for (size_t i = 0; i < count[LIST_BYLINES]; ++i)
+    {
+        lay_name(n, &bylines[i].text, i ? bylines[i - 1].text : NULL);
+    }
+    litryn_semantic_call *calls = list[LIST_CALLS];
+    for (size_t i = 0; i < count[LIST_CALLS]; ++i)
+    {
+        lay_name(n, &calls[i].name, i ? calls[i - 1].name : NULL);
+    }
+    litryn_semantic_drawing *drawn = list[LIST_DRAWN];
+    for (size_t i = 0; i < count[LIST_DRAWN]; ++i)
+    {
+        const char *spelling = (const char *)drawn[i].spelling;
+        lay(n, &spelling, drawn[i].length);
+        drawn[i].spelling = (const unsigned char *)spelling;
+    }
+}
+
+/* Where each list goes, the names after them, and all of it. */
+typedef struct facts_layout
+{
+    size_t at[LISTS], names, bytes;
+} facts_layout;
+
+static litryn_result layout_of(const litryn_vector *const from[LISTS], facts_layout *out)
+{
+    void *list[LISTS];
+    size_t count[LISTS];
+    bool fits = true;
+    out->bytes = sizeof(litryn_semantic_facts);
+    for (size_t k = 0; k < LISTS; ++k)
+    {
+        list[k] = from[k]->data;
+        count[k] = from[k]->length;
+        fits = fits && count[k] <= UINT32_MAX;
+        out->at[k] = litryn_semantic_room(&out->bytes, count[k], from[k]->element_size,
+                                          from[k]->alignment, &fits);
+    }
+    name_room names = {.fits = true};
+    lay_names(list, count, &names);
+    fits = fits && names.fits;
+    out->names = litryn_semantic_room(&out->bytes, names.used, 1, 1, &fits);
+    return fits ? LITRYN_OK : LITRYN_ERROR_OVERFLOW;
+}
+
+litryn_result litryn_semantic_gathering_seal(const litryn_semantic_gathering *g, bool shown,
+                                             const litryn_semantic_facts **out)
+{
+    const litryn_vector *const from[LISTS] = {[LIST_ENTRIES] = &g->entries,
+                                              [LIST_ISSUES] = &g->issues,
+                                              [LIST_REFERENCES] = &g->references,
+                                              [LIST_EMPTY_BODIES] = &g->empty_bodies,
+                                              [LIST_BYLINES] = &g->bylines,
+                                              [LIST_CALLS] = &g->calls,
+                                              [LIST_NOTES] = &g->notes,
+                                              [LIST_COLLECTS] = &g->collects,
+                                              [LIST_DRAWN] = &g->drawn};
+    litryn_semantic_mark all;
+    facts_layout l;
+    TRY(litryn_semantic_gathered(g, &all));
+    TRY(layout_of(from, &l));
+    void *memory = NULL;
+    TRY(litryn_allocate(g->allocator, l.bytes, _Alignof(max_align_t), &memory));
+    unsigned char *base = memory;
+    void *list[LISTS];
+    size_t count[LISTS];
+    for (size_t k = 0; k < LISTS; ++k)
+    {
+        list[k] = base + l.at[k];
+        count[k] = from[k]->length;
+        if (count[k])
+        {
+            memcpy(list[k], from[k]->data, count[k] * from[k]->element_size);
+        }
+    }
+    name_room names = {.to = (char *)base + l.names, .fits = true};
+    lay_names(list, count, &names);
+    litryn_semantic_facts *f = memory;
+    *f = (litryn_semantic_facts){.allocator = g->allocator,
+                                 .holders = 1,
+                                 .bytes = l.bytes,
+                                 .entries = list[LIST_ENTRIES],
+                                 .issues = list[LIST_ISSUES],
+                                 .references = list[LIST_REFERENCES],
+                                 .empty_bodies = list[LIST_EMPTY_BODIES],
+                                 .bylines = list[LIST_BYLINES],
+                                 .calls = list[LIST_CALLS],
+                                 .notes = list[LIST_NOTES],
+                                 .collects = list[LIST_COLLECTS],
+                                 .drawn = list[LIST_DRAWN],
+                                 .item = g->bodies ? g->item : all,
+                                 .all = all,
+                                 .note_count = (litryn_u32)count[LIST_NOTES],
+                                 .collect_count = (litryn_u32)count[LIST_COLLECTS],
+                                 .drawn_count = (litryn_u32)count[LIST_DRAWN],
+                                 .shown = shown,
+                                 .deep = g->deep,
+                                 .refers = g->refers};
+    *out = f;
+    return LITRYN_OK;
+}
+
+void litryn_semantic_facts_hold(const litryn_semantic_facts *f)
+{
+    ++((litryn_semantic_facts *)f)->holders;
+}
+
+void litryn_semantic_facts_drop(const litryn_semantic_facts *f)
+{
+    litryn_semantic_facts *held = (litryn_semantic_facts *)f;
+    if (held && !--held->holders)
+    {
+        litryn_deallocate(held->allocator, held, held->bytes, _Alignof(max_align_t));
+    }
+}
+
+static bool same_name(const char *a, const char *b)
+{
+    return !strcmp(a ? a : "", b ? b : "");
+}
+
+static bool same_node(litryn_authored_handle a, litryn_authored_handle b)
+{
+    return litryn_authored_handle_equal(a, b);
+}
+
+static bool origin_same(litryn_authored_origin a, litryn_authored_origin b)
+{
+    return a.source_entry == b.source_entry && a.start == b.start && a.length == b.length &&
+           a.role == b.role && a.occurrence == b.occurrence;
+}
+
+static bool numbering_same(const litryn_semantic_numbering *a, const litryn_semantic_numbering *b)
+{
+    return a->style == b->style && a->reset == b->reset && a->length == b->length &&
+           (!a->length || !memcmp(a->format, b->format, a->length));
+}
+
+static bool mark_same(litryn_semantic_mark a, litryn_semantic_mark b)
+{
+    return a.entries == b.entries && a.issues == b.issues && a.references == b.references &&
+           a.empty_bodies == b.empty_bodies && a.bylines == b.bylines && a.calls == b.calls;
+}
+
+static bool entry_same(const litryn_semantic_entry *a, const litryn_semantic_entry *b)
+{
+    return a->kind == b->kind && same_node(a->node, b->node) &&
+           origin_same(a->in_item, b->in_item) && origin_same(a->label_in_item, b->label_in_item) &&
+           origin_same(a->text_in_item, b->text_in_item) && a->level == b->level &&
+           a->numbered == b->numbered && a->listed == b->listed &&
+           a->pictureless == b->pictureless && a->start == b->start && a->value == b->value &&
+           a->parent == b->parent && a->generated == b->generated &&
+           litryn_semantic_same_made(a->made, b->made) &&
+           numbering_same(&a->numbering, &b->numbering) && same_name(a->label, b->label) &&
+           same_name(a->number, b->number) && same_name(a->style, b->style) &&
+           same_name(a->title, b->title) && same_name(a->figure_kind, b->figure_kind);
+}
+
+static bool issue_same(const litryn_semantic_found *a, const litryn_semantic_found *b)
+{
+    return same_node(a->node, b->node) && a->issue.kind == b->issue.kind &&
+           a->issue.code == b->issue.code && origin_same(a->issue.origin, b->issue.origin) &&
+           same_name(a->issue.label, b->issue.label);
+}
+
+static bool reference_same(const litryn_semantic_reference *a, const litryn_semantic_reference *b)
+{
+    return same_node(a->node, b->node) && origin_same(a->in_item, b->in_item) &&
+           origin_same(a->target_in_item, b->target_in_item) && a->generated == b->generated &&
+           a->link == b->link && a->url == b->url && a->numbered == b->numbered &&
+           a->titled == b->titled && same_name(a->label, b->label);
+}
+
+static bool empty_same(const litryn_semantic_empty *a, const litryn_semantic_empty *b)
+{
+    return same_node(a->node, b->node) && origin_same(a->in_item, b->in_item);
+}
+
+static bool byline_same(const litryn_semantic_byline *a, const litryn_semantic_byline *b)
+{
+    return same_node(a->node, b->node) && a->author == b->author && same_name(a->text, b->text);
+}
+
+static bool call_same(const litryn_semantic_call *a, const litryn_semantic_call *b)
+{
+    return same_name(a->name, b->name) && mark_same(a->first, b->first) &&
+           mark_same(a->end, b->end);
+}
+
+static bool note_same(const litryn_semantic_note *a, const litryn_semantic_note *b)
+{
+    return same_node(a->node, b->node) && a->part == b->part && a->entry == b->entry &&
+           a->footnote == b->footnote && mark_same(a->first, b->first) && mark_same(a->end, b->end);
+}
+
+static bool drawing_same(const litryn_semantic_drawing *a, const litryn_semantic_drawing *b)
+{
+    return a->length == b->length && (!a->length || !memcmp(a->spelling, b->spelling, a->length)) &&
+           origin_same(a->in_item, b->in_item) && a->in_text == b->in_text;
+}
+
+bool litryn_semantic_facts_equal(const litryn_semantic_facts *a, const litryn_semantic_facts *b)
+{
+    if (!a || !b)
+    {
+        return a == b;
+    }
+    bool same = a->deep == b->deep && a->refers == b->refers && mark_same(a->item, b->item) &&
+                mark_same(a->all, b->all) && a->note_count == b->note_count &&
+                a->collect_count == b->collect_count && a->drawn_count == b->drawn_count;
+#define EACH(list, count, same_record) \
+    for (size_t i = 0; same && i < (count); ++i) \
+    { \
+        same = same_record(a->list + i, b->list + i); \
+    }
+    EACH(entries, a->all.entries, entry_same)
+    EACH(issues, a->all.issues, issue_same)
+    EACH(references, a->all.references, reference_same)
+    EACH(empty_bodies, a->all.empty_bodies, empty_same)
+    EACH(bylines, a->all.bylines, byline_same)
+    EACH(calls, a->all.calls, call_same)
+    EACH(notes, a->note_count, note_same)
+    EACH(drawn, a->drawn_count, drawing_same)
+#undef EACH
+    for (size_t i = 0; same && i < a->collect_count; ++i)
+    {
+        same = mark_same(a->collects[i], b->collects[i]);
+    }
+    return same;
+}
