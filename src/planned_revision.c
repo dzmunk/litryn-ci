@@ -1,0 +1,237 @@
+#include "planned_revision.h"
+#include "source_internal.h"
+#include "syntax_evidence.h"
+#include "syntax_internal.h"
+#include "token_store.h"
+#include <string.h>
+
+struct litryn_planned_revision
+{
+    litryn_allocator allocator;
+    litryn_u64 revision;    /* What the edits are made on. */
+    litryn_vector changes;  /* The edits, litryn_text_change. */
+    litryn_vector inserted; /* Their new bytes, one's after the other's. */
+    size_t problems;
+    /* What the edits make; the tokens and the syntax none where they change no byte. */
+    litryn_token_stream *tokens;
+    litryn_syntax_tree *syntax;
+    litryn_authored_result *authored;
+    litryn_authored_sidecar *sidecar;
+    litryn_authored_update_measurement work;
+};
+
+litryn_result litryn_revision_update(const litryn_revision *now, const litryn_text_transition *t,
+                                     litryn_authored_result **out_authored,
+                                     litryn_authored_sidecar **out_sidecar,
+                                     litryn_authored_update_measurement *out_work)
+{
+    litryn_syntax_evidence *evidence = NULL;
+    litryn_result r = litryn_token_stream_update(now->tokens, now->source, t);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_syntax_tree_update_evidenced(now->syntax, now->source, now->tokens, t,
+                                                &evidence);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_authored_update(now->authored, now->sidecar, now->source, now->syntax, now->id,
+                                   t, evidence, out_authored, out_sidecar, out_work);
+    }
+    litryn_syntax_evidence_destroy(evidence);
+    return r;
+}
+
+size_t litryn_revision_problems(const litryn_syntax_tree *syntax,
+                                const litryn_authored_result *authored)
+{
+    return litryn_syntax_tree_diagnostic_count(syntax) +
+           litryn_authored_result_issue_total(authored);
+}
+
+litryn_result litryn_source_problems(litryn_allocator allocator, const litryn_source *source,
+                                     litryn_source_id id, size_t *out)
+{
+    const litryn_u64 revision = litryn_source_revision(source);
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *syntax = NULL;
+    litryn_authored_result *authored = NULL;
+    litryn_result r = litryn_token_stream_create(allocator, &tokens);
+    r = r == LITRYN_OK ? litryn_syntax_tree_create(allocator, &syntax) : r;
+    r = r == LITRYN_OK ? litryn_token_stream_lex(tokens, source, revision) : r;
+    r = r == LITRYN_OK ? litryn_syntax_tree_parse(syntax, source, tokens, revision) : r;
+    r = r == LITRYN_OK ? litryn_authored_lower_full(allocator, source, syntax, id, &authored) : r;
+    *out = r == LITRYN_OK ? litryn_revision_problems(syntax, authored) : 0;
+    litryn_authored_result_destroy(authored);
+    litryn_syntax_tree_destroy(syntax);
+    litryn_token_stream_destroy(tokens);
+    return r;
+}
+
+void litryn_planned_revision_destroy(litryn_planned_revision *p)
+{
+    if (p)
+    {
+        litryn_authored_sidecar_destroy(p->sidecar);
+        litryn_authored_result_destroy(p->authored);
+        litryn_syntax_tree_destroy(p->syntax);
+        litryn_token_stream_destroy(p->tokens);
+        litryn_vector_destroy(&p->inserted);
+        litryn_vector_destroy(&p->changes);
+        litryn_deallocate(p->allocator, p, sizeof(*p), _Alignof(litryn_planned_revision));
+    }
+}
+
+static litryn_result plan_create(litryn_allocator allocator, litryn_u64 revision,
+                                 const litryn_source_edit *edits, size_t count,
+                                 litryn_planned_revision **out)
+{
+    void *memory = NULL;
+    litryn_result r = litryn_allocate(allocator, sizeof(litryn_planned_revision),
+                                      _Alignof(litryn_planned_revision), &memory);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_planned_revision *p = memory;
+    *p = (litryn_planned_revision){.allocator = allocator, .revision = revision};
+    r = litryn_vector_init(&p->changes, allocator, sizeof(litryn_text_change),
+                           _Alignof(litryn_text_change));
+    r = r == LITRYN_OK ? litryn_vector_init(&p->inserted, allocator, 1, 1) : r;
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        const litryn_text_change change = {edits[i].start, edits[i].delete_length,
+                                           edits[i].insert_length};
+        r = litryn_vector_append(&p->changes, &change, 1);
+        r = r == LITRYN_OK
+                ? litryn_vector_append(&p->inserted, edits[i].insert, edits[i].insert_length)
+                : r;
+    }
+    if (r != LITRYN_OK)
+    {
+        litryn_planned_revision_destroy(p);
+        return r;
+    }
+    *out = p;
+    return LITRYN_OK;
+}
+
+/* The source stands at the edits' revision: all that is read from it is updated in place, what it
+ * was held apart, and the two change places. */
+static litryn_result plan_read(litryn_planned_revision *p, const litryn_revision *now,
+                               const litryn_text_transition *t)
+{
+    litryn_result r = litryn_token_stream_hold(now->tokens, &p->tokens);
+    r = r == LITRYN_OK ? litryn_syntax_tree_hold(now->syntax, &p->syntax) : r;
+    r = r == LITRYN_OK ? litryn_revision_update(now, t, &p->authored, &p->sidecar, &p->work) : r;
+    if (r == LITRYN_OK)
+    {
+        p->problems = litryn_revision_problems(now->syntax, p->authored);
+    }
+    if (p->syntax)
+    {
+        litryn_syntax_tree_exchange(now->syntax, p->syntax);
+    }
+    if (p->tokens)
+    {
+        litryn_token_stream_exchange(now->tokens, p->tokens);
+    }
+    return r;
+}
+
+litryn_result litryn_planned_revision_make(litryn_allocator allocator, const litryn_revision *now,
+                                           const litryn_source_edit *edits, size_t count,
+                                           litryn_planned_revision **out)
+{
+    if (!now || !out || (count && !edits))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_u64 revision = litryn_source_revision(now->source);
+    const size_t length = litryn_source_length(now->source);
+    litryn_source_before before;
+    litryn_result r = litryn_source_try(now->source, revision, edits, count, &before);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_planned_revision *p = NULL;
+    r = plan_create(allocator, revision, edits, count, &p);
+    if (r == LITRYN_OK)
+    {
+        const litryn_text_transition t = {revision,        litryn_source_revision(now->source),
+                                          length,          litryn_source_length(now->source),
+                                          p->changes.data, count};
+        p->problems = litryn_revision_problems(now->syntax, now->authored);
+        r = t.new_revision == revision ? LITRYN_OK : plan_read(p, now, &t);
+    }
+    litryn_source_take_back(now->source, &before);
+    if (r != LITRYN_OK)
+    {
+        litryn_planned_revision_destroy(p);
+        return r;
+    }
+    *out = p;
+    return LITRYN_OK;
+}
+
+size_t litryn_planned_revision_problems(const litryn_planned_revision *p)
+{
+    return p->problems;
+}
+
+bool litryn_planned_revision_is(const litryn_planned_revision *p, litryn_u64 revision,
+                                const litryn_source_edit *edits, size_t count)
+{
+    if (!p || p->revision != revision || p->changes.length != count)
+    {
+        return false;
+    }
+    const litryn_text_change *changes = p->changes.data;
+    size_t at = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (changes[i].old_start != edits[i].start ||
+            changes[i].old_length != edits[i].delete_length ||
+            changes[i].new_length != edits[i].insert_length ||
+            (edits[i].insert_length && memcmp((const unsigned char *)p->inserted.data + at,
+                                              edits[i].insert, edits[i].insert_length)))
+        {
+            return false;
+        }
+        at += edits[i].insert_length;
+    }
+    return p->tokens != NULL;
+}
+
+void litryn_planned_revision_take(litryn_planned_revision *p, const litryn_revision *now,
+                                  litryn_authored_result **out_authored,
+                                  litryn_authored_sidecar **out_sidecar,
+                                  litryn_authored_update_measurement *out_work)
+{
+    litryn_token_stream_exchange(now->tokens, p->tokens);
+    litryn_syntax_tree_exchange(now->syntax, p->syntax);
+    *out_authored = p->authored;
+    *out_sidecar = p->sidecar;
+    *out_work = p->work;
+    p->authored = NULL;
+    p->sidecar = NULL;
+}
+
+litryn_result litryn_planned_problems(litryn_allocator allocator, const litryn_revision *now,
+                                      const litryn_source_edit *edits, size_t count,
+                                      size_t *out_before, size_t *out_after)
+{
+    litryn_source_before before;
+    litryn_result r = litryn_source_problems(allocator, now->source, now->id, out_before);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_source_try(now->source, litryn_source_revision(now->source), edits, count,
+                              &before);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_source_problems(allocator, now->source, now->id, out_after);
+        litryn_source_take_back(now->source, &before);
+    }
+    return r;
+}

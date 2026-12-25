@@ -1,0 +1,42 @@
+# Text commands: inserts, code, headings and formats at the caret, on the page or in Source.
+
+text.no-caret Put the caret in text first.
+text.cut-by-keys This browser cuts from the keys only: press Ctrl+X.
+text.copy-by-keys This browser copies from the keys only: press Ctrl+C.
+text.paste-by-keys This browser pastes from the keys only: press Ctrl+V.
+text.link-not-address This link goes to {target} in this document, not to an address.
+text.made-by-document The document makes this text itself, so nothing can go in it: put the caret in text you wrote.
+text.insert-needs-caret Put the caret in text to {made}
+text.insert-needs-document Open a document first
+text.select-to-format Select text to format first.
+text.select-for-script Select text to make it a {script}.
+text.format-needs-selection Select text in a document to format it
+format.refused This selection cannot be formatted.
+format.refused.1 Nothing selected here takes this format: a picture and a line break keep their own look, and a formula takes only a size, a font, a colour and a line under or through it.
+format.refused.2 This text is part of a setting, not of the text, so it cannot be formatted here.
+format.refused.3 Select some text to format it.
+format.refused.4 This text cannot take that format here.
+format.refused.5 This text has a problem to fix first: see Problems.
+format.refused.6 The selection crosses the edge of a list, table, note or link: select text on one side of it.
+format.refused.7 Type some text first, then format it.
+format.refused.9 Select some text, not only the space between words.
+format.refused.10 A comment or a line break is in the way: select only the words, or change the comment in Source.
+format.refused.11 This format also covers text outside the selection and cannot be parted here: select all of that text.
+format.refused.12 A block of code takes a style, a font, a colour, bold and italic for all of it at once: select the whole block. Its alignment and spacing come from its style.
+format.refused.13 A format cannot start or end exactly here: select a little more or less.
+format.refused-typed Text typed here cannot take this format.
+format.refused-typed.10 A comment is in the way, so text typed here cannot take this format: change the comment in Source.
+format.refused-typed.11 This format covers all the text round the caret: select that text to change it.
+text.for-typed for what you type next
+text.for-words for the selected text
+text.for-paragraph for this paragraph
+text.for-paragraphs for the selected paragraphs
+text.figure-image-path Choose a PNG, JPEG, TIFF, PDF or SVG in this project for the figure.
+text.inline-needs-image Place a PNG, JPEG, PDF or SVG with the image tool first, then show it in text.
+text.no-artwork This document has no artwork to show: an artwork is declared in Source, with \artwork.
+text.reference-none Nothing here can be referred to yet: a heading, a figure, a table or an equation can.
+text.reference-unavailable What a reference can name shows once the problems listed under Problems are fixed.
+text.merge-needs-cells Select from one table cell into another to merge them.
+text.table-needs-caret Put the caret in a table cell to change its table.
+text.merge-refused These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.
+text.paragraph-kind-refused These paragraphs cannot be made {kind}: a table cell, a caption and a block of code keep their kind, a list item takes no heading or quotation, and a selection across formatting that spans paragraphs is changed in Source.
