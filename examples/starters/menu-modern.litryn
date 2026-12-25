@@ -1,0 +1,91 @@
+-- A modern café menu in two columns, each dish with its price at the right after a dotted leader.
+-- Click any line to type over it; press Enter after a price to add the next dish.
+\document(font-family: "Source Sans 3", font-size: 14pt, leading: 18pt, space-after: 0pt,
+  margin: (top: 20mm, bottom: 18mm, left: 18mm, right: 18mm))
+\let(espresso: (r: 59, g: 38, b: 28), terracotta: (r: 196, g: 98, b: 59), oat: (r: 247, g: 240, b: 230),
+  muted: (r: 120, g: 104, b: 94))
+
+\artwork(paper){\rectangle(width: 210mm, height: 297mm, fill: oat)}
+
+\style(house, span: all, font-family: "Inter", font-size: 48pt, leading: 54pt, font-weight: 800,
+  tracking: -0.02em, color: espresso, space-after: 2pt)
+\style(tagline, span: all, font-size: 14pt, color: terracotta, space-after: 22pt,
+  stroke: (bottom: (paint: espresso, width: 1.5pt)), inset: (bottom: 12pt))
+\style(for: \heading, font-family: "Inter", font-size: 12pt, leading: 15pt, font-weight: 800,
+  caps: all, tracking: 0.16em, color: terracotta, space-before: 32pt, space-after: 10pt)
+\style(dish, font-weight: 600, color: espresso, space-before: 14pt, keep-with-next: 1,
+  tab-stops: (at: end, align: end, leader: ". "))
+\style(about, font-size: 11pt, leading: 15pt, color: muted)
+\style(note, font-size: 10pt, leading: 14pt, color: muted, align: center, space-before: 24pt)
+
+\paginate(menu, columns: 2, gutter: 12mm, decorations: paper){
+\block(house){Little Ember}
+
+\block(tagline){Coffee, breakfast and lunch · Open every day 8–4}
+
+\heading{Breakfast}
+
+\block(dish){Sourdough toast \tab 4.50}
+
+\block(about){Cultured butter, house jam or marmalade}
+
+\block(dish){Granola bowl \tab 7.00}
+
+\block(about){Yoghurt, poached rhubarb, toasted seeds}
+
+\block(dish){Eggs on toast \tab 8.50}
+
+\block(about){Fried, poached or scrambled, with greens}
+
+\block(dish){Shakshuka \tab 11.00}
+
+\block(about){Baked eggs, peppers, feta, flatbread}
+
+\heading{Lunch}
+
+\block(dish){Soup of the day \tab 7.50}
+
+\block(about){With bread and butter}
+
+\block(dish){Grilled cheese \tab 9.00}
+
+\block(about){Cheddar, kimchi, pickles}
+
+\block(dish){Grain salad \tab 10.50}
+
+\block(about){Farro, roast squash, herbs, tahini}
+
+\heading{Something sweet}
+
+\block(dish){Cardamom bun \tab 3.80}
+
+\block(about){Baked every morning, best before ten}
+
+\block(dish){Olive oil cake \tab 4.20}
+
+\block(about){Orange, almond, crème fraîche}
+
+\heading(break-before: column){Coffee}
+
+\block(dish){Espresso \tab 2.60}
+
+\block(dish){Flat white \tab 3.40}
+
+\block(dish){Cappuccino \tab 3.40}
+
+\block(dish){Filter, ask for today’s \tab 3.20}
+
+\heading{Something else}
+
+\block(dish){Chai latte \tab 3.60}
+
+\block(dish){Loose-leaf tea \tab 3.00}
+
+\block(dish){Fresh orange juice \tab 4.00}
+
+\block(dish){Sparkling elderflower \tab 3.50}
+
+\block(dish){Hot chocolate \tab 3.90}
+
+\block(note){Oat, soy and almond milk at no extra charge. Ask us about allergens: everything is made here, every morning.}
+}

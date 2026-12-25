@@ -1,0 +1,141 @@
+#ifndef LITRYN_PARAGRAPH_STARTS_H
+#define LITRYN_PARAGRAPH_STARTS_H
+#include "chunk_driver.h"
+#include "layout_unit.h"
+#include "litryn/vector.h"
+
+/* Where the paragraphs of a generation start. A plan says what its paragraph adds to the cursor it
+ * starts from and never where it stands, so a start follows from an earlier one and the plans
+ * between. A generation keeps the first start of each run of paragraphs that start in one region,
+ * each where the one before it ended: a sequence of runs beside its sequence of plans. An edit that
+ * moves every later paragraph changes a start a region and no plan. A region holds few paragraphs,
+ * so any start is found by the run that holds it and the few steps before it there. */
+
+typedef struct litryn_optimizer_cursor
+{
+    /* A region at or past the region count is the virtual overset suffix. */
+    size_t region;
+    litryn_layout_unit used;
+    /* Footnotes (litryn_paragraph_flow.note_bodies): the height the region's area takes, its gap
+     * included (zero when empty), the next note line to place, and the end of the note lines owed
+     * (those of every note whose mark is placed); pending < due is a carry. */
+    litryn_layout_unit area;
+    size_t pending, due;
+    /* Text on both sides of a wrap: an open row, the band [row_top, row_top +
+     * row_above + row_below) of the line of its paragraph that opened it in its first stretch,
+     * whose stretch row_next (from one) the paragraph's next line may take at its baseline; `used`
+     * is the row's bottom. row_next zero: none open (always so between paragraphs). */
+    litryn_layout_unit row_top, row_above, row_below;
+    size_t row_next;
+} litryn_optimizer_cursor;
+
+/* Two cursors place what follows alike. */
+static inline bool litryn_optimizer_same_cursor(const litryn_optimizer_cursor *a,
+                                                const litryn_optimizer_cursor *b)
+{
+    return a->region == b->region && a->used == b->used && a->area == b->area &&
+           a->pending == b->pending && a->due == b->due && a->row_next == b->row_next &&
+           (!a->row_next || (a->row_top == b->row_top && a->row_above == b->row_above &&
+                             a->row_below == b->row_below));
+}
+
+/* What a paragraph adds to the cursor it starts from: the regions it goes on by; in the region it
+ * started in, the height it took there and of the note area, and in a later one, where it left that
+ * region; the note lines it placed and those it owes. The same wherever in a region the paragraph
+ * stands, so that a plan holds it and no cursor. */
+static inline litryn_optimizer_cursor
+litryn_optimizer_cursor_step(const litryn_optimizer_cursor *from, const litryn_optimizer_cursor *to)
+{
+    const bool stays = to->region == from->region;
+    return (litryn_optimizer_cursor){.region = to->region - from->region,
+                                     .used = to->used - (stays ? from->used : 0),
+                                     .area = to->area - (stays ? from->area : 0),
+                                     .pending = to->pending - from->pending,
+                                     .due = to->due - from->due};
+}
+
+static inline litryn_optimizer_cursor
+litryn_optimizer_cursor_after(const litryn_optimizer_cursor *from,
+                              const litryn_optimizer_cursor *step)
+{
+    return (litryn_optimizer_cursor){.region = from->region + step->region,
+                                     .used = step->used + (step->region ? 0 : from->used),
+                                     .area = step->area + (step->region ? 0 : from->area),
+                                     .pending = from->pending + step->pending,
+                                     .due = from->due + step->due};
+}
+
+/* What a plans sequence counts: one chunk a paragraph, its record the paragraph's plan. */
+enum
+{
+    LITRYN_PLAN_LINES,
+    LITRYN_PLAN_HYPHENS,
+    LITRYN_PLAN_BEYOND
+};
+
+/* What a starts sequence counts: one chunk a run, handed the start of its first paragraph. */
+enum
+{
+    LITRYN_STARTS_PARAGRAPHS
+};
+
+struct litryn_optimizer_plan;
+/* What a plan's paragraph adds to its start. */
+const litryn_optimizer_cursor *litryn_optimizer_plan_step(const struct litryn_optimizer_plan *);
+
+/* A run being found: its first paragraph and where that starts. */
+typedef struct litryn_paragraph_start
+{
+    size_t paragraph;
+    litryn_optimizer_cursor at;
+} litryn_paragraph_start;
+
+/* Runs found by naming paragraphs in order. */
+typedef struct litryn_paragraph_start_runs
+{
+    litryn_vector runs;
+    litryn_optimizer_cursor end; /* Where the last paragraph named ended. */
+} litryn_paragraph_start_runs;
+
+litryn_result litryn_paragraph_start_runs_init(litryn_paragraph_start_runs *, litryn_allocator);
+/* Paragraphs from `paragraph` on, one or more that start in one region one after another, the
+ * first at `at` and the last ending at `end`: they go on with the last run where they start in its
+ * region at its end, else a run of their own. */
+litryn_result litryn_paragraph_start_note(litryn_paragraph_start_runs *, size_t paragraph,
+                                          const litryn_optimizer_cursor *at,
+                                          const litryn_optimizer_cursor *end);
+
+/* The runs of `paragraphs` paragraphs, all of them named, as a sequence. */
+litryn_result litryn_paragraph_starts_build(litryn_allocator, const litryn_paragraph_start_runs *,
+                                            size_t paragraphs, litryn_driver_sequence **out);
+/* The sequence `last` with its runs [first, end) replaced by those found, which reach up to
+ * paragraph `past`. Under `cold`, the runs found from nothing, it is compared with them. */
+litryn_result litryn_paragraph_starts_splice(litryn_allocator scratch,
+                                             const litryn_driver_sequence *last, size_t first,
+                                             size_t end, const litryn_paragraph_start_runs *,
+                                             size_t past, const litryn_driver_sequence *cold,
+                                             litryn_driver_sequence **out);
+
+/* The first paragraph that ends in `region` or past it, which the next one starts in: where none
+ * does, the last that starts before it. Each run read adds to *steps. */
+size_t litryn_paragraph_start_reaching(const litryn_driver_sequence *starts, size_t region,
+                                       size_t *steps);
+
+/* Reads starts in either direction: the next paragraph's takes one step. Start it at zero. It
+ * borrows both sequences until reset. */
+typedef struct litryn_paragraph_start_reader
+{
+    const litryn_driver_sequence *starts;
+    litryn_driver_reader runs, plans;
+    size_t paragraph, end; /* The paragraph read last, and the end of its run. */
+    litryn_optimizer_cursor at;
+} litryn_paragraph_start_reader;
+
+/* Where paragraph i of a generation starts; at its count, where the last one ended. The reader's
+ * `end` is then the end of the paragraphs, i among them, that start in its region one after
+ * another. */
+const litryn_optimizer_cursor *litryn_paragraph_start_read(litryn_paragraph_start_reader *,
+                                                           const litryn_driver_sequence *starts,
+                                                           const litryn_driver_sequence *plans,
+                                                           size_t i);
+#endif

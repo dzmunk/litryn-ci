@@ -1,0 +1,99 @@
+-- A bold one-page CV: a dark sidebar for contact details and skills beside the main column.
+-- Click any text to type over it; each column grows as you write.
+\document(size: a4, font-family: "Source Sans 3", font-size: 10pt, leading: 14.5pt, space-after: 4pt)
+\let(slate: (r: 30, g: 41, b: 59), amber: (r: 245, g: 166, b: 35), cloud: (r: 203, g: 213, b: 225),
+  ink: (r: 30, g: 41, b: 59), muted: (r: 100, g: 116, b: 139))
+
+\style(name, font-size: 34pt, leading: 36pt, font-weight: 800, color: ink, space-after: 4pt)
+\style(role, font-size: 14pt, leading: 18pt, font-weight: 600, color: amber, caps: all,
+  tracking: 0.08em, space-after: 16pt)
+\style(side-head, font-size: 9pt, font-weight: 700, caps: all, tracking: 0.16em, color: amber,
+  space-before: 14pt, space-after: 6pt)
+\style(side, font-size: 9.5pt, leading: 14pt, color: cloud, space-after: 3pt)
+\style(main-head, font-size: 13pt, leading: 16pt, font-weight: 800, caps: all, tracking: 0.06em,
+  color: ink, stroke: (bottom: (paint: amber, width: 2pt)), box-width: 12mm, inset: (bottom: 6pt),
+  space-before: 14pt, space-after: 10pt)
+\style(entry, font-size: 11pt, font-weight: 700, color: ink, space-before: 6pt, space-after: 0pt)
+\style(dates, font-size: 9pt, font-weight: 600, color: muted, space-after: 4pt)
+
+\page(cv){
+  \rectangle(x: 0mm, y: 0mm, width: 70mm, height: 297mm, fill: slate)
+  \frame(sidebar, x: 12mm, y: 22mm, width: 48mm, text-style: side){\block(side-head){Contact}
+
++44 7700 900 316
+
+sam.okoro@mail.example
+
+Leeds, United Kingdom
+
+\block(side-head){Skills}
+
+Project management
+
+Budget planning
+
+Stakeholder engagement
+
+Risk assessment
+
+Team leadership
+
+\block(side-head){Certificates}
+
+PRINCE2 Practitioner
+
+NEBOSH General Certificate
+
+\block(side-head){Languages}
+
+English, Yoruba, French
+
+\block(side-head){Interests}
+
+Five-a-side football, coaching under-12s, restoring old bicycles}
+  \frame(main, x: 80mm, y: 20mm, width: 116mm){\block(name){Samuel Okoro}
+
+\block(role){Construction project manager}
+
+Project manager with twelve years on site and in the office, delivering schools, clinics and housing on time and within budget. Known for clear plans, honest reporting and teams that want to work together again.
+
+\block(main-head){Experience}
+
+\block(entry){Senior Project Manager, Brightfield Construction}
+
+\block(dates){2020 – present · Leeds}
+
+Lead projects worth up to £25 million, from tender to handover. Delivered the Kirkgate primary school two weeks early and £300,000 under budget.
+
+\block(entry){Project Manager, Hollins & Pratt}
+
+\block(dates){2015 – 2020 · Manchester}
+
+Ran three social housing schemes of 60 to 140 homes, managing subcontractors, programme and cost reporting to the housing association.
+
+\block(entry){Site Engineer, Northgate Civil}
+
+\block(dates){2012 – 2015 · Sheffield}
+
+Set out and checked groundworks and structures on road and drainage schemes.
+
+\block(main-head){Selected projects}
+
+\block(entry){Kirkgate Primary School, Leeds}
+
+\block(dates){£11 million · 420 pupils · BREEAM Excellent}
+
+A two-storey timber-framed school built in nineteen months on a live site next to the old building.
+
+\block(entry){Riverside Health Centre, Wakefield}
+
+\block(dates){£7.5 million · completed 2022}
+
+A GP surgery, pharmacy and dental clinic under one roof, handed over with zero defects at inspection.
+
+\block(main-head){Education}
+
+\block(entry){BEng Civil Engineering}
+
+\block(dates){University of Leeds · 2008 – 2012}}
+}

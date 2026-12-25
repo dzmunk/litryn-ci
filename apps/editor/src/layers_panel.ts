@@ -1,0 +1,1176 @@
+import { rowsSubject } from './core/selection';
+import { $ } from './dom';
+import layersCss from './ui/pages/layers.css?text';
+import { adoptSheet } from './ui/kit/adopt_sheet';
+import { keepOptions } from './ui/kit/steady';
+import { clearDrafts, writeField } from './ui/kit/form_draft';
+import { objectKey, ordinalKey, ordinalShape, toLocal, treeShape, worldOf } from './edits/geometry';
+import type { PublishingChange, PublishingState, SignedInches, TreeAction } from './protocol';
+import { siblings } from './edits/layer_order';
+import { frontFirst, eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
+import { badgeLine } from './ui/pages/layer_badges';
+import { layerForms } from './ui/pages/layer_forms';
+import { layerSources } from './ui/pages/layer_sources';
+import { type Grouping, madeGroup } from './ui/pages/group_follow';
+import { layerChange, nodeKey } from './ui/pages/layer_plan';
+import type { LayersVerb, ObjectAction, ObjectPlan } from './state/events';
+import { type LayerWritePorts, layerWrites } from './ui/pages/layer_writes';
+import { say, shown } from './messages/say';
+
+// The panel's stylesheet comes with it; the tab shows once it is adopted (style.css).
+adoptSheet(layersCss);
+$('layers').dataset.styled = '';
+
+type Layer = PublishingState['layers'][number];
+type Seen = PublishingState | null;
+type Box = { page: number; left: number; top: number; right: number; bottom: number };
+
+/* The Layers panel reads the graph the workspace already holds, so it adds no round trip of
+ * its own: rows change when the publication does. Order, groups and names are source, through
+ * the checked page-tree action. Hide, isolate and lock are this workspace's state, keyed to
+ * stable identity: nothing here is saved, exported, or an input to composition. */
+export function createLayersPanel(
+    ports: LayerWritePorts & {
+        graph: () => PublishingState | null;
+        page: () => string;
+        selectObject: (id: string, rows?: readonly string[]) => void;
+        remove: () => void;
+        selectedObject: () => string;
+        reveal: (start: number, length: number) => void;
+        root: () => Document | null;
+        retireEditing: (stories: Set<string>) => void;
+        length: (text: string) => SignedInches;
+        // The source bytes [start, start + length) of the revision the graph describes.
+        source: (start: number, length: number) => string;
+    },
+) {
+    const list = $('layers-list'),
+        status = $('layers-status'),
+        name = $<HTMLInputElement>('layers-name'),
+        target = $<HTMLSelectElement>('layers-target');
+    const chosen = new Set<string>();
+    const hidden = new Set<string>();
+    const locked = new Set<string>();
+    /* Document layers hidden or locked in this workspace, by name: every page's objects on one (a
+     * paginate's text has its own row, hidden by itself). */
+    const hiddenLayers = new Set<string>();
+    const lockedLayers = new Set<string>();
+    let isolated: { page: string; keys: Set<string> } | null = null;
+    let renderKey = '';
+    let grouped: Grouping | null = null;
+    /* The graph the rows shown were drawn from, what a press on them is read on: a reading in
+     * flight never takes them away from a press. */
+    let drawn: Seen = null;
+    const forms = layerForms(document);
+    let lifetime: AbortController | null = null;
+    /* The one pointer gesture in progress: a row or a declared shape or artwork. */
+    type Drop = {
+        change: PublishingChange | null;
+        kind: 'restack' | 'into' | 'clip' | 'mask' | 'none';
+        label: string;
+        // A restack's side: in front of the row (above it) or behind it.
+        above?: boolean;
+    };
+    type Dragged =
+        | { kind: 'row'; layer: Layer; key: string }
+        | { kind: 'shape' | 'artwork'; id: string };
+    let dragged: { source: Dragged; pointer: number; x: number; y: number; moved: boolean } | null =
+        null;
+    let drop: Drop | null = null;
+    let dragGraph: Seen = null;
+    let lastRoot: Document | null = null;
+    /* A hide or isolate was just turned off: the page still has to be cleared once. */
+    let paintDirty = false;
+
+    /* A row's name: its id, or what it is when it has none (a group and an image have none, a
+     * graphic needs none): `Group`, `Image river.png`, `Rectangle`. */
+    function nodeName(graph: PublishingState, at: number) {
+        const node = graph.nodes[at];
+        if (node.id) return node.id;
+        if (node.kind === 'group') return 'Group';
+        if (node.kind === 'image') {
+            const spelled = ports.source(node.reveal.start, node.reveal.length);
+            const file = /^\\image\(\s*"([^"\\]*)"/.exec(spelled)?.[1];
+            return file ? `Image ${file.slice(file.lastIndexOf('/') + 1)}` : 'Image';
+        }
+        if (node.kind === 'graphic') {
+            const row = graph.graphics.find((row) => row.node === at);
+            const shape = row?.shape;
+            // A drawn outline by its declared name, or a boolean by its operation.
+            const outline = row?.outline ?? '';
+            return shape === 'line'
+                ? 'Line'
+                : shape === 'ellipse'
+                  ? 'Ellipse'
+                  : shape === 'path'
+                    ? 'Path'
+                    : shape === 'shape'
+                      ? ['union', 'intersect', 'subtract'].includes(outline)
+                          ? outline[0].toUpperCase() + outline.slice(1)
+                          : outline || 'Shape'
+                      : 'Rectangle';
+        }
+        return node.kind;
+    }
+    /* A node named inside a sentence: its id, or what it is ("the group", "the rectangle"). */
+    function nodePhrase(graph: PublishingState, at: number) {
+        if (graph.nodes[at].id) return graph.nodes[at].id;
+        const name = nodeName(graph, at);
+        return 'the ' + name[0].toLowerCase() + name.slice(1);
+    }
+    /* `#N` keys hold only while the tree keeps its shape: after a change N may be another node. A
+     * key the page chose before the panel loaded names a node of the graph it loads on. */
+    let shape = treeShape(ports.graph());
+    let ordinals = ordinalShape(ports.graph());
+    function dropUnnamed(unnamed: (key: string) => boolean) {
+        // A hide or isolate that goes still has to be cleared from the page once.
+        paintDirty ||=
+            [...hidden].some(unnamed) ||
+            [...(isolated?.keys ?? [])].some(unnamed) ||
+            (!!isolated && unnamed(isolated.page));
+        for (const set of [chosen, hidden, locked])
+            for (const key of [...set]) if (unnamed(key)) set.delete(key);
+        if (isolated) {
+            for (const key of [...isolated.keys]) if (unnamed(key)) isolated.keys.delete(key);
+            if (!isolated.keys.size || unnamed(isolated.page)) isolated = null;
+        }
+    }
+    /* An artwork painted as one of its page's decorations, not written as a use. */
+    const decoration = (graph: PublishingState | null, layer: Layer) =>
+        !!graph &&
+        layer.kind === 'instance' &&
+        layer.node !== null &&
+        graph.nodes[layer.node].artwork !== undefined &&
+        !graph.nodes[layer.node].use;
+    /* Stable across revisions: an authored id, or the row a position leaf stands for. */
+    function layerKey(graph: PublishingState, layer: Layer) {
+        if (decoration(graph, layer))
+            return `@decoration:${graph.owners[graph.nodes[layer.node!].artwork!].id}`;
+        if (layer.kind === 'item')
+            return `@item:${graph.furniture[graph.instances[layer.object!].item].id}`;
+        // A flow's text on one of its pages: one row a page.
+        if (layer.kind === 'region')
+            return `@region:${graph.flows[graph.pages[layer.page].flow!].id}`;
+        return nodeKey(graph, layer.node!);
+    }
+    function chain(graph: PublishingState, layer: Layer) {
+        const keys = [layerKey(graph, layer)];
+        for (let at = layer.node; at !== null; at = graph.nodes[at].parent) {
+            if (at !== layer.node) keys.push(nodeKey(graph, at));
+        }
+        return keys;
+    }
+    function layerLabel(graph: PublishingState, layer: Layer) {
+        if (layer.kind === 'item')
+            return `${graph.furniture[graph.instances[layer.object!].item].id} (repeated text)`;
+        if (layer.kind === 'region') return 'Body text';
+        const node = graph.nodes[layer.node!];
+        // A top-level row names its document layer when the document declares them; an artwork
+        // painting on several has a row a layer, each naming its own.
+        const part = layer.part !== null ? graph.documentLayers[layer.part]?.name : null;
+        const on = part ? ` · ${part}` : node.layer ? ` · ${node.layer}` : '';
+        if (decoration(graph, layer)) return `${graph.owners[node.artwork!].id} (decoration)${on}`;
+        // A spread's own children over one of its pages are the spread's (`@spreadN`).
+        if (node.use && graph.owners[node.artwork!].id.startsWith('@'))
+            return `spread children (from the spread)${on}`;
+        if (node.use) return `${graph.owners[node.artwork!].id} (use)${on}`;
+        return node.id ? `${node.id} (${node.kind})${on}` : `${nodeName(graph, layer.node!)}${on}`;
+    }
+    /* A row is an edit subject only when it stands for an authored tree node: a decoration is the
+     * page's or flow's `decorations:` entry, edited in Page → Decorations… or Source. */
+    const editable = (layer: Layer) => layer.node !== null && !decoration(ports.graph(), layer);
+    function pageIndex(graph: PublishingState) {
+        return graph.pages.findIndex((page) => page.id === ports.page());
+    }
+    function rowsOf(graph: PublishingState, page: number) {
+        return graph.layers.filter((layer) => layer.page === page);
+    }
+    /* The placed use a repeated text's row stands under, or null for the text of a use written
+     * in text (LANGUAGE §3), which stands beside its line's frame, in that line. */
+    function useOf(graph: PublishingState, layer: Layer): number | null {
+        const rows = rowsOf(graph, layer.page);
+        for (let k = rows.indexOf(layer); k-- > 0; )
+            if (rows[k].depth < layer.depth)
+                return rows[k].kind === 'instance' ? rows[k].node : null;
+        return null;
+    }
+    /* The document layer a row paints on (LANGUAGE §7): an artwork's part names its own, any
+     * other row its top-level node's; a repeated text its use's. Body text is its own row. */
+    function rowLayer(graph: PublishingState, layer: Layer): string {
+        if (layer.part !== null) return graph.documentLayers[layer.part]?.name ?? '';
+        let at = layer.kind === 'item' ? useOf(graph, layer) : layer.node;
+        while (at !== null && graph.nodes[at].parent !== null) at = graph.nodes[at].parent;
+        return at === null ? '' : (graph.nodes[at].layer ?? '');
+    }
+    function isOff(graph: PublishingState, layer: Layer) {
+        const keys = chain(graph, layer);
+        if (keys.some((key) => hidden.has(key))) return true;
+        if (hiddenLayers.size && hiddenLayers.has(rowLayer(graph, layer))) return true;
+        return (
+            isolated !== null &&
+            isolated.page === graph.pages[layer.page].id &&
+            !keys.some((key) => isolated!.keys.has(key))
+        );
+    }
+    function isLocked(graph: PublishingState, layer: Layer) {
+        if (lockedLayers.size && lockedLayers.has(rowLayer(graph, layer))) return true;
+        return chain(graph, layer).some((key) => locked.has(key));
+    }
+    /* True for an object's id when the workspace keeps it from the canvas. */
+    function blocked(id: string) {
+        const graph = ports.graph();
+        if (!graph) return false;
+        return graph.layers.some(
+            (layer) =>
+                layer.node !== null &&
+                nodeKey(graph, layer.node) === id &&
+                (isOff(graph, layer) || isLocked(graph, layer)),
+        );
+    }
+    /* Removing every recorded identity that no longer exists: a stale hide is simply gone. */
+    function prune(graph: PublishingState) {
+        const now = treeShape(graph);
+        if (now !== shape) {
+            dropUnnamed((key) => key.startsWith('#'));
+            shape = now;
+        }
+        // An id-less frame's, page's or paginate's `@frameN`, `@pageN`, `@paginateN`, once an
+        // id-less one is written before it.
+        const numbered = ordinalShape(graph);
+        if (numbered !== ordinals) {
+            dropUnnamed(ordinalKey);
+            ordinals = numbered;
+        }
+        const known = new Set<string>();
+        for (const layer of graph.layers) for (const key of chain(graph, layer)) known.add(key);
+        for (const set of [chosen, hidden, locked])
+            for (const key of [...set]) if (!known.has(key)) set.delete(key);
+        const declared = new Set((graph.documentLayers ?? []).map((layer) => layer.name));
+        for (const set of [hiddenLayers, lockedLayers])
+            for (const name of [...set]) if (!declared.has(name)) set.delete(name);
+        if (isolated) {
+            for (const key of [...isolated.keys]) if (!known.has(key)) isolated.keys.delete(key);
+            if (!isolated.keys.size || !graph.pages.some((p) => p.id === isolated!.page))
+                isolated = null;
+        }
+    }
+    const decimal = (q: { numerator: string; denominator: string; negative?: boolean }) =>
+        ((q.negative ? -1 : 1) * Number(q.numerator)) / Number(q.denominator);
+    function boxOf(graph: PublishingState, layer: Layer): Box | null {
+        const lengths =
+            layer.kind === 'frame' || layer.kind === 'region'
+                ? graph.frames[layer.object!].lengths
+                : layer.kind === 'item' && useOf(graph, layer) !== null
+                  ? graph.instances[layer.object!].lengths
+                  : null; // A use in text's text: its box is the artwork's, placed by its line.
+        if (!lengths) return null;
+        const [x, y, w, h] = lengths.map(decimal);
+        return { page: layer.page, left: x, top: y, right: x + w, bottom: y + h };
+    }
+    /* A row painting text keeps its page position as its identity on the page. */
+    const paintsText = (layer: Layer) =>
+        layer.kind === 'frame' || layer.kind === 'region' || layer.kind === 'item';
+    /* Presentation only: painted elements are hidden in the installed page, and text clicks in
+     * a hidden frame's box do not reach the caret. The publication itself is untouched. Glyphs
+     * and rules are found through the native runs the page section carries for its frames, so
+     * an overlapping frame's text is never mistaken for a hidden one's; a frame's own paint (its
+     * box's fill and stroke, column rules, paragraph boxes) through the `paint:source` pairs it
+     * carries beside them, a source numbering paints of that page alone. */
+    const glyphsHidden = new Map<number, boolean>();
+    function applyToPaint(graph: PublishingState) {
+        /* The ordinary case does no work at all: this runs on every publication and selection. */
+        if (!hidden.size && !hiddenLayers.size && !isolated && !paintDirty) return;
+        paintDirty = hidden.size > 0 || hiddenLayers.size > 0 || isolated !== null;
+        const root = ports.root();
+        if (!root) return;
+        const pages = [...root.querySelectorAll<SVGSVGElement>('svg.page')];
+        const offText = new Map<number, Set<number>>();
+        const paints = new Set<number>();
+        for (const layer of graph.layers) {
+            if (!isOff(graph, layer) || layer.object === null) continue;
+            if (layer.kind === 'graphic' || layer.kind === 'image') paints.add(layer.source!);
+            if (paintsText(layer)) {
+                if (!offText.has(layer.page)) offText.set(layer.page, new Set());
+                offText.get(layer.page)!.add(layer.paint);
+            }
+        }
+        const preview = root.defaultView?.litrynPreview;
+        const installation = root.defaultView?.litrynPreviewInstallation;
+        const framePaint = new Set<Element>();
+        pages.forEach((svg, page) => {
+            const here = offText.get(page);
+            const pairs =
+                here && preview ? installation?.framePaints?.(preview.publication, page) : null;
+            const sources = new Set(
+                (pairs ?? []).filter((pair) => here!.has(pair.paint)).map((pair) => pair.source),
+            );
+            if (!sources.size) return;
+            for (const element of svg.querySelectorAll('path[data-graphic]'))
+                if (sources.has(Number(element.getAttribute('data-graphic')!.split(' ')[1])))
+                    framePaint.add(element);
+        });
+        for (const element of root.querySelectorAll<SVGElement>(
+            'path[data-graphic], svg[data-image]',
+        )) {
+            const data = element.getAttribute('data-graphic') ?? element.getAttribute('data-image');
+            const off = paints.has(Number(data?.split(' ')[1])) || framePaint.has(element);
+            if (element.style.visibility !== (off ? 'hidden' : ''))
+                element.style.visibility = off ? 'hidden' : '';
+        }
+        pages.forEach((svg, page) => {
+            const here = offText.get(page);
+            const hiddenHere =
+                svg.querySelector('[style*="visibility"]') !== null || !!glyphsHidden.get(page);
+            if (!here && !hiddenHere) return;
+            const runs = preview ? installation?.frameRuns?.(preview.publication, page) : null;
+            if (!runs) return;
+            const mark = (elements: Iterable<SVGElement>, count: 'glyphs' | 'rules') => {
+                let at = 0;
+                let left = runs[0]?.[count] ?? 0;
+                for (const element of elements) {
+                    while (!left && at + 1 < runs.length) left = runs[++at][count];
+                    --left;
+                    const off = !!here && here.has(runs[at].paint);
+                    if (element.style.visibility !== (off ? 'hidden' : ''))
+                        element.style.visibility = off ? 'hidden' : '';
+                }
+            };
+            // Glyphs paint on canvas layers: hide them by their draw index in the page.
+            const glyphs: number[] = [];
+            let at = 0,
+                left = runs[0]?.glyphs ?? 0,
+                index = 0;
+            const total = runs.reduce((n, run) => n + run.glyphs, 0);
+            for (; index < total; index++) {
+                while (!left && at + 1 < runs.length) left = runs[++at].glyphs;
+                --left;
+                if (here && here.has(runs[at].paint)) glyphs.push(index);
+            }
+            if (preview) installation?.hideGlyphs?.(preview.publication, page, glyphs);
+            glyphsHidden.set(page, glyphs.length > 0);
+            mark(svg.querySelectorAll<SVGPathElement>('path[data-rule]'), 'rules');
+        });
+        if (root !== lastRoot) {
+            lastRoot = root;
+            lifetime?.abort();
+            lifetime = new AbortController();
+            root.addEventListener(
+                'pointerdown',
+                (event) => {
+                    const current = ports.graph();
+                    if (!current || (event as PointerEvent).button !== 0) return;
+                    const element = (event.target as Element | null)?.closest?.(
+                        'svg.page',
+                    ) as SVGSVGElement | null;
+                    if (!element || (event.target as Element).closest('[data-publishing-object]'))
+                        return;
+                    const page = [...root.querySelectorAll('svg.page')].indexOf(element);
+                    const matrix = element.getScreenCTM();
+                    if (!matrix) return;
+                    const point = new DOMPoint(
+                        (event as PointerEvent).clientX,
+                        (event as PointerEvent).clientY,
+                    ).matrixTransform(matrix.inverse());
+                    const under = (layer: Layer) => {
+                        const box = layer.page === page ? boxOf(current, layer) : null;
+                        if (!box) return false;
+                        const local = toLocal(worldOf(current, layer.node), point.x, point.y);
+                        return (
+                            local.x >= box.left &&
+                            local.x <= box.right &&
+                            local.y >= box.top &&
+                            local.y <= box.bottom
+                        );
+                    };
+                    /* A visible frame overlapping a hidden one keeps its own clicks. */
+                    const off = current.layers.filter(under).map((l) => isOff(current, l));
+                    if (off.includes(true) && !off.includes(false)) {
+                        event.stopPropagation();
+                        event.preventDefault();
+                    }
+                },
+                { capture: true, signal: lifetime.signal },
+            );
+        }
+        /* A hidden current target is retired, never left editing out of sight. */
+        const stories = new Set<string>();
+        for (const layer of graph.layers) {
+            if ((layer.kind === 'frame' || layer.kind === 'region') && isOff(graph, layer))
+                stories.add(graph.stories[graph.frames[layer.object!].story].id);
+        }
+        if (stories.size) ports.retireEditing(stories);
+        const object = ports.selectedObject();
+        if (object && blocked(object)) ports.selectObject('');
+    }
+    function selectionLayers(graph: PublishingState, page: number, keys: Set<string> = chosen) {
+        return rowsOf(graph, page).filter((layer) => keys.has(layerKey(graph, layer)));
+    }
+    function subjects(graph: PublishingState, page: number) {
+        return selectionLayers(graph, page)
+            .filter(editable)
+            .map((layer) => nodeKey(graph, layer.node!));
+    }
+    /* A selection lock covers a whole operation: a locked member of `rows` refuses all of it. */
+    function anyLockedMember(graph: PublishingState, rows: Layer[]) {
+        return rows.some((layer) => {
+            if (layer.node === null) return isLocked(graph, layer);
+            const end = graph.nodes[layer.node].end;
+            return rowsOf(graph, layer.page).some(
+                (row) =>
+                    row.node !== null &&
+                    row.node >= layer.node! &&
+                    row.node < end &&
+                    isLocked(graph, row),
+            );
+        });
+    }
+    /* What the last action said, for the Object menu's verbs. */
+    let said = '';
+    function report(text: string) {
+        said = text;
+        if (status.textContent !== text) status.textContent = text;
+    }
+    const { write, change } = layerWrites(ports);
+    async function act(
+        action: TreeAction,
+        ids: string[],
+        extra: Partial<Extract<PublishingChange, { kind: 'page-tree' }>> = {},
+    ) {
+        const at = page();
+        if (!at) return false;
+        if (anyLockedMember(at.graph, selectionLayers(at.graph, at.page))) {
+            report(say('layers.locked'));
+            return false;
+        }
+        if (!ids.length) {
+            report(say('layers.select-own'));
+            return false;
+        }
+        report('');
+        const why = await change({ kind: 'page-tree', action, ids, ...extra }, at.graph);
+        // A restack can keep the tree's shape and still renumber it: `#N` and `@frameN` follow
+        // nothing.
+        if (!why && !['set', 'translate', 'rename'].includes(action))
+            dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
+        return !why;
+    }
+    /* Delete or a verb pressed on the rows `keys`, planned on `graph` read at the session's
+     * revision: the change and what follows it once written, or why there is none. */
+    function plan(action: LayersVerb, keys: readonly string[], graph: PublishingState): ObjectPlan {
+        const planned = rowsPlan(action, keys, graph);
+        // What this panel decides it says under its list; the session's refusals, on the page.
+        if (typeof planned === 'string') report(planned);
+        return planned;
+    }
+    function rowsPlan(
+        action: LayersVerb,
+        keys: readonly string[],
+        graph: PublishingState,
+    ): ObjectPlan {
+        const held = new Set(keys);
+        const first = graph.layers.find((layer) => held.has(layerKey(graph, layer)));
+        const rows = first ? selectionLayers(graph, first.page, held) : [];
+        if (rows.length !== held.size) return say('canvas.object-gone');
+        if (anyLockedMember(graph, rows)) return say('layers.locked');
+        const own = rows.filter((layer) => layer.node !== null && !decoration(graph, layer));
+        const planned = layerChange(graph, action, rows, own);
+        if (typeof planned === 'string') return planned;
+        const after = () => {
+            dropUnnamed((key) => key.startsWith('#') || ordinalKey(key));
+            if (action === 'delete' && matches(keys)) chosen.clear();
+            if (planned.wanted) ((grouped = planned.wanted), render());
+        };
+        return { change: planned.change, after };
+    }
+    function grip(graph: PublishingState, layer: Layer, key: string) {
+        const handle = document.createElement('span');
+        handle.className = 'layer-grip';
+        handle.dataset.test = 'layers.grip';
+        handle.textContent = '⋮⋮';
+        if (!editable(layer)) {
+            handle.classList.add('layer-grip-off');
+            return handle;
+        }
+        handle.title = 'Drag to restack or group. Buttons below do the same.';
+        handle.setAttribute('aria-hidden', 'true');
+        handle.addEventListener('pointerdown', (event) =>
+            beginDrag(event, handle, { kind: 'row', layer, key }),
+        );
+        return handle;
+    }
+    function beginDrag(event: PointerEvent, element: HTMLElement, source: Dragged) {
+        if (event.button !== 0 || dragged) return;
+        event.preventDefault();
+        dragged = {
+            source,
+            pointer: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            moved: false,
+        };
+        element.setPointerCapture(event.pointerId);
+        const signal = new AbortController();
+        element.addEventListener('pointermove', (move) => dragMove(move), {
+            signal: signal.signal,
+        });
+        const finish = (end: Event) => {
+            signal.abort();
+            dragEnd(end.type === 'pointerup');
+        };
+        element.addEventListener('pointerup', finish, { signal: signal.signal });
+        element.addEventListener('pointercancel', finish, { signal: signal.signal });
+    }
+    function dragMove(event: PointerEvent) {
+        if (!dragged || event.pointerId !== dragged.pointer) return;
+        if (!dragged.moved && Math.hypot(event.clientX - dragged.x, event.clientY - dragged.y) < 4)
+            return;
+        dragged.moved = true;
+        const graph = (dragGraph = page()?.graph ?? null);
+        const element = document
+            .elementFromPoint(event.clientX, event.clientY)
+            ?.closest<HTMLElement>('#layers-list li');
+        drop = graph && element ? dropAt(graph, element, event.clientY) : null;
+        indicate(element ?? null);
+    }
+    /* What releasing here would mean, stated before it happens. A place with two readings offers
+     * none, so a drop never changes the meaning silently. */
+    function dropAt(graph: PublishingState, element: HTMLElement, y: number): Drop {
+        const page = pageIndex(graph);
+        const target = rowsOf(graph, page).find(
+            (row) => layerKey(graph, row) === element.dataset.layer,
+        );
+        const none = (label: string): Drop => ({ change: null, kind: 'none', label });
+        if (!target || !dragged) return none(say('layers.drop-none'));
+        const source = dragged.source;
+        const node = target.node === null ? null : graph.nodes[target.node];
+        const name =
+            target.node === null ? layerLabel(graph, target) : nodePhrase(graph, target.node);
+        if (source.kind !== 'row') {
+            // An image clips through the group holding it alone.
+            if (target.kind === 'image' && source.kind === 'shape' && target.object !== null) {
+                const parent = graph.images[target.object].parent;
+                if (parent === null) return none(say('layers.drop-clip-image'));
+                return {
+                    change: {
+                        kind: 'page-tree',
+                        action: 'set',
+                        ids: [nodeKey(graph, parent)],
+                        field: 'clip',
+                        value: source.id,
+                    },
+                    kind: 'clip',
+                    label: say('layers.drop-clip', {
+                        target: nodePhrase(graph, parent),
+                        shape: source.id,
+                    }),
+                };
+            }
+            if (!node || node.kind !== 'group')
+                return none(
+                    say(
+                        source.kind === 'shape'
+                            ? 'layers.drop-clip-group'
+                            : 'layers.drop-mask-group',
+                    ),
+                );
+            return {
+                change: {
+                    kind: 'page-tree',
+                    action: 'set',
+                    ids: [nodeKey(graph, target.node!)],
+                    field: source.kind === 'shape' ? 'clip' : 'mask',
+                    value: source.id,
+                },
+                kind: source.kind === 'shape' ? 'clip' : 'mask',
+                label:
+                    source.kind === 'shape'
+                        ? say('layers.drop-clip', { target: name, shape: source.id })
+                        : say('layers.drop-mask', { target: name, artwork: source.id }),
+            };
+        }
+        const moving = source.layer.node!;
+        if (target.node === null) return none(say('layers.drop-derived', { layer: name }));
+        if (target.node >= moving && target.node < graph.nodes[moving].end)
+            return none(say('layers.drop-onto-itself'));
+        const box = element.getBoundingClientRect();
+        const third = box.height / 3;
+        const movingId = nodeKey(graph, moving);
+        const targetKey = nodeKey(graph, target.node);
+        if (y > box.top + third && y < box.bottom - third) {
+            if (node!.kind !== 'group') return none(say('layers.drop-on-line', { layer: name }));
+            return {
+                change: { kind: 'page-tree', action: 'move', ids: [movingId], target: targetKey },
+                kind: 'into',
+                label: say('layers.drop-into', { group: name }),
+            };
+        }
+        /* Front is at the top: above a row paints after it, below paints before it. */
+        const parent = node!.parent;
+        const list = siblings(graph, target.node).filter((at) => at !== moving);
+        const above = y <= box.top + third;
+        const next = above ? list[list.indexOf(target.node) + 1] : target.node;
+        const parentName = parent === null ? 'this body' : nodePhrase(graph, parent);
+        const same = graph.nodes[moving].parent === parent;
+        return {
+            change: {
+                kind: 'page-tree',
+                action: 'move',
+                ids: [movingId],
+                target: parent === null ? '' : nodeKey(graph, parent),
+                before: next === undefined ? '' : nodeKey(graph, next),
+            },
+            kind: 'restack',
+            label: same
+                ? say(above ? 'layers.drop-restack-front' : 'layers.drop-restack-behind', {
+                      layer: name,
+                  })
+                : say(above ? 'layers.drop-move-front' : 'layers.drop-move-behind', {
+                      parent: parentName,
+                      layer: name,
+                  }),
+            above,
+        };
+    }
+    function indicate(element: HTMLElement | null) {
+        const line = $('layers-drop');
+        if (!drop || !element) {
+            line.hidden = true;
+            text('layers-drop-label', dragged?.moved ? say('layers.drop-none') : '');
+            return;
+        }
+        const panel = $('layers').getBoundingClientRect(),
+            box = element.getBoundingClientRect();
+        line.hidden = drop.kind === 'none';
+        line.dataset.drop = drop.kind;
+        if (drop.kind === 'restack') {
+            const above = !!drop.above;
+            line.style.top = `${(above ? box.top : box.bottom) - panel.top}px`;
+            line.style.height = '0';
+        } else {
+            line.style.top = `${box.top - panel.top}px`;
+            line.style.height = `${box.height}px`;
+        }
+        line.style.left = `${box.left - panel.left + parseFloat(element.style.paddingInlineStart || '0')}px`;
+        line.style.width = `${box.right - box.left - parseFloat(element.style.paddingInlineStart || '0')}px`;
+        const label = $('layers-drop-label');
+        label.dataset.drop = drop.kind;
+        text('layers-drop-label', drop.label);
+    }
+    const text = (id: string, value: string) => {
+        const element = $(id);
+        if (element.textContent !== value) element.textContent = value;
+    };
+    function dragEnd(commit: boolean) {
+        const finished = drop;
+        const moved = dragged?.moved;
+        dragged = null;
+        drop = null;
+        $('layers-drop').hidden = true;
+        text('layers-drop-label', '');
+        if (!commit || !moved || !finished) return;
+        if (!finished.change) {
+            report(finished.label);
+            return;
+        }
+        const graph = dragGraph;
+        if (graph && anyLockedMember(graph, selectionLayers(graph, pageIndex(graph)))) {
+            report(say('layers.locked'));
+            return;
+        }
+        report('');
+        void change(finished.change, graph);
+    }
+    /** A row chosen, alone or (`adding`) added to the rows chosen, or taken from them. */
+    function chooseRow(graph: PublishingState, layer: Layer, adding: boolean) {
+        const key = layerKey(graph, layer);
+        forms.hide();
+        if (!adding) chosen.clear();
+        if (!chosen.delete(key)) chosen.add(key);
+        name.value = layer.node === null ? '' : graph.nodes[layer.node].id;
+        const rows = selectionLayers(graph, layer.page);
+        const ids = rows.every(editable) ? subjects(graph, layer.page) : [];
+        // A decoration can edit its own wrap, never the derived row.
+        if (rows.length === 1 && decoration(graph, rows[0]))
+            ports.selectObject('', [layerKey(graph, rows[0])]);
+        else ports.selectObject(ids.length === 1 ? ids[0] : '', ids);
+        render(true);
+    }
+    /** A click on the page choosing the object `key`, alone or (`adding`) added to the rows chosen
+     * or taken from them, as the same click on its row does; false when it has no row. */
+    function pick(key: string, adding = true) {
+        const at = page();
+        const layer = at && rowsOf(at.graph, at.page).find((l) => layerKey(at.graph, l) === key);
+        if (at && layer) chooseRow(at.graph, layer, adding);
+        return !!layer;
+    }
+    function row(graph: PublishingState, layer: Layer) {
+        const li = document.createElement('li');
+        const key = layerKey(graph, layer);
+        li.setAttribute('role', 'treeitem');
+        li.dataset.layer = key;
+        li.dataset.test = 'layers.row';
+        li.dataset.kind = layer.kind;
+        li.style.paddingInlineStart = `${layer.depth * 12}px`;
+        const shared = graph.owners[layer.owner].kind === 'flow' && layer.node !== null;
+        const pick = document.createElement('button');
+        pick.className = 'layer-name';
+        pick.dataset.test = 'layers.select';
+        pick.textContent = layerLabel(graph, layer);
+        pick.setAttribute('aria-pressed', String(chosen.has(key)));
+        if (shared) pick.title = say('layers.row-shared');
+        else if (layer.node === null) pick.title = say('layers.row-derived');
+        pick.addEventListener('click', (event) =>
+            chooseRow(graph, layer, event.ctrlKey || event.metaKey || event.shiftKey),
+        );
+        pick.addEventListener('keydown', (event) => {
+            if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && pick.isConnected && chosen.has(key)) ports.remove();
+        });
+        const eye = eyeButton(hidden.has(key), pick.textContent, () => {
+            if (!hidden.delete(key)) hidden.add(key);
+            paintDirty = true;
+            render(true);
+        });
+        const lock = lockButton(locked.has(key), pick.textContent, () => {
+            if (!locked.delete(key)) locked.add(key);
+            render(true);
+        });
+        const off = isOff(graph, layer);
+        li.classList.toggle('layer-off', off);
+        // Locked by its own Lock, an ancestor's or its document layer's: the canvas skips it.
+        li.toggleAttribute('data-locked', isLocked(graph, layer));
+        const node = layer.node === null ? null : graph.nodes[layer.node];
+        li.append(grip(graph, layer, key), pick, eye, lock, ...badgeLine(node, off));
+        const unnamed = node && !node.id ? say('layers.rename-unnamed') : undefined;
+        layerRowMenu(pick, unnamed, (verb) => {
+            if (!chosen.has(key) || chosen.size > 1) pick.click();
+            rowVerbs[verb]();
+        });
+        return li;
+    }
+    /* Reparent's Into: the body of the one row chosen and the groups there outside it. Its choice
+     * stays while that row is chosen and the group is offered, and the list, open or not, while
+     * what it offers is the same (`keepOptions`). */
+    let intoFor = '';
+    function intoTargets(graph: PublishingState, node: number | null) {
+        const owner = node === null ? null : graph.nodes[node].owner;
+        const into: [string, string][] = [];
+        if (owner !== null) {
+            into.push(['', `This body (${graph.owners[owner].kind} ${graph.owners[owner].id})`]);
+            graph.nodes.forEach((candidate, at) => {
+                if (
+                    candidate.kind === 'group' &&
+                    candidate.owner === owner &&
+                    !(at >= node! && at < graph.nodes[node!].end)
+                )
+                    // A group has no id: it is listed as `Group #N`.
+                    into.push([nodeKey(graph, at), `${nodeName(graph, at)} ${nodeKey(graph, at)}`]);
+            });
+        }
+        const subject = node === null ? '' : nodeKey(graph, node);
+        keepOptions(target, into, subject === intoFor ? target.value : '');
+        intoFor = subject;
+    }
+    function render(force = false) {
+        const graph = (drawn = ports.graph());
+        if (!graph) {
+            list.replaceChildren();
+            renderKey = '';
+            return;
+        }
+        prune(graph);
+        const made = grouped ? madeGroup(graph, grouped) : undefined;
+        if (made !== undefined) grouped = null;
+        if (typeof made === 'number') chooseGroup(nodeKey(graph, made));
+        const page = pageIndex(graph);
+        const signature = [
+            page,
+            JSON.stringify(graph.layers.filter((layer) => layer.page === page)),
+            JSON.stringify(
+                graph.nodes.map((node) => [node.id, node.effects, node.nonPrinting, node.values]),
+            ),
+            JSON.stringify(graph.shapes),
+            JSON.stringify(graph.graphics.map((row) => [row.lengths, row.rgb])),
+            JSON.stringify(graph.images.map((row) => row.lengths)),
+            JSON.stringify(graph.documentLayers),
+            // A use's inputs and what it gives them (the use inspector).
+            JSON.stringify([
+                graph.inputs,
+                graph.useArguments.map((a) => [a.node, a.input, a.text]),
+            ]),
+        ].join('|');
+        if (force || signature !== renderKey) {
+            renderKey = signature;
+            $('layers-page').textContent = page < 0 ? '' : `page ${page + 1}`;
+            list.replaceChildren(
+                ...(page < 0 ? [] : frontFirst(rowsOf(graph, page)).map((l) => row(graph, l))),
+            );
+            const rows = page < 0 ? [] : selectionLayers(graph, page);
+            const node = rows.length === 1 ? rows[0].node : null;
+            // A group or image has no id, nor has a graphic written without one: no name to
+            // change. Rename writes none.
+            const unnamed = node !== null && !graph.nodes[node].id;
+            $<HTMLButtonElement>('layers-rename').disabled = name.disabled = unnamed;
+            $('layers-rename').title = unnamed ? say('layers.rename-unnamed') : '';
+            intoTargets(graph, node);
+            $('layers-isolate').setAttribute('aria-pressed', String(isolated !== null));
+            $('layers-sources-section').hidden = !showSources(graph);
+            documentLayers(graph);
+            instanceInspector(graph, node);
+        }
+        applyToPaint(graph);
+    }
+    const onClick = (id: string, action: () => void | Promise<unknown>) =>
+        $(id).addEventListener('click', () => void action());
+    const page = () => {
+        const graph = drawn ?? ports.graph();
+        return graph ? { graph, page: pageIndex(graph) } : null;
+    };
+    const revealLayer = () => {
+        const at = page();
+        if (!at) return;
+        const rows = selectionLayers(at.graph, at.page);
+        const layer = rows[0];
+        if (!layer) return report(say('layers.reveal-needs-layer'));
+        // A derived row reveals the declaration that owns it: its flow or page.
+        const span =
+            layer.node === null
+                ? at.graph.owners[layer.owner].reveal
+                : at.graph.nodes[layer.node].reveal;
+        ports.reveal(span.start, span.length);
+    };
+    /* The arrange and group verbs of this panel's buttons: on the rows chosen, by the command
+     * the Object menu runs, which says on the page's line why it did nothing. */
+    const press = (action: LayersVerb) => async () => {
+        const at = page();
+        const keys = at ? selectionLayers(at.graph, at.page).map((l) => layerKey(at.graph, l)) : [];
+        report('');
+        await write(`object-menu.${action}`, { keys, seen: at?.graph ?? null });
+    };
+    const verbs: Record<ObjectAction, () => void | Promise<unknown>> = {
+        forward: press('forward'),
+        backward: press('backward'),
+        front: press('front'),
+        back: press('back'),
+        group: press('group'),
+        ungroup: press('ungroup'),
+        isolate: () => {
+            const at = page();
+            if (!at) return;
+            paintDirty = true;
+            if (isolated) isolated = null;
+            else if (chosen.size)
+                isolated = { page: at.graph.pages[at.page].id, keys: new Set(chosen) };
+            else report(say('layers.isolate-needs-layer'));
+            render(true);
+        },
+    };
+    const rowVerbs = {
+        ...verbs,
+        reveal: revealLayer,
+        rename: () => forms.show('rename'),
+        move: () => forms.show('move'),
+        into: () => forms.show('into'),
+    };
+    for (const [id, verb] of [
+        ['layers-forward', 'forward'],
+        ['layers-backward', 'backward'],
+        ['layers-group', 'group'],
+        ['layers-ungroup', 'ungroup'],
+        ['layers-isolate', 'isolate'],
+    ] as const)
+        onClick(id, verbs[verb]);
+    async function perform(action: 'isolate', keys: readonly string[]) {
+        if (!keys.length && !isolated) return say('layers.isolate-needs-layer');
+        if (keys.length && !matches(keys)) return say('canvas.select-again');
+        said = '';
+        await verbs[action]();
+        return said;
+    }
+    function chooseGroup(key: string) {
+        chosen.clear();
+        chosen.add(key);
+        ports.selectObject(key, [key]);
+    }
+    function chooseCanvas(key: string) {
+        chosen.clear();
+        if (key) chosen.add(key);
+        name.value = key.startsWith('#') ? '' : key;
+        renderKey = '';
+    }
+    function subject(keys: readonly string[], key: string, publication: string) {
+        const at = page();
+        if (!at || at.graph.outcome !== 0) return null;
+        const { graph, page: index } = at;
+        if (matches(keys)) return rowsSubject(graph, key, publication, ports.page(), keys);
+        if (keys.length !== 1 || key) return null;
+        const rows = selectionLayers(graph, index);
+        const row = rows[0];
+        if (
+            rows.length !== 1 ||
+            row.node === null ||
+            !decoration(graph, row) ||
+            layerKey(graph, row) !== keys[0] ||
+            isLocked(graph, row) ||
+            isOff(graph, row)
+        )
+            return null;
+        return {
+            kind: 'object' as const,
+            key: '',
+            what: 'Decoration',
+            decoration: row.node,
+            publication,
+            page: index + 1,
+        };
+    }
+    function matches(keys: readonly string[]) {
+        const at = page();
+        if (!at || !keys.length) return false;
+        const rows = selectionLayers(at.graph, at.page);
+        return (
+            rows.length === keys.length &&
+            rows.every((r, i) => editable(r) && nodeKey(at.graph, r.node!) === keys[i])
+        );
+    }
+    $('layers-rename-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        void (async () => {
+            const at = page();
+            if (!at) return;
+            const before = subjects(at.graph, at.page);
+            const wanted = name.value;
+            if (await act('rename', before.slice(0, 1), { name: wanted })) {
+                /* The workspace keeps following the object through its new name. */
+                for (const set of [chosen, hidden, locked])
+                    if (set.has(before[0])) {
+                        set.delete(before[0]);
+                        set.add(wanted);
+                    }
+                if (isolated?.keys.delete(before[0])) isolated.keys.add(wanted);
+            }
+        })();
+    });
+    $('layers-move-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const at = page();
+        if (!at) return;
+        try {
+            const dx = ports.length($<HTMLInputElement>('layers-dx').value),
+                dy = ports.length($<HTMLInputElement>('layers-dy').value);
+            void act('translate', subjects(at.graph, at.page), { dx, dy });
+        } catch (error) {
+            report(shown(error));
+        }
+    });
+    $('layers-reparent-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const at = page();
+        if (!at) return;
+        void act('move', subjects(at.graph, at.page).slice(0, 1), { target: target.value });
+    });
+    /* Layers › Shapes and artwork, read on the graph the rows are drawn from. */
+    const showSources = layerSources($('layers-sources'), {
+        change: (asked, refused) => change(asked, drawn, refused),
+        drag: beginDrag,
+        page: ports.page,
+        report,
+    });
+    /* The document's layers, top first as rows are, each tagged when it does not print (Properties
+     * › Layers sets that). Showing and locking a layer stay workspace state. */
+    function documentLayers(graph: PublishingState) {
+        const section = $('document-layers-section');
+        const layers = graph.documentLayers ?? [];
+        section.hidden = !layers.length;
+        $('document-layers').replaceChildren(
+            ...layers
+                .map((layer) => {
+                    const li = document.createElement('li');
+                    li.dataset.documentLayer = layer.name;
+                    li.dataset.test = 'document-layers.row';
+                    const label = document.createElement('span');
+                    label.textContent = layer.name;
+                    if (layer.nonPrinting) {
+                        const tag = document.createElement('small');
+                        tag.className = 'document-layer-output';
+                        tag.textContent = ' non-printing';
+                        tag.title =
+                            'Its content lays out and shows here, and is left out of every export and every tag. Properties › Layers sets it.';
+                        label.append(tag);
+                    }
+                    // Its content across pages: what Hide and Lock below take, on every page.
+                    const pages = new Set<number>();
+                    let count = 0;
+                    for (const row of graph.layers)
+                        if (
+                            row.depth === 0 &&
+                            row.kind !== 'item' &&
+                            row.kind !== 'region' &&
+                            rowLayer(graph, row) === layer.name
+                        ) {
+                            ++count;
+                            pages.add(row.page + 1);
+                        }
+                    const across = document.createElement('small');
+                    across.className = 'document-layer-content';
+                    across.textContent = count
+                        ? ` ${count} on page${pages.size === 1 ? '' : 's'} ${[...pages].join(', ')}`
+                        : ' empty';
+                    const toggle = (set: Set<string>, control: typeof eyeButton) =>
+                        control(
+                            set.has(layer.name),
+                            `layer ${layer.name}`,
+                            () => {
+                                if (!set.delete(layer.name)) set.add(layer.name);
+                                paintDirty = true;
+                                render(true);
+                            },
+                            'On every page, in this workspace only: no source changes',
+                        );
+                    li.append(
+                        label,
+                        across,
+                        toggle(hiddenLayers, eyeButton),
+                        toggle(lockedLayers, lockButton),
+                    );
+                    return li;
+                })
+                .reverse(),
+        );
+    }
+    /* A use changes through its artwork, for every use; its text through its body, in Source.
+     * Its inputs are its own (LANGUAGE §3): one field each, written into this use's call. */
+    function instanceInspector(graph: PublishingState, node: number | null) {
+        const row = node === null ? null : graph.nodes[node];
+        const section = $('layers-instance');
+        const placed = row?.kind === 'instance' ? row : null;
+        section.hidden = !placed;
+        if (!placed) return;
+        const owner = graph.owners[placed.artwork!];
+        const inputs = placed.use
+            ? graph.inputs.flatMap((input, at) => (input.owner === placed.artwork ? [at] : []))
+            : [];
+        text(
+            'layers-instance-scope',
+            say(
+                !placed.use
+                    ? 'layers.decoration-scope'
+                    : inputs.length
+                      ? 'layers.use-scope-inputs'
+                      : 'layers.use-scope',
+                { artwork: owner.id },
+            ),
+        );
+        /* Its size (LANGUAGE §5 "Placed pictures size alike"): the box its artwork is scaled to, in points;
+         * a length typed in either field is written as in Source, replacing the other. */
+        const sizes = $<HTMLFormElement>('layers-instance-size');
+        sizes.hidden = !placed.use;
+        sizes.dataset.use = nodeKey(graph, node!);
+        const box = placed.values?.box ?? null;
+        for (const [k, side] of (['width', 'height'] as const).entries()) {
+            const field = sizes.querySelector<HTMLInputElement>(`input[data-size="${side}"]`)!;
+            const points = box ? (Number(box[k].numerator) / Number(box[k].denominator)) * 72 : 0;
+            writeField(field, `${sizes.dataset.use}/${side}`, box ? `${+points.toFixed(3)}pt` : '');
+            field.placeholder = say('layers.natural-size');
+        }
+        const form = $<HTMLFormElement>('layers-instance-inputs');
+        const key = nodeKey(graph, node!);
+        const shape = `${key}:${inputs.map((k) => `${graph.inputs[k].id}/${graph.inputs[k].kind}`).join(',')}`;
+        if (form.dataset.shape !== shape) {
+            form.dataset.shape = shape;
+            form.replaceChildren(
+                ...inputs.map((k) => {
+                    const input = graph.inputs[k];
+                    const label = document.createElement('label');
+                    const field = document.createElement('input');
+                    field.dataset.input = input.id;
+                    field.maxLength = 512;
+                    field.autocomplete = 'off';
+                    if (input.kind !== 'length')
+                        field.setAttribute('list', 'layers-instance-names');
+                    label.append(
+                        `${input.id} (${input.kind === 'color' ? 'colour' : input.kind})`,
+                        field,
+                    );
+                    return label;
+                }),
+            );
+        }
+        form.dataset.use = key;
+        const names = $('layers-instance-names');
+        const known = graph.values.map((v) => v.id).join(',');
+        if (names.dataset.names !== known) {
+            names.dataset.names = known;
+            names.replaceChildren(
+                ...graph.values.map((v) => {
+                    const option = document.createElement('option');
+                    option.value = v.id;
+                    return option;
+                }),
+            );
+        }
+        for (const k of inputs) {
+            const input = graph.inputs[k];
+            const field = form.querySelector<HTMLInputElement>(`input[data-input="${input.id}"]`)!;
+            const given = graph.useArguments.find((a) => a.node === node && a.input === k);
+            // A value too long for a line, or in another file of a book, is edited in Source.
+            const away = !!given && !given.text;
+            writeField(field, `${key}/${input.id}`, given?.text ?? '');
+            field.disabled = away;
+            field.placeholder = away
+                ? say('publishing.edit-in-source')
+                : input.required
+                  ? `required ${input.text}`
+                  : input.text || 'its default';
+        }
+    }
+    $('layers-instance-inputs').addEventListener('submit', (event) => event.preventDefault());
+    $('layers-instance-inputs').addEventListener('change', (event) => {
+        const field = event.target as HTMLInputElement;
+        const use = $('layers-instance-inputs').dataset.use;
+        const input = field.dataset.input;
+        if (!use || !input) return;
+        clearDrafts([field]);
+        report('');
+        const asked = { kind: 'use-input' as const, use, input, expression: field.value.trim() };
+        void change(asked, drawn, say('layers.input-refused', { input })).then(report);
+    });
+    $('layers-instance-size').addEventListener('submit', (event) => event.preventDefault());
+    $('layers-instance-size').addEventListener('change', (event) => {
+        const field = event.target as HTMLInputElement;
+        const use = $('layers-instance-size').dataset.use;
+        const side = field.dataset.size;
+        if (!use || !side) return;
+        clearDrafts([field]);
+        report('');
+        const asked = {
+            kind: 'use-input' as const,
+            use,
+            input: side,
+            expression: field.value.trim(),
+        };
+        void change(asked, drawn, say('layers.size-refused')).then(report);
+    });
+    /* A new document starts with no workspace state of the last one's. */
+    function reset() {
+        chosen.clear();
+        hidden.clear();
+        locked.clear();
+        isolated = null;
+        renderKey = intoFor = '';
+        report('');
+    }
+    return {
+        render,
+        blocked,
+        report,
+        reset,
+        subject,
+        plan,
+        perform,
+        chooseCanvas,
+        pick,
+    };
+}

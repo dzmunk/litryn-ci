@@ -1,0 +1,75 @@
+#publishing-story-form {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: var(--s-4);
+    align-items: center;
+}
+#publishing-query-error,
+#publishing-action-error {
+    color: var(--c-danger);
+}
+#publishing-flow:empty {
+    display: none;
+}
+#publishing-flow {
+    color: var(--c-danger);
+}
+#publishing-panel {
+    flex: 0 0 var(--col-right);
+    width: var(--col-right);
+    border-left: var(--line-width) solid var(--c-line);
+    overflow: hidden;
+    background: var(--c-panel);
+    font-size: var(--fs-sm);
+    line-height: 1.4;
+    /* Properties scroll above the dock, which keeps its place at the panel's foot. */
+    display: flex;
+    flex-direction: column;
+}
+#properties-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--s-4);
+}
+/* The forms written in the page (Structure, the composer, page order, …): a kit control has its
+   own class and its own look. */
+#properties-body input:not([class]),
+#properties-body select:not([class]) {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    padding: var(--s-2);
+    border: var(--line-width) solid var(--c-line);
+    border-radius: var(--r-2);
+}
+#properties-body label:not([class]) {
+    display: block;
+    margin: var(--s-3) 0;
+}
+#properties-body button:not([class]) {
+    white-space: normal;
+    text-align: left;
+    min-height: var(--h-tool);
+    padding: var(--s-2) var(--s-3);
+    border: var(--line-width) solid var(--c-line);
+    margin: var(--s-1) 0;
+}
+#outline-note,
+#semantic-subject,
+#semantic-placement {
+    font-size: var(--fs-xs);
+    color: var(--c-fg-3);
+    margin: var(--s-2) 0;
+}
+#semantic-subject {
+    color: inherit;
+}
+#semantic-error:empty,
+#semantic-subject:empty,
+#semantic-placement:empty {
+    display: none;
+}
+#semantic-error {
+    color: var(--c-danger);
+}
