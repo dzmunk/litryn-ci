@@ -966,7 +966,7 @@ static bool rests_follow_each(const rest_case *cases, size_t count)
 /* Where the rest of a note follows the lines its mark brought: below the first line its column may
  * end at, the text's widows counted in each region alone, else where the text leaves the column,
  * there line by line where the note's own keeps gave way at its mark. Text that no region takes
- * leaves the ones it did not reach without an area. */
+ * leaves in those it looked for room in what was carried into them. */
 static bool rests_follow(void)
 {
     static const char heading[] = "h\n\nb\\newline()b\\newline()b\\newline()b\\newline()b\n\n"
@@ -1020,7 +1020,7 @@ static bool rests_follow(void)
          .extent = 65,
          .later = 45,
          .columns = 3,
-         .holds = "1+2 and 2"},
+         .holds = "1+2 0+1 0+2 and 2"},
         /* A widow takes none of a drop cap's lines, nor of those a heading is kept with. */
         {.text = capped,
          .marked = {3},
