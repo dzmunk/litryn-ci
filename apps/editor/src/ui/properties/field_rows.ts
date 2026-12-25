@@ -1,0 +1,168 @@
+// The rows Properties builds for an object's fields (a text frame's, a picture's, a drawn
+// shape's): each a kit field that shows its value from the object's facts and writes its text
+// through the section's `write`, one checked edit each. A length in any unit Litryn writes, led by
+// its letter where two share a row; a paint as a paint field with the document's swatches; a
+// choice, whose empty choice writes nothing.
+import { setAttribute } from '../kit/dom';
+import { compactField, type KitField, typedIn } from '../kit/field';
+import { numberField } from '../kit/number_field';
+import { type KitPaintField, paintField } from '../kit/paint_field';
+import type { DropdownChoice as Choice, KitChoice } from '../kit/dropdown';
+import { type KitSelectField, selectField } from '../kit/select_field';
+import { LENGTH_UNITS } from '../../edits/pages';
+import type { BoxCorner, BoxEdge } from '../../protocol';
+import type { Marked } from './field_commit';
+
+type Field = KitField<HTMLInputElement | KitChoice> & {
+    value?: string;
+    setChoices?: KitSelectField['setChoices'];
+    setInForce?(value: string): void;
+    setNone?(on: boolean): void;
+};
+/** A field's value, the one in force where it is empty, whether it is off, its tip, and for a paint
+ * whether it may be None (it may unless said), from the object's facts. */
+type Show<F> = (facts: F) => {
+    value: string;
+    inForce?: string;
+    off?: boolean;
+    title?: string;
+    none?: boolean;
+    fromStyle?: boolean;
+};
+interface Bound<F> {
+    length?: string;
+    field: Field;
+    show: Show<F>;
+    choices?: (facts: F) => Choice[];
+}
+/** What a write names beside its field and text: an edge or corner, or a file's bytes. */
+type Part = { edge?: BoxEdge; corner?: BoxCorner; png?: string };
+/** A row's label and hook, and the letter or icon shown in place of its label. */
+export type Spec = { label: string; test: string; lead?: string | { icon: string } };
+type Choices<F> = Choice[] | ((facts: F) => Choice[]);
+/** What the rows share: the fields shown, the write, and the corner and edge chosen. */
+export interface Build<F> {
+    bound: Bound<F>[];
+    /** The paint fields, which list the document's swatches. */
+    paints: KitPaintField[];
+    write(name: string, field: Marked, value: string, part?: Part): void;
+    corner: 'all' | BoxCorner;
+    edge: BoxEdge;
+    redraw(): void;
+}
+
+/** Choices labelled as their values read, `top-left` as Top left. */
+export const titled = (values: readonly string[]) =>
+    values.map((v) => ({
+        value: v,
+        label: v.charAt(0).toUpperCase() + v.slice(1).replace('-', ' '),
+    }));
+/** Shows a field's value from the facts; a field being typed in keeps its text (`typedIn`). */
+export function showBound<F>({ field, show, choices }: Bound<F>, facts: F) {
+    const { value, inForce, off = false, title = '', none = true, fromStyle = false } = show(facts);
+    // A shape drawn in Source is shown, never chosen.
+    if (choices)
+        field.setChoices?.(
+            choices(facts).map((c) => ({ ...c, disabled: c.disabled || c.value === 'other' })),
+        );
+    if (!typedIn(field)) {
+        if (field.value !== undefined) field.value = value;
+        else if (field.control.value !== value) field.control.value = value;
+    }
+    // Empty, a field shows the value the object comes to, muted.
+    if (inForce !== undefined && field.setInForce) field.setInForce(inForce);
+    else if (inForce !== undefined && field.control instanceof HTMLInputElement)
+        setAttribute(field.control, 'placeholder', inForce);
+    field.control.toggleAttribute('data-from-style', fromStyle);
+    field.setNone?.(none);
+    field.setDisabled(off);
+    setAttribute(field.control, 'title', title);
+}
+
+/** A length field, in any unit Litryn writes. */
+export function length<F>(
+    b: Pick<Build<F>, 'write' | 'bound'>,
+    name: string,
+    spec: Spec,
+    show: Show<F>,
+) {
+    const field = numberField({
+        label: spec.label,
+        units: LENGTH_UNITS,
+        test: spec.test,
+        onCommit: (value) => b.write(name, field, value),
+    });
+    if (spec.lead) compactField(field, spec.lead);
+    b.bound.push({ field, show, length: name });
+    return field.element;
+}
+
+/** A paint: its well, its value as written (any paint the engine reads may be typed) and the
+ * swatches. */
+export function paint<F>(
+    b: Build<F>,
+    name: string,
+    spec: Spec,
+    show: Show<F>,
+    part: () => Part = () => ({}),
+) {
+    const field: KitPaintField = paintField({
+        label: spec.label,
+        test: spec.test,
+        placeholder: 'As written in Source',
+        onCommit: (value) => b.write(name, field, value, part()),
+    });
+    b.bound.push({ field, show });
+    b.paints.push(field);
+    return field.element;
+}
+
+/** A field in points. */
+export function points<F>(
+    b: Build<F>,
+    spec: Spec,
+    show: Show<F>,
+    commit: (value: string, field: Field) => void,
+) {
+    const field = numberField({
+        label: spec.label,
+        unit: 'pt',
+        test: spec.test,
+        onCommit: (value) => commit(value, field),
+    });
+    b.bound.push({ field, show });
+    return field.element;
+}
+
+/** A choice; its choices fixed, or read from the facts. */
+export function choice<F>(
+    b: Pick<Build<F>, 'bound' | 'write'>,
+    spec: Spec,
+    choices: Choices<F>,
+    show: Show<F>,
+    commit: (value: string, field: Field) => void,
+) {
+    const fixed = Array.isArray(choices);
+    const field: Field = selectField({
+        label: spec.label,
+        test: spec.test,
+        choices: fixed ? choices : [],
+        onChange: (value) => commit(value, field),
+    });
+    if (spec.lead) compactField(field, spec.lead);
+    b.bound.push({ field, show, ...(fixed ? {} : { choices }) });
+    return field.element;
+}
+
+/** A box option chosen from a list; the empty choice writes nothing. */
+export const option = <F>(
+    b: Pick<Build<F>, 'bound' | 'write'>,
+    name: string,
+    spec: Spec,
+    choices: Choices<F>,
+    show: Show<F>,
+    part: () => Part = () => ({}),
+) =>
+    choice(b, spec, choices, show, (value, field) => {
+        if (value) b.write(name, field, value, part());
+    });

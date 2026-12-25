@@ -1,0 +1,527 @@
+/* The formats of selected text (EDITING "Formatting"): the text a selection reaches is found, its
+ * words and the commands round them are read from the source, and one property of them is changed
+ * as edit_format.h changes it, in one transaction. */
+#include "live_session_text_formats.h"
+
+#include <string.h>
+
+#define TRY(call) \
+    do \
+    { \
+        const litryn_result tried = (call); \
+        if (tried != LITRYN_OK) \
+        { \
+            return tried; \
+        } \
+    } while (0)
+
+#define NONE LITRYN_FORMAT_NONE
+
+typedef litryn_live_text_place text_place;
+
+/* Where the text stands --------------------------------------------------------------------- */
+
+litryn_result litryn_live_text_ready(const litryn_live_session *s,
+                                     litryn_live_format_selection selected)
+{
+    if (!s->policy.editable || !s->policy.native || !s->state.derived)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(association(s, selected.target.epoch, selected.target.revision));
+    return s->good.info.publication && s->good.info.revision == s->state.revision
+               ? LITRYN_OK
+               : LITRYN_ERROR_REVISION_MISMATCH;
+}
+
+/* The first and the last target whose text lies in the evaluated text [from, until), in `ends`;
+ * false for none. The targets of text are in its order. */
+static bool targets_within(const litryn_forward_targets *t, size_t from, size_t until,
+                           size_t ends[2])
+{
+    size_t hint = 0;
+    for (size_t side = 0; side < 2; ++side)
+    {
+        /* The targets that end at or before `from`, then those that start before `until`. */
+        size_t low = 0;
+        size_t high = t->held_targets;
+        while (low < high)
+        {
+            const size_t mid = low + (high - low) / 2;
+            const litryn_forward_interval at = litryn_forward_interval_at(t, &hint, mid);
+            const bool before =
+                side ? at.logical_start < until : at.logical_start + at.logical_length <= from;
+            low = before ? mid + 1 : low;
+            high = before ? high : mid;
+        }
+        ends[side] = low;
+    }
+    const bool any = ends[0] < ends[1];
+    ends[1] -= any;
+    return any;
+}
+
+/* The Content the targets `ends` stand in, in the source being edited, the selection cut to it;
+ * *found false where they stand in none together. */
+static litryn_result content_get(litryn_live_session *s, text_place *p, const size_t ends[2],
+                                 bool *found)
+{
+    const litryn_authored_result *const authored = document_authored(s);
+    const litryn_forward_targets *const targets = &p->owner->edits;
+    litryn_forward_range_authority authority;
+    litryn_result r =
+        litryn_forward_range_authority_get(targets, litryn_render_frame_semantics(p->owner->frame),
+                                           s->source, authored, ends[0], ends[1], &authority);
+    if (r != LITRYN_OK && r != LITRYN_ERROR_INVALID_ARGUMENT)
+    {
+        return r;
+    }
+    p->content = authority.content;
+    if (r != LITRYN_OK)
+    {
+        /* One end in what a call was given and one outside it: the story holds both. A note's own
+         * body, shown apart from the text round its mark, is no part of that. */
+        if (litryn_forward_target_at(targets, NULL, ends[0]).scoped ||
+            litryn_forward_target_at(targets, NULL, ends[1]).scoped ||
+            !litryn_authored_handle_is_valid(targets->story_content))
+        {
+            return LITRYN_OK;
+        }
+        p->content = targets->story_content;
+    }
+    litryn_authored_node_info info;
+    TRY(litryn_authored_result_node(authored, p->content, &info));
+    for (size_t i = 0; i < info.origin_count && !*found; ++i)
+    {
+        litryn_authored_origin body;
+        TRY(litryn_authored_result_origin(authored, p->content, i, &body));
+        if (body.role == LITRYN_AUTHORED_ORIGIN_BODY && !body.source_entry)
+        {
+            const size_t end = body.start + body.length;
+            p->start = p->start > body.start ? p->start : body.start;
+            p->end = p->end < end ? p->end : end;
+            *found = p->start < p->end;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the selected text starts, or `last` ends, with words that no target holds: those a
+ * command writes itself, or source with a problem. */
+static bool words_unheld(const text_place *p, bool last)
+{
+    litryn_live_text_walk walk =
+        litryn_live_text_walk_start(&p->view, p->logical_start, p->logical_end, last);
+    litryn_text_mapping m;
+    return litryn_live_text_walk_any(&walk, &m) &&
+           litryn_forward_mapping_target(&p->owner->edits, NULL, walk.mapping) == SIZE_MAX;
+}
+
+static litryn_result place_visual(litryn_live_session *s, litryn_live_edit_target target,
+                                  text_place *p, bool *found)
+{
+    native_selection proof;
+    TRY(litryn_live_selection_get(s, target, &proof));
+    const litryn_forward_targets *const targets = &proof.owner->edits;
+    p->owner = proof.owner;
+    p->view = proof.view;
+    p->start = proof.source.start;
+    p->end = proof.source.start + proof.source.length;
+    p->logical_start = proof.logical;
+    p->logical_end = proof.logical + proof.logical_length;
+    const size_t stands[2] = {proof.first_target, proof.last_target};
+    size_t ends[2];
+    if (!proof.source.length)
+    {
+        return LITRYN_OK;
+    }
+    if (!targets_within(targets, p->logical_start, p->logical_end, ends))
+    {
+        ends[0] = stands[0];
+        ends[1] = stands[1];
+    }
+    for (size_t side = 0; side < 2; ++side)
+    {
+        const bool beside =
+            words_unheld(p, side) || litryn_live_selection_paragraph(&proof, stands[side]) !=
+                                         litryn_live_selection_paragraph(&proof, ends[side]);
+        p->kept[side] = !beside ? NONE : side ? p->end : p->start;
+        p->kinds[side] = beside ? litryn_live_target_post_kind(targets, stands[side])
+                                : LITRYN_AUTHORED_EDIT_POST_TEXT;
+    }
+    p->target = ends[0];
+    return content_get(s, p, ends, found);
+}
+
+/* The first and the last target of a story whose text the source's [start, end) reaches, into
+ * `ends`, which hold SIZE_MAX and keep it where none does. */
+static litryn_result source_targets(const litryn_live_session *s,
+                                    const litryn_native_presentation *owner, size_t start,
+                                    size_t end, size_t ends[2])
+{
+    const litryn_forward_targets *const targets = &owner->edits;
+    size_t hint = 0;
+    for (size_t i = 0; i < targets->held_targets; ++i)
+    {
+        const litryn_forward_target t = litryn_forward_target_at(targets, &hint, i);
+        litryn_authored_origin origin;
+        if (t.kind != LITRYN_FORWARD_TARGET_TEXT)
+        {
+            continue;
+        }
+        TRY(litryn_edit_node_whole(document_authored(s), t.owner, &origin));
+        /* Text of another file of the book is not in this source's selection. */
+        if (origin.source_entry || origin.start >= end || origin.start + origin.length <= start)
+        {
+            continue;
+        }
+        ends[0] = ends[0] == SIZE_MAX ? i : ends[0];
+        ends[1] = i;
+    }
+    return LITRYN_OK;
+}
+
+/* The presentation of story `i`; NULL where it is one kept from an earlier publication that holds
+ * neither end of the selection, of which some story holds both. */
+static litryn_result story_get(litryn_live_session *s, size_t i, const size_t selected[2],
+                               bool within, const litryn_native_presentation **out)
+{
+    const litryn_native_publication *const p = s->good.complete;
+    *out = NULL;
+    if (within && litryn_native_publication_story_retained(p, i) &&
+        !litryn_native_publication_story_holds(p, i, selected[0]) &&
+        !litryn_native_publication_story_holds(p, i, selected[1]))
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_live_story_current(s, i));
+    return litryn_native_scene_child(snapshot_scene(&s->good), i, out);
+}
+
+/* The story whose text the source's selection reaches, where it is one. */
+static litryn_result source_reach(litryn_live_session *s, litryn_live_text_reach *reach)
+{
+    const size_t length = s->state.source_length;
+    const litryn_authored_edit_selection selection = reach->selection;
+    if (!selection.length || selection.start > length ||
+        selection.length > length - selection.start)
+    {
+        return LITRYN_OK;
+    }
+    const size_t selected[2] = {selection.start, selection.start + selection.length};
+    const litryn_native_scene *const scene = snapshot_scene(&s->good);
+    litryn_native_scene_view stories = {.story_count = 1};
+    bool within = false;
+    if (scene)
+    {
+        TRY(litryn_native_scene_get(scene, &stories));
+    }
+    for (size_t i = 0; scene && i < stories.story_count; ++i)
+    {
+        within =
+            within || (litryn_native_publication_story_holds(s->good.complete, i, selected[0]) &&
+                       litryn_native_publication_story_holds(s->good.complete, i, selected[1]));
+    }
+    size_t matches = 0;
+    for (size_t i = 0; i < stories.story_count; ++i)
+    {
+        const litryn_native_presentation *owner = &s->good.native;
+        size_t ends[2] = {SIZE_MAX, SIZE_MAX};
+        if (scene)
+        {
+            TRY(story_get(s, i, selected, within, &owner));
+        }
+        if (owner)
+        {
+            TRY(source_targets(s, owner, selected[0], selected[1], ends));
+        }
+        if (ends[0] != SIZE_MAX)
+        {
+            reach->owner = owner;
+            reach->first = ends[0];
+            reach->last = ends[1];
+            ++matches;
+        }
+    }
+    reach->owner = matches == 1 ? reach->owner : NULL;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_live_text_reach_get(litryn_live_session *s,
+                                         litryn_live_format_selection selected,
+                                         litryn_live_text_reach *out)
+{
+    *out = (litryn_live_text_reach){.selection = selected.source};
+    TRY(litryn_live_text_ready(s, selected));
+    if (!selected.visual)
+    {
+        return source_reach(s, out);
+    }
+    native_selection proof;
+    TRY(litryn_live_selection_get(s, selected.target, &proof));
+    *out = (litryn_live_text_reach){.owner = proof.owner,
+                                    .first = proof.first_target,
+                                    .last = proof.last_target,
+                                    .selection = proof.source};
+    return LITRYN_OK;
+}
+
+static litryn_result place_source(litryn_live_session *s, litryn_authored_edit_selection selection,
+                                  text_place *p, bool *found)
+{
+    litryn_live_text_reach reach = {.selection = selection};
+    TRY(source_reach(s, &reach));
+    if (!reach.owner)
+    {
+        return LITRYN_OK;
+    }
+    p->owner = reach.owner;
+    TRY(litryn_evaluated_get(litryn_render_frame_semantics(p->owner->frame), &p->view));
+    const litryn_forward_interval first =
+        litryn_forward_interval_at(&p->owner->edits, NULL, reach.first);
+    const litryn_forward_interval last =
+        litryn_forward_interval_at(&p->owner->edits, NULL, reach.last);
+    p->start = selection.start;
+    p->end = selection.start + selection.length;
+    p->logical_start = first.logical_start;
+    p->logical_end = last.logical_start + last.logical_length;
+    p->target = reach.first;
+    return content_get(s, p, (const size_t[]){reach.first, reach.last}, found);
+}
+
+/* The change -------------------------------------------------------------------------------- */
+
+/* Whether a piece is in the script asked for, by the nearest one round it. */
+static bool in_script(const litryn_format_text *t, const litryn_format_piece *p,
+                      litryn_format_kind script)
+{
+    for (size_t k = p->scope; k != NONE;
+         k = ((const litryn_format_scope *)t->scopes.data)[k].parent)
+    {
+        const litryn_format_kind kind = ((const litryn_format_scope *)t->scopes.data)[k].kind;
+        if (kind == LITRYN_FORMAT_SUPERSCRIPT || kind == LITRYN_FORMAT_SUBSCRIPT)
+        {
+            return kind == script;
+        }
+    }
+    return false;
+}
+
+litryn_authored_edit_capability litryn_live_text_refusal(const litryn_format_text *t)
+{
+    const litryn_format_scope *const scopes = t->scopes.data;
+    litryn_authored_edit_capability why = t->first < t->last
+                                              ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET
+                                              : LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+    for (size_t i = 0; i < t->pieces.length; ++i)
+    {
+        const litryn_format_piece *const p = (const litryn_format_piece *)t->pieces.data + i;
+        if (p->start >= t->request.end || p->end <= t->request.start)
+        {
+            continue;
+        }
+        if (p->scope != NONE && scopes[p->scope].kind == LITRYN_FORMAT_LISTING)
+        {
+            return LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
+        }
+        why = p->kind == LITRYN_FORMAT_TROUBLE ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT
+                                               : why;
+    }
+    return why;
+}
+
+/* Whether the selected words show what is asked, and whether any of them can. */
+static litryn_live_format_info state_of(const litryn_format_text *t,
+                                        const litryn_format_change *change)
+{
+    const bool script = !strcmp(change->property, "script");
+    const litryn_format_kind mark = change->mark;
+    bool on = false, off = false;
+    for (size_t i = t->first; i < t->last; ++i)
+    {
+        const litryn_format_piece *const p = (const litryn_format_piece *)t->pieces.data + i;
+        if (litryn_format_piece_takes(t, p, change))
+        {
+            const bool is = script ? in_script(t, p, change->mark)
+                                   : (p->shown == LITRYN_FORMAT_YES) == change->on;
+            /* What writes its own words can lose a mark round it, and takes none. */
+            const bool can = p->kind != LITRYN_FORMAT_LISTED || mark == LITRYN_FORMAT_FORMAT;
+            on = on || is;
+            off = off || (!is && can);
+        }
+    }
+    return (litryn_live_format_info){.state = on && off ? LITRYN_LIVE_FORMAT_MIXED
+                                              : on      ? LITRYN_LIVE_FORMAT_ON
+                                              : off     ? LITRYN_LIVE_FORMAT_OFF
+                                                        : LITRYN_LIVE_FORMAT_UNKNOWN,
+                                     .set_on = on || off,
+                                     .set_off = on || off,
+                                     .reason = on || off ? LITRYN_AUTHORED_EDIT_CAPABLE
+                                                         : litryn_live_text_refusal(t)};
+}
+
+/* The changed text's edits committed, and the selection they leave on the same words. A value is
+ * checked by its parse and by its field's own check. */
+static litryn_result change_commit(litryn_live_session *s, const text_place *place,
+                                   litryn_format_text *t,
+                                   const litryn_live_paragraph_fields *fields, litryn_vector *edits,
+                                   litryn_vector *bytes, litryn_live_format_info *info,
+                                   litryn_live_update *update,
+                                   litryn_authored_edit_post_selection *post)
+{
+    size_t selection[2] = {place->kept[0], place->kept[1]};
+    litryn_authored_edit_capability capability;
+    TRY(litryn_format_text_edits(t, edits, bytes, selection, &capability));
+    bool admitted = capability == LITRYN_AUTHORED_EDIT_CAPABLE;
+    if (edits->length > s->policy.edits)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    if (admitted && edits->length && fields)
+    {
+        TRY(litryn_live_planned_source_parses(s, edits->data, edits->length, &admitted));
+        TRY(admitted && fields->admits
+                ? fields->admits(fields->context, edits->data, edits->length, &admitted)
+                : LITRYN_OK);
+    }
+    if (!admitted)
+    {
+        info->set_on = info->set_off = false;
+        info->reason = capability != LITRYN_AUTHORED_EDIT_CAPABLE
+                           ? capability
+                           : LITRYN_AUTHORED_EDIT_UNSUPPORTED_SHARED_FORMAT;
+        return LITRYN_OK;
+    }
+    if (!edits->length)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_live_apply(s, s->state.epoch, s->state.revision, edits->data, edits->length,
+                          update));
+    *post =
+        (litryn_authored_edit_post_selection){.source_id = t->request.source_id,
+                                              .revision = s->state.revision,
+                                              .start = selection[0],
+                                              .length = selection[1] - selection[0],
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = place->kinds[0],
+                                              .end_kind = place->kinds[1],
+                                              .backward = s->before.backward};
+    s->post = *post;
+    return LITRYN_OK;
+}
+
+static litryn_result text_change(litryn_live_session *s, const text_place *place,
+                                 litryn_format_text *t, const litryn_format_change *change,
+                                 bool apply, const litryn_live_paragraph_fields *fields,
+                                 litryn_live_format_info *info, litryn_live_update *update,
+                                 litryn_authored_edit_post_selection *post)
+{
+    bool stands = true;
+    for (size_t side = 0; stands && side < 2 && t->first < t->last; ++side)
+    {
+        const litryn_format_piece *const p =
+            (const litryn_format_piece *)t->pieces.data + (side ? t->last - 1 : t->first);
+        TRY(litryn_authored_handle_is_valid(p->node)
+                ? LITRYN_OK
+                : litryn_live_text_end(place, side ? p->end : p->start, side, &stands));
+    }
+    if (!stands)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_live_text_shown(s, place, t, change));
+    *info = state_of(t, change);
+    if (!apply || !info->set_on)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_format_text_change(t, change));
+    litryn_vector edits;
+    litryn_vector bytes;
+    TRY(litryn_vector_init(&edits, s->allocator, sizeof(litryn_source_edit),
+                           _Alignof(litryn_source_edit)));
+    litryn_result r = litryn_vector_init(&bytes, s->allocator, 1, 1);
+    r = r == LITRYN_OK ? change_commit(s, place, t, fields, &edits, &bytes, info, update, post) : r;
+    litryn_vector_destroy(&bytes);
+    litryn_vector_destroy(&edits);
+    return r;
+}
+
+litryn_format_change litryn_live_mark_change(litryn_authored_wrapper_kind kind, bool on)
+{
+    static const struct
+    {
+        const char *property, *value[2];
+        litryn_format_kind mark;
+    } marks[] = {
+        [LITRYN_AUTHORED_WRAPPER_STRONG] = {"font-weight", {"400", "700"}, LITRYN_FORMAT_STRONG},
+        [LITRYN_AUTHORED_WRAPPER_EMPHASIS] = {"italic", {"false", "true"}, LITRYN_FORMAT_EMPHASIS},
+        [LITRYN_AUTHORED_WRAPPER_STRIKE] = {"strike", {"false", "true"}, LITRYN_FORMAT_STRIKE},
+        [LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT] = {"script",
+                                                 {"none", "super"},
+                                                 LITRYN_FORMAT_SUPERSCRIPT},
+        [LITRYN_AUTHORED_WRAPPER_SUBSCRIPT] = {"script", {"none", "sub"}, LITRYN_FORMAT_SUBSCRIPT},
+        [LITRYN_AUTHORED_WRAPPER_UNDERLINE] = {
+            "underline", {"false", "true"}, LITRYN_FORMAT_FORMAT}};
+
+    return (litryn_format_change){.property = marks[kind].property,
+                                  .value = (const unsigned char *)marks[kind].value[on],
+                                  .length = strlen(marks[kind].value[on]),
+                                  .mark = marks[kind].mark,
+                                  .on = on,
+                                  .paragraphs = marks[kind].mark == LITRYN_FORMAT_FORMAT};
+}
+
+litryn_result litryn_live_text_format(litryn_live_session *s, litryn_live_format_selection selected,
+                                      const litryn_format_change *change, bool apply, bool compact,
+                                      const litryn_live_paragraph_fields *fields,
+                                      litryn_live_format_info *out_info,
+                                      litryn_live_update *out_update,
+                                      litryn_authored_edit_post_selection *out_post)
+{
+    if (!s || !out_info || !out_update || !out_post)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(litryn_live_text_ready(s, selected));
+    litryn_live_format_info info = {.reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION};
+    litryn_live_update update = {.revision = s->state.revision};
+    litryn_authored_edit_post_selection post = {0};
+    text_place place = {.kept = {NONE, NONE}};
+    bool found = false;
+    TRY(selected.visual ? place_visual(s, selected.target, &place, &found)
+                        : place_source(s, selected.source, &place, &found));
+    if (found && !strcmp(change->property, "style"))
+    {
+        TRY(litryn_live_style_named(s, place.view.identity.source_id, (const char *)change->value));
+    }
+    if (found)
+    {
+        const litryn_forward_nearby near = {
+            .targets = &place.owner->edits, .at = place.target, .view = &place.view};
+        const litryn_format_text_request request = {.allocator = s->allocator,
+                                                    .source = s->source,
+                                                    .source_id = place.view.identity.source_id,
+                                                    .revision = s->state.revision,
+                                                    .syntax = s->syntax,
+                                                    .authored = document_authored(s),
+                                                    .content = place.content,
+                                                    .realized = litryn_forward_realized(&near),
+                                                    .start = place.start,
+                                                    .end = place.end,
+                                                    .compact = compact};
+        litryn_format_text text;
+        litryn_result r = litryn_format_text_read(&request, &text);
+        r = r == LITRYN_OK
+                ? text_change(s, &place, &text, change, apply, fields, &info, &update, &post)
+                : r;
+        litryn_format_text_destroy(&text);
+        TRY(r);
+    }
+    *out_info = info;
+    *out_update = update;
+    *out_post = post;
+    return LITRYN_OK;
+}
