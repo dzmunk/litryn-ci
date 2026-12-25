@@ -1,0 +1,57 @@
+#ifndef LITRYN_PLANNED_REVISION_H
+#define LITRYN_PLANNED_REVISION_H
+
+#include "authored_update.h"
+
+/* A source and all that is read from it at its revision: its tokens, its syntax, and its authored
+ * result with the sidecar that updates it. Borrowed. */
+typedef struct litryn_revision
+{
+    litryn_source *source;
+    litryn_source_id id;
+    litryn_token_stream *tokens;
+    litryn_syntax_tree *syntax;
+    const litryn_authored_result *authored;
+    const litryn_authored_sidecar *sidecar;
+} litryn_revision;
+
+/* What a committed transition makes of all that is read from the source: the tokens and the syntax
+ * in place, the authored result and its sidecar beside the old ones, for the caller. */
+litryn_result litryn_revision_update(const litryn_revision *, const litryn_text_transition *,
+                                     litryn_authored_result **out_authored,
+                                     litryn_authored_sidecar **out_sidecar,
+                                     litryn_authored_update_measurement *out_work);
+
+/* The problems a revision's own text holds: its syntax diagnostics and the issues its lowering
+ * located (a heading inside a formatting command, say). Neither is counted one by one. */
+size_t litryn_revision_problems(const litryn_syntax_tree *, const litryn_authored_result *);
+/* The same of a source lexed, parsed and lowered on its own: the control. */
+litryn_result litryn_source_problems(litryn_allocator, const litryn_source *, litryn_source_id,
+                                     size_t *out);
+
+/* What planned edits make of a revision, read before anything commits. The commit that makes the
+ * same edits takes it, so that an edit is parsed once. */
+typedef struct litryn_planned_revision litryn_planned_revision;
+
+/* The revision is as it was afterwards, whatever is returned. */
+litryn_result litryn_planned_revision_make(litryn_allocator, const litryn_revision *now,
+                                           const litryn_source_edit *edits, size_t count,
+                                           litryn_planned_revision **out);
+/* NULL is a no-op. */
+void litryn_planned_revision_destroy(litryn_planned_revision *);
+size_t litryn_planned_revision_problems(const litryn_planned_revision *);
+/* Whether these edits of that revision are the ones it was planned for; not of NULL. */
+bool litryn_planned_revision_is(const litryn_planned_revision *, litryn_u64 revision,
+                                const litryn_source_edit *edits, size_t count);
+/* The edits it was planned for have committed: as litryn_revision_update, without reading
+ * anything again. What it is left with is what `now` was: it is destroyed all the same. */
+void litryn_planned_revision_take(litryn_planned_revision *, const litryn_revision *now,
+                                  litryn_authored_result **out_authored,
+                                  litryn_authored_sidecar **out_sidecar,
+                                  litryn_authored_update_measurement *out_work);
+/* litryn_source_problems of the source as it stands and as the edits would make it: the control. */
+litryn_result litryn_planned_problems(litryn_allocator, const litryn_revision *now,
+                                      const litryn_source_edit *edits, size_t count,
+                                      size_t *out_before, size_t *out_after);
+
+#endif

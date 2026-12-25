@@ -1,0 +1,25 @@
+-- Classic business cards, 85 by 55 mm: the front and the back as two pages. Click any line to
+-- type over it. Export to PDF and send it to your printer, or print several to a sheet.
+\document(width: 85mm, height: 55mm, font-family: "EB Garamond", align: center, hyphenate: false)
+\let(ivory: (r: 251, g: 248, b: 240), navy: (r: 28, g: 40, b: 72), gold: (r: 170, g: 136, b: 72))
+
+\style(name, font-size: 15pt, leading: 18pt, caps: small, tracking: 0.08em, color: navy,
+  space-after: 1pt)
+\style(title, font-size: 8.5pt, leading: 11pt, italic: true, color: gold, space-after: 8pt)
+\style(details, font-size: 7.5pt, leading: 10.5pt, color: navy)
+\style(monogram, font-size: 30pt, leading: 34pt, caps: small, tracking: 0.1em, color: gold)
+
+\page(front){
+  \rectangle(area: page, fill: ivory)
+  \frame(card, x: 6mm, y: 8mm, width: 73mm, height: 39mm, vertical-align: center){\block(name){Margaret Ellis}
+
+\block(title){Antiquarian bookseller}
+
+\block(details){12 Cecil Court, London WC2N 4HE\newline
+020 7946 0381 · margaret@ellisbooks.example}}
+}
+\page(back){
+  \rectangle(area: page, fill: navy)
+  \rectangle(x: 4mm, y: 4mm, width: 77mm, height: 47mm, stroke: (paint: gold, width: 0.5pt))
+  \frame(mark, x: 6mm, y: 8mm, width: 73mm, height: 39mm, vertical-align: center, text-style: monogram){Ellis Books}
+}

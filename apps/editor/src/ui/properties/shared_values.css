@@ -1,0 +1,35 @@
+.shared-values h3 {
+    font-size: var(--fs-sm);
+    margin: var(--s-4) 0 var(--s-2);
+}
+.shared-values ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.shared-values li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-2);
+    margin-bottom: var(--s-2);
+}
+.shared-values li input {
+    /* A line of its own: a colour's or a length's definition reads whole. */
+    flex: 1 0 100%;
+    min-width: 0;
+    font-family: var(--font-mono);
+}
+.shared-values__prompt {
+    border-left: calc(3 * var(--line-width)) solid var(--c-warn);
+    padding-left: var(--s-4);
+}
+
+.shared-values__swatch {
+    display: inline-block;
+    width: 0.9em;
+    height: 0.9em;
+    margin-inline-end: var(--s-2);
+    vertical-align: -0.1em;
+    border: var(--line-width) solid currentColor;
+}

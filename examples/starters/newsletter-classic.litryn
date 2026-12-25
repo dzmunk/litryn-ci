@@ -1,0 +1,78 @@
+-- A classic newsletter in three columns under a newspaper-style masthead. Articles flow from
+-- column to column and onto new pages as you write. Click any text to type over it.
+\document(font-family: "Libertinus Serif", font-size: 9.5pt, leading: 12.5pt, space-after: 0pt,
+  align: justify, first-indent: 1em, protrusion: true, glyph-scaling: (min: 98%, max: 102%),
+  word-spacing: (max: 150%), margin: (top: 16mm, bottom: 18mm, left: 16mm, right: 16mm),
+  footer: {\page-number})
+\let(ink: (r: 26, g: 26, b: 28), navy: (r: 24, g: 46, b: 88))
+
+\style(masthead, span: all, font-size: 46pt, leading: 52pt, caps: small, tracking: 0.04em,
+  color: navy, align: center, first-indent: 0pt, space-after: 2pt)
+\style(dateline, span: all, font-size: 8.5pt, caps: all, tracking: 0.14em, align: start,
+  first-indent: 0pt, tab-stops: (at: end, align: end), stroke: (top: (paint: navy,
+  width: 2pt), bottom: (paint: navy, width: 0.6pt)), inset: (top: 5pt, bottom: 5pt),
+  space-after: 12pt)
+\style(lead-head, span: all, font-size: 24pt, leading: 28pt, font-weight: 700, color: ink,
+  align: center, first-indent: 0pt, space-after: 4pt)
+\style(lead-deck, span: all, font-size: 12pt, leading: 16pt, italic: true, align: center,
+  first-indent: 0pt, space-after: 10pt)
+\style(for: \heading, font-size: 13pt, leading: 15pt, font-weight: 700, color: navy, align: start,
+  space-before: 10pt, space-after: 4pt)
+\style(byline, font-size: 8pt, caps: all, tracking: 0.12em, align: start, first-indent: 0pt,
+  indent-after: false, space-after: 4pt)
+\style(box, font-size: 9pt, align: start, first-indent: 0pt, fill: (r: 236, g: 240, b: 247),
+  inset: 8pt, space-before: 8pt, space-after: 8pt)
+
+\paginate(newsletter, columns: 3, gutter: 6mm, column-rule: (paint: (gray: 30%), width: 0.4pt),
+  column-balance: true){
+\block(masthead){The Parish Pump}
+
+\block(dateline){Vol. 12, No. 3 \tab Autumn 2027}
+
+\block(lead-head){Village hall roof saved by record appeal}
+
+\block(lead-deck){Three hundred households gave to the fund in just eight weeks}
+
+\block(byline){By Margaret Hale}
+
+The appeal to repair the village hall roof has reached its target of £38,000, the trustees announced on Monday, a month earlier than anyone had dared to hope.
+
+The roof, which has leaked since the storms of last winter, will be stripped and re-slated in October. The hall will stay open throughout, though the stage end will be closed for two weeks while the scaffolding is up.
+
+“We are overwhelmed,” said Geoffrey Pike, who chairs the trustees. “Nearly every household in the parish gave something, and the children’s sponsored walk alone raised more than two thousand pounds.”
+
+The trustees will hold a thank-you supper in the hall on Saturday 13 November. Everyone who gave is invited.
+
+\heading{Harvest show results}
+
+The cup for the best vegetable exhibit went to Pat Doyle for a tray of onions the judges called “near perfect”. Mrs Lyle’s damson jam took first prize for the third year running, and the children’s scarecrow class drew a record twenty-six entries.
+
+\block(box){\strong{Diary dates}\newline
+2 Oct · Coffee morning, 10 am\newline
+16 Oct · Quiz night, 7.30 pm\newline
+13 Nov · Thank-you supper\newline
+4 Dec · Christmas fair}
+
+\heading{New bus timetable}
+
+From 1 October the number 41 will run every hour on Saturdays, not every two hours, after a campaign by the parish council. The last bus from town now leaves at 10.15 pm.
+
+\heading{Library on the move}
+
+The mobile library now stops outside the post office every other Tuesday from ten until noon. As well as books, it carries large-print titles, audiobooks and a small collection of jigsaws, and the driver will happily order anything from the county catalogue.
+
+\figure(leaves){
+\image("images/leaves.svg", width: 30mm, alt: "A drawn sprig of leaves")
+\caption{The new hedge along Church Lane, planted by the school.}
+}
+
+\heading{Hedge planting}
+
+Pupils from the village school planted two hundred metres of native hedge along Church Lane in March, with whips of hawthorn, hazel and field maple donated by the Woodland Trust. Within ten years it should be home to nesting birds, dormice and, the headteacher hopes, the occasional hedgehog.
+
+\heading{From the vicarage}
+
+The bells will ring again at Christmas after their restoration, and the ringers would welcome new learners of any age. Practice is on Thursday evenings at half past seven.
+
+The church will be open for quiet prayer every morning, and the coffee rota is looking for two more volunteers.
+}
