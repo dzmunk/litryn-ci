@@ -1,0 +1,41 @@
+-- A spread: two pages shown together, and a photograph across the spine. The pages are pages of
+-- their own; the spread's other children are in spread coordinates and paint over both pages.
+-- Bleed exists only on a spread's outer edges, so each page's tint stops at the spine. A spread
+-- paints layer by layer: its caption band, on the notes layer, paints over the pages' own text.
+-- A spread written in a paginate's text stands after the page its place in the text falls on. Its
+-- pages have no id: nothing names them, and Pages lists them by number.
+
+\document(bleed: 3mm, layers: [art, text, notes], default-layer: text)
+
+\spread{
+  \page(opening-left, width: 6in, height: 9in){
+    \group(layer: art){\rectangle(area: bleed, fill: (r: 238, g: 232, b: 220))}
+    \frame(title, x: 0.75in, y: 6.6in, width: 4.5in, height: 1.2in){The lower reach}
+  }
+  \page(opening-right, width: 6in, height: 9in){
+    \group(layer: art){\rectangle(area: bleed, fill: (r: 238, g: 232, b: 220))}
+    \frame(standfirst, x: 0.75in, y: 6.6in, width: 4.5in, height: 1.6in){Two pages,
+    one photograph: the image runs across the spine, written once in the spread.}
+  }
+  \group(x: 0.75in, y: 0.75in, width: 10.5in, height: 5.5in, fit: stretch){
+    \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",
+      width: 10.5in)
+  }
+  \group(layer: notes){
+    \rectangle(x: 4.5in, y: 5.85in, width: 3in, height: 0.5in, fill: (r: 40, g: 52, b: 66))
+    \frame(credit, x: 4.6in, y: 5.9in, width: 2.8in, height: 0.4in){\color(white){Across the spine}}
+  }
+}
+
+\paginate(notes, width: 6in, height: 9in, margin: 0.75in){
+The survey walked the lower reach in two days, from the weir to the estuary, and these notes keep
+to that order.
+
+\spread{\page{\group(layer: art){\rectangle(area: bleed, fill: (r: 222, g: 232, b: 240))}
+\frame(map-title, x: 0.75in, y: 0.75in, width: 4in, height: 0.5in){The reach, weir to estuary}}
+\page{\group(layer: art){\rectangle(area: bleed, fill: (r: 222, g: 232, b: 240))}}
+\rectangle(x: 1in, y: 2in, width: 10in, height: 5in, stroke: (paint: (r: 40, g: 52, b: 66), width: 2pt))}
+
+The map spread is written here, in the notes' text, and stands after the page its place falls
+on, which fills as it would without it.
+}

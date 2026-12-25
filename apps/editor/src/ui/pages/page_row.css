@@ -1,0 +1,94 @@
+/* Two thumbnails a row, each producer's run under its head; one off-screen is not drawn. */
+#page-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--s-3);
+    padding: 0;
+    list-style: none;
+    margin: var(--s-4) 0;
+}
+#page-list li {
+    display: contents;
+}
+.page-row__group {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    margin-top: var(--s-3);
+    overflow: hidden;
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.page-row__group b {
+    color: var(--c-fg);
+    font-weight: var(--w-medium);
+}
+#page-list button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    white-space: normal;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 9rem;
+    margin: var(--s-2) 0;
+    gap: var(--s-2);
+    border: 0;
+    background: none;
+    padding: var(--s-2);
+    color: var(--c-fg-3);
+}
+#page-list button[aria-current='page'] {
+    color: var(--c-fg);
+}
+#page-list button[aria-current='page'] .page-row__miniature {
+    outline: var(--caret-width) solid var(--c-accent);
+    outline-offset: var(--line-width);
+}
+#page-list button[data-generated='true'] .page-row__miniature {
+    border-style: dashed;
+}
+.page-row__generated {
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+}
+.page-row__miniature {
+    display: block;
+    width: var(--thumbnail-width);
+    height: var(--thumbnail-height);
+    border: var(--line-width) solid var(--c-line-strong);
+    position: relative;
+    background: white;
+    overflow: hidden;
+    pointer-events: none;
+}
+.page-row__miniature i {
+    position: absolute;
+    border: var(--line-width) solid var(--k-thumb-text);
+}
+.page-row__miniature i[data-kind='image'] {
+    border: 0;
+    background: var(--k-thumb-image);
+}
+/* A text flow's head: a quiet button that folds its pages away (its chevron says which way). */
+#page-list button.page-row__group {
+    flex-direction: row;
+    justify-content: flex-start;
+    margin: var(--s-3) 0 0;
+    padding: 0;
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+    text-align: start;
+    cursor: pointer;
+}
+#page-list button.page-row__group::after {
+    content: '▾';
+    margin-inline-start: auto;
+}
+#page-list button.page-row__group[aria-expanded='false']::after {
+    content: '▸';
+}

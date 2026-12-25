@@ -1,0 +1,416 @@
+/* What planned edits make of a source and all that is read from it (src/planned_revision.h): a plan
+ * leaves the revision as it was, whether it is made, refused or fails, and the commit that takes it
+ * stands where the commit that reads the edits itself does. */
+#include "authored_check.h"
+#include "authored_lower.h"
+#include "planned_revision.h"
+#include "source_internal.h"
+#include "syntax_internal.h"
+#include "test.h"
+#include "test_syntax_check.h"
+#include "token_store.h"
+
+#define SOURCE_ID UINT64_C(817)
+
+typedef struct document
+{
+    litryn_source *source;
+    litryn_token_stream *tokens;
+    litryn_syntax_tree *syntax;
+    litryn_authored_result *authored;
+    litryn_authored_sidecar *sidecar;
+} document;
+
+static litryn_revision revision_of(const document *d)
+{
+    return (litryn_revision){.source = d->source,
+                             .id = {SOURCE_ID},
+                             .tokens = d->tokens,
+                             .syntax = d->syntax,
+                             .authored = d->authored,
+                             .sidecar = d->sidecar};
+}
+
+static void close_document(document *d)
+{
+    litryn_authored_sidecar_destroy(d->sidecar);
+    litryn_authored_result_destroy(d->authored);
+    litryn_syntax_tree_destroy(d->syntax);
+    litryn_token_stream_destroy(d->tokens);
+    litryn_source_destroy(d->source);
+    *d = (document){0};
+}
+
+static void open_document(document *d, litryn_allocator allocator, const char *bytes, size_t length)
+{
+    *d = (document){0};
+    CHECK(litryn_source_create(allocator, bytes, length, &d->source) == LITRYN_OK &&
+          litryn_token_stream_create(allocator, &d->tokens) == LITRYN_OK &&
+          litryn_syntax_tree_create(allocator, &d->syntax) == LITRYN_OK &&
+          litryn_token_stream_lex(d->tokens, d->source, 1) == LITRYN_OK &&
+          litryn_syntax_tree_parse(d->syntax, d->source, d->tokens, 1) == LITRYN_OK &&
+          litryn_authored_update_initialize(allocator, d->source, d->syntax,
+                                            (litryn_source_id){SOURCE_ID}, &d->authored,
+                                            &d->sidecar, NULL) == LITRYN_OK);
+}
+
+/* All that is read from the source is what reading it whole gives, at its revision. */
+static void whole(const document *d)
+{
+    const litryn_allocator a = litryn_allocator_system();
+    const litryn_u64 revision = litryn_source_revision(d->source);
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *syntax = NULL;
+    litryn_authored_result *authored = NULL;
+    bool equal = false;
+    size_t problems = 0;
+    CHECK(litryn_token_stream_create(a, &tokens) == LITRYN_OK &&
+          litryn_syntax_tree_create(a, &syntax) == LITRYN_OK &&
+          litryn_token_stream_lex(tokens, d->source, revision) == LITRYN_OK &&
+          litryn_syntax_tree_parse(syntax, d->source, tokens, revision) == LITRYN_OK &&
+          litryn_authored_lower_full(a, d->source, syntax, (litryn_source_id){SOURCE_ID},
+                                     &authored) == LITRYN_OK);
+    CHECK(litryn_token_stream_count(d->tokens) == litryn_token_stream_count(tokens));
+    CHECK(litryn_blocks_check(&d->tokens->tokens) == LITRYN_OK &&
+          litryn_blocks_check(&d->syntax->records) == LITRYN_OK &&
+          litryn_blocks_check(&d->syntax->ledger) == LITRYN_OK);
+    CHECK(test_syntax_equal(d->syntax, syntax));
+    CHECK(litryn_authored_result_check(d->authored) == LITRYN_OK &&
+          litryn_authored_result_equal(d->authored, authored, &equal) == LITRYN_OK && equal);
+    CHECK(litryn_source_problems(a, d->source, (litryn_source_id){SOURCE_ID}, &problems) ==
+              LITRYN_OK &&
+          problems == litryn_revision_problems(d->syntax, d->authored));
+    litryn_authored_result_destroy(authored);
+    litryn_syntax_tree_destroy(syntax);
+    litryn_token_stream_destroy(tokens);
+}
+
+/* A revision's identities and its source, to be found again after a plan. */
+typedef struct standing
+{
+    document held;
+    litryn_u64 revision;
+    litryn_source_node_id root;
+    size_t length, tokens, problems;
+} standing;
+
+static standing standing_of(const document *d)
+{
+    return (standing){*d,
+                      litryn_source_revision(d->source),
+                      d->source->root,
+                      litryn_source_length(d->source),
+                      litryn_token_stream_count(d->tokens),
+                      litryn_revision_problems(d->syntax, d->authored)};
+}
+
+static bool stands(const document *d, const standing *s)
+{
+    return !memcmp(d, &s->held, sizeof(*d)) && litryn_source_revision(d->source) == s->revision &&
+           d->source->root == s->root && litryn_source_length(d->source) == s->length &&
+           litryn_token_stream_count(d->tokens) == s->tokens &&
+           litryn_revision_problems(d->syntax, d->authored) == s->problems;
+}
+
+/* The edits commit in `d`, read as they are or taken from `plan`. */
+static litryn_authored_update_measurement commit(document *d, const litryn_source_edit *edits,
+                                                 size_t count, litryn_planned_revision *plan)
+{
+    enum
+    {
+        MOST = 4
+    };
+
+    litryn_text_change changes[MOST];
+    CHECK(count <= MOST);
+    for (size_t i = 0; i < count; ++i)
+    {
+        changes[i] =
+            (litryn_text_change){edits[i].start, edits[i].delete_length, edits[i].insert_length};
+    }
+    const litryn_u64 revision = litryn_source_revision(d->source);
+    const size_t length = litryn_source_length(d->source);
+    CHECK(litryn_source_apply(d->source, revision, edits, count) == LITRYN_OK);
+    const litryn_text_transition t = {revision, litryn_source_revision(d->source),
+                                      length,   litryn_source_length(d->source),
+                                      changes,  count};
+    const litryn_revision now = revision_of(d);
+    litryn_authored_result *authored = NULL;
+    litryn_authored_sidecar *sidecar = NULL;
+    litryn_authored_update_measurement work;
+    if (plan)
+    {
+        litryn_planned_revision_take(plan, &now, &authored, &sidecar, &work);
+        CHECK(!litryn_planned_revision_is(plan, litryn_source_revision(d->source), edits, count));
+    }
+    else
+    {
+        CHECK(litryn_revision_update(&now, &t, &authored, &sidecar, &work) == LITRYN_OK);
+    }
+    litryn_planned_revision_destroy(plan);
+    litryn_authored_sidecar_destroy(d->sidecar);
+    litryn_authored_result_destroy(d->authored);
+    d->authored = authored;
+    d->sidecar = sidecar;
+    return work;
+}
+
+static size_t draw(litryn_u32 *random, size_t bound)
+{
+    *random = *random * UINT32_C(1664525) + UINT32_C(1013904223);
+    return (size_t)(*random >> 8) % bound;
+}
+
+static const char text[] =
+    "\\paginate(a){\nOne.\n\n\\block(style: quote){Two\n\n\\list{\n\\item{three}\n"
+    "\\item{four\n\nfive\n\n\\list{\n\\item{six \\strong{seven}}\n\\item{eight}\n}\n}\n"
+    "\\item{nine}\n}\n\nten\\footnote{eleven\n\ntwelve}}\n\n\\table{\\row{a | b}\n"
+    "\\row{\\cell{c\n\nd} | e}}\n\nThirteen.\n}\n\nAfter.\n";
+
+static const char *const insertions[] = {"x",
+                                         "\n\n",
+                                         "\n",
+                                         " ",
+                                         "\\strong{y}",
+                                         "\\item{new}\n",
+                                         "}",
+                                         "{",
+                                         "\\block{",
+                                         "[[",
+                                         "\\list{\\item{z}}",
+                                         "% c\n",
+                                         "\\footnote{n}",
+                                         "|",
+                                         "\\document\n",
+                                         "",
+                                         "\\heading{\\heading{h}}",
+                                         ""};
+
+/* One to three edits of `d`, apart, and the bytes they take away. */
+static size_t draw_edits(const document *d, litryn_u32 *random, litryn_source_edit edits[3],
+                         litryn_source_edit back[3], char removed[3][8])
+{
+    const size_t length = litryn_source_length(d->source);
+    const size_t count = 1u + (draw(random, 3) == 0) + (draw(random, 9) == 0);
+    size_t from = 0;
+    size_t moved = 0; /* Modular. */
+    for (size_t i = 0; i < count; ++i)
+    {
+        const size_t end = length * (i + 1) / count;
+        const size_t start = from + draw(random, end - from + 1);
+        const size_t most = end - start < 6 ? end - start : 6;
+        const size_t taken = draw(random, 4) != 0 ? 0 : draw(random, most + 1);
+        const char *insert = insertions[draw(random, sizeof(insertions) / sizeof(insertions[0]))];
+        CHECK(litryn_source_copy(d->source, litryn_source_revision(d->source), start, taken,
+                                 removed[i]) == LITRYN_OK);
+        edits[i] = (litryn_source_edit){start, taken, insert, strlen(insert)};
+        back[i] = (litryn_source_edit){start + moved, strlen(insert), removed[i], taken};
+        moved += strlen(insert) - taken;
+        from = start + taken + (start + taken < end);
+    }
+    return count;
+}
+
+/* Random edits planned, some let go and some planned twice, and committed by the plan in one
+ * document and as they are in another. */
+static void plans_are_what_commits(void)
+{
+    static test_allocator_state state;
+    const size_t steps = test_size_reduced() ? 60 : 600;
+    litryn_u32 random = UINT32_C(0x2b7e1516);
+    size_t taken = 0;
+    size_t worse = 0;
+    size_t unchanged = 0;
+    document d;
+    document plain;
+    open_document(&d, test_allocator_make(&state), text, sizeof(text) - 1);
+    open_document(&plain, litryn_allocator_system(), text, sizeof(text) - 1);
+    for (size_t step = 0; step < steps; ++step)
+    {
+        litryn_source_edit edits[3];
+        litryn_source_edit back[3];
+        char removed[3][8];
+        const size_t count = draw_edits(&d, &random, edits, back, removed);
+        const standing before = standing_of(&d);
+        const litryn_revision now = revision_of(&d);
+        litryn_planned_revision *plan = NULL;
+        size_t was = 0;
+        size_t made = 0;
+        const size_t live = state.live_bytes;
+        CHECK(litryn_planned_revision_make(test_allocator_make(&state), &now, edits, count,
+                                           &plan) == LITRYN_OK &&
+              stands(&d, &before));
+        CHECK(litryn_planned_problems(litryn_allocator_system(), &now, edits, count, &was, &made) ==
+                  LITRYN_OK &&
+              stands(&d, &before) && was == before.problems &&
+              made == litryn_planned_revision_problems(plan));
+        worse += made > was;
+        const bool moves = litryn_planned_revision_is(plan, before.revision, edits, count);
+        CHECK(!litryn_planned_revision_is(plan, before.revision + 1, edits, count) &&
+              !litryn_planned_revision_is(plan, before.revision, edits, count - 1) &&
+              !litryn_planned_revision_is(NULL, before.revision, edits, count));
+        if (edits[0].insert_length)
+        {
+            char other[32];
+            litryn_source_edit changed[3];
+            memcpy(other, edits[0].insert, edits[0].insert_length);
+            memcpy(changed, edits, sizeof(edits));
+            changed[0].insert = other;
+            CHECK(litryn_planned_revision_is(plan, before.revision, changed, count) == moves);
+            other[edits[0].insert_length - 1] = '#';
+            CHECK(!litryn_planned_revision_is(plan, before.revision, changed, count));
+        }
+        if (!moves || draw(&random, 3) == 0)
+        {
+            /* Let go: the revision goes on as if it had not been planned. */
+            litryn_planned_revision_destroy(plan);
+            plan = NULL;
+            CHECK(stands(&d, &before) && state.live_bytes == live);
+            unchanged += !moves;
+            if (!moves)
+            {
+                whole(&d);
+                continue;
+            }
+            if (draw(&random, 2) == 0)
+            {
+                CHECK(litryn_planned_revision_make(test_allocator_make(&state), &now, edits, count,
+                                                   &plan) == LITRYN_OK);
+            }
+        }
+        taken += plan != NULL;
+        litryn_authored_update_measurement by_plan = commit(&d, edits, count, plan);
+        litryn_authored_update_measurement by_edit = commit(&plain, edits, count, NULL);
+        CHECK(by_plan.reason == by_edit.reason && by_plan.body_spliced == by_edit.body_spliced &&
+              by_plan.body_span_count == by_edit.body_span_count &&
+              (!by_edit.body_span_count ||
+               !memcmp(by_plan.body_spans, by_edit.body_spans,
+                       by_edit.body_span_count * sizeof(by_edit.body_spans[0]))) &&
+              litryn_source_revision(d.source) == litryn_source_revision(plain.source));
+        whole(&d);
+        if (step % 2 || made)
+        {
+            const litryn_revision then = revision_of(&d);
+            plan = NULL;
+            CHECK(litryn_planned_revision_make(test_allocator_make(&state), &then, back, count,
+                                               &plan) == LITRYN_OK);
+            commit(&d, back, count, plan);
+            commit(&plain, back, count, NULL);
+            whole(&d);
+        }
+    }
+    CHECK(taken > steps / 3 && worse > steps / 10 && unchanged > 0);
+    close_document(&plain);
+    close_document(&d);
+    CHECK(state.live_count == 0 && state.live_bytes == 0 && !state.metadata_error);
+}
+
+/* Each allocation of a plan failing in turn: nothing made, the revision as it was. */
+static void failures_leave_the_revision(void)
+{
+    static const struct
+    {
+        const char *at;
+        size_t past, taken;
+        const char *insert;
+    } edits[] = {{"One", 2, 0, "x"},           {"Two", 3, 0, "\n\n"},    {"three}\n", 5, 9, " "},
+                 {"seven", 0, 5, "\\emph{s}"}, {"Thirteen.", 4, 0, "}"}, {"{a | b", 1, 3, ""}};
+
+    static test_allocator_state state;
+    document d;
+    size_t failures = 0;
+    open_document(&d, test_allocator_make(&state), text, sizeof(text) - 1);
+    for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i)
+    {
+        const litryn_source_edit edit = {(size_t)(strstr(text, edits[i].at) - text) + edits[i].past,
+                                         edits[i].taken, edits[i].insert, strlen(edits[i].insert)};
+        const litryn_revision now = revision_of(&d);
+        const standing before = standing_of(&d);
+        litryn_result r = LITRYN_ERROR_OUT_OF_MEMORY;
+        for (size_t ordinal = 1; r != LITRYN_OK; ++ordinal)
+        {
+            litryn_planned_revision *plan = NULL;
+            const size_t live = state.live_bytes;
+            state.fail_on_attempt = state.attempts + ordinal;
+            r = litryn_planned_revision_make(test_allocator_make(&state), &now, &edit, 1, &plan);
+            state.fail_on_attempt = 0;
+            failures += r != LITRYN_OK;
+            CHECK((r == LITRYN_OK) == (plan != NULL) &&
+                  (r == LITRYN_OK || r == LITRYN_ERROR_OUT_OF_MEMORY) && ordinal < 8192);
+            CHECK(stands(&d, &before));
+            if (ordinal % 16 == 1 || r == LITRYN_OK)
+            {
+                whole(&d);
+            }
+            litryn_planned_revision_destroy(plan);
+            CHECK(state.live_bytes == live);
+        }
+    }
+    CHECK(failures > 100);
+    close_document(&d);
+    CHECK(state.live_count == 0 && state.live_bytes == 0 && !state.metadata_error);
+}
+
+/* A plan reads what the edit changes, however long the text is. */
+static void a_plan_costs_its_edit(void)
+{
+    enum
+    {
+        PARAGRAPHS = 200,
+        LONGER = 20
+    };
+
+    static const char one[] = "A paragraph of some words, \\emph{one} among them.\n\n";
+    size_t attempts[2][3];
+    size_t nodes[2][3];
+    for (size_t size = 0; size < 2; ++size)
+    {
+        const size_t count = size ? PARAGRAPHS * LONGER : PARAGRAPHS;
+        const size_t length = count * (sizeof(one) - 1);
+        static const char open[] = "\\paginate(a){\n";
+        char *bytes = malloc(sizeof(open) + length + 1);
+        CHECK(bytes);
+        memcpy(bytes, open, sizeof(open) - 1);
+        for (size_t i = 0; i < count; ++i)
+        {
+            memcpy(bytes + sizeof(open) - 1 + i * (sizeof(one) - 1), one, sizeof(one) - 1);
+        }
+        bytes[sizeof(open) - 1 + length] = '}';
+        static test_allocator_state state;
+        document d;
+        open_document(&d, test_allocator_make(&state), bytes, sizeof(open) + length);
+        free(bytes);
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const size_t at = sizeof(open) - 1 + (count - 1) * i / 2 * (sizeof(one) - 1) + 12;
+            const litryn_source_edit edit = {at, 0, "\n\n", 2};
+            const litryn_revision now = revision_of(&d);
+            litryn_planned_revision *plan = NULL;
+            attempts[size][i] = state.attempts;
+            CHECK(litryn_planned_revision_make(test_allocator_make(&state), &now, &edit, 1,
+                                               &plan) == LITRYN_OK);
+            attempts[size][i] = state.attempts - attempts[size][i];
+            nodes[size][i] = commit(&d, &edit, 1, plan).lowering.syntax_nodes;
+            CHECK(nodes[size][i] && nodes[size][i] < 200);
+        }
+        whole(&d);
+        close_document(&d);
+        CHECK(state.live_count == 0 && !state.metadata_error);
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        /* The trees are deeper by the length's logarithm. */
+        CHECK(attempts[1][i] <= attempts[0][i] + 60 && nodes[1][i] <= nodes[0][i] + 8);
+    }
+}
+
+int main(void)
+{
+    plans_are_what_commits();
+    puts("PASS a plan leaves the revision as it was, and its commit is the ordinary commit's");
+    failures_leave_the_revision();
+    puts("PASS each allocation of a plan failing in turn leaves the revision as it was");
+    a_plan_costs_its_edit();
+    puts("PASS a plan costs its edit at any length");
+    return EXIT_SUCCESS;
+}

@@ -1,0 +1,43 @@
+-- A classic letter: a centred letterhead, then the date, the address and the letter. Click any
+-- line to type over it; a long letter runs onto a second page. Restyle it in the Styles panel.
+\document(font-family: "EB Garamond", font-size: 12pt, leading: 16pt, space-after: 9pt,
+  margin: (top: 22mm, bottom: 25mm, left: 28mm, right: 28mm))
+\let(ink: (r: 40, g: 46, b: 56), muted: (r: 112, g: 104, b: 92))
+
+\style(letterhead, font-size: 24pt, leading: 28pt, align: center, caps: small, tracking: 0.06em,
+  color: ink, space-after: 2pt)
+\style(contact, font-size: 9.5pt, leading: 13pt, align: center, color: muted, tracking: 0.03em,
+  stroke: (bottom: (paint: muted, width: 0.5pt)), inset: (bottom: 12pt), space-after: 30pt)
+\style(date, align: end, space-after: 24pt)
+\style(address, space-after: 24pt)
+\style(salutation, space-after: 12pt)
+\style(closing, space-before: 18pt, space-after: 40pt)
+\style(signature, space-after: 0pt)
+\style(signature-title, color: muted, font-size: 10.5pt)
+
+\paginate(letter){
+\block(letterhead){Eleanor Whitfield}
+
+\block(contact){14 Harbour Row, Falmouth TR11 3QE · 01326 555 019 · eleanor@whitfield.example}
+
+\block(date){12 March 2027}
+
+\block(address){Mr Daniel Okafor\newline
+Head of Collections\newline
+The Maritime Museum\newline
+Discovery Quay, Falmouth TR11 3QY}
+
+\block(salutation){Dear Mr Okafor,}
+
+Thank you for your letter of 2 March and for the kind words about the exhibition. I would be glad to lend the three ship portraits you mention for the summer season, on the terms we discussed when we met in February.
+
+The paintings can be collected from my studio on any weekday after 1 May. They are framed and ready to travel; I will send the condition reports and the insurance valuations under separate cover by the end of this month.
+
+Please let me know which date suits your team, and whether you would like me to be present when they are hung.
+
+\block(closing){Yours sincerely,}
+
+\block(signature){Eleanor Whitfield}
+
+\block(signature-title){Painter and printmaker}
+}
