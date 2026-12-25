@@ -1,0 +1,87 @@
+/* Workspace breakpoints. These rules coordinate the panes, panels, status and tool rail
+   after their own stylesheets. CSS variables cannot be used in a media query condition. */
+@media (max-width: 900px) {
+    #workspace[data-source-pane='open'] {
+        grid-template-columns: 1fr;
+    }
+    #workspace[data-source-pane='open'] #document-pane,
+    #workspace[data-source-pane='open'] .splitter {
+        display: none;
+    }
+    #page-state {
+        display: none;
+    }
+}
+@media (max-width: 1100px) {
+    #pages-panel:not([hidden]) {
+        display: none;
+    }
+    #pages-panel[data-open='true']:not([hidden]) {
+        display: flex;
+        position: absolute;
+        left: var(--panel-left);
+        top: var(--panel-top);
+        bottom: var(--panel-bottom);
+        z-index: 8;
+        box-shadow: var(--s-2) 0 var(--s-6) var(--c-overlay);
+    }
+}
+@media (max-width: 800px) {
+    #publishing-panel {
+        display: none;
+    }
+    #publishing-panel[data-open='true'] {
+        display: flex;
+        position: absolute;
+        right: 0;
+        top: var(--panel-top);
+        bottom: var(--panel-bottom);
+        z-index: 8;
+        box-shadow: calc(-1 * var(--s-2)) 0 var(--s-6) var(--c-overlay);
+    }
+    #publishing-tools:not([hidden]) {
+        flex-basis: var(--col-rail);
+        width: var(--col-rail);
+        padding: var(--s-2) var(--s-1);
+    }
+
+    #source-position {
+        display: none;
+    }
+}
+/* Below 1280px the status bar's texts may need two lines: it is two lines high there, its height
+   never following what it says (ui/shell/status_bar.css). The right column is too narrow there for
+   a label beside its control: each label stands above it, so labels and values read whole
+   (ui/kit/field.css). */
+@media (max-width: 1279px) {
+    #publishing-panel {
+        --kit-field-columns: minmax(0, 1fr);
+        --kit-label-align: left;
+    }
+    .status-bar {
+        height: calc(var(--h-status-bar) + 1.25 * var(--fs-xs));
+    }
+    .status-bar__item {
+        line-height: 1.25;
+        white-space: normal;
+    }
+}
+/* A short window (or a high zoom) has no height for one column of canvas tools: they wrap
+   into two columns, so every tool stays reachable without scrolling. */
+@media (max-height: 600px) {
+    #publishing-tools:not([hidden]) {
+        display: grid;
+        grid-template-columns: repeat(2, var(--h-tool));
+        grid-auto-rows: var(--h-tool);
+        align-content: start;
+        gap: var(--s-2);
+        width: var(--tools-wrapped);
+        flex: 0 0 var(--tools-wrapped);
+        padding: var(--s-2);
+    }
+    #publishing-tools button {
+        width: var(--h-tool);
+        min-height: var(--h-tool);
+        font-size: var(--fs-md);
+    }
+}

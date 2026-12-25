@@ -1,0 +1,46 @@
+-- A modern letter in a clean sans-serif. Click any line to type over it; a long letter runs on
+-- to a second page. The short blue rule under your name is part of its style.
+\document(font-family: "Inter", font-size: 10pt, leading: 15pt, space-after: 9pt,
+  margin: (top: 24mm, bottom: 24mm, left: 25mm, right: 30mm))
+\let(ink: (r: 24, g: 28, b: 36), blue: (r: 37, g: 99, b: 235), muted: (r: 107, g: 114, b: 128))
+
+\style(sender, font-size: 20pt, leading: 24pt, font-weight: 650, color: ink, tracking: -0.01em,
+  stroke: (bottom: (paint: blue, width: 2.5pt)), box-width: 14mm, inset: (bottom: 10pt),
+  space-after: 10pt)
+\style(contact, font-size: 8.5pt, leading: 13pt, color: muted, space-after: 34pt)
+\style(address, space-after: 22pt)
+\style(date, color: muted, space-after: 22pt)
+\style(subject, font-weight: 650, color: ink, space-after: 14pt)
+\style(closing, space-before: 14pt, space-after: 30pt)
+\style(signature, font-weight: 650, color: ink, space-after: 0pt)
+\style(signature-title, color: muted)
+
+\paginate(letter){
+\block(sender){Jonas Albrecht}
+
+\block(contact){Architect · Lindenstraße 12, 10969 Berlin\newline
++49 30 555 0147 · jonas@albrecht.example}
+
+\block(address){Ms Priya Raman\newline
+Raman Property Group\newline
+45 Canal Street\newline
+Manchester M1 3HE}
+
+\block(date){8 April 2027}
+
+\block(subject){Proposal for the Canal Street conversion}
+
+Dear Ms Raman,
+
+Thank you for showing me the warehouse last week. I have now had time to look at the survey drawings, and I am confident the building can take the twelve apartments you have in mind without losing the character that makes it special.
+
+I enclose a short proposal with three options for the upper floors, a first estimate of costs and a timetable that would let work start in the autumn. The second option keeps the original roof trusses exposed in the top-floor flats, which I think will be the strongest selling point.
+
+I would be glad to talk it through whenever suits you, in Manchester or by video.
+
+\block(closing){With best wishes,}
+
+\block(signature){Jonas Albrecht}
+
+\block(signature-title){Albrecht Architects}
+}

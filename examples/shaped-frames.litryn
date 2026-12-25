@@ -1,0 +1,51 @@
+-- Shaped frames: a frame takes shape: in place of its width and height, a geometry call or a
+-- declared outline's name, and its text flows inside it. x and y place the outline's own origin;
+-- the frame's box is the outline's bounds from there. inset keeps the lines that far from the
+-- outline; columns cut the box as a rectangle's, each column's lines taking the outline's room in
+-- it. A line takes the stretches inside the outline across its own height, those at least a
+-- quarter of the column wide; where a notch leaves two, the text runs on both sides of it, each
+-- line from the left stretch into the right one; with none, it goes down, a sixty-fourth of an
+-- inch at a time. The frame's fill and stroke follow the outline. In the frame inspector, Shape
+-- sets Rectangle, Ellipse or a declared outline (bay, or slip with its notch) in one Undo step.
+-- On the second page a shaped frame stands in a turned group: its text is laid out in the frame's
+-- own coordinates and turns with the group, its caret and clicks too. The tide seal is an
+-- artwork whose frame is an ellipse, used twice: each use sets the same text inside its oval.
+\let(sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), sea: (r: 214, g: 230, b: 238),
+  bay: \path{\to(x: 112mm, y: 0mm) \to(x: 112mm, y: 70mm, via: (x: 100mm, y: 40mm))
+    \to(x: 0mm, y: 70mm) \to(x: 0mm, y: 0mm, via: (x: 12mm, y: 40mm)) \close},
+  slip: \path{\to(x: 46mm, y: 0mm) \to(x: 46mm, y: 40mm) \to(x: 66mm, y: 40mm)
+    \to(x: 66mm, y: 0mm) \to(x: 112mm, y: 0mm) \to(x: 112mm, y: 90mm) \to(x: 0mm, y: 90mm)
+    \close})
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
+\page(harbour, size: a5){
+  \frame(pond, x: 18mm, y: 18mm, shape: \ellipse(width: 112mm, height: 90mm), inset: 3mm,
+         fill: sea, stroke: rust){The inner harbour is an oval basin, dredged every spring, its
+walls of dressed granite. Small boats lie along its western side, where the water is still in
+any wind, and the ferry turns in its middle on the hour. The text of this frame keeps three
+millimetres inside the oval: its first lines are short, near the top of the curve, and its
+middle lines take nearly the whole width. Choose Select objects, click the oval, and set its
+Shape to Rectangle: the text takes the whole box, and Undo brings the oval back.}
+  \frame(quay, x: 18mm, y: 116mm, shape: bay, inset: 2mm, columns: 2, gutter: 5mm,
+         fill: sand){The quay runs round the bay in a long curve, its sides drawn in by the old
+sea walls, so each line of this text is a little shorter at the top of the frame than at its
+foot. The frame has two columns: each column's lines take the room the bay's outline leaves in
+that column. The outline is declared once with a let, by its name bay, and the frame's shape
+names it. The fishing boats are drawn up along the quay at night, and the harbour office stands
+at its head, with the tide table posted on its door. High water at the bar comes an hour before
+it does at the quay.}
+}
+\artwork(seal){
+  \frame(text, shape: \ellipse(width: 44mm, height: 30mm), fill: sand,
+         stroke: rust){High water at the bar an hour before the quay; low water at six.}
+}
+\page(notes, size: a5){
+  \group(x: 30mm, y: 30mm, rotation: 12deg){
+    \frame(buoy, shape: \ellipse(width: 90mm, height: 70mm), inset: 3mm,
+           fill: sea, stroke: rust){The fairway buoy rides at the harbour mouth, turned a little
+on its chain by the tide. This frame stands in a group turned twelve degrees: its lines are set
+in the frame's own oval and turn with it. Click into the text and type: the caret stands turned
+with the line it is on.}
+  }
+  \seal(x: 20mm, y: 140mm)
+  \seal(x: 84mm, y: 150mm)
+}

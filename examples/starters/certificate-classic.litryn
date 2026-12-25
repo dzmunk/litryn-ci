@@ -1,0 +1,36 @@
+-- A classic certificate on a landscape A4 page. Click the name, the reason or the signatures to
+-- type over them. The seal is drawn with shapes: select it to move or recolour it.
+\document(width: 297mm, height: 210mm, font-family: "EB Garamond", align: center, hyphenate: false)
+\let(navy: (r: 26, g: 42, b: 74), gold: (r: 176, g: 141, b: 72), parchment: (r: 252, g: 249, b: 241))
+
+\style(award, font-size: 13pt, caps: all, tracking: 0.35em, color: gold, space-after: 6pt)
+\style(title, font-size: 46pt, leading: 52pt, caps: small, tracking: 0.06em, color: navy,
+  space-after: 16pt)
+\style(presented, font-size: 13pt, italic: true, color: gold, space-after: 6pt)
+\style(recipient, font-size: 40pt, leading: 48pt, italic: true, color: navy,
+  stroke: (bottom: (paint: gold, width: 0.6pt)), inset: (bottom: 8pt),
+  space-after: 14pt)
+\style(reason, font-size: 14pt, leading: 21pt, color: navy)
+\style(seal, font-size: 10pt, leading: 13pt, caps: all, tracking: 0.2em, color: parchment)
+\style(signature, font-size: 11pt, leading: 15pt, color: navy, stroke: (top: (paint: navy,
+  width: 0.5pt)), inset: (top: 5pt))
+
+\page(certificate){
+  \rectangle(area: page, fill: parchment)
+  \rectangle(x: 10mm, y: 10mm, width: 277mm, height: 190mm, stroke: (paint: navy, width: 3pt))
+  \rectangle(x: 15mm, y: 15mm, width: 267mm, height: 180mm, stroke: (paint: gold, width: 0.75pt))
+  \frame(heading, x: 25mm, y: 32mm, width: 247mm){\block(award){Award of excellence}
+
+\block(title){Certificate of Achievement}
+
+\block(presented){This certificate is proudly presented to}}
+  \frame(recipient, x: 58.5mm, y: 82mm, width: 180mm){\block(recipient){Samuel Adeyemi}
+
+\block(reason){for outstanding dedication and leadership as captain of the junior rowing squad during the 2027 season, and for bringing home the regional cup.}}
+  \ellipse(x: 133.5mm, y: 150mm, width: 30mm, height: 30mm, fill: gold)
+  \ellipse(x: 136.5mm, y: 153mm, width: 24mm, height: 24mm, stroke: (paint: parchment, width: 0.8pt), fill: gold)
+  \frame(seal, x: 133.5mm, y: 150mm, width: 30mm, height: 30mm, vertical-align: center,
+    text-style: seal){Class of\newline 2027}
+  \frame(signed-left, x: 45mm, y: 165mm, width: 70mm, text-style: signature){Helen Marsh\newline Head Coach}
+  \frame(signed-right, x: 182mm, y: 165mm, width: 70mm, text-style: signature){14 October 2027\newline Date}
+}

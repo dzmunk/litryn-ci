@@ -1,0 +1,68 @@
+-- A modern invoice: your business, the client, the work and the totals. Click a cell to type in
+-- it; add rows from the table's menu. Amounts sit at the right of their columns.
+\document(font-family: "Source Sans 3", font-size: 10pt, leading: 14pt, space-after: 3pt,
+  margin: (top: 24mm, bottom: 20mm, left: 20mm, right: 20mm))
+\let(ink: (r: 30, g: 36, b: 48), accent: (r: 224, g: 92, b: 52), muted: (r: 110, g: 116, b: 128),
+  rule: (paint: (gray: 18%), width: 0.5pt))
+
+\artwork(band){\rectangle(width: 210mm, height: 7mm, fill: accent)}
+
+\style(business, font-size: 15pt, leading: 19pt, font-weight: 700, color: ink, space-after: 2pt)
+\style(details, font-size: 8.5pt, leading: 12pt, color: muted, space-after: 0pt)
+\style(doc-title, font-size: 34pt, leading: 38pt, font-weight: 300, color: accent, space-before: 18pt,
+  space-after: 14pt, tracking: 0.02em)
+\style(label, font-size: 7.5pt, font-weight: 700, caps: all, tracking: 0.12em, color: muted,
+  space-after: 2pt)
+\style(items, align: end, figure-spacing: tabular, stroke: (bottom: rule))
+\style(items-head, font-size: 8pt, font-weight: 700, caps: all, tracking: 0.08em, color: white,
+  fill: ink)
+\style(item, align: start)
+\style(totals, align: end, figure-spacing: tabular, stroke: none)
+\style(total, font-weight: 700, font-size: 12pt, color: white, fill: accent)
+\style(note, font-size: 9pt, color: muted, space-before: 28pt)
+
+\paginate(invoice, decorations: band){
+\block(business){Fjord & Pine Carpentry}
+
+\block(details){Strandvejen 41, 2100 Copenhagen · hello@fjordpine.example · VAT DK 12 34 56 78}
+
+\block(doc-title){Invoice}
+
+\table(stroke: none, cell-inset: 0pt, column-widths: [1fr, 1fr, 1fr]){
+\row{\cell{\block(label){Billed to}
+
+Anna Sørensen\newline
+Kastanievej 8\newline
+2000 Frederiksberg} | \cell{\block(label){Invoice number}
+
+2027-014
+
+\block(label){Date}
+
+3 May 2027} | \cell{\block(label){Due}
+
+17 May 2027
+
+\block(label){Project}
+
+Kitchen, Kastanievej}}
+}
+
+\blankline
+
+\table(style: items, column-widths: [1fr, 16mm, 26mm, 28mm], header-rows: 1, header-style: items-head,
+  row-rule: rule, cell-inset: 6pt){
+\row{\cell(style: item){Description} | Qty | Unit price | Amount}
+\row{\cell(style: item){Kitchen cabinets in oiled oak, made to measure} | 1 | 4,800.00 | 4,800.00}
+\row{\cell(style: item){Worktop, solid ash, 3.2 m} | 1 | 1,350.00 | 1,350.00}
+\row{\cell(style: item){Fitting and finishing, hours} | 16 | 50.00 | 800.00}
+}
+
+\table(style: totals, width: 76mm, align: end, column-widths: [1fr, 28mm], cell-inset: 6pt){
+\row{Subtotal | 6,950.00}
+\row{VAT 25% | 1,737.50}
+\row(style: total){Total due (EUR) | 8,687.50}
+}
+
+\block(note){Please pay by bank transfer to IBAN DK50 0040 0440 1162 43 within fourteen days, quoting the invoice number. Thank you for your custom.}
+}
