@@ -1,0 +1,49 @@
+-- A modern recipe card, A5 landscape: ingredients in a tinted column beside the method. Click any
+-- line to type over it; press Enter in a list to add an ingredient or a step.
+\document(width: 210mm, height: 148mm, font-family: "Inter", font-size: 10.5pt, leading: 16.5pt,
+  space-after: 3pt)
+\let(ink: (r: 23, g: 23, b: 23), avocado: (r: 77, g: 124, b: 15), lime: (r: 236, g: 252, b: 203),
+  muted: (r: 100, g: 100, b: 100))
+
+\style(dish, font-size: 28pt, leading: 33pt, font-weight: 800, tracking: -0.02em, color: ink,
+  space-after: 4pt)
+\style(facts, font-size: 9.5pt, font-weight: 600, color: avocado, space-after: 0pt)
+\style(head, font-size: 8.5pt, font-weight: 700, caps: all, tracking: 0.16em, color: avocado,
+  space-after: 6pt)
+\style(ingredients, leading: 16pt, space-after: 5pt)
+\style(for: \list(kind: numbered), space-after: 7pt)
+
+\page(card){
+  \rectangle(x: 0mm, y: 0mm, width: 70mm, height: 148mm, fill: lime)
+  \frame(ingredients, x: 12mm, y: 14mm, width: 48mm, text-style: ingredients){\block(head){You need}
+
+2 ripe avocados
+
+1 lime, juice only
+
+1 small red onion, finely chopped
+
+1 red chilli, seeded and chopped
+
+A small bunch of coriander
+
+4 corn tortillas
+
+200 g black beans, drained
+
+100 g feta, crumbled
+
+Salt}
+  \frame(title, x: 80mm, y: 14mm, width: 118mm){\block(dish){Smashed avocado tacos}
+
+\block(facts){Makes 4 · 15 minutes · No cooking skills needed}}
+  \frame(method, x: 80mm, y: 48mm, width: 118mm){\block(head){Method}
+
+\list(kind: numbered){
+\item{Halve the avocados, scoop them into a bowl and mash roughly with the lime juice and a pinch of salt.}
+\item{Stir in half the onion, the chilli and most of the coriander.}
+\item{Warm the tortillas in a dry pan for half a minute a side.}
+\item{Warm the beans in the same pan and season them.}
+\item{Spread each tortilla with avocado, top with beans, feta, the rest of the onion and coriander, and eat straight away.}
+}}
+}
