@@ -503,11 +503,12 @@ typedef struct litryn_text_layout_report
      * counts only main text. After that it includes any notes placed as well. */
     size_t body_lines;
     size_t placed_lines;
+    size_t held_note_lines; /* What the columns' footnote areas hold, below overset text too. */
     size_t last_frame; /* Graph frame of the last placed line; SIZE_MAX without frames/lines. */
-    /* With overset frames: the graph frame of the last text line placed in a column before the
-     * last column holding text, SIZE_MAX for none. A keep group no column holds is carried on to
-     * the last column, so this is where the text before it stopped. */
-    size_t before_carried_frame;
+    /* Of overset text, the lines in the columns before the text's last one, to which a keep group
+     * no column holds is carried on, and the graph frame of the last of them, SIZE_MAX for none.
+     * More columns alike change nothing of these unless they hold more of the text. */
+    size_t standing_lines, standing_frame;
     size_t refused_frame; /* The graph frame a frame refusal locates; SIZE_MAX for none. */
     /* The story's auto-size frame's measured text area (litryn_publishing_flow_view.grown); -1
      * when none of its frames grows. */

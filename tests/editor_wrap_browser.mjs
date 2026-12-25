@@ -351,7 +351,7 @@ try {
         const left = await inFrame('[data-publishing-crop-handle=left]');
         const inch = (await pagePoint(1, 0)).x - (await pagePoint(0, 0)).x;
         // A quarter inch narrower from the left: the window starts 6.35mm further right.
-        await b.drag(left, { x: left.x + inch / 4, y: left.y });
+        await b.dragBy(left, inch / 4, 0);
         await b.wait(async () => (await source()) !== example);
         await ready();
         assert.match(await source(), /\\group\([^)]*clip: bounds\)\{/);

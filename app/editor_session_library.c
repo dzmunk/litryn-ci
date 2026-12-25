@@ -704,7 +704,8 @@ static litryn_result library_state_assets(litryn_editor_session *s, litryn_u64 r
         if (r == LITRYN_OK &&
             litryn_resource_path_valid((const unsigned char *)asset.path, strlen(asset.path)))
         {
-            r = image_facts(s, revision, &asset, view.cmyk_profile[0] != 0, cap, out);
+            r = image_facts(s, revision, &asset, view.cmyk_profile && view.cmyk_profile[0], cap,
+                            out);
         }
         else if (r == LITRYN_OK &&
                  litryn_font_path_valid((const unsigned char *)asset.path, strlen(asset.path)))

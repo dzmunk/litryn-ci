@@ -225,7 +225,7 @@ try {
         const handle = await boxOf(shared),
             painted = await boxOf(paint);
         const from = middle(handle);
-        await b.drag(from, { x: from.x + 40, y: from.y + 30 });
+        await b.dragBy(from, 40, 30);
         await b.wait(async () => (await said()) !== '');
         await ready();
         await queriesQuiet(b);
@@ -405,7 +405,7 @@ try {
         await chooseSquare();
         edited = await unread(nudge, async () => {
             const at = await squareAt();
-            await b.drag(at, { x: at.x + 48, y: at.y + 48 });
+            await b.dragBy(at, 48, 48);
         });
         await landed(dragged(edited));
         assert.equal(await title(), 'Rectangle', `${stage}: it stays chosen`);
@@ -483,7 +483,7 @@ try {
             [],
             `${stage}: a part's paint is its own`,
         );
-        await b.drag(held, { x: held.x + 24, y: held.y + 12 });
+        await b.dragBy(held, 24, 12);
         const across = (call, x) =>
             call.replace(`x: ${x}in, y: 1in`, `x: ${plus(x, 24)}, y: ${plus(1, 12)}`);
         await landed(
@@ -521,7 +521,7 @@ try {
         await b.clicks(ringAt.x, ringAt.y, { count: 2 });
         await b.wait(async () => (await title()) === 'Ellipse');
         assert.equal((await handleChosen())?.group, false, `${stage}: the ellipse's handle`);
-        await b.drag(ringAt, { x: ringAt.x + 24, y: ringAt.y });
+        await b.dragBy(ringAt, 24, 0);
         await landed(opened.replace(ring, ring.replace('x: 2in', `x: ${plus(2, 24)}`)));
         assert.equal(await title(), 'Ellipse', `${stage}: it stays chosen`);
         await undoOnce(opened);

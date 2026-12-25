@@ -388,9 +388,9 @@ try {
         );
         await queriesQuiet(b);
         const gesture = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object][aria-label^="rectangle"]'),e=g.querySelector('rect'),svg=g.ownerSVGElement;e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+.15,y=Number(e.getAttribute('y'))+.15,m=svg.getScreenCTM(),r=f.getBoundingClientRect(),point=(x,y)=>{const p=svg.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(m);return{x:r.x+q.x,y:r.y+q.y};};return{start:point(x,y),end:point(x+.25,y+.25)};})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object][aria-label^="rectangle"]'),e=g.querySelector('rect'),svg=g.ownerSVGElement;e.scrollIntoView({block:'center'});const x=Number(e.getAttribute('x'))+.15,y=Number(e.getAttribute('y'))+.15,m=svg.getScreenCTM(),r=f.getBoundingClientRect(),p=svg.createSVGPoint();p.x=x;p.y=y;const q=p.matrixTransform(m);return{start:{x:r.x+q.x,y:r.y+q.y},inch:m.a};})()`,
         );
-        await b.drag(gesture.start, gesture.end);
+        await b.dragBy(gesture.start, gesture.inch / 4, gesture.inch / 4);
         const moved = /\\rectangle\(x: 0\.75in, y: 0\.75in/;
         await b.wait(async () => moved.test(await source()));
         assert.equal((await source()).replace(moved, '\\rectangle(x: 0.5in, y: 0.5in'), paged);

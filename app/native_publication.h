@@ -218,9 +218,8 @@ void litryn_publication_retention_reused(const litryn_publication_retention *, s
 typedef enum litryn_native_flow_outcome
 {
     LITRYN_NATIVE_FLOW_READY,
-    /* A continuing story left text overset before its flow reached capacity, or more pages
-     * placed no more of it: some line or kept group fits no body region (problem 3091, standing
-     * in as the text left out from there). */
+    /* More pages placed no more of a continuing story: some line or kept group fits no body
+     * region (problem 3091, standing in as the text left out from there). */
     LITRYN_NATIVE_FLOW_UNPLACEABLE,
     /* The flow reached the page/frame ceiling with text still overset. */
     LITRYN_NATIVE_FLOW_LIMIT

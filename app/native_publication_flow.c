@@ -148,10 +148,31 @@ static litryn_result capacity_pass(litryn_allocator a, const litryn_native_publi
     return r;
 }
 
+/* What stands of an overset text after a sizing pass: its lines, and those of its footnotes that
+ * its columns' areas hold. */
+typedef struct standing_text
+{
+    size_t lines, notes;
+} standing_text;
+
+static const standing_text none_stands = {SIZE_MAX, SIZE_MAX};
+
+/* Whether a pass in more room than the one before, of which `before` stood, let no more of an
+ * overset text stand: more room would not either (a keep group that fits no fresh column top, a row
+ * taller than a column). One pass alone does not tell: a text may stop short of its room for what
+ * more of it gives, a page of the side its break asks for or one below a note carried so far. */
+static bool stuck(const litryn_text_layout_report *layout, size_t lines, standing_text *before)
+{
+    const standing_text now = {lines, layout->held_note_lines};
+    const bool same = now.lines == before->lines && now.notes == before->notes;
+    *before = now;
+    return layout->overset && same;
+}
+
 /* Each flow's occurrence count (litryn_native_publication_flow), into report->counts, from the
- * counts it holds: each continuing story laid out into its flow's capacity, doubled while it fills
- * it and is still overset. counts is a working copy of the counts and the places of the written
- * pages after them. */
+ * counts it holds: each continuing story laid out into its flow's capacity, doubled while it is
+ * overset and more of it stands. counts is a working copy of the counts and the places of the
+ * written pages after them. */
 static litryn_result size_flows(litryn_allocator a, const litryn_native_publication_request *q,
                                 const litryn_publishing_view *base,
                                 litryn_native_flow_report *report, unsigned *counts, size_t written)
@@ -209,14 +230,13 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
             sizing = (litryn_publishing_report){0};
         }
         memcpy(counts, report->counts, base->sequence_count * sizeof(unsigned));
-        /* Lay the flow out into its capacity; while it fills it and is still overset, double the
-         * capacity and lay it out again (DEVELOPMENT "No artificial limits"). Plans from the pass
-         * before are reused. A pass that places no more lines than the one before, its pages
-         * notwithstanding, made no progress (a keep group that fits no fresh column top, a row
-         * taller than a column): more pages would not either, and the text is overset where it
-         * stopped, its pages those its placed text uses (the problem standing in, LANGUAGE
-         * "Problems and their stand-ins"). */
-        size_t placed_before = SIZE_MAX;
+        /* Lay the flow out into its capacity; while it is overset, double the capacity and lay it
+         * out again (DEVELOPMENT "No artificial limits"). Plans from the pass before are reused.
+         * Once it is stuck the text is overset where it stopped, its pages those the text before
+         * what fits no column uses (the problem standing in, LANGUAGE "Problems and their
+         * stand-ins"). What the last column holds tells nothing: a row stands there that moves on
+         * where there is another. */
+        standing_text stood = none_stands;
         /* Passes made again because the written pages moved, which moves the sides of the pages
          * after them (LANGUAGE §7): each settles a page's place at least, so this bounds them.
          */
@@ -257,14 +277,11 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                 litryn_native_publication_search_work_take(&report->search, &layout);
                 const unsigned most = (unsigned)(LITRYN_PUBLISHING_PAGE_NUMBERS - view.page_count +
                                                  view.sequences[t].occurrences);
-                /* Only an overset pass can be stuck: a pass that settles the written pages' places
-                 * places as many lines as the one before because its text all fits. */
-                const bool stuck = layout.overset && layout.placed_lines == placed_before;
-                placed_before = layout.placed_lines;
-                if (r == LITRYN_OK && layout.overset && used >= capacity && capacity < most &&
-                    !stuck)
+                const bool ends = stuck(&layout, layout.standing_lines, &stood);
+                if (r == LITRYN_OK && layout.overset && capacity < most && !ends)
                 {
-                    capacity = litryn_native_publication_flow_capacity(&layout, capacity, most);
+                    capacity =
+                        litryn_native_publication_flow_capacity(&layout, used, capacity, most);
                     grow = true;
                 }
                 else if (r == LITRYN_OK && written && settling <= written && view.page_count &&
@@ -279,17 +296,14 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                 }
                 else
                 {
-                    /* Stuck, what fits no column was carried on to the last column: the pages
-                     * are those the text before it uses. */
                     const unsigned kept =
-                        stuck
-                            ? litryn_native_frame_occurrence(&view, layout.before_carried_frame, t)
-                            : used;
+                        ends ? litryn_native_frame_occurrence(&view, layout.standing_frame, t)
+                             : used;
                     report->counts[t] = kept > floor ? kept : floor;
                     if (layout.overset && report->outcome == LITRYN_NATIVE_FLOW_READY)
                     {
-                        report->outcome = used < capacity || stuck ? LITRYN_NATIVE_FLOW_UNPLACEABLE
-                                                                   : LITRYN_NATIVE_FLOW_LIMIT;
+                        report->outcome =
+                            ends ? LITRYN_NATIVE_FLOW_UNPLACEABLE : LITRYN_NATIVE_FLOW_LIMIT;
                         report->failed = t;
                     }
                 }
@@ -330,7 +344,7 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
         }
         const size_t k = frame->grown;
         int64_t provisional = LITRYN_PUBLISHING_GROW_PROVISIONAL;
-        size_t placed_before = SIZE_MAX;
+        standing_text stood = none_stands;
         for (bool again = true; r == LITRYN_OK && again;)
         {
             again = false;
@@ -367,9 +381,8 @@ static litryn_result size_grown(litryn_allocator a, const litryn_native_publicat
             }
             ++report->passes;
             litryn_native_publication_search_work_take(&report->search, &layout);
-            const bool stuck = layout.placed_lines == placed_before;
-            placed_before = layout.placed_lines;
-            if (layout.overset && !stuck && provisional < LITRYN_PUBLISHING_GROW_MOST)
+            if (layout.overset && !stuck(&layout, layout.placed_lines, &stood) &&
+                provisional < LITRYN_PUBLISHING_GROW_MOST)
             {
                 provisional *= 2;
                 again = true;

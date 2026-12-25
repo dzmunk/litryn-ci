@@ -925,18 +925,21 @@ static litryn_result close_areas(area_filler *a, size_t end)
     return LITRYN_OK;
 }
 
-/* On to the region the text goes on in, `region`. Past them all it is overset: the regions it does
- * not stand in have no area. */
+/* On to the region the text goes on in, `region`. Past them all it is overset: those it does not
+ * stand in hold what was carried into them, below which it found no room. */
 static litryn_result next_areas(area_filler *a, size_t region)
 {
-    if (region >= flow_of(a->b)->region_count && !a->overset)
-    {
-        column_ends(a->b, &a->at);
-        a->overset = true;
-    }
     while (!a->overset && a->at.region < region)
     {
-        TRY(next_area(a));
+        if (a->at.region + 1 < flow_of(a->b)->region_count)
+        {
+            TRY(next_area(a));
+        }
+        else
+        {
+            column_ends(a->b, &a->at);
+            a->overset = true;
+        }
     }
     return LITRYN_OK;
 }

@@ -409,7 +409,7 @@ try {
         await click(hook('tool.crop'));
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=right]')));
         const right = await inFrame('[data-publishing-crop-handle=right]');
-        await b.drag(right, { x: right.x - unit / 2, y: right.y });
+        await b.dragBy(right, -unit / 2, 0);
         const windowed = await includes(
             '\\group(x: 36pt, y: 36pt, width: 108pt, height: 90pt, clip: bounds){',
             'x: 0pt, y: 0pt, width: 144pt',
@@ -423,7 +423,7 @@ try {
         // The crop keeps the image, now `#N+1`, and edits its group in place.
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-window]')));
         const inside = await inFrame('[data-publishing-crop-window]');
-        await b.drag(inside, { x: inside.x + unit / 4, y: inside.y + unit / 4 });
+        await b.dragBy(inside, unit / 4, unit / 4);
         const behind = await includes('x: 18pt, y: 18pt, width: 144pt');
         near(
             await imageRect(),
@@ -439,7 +439,7 @@ try {
         stage = 'crop: a corner scales the complete composition';
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=se]')));
         const corner = await inFrame('[data-publishing-crop-handle=se]');
-        await b.drag(corner, { x: corner.x + (unit * 3) / 4, y: corner.y + (unit * 3) / 4 });
+        await b.dragBy(corner, (unit * 3) / 4, (unit * 3) / 4);
         const scaled = await includes(
             '\\group(x: 36pt, y: 36pt, width: 162pt, height: 135pt, clip: bounds)',
             'x: 27pt, y: 27pt, width: 216pt',
@@ -487,7 +487,7 @@ try {
         {
             // A window taller than the image: a 2in square box.
             const bottom = await inFrame('[data-publishing-crop-handle=bottom]');
-            await b.drag(bottom, { x: bottom.x, y: bottom.y + (unit * 3) / 4 });
+            await b.dragBy(bottom, 0, (unit * 3) / 4);
         }
         const boxed = await includes(
             '\\group(x: 36pt, y: 36pt, width: 144pt, height: 144pt, clip: bounds){',
@@ -548,7 +548,7 @@ try {
             // by that in the image's own coordinates, and the image's bytes stay.
             await select(wrapped);
             const at = await inFrame(`[data-publishing-object=${JSON.stringify(wrapped)}] rect`);
-            await b.drag(at, { x: at.x + unit / 4, y: at.y + unit / 8 });
+            await b.dragBy(at, unit / 4, unit / 8);
             const moved = await includes(
                 '\\group(fit: cover, x: 54pt, y: 45pt, width: 144pt, height: 144pt, clip: bounds){',
             );
@@ -570,7 +570,7 @@ try {
             await b.wait(async () => !!(await inFrame('[data-publishing-crop-window]')));
             const before = await imageRect();
             const at = await inFrame('[data-publishing-crop-window]');
-            await b.drag(at, { x: at.x + unit / 4, y: at.y });
+            await b.dragBy(at, unit / 4, 0);
             // From where the fit put it, 43.2pt left, a quarter inch right, to the nearest point.
             const moved = await includes('x: -25pt', 'width: 230.4pt');
             assert(!moved.includes('fit:'), 'a crop ends the fit');
@@ -866,7 +866,7 @@ try {
         await select(markBefore);
         const nw = await inFrame(`[data-publishing-object="${markBefore}"] [data-grip="nw"]`);
         assert(nw);
-        await b.drag(nw, { x: nw.x + unit / 8, y: nw.y + unit / 8 });
+        await b.dragBy(nw, unit / 8, unit / 8);
         // An eighth of an inch to the hundredth, the corner across from the grip where it was.
         const resized = await includes('x:0.63in', 'y:7.63in');
         assert.equal(
@@ -993,7 +993,7 @@ try {
         await selectInside(plateKey, 0, 5, 1);
         // Rotated a quarter turn clockwise: down the page is +x in the group's coordinates.
         const plate = await inFrame(`[data-publishing-object="${plateKey}"] rect`);
-        await b.drag(plate, { x: plate.x, y: plate.y + unit / 2 });
+        await b.dragBy(plate, 0, unit / 2);
         await includes('\\rectangle(x:0.5in,y:0in,width:1in,height:1in,fill:(r:20,g:40,b:60))');
         await undo(original);
         await b.wait(async () => !!(await inFrame(`[data-publishing-object="${plateKey}"]`)));
@@ -1160,7 +1160,7 @@ try {
             await b.wait(async () => !!(await inFrame('[data-publishing-crop-handle=bottom]')));
             const unitHere = await inch();
             const edge = await inFrame('[data-publishing-crop-handle=bottom]');
-            await b.drag(edge, { x: edge.x, y: edge.y - unitHere / 2 });
+            await b.dragBy(edge, 0, -unitHere / 2);
             // The image sits in a group with clip: bounds: the edge changes that group's box.
             await includes('\\group(x: 1in, y: 1in, width: 2in, height: 1in, clip: bounds){');
             await undo(bytes);
@@ -1633,7 +1633,7 @@ try {
             await selectInside('leaf-note', 0, 6.07, 0.82);
             const turned = await inFrame('[data-publishing-object=leaf-note] rect');
             const inchHere = await inch();
-            await b.drag(turned, { x: turned.x + inchHere / 2, y: turned.y });
+            await b.dragBy(turned, inchHere / 2, 0);
             await b.wait(async () =>
                 /\\group\(rotation:-10deg,origin:\(x:5in,y:0\.5in\)\)\{\n    \\frame\(leaf-note,x:5\.(?:4[6-9]|5[0-2]?)in,y:0\.(?:39|4[0-3]?)in,width:2in,height:1in\)/.test(
                     await source(),

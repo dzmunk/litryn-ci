@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
+import { chooseValue, queriesQuiet, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -82,10 +82,18 @@ try {
         await until(example);
         await b.clickElement(hook('view.workspace-design'));
         await b.clickElement(hook('tool.select'));
+        // At 100%, where a point is more than a pixel and half an inch a whole number of them: a
+        // browser's pointer may stand on whole pixels alone. A document opens fitted to its pane.
+        const fullSize = async () => {
+            await chooseValue(b, hook('view.zoom'), '1');
+            await ready();
+        };
+        await fullSize();
 
         stage = 'the line’s end dragged up level with its start writes it in a group';
         // The end's grip, where a point on screen reaches it (`shown` false: where it stands), and
-        // the page's inch on screen. It shows once a click on the line chooses it.
+        // the page's inch on screen. It shows once a click on the line, half way along it, chooses
+        // it.
         const grip = (shown = true) =>
             b.evaluate(
                 `(()=>{const f=${frame},d=f.contentDocument,o=f.getBoundingClientRect(),g=d.querySelector('[data-publishing-free^="text "] [data-grip="se"]');if(!g)return null;const r=g.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return !${shown}||g.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y,inch:d.querySelector('svg.page').getScreenCTM().a}:null})()`,
@@ -93,10 +101,10 @@ try {
         let end = null;
         await b.wait(async () => !!(end = await grip(false)));
         await queriesQuiet(b);
-        await b.click(end.x, end.y);
+        await b.click(end.x - end.inch / 2, end.y - end.inch / 4);
         await b.wait(async () => !!(end = await grip()));
         await queriesQuiet(b);
-        await b.drag(end, { x: end.x, y: end.y - 0.5 * end.inch });
+        await b.dragBy(end, 0, -0.5 * end.inch);
         // Its start stays 2mm down, half its 2pt stroke below the group's top.
         await until(
             /\\group\(anchor: free, x: 10mm, y: 1\.647mm, width: 1in, height: 0\.028in\)\{\\line\(stroke: \(width: 2pt\), x: 0in, y: 0\.014in, to: \(x: 1in, y: 0in\)\)\} runs/,
@@ -135,6 +143,7 @@ try {
         await fs.writeFile(pageFile, page);
         await b.files(hook('file.open-input'), [pageFile]);
         await until(page);
+        await fullSize();
         for (const [from, to] of [
             [
                 [2, 6],

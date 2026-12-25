@@ -400,7 +400,7 @@ try {
             `${hook('kit.scrub')} label`,
             "(()=>{e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()",
         );
-        await b.drag(label, { x: label.x + 20, y: label.y });
+        await b.dragBy(label, 20, 0);
         await log('scrub: 5');
         // Switch: a click turns it off; a mixed switch turns on.
         await click(hook('kit.switch'));

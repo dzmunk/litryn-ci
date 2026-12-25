@@ -16,6 +16,8 @@ import { browserEnvironment, temporaryDirectory } from './temporary_directory.mj
 import {
     clicksBidi,
     clicksChrome,
+    pointerBidi,
+    pointerChrome,
     rightClickChrome,
     wheelBidi,
     wheelChrome,
@@ -37,31 +39,6 @@ export async function navigateChrome(call, url) {
     const result = await call('Page.navigate', { url });
     if (result.errorText)
         throw Error('Browser navigation failed: ' + redactBrowserText(result.errorText));
-}
-// Enter the drag origin before pressing, as the real Firefox action sequence
-// does. Without that movement, the hyphenation control observed a native-frame
-// press followed by a release delivered to the source pane. Keep real routing;
-// do not synthesize DOM events or retry a missed gesture.
-export async function dragChrome(call, a, b) {
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...a, buttons: 0 });
-    await call('Input.dispatchMouseEvent', {
-        type: 'mousePressed',
-        ...a,
-        button: 'left',
-        clickCount: 1,
-    });
-    await call('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        ...b,
-        button: 'left',
-        buttons: 1,
-    });
-    await call('Input.dispatchMouseEvent', {
-        type: 'mouseReleased',
-        ...b,
-        button: 'left',
-        clickCount: 1,
-    });
 }
 // Controls inside closed menus, disclosure sections or tabs are opened through real clicks on
 // what opens them, outermost first, as a person would; this grants no authority. A closed
@@ -365,63 +342,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     }
                     throw Error('Browser condition timed out');
                 };
-                // A pressed pointer held across steps, so a page can be read mid-gesture.
-                const pointer = (...steps) =>
-                    call('input.performActions', {
-                        context,
-                        actions: [
-                            {
-                                type: 'pointer',
-                                id: 'mouse',
-                                parameters: { pointerType: 'mouse' },
-                                actions: steps,
-                            },
-                        ],
-                    });
-                const heldMove = (at) => ({
-                    type: 'pointerMove',
-                    x: Math.round(at.x),
-                    y: Math.round(at.y),
-                    duration: 50,
-                });
-                // The second press of a double click (`count`) stands where the first did: Firefox
-                // counts the clicks anew after any move.
-                const hold = (at, count = 1) =>
-                    pointer(...(count > 1 ? [] : [heldMove(at)]), {
-                        type: 'pointerDown',
-                        button: 0,
-                    });
-                const holdMove = (at) => pointer(heldMove(at));
-                // Lets go where the pointer stands, as release() above; `move` moves to `at` first.
-                const release = (at, move = false) =>
-                    pointer(...(move ? [heldMove(at)] : []), { type: 'pointerUp', button: 0 });
-                const drag = (a, b) =>
-                    call('input.performActions', {
-                        context,
-                        actions: [
-                            {
-                                type: 'pointer',
-                                id: 'mouse',
-                                parameters: { pointerType: 'mouse' },
-                                actions: [
-                                    {
-                                        type: 'pointerMove',
-                                        x: Math.round(a.x),
-                                        y: Math.round(a.y),
-                                        duration: 0,
-                                    },
-                                    { type: 'pointerDown', button: 0 },
-                                    {
-                                        type: 'pointerMove',
-                                        x: Math.round(b.x),
-                                        y: Math.round(b.y),
-                                        duration: 150,
-                                    },
-                                    { type: 'pointerUp', button: 0 },
-                                ],
-                            },
-                        ],
-                    });
+                const pointer = pointerBidi(call, context);
                 const screenshot = async (filename) => {
                     const result = await call('browsingContext.captureScreenshot', {
                         context,
@@ -483,29 +404,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                             (x, y) => browser.click({ x, y }),
                             wait,
                         ),
-                        move: (x, y) =>
-                            call('input.performActions', {
-                                context,
-                                actions: [
-                                    {
-                                        type: 'pointer',
-                                        id: 'mouse',
-                                        parameters: { pointerType: 'mouse' },
-                                        actions: [
-                                            {
-                                                type: 'pointerMove',
-                                                x: Math.round(x),
-                                                y: Math.round(y),
-                                                duration: 0,
-                                            },
-                                        ],
-                                    },
-                                ],
-                            }),
-                        drag,
-                        hold,
-                        holdMove,
-                        release,
+                        ...pointer,
                         wait,
                         screenshot,
                         errors,
@@ -1002,91 +901,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 });
             }
         };
-        // A pressed pointer held across steps, so a page can be read mid-gesture.
-        const heldStep = (at) => ({
-            type: 'pointerMove',
-            x: Math.round(at.x),
-            y: Math.round(at.y),
-            duration: 50,
-        });
-        const pointer = (...steps) =>
-            call('input.performActions', {
-                context,
-                actions: [
-                    {
-                        type: 'pointer',
-                        id: 'mouse',
-                        parameters: { pointerType: 'mouse' },
-                        actions: steps,
-                    },
-                ],
-            });
-        // A press's `count` is its click count, 2 for a double click's second, made where the
-        // first was: Chrome takes the count as given; Firefox counts it itself, from the first
-        // click, unless the pointer moves between them.
-        const hold = async (at, count = 1) => {
-            const down = { type: 'pointerDown', button: 0 };
-            if (firefox) return count > 1 ? pointer(down) : pointer(heldStep(at), down);
-            await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at, buttons: 0 });
-            await call('Input.dispatchMouseEvent', {
-                type: 'mousePressed',
-                ...at,
-                button: 'left',
-                clickCount: count,
-            });
-        };
-        const holdMove = (at) =>
-            firefox
-                ? pointer(heldStep(at))
-                : call('Input.dispatchMouseEvent', {
-                      type: 'mouseMoved',
-                      ...at,
-                      button: 'left',
-                      buttons: 1,
-                  });
-        // A hand lets go where the pointer stands, with no move first: a gesture is not helped by a
-        // last move it did not make. `move` moves to `at` first, for a journey that says why.
-        const release = async (at, move = false, count = 1) => {
-            if (firefox)
-                return pointer(...(move ? [heldStep(at)] : []), { type: 'pointerUp', button: 0 });
-            if (move) await holdMove(at);
-            await call('Input.dispatchMouseEvent', {
-                type: 'mouseReleased',
-                ...at,
-                button: 'left',
-                clickCount: count,
-            });
-        };
-        const drag = async (a, b) => {
-            if (firefox)
-                await call('input.performActions', {
-                    context,
-                    actions: [
-                        {
-                            type: 'pointer',
-                            id: 'mouse',
-                            parameters: { pointerType: 'mouse' },
-                            actions: [
-                                {
-                                    type: 'pointerMove',
-                                    x: Math.round(a.x),
-                                    y: Math.round(a.y),
-                                    duration: 0,
-                                },
-                                { type: 'pointerDown', button: 0 },
-                                {
-                                    type: 'pointerMove',
-                                    x: Math.round(b.x),
-                                    y: Math.round(b.y),
-                                    duration: 150,
-                                },
-                                { type: 'pointerUp', button: 0 },
-                            ],
-                        },
-                    ],
-                });
-            else await dragChrome(call, a, b);
-        };
+        const pointer = firefox ? pointerBidi(call, context) : pointerChrome(call);
         // About 7.5 s by default; a step that waits for work bounded by design can ask for more.
         const wait = async (predicate, attempts = 300) => {
             for (let i = 0; i < attempts; i++) {
@@ -1196,34 +1011,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
             reveal: revealer(evaluate, click, wait),
             clickElement: stableClicker(evaluate, click, wait),
             clickAt: stablePointClicker(evaluate, click, wait),
-            move: (x, y) =>
-                call(
-                    firefox ? 'input.performActions' : 'Input.dispatchMouseEvent',
-                    firefox
-                        ? {
-                              context,
-                              actions: [
-                                  {
-                                      type: 'pointer',
-                                      id: 'mouse',
-                                      parameters: { pointerType: 'mouse' },
-                                      actions: [
-                                          {
-                                              type: 'pointerMove',
-                                              x: Math.round(x),
-                                              y: Math.round(y),
-                                              duration: 0,
-                                          },
-                                      ],
-                                  },
-                              ],
-                          }
-                        : { type: 'mouseMoved', x, y },
-                ),
-            drag,
-            hold,
-            holdMove,
-            release,
+            ...pointer,
             wait,
             navigate,
             activate: () =>

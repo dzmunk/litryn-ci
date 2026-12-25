@@ -1994,6 +1994,43 @@ static bool typing_undo_steps(void)
     return true;
 }
 
+/* The library state of a document whose problems leave no graph, here a missing comma between two
+ * of a frame's options: each file it holds is listed, as one it may need, an image with its
+ * facts. */
+static bool closure_without_a_graph(void)
+{
+#if LITRYN_NATIVE_RASTER
+    static const char source[] =
+        "\\page(p, width: 3in, height: 3in, bleed: 0in){\n"
+        "  \\image(\"images/27f45f710ae1d156.png\", x: 1in, y: 1in, width: 1in)\n"
+        "  \\frame(f, x: 1in, y: 2in width: 1in){Text.}\n}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2042, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_library_supply(session, "images/27f45f710ae1d156.png",
+                                               test_png_bytes,
+                                               sizeof(test_png_bytes)) == LITRYN_OK);
+    const litryn_u64 revision = litryn_editor_session_state(session).revision;
+    litryn_publishing_report graph = {0};
+    CHECK(litryn_editor_session_publishing(session, revision, &graph) == LITRYN_OK &&
+          !graph.result);
+    litryn_publishing_report_destroy(&graph);
+    litryn_vector json = {0};
+    CHECK(litryn_editor_session_library_state(session, revision, 1024 * 1024, &json) == LITRYN_OK);
+    CHECK(litryn_vector_append(&json, "", 1) == LITRYN_OK);
+    const char *at = strstr(json.data, "\"assets\":[{\"path\":\"images/27f45f710ae1d156.png\"");
+    CHECK(at && strstr(at, "\"used\":true,\"image\":{\"format\":\"PNG\""));
+    litryn_vector_destroy(&json);
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#endif
+    puts("PASS a document with no graph lists the files it holds");
+    return true;
+}
+
 /* A document's located files supplied one by one as the library state names them, after a render
  * in which each stood in (`project_closure.mjs`'s loop, in the session): each file is asked for
  * once, none again after its supply, and the publication then renders with no problem. */
@@ -4624,6 +4661,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(keys_select_apart_first());
     SESSION_CASE(choose_object_first());
     SESSION_CASE(join_after_split());
+    SESSION_CASE(closure_without_a_graph());
     SESSION_CASE(closure_asked_once());
     SESSION_CASE(enter_beside_structure());
     SESSION_CASE(line_edges_beside_pictures());

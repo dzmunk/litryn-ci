@@ -114,14 +114,15 @@ static bool projected_pages(const litryn_text_layout_report *layout, unsigned us
     return true;
 }
 
-/* Sizing grows at least twofold and leaves an eighth to spare. */
+/* Sizing grows at least twofold and leaves an eighth to spare. A text that stopped short of its
+ * last page may go no further, so its rate is not asked. */
 unsigned litryn_native_publication_flow_capacity(const litryn_text_layout_report *layout,
-                                                 unsigned capacity, unsigned most)
+                                                 unsigned used, unsigned capacity, unsigned most)
 {
     litryn_u64 next = (litryn_u64)capacity * 2;
     litryn_u64 whole;
     bool partial;
-    if (projected_pages(layout, capacity, &whole, &partial))
+    if (used >= capacity && projected_pages(layout, capacity, &whole, &partial))
     {
         if (whole >= most)
         {

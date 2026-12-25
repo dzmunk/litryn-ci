@@ -947,7 +947,7 @@ try {
         };
         const dragBy = async (from, dx, dy) => {
             await queriesQuiet(b);
-            await b.drag(from, { x: from.x + dx * inch, y: from.y + dy * inch });
+            await b.dragBy(from, dx * inch, dy * inch);
         };
         // The can moves left a quarter inch, clear of the star: its x alone changes, one step.
         await dragBy(await reach(canKey, 'box'), -0.25, 0);

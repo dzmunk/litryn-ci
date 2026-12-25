@@ -53,6 +53,75 @@ export async function clicksBidi(
         await keys('keyUp');
     }
 }
+// A drag from the pixel nearest `a`, `dx` right and `dy` down: how a thing is moved or sized.
+// Firefox's pointer stands on whole pixels, the ones nearest the two points of a `drag`, so how far
+// that goes hangs on where in a pixel the page lies; this goes as far wherever it lies.
+const byDistance = (drag) => (a, dx, dy) => {
+    const from = { x: Math.round(a.x), y: Math.round(a.y) };
+    return drag(from, { x: from.x + dx, y: from.y + dy });
+};
+/** Firefox's pointer by WebDriver BiDi: moved, a drag made at once, and a press held across steps,
+ * so that a page can be read amid a gesture. */
+export function pointerBidi(call, context) {
+    const act = (...actions) =>
+        call('input.performActions', {
+            context,
+            actions: [
+                { type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions },
+            ],
+        });
+    const down = { type: 'pointerDown', button: 0 };
+    const up = { type: 'pointerUp', button: 0 };
+    const to = (at, duration) => ({
+        type: 'pointerMove',
+        x: Math.round(at.x),
+        y: Math.round(at.y),
+        duration,
+    });
+    const drag = (a, b) => act(to(a, 0), down, to(b, 150), up);
+    return {
+        move: (x, y) => act(to({ x, y }, 0)),
+        drag,
+        dragBy: byDistance(drag),
+        // The second press of a double click (`count`) stands where the first did: Firefox counts
+        // the clicks itself, anew after any move.
+        hold: (at, count = 1) => act(...(count > 1 ? [] : [to(at, 50)]), down),
+        holdMove: (at) => act(to(at, 50)),
+        // A hand lets go where the pointer stands, with no move first: a gesture is not helped by a
+        // last move it did not make. `move` moves to `at` first, for a journey that says why.
+        release: (at, move = false) => act(...(move ? [to(at, 50)] : []), up),
+    };
+}
+/** Chrome's pointer, with the same gestures: it stands wherever it is put. */
+export function pointerChrome(call) {
+    const button = 'left';
+    const mouse = (type, at, more) => call('Input.dispatchMouseEvent', { type, ...at, ...more });
+    const holdMove = (at) => mouse('mouseMoved', at, { button, buttons: 1 });
+    // Enters the origin before pressing, as the real Firefox action sequence does. Without that
+    // movement, the hyphenation control observed a native-frame press followed by a release
+    // delivered to the source pane. Keep real routing; do not synthesize DOM events or retry a
+    // missed gesture. Chrome takes the click count as given: 2 for a double click's second press.
+    const hold = async (at, clickCount = 1) => {
+        await mouse('mouseMoved', at, { buttons: 0 });
+        await mouse('mousePressed', at, { button, clickCount });
+    };
+    const release = async (at, move = false, clickCount = 1) => {
+        if (move) await holdMove(at);
+        await mouse('mouseReleased', at, { button, clickCount });
+    };
+    const drag = async (a, b) => {
+        await hold(a);
+        await release(b, true);
+    };
+    return {
+        move: (x, y) => mouse('mouseMoved', { x, y }),
+        drag,
+        dragBy: byDistance(drag),
+        hold,
+        holdMove,
+        release,
+    };
+}
 // A wheel turn at (x, y) with modifiers held: Ctrl+wheel is how Chrome, Edge and Firefox deliver
 // a touchpad pinch (deltaY < 0 spreads the fingers). WebDriver BiDi's wheel source beside a key
 // source in Firefox, a mouse wheel event in Chrome.

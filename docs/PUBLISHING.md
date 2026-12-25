@@ -208,18 +208,22 @@ checks it uses exactly those, or no more of a text that fits no column however m
 stands before its first unplaced line depends on how many there are, as a table going on in another
 column holds back its footer rows. Regions are consumed monotonically under keep, widow, orphan and break
 rules; no search repeats with one more guessed frame. Sizing starts from the current occurrences plus a
-quarter (at least sixteen) and, while a paginate fills its capacity and is still overset, at least
-doubles it (more when its placed lines' rate implies more, an eighth spare), reusing the last pass's
+quarter (at least sixteen) and, while a paginate is overset, at least doubles it (more when it filled
+its capacity and its placed lines' rate implies more, an eighth spare), reusing the last pass's
 plans, each pass composing the whole text on one capacity graph built for it. The first capacity is
 known from the counts (a graph has at most two pages a declared page and one an occurrence); only a
-graph that could near the 32-bit page numbers' end is built first to count its pages. A pass placing no more lines than the one before stops growth
-(3091). A pass draws nothing: once its lines are placed they show the occurrences used, the pages
-its breaks open or leave blank and where its written pages stand
-(`litryn_native_publication_flow_placed`). Under a binding, written pages are placed where the last pass found them and composition repeats,
-at most once more than there are written pages, until their sides settle. Each prepare reports
-`ready`, `unplaceable` (a line fits no region; the rest is overset) or `limit` (more pages than a 32-bit page number counts), with
-the count of unplaced stories. A refused evaluation stops sizing with the final report. No outcome
-relaxes typography, shrinks text or drops content; source and Save stay available.
+graph that could near the 32-bit page numbers' end is built first to count its pages. A pass that sets as
+many lines as the one before in the columns before its last, and as many of their notes', stops growth
+(3091). One alone never does, since a text may stop short of its last page before a page of the side its
+break asks for or below a note carried through the rest
+(`flows_are_sized_whole`). A pass draws nothing: once its lines are placed they show the occurrences
+used, the pages its breaks open or leave blank and where its written pages stand
+(`litryn_native_publication_flow_placed`). Under a binding, written pages are placed where the last pass
+found them and composition repeats, at most once more than there are written pages, until their sides
+settle. Each prepare reports `ready`, `unplaceable` (a line fits no region; the rest is overset) or
+`limit` (more pages than a 32-bit page number counts), with the count of unplaced stories. A refused
+evaluation stops sizing with the final report. No outcome relaxes typography, shrinks text or drops
+content; source and Save stay available.
 
 Sizing and the retries at an estimated count use the same placement rate.
 When any body line is overset, pagination defers all footnote lines, including those
@@ -923,7 +927,7 @@ cold runs give the same layout.
   cuts are placement: a
   position-free plan's key holds neither, its stored placement both, and a local edit's later
   paragraphs, placed from the cursor it leaves, restore with theirs. Impossible groups stay overset;
-  in a paginate a pass placing no more lines than the one before stops growth, the group set from the
+  in a paginate a pass in which no more of it stands stops growth, the group set from the
   end of the pages the text before it uses and the rest left out, problem 3091 at the paragraph holding
   its first unplaced line. Missing destinations leave the rest overset; nothing restarts the suffix or
   invents paint.

@@ -159,7 +159,7 @@ try {
         assert.match(row, /margin = 1in · 2 readers/);
 
         stage = 'a drag asks and writes nothing';
-        await b.drag(from, { x: from.x + 48, y: from.y });
+        await b.dragBy(from, 48, 0);
         await b.wait(() => shown(hook('shared-value.prompt-text')));
         const asked = await b.evaluate(
             `document.querySelector(${jsHook('shared-value.prompt-text')}).textContent`,
@@ -192,7 +192,7 @@ try {
         stage = 'a pending drag belongs to just the source and page pressed';
         await ready();
         const pressed = await handle('left');
-        await b.drag(pressed, { x: pressed.x + 48, y: pressed.y });
+        await b.dragBy(pressed, 48, 0);
         await b.wait(() => shown(hook('shared-value.fix')));
         assert.equal(await source(), document_);
 
@@ -234,7 +234,7 @@ try {
         );
         await b.click(again.x, again.y);
         await b.wait(() => shown(`${hook('shared-value.fields')} [data-relationship-field="x"]`));
-        await b.drag(again, { x: again.x + 48, y: again.y });
+        await b.dragBy(again, 48, 0);
         await b.wait(() => shown(hook('shared-value.fix')));
         assert.deepEqual(
             (await b.evaluate('window.litrynCanvasReports')).filter(Boolean),

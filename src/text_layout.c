@@ -2079,7 +2079,7 @@ static litryn_result layout_pass(litryn_allocator a, const litryn_text_layout_re
     litryn_text_layout_report r = {.grown = -1,
                                    .last_frame = SIZE_MAX,
                                    .overset_start = SIZE_MAX,
-                                   .before_carried_frame = SIZE_MAX,
+                                   .standing_frame = SIZE_MAX,
                                    .refused_frame = SIZE_MAX,
                                    .phase = LITRYN_TEXT_LAYOUT_ADMISSION,
                                    .unsupported_item = SIZE_MAX};
@@ -3319,6 +3319,8 @@ shaping:
                 }
             }
         }
+        size_t areas;
+        litryn_note_areas_totals(selected.areas, &areas, &r.held_note_lines);
         /* The last frame holding a line: with footnotes a carry may go past the text's. The
          * columns follow the thread, the areas after it. */
         for (size_t k = view.column_count; k > 0; --k)
@@ -3331,18 +3333,23 @@ shaping:
                                    : r.last_frame;
                 if (!column->area_of)
                 {
-                    /* The column of the text's lines before those of its last one. */
-                    for (size_t n = k - 1; view.overset && n > 0; --n)
-                    {
-                        if (view.columns[n - 1].line_count)
-                        {
-                            r.before_carried_frame = view.columns[n - 1].box.frame;
-                            break;
-                        }
-                    }
                     break;
                 }
             }
+        }
+        if (view.overset)
+        {
+            size_t text = view.column_count;
+            while (text && view.columns[text - 1].area_of)
+            {
+                --text;
+            }
+            r.standing_lines = view.placed_lines - (text ? view.columns[text - 1].line_count : 0);
+            while (text > 1 && !view.columns[text - 2].line_count)
+            {
+                --text;
+            }
+            r.standing_frame = text > 1 ? view.columns[text - 2].box.frame : SIZE_MAX;
         }
         if (q->placed)
         {

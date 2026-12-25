@@ -250,17 +250,13 @@ console.log(
     'PASS actual Chrome navigation owner: errorText refuses, success resolves, transport failure remains original',
 );
 
-const { dragChrome } = await import('./editor_browser_driver.mjs');
+const { pointerBidi, pointerChrome } = await import('./editor_pointer_actions.mjs');
 const dragCalls = [],
     a = { x: 10, y: 20 },
     b = { x: 30, y: 40 };
-await dragChrome(
-    async (method, params) => {
-        dragCalls.push([method, params]);
-    },
-    a,
-    b,
-);
+await pointerChrome(async (method, params) => {
+    dragCalls.push([method, params]);
+}).drag(a, b);
 assert.deepEqual(dragCalls, [
     ['Input.dispatchMouseEvent', { type: 'mouseMoved', x: 10, y: 20, buttons: 0 }],
     [
@@ -276,19 +272,37 @@ assert.deepEqual(dragCalls, [
 let dragAttempts = 0;
 const dragError = Error('pointer transport failed');
 await assert.rejects(
-    dragChrome(
-        async () => {
-            if (++dragAttempts === 2) throw dragError;
-        },
-        a,
-        b,
-    ),
+    pointerChrome(async () => {
+        if (++dragAttempts === 2) throw dragError;
+    }).drag(a, b),
     (error) => error === dragError,
 );
 assert.equal(dragAttempts, 2, 'No automatic retry or later gesture after transport failure');
 console.log(
     'PASS Chrome drag: explicit origin move, held-button transfer, exact release, unchanged failure',
 );
+
+// Firefox's pointer stands on whole pixels. A drag by a distance goes as far wherever in a pixel it
+// starts; one between two points ends at the pixel nearest each.
+for (const at of [100, 100.24, 100.5, 100.76]) {
+    const moves = [];
+    const pointer = pointerBidi(async (method, { actions }) => {
+        assert.equal(method, 'input.performActions');
+        for (const { type, x, y } of actions[0].actions)
+            if (type === 'pointerMove') moves.push([x, y]);
+    }, 'context');
+    const from = { x: at, y: at };
+    await pointer.dragBy(from, 28.3, -56.4);
+    await pointer.drag(from, { x: at + 28.3, y: at - 56.4 });
+    const start = Math.round(at);
+    assert.deepEqual(moves, [
+        [start, start],
+        [start + 28, start - 56],
+        [start, start],
+        [Math.round(at + 28.3), Math.round(at - 56.4)],
+    ]);
+}
+console.log('PASS Firefox drag by a distance: as far wherever in a pixel it starts');
 
 const { stillScroll } = await import('./editor_browser_driver.mjs');
 // Firefox can deliver a wheel before the compositor moves the view. A quiet

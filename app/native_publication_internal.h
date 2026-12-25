@@ -408,8 +408,9 @@ litryn_result litryn_native_publication_flow_placed(void *user,
                                                     struct litryn_native_layout_inputs *inputs,
                                                     bool *go_on);
 /* native_publication_counts.c */
-/* Next sizing capacity for a flow still overset at its last occurrence. */
-unsigned litryn_native_publication_flow_capacity(const litryn_text_layout_report *,
+/* The next sizing capacity, `most` at most, for a flow still overset in `capacity` occurrences, of
+ * which it used `used`. */
+unsigned litryn_native_publication_flow_capacity(const litryn_text_layout_report *, unsigned used,
                                                  unsigned capacity, unsigned most);
 /* Whether the placed lines of its story leave flow `sequence`'s count exact. */
 bool litryn_native_publication_count_held(const litryn_publishing_view *graph, size_t sequence,

@@ -362,7 +362,7 @@ try {
                 await queriesQuiet(b);
                 const fitted = await b.evaluate(`${unnamedImage}.dataset.publishingObject`);
                 const from = await objectPoint(fitted);
-                await b.drag(from, { x: from.x + 48, y: from.y + 32 });
+                await b.dragBy(from, 48, 32);
             }
             await b.wait(async () => (await source()) !== cropped);
             await ready();

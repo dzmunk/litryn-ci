@@ -283,7 +283,7 @@ async function shapesInText(b, { source, ready, toolIs, caret, at }) {
     stage = 'in Write, a grip sizes the chosen shape';
     await b.wait(async () => !!(await grip(RECT, 'se')));
     const corner = await grip(RECT, 'se');
-    await b.drag(corner, by(corner, 30, 20));
+    await b.dragBy(corner, 30, 20);
     await b.wait(async () => (await free(0)).width !== '108pt');
     await ready();
 
@@ -300,7 +300,7 @@ async function shapesInText(b, { source, ready, toolIs, caret, at }) {
     await b.click(over.x + over.width / 2, over.y + 0.5);
     await b.wait(async () => (await marks(COVER)).grips === 8).catch(shownFor(COVER));
     const inside = { x: over.x + over.width * 0.3, y: over.y + over.height * 0.45 };
-    await b.drag(inside, by(inside, 0, 30));
+    await b.dragBy(inside, 0, 30);
     await b.wait(async () => (await free(3)).y !== '-4pt').catch(shownFor(COVER));
     await ready();
     const words = await at(1.5, 1.1);
@@ -332,7 +332,7 @@ async function shapesInText(b, { source, ready, toolIs, caret, at }) {
     stage = 'with the Text tool, a line in text is pressed beside its stroke';
     const run2 = await painted(LINE);
     const along = { x: run2.x + run2.width / 2, y: run2.y + run2.height / 2 + 3 };
-    await b.drag(along, by(along, 0, 40));
+    await b.dragBy(along, 0, 40);
     await b.wait(async () => (await free(2)).y !== '355.5pt');
     await ready();
 

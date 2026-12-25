@@ -134,6 +134,7 @@ static bool native_scene_checks(const char *html_path, const char *proof_path)
     CHECK(native_page_box(fonts));
     CHECK(native_grown_frames(fonts));
     CHECK(written_page_positions(fonts));
+    CHECK(flows_are_sized_whole(fonts));
     CHECK(native_flow_sizing_graphs(fonts));
     CHECK(native_layer_parts(fonts));
     CHECK(native_image_resources(fonts, proof_path));

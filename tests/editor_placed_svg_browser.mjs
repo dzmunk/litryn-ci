@@ -165,7 +165,7 @@ try {
         near(whole.box, painted.box);
         const right = await inFrame('[data-publishing-crop-handle=right]');
         const inch = painted.image[2] / 2;
-        await b.drag(right, { x: right.x - inch / 2, y: right.y });
+        await b.dragBy(right, -inch / 2, 0);
         await b.wait(async () => (await source()).includes('clip: bounds'));
         await ready();
         await b.wait(async () => !!(await inFrame('[data-publishing-crop-behind]')));

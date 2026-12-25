@@ -49,6 +49,35 @@ static bool flow_capacity_reference(const litryn_native_publication_request *bas
     return true;
 }
 
+/* The request that sizes a fixture's flows on its minimum graph. */
+static litryn_native_publication_request flow_request(const fixture *f,
+                                                      const litryn_publishing *graph,
+                                                      litryn_font_opentype *fonts,
+                                                      litryn_u64 identity)
+{
+    const litryn_live_policy policy = litryn_live_default_policy();
+    const litryn_native_capture_limits capture = litryn_native_capture_default_limits();
+    litryn_native_publication_request request = {.document = document_request(f),
+                                                 .syntax = f->syntax,
+                                                 .publication = identity,
+                                                 .fonts = fonts,
+                                                 .hyphenation = TEST_HYPHENATION,
+                                                 .projection = policy.projection,
+                                                 .capture = capture,
+                                                 .scene = {.records = 2000000,
+                                                           .visits = 64000000,
+                                                           .storage_bytes = 96000000,
+                                                           .inspection = capture.inspection,
+                                                           .edit = capture.edit},
+                                                 .storage_bytes = policy.storage_bytes};
+    request.document.limits = policy.document.limits;
+    request.document.baseline = policy.document.baseline;
+    request.document.baseline.font_family = "Tinos";
+    request.document.baseline.font_family_length = 5;
+    request.document.document.publishing = graph;
+    return request;
+}
+
 /* A paginated publication of trusted text, its pages counted by the flow, as the compiler makes it.
  */
 typedef struct paged_publication
@@ -68,26 +97,8 @@ static bool paged_publication_create(const char *text, litryn_font_opentype *fon
                                             out->f.authored, NULL, NULL,
                                             &out->graph) == LITRYN_OK &&
           out->graph.result);
-    const litryn_live_policy policy = litryn_live_default_policy();
-    const litryn_native_capture_limits capture = litryn_native_capture_default_limits();
-    litryn_native_publication_request request = {.document = document_request(&out->f),
-                                                 .syntax = out->f.syntax,
-                                                 .publication = identity,
-                                                 .fonts = fonts,
-                                                 .hyphenation = TEST_HYPHENATION,
-                                                 .projection = policy.projection,
-                                                 .capture = capture,
-                                                 .scene = {.records = 2000000,
-                                                           .visits = 64000000,
-                                                           .storage_bytes = 96000000,
-                                                           .inspection = capture.inspection,
-                                                           .edit = capture.edit},
-                                                 .storage_bytes = policy.storage_bytes};
-    request.document.limits = policy.document.limits;
-    request.document.baseline = policy.document.baseline;
-    request.document.baseline.font_family = "Tinos";
-    request.document.baseline.font_family_length = 5;
-    request.document.document.publishing = out->graph.result;
+    litryn_native_publication_request request =
+        flow_request(&out->f, out->graph.result, fonts, identity);
     CHECK(litryn_native_publication_flow(litryn_allocator_system(), &request, &out->flow) ==
               LITRYN_OK &&
           out->flow.outcome == LITRYN_NATIVE_FLOW_READY);
@@ -141,6 +152,88 @@ static bool written_page_positions(litryn_font_opentype *fonts)
     paged_publication_destroy(&p);
     return true;
 }
+
+#define KEPT(line) "\\block(kept){" line "}\n\n"
+#define NINE_KEPT \
+    KEPT("1") KEPT("2") KEPT("3") KEPT("4") KEPT("5") KEPT("6") KEPT("7") KEPT("8") "9"
+
+/* A flow has the pages its text needs wherever a sizing pass left off. The first pass here has
+ * seventeen pages, eight lines and a half high, of which `before` hold a line and end in a break.
+ */
+static bool flows_are_sized_whole(litryn_font_opentype *fonts)
+{
+    static const struct
+    {
+        const char *name, *text;
+        unsigned note; /* The lines of the footnote whose mark comes before `text`. */
+        unsigned before, pages;
+        bool whole;
+    } cases[] = {
+        /* Page 16 is a left one: page 17 stays blank, the last the first pass has. */
+        {"a break to a left page over the last page tried", "Here.\n\n\\break(left)\n\nAfter.", 0,
+         15, 18, true},
+        {"one to a right page after it", "Here.\n\n\\break(right)\n\nAfter.", 0, 16, 19, true},
+        /* A mark's line, a line's space and six of the note's lines, then the space and seven. */
+        {"a note that fills the last page tried", ".\n\nAfter.", 13, 15, 18, true},
+        {"one that leaves a line's room there", ".\n\nAfter.", 12, 15, 17, true},
+        /* The second pass has 34 pages, and places the mark's line alone like the first. */
+        {"a note that fills every page of two passes", ".\n\nAfter.", 6 + 34 * 7, 0, 36, true},
+        /* Nine lines that keep together fit no page: the text before them stays on its own. */
+        {"text that fits no page after the first", "Here.\n\n" NINE_KEPT, 0, 0, 1, false},
+        {"the same after the last page tried", "Here.\n\n" NINE_KEPT, 0, 16, 17, false},
+        {"the same past it", "Here.\n\n" NINE_KEPT, 0, 20, 21, false},
+    };
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        char text[8192];
+        size_t used = (size_t)snprintf(
+            text, sizeof(text),
+            "\\document(binding: left, width: 3in, height: 1.5625in, margin: 0.25in, style: body)\n"
+            "\\style(body, font-family: \"Tinos\", font-size: 8pt, leading: 0.125in)\n"
+            "\\style(note, for: \\footnote, font-size: 7pt, leading: 0.125in)\n"
+            "\\style(kept, keep-with-next: 1)\n"
+            "\\paginate(t, footnote-rule: none, footnote-space: 0.125in){\n");
+        for (unsigned page = 0; page < cases[k].before; ++page)
+        {
+            used += (size_t)snprintf(text + used, sizeof(text) - used,
+                                     "Page %u.\n\n\\break(page)\n\n", page + 1);
+        }
+        for (unsigned line = 0; line < cases[k].note; ++line)
+        {
+            used += (size_t)snprintf(text + used, sizeof(text) - used, "%s%u%s",
+                                     line ? "\\newline()" : "Here\\footnote{", line + 1,
+                                     line + 1 < cases[k].note ? "" : "}");
+        }
+        used += (size_t)snprintf(text + used, sizeof(text) - used, "%s\n}\n", cases[k].text);
+        CHECK(used < sizeof(text));
+        fixture f;
+        CHECK(create(&f, text, 0));
+        litryn_publishing_report graph;
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+              graph.result);
+        const litryn_native_publication_request request = flow_request(&f, graph.result, fonts, 1);
+        litryn_native_flow_report flow = {0};
+        CHECK(litryn_native_publication_flow(litryn_allocator_system(), &request, &flow) ==
+                  LITRYN_OK &&
+              flow.count == 1);
+        const bool whole = flow.outcome == LITRYN_NATIVE_FLOW_READY;
+        if (whole != cases[k].whole || flow.counts[0] != cases[k].pages)
+        {
+            fprintf(stderr, "%s: %u pages, not %u, outcome %u\n", cases[k].name, flow.counts[0],
+                    cases[k].pages, (unsigned)flow.outcome);
+        }
+        CHECK(whole == cases[k].whole && flow.counts[0] == cases[k].pages);
+        litryn_native_flow_report_release(&flow);
+        litryn_publishing_report_destroy(&graph);
+        destroy(&f);
+    }
+    return true;
+}
+
+#undef NINE_KEPT
+#undef KEPT
 
 /* Retention memory that is overwritten as it is freed: a read of a unit freed under a live output
  * sees the poison, sanitizer or not. */
@@ -269,26 +362,7 @@ static bool flow_capacity_file(const char *path)
         litryn_font_opentype_destroy(fonts);
         fonts = with;
     }
-    const litryn_live_policy policy = litryn_live_default_policy();
-    const litryn_native_capture_limits capture = litryn_native_capture_default_limits();
-    litryn_native_publication_request request = {.document = document_request(&f),
-                                                 .syntax = f.syntax,
-                                                 .publication = 1,
-                                                 .fonts = fonts,
-                                                 .hyphenation = TEST_HYPHENATION,
-                                                 .projection = policy.projection,
-                                                 .capture = capture,
-                                                 .scene = {.records = 2000000,
-                                                           .visits = 64000000,
-                                                           .storage_bytes = 96000000,
-                                                           .inspection = capture.inspection,
-                                                           .edit = capture.edit},
-                                                 .storage_bytes = policy.storage_bytes};
-    request.document.limits = policy.document.limits;
-    request.document.baseline = policy.document.baseline;
-    request.document.baseline.font_family = "Tinos";
-    request.document.baseline.font_family_length = 5;
-    request.document.document.publishing = graph.result;
+    litryn_native_publication_request request = flow_request(&f, graph.result, fonts, 1);
     litryn_native_flow_report flow = {0};
     const litryn_result sizing =
         litryn_native_publication_flow(litryn_allocator_system(), &request, &flow);
