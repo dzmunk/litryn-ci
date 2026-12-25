@@ -1,0 +1,64 @@
+#workspace {
+    display: grid;
+    grid-template-columns: minmax(var(--source-min), var(--split)) var(--s-3) minmax(var(--document-min), 1fr);
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+}
+#document-pane {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    /* The margins kept for the rulers have the page frame's own pasteboard, so that nothing shows
+       there until the rulers do; the frame has it too until its document is drawn. */
+    padding: var(--h-ruler) 0 0 var(--h-ruler);
+    background: var(--c-frame-paste);
+}
+#native-frame {
+    border: 0;
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    background: var(--c-frame-paste);
+}
+#workspace[data-source-pane='closed'] {
+    grid-template-columns: 1fr;
+}
+#workspace[data-source-pane='closed'] #source-pane {
+    display: none;
+}
+/* On the frame's pasteboard, which is light in either theme. */
+#empty-state {
+    padding: var(--s-8);
+    color: var(--c-fg-3);
+    color-scheme: light;
+}
+/* The out-of-date and needs-trust notice (a kit notice) spans the pane without rounding, over
+   the top of the workspace: status overlays never change the native page viewport while typing. */
+#stale-banner {
+    border-width: 0 0 var(--line-width);
+    border-radius: 0;
+    position: absolute;
+    top: var(--h-menu-bar);
+    left: 0;
+    right: 0;
+    z-index: 2;
+    box-shadow: var(--shadow-raised);
+}
+#authoring-workspace {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+}
+#publishing-canvas-error:empty {
+    display: none;
+}
+#publishing-canvas-error {
+    padding: var(--s-2) var(--s-5);
+    background: var(--c-danger-weak);
+    color: var(--c-danger);
+    font-size: var(--fs-sm);
+}

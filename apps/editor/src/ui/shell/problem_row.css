@@ -1,0 +1,29 @@
+#problems {
+    flex: none;
+    max-height: 25vh;
+    overflow: auto;
+    background: var(--c-panel);
+    border-top: var(--line-width) solid var(--c-line);
+    padding: var(--s-4) var(--s-6);
+    font-size: var(--fs-sm);
+}
+#problems header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+#problem-list {
+    white-space: pre-wrap;
+    padding: var(--s-3) 0;
+}
+#problem-list button[data-severity='warning'] {
+    color: var(--c-warn);
+}
+#problem-list button {
+    display: block;
+    margin-top: var(--s-4);
+    text-align: left;
+}
+.problem-row__fix {
+    margin-inline-start: var(--s-4);
+}
