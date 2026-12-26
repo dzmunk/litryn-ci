@@ -1,0 +1,82 @@
+-- A business proposal: a bold cover, then the problem, the plan, the timetable and the price,
+-- with the client's name and page numbers on every page. Click any text to type over it.
+\document(font-family: "IBM Plex Sans", font-size: 10pt, leading: 15pt, space-after: 7pt,
+  margin: (top: 22mm, bottom: 20mm, left: 24mm, right: 24mm),
+  header: {Proposal for Brightwater Dental \tab\tab Studio Nordlys}, footer: {\page-number})
+\let(ink: (r: 17, g: 24, b: 39), orange: (r: 249, g: 115, b: 22), sand: (r: 255, g: 247, b: 237),
+  muted: (r: 107, g: 114, b: 128), hairline: (paint: (gray: 18%), width: 0.5pt))
+
+\style(cover-kicker, font-size: 11pt, font-weight: 600, caps: all, tracking: 0.2em, color: orange,
+  space-after: 10pt)
+\style(cover-title, font-size: 44pt, leading: 54pt, font-weight: 700, tracking: -0.02em,
+  color: white, space-after: 18pt)
+\style(cover-meta, font-size: 11pt, leading: 17pt, color: (r: 209, g: 213, b: 219))
+\style(for: \heading(level: 1), font-size: 18pt, leading: 23pt, font-weight: 700, color: ink,
+  stroke: (bottom: (paint: orange, width: 2.5pt)), box-width: 16mm, inset: (bottom: 8pt),
+  space-before: 16pt, space-after: 8pt)
+\style(lead, font-size: 12pt, leading: 18pt, color: ink, space-after: 6pt)
+\style(price-table, figure-spacing: tabular)
+\style(price-head, font-size: 8.5pt, font-weight: 600, caps: all, tracking: 0.1em, color: muted)
+\style(total, font-weight: 700, fill: sand)
+\style(for: \header, color: muted)
+\style(for: \footer, color: muted)
+
+\page(cover, header: none, footer: none){
+  \rectangle(area: page, fill: ink)
+  \rectangle(x: 0mm, y: 0mm, width: 10mm, height: 297mm, fill: orange)
+  \frame(cover-text, x: 28mm, y: 150mm, width: 158mm){\block(cover-kicker){Proposal}
+
+\block(cover-title){A new website for Brightwater Dental}
+
+\block(cover-meta){Prepared for Dr Laila Hassan\newline
+by Studio Nordlys, 4 May 2027}}
+}
+
+\paginate(proposal){
+\block(lead){Brightwater Dental has grown from one practice to three in five years, but its website still describes the first. This proposal sets out how we would build a site that helps new patients choose you and book in a minute.}
+
+\heading{What we heard}
+
+Most new patients find you by searching on a phone, and many give up before they reach the booking form. Your reception teams spend an hour a day answering questions the website should answer: opening times, prices and which practice offers which treatment.
+
+\heading{What we will do}
+
+\list{
+\item{Write and design a new site around the three questions patients ask most: where, when and how much.}
+\item{Connect online booking to your practice software, so patients can choose a time at any practice.}
+\item{Train your team to update prices, news and staff pages themselves.}
+}
+
+\heading{Timetable}
+
+\list(kind: numbered){
+\item{\strong{Weeks 1–2.} Interviews with patients and staff; a plan for the site.}
+\item{\strong{Weeks 3–6.} Design and writing, with two rounds of your comments.}
+\item{\strong{Weeks 7–9.} Building, testing on phones and connecting bookings.}
+\item{\strong{Week 10.} Launch, training and a month of support.}
+}
+
+\heading{Price}
+
+\table(style: price-table, column-widths: [1fr, 30mm], header-rows: 1, header-style: price-head,
+  stroke: (bottom: hairline), row-rule: hairline, cell-inset: (top: 6pt, bottom: 6pt))
+{
+\row{Work | \cell(align: end){Cost}}
+\row{Research and plan | \cell(align: end){£3,200}}
+\row{Design and writing | \cell(align: end){£7,800}}
+\row{Building and booking | \cell(align: end){£9,400}}
+\row(style: total){Total, excluding VAT | \cell(align: end){£20,400}}
+}
+
+\heading{About us}
+
+Studio Nordlys is a team of nine designers, writers and developers in Bergen and Edinburgh. We have built websites for clinics, schools and small businesses since 2015, among them Fjord Physio and the Leith Family Practice, who are happy to talk to you about working with us.
+
+\heading{Terms}
+
+We invoice a third of the price when we start, a third at the end of week six and the rest at launch. Hosting and support after the first month are quoted separately. This proposal is valid for sixty days.
+
+\heading{Next steps}
+
+If you are happy with this proposal, sign and return the attached agreement and we will start on the first Monday after we receive it. We would be delighted to work with you.
+}

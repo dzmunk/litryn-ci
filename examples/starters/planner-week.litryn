@@ -1,0 +1,49 @@
+-- A weekly planner on one A4 page: seven days, a list of priorities and room for notes. Click
+-- any line to write on it; each day's box grows with what you write.
+\document(size: a4, font-family: "IBM Plex Sans", font-size: 9.5pt, leading: 14pt, space-after: 2pt,
+  margin: (top: 16mm, bottom: 14mm, left: 16mm, right: 16mm))
+\let(ink: (r: 31, g: 41, b: 55), sage: (r: 94, g: 129, b: 102), wash: (r: 240, g: 245, b: 241),
+  line: (paint: (r: 209, g: 219, b: 211), width: 0.6pt))
+
+\style(week, font-size: 26pt, leading: 30pt, font-weight: 600, color: ink, space-after: 2pt)
+\style(dates, font-size: 10pt, color: sage, space-after: 12pt)
+\style(day, font-size: 8pt, font-weight: 700, caps: all, tracking: 0.14em, color: sage,
+  space-after: 4pt)
+\style(planner, color: ink)
+
+\paginate(planner){
+\block(week){This week}
+
+\block(dates){Monday 13 – Sunday 19 September 2027}
+
+\table(style: planner, column-widths: [1fr, 1fr], stroke: none, row-rule: line, column-rule: line,
+  cell-inset: (top: 8pt, bottom: 8pt, left: 8pt, right: 8pt))
+{
+\row(min-height: 60mm){\cell{\block(day){Monday}
+
+Team meeting 10:00\newline
+Call the plumber} | \cell{\block(day){Tuesday}
+
+Swimming 7:00}}
+\row(min-height: 60mm){\cell{\block(day){Wednesday}
+
+Finish the quarterly report} | \cell{\block(day){Thursday}
+
+Dinner with Ana 19:30}}
+\row(min-height: 60mm){\cell{\block(day){Friday}
+
+Pay rent} | \cell{\block(day){Saturday and Sunday}
+
+Farmers’ market\newline
+Hike if dry}}
+\row(min-height: 62mm, fill: wash){\cell{\block(day){Priorities}
+
+\list{
+\item{Send the report draft}
+\item{Book flights for October}
+\item{Renew passport}
+}} | \cell{\block(day){Notes}
+
+}}
+}
+}

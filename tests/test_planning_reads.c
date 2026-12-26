@@ -1,0 +1,419 @@
+/* What planning an edit made on the page reads of the document's records, counted: the same at any
+ * length of the text, near its start and near its end, with few pages in view and with many. An
+ * edit whose plan reads the document's graph is not among them: that is built whole
+ * (EDITOR_PERFORMANCE "Planning an edit").
+ *
+ * `--table` prints the counts: for each edit and kind of record a column for each place and view,
+ * the lengths side by side in it. */
+#include "counted_reads.h"
+#include "test_editor_session.h"
+
+enum
+{
+    LENGTHS = 3,
+    PLACES = 2, /* Near the start, near the end. */
+    VIEWS = 2,  /* 4 and 20 pages in view. */
+    KINDS = 3,  /* Syntax records, authored records, cells. */
+    CAP = 2u << 20
+};
+
+/* 17, 104 and 265 pages. */
+static const size_t lengths[LENGTHS] = {247, 1545, 3955};
+static const size_t views[VIEWS] = {4, 20};
+
+/* How many more records of each kind an edit's plan may read in one of these texts than in another:
+ * none of the syntax tree, and a step more of each search by halves where a text is twice as long.
+ * Reading a text's paragraphs one after another would read 1,298 more in the second. */
+static const size_t steps[KINDS] = {0, 480, 48};
+
+typedef enum text_shape
+{
+    SHAPE_MIXED,  /* Prose with a heading, a list and a quote in every thirty paragraphs. */
+    SHAPE_BLOCK,  /* All in one \\block. */
+    SHAPE_NESTED, /* All in a \\block in a \\block. */
+    SHAPE_LIST,   /* All the items of one list. */
+    SHAPES
+} text_shape;
+
+static const char *const shape_names[SHAPES] = {"prose", "a block", "a block in a block", "a list"};
+/* The longest is laid out in prose alone. */
+static const size_t shape_lengths[SHAPES] = {LENGTHS, LENGTHS - 1, LENGTHS - 1, LENGTHS - 1};
+static const char *const kind_names[KINDS] = {"syntax", "authored", "cells"};
+
+static char source[CAP];
+
+static size_t put(size_t at, const char *text)
+{
+    const size_t n = strlen(text);
+    if (at + n >= CAP)
+    {
+        return CAP;
+    }
+    memcpy(source + at, text, n + 1);
+    return at + n;
+}
+
+/* A text of `paragraphs` paragraphs, each naming itself by its number; its length, 0 where it does
+ * not fit. */
+static size_t text_make(text_shape shape, size_t paragraphs)
+{
+    static const char body[] =
+        "Typography begins with words and spaces. A paragraph can choose its lines together so "
+        "that a short word on one line leaves more room for the next sentence. The native engine "
+        "measures every glyph from the supplied font.";
+    static const char *const opens[SHAPES] = {
+        "", "\\block(font-size: 12pt){\n\n",
+        "\\block(font-size: 12pt){\n\n\\block(align: justify){\n\n", "\\list{\n"};
+    static const char *const closes[SHAPES] = {"", "}\n\n", "}\n\n}\n\n", "}\n\n"};
+    size_t at =
+        put(0, "\\style(basic, font-family: \"Tinos\", font-size: 12pt, language: \"en-us\","
+               " align: justify, hyphenate: true)\n\\document(style: basic)\n"
+               "\\paginate(text, margin: (top: 0.75in, right: 1in, bottom: 0.75in, left: "
+               "1in)){\n\n");
+    at = put(at, opens[shape]);
+    for (size_t i = 0; i < paragraphs; ++i)
+    {
+        char one[1024];
+        const unsigned long k = (unsigned long)(i - i % 30);
+        const size_t m = shape == SHAPE_MIXED ? i % 30 : 0;
+        if (shape == SHAPE_LIST)
+        {
+            snprintf(one, sizeof(one), "\\item{Paragraph %lu. %s}\n", (unsigned long)i, body);
+        }
+        else if (m == 5)
+        {
+            snprintf(one, sizeof(one), "\\heading{Heading %lu has a few words}\n\n", k);
+        }
+        else if (m == 12)
+        {
+            snprintf(one, sizeof(one),
+                     "\\list{\n  \\item{First %lu item has words.}\n  \\item{Second %lu item has "
+                     "words.}\n  \\item{Third %lu item has words.}\n}\n\n",
+                     k, k, k);
+        }
+        else if (m == 20)
+        {
+            snprintf(one, sizeof(one), "\\quote{Quoted %lu words stand here. %s}\n\n", k, body);
+        }
+        else if (m == 4)
+        {
+            snprintf(one, sizeof(one), "Paragraph %lu. %s Before heading %lu.\n\n",
+                     (unsigned long)i, body, k);
+        }
+        else if (m == 6 || m == 13 || m == 21)
+        {
+            snprintf(one, sizeof(one), "After %s %lu the text goes on. %s\n\n",
+                     m == 6    ? "heading"
+                     : m == 13 ? "list"
+                               : "quote",
+                     k, body);
+        }
+        else
+        {
+            snprintf(one, sizeof(one), "Paragraph %lu. %s\n\n", (unsigned long)i, body);
+        }
+        at = put(at, one);
+    }
+    at = put(put(at, closes[shape]), "}\n");
+    return at < CAP ? at : 0;
+}
+
+typedef struct plan
+{
+    const char *name;
+    /* The text it is made in, `#` the paragraph's number: `^` the caret, `$` a selection's other
+     * end. */
+    const char *at;
+    unsigned shapes; /* A bit for each text it stands in. */
+    litryn_editor_command command;
+} plan;
+
+#define EDIT(action_, text_) \
+    {.kind = LITRYN_EDITOR_VISUAL_EDIT, \
+     .action = (action_), \
+     .text = (text_), \
+     .length = sizeof(text_) - 1}
+#define BACKSPACE EDIT(LITRYN_LIVE_EDIT_DELETE_BACKWARD, "")
+#define SIZE_20PT \
+    { \
+        .kind = LITRYN_EDITOR_PARAGRAPH_FIELDS, .furniture_field = LITRYN_LIVE_PARAGRAPH_SET, \
+        .frame_fields = 1, .format_visual = true, \
+        .property = {.field = LITRYN_PRESENTATION_SIZE, \
+                     .size = {{5, 18, false}, {0, 1, false}}, \
+                     .unit = LITRYN_PUBLISHING_UNIT_PT} \
+    }
+#define KIND(kind_) \
+    {.kind = LITRYN_EDITOR_PARAGRAPH_KIND, \
+     .format_visual = true, \
+     .paragraph_kind = (kind_), \
+     .level = 1}
+
+enum
+{
+    IN_PROSE = 1u << SHAPE_MIXED,
+    IN_LIST = 1u << SHAPE_LIST,
+    IN_ANY = (1u << SHAPES) - 1,
+    NO_LIST = IN_ANY & ~IN_LIST
+};
+
+static const plan plans[] = {
+    {"a letter", "Paragraph #. Typo^", IN_ANY, EDIT(LITRYN_LIVE_EDIT_REPLACE_RANGE, "x")},
+    {"Enter", "Paragraph #. Typo^", IN_ANY, EDIT(LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, "")},
+    {"Backspace in a word", "Paragraph #. Typo^", IN_ANY, BACKSPACE},
+    {"Backspace joining two paragraphs", "\n^Paragraph #.", NO_LIST, BACKSPACE},
+    {"Backspace joining a heading", "\\heading{^Heading # ", IN_PROSE, BACKSPACE},
+    {"Backspace after a heading", "\n^After heading # ", IN_PROSE, BACKSPACE},
+    {"Delete before a heading", "Before heading #.^", IN_PROSE,
+     EDIT(LITRYN_LIVE_EDIT_DELETE_FORWARD, "")},
+    {"Backspace in a list's first item", "\\item{^First # ", IN_PROSE, BACKSPACE},
+    {"Backspace joining an item", "\\item{^Second # ", IN_PROSE, BACKSPACE},
+    {"Backspace after a list", "\n^After list # ", IN_PROSE, BACKSPACE},
+    {"Backspace joining a quote", "\\quote{^Quoted # ", IN_PROSE, BACKSPACE},
+    {"Backspace after a quote", "\n^After quote # ", IN_PROSE, BACKSPACE},
+    {"a word deleted", "Paragraph #. $Typography^", IN_ANY, BACKSPACE},
+    {"a word typed over", "Paragraph #. $Typography^", IN_ANY,
+     EDIT(LITRYN_LIVE_EDIT_REPLACE_RANGE, "xy")},
+    {"two paragraphs pasted", "Paragraph #. Typo^", IN_ANY,
+     EDIT(LITRYN_LIVE_EDIT_REPLACE_RANGE, "xy\n\nxz")},
+    {"a word made strong",
+     "Paragraph #. $Typography^",
+     IN_ANY,
+     {.kind = LITRYN_EDITOR_SET_FORMAT,
+      .format_visual = true,
+      .wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON}},
+    {"a word's size", "Paragraph #. $Typography^", IN_ANY, SIZE_20PT},
+    {"a paragraph's size", "Paragraph #. Typo^", IN_ANY, SIZE_20PT},
+    {"a paragraph made a list", "Paragraph #. Typo^", NO_LIST, KIND(LITRYN_LIVE_KIND_LIST)},
+    {"a paragraph made a heading", "Paragraph #. Typo^", NO_LIST, KIND(LITRYN_LIVE_KIND_HEADING)},
+};
+
+enum
+{
+    PLANS = sizeof(plans) / sizeof(*plans)
+};
+
+/* The byte `needle` starts at, SIZE_MAX for none. */
+static size_t found_at(litryn_editor_session *s, const char *needle)
+{
+    size_t length = 0;
+    const unsigned char *const bytes = litryn_editor_session_bytes(s, &length);
+    const size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= length; ++i)
+    {
+        if (!memcmp(bytes + i, needle, n))
+        {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
+/* The command of `p` at paragraph `k`. */
+static bool planned(litryn_editor_session *s, const plan *p, size_t k, litryn_editor_command *out)
+{
+    char needle[128];
+    size_t n = 0;
+    size_t caret = 0;
+    size_t other = SIZE_MAX;
+    for (const char *c = p->at; *c; ++c)
+    {
+        if (*c == '^')
+        {
+            caret = n;
+        }
+        else if (*c == '$')
+        {
+            other = n;
+        }
+        else if (*c == '#')
+        {
+            n += (size_t)snprintf(needle + n, sizeof(needle) - n, "%lu", (unsigned long)k);
+        }
+        else
+        {
+            needle[n++] = *c;
+        }
+    }
+    needle[n] = '\0';
+    const size_t at = found_at(s, needle);
+    litryn_live_edit_target target;
+    CHECK(at != SIZE_MAX && byte_stop(s, at + caret, &target));
+    if (other != SIZE_MAX)
+    {
+        litryn_live_edit_target from;
+        CHECK(byte_stop(s, at + other, &from) && target_of(s, from.anchor, target.anchor, &target));
+    }
+    *out = p->command;
+    out->target = target;
+    return true;
+}
+
+typedef size_t counts[KINDS];
+
+/* Makes `p` at paragraph `k` and takes it back; what planning it read is written to `out`. */
+static bool plan_count(litryn_editor_session *s, const plan *p, size_t k, litryn_u64 *sequence,
+                       counts out)
+{
+    litryn_editor_command c;
+    litryn_editor_receipt receipt;
+    CHECK(planned(s, p, k, &c));
+    c.sequence = ++*sequence;
+    c.revision = litryn_editor_session_state(s).revision;
+    test_reads = (counted_reads){0};
+    const litryn_result r = litryn_editor_session_execute(s, &c, &receipt);
+    out[0] = test_reads.syntax;
+    out[1] = test_reads.authored;
+    out[2] = test_reads.cells;
+    CHECK(r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed && ready(s));
+    const litryn_editor_command undo = {.kind = LITRYN_EDITOR_UNDO,
+                                        .sequence = ++*sequence,
+                                        .revision = litryn_editor_session_state(s).revision};
+    CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && ready(s));
+    return true;
+}
+
+/* The page of paragraph `k`, exact or pending. */
+static bool page_of(litryn_editor_session *s, size_t k, size_t *page)
+{
+    char name[64];
+    snprintf(name, sizeof(name), "Paragraph %lu. Typo", (unsigned long)k);
+    const size_t at = found_at(s, name);
+    CHECK(at != SIZE_MAX);
+    const litryn_editor_command q = {
+        .revision = litryn_editor_session_state(s).revision, .from = at, .to = at};
+    litryn_editor_receipt receipt;
+    if (litryn_editor_session_reveal(s, &q, &receipt) == LITRYN_OK)
+    {
+        litryn_live_snapshot snap;
+        litryn_native_edit_view view;
+        litryn_native_edit_stop stop;
+        CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &view) == LITRYN_OK &&
+              litryn_native_edit_stop_get(snap.interaction, view.identity, receipt.reveal.anchor,
+                                          &stop) == LITRYN_OK);
+        *page = stop.page;
+        return true;
+    }
+    CHECK(receipt.reveal_page);
+    *page = receipt.reveal_page - 1;
+    return true;
+}
+
+/* Every plan's counts in one text, at each place with each view. */
+static bool text_counts(text_shape shape, size_t length, counts out[PLACES][VIEWS][PLANS])
+{
+    const size_t paragraphs = lengths[length];
+    const size_t n = text_make(shape, paragraphs);
+    CHECK(n);
+    litryn_live_native_policy native = worker_policy(false);
+    native.exact_pages = 1;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    test_allocator_state memory = {.unfilled = true};
+    litryn_editor_session *s = NULL;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
+                                                  n, NULL, 0, NULL, &s) == LITRYN_OK &&
+          ready(s));
+    litryn_u64 sequence = 0;
+    for (size_t place = 0; place < PLACES; ++place)
+    {
+        const size_t k = place ? paragraphs * 9 / 10 / 30 * 30 : 60;
+        size_t page;
+        CHECK(page_of(s, k, &page));
+        for (size_t view = 0; view < VIEWS; ++view)
+        {
+            const size_t before = views[view] / 2 - 1;
+            native.exact_from = page > before ? page - before : 0;
+            native.exact_pages = native.exact_from + views[view];
+            CHECK(ready(s));
+            for (size_t p = 0; p < PLANS; ++p)
+            {
+                if (plans[p].shapes & 1u << shape)
+                {
+                    CHECK(plan_count(s, &plans[p], k, &sequence, out[place][view][p]));
+                }
+            }
+        }
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+/* What one edit's plan read in the texts of a shape, all printed with `table`: whether it is the
+ * same in each, but for the steps of its searches. */
+static bool level(text_shape shape, const plan *p, size_t at,
+                  counts read[LENGTHS][PLACES][VIEWS][PLANS], bool table)
+{
+    bool same = true;
+    for (size_t kind = 0; kind < KINDS; ++kind)
+    {
+        size_t least = SIZE_MAX;
+        size_t most = 0;
+        if (table)
+        {
+            printf("%-20s %-34s %-9s", shape_names[shape], p->name, kind_names[kind]);
+        }
+        for (size_t i = 0; i < PLACES * VIEWS; ++i)
+        {
+            for (size_t length = 0; length < shape_lengths[shape]; ++length)
+            {
+                const size_t n = read[length][i / VIEWS][i % VIEWS][at][kind];
+                least = n < least ? n : least;
+                most = n > most ? n : most;
+                if (table)
+                {
+                    printf("%s%6zu", length ? " " : " | ", n);
+                }
+            }
+        }
+        if (table)
+        {
+            printf("\n");
+        }
+        if (most - least > steps[kind])
+        {
+            fprintf(stderr, "%s in %s: %zu to %zu %s records read to plan it\n", p->name,
+                    shape_names[shape], least, most, kind_names[kind]);
+            same = false;
+        }
+    }
+    return same;
+}
+
+int main(int argc, char **argv)
+{
+    static counts read[LENGTHS][PLACES][VIEWS][PLANS];
+    test_allocator_state fonts = {0};
+    const bool table = argc > 1 && !strcmp(argv[1], "--table");
+    if (!session_fonts(&fonts))
+    {
+        return 1;
+    }
+    bool passed = true;
+    for (text_shape shape = 0; shape < SHAPES; ++shape)
+    {
+        bool counted = true;
+        for (size_t length = 0; counted && length < shape_lengths[shape]; ++length)
+        {
+            counted = text_counts(shape, length, read[length]);
+        }
+        for (size_t p = 0; counted && p < PLANS; ++p)
+        {
+            if (plans[p].shapes & 1u << shape)
+            {
+                passed = level(shape, &plans[p], p, read, table) && passed;
+            }
+        }
+        passed = passed && counted;
+        fflush(stdout);
+    }
+    litryn_font_opentype_destroy(session_native.fonts);
+    if (passed)
+    {
+        puts("PASS an edit made on the page is planned from the same number of records at any "
+             "length of the text, near its start and its end, with 4 and with 20 pages in view");
+    }
+    return !passed || fonts.live_count || fonts.metadata_error;
+}

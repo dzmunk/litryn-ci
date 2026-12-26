@@ -1,0 +1,8 @@
+/* The Examples dialog's list; File > New's gallery is starter_gallery.css. */
+#example-list article {
+    border-top: var(--line-width) solid var(--c-line);
+    padding: var(--s-5) 0;
+}
+#example-list button {
+    border: var(--line-width) solid var(--c-line);
+}
